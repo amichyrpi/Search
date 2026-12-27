@@ -427,6 +427,7 @@ internal static partial class SmokeTest
             ExerciseCaptionButtons();
             await ExerciseSettingsScroll(app, timeout.Token);
             ExerciseSettingsFindTiming();
+            await ExerciseSettingsIndex(app, timeout.Token);
             await ExerciseSettingsParity(app, timeout.Token);
             await ExerciseExtensionStore(app, timeout.Token);
             await ExerciseSearchMenus(window, timeout.Token);

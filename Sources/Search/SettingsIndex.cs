@@ -213,7 +213,7 @@ internal sealed partial class WpfSettings
             var widePanel = group.Advanced && (page == "Tabs" && group.Title is TabMarksTitle or TabClickTitle or TabCloseTitle ||
                 page == "Appearance" && group.Title is MotionTitle or InspectorTitle or ColumnTitle ||
                 page == "Keyboard & Mouse" && group.Title == MouseHabitsTitle ||
-                page == "Browsing" && group.Title == PageExtras);
+                page == "Browsing" && group.Title is PageExtras or "Full screen");
             var title = group.Title;
             if (searching) title = titled && page != group.Title ? $"{page}  ›  {group.Title}" : page;
             var caption = Caption(title, group.Icon);
@@ -1702,6 +1702,7 @@ internal sealed partial class WpfSettings
         "Chrome's colors in the Web Inspector" => ("\uE790", "Use the DevTools palette for the toolbar and code"),
         "Keep the Web Inspector dark" => ("\uE708", "Keep the tools dark even while Search is light"),
         "Tabs" => ("sidebar.left", "Across the top of the window, down a side as a column, or as icons only"),
+        "Full screen" => ("arrow.up.left.and.arrow.down.right", "Where full-screen video plays and how Esc exits it"),
         ColumnTitle => ("sidebar.left", "How it folds and slides, its buttons, and the card in full screen"),
         SpotifyRowTitle => ("rectangle.portrait", "Thin, or taller with the song’s album cover and two lines"),
         "The page as a card" => ("rectangle.inset.filled", "A little room around the page, with rounded corners"),

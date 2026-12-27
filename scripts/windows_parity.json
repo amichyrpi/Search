@@ -2038,11 +2038,11 @@
     ],
     "Tests/SearchTests/SettingsIndexTests.swift": [
       "Partial",
-      "SettingsFindTimingTests.WindowsTests.cs checks 52 settings against release search phrases. SettingsParity.WindowsTests.cs exercises find-only notes, live prerequisite text, group order, dependent controls, tab layout, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain."
+      "SettingsFindTimingTests.WindowsTests.cs checks 91 release search phrases for 52 settings, renders all 280 Windows entries by label and key, and tests full-screen dependencies. SettingsParity.WindowsTests.cs exercises find-only notes, live prerequisite text, group order, gated controls, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain."
     ],
     "Tests/SearchTests/DefaultsOnTests.swift": [
       "Partial",
-      "DefaultsOnTests.cs checks 34 defaults and round-trips the opposite saved choices. Legacy sync and platform typing defaults still need coverage."
+      "DefaultsOnTests.cs checks 55 switches and six choices in fresh and earlier profiles, including pins, the player, sleep, Peek and display refresh. It round-trips their changed values. Legacy sync and platform typing defaults still need coverage."
     ],
     "Tests/SearchTests/SitePanelStylesTests.swift": [
       "Verified",
@@ -3076,7 +3076,7 @@
     ],
     "fullscreen.extras": [
       "Verified",
-      "Browsing exposes in-window fullscreen, separate video and double Escape, with persisted mutually exclusive preferences covered by FullScreenEscapeTests.cs."
+      "The Advanced Browsing panel groups in-window playback, a separate browser window and double Escape in release order. SettingsFindTimingTests.WindowsTests.cs checks that in-window playback clears and hides the separate-window option, with the reason in search. FullScreenEscapeTests.cs checks persistence."
     ],
     "fold.saysOpenedBehind": [
       "Verified",
@@ -3386,7 +3386,7 @@
     ],
     "Search settings and shortcut editing": [
       "Partial",
-      "SettingsParity.WindowsTests.cs, SettingsFindTimingTests.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gated controls, switches and checkboxes through Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps."
+      "SettingsFindTimingTests.WindowsTests.cs verifies rendered results for all 280 portable settings by label and key. SettingsParity.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gating, Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps."
     ],
     "Visual layout and layout preferences": [
       "Partial",

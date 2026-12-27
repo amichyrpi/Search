@@ -220,7 +220,7 @@ internal sealed partial class WpfSettings
 
         void Add(string title, string name, Action open)
         {
-            if (Fuzzy.Rank(terms, title + " " + name + " changelog") >= 0)
+            if (Fuzzy.Rank(terms, title + " " + name + " changelog " + ReleaseWords("about.notes")) >= 0)
                 Row(title, Design.Button(name, name, open, "Tile"));
         }
     }

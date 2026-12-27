@@ -458,6 +458,10 @@ internal sealed partial class WpfSettings : UserControl
         bool MatchRow(string title, string words = "")
         {
             if (terms.Length == 0) return true;
+            // Windows presents some merged release rows as sections. Searching
+            // by the parent preference key should reveal their child controls.
+            if (sectionTitle != null && Index.ByName.TryGetValue(sectionTitle, out var section) &&
+                query.Equals(section.Id, StringComparison.OrdinalIgnoreCase)) return true;
             if (Index.ByName.TryGetValue(title, out var row))
             {
                 if (title == row.Label && title != "Spaces")
@@ -476,7 +480,7 @@ internal sealed partial class WpfSettings : UserControl
                 DefaultAction("Open links from other apps", mail: false);
                 Choice("Email links open in", Prefs.EmailLinks, value => Prefs.EmailLinks = value,
                     "mailto webmail default mail app Gmail Outlook Fastmail Proton Mail");
-                if (Prefs.EmailLinks != Webmail.WindowsDefault)
+                if (Prefs.EmailLinks != Webmail.WindowsDefault || query.Length != 0)
                     DefaultAction("Make Search open email links", mail: true);
                 if (MatchRow("Bring things over", "general.import import browser migrate chrome firefox arc zen open tabs extensions export settings"))
                 {
@@ -792,7 +796,7 @@ internal sealed partial class WpfSettings : UserControl
                 foreach (var key in browser.Library.SiteSearches.Keys.ToList())
                     Button($"Site shortcut · {key}", "Edit " + key, () => EditSiteSearch(key));
                 Section("Links", "link");
-                if (Found("Open links from other apps in external small window quick look browser tab"))
+                if (MatchRow("Open links from other apps in", "external small window quick look browser tab"))
                     Row("Open links from other apps in", Picker("Open links from other apps in",
                         Prefs.OpenLinksInLittle ? "A small window" : "A browser tab",
                         [("A small window", () => { Prefs.OpenLinksInLittle = true; Changed(); Render(); }),
@@ -810,7 +814,7 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Show YouTube’s Skip Ad in floating video", Prefs.FloatYouTubeSkipAd, value => Prefs.FloatYouTubeSkipAd = value);
 
                 Section("Pages", "doc.richtext");
-                if (Found("Page zoom default size scale")) PageZoomSetting();
+                if (MatchRow("Page zoom", "default size scale")) PageZoomSetting();
                 Toggle("Correct spelling as you type", Prefs.Autocorrect, value =>
                 {
                     Prefs.Autocorrect = value;
@@ -820,14 +824,8 @@ internal sealed partial class WpfSettings : UserControl
                     Row("Show inline predictions", Design.Button(Design.Text("Typing settings…"), "Open Windows typing settings",
                         () => App.OpenSystem(Typing.WindowsSettingsUri)));
                 AddTranslationSettings(Found);
-                if (Found("Your own style for a site boost boosts CSS stylesheet customize custom CSS Arc theme"))
+                if (MatchRow("Your own style for a site", "boost boosts CSS stylesheet customize custom CSS Arc theme"))
                     SiteStyleSettings();
-                Toggle("Full screen in this window", Prefs.FullScreenInWindow,
-                    value => { Prefs.FullScreenInWindow = value; Render(); }, "fullscreen video");
-                Toggle("Keep browsing in a separate window", Prefs.KeepsWindow,
-                    value => { Prefs.KeepsWindow = value; Render(); }, "fullscreen video");
-                Toggle("Press Esc twice to leave full screen", Prefs.EscapeTwice,
-                    value => Prefs.EscapeTwice = value, "escape fullscreen");
                 Section("Reading mode", "doc.plaintext");
                 Toggle("Read the site's own Markdown", Prefs.ReadsTwins, value => Prefs.ReadsTwins = value,
                     "reading mode original article twin");
@@ -854,13 +852,23 @@ internal sealed partial class WpfSettings : UserControl
                             : "The installed WebView2 control manages refresh automatically."));
                     }
                     AddPageExtras(query, Found);
+                    AddSwitchPanel("fullscreen.extras", "Full screen", query, Found,
+                    [
+                        new("fullscreen.inWindow", "Full screen in this window", Prefs.FullScreenInWindow,
+                            value => { Prefs.FullScreenInWindow = value; Render(); }, "fullscreen video"),
+                        new("fullscreen.keepsWindow", "Keep browsing in a separate window", Prefs.KeepsWindow,
+                            value => Prefs.KeepsWindow = value, "fullscreen video",
+                            Prefs.FullScreenInWindow ? "Only when Full screen in this window is off" : null),
+                        new("fullscreen.escapeTwice", "Press Esc twice to leave full screen", Prefs.EscapeTwice,
+                            value => Prefs.EscapeTwice = value, "escape fullscreen")
+                    ]);
                 });
                 break;
             case "Spaces & Pins":
                 Section("Coming from Arc?", "arrow.down.forward.square");
-                if (Found("Set Up Like Arc auto archive tabs after 12 hours floating new tab peek swipe back video pinned rows"))
+                if (MatchRow("Set Up Like Arc", "auto archive tabs after 12 hours floating new tab peek swipe back video pinned rows"))
                     ArcSetupRow();
-                if (Found("Bring Arc's spaces and pins over import Arc sidebar"))
+                if (MatchRow("Bring Arc's spaces and pins over", "import Arc sidebar"))
                     Row("Bring Arc's spaces and pins over", Design.Button(Design.Text("Bring Over…"),
                         "Import Arc sidebar", () => browser.ImportSpaces(false)));
                 Section("Spaces and profiles", "rectangle.3.group");
@@ -976,7 +984,7 @@ internal sealed partial class WpfSettings : UserControl
                     "alerts push");
                 Toggle("Let sites ask to read a MIDI keyboard", Prefs.WebMIDI, value => Prefs.WebMIDI = value,
                     "sites.midi music instrument permission input");
-                if (Found("Camera, microphone, location and notifications permissions reset"))
+                if (MatchRow("Camera, microphone, location and notifications", "permissions reset"))
                 {
                     var records = new StackPanel();
                     Row("Camera, microphone, location and notifications", records, wide: true);
@@ -1013,7 +1021,7 @@ internal sealed partial class WpfSettings : UserControl
                     Prefs.LauncherShortcut ??= "";
                     Render();
                 }, "launcher global hotkey shortcut");
-                if (Found("Launcher key hotkey global shortcut from any app"))
+                if ((Prefs.GlobalLauncher || query.Length != 0) && MatchRow("launcher.key", "Launcher key hotkey global shortcut from any app"))
                 {
                     var current = Prefs.LauncherShortcut;
                     var change = Design.Button(Design.Text(string.IsNullOrEmpty(current) ? "Choose shortcut…" : current), "Launcher key", () =>
@@ -1029,11 +1037,11 @@ internal sealed partial class WpfSettings : UserControl
                         Changed();
                         Render();
                     }, "Tile");
-                    change.IsEnabled = Prefs.GlobalLauncher;
-                    Row("Launcher key", change);
+                    ChoiceRow("Launcher key", change, Prefs.GlobalLauncher, "Only with the address field from any app on");
                 }
                 Toggle("Also with Search in front", Prefs.LauncherInSearch, value => Prefs.LauncherInSearch = value,
-                    "launcher hotkey global shortcut", Prefs.GlobalLauncher);
+                    "launcher hotkey global shortcut", Prefs.GlobalLauncher,
+                    requirement: "Only with the address field from any app on");
                 Toggle("Open in a small window", Prefs.LauncherLittle, value => Prefs.LauncherLittle = value,
                     "launcher little window quick look", Prefs.GlobalLauncher);
                 Section("Shortcuts", "keyboard");
@@ -1109,15 +1117,15 @@ internal sealed partial class WpfSettings : UserControl
                 Button("Search Website", "Open Search Website", browser.OpenSearchWebsite);
                 Button("Search for Windows", "Open project", () => App.OpenSystem("https://github.com/amichyrpi/Search"));
                 RenderWhatsNewAbout(query);
-                if (Found("Found something wrong? Send Feedback bug report"))
+                if (MatchRow("Found something wrong?", "Send Feedback bug report"))
                     Row("Found something wrong?", Design.Button("Send Feedback", "Send Feedback", browser.WriteFeedback, "Tile"));
                 AddOptInSettings(Found);
                 Section("Updates", "arrow.triangle.2.circlepath");
                 if (Found("Windows updates update distribution available version check auto install updates.version updates.auto updates.notice"))
                     AddUpdateSettings();
-                if (app.Updates.SupportsAutomaticInstall)
-                    Toggle("Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,
-                        "updates.auto automatic");
+                Toggle("Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,
+                    "updates.auto automatic", app.Updates.SupportsAutomaticInstall,
+                    requirement: "Automatic installation is unavailable in this build");
                 Section("Developer", "hammer");
                 Toggle("Enable developer tools", Prefs.EnableDeveloperTools, value => Prefs.EnableDeveloperTools = value,
                     "devtools F12 web inspector console elements network", rerender: true);
@@ -1203,6 +1211,7 @@ internal sealed partial class WpfSettings : UserControl
                 var assigned = mail ? DefaultBrowser.IsMailDefault : DefaultBrowser.IsBrowserDefault;
                 return (assigned, mail && !assigned ? DefaultBrowser.MailHandlerName : null);
             }
+            var needsWebmail = mail && Prefs.EmailLinks == Webmail.WindowsDefault;
             var status = Status();
             var (assigned, handler) = status;
             var (icon, detail) = RowPresentation(title);
@@ -1210,6 +1219,12 @@ internal sealed partial class WpfSettings : UserControl
             else if (handler != null) detail = $"Email links from other apps go to {handler} now";
             var words = mail ? "email mailto webmail Gmail Outlook Fastmail Proton Mail default email handler" : "default browser";
             if (!Found($"{title} {detail} {ReleaseWords(title)} {name} Windows Default apps {words}")) return;
+            if (needsWebmail)
+            {
+                var action = Design.Button(Design.Text("Make default"), name, () => OpenDefaultApps(mail));
+                ChoiceRow(title, action, false, "Only with a webmail chosen for email links");
+                return;
+            }
             FrameworkElement control = assigned
                 ? new Border { Width = 24, Child = Symbols.Draw("checkmark", "Ink", 12) }
                 : Design.Button(Design.Text("Make default"), name, () => OpenDefaultApps(mail));

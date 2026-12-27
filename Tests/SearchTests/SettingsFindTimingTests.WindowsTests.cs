@@ -1,9 +1,90 @@
 using System.Diagnostics;
+using System.Windows.Automation;
 
 namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseSettingsIndex(App app, CancellationToken token)
+    {
+        var saved = (app.Prefs.SettingsPage, app.Prefs.FullScreenInWindow, app.Prefs.KeepsWindow);
+        var window = app.OpenWindow(new WindowSession { Width = 1280, Height = 680 }, show: false);
+        window.ShowActivated = window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
+        try
+        {
+            window.ShowSettingsCategory("General");
+            await Idle(window, token);
+            var view = VisualChildren(window).OfType<WpfSettings>().Single();
+            var search = VisualChildren(view).OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Find a setting");
+
+            // Merged rows have child labels in Windows. Require an actual child,
+            // not a breadcrumb or a match in the index that renders nothing.
+            var missing = new List<string>();
+            foreach (var entry in WpfSettings.SearchEntries)
+            {
+                token.ThrowIfCancellationRequested();
+                var expected = entry.Id switch
+                {
+                    "downloads.extras" => "Open Downloads",
+                    "window.top" => "Shorter tab bar",
+                    "buttons.shown" => "Buttons under the column",
+                    "bookmarks.extras" => "Show icons only on the bookmarks bar",
+                    "home.theme" => "Solid colour",
+                    "tabs.switcher" => "Ctrl+Tab goes to a link opened behind",
+                    "spaces.commandNumbers" => "Ctrl+1–9 switch spaces and Ctrl+Alt+1–9 switch tabs",
+                    "peek.split" => "Controls over a page in Split View",
+                    "launcher.key" => "Launcher key",
+                    "updates.version" => "Windows updates",
+                    "about.notes" => "What's New on Windows",
+                    _ => entry.Label
+                };
+                foreach (var query in new[] { entry.Label, entry.Id })
+                {
+                    search.Text = query;
+                    view.Refresh();
+                    view.UpdateLayout();
+                    var labels = VisualChildren(view).OfType<TextBlock>().Where(text => text.IsVisible)
+                        .Select(text => text.Text).ToHashSet();
+                    if (!labels.Contains(expected) && !entry.Aliases.Any(labels.Contains))
+                        missing.Add($"{query} → {expected}");
+                }
+                await Task.Yield();
+            }
+            Check(missing.Count == 0, "Missing rendered Settings results: " + string.Join(", ", missing));
+
+            app.Prefs.FullScreenInWindow = false;
+            app.Prefs.KeepsWindow = true;
+            search.Text = "fullscreen.extras";
+            await WaitForSettingsSearch(window, view, search.Text, token);
+            CheckBox[] FullScreenChoices() => VisualChildren(view).OfType<CheckBox>().Where(box =>
+                AutomationProperties.GetAutomationId(box).StartsWith("fullscreen.", StringComparison.Ordinal)).ToArray();
+            var choices = FullScreenChoices();
+            Check(choices.Select(AutomationProperties.GetAutomationId).SequenceEqual(
+                ["fullscreen.inWindow", "fullscreen.keepsWindow", "fullscreen.escapeTwice"]),
+                "The full-screen panel shows all three choices in order.");
+            choices[0].IsChecked = true;
+            choices[0].RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            await Idle(window, token);
+            Check(app.Prefs.FullScreenInWindow && !app.Prefs.KeepsWindow &&
+                FullScreenChoices().Select(AutomationProperties.GetAutomationId).SequenceEqual(
+                    ["fullscreen.inWindow", "fullscreen.escapeTwice"]),
+                "Playing in this window turns off the separate-window option and hides it.");
+            search.Text = "fullscreen.keepsWindow";
+            await WaitForSettingsSearch(window, view, search.Text, token);
+            var hidden = FullScreenChoices().Single();
+            Check(!hidden.IsEnabled && AutomationProperties.GetHelpText(hidden) == "Only when Full screen in this window is off",
+                "The disabled separate-window setting explains how to restore it.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            (app.Prefs.SettingsPage, app.Prefs.FullScreenInWindow, app.Prefs.KeepsWindow) = saved;
+        }
+    }
+
     private static void ExerciseSettingsFindTiming()
     {
         var entries = WpfSettings.SearchEntries;
