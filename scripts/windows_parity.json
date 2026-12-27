@@ -278,7 +278,7 @@
     ],
     "Sources/Search/ShieldSettings.swift": [
       "Partial",
-      "`ShieldSettings.cs` implements site pauses, an inline editor, subscriptions, refresh and counts. List-specific refresh timestamps remain."
+      "ShieldSettings.WindowsTests.cs exercises inline validation, subscriptions, per-list status and live changes applied in website panels. Real HTTPS subscription redirects remain unverified."
     ],
     "Sources/Search/CleanLink.swift": [
       "Verified",
@@ -522,7 +522,7 @@
     ],
     "Sources/Search/LocalMarkdownView.swift": [
       "Partial",
-      "The native editor supports a split preview, saving, Save As, zoom, full width, async loading, file drops and local document navigation. Some draft and rendering race checks remain."
+      "LocalMarkdownView.cs and MarkdownRoutingTests.cs cover split editing, links and fragment history, preview scroll after rerendering, large drafts, superseded renders, zoom, full width, save conflicts and retargeting. Native file dialogs still need direct testing."
     ],
     "Sources/Search/LocalMarkdownPreview.swift": [
       "Verified",
@@ -553,20 +553,20 @@
       "WindowsDownloadSmoke.cs and DownloadsVisuals.WindowsTests.cs cover folder scope, save dialogs, progress, pause, retry and presentation. Some OS and server paths remain unverified."
     ],
     "Tests/SearchTests/DownloadFoldersTests.swift": [
-      "Partial",
-      "DownloadFoldersTests.cs and WindowsDownloadSmoke.cs cover per-space, per-profile and global destinations, reset, invalidation and private isolation. Native dialog interaction is simulated."
+      "Verified",
+      "DownloadFoldersTests.cs checks nested destinations, invalid and rooted paths, device names, file conflicts, creation and cleanup of a write probe, and per-space folder scope."
     ],
     "Tests/SearchTests/DownloadTwiceTests.swift": [
-      "Partial",
-      "The sibling C# suite covers URL matching, in-progress precedence, history deletion, and defaults. WindowsDownloadSmoke.cs checks repeated active and completed downloads. The cross-profile scenario needs a regression."
+      "Verified",
+      "DownloadTwiceTests.cs and DownloadParity.WindowsTests.cs exercise running and completed duplicates, concurrent transfers of the same URL in separate profiles, POST, missing files, stripped credentials, history clearing and warning defaults."
     ],
     "Tests/SearchTests/DownloadLifecycleTests.swift": [
       "Partial",
-      "DownloadLifecycleTests.cs, DownloadLifecycleRulesTests.cs and WindowsDownloadSmoke.cs exercise interruption, retry, duplicate suppression, private visibility, speed, address clearing and replacement paths. Full profile deletion coverage remains."
+      "DownloadLifecycleTests.cs and DownloadParity.WindowsTests.cs check pause, retry after closing the source tab, byte integrity, profile isolation, late writes after deletion, progress, history clearing and cancellation. Recovery from interrupted network transfers still differs from WebKit."
     ],
     "Tests/SearchTests/DownloadsOpeningTests.swift": [
       "Partial",
-      "The desktop smoke test exercises all presentation modes, the default show shortcut, a custom side-panel shortcut, and button dismissal. Precise placement and small-window geometry checks remain."
+      "DownloadsVisuals.WindowsTests.cs and WindowsDownloadSmoke.cs exercise all presentations, shortcut rebinding, room on each side, visible button anchoring, list growth, shrinkage, scrolling and resizing. The outer shadow still needs a pixel check."
     ],
     "Tests/SearchTests/ScreenshotsTests.swift": [
       "Partial",
@@ -1045,8 +1045,8 @@
       "LocalMarkdownPreviewTests.cs, MarkdownDocumentTests.cs and MarkdownRoutingTests.cs exercise budget guards, file revisions, draft lifetime, remote responses and explicit attachments."
     ],
     "Tests/SearchTests/MarkdownRoutingTests.swift": [
-      "Partial",
-      "MarkdownRoutingTests.cs uses real file links, back and forward, reload, Save As, invalid files, dropped documents, superseded opening and response guards. Additional races remain."
+      "Verified",
+      "MarkdownRoutingTests.cs and ReaderMarkdownNetwork.WindowsTests.cs cover file delivery, disabled preview, deleted source with a dirty draft, superseded editing, response eligibility, redirect and attachment handling, history, scroll and Save As."
     ],
     "Tests/SearchTests/ImportSidebarsTests.swift": [
       "Partial",
@@ -1238,11 +1238,11 @@
     ],
     "Sources/Search/SessionCookies.swift": [
       "Partial",
-      "SessionCookies.cs archives regular-profile session cookies using Windows user data protection and restores them before the first page. Real WebView2 tests exercise clean restart, profile isolation, partition exclusion, clearing, cookie precedence and saving on the last tab close. SessionCookiesTests.cs also exercises file locks, bounded backoff and unchanged-jar retry. Browser-process failure recovery remains."
+      "SessionCookies.cs and SessionCookiesTests.cs cover protected per-store archives, polling, backoff, age cutoffs, clean process restarts and first-request replay. BrowserProcess.WindowsTests.cs injects a process loss into live tabs. A forced runtime crash remains unverified."
     ],
     "Tests/SearchTests/SessionCookiesTests.swift": [
       "Partial",
-      "SessionCookiesTests.cs covers real WebView2 process restarts, document-start cookie replay, partition exclusion, newer overlapping cookies, private profile exclusion and separate-profile clearing. The file-lock fixture checks preservation of the old archive, temporary file cleanup and independent retry schedules. Browser-process failure recovery remains."
+      "SessionCookiesTests.cs and SiteDataReload.WindowsTests.cs cover age, path and domain overlaps, partitioned and private cookie exclusion, unchanged files, shared restore deadlines, polling, clock jumps, archive write failure, per-site clearing and restart. Abrupt termination remains unverified."
     ],
     "Sources/Search/TabJumps.swift": [
       "Verified",
@@ -1963,6 +1963,26 @@
     "Tests/SearchTests/DevTools/DevToolsFullTests.swift": [
       "Partial",
       "DevToolsFullTests.cs checks console objects and history, network events, redirects, header merging, filters and sorting. Other panels and HAR remain."
+    ],
+    "Tests/SearchTests/DownloadsAnchorTests.swift": [
+      "Verified",
+      "DownloadsVisuals.WindowsTests.cs keeps Buttons at the top enabled through 250, 420 and 250 pixel sidebar widths. The live card follows the visible bottom or top button without covering it."
+    ],
+    "Tests/SearchTests/LocalDownloadServer.swift": [
+      "Verified",
+      "DownloadLifecycleTests.cs and DownloadParity.WindowsTests.cs provide loopback origins with range requests, controlled truncation, cookie checks, concurrent streams, byte comparison and cancellation."
+    ],
+    "Tests/SearchTests/DownloadDragOutTests.swift": [
+      "Partial",
+      "DownloadParity.WindowsTests.cs checks the completed-file drop payload and absent-file case. Native drops into browser file inputs and external targets remain unverified."
+    ],
+    "Tests/SearchTests/DownloadReplaceTests.swift": [
+      "Partial",
+      "DownloadParity.WindowsTests.cs checks the approved name and recovery to a free name for a locked original. Windows uses a same-volume rename and does not yet retain the previous file in the Recycle Bin."
+    ],
+    "Tests/SearchTests/FetchEntryTests.swift": [
+      "Partial",
+      "DownloadTwiceTests.cs, DownloadLifecycleRulesTests.cs and DownloadParity.WindowsTests.cs cover persisted addresses and legacy lists, address menus, stalled transfers, speed and retry. Pending resume and cancellation transitions need further coverage."
     ]
   },
   "settings": {
@@ -2360,15 +2380,15 @@
     ],
     "shield": [
       "Partial",
-      "Built-in and custom rules, paused sites and live updates run in WebView2. The remaining media-specific blocking policies need coverage."
+      "Live site panel changes, built-in and custom rules, paused sites and list status are covered by ShieldSettings.WindowsTests.cs and the filter suite. Media-specific policies and live HTTPS list redirects need coverage."
     ],
     "privacy.clickIDs": [
       "Partial",
-      "ConsumerPrivacy.WindowsTests.cs and AddressTests.cs cover private and regular navigation, skipped requests and escaping. The Windows list is fixed and can differ from WebKit’s current list."
+      "ConsumerPrivacy.WindowsTests.cs verifies cross-origin redirects, private and regular tabs, campaign tags, fragments and POST preservation. Apple’s managed list is unavailable on Windows."
     ],
     "privacy.gpc": [
       "Partial",
-      "ConsumerPrivacy.WindowsTests.cs checks Sec-GPC on frames, workers, downloads and retries. The tested WebView2 worker navigator still lacks the JavaScript signal."
+      "ConsumerPrivacy.WindowsTests.cs exercises toggles during redirects and headers on frames, workers, downloads and retries. Worker JavaScript and new cross-origin frames after a mid-document toggle remain incomplete."
     ],
     "privacy.forget": [
       "Verified",
@@ -3210,7 +3230,7 @@
     ],
     "Downloads and progress controls": [
       "Partial",
-      "Scoped folders, pause and retry, floating views and screenshot discovery are tested. OS dialogs, external drag targets and additional interrupted transfers remain."
+      "WebView2 fixtures cover cross-profile concurrency, pause, cancellation, retry, deletion, replacement, floating views and screenshots. OS dialogs, Recycle Bin recovery and external drops remain."
     ],
     "Local Markdown editing and preview": [
       "Verified",
@@ -3218,7 +3238,7 @@
     ],
     "Remote Markdown preview": [
       "Verified",
-      "MarkdownRoutingTests.cs checks a single response, status and MIME guards, both Markdown types, plain-text URLs, explicit downloads, original source, links and navigation."
+      "MarkdownRoutingTests.cs checks a single response, status and MIME guards, both Markdown types, plain-text URLs, explicit downloads, original source, links and navigation. ReaderMarkdownNetwork.WindowsTests.cs verifies the original response under restrictive page policies."
     ],
     "Reading mode": [
       "Verified",
@@ -3274,7 +3294,7 @@
     ],
     "Developer Tools Lite, Full and their tests": [
       "Partial",
-      "Device Toolbar and local Lighthouse checks run on a live WebView2 tab. Private pages are excluded. Recorder, the full custom developer package and remaining audits are pending."
+      "Inspector.WindowsTests.cs and DeveloperNetwork.WindowsTests.cs exercise inspection, console and history, filters, request details, redirects, failures, cached responses and private isolation. Recorder and remaining audits are pending."
     ],
     "Settings and spaces file transfer": [
       "Verified",
@@ -3298,7 +3318,7 @@
     ],
     "Session-cookie restoration and sign-in policy": [
       "Partial",
-      "SessionCookiesTests.cs verifies a protected, per-profile archive, clean WebView2 process restart, first-document replay, clearing one profile, private exclusion, partition exclusion, newer overlapping cookies and a save when the last tab closes. The packaged app replayed a sign-in after Ctrl+Q and window close and cleared it on fresh startup. SiteDataReload.WindowsTests.cs checks scoped sign-out and archive pruning. Browser process crash recovery remains."
+      "SessionCookiesTests.cs verifies a protected, per-profile archive, clean WebView2 process restart, first-document replay, clearing one profile, private exclusion, partition exclusion, newer overlapping cookies and a save when the last tab closes. The packaged app replayed a sign-in after Ctrl+Q and window close and cleared it on fresh startup. SiteDataReload.WindowsTests.cs checks scoped sign-out and archive pruning. BrowserProcess.WindowsTests.cs checks recovery, deferred background tabs and bounded reloads with simulated loss. A real abrupt process exit remains unverified."
     ],
     "Signed Windows update distribution": [
       "Partial",
