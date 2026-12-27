@@ -7,8 +7,6 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
-    private bool OffersSpaceFolder => Prefs.UsesSpaces && !PrivateWindow && !Transient && !little;
-
     private void AttachColumnMenu(FrameworkElement region, bool strip)
     {
         // A placeholder lets WPF raise ContextMenuOpening on otherwise empty areas.
@@ -88,37 +86,4 @@ internal sealed partial class BrowserWindow
         ((MenuItem)menu.Items[1]).InputGestureText = Prefs.Shortcuts.GetValueOrDefault(reopen.Id, reopen.Default);
         return menu;
     }
-
-    private async void AskFolderFromSpace()
-    {
-        if (!OffersSpaceFolder) return;
-        var space = browser.Space;
-        var next = AnotherSpaceInProfile(space);
-        var detail = next is null ? "This space stays open because it is the last one in its profile." :
-            "Search will save the folder and then close and remove this space." + SeparateStoreNotice(space);
-        if (MessageBox.Show(this, $"Save the pinned and open pages in “{space.Name}” to a bookmarks folder?\n\n{detail}",
-                "Convert space to folder", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) !=
-            MessageBoxResult.OK || closed || browser.Space != space || !OffersSpaceFolder) return;
-        await ConvertActiveSpaceToFolder();
-    }
-
-    internal async Task<bool> ConvertActiveSpaceToFolder()
-    {
-        if (closed || !OffersSpaceFolder) return false;
-        var space = browser.Space;
-        var next = AnotherSpaceInProfile(space);
-        if (next != null && !space.Tabs.ToArray().All(CanCloseDocument)) return false;
-        if (closed || browser.Space != space || Library.AddSpaceBookmarkFolder(space) == null) return false;
-        var storeRemoved = next == null || !browser.Session.Spaces.Contains(next) || await RemoveSpaceFromWindow(space, next);
-        if (!closed)
-        {
-            BookmarksChanged();
-            Status(storeRemoved ? $"“{space.Name}” is in your bookmarks." :
-                $"“{space.Name}” is in your bookmarks. Its separate sign-in store could not be removed.");
-        }
-        return true;
-    }
-
-    private Workspace? AnotherSpaceInProfile(Workspace space) =>
-        browser.Session.Spaces.FirstOrDefault(row => row != space && row.Profile == space.Profile);
 }

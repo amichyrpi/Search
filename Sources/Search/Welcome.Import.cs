@@ -246,7 +246,8 @@ internal static class WelcomeImport
         Add("Vivaldi", local, @"Vivaldi\User Data");
         Add("Chromium", local, @"Chromium\User Data");
         Add("Firefox", roaming, @"Mozilla\Firefox\Profiles", gecko: true);
-        Add("Zen", roaming, @"zen\Profiles", gecko: true);
+        foreach (var zen in ImportZen.Discover(roaming).Profiles.OrderBy(profile => profile.Folder, StringComparer.OrdinalIgnoreCase))
+            if (zen.Places is { } places) found.Add(new Profile($"Zen · {Path.GetFileName(zen.Folder)}", places, places));
         return found;
 
         void Add(string name, string home, string path, bool gecko = false)

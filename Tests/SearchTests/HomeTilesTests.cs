@@ -219,6 +219,33 @@ public sealed class HomeTilesTests
     }
 
     [Fact]
+    public void ImportedFaviconsKeepOnlyBoundedOriginPixelsAcrossLibraryReloads()
+    {
+        var library = new Library();
+        var pixels = new byte[Library.TileIconBytes];
+        for (var index = 0; index < 258; index++)
+        {
+            pixels[0] = (byte)(index % 256);
+            library.RememberImportedFavicon(new Uri($"https://s{index}.example/pin"), pixels);
+        }
+        var restored = JsonSerializer.Deserialize<Library>(JsonSerializer.Serialize(library))!;
+        Assert.Equal(256, restored.ImportedFavicons!.Count);
+        Assert.Null(restored.ImportedFavicon(new Uri("https://s1.example/pin")));
+        var page = new Uri("https://s2.example/another");
+        Assert.Equal(2, restored.ImportedFavicon(page)![0]);
+        Assert.Null(restored.ImportedFavicon(new Uri("http://s2.example/another")));
+        Assert.Null(new Library().ImportedFavicon(page));
+
+        restored.RememberImportedFavicon(new Uri("https://new.example/"), pixels);
+        Assert.Null(restored.ImportedFavicon(page));
+        restored.ImportedFavicons = new() { ["https://s2.example/path"] = Convert.ToBase64String(pixels) };
+        Assert.Null(restored.ImportedFavicons);
+        restored.RememberImportedFavicon(page, pixels);
+        restored.ForgetImportedFavicons();
+        Assert.Null(restored.ImportedFavicons);
+    }
+
+    [Fact]
     public void HeightFollowsRowsAndWidth()
     {
         Assert.Equal(0, HomeTiles.Height([], 44));

@@ -697,6 +697,7 @@ internal sealed partial class BrowserWindow
     private FrameworkElement MakeKeepLine()
     {
         var separator = new Grid { Height = 18, Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, Metrics.tabGap) };
+        AutomationProperties.SetAutomationId(separator, "PinnedRowsDivider");
         var line = Design.Line();
         line.Margin = new Thickness(10, 0, 10, 0);
         line.SnapsToDevicePixels = true;
@@ -752,8 +753,9 @@ internal sealed partial class BrowserWindow
         var list = new StackPanel { Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical };
         var tabs = LocalTabs().Where(item => !item.Pinned || browser.PinUnit(item)[0] == item).ToArray();
         var pinned = tabs.Where(tab => tab.Pinned && (!Prefs.ShowsPinRows || !tab.PinnedAsRow)).ToArray();
-        var listed = tabs.Where(tab => tab.Pinned && tab.PinnedAsRow && Prefs.ShowsListedPinTiles &&
-            (!Prefs.PinFolders || tab.GroupId is null)).ToArray();
+        var showFolders = Prefs.ShowsPinRows && Prefs.PinFolders && browser.Space.Groups.Any(group => group.PinFolder);
+        var listed = Prefs.ShowsListedPinTiles && !showFolders
+            ? tabs.Where(tab => tab.Pinned && tab.PinnedAsRow).ToArray() : [];
         if (horizontal)
         {
             if (!PrivateWindow && !browser.HidesPins) foreach (var pin in Library.SharedPins) list.Children.Add(SharedPinButton(pin));
@@ -786,28 +788,38 @@ internal sealed partial class BrowserWindow
         var groups = browser.Space.Groups.DistinctBy(group => group.Id).ToDictionary(group => group.Id);
         var childrenByGroup = groups.Values.ToLookup(group => group.ParentId);
         var tabsByGroup = rows.ToLookup(tab => tab.GroupId);
-        var showingPinned = !PrivateWindow && !browser.HidesPins && (pinned.Length != 0 || Library.SharedPins.Count != 0 || Prefs.ShowsPinRows);
-        if (!PrivateWindow && !browser.HidesPins && Prefs.ShowsPinRows && Prefs.PinFolders)
-            foreach (var group in childrenByGroup[null].Where(item => item.PinFolder)) AddGroup(group, 0);
-        foreach (var tab in rows)
+        if (!horizontal && !PrivateWindow && !browser.HidesPins && Prefs.ShowsPinRows)
         {
-            if (!tab.Pinned && showingPinned && !horizontal && !icons && !OpeningIcons)
-            {
-                if (Prefs.ShowsPinRows)
-                {
-                    list.Children.Add(MakeKeepLine());
-                }
-                else list.Children.Add(Design.Line());
-                showingPinned = false;
-            }
-            else if (tab.Pinned) showingPinned = true;
+            if (showFolders)
+                foreach (var folder in childrenByGroup[null].Where(item => item.PinFolder)) AddGroup(folder, 0);
+            foreach (var pin in rows.Where(tab => tab.Pinned)) AddRow(pin);
+
+            var tabGroups = childrenByGroup[null].Where(item => !item.PinFolder).ToArray();
+            foreach (var group in tabGroups) AddGroup(group, 0);
+            var loose = rows.Where(tab => !tab.Pinned).ToArray();
+            var hasListedPins = tabs.Any(tab => tab.Pinned && tab.PinnedAsRow);
+            var hasKeptItems = tabs.Any(tab => tab.Pinned) || Library.SharedPins.Count > 0 || tabGroups.Length > 0;
+            if (hasKeptItems && (hasListedPins || loose.Any(tab => tab.GroupId == null && tab.Url != Address.Blank)))
+                list.Children.Add(MakeKeepLine());
+            foreach (var tab in loose) AddRow(tab);
+        }
+        else
+        {
+            if (!horizontal && !icons && !OpeningIcons && !PrivateWindow && !browser.HidesPins &&
+                (pinned.Length != 0 || Library.SharedPins.Count != 0) && rows.Any(tab => !tab.Pinned))
+                list.Children.Add(Design.Line());
+            foreach (var tab in rows) AddRow(tab);
+        }
+
+        void AddRow(Tab tab)
+        {
             if ((!tab.Pinned || Prefs.PinFolders) && tab.GroupId is Guid id && groups.TryGetValue(id, out var group))
             {
                 var parents = new HashSet<Guid> { group.Id };
                 while (group.ParentId is Guid parentId && parents.Add(parentId) && groups.TryGetValue(parentId, out var parent))
                     group = parent;
                 AddGroup(group, 0);
-                continue;
+                return;
             }
             if (addAtTop && !tab.Pinned && newTabSlot < 0) newTabSlot = list.Children.Count;
             if (!AddSplitRow(list, tab)) list.Children.Add(MakeTabRow(tab, compact: icons, pinned: false));

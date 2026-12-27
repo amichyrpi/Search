@@ -546,7 +546,7 @@ internal sealed partial class BrowserWindow
             app.Dirty();
             return;
         }
-        if (Active is not { } target || Address.IsInternal(target.Url)) return;
+        if (Active is not { } target) return;
         if (browser.Space.Panes.Count > 1)
         {
             browser.Separate();
@@ -554,7 +554,7 @@ internal sealed partial class BrowserWindow
             app.Dirty();
             return;
         }
-        SplitWithNewPage(target);
+        if (!Address.IsInternal(target.Url)) SplitWithNewPage(target);
     }
 
     private void SplitWithNewPage(Tab target)
@@ -645,24 +645,8 @@ internal sealed partial class BrowserWindow
 
     private ContextMenu TabMenu(Tab tab)
     {
+        var picked = browser.PickedPinTargets(tab);
         var menu = Design.Menu([
-            (tab.Pinned ? "Unpin tab" : "Pin tab", () =>
-            {
-                if (tab.Private || Address.IsInternal(tab.Url)) return;
-                tab.SetPin(!tab.Pinned);
-                Draw();
-                app.Dirty();
-            }),
-            ("Pin as row", () =>
-            {
-                if (tab.Private || Address.IsInternal(tab.Url)) return;
-                tab.SetPin(true, row: true);
-                Prefs.ListPins = true;
-                Draw();
-                app.Dirty();
-            }),
-            ("Pin in folder…", () => GroupTab(tab, pinned: true)),
-            ("Pin in every space", () => SharePin(tab)),
             ("Rename tab", () => RenameFromMenu(tab)),
             ("Duplicate tab", () => OpenTab(tab.Url, tab.Private)),
             ("Move to new window", () => MoveToWindow(tab)),
@@ -687,6 +671,7 @@ internal sealed partial class BrowserWindow
             ("Close other tabs", () => CloseSet(TabCloseAction.Others, tab)),
             ("Close tab", () => CloseTab(tab))
         ]);
+        AddTabPinCommands(menu, tab, picked);
         AddHomeTileMenu(menu, tab);
         AddSplitTabMenu(menu, tab);
         if (CanOpenInLittleWindow(tab))
@@ -716,7 +701,7 @@ internal sealed partial class BrowserWindow
             menu.Items.Insert(menu.Items.Count - 1, putAway);
         }
         if (tab.IsPin && menu.Items[^1] is MenuItem close) close.IsEnabled = CanCloseTab(tab);
-        if (tab.Pinned)
+        if (tab.Pinned && picked.Length < 2)
         {
             void Add(string name, Action run)
             {
@@ -725,7 +710,7 @@ internal sealed partial class BrowserWindow
                 menu.Items.Insert(0, item);
             }
             Add("Delete pin", () => CloseTab(tab, single: true, deletePin: true));
-            Add("Change letter…", () => EditPinLetter(tab));
+            if (!Prefs.ShowsPinRows || !tab.PinnedAsRow) Add("Change letter…", () => EditPinLetter(tab));
             if (PinIconHome.Away(tab))
             {
                 Add("Replace pinned page with current URL", () =>
@@ -741,16 +726,11 @@ internal sealed partial class BrowserWindow
         return menu;
     }
 
-    private void GroupTab(Tab tab, bool pinned = false)
+    private void GroupTab(Tab tab)
     {
         if (tab.Private || Address.IsInternal(tab.Url)) return;
-        if (pinned && browser.Space.Splits.Any(split => split.Contains(tab.Id)))
-        {
-            Status("A pinned split stays at the top level.");
-            return;
-        }
-        var name = AskText(pinned ? "Pin folder" : "Tab group", browser.Space.Groups.Find(group => group.Id == tab.GroupId)?.Name ?? "");
-        if (name is not null) ApplyTabGroup(tab, name, pinned);
+        var name = AskText("Tab group", browser.Space.Groups.Find(group => group.Id == tab.GroupId)?.Name ?? "");
+        if (name is not null) ApplyTabGroup(tab, name);
     }
 
     private void ShowMainMenu(FrameworkElement anchor)
@@ -958,14 +938,8 @@ internal sealed partial class BrowserWindow
     private async Task<bool> RemoveSpaceFromWindow(Workspace space, Workspace next)
     {
         browser.HandOffSharedPinsBeforeRemoving(space);
-        foreach (var tab in space.Tabs)
-        {
-            RemoveDocument(tab);
-            if (web.Remove(tab.Id, out var engine)) engine.Dispose();
-            privateSites.Remove(tab.Id);
-            tab.Popups.Close();
-        }
-        ChangeSpace(next);
+        foreach (var tab in space.Tabs) ReleasePage(tab);
+        if (browser.Space == space) ChangeSpace(next);
         browser.Session.Spaces.Remove(space);
         app.Fetches.ForgetFolder(space.Id);
         app.SpacesChanged();

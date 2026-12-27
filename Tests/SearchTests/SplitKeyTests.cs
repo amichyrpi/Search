@@ -88,8 +88,6 @@ public sealed class SplitKeyTests
         tabs[1].Private = true;
         browser.ExtendSelection(tabs[1], false);
         Assert.Empty(browser.Selection);
-        tabs[2].Url = Address.Settings;
-        browser.ExtendSelection(tabs[2], false);
         Assert.False(browser.SplitSelection());
         Assert.Empty(browser.Space.Splits);
         Assert.Equal(tabs, browser.Space.Tabs);

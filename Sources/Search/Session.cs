@@ -100,7 +100,7 @@ public sealed partial class Workspace
 
     public Workspace Snapshot()
     {
-        var visible = Tabs.Where(tab => !tab.Private && !Address.IsInternal(tab.Url)).ToList();
+        var visible = Tabs.Where(CanSave).ToList();
         var ids = visible.Select(tab => tab.Id).ToHashSet();
         return new Workspace
         {
@@ -122,7 +122,8 @@ public sealed partial class Workspace
         foreach (var tab in Tabs.Where(tab => tab.IsPin))
         {
             if (tab.Pinned) tab.PinHome ??= tab.Url;
-            if (resetPins && Uri.TryCreate(tab.SharedPinUrl ?? tab.PinHome, UriKind.Absolute, out var home) && Address.IsWebContent(home))
+            if (resetPins && Uri.TryCreate(tab.SharedPinUrl ?? tab.PinHome, UriKind.Absolute, out var home) &&
+                (tab.Pinned ? Address.IsPage(home) : Address.IsWebContent(home)))
             {
                 if (PinIconHome.Away(tab)) tab.Title = tab.PinTitle;
                 tab.Url = home.AbsoluteUri;
@@ -148,7 +149,9 @@ public sealed partial class Workspace
         PinTree.Normalize(this);
     }
 
-    internal bool KeepAtStartup(Tab tab) => !tab.Private && !Address.IsInternal(tab.Url) &&
+    private static bool CanSave(Tab tab) => !tab.Private && (tab.Pinned || !Address.IsInternal(tab.Url));
+
+    internal bool KeepAtStartup(Tab tab) => CanSave(tab) &&
         (tab.IsPin || tab.Name != null || tab.GroupId is Guid id && Groups.Any(group => group.Id == id));
 
     internal bool StartFresh(NewTabPlacement placement)

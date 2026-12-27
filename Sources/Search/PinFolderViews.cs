@@ -447,6 +447,43 @@ internal sealed partial class BrowserWindow
         return menu;
     }
 
+    private void AskForFolderWithPinRows(Tab[] tabs)
+    {
+        if (AskText("New Folder", "New Folder") is { } name && browser.MakeFolderWithPinRows(tabs, name))
+            FolderChanged();
+    }
+
+    private MenuItem? PinRowFolderMenu(Tab[] tabs)
+    {
+        var menu = new MenuItem { Header = "Move to Folder" };
+        var folders = browser.Space.Groups.Where(group => group.PinFolder && !group.IsLive).ToLookup(group => group.ParentId);
+        AddFolders(null, 0);
+        if (tabs.Any(tab => tab.GroupId != null))
+        {
+            if (menu.HasItems) menu.Items.Add(new Separator());
+            menu.Items.Add(SectionMenuItem("Remove from Folder", () => Move(null)));
+        }
+        return menu.HasItems ? menu : null;
+
+        void AddFolders(Guid? parent, int depth)
+        {
+            if (depth >= PinTree.MaxDepth) return;
+            foreach (var folder in folders[parent])
+            {
+                var entry = SectionMenuItem(folder.Name, () => Move(folder));
+                entry.IsEnabled = tabs.Any(tab => tab.GroupId != folder.Id);
+                entry.Margin = new Thickness(depth * 10, 0, 0, 0);
+                menu.Items.Add(entry);
+                AddFolders(folder.Id, depth + 1);
+            }
+        }
+
+        void Move(TabGroup? folder)
+        {
+            if (browser.FilePinRows(tabs, folder)) FolderChanged();
+        }
+    }
+
     private ContextMenu FolderMenu(TabGroup folder, Action rename, Action fold)
     {
         var space = browser.Space;

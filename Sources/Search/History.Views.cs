@@ -50,8 +50,8 @@ internal sealed partial class App
             IEnumerable<Guid> spaces = space.SeparateSignIns ? [space.Id] :
                 ProfileSpaces(profile).Where(item => !item.SeparateSignIns).Select(item => item.Id);
             Prefs.LinkChoices = LinkChooser.Cleared(Prefs.LinkChoices, spaces);
-            TileIcons.Forget(profile);
             var library = Library(profile);
+            TileIcons.Forget(profile, library);
             library.LearnedSearches = [];
             Loot.ForgetAddresses(library.Downloads);
             Fetches.ForgetAddresses(profile);
@@ -418,7 +418,7 @@ internal sealed partial class BrowserWindow
             var target = await StoreProfileAsync(name);
             if (target.IsInPrivateModeEnabled || !target.ProfileName.Equals(name, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The selected browsing data store changed.");
-            await target.ClearBrowsingDataAsync(kinds);
+            await app.ClearSessionSignIn(target, kinds);
         }));
     }
 

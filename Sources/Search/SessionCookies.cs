@@ -1,0 +1,348 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+
+namespace Search.Windows;
+
+internal sealed class SessionCookieArchive(string dataPath)
+{
+    internal static readonly TimeSpan KeepFor = TimeSpan.FromDays(14);
+    private const int MaxCookieCount = 10000;
+    private const int MaxBytes = 8 * 1024 * 1024;
+    private readonly string folder = Path.Combine(dataPath, "SessionCookies");
+    private readonly Dictionary<string, Snapshot> written = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> versions = new(StringComparer.OrdinalIgnoreCase);
+
+    internal sealed record Cookie(string Name, string Value, string Domain, string Path, bool Secure, bool HttpOnly,
+        string? SameSite)
+    {
+        internal Uri? Address => RequestAddress(Domain, Path, Secure);
+
+        internal Dictionary<string, object> ToRequest()
+        {
+            var fields = new Dictionary<string, object>
+            {
+                ["name"] = Name, ["value"] = Value, ["url"] = Address!.AbsoluteUri,
+                ["path"] = Path, ["secure"] = Secure, ["httpOnly"] = HttpOnly
+            };
+            // Leaving domain unset tells Chromium to recreate a host-only cookie.
+            if (Domain.StartsWith('.')) fields["domain"] = Domain;
+            if (SameSite is "Strict" or "Lax" or "None") fields["sameSite"] = SameSite;
+            return fields;
+        }
+    }
+
+    private sealed record Snapshot(DateTimeOffset Saved, Cookie[] Cookies);
+
+    internal async Task Save(CoreWebView2 core, CancellationToken token)
+    {
+        var profile = core.Profile;
+        if (!Accepts(profile)) return;
+        var name = profile.ProfileName;
+        var version = versions.GetValueOrDefault(name);
+        var candidates = await profile.CookieManager.GetCookiesAsync(null).WaitAsync(token);
+        var session = candidates.Where(cookie => cookie.IsSession).ToArray();
+        if (session.Length > MaxCookieCount) { Forget(name); return; }
+
+        // The native cookie list omits partition identity. Re-query its scopes
+        // through this WebView's page endpoint and never copy partitioned cookies.
+        var keys = session.Select(cookie => (cookie.Name, cookie.Value, cookie.Domain, cookie.Path)).ToHashSet();
+        var addresses = session.Select(cookie => RequestAddress(cookie.Domain, cookie.Path, cookie.IsSecure))
+            .OfType<Uri>().Select(address => address.AbsoluteUri).Distinct(StringComparer.Ordinal).ToArray();
+        var found = new Dictionary<(string Domain, string Path, string Name), Cookie>();
+        foreach (var urls in addresses.Chunk(128))
+        {
+            using var reply = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync(
+                "Network.getCookies", JsonSerializer.Serialize(new { urls })).WaitAsync(token));
+            var cookies = reply.RootElement.GetProperty("cookies");
+            foreach (var item in cookies.EnumerateArray())
+            {
+                if (item.GetProperty("session").ValueKind != JsonValueKind.True ||
+                    item.TryGetProperty("partitionKey", out _) ||
+                    item.TryGetProperty("partitionKeyOpaque", out var opaque) && opaque.ValueKind == JsonValueKind.True) continue;
+                var cookie = new Cookie(item.GetProperty("name").GetString() ?? "", item.GetProperty("value").GetString() ?? "",
+                    item.GetProperty("domain").GetString() ?? "", item.GetProperty("path").GetString() ?? "/",
+                    item.GetProperty("secure").GetBoolean(), item.GetProperty("httpOnly").GetBoolean(),
+                    item.TryGetProperty("sameSite", out var sameSite) ? sameSite.GetString() : null);
+                if (cookie.Name.Length != 0 && cookie.Address != null && keys.Contains((cookie.Name, cookie.Value, cookie.Domain, cookie.Path)))
+                    found[(cookie.Domain, cookie.Path, cookie.Name)] = cookie;
+            }
+        }
+
+        token.ThrowIfCancellationRequested();
+        if (version != versions.GetValueOrDefault(name)) return;
+        var snapshot = found.Values.OrderBy(cookie => cookie.Domain, StringComparer.Ordinal)
+            .ThenBy(cookie => cookie.Path, StringComparer.Ordinal).ThenBy(cookie => cookie.Name, StringComparer.Ordinal).ToArray();
+        var saved = new Snapshot(DateTimeOffset.UtcNow, snapshot);
+        if (written.TryGetValue(name, out var previous) && previous.Cookies.SequenceEqual(snapshot)) return;
+        if (snapshot.Length == 0 || !Write(name, saved)) Forget(name);
+        written[name] = saved;
+    }
+
+    internal async Task Restore(CoreWebView2 core, CancellationToken token)
+    {
+        var profile = core.Profile;
+        if (!Accepts(profile)) return;
+        var name = profile.ProfileName;
+        var version = versions.GetValueOrDefault(name);
+        var snapshot = Read(name);
+        if (snapshot is null) return;
+        var age = DateTimeOffset.UtcNow - snapshot.Saved;
+        if (age < TimeSpan.FromMinutes(-1) || age > KeepFor) { Forget(name); return; }
+        written[name] = snapshot;
+        var existing = await profile.CookieManager.GetCookiesAsync(null).WaitAsync(token);
+        var present = existing.ToLookup(cookie => cookie.Name, StringComparer.Ordinal);
+        var cookies = snapshot.Cookies.Where(cookie => cookie.Address != null &&
+            !present[cookie.Name].Any(current => Overlaps(cookie, current.Domain, current.Path)))
+            .Select(cookie => cookie.ToRequest()).ToArray();
+        if (cookies.Length == 0 || version != versions.GetValueOrDefault(name)) return;
+        foreach (var batch in cookies.Chunk(128))
+        {
+            token.ThrowIfCancellationRequested();
+            if (version != versions.GetValueOrDefault(name)) return;
+            await core.CallDevToolsProtocolMethodAsync("Network.setCookies", JsonSerializer.Serialize(new { cookies = batch }))
+                .WaitAsync(token);
+        }
+    }
+
+    private static bool Accepts(CoreWebView2Profile profile) =>
+        !profile.IsInPrivateModeEnabled && Supported(profile.ProfileName);
+
+    private static bool Supported(string name) =>
+        name.Length is > 0 and <= 64 && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
+
+    private static Uri? RequestAddress(string domain, string path, bool secure)
+    {
+        if (string.IsNullOrEmpty(domain) || string.IsNullOrEmpty(path) || !path.StartsWith('/')) return null;
+        var host = domain.TrimStart('.');
+        if (Uri.CheckHostName(host) == UriHostNameType.Unknown) return null;
+        return new UriBuilder(secure ? "https" : "http", host) { Path = path }.Uri;
+    }
+
+    private static bool Overlaps(Cookie saved, string domain, string path)
+    {
+        var one = saved.Domain.TrimStart('.');
+        var two = domain.TrimStart('.');
+        var domains = one.Equals(two, StringComparison.OrdinalIgnoreCase) ||
+            one.EndsWith("." + two, StringComparison.OrdinalIgnoreCase) || two.EndsWith("." + one, StringComparison.OrdinalIgnoreCase);
+        var a = saved.Path.TrimEnd('/') + "/";
+        var b = path.TrimEnd('/') + "/";
+        return domains && (a.StartsWith(b, StringComparison.Ordinal) || b.StartsWith(a, StringComparison.Ordinal));
+    }
+
+    private string Entry(string name) => Path.Combine(folder, name + ".cookies");
+    private static byte[] Scope(string name) => Encoding.UTF8.GetBytes("Search.SessionCookies/v1/" + name.ToUpperInvariant());
+
+    private Snapshot? Read(string name)
+    {
+        if (!File.Exists(Entry(name))) return null;
+        using var entry = File.OpenRead(Entry(name));
+        if (entry.Length is <= 0 or > MaxBytes) return null;
+        var encrypted = new byte[entry.Length];
+        entry.ReadExactly(encrypted);
+        var clear = ProtectedData.Unprotect(encrypted, Scope(name), DataProtectionScope.CurrentUser);
+        try { return JsonSerializer.Deserialize<Snapshot>(clear); }
+        finally { CryptographicOperations.ZeroMemory(clear); }
+    }
+
+    private bool Write(string name, Snapshot snapshot)
+    {
+        var clear = JsonSerializer.SerializeToUtf8Bytes(snapshot);
+        byte[] encrypted;
+        try
+        {
+            if (clear.Length > MaxBytes) return false;
+            encrypted = ProtectedData.Protect(clear, Scope(name), DataProtectionScope.CurrentUser);
+        }
+        finally { CryptographicOperations.ZeroMemory(clear); }
+        if (encrypted.Length > MaxBytes) return false;
+        Directory.CreateDirectory(folder);
+        var temp = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                file.Write(encrypted);
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(temp, Entry(name), overwrite: true);
+            return true;
+        }
+        finally { File.Delete(temp); }
+    }
+
+    internal void Forget(string name)
+    {
+        if (!Supported(name)) return;
+        versions[name] = versions.GetValueOrDefault(name) + 1;
+        written.Remove(name);
+        File.Delete(Entry(name));
+    }
+
+    internal void ForgetAll()
+    {
+        if (!Directory.Exists(folder)) return;
+        foreach (var file in Directory.EnumerateFiles(folder, "*.cookies"))
+            Forget(Path.GetFileNameWithoutExtension(file));
+    }
+
+    internal static bool Unavailable(Exception error) => error is IOException or UnauthorizedAccessException or
+        COMException or InvalidOperationException or ArgumentException or JsonException or CryptographicException or
+        KeyNotFoundException or NotSupportedException or OperationCanceledException or FormatException;
+}
+
+internal sealed partial class App
+{
+    private SessionCookieArchive? sessionCookies;
+    private DispatcherTimer? sessionCookieTimer;
+    private readonly Dictionary<string, DateTimeOffset> sessionCookieActivity = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Task> sessionCookieRestores = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim sessionCookieSaves = new(1, 1);
+    private bool quitting;
+    private bool replaysSessionCookies;
+    private SessionCookieArchive CookieArchive => sessionCookies ??= new(DataPath);
+    internal bool TestSessionSignIns { get; set; }
+    private bool KeepsSessionCookies => (!IsTest || TestSessionSignIns) &&
+        Prefs.RestoreSession && Prefs.StartupMode == StartupMode.ContinueLast;
+
+    internal void StartSessionSignIns(bool restoringWindows)
+    {
+        replaysSessionCookies = restoringWindows && KeepsSessionCookies;
+        if (KeepsSessionCookies) return;
+        try { CookieArchive.ForgetAll(); }
+        catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
+    }
+
+    internal Task RestoreSessionSignIn(CoreWebView2 core, string profile)
+    {
+        if (!replaysSessionCookies || !KeepsSessionCookies || core.Profile.IsInPrivateModeEnabled || core.Profile.ProfileName != profile)
+            return Task.CompletedTask;
+        if (!sessionCookieRestores.TryGetValue(profile, out var restore))
+            sessionCookieRestores[profile] = restore = Restore();
+        return restore;
+
+        async Task Restore()
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            try { await CookieArchive.Restore(core, limit.Token); }
+            catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
+        }
+    }
+
+    internal void QueueSessionCookieSave(string profile)
+    {
+        if (!KeepsSessionCookies || IsExiting || quitting) return;
+        var now = DateTimeOffset.UtcNow;
+        if (sessionCookieActivity.GetValueOrDefault(profile) > now.AddSeconds(59)) return;
+        sessionCookieActivity[profile] = now.AddMinutes(1);
+        if (sessionCookieTimer == null)
+        {
+            sessionCookieTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            sessionCookieTimer.Tick += async (_, _) =>
+            {
+                var cutoff = DateTimeOffset.UtcNow;
+                foreach (var key in sessionCookieActivity.Where(item => item.Value <= cutoff).Select(item => item.Key).ToArray())
+                    sessionCookieActivity.Remove(key);
+                if (sessionCookieActivity.Count == 0) sessionCookieTimer.Stop();
+                await SaveSessionSignIns(all: false);
+            };
+        }
+        sessionCookieTimer.Start();
+    }
+
+    internal bool SavesSignInBeforeDisposing(BrowserWindow owner, TabPage page)
+    {
+        if (!KeepsSessionCookies || quitting || IsExiting || owner.PrivateWindow || owner.Transient ||
+            page.Tab.Private || page.Core is not { } core || windows.Any(window => !window.IsClosed &&
+                window.SessionCookiePages().Any(other => other.RuntimeProfile == page.RuntimeProfile))) return false;
+
+        var profile = page.RuntimeProfile;
+        page.SetVisible(false);
+        page.DisposeForSignInCapture();
+        _ = SaveClosingPage();
+        return true;
+
+        async Task SaveClosingPage()
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try
+            {
+                await sessionCookieSaves.WaitAsync(limit.Token);
+                try
+                {
+                    if (sessionCookieRestores.TryGetValue(profile, out var restore))
+                        await restore.WaitAsync(limit.Token);
+                    if (KeepsSessionCookies) await SaveSessionSignInPage(core, profile, limit.Token);
+                }
+                finally { sessionCookieSaves.Release(); }
+            }
+            catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
+            finally { page.CloseRetainedSignInController(); }
+        }
+    }
+
+    private async Task SaveSessionSignInPage(CoreWebView2? core, string profile, CancellationToken token)
+    {
+        try
+        {
+            if (core != null && core.Profile.ProfileName == profile)
+                await CookieArchive.Save(core, token);
+        }
+        catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
+    }
+
+    internal bool SavesSessionSignInsOnClose(BrowserWindow window) =>
+        KeepsSessionCookies && !quitting && !IsExiting && !IsClosingOneWindowMember(window) &&
+        !window.PrivateWindow && !window.Transient &&
+        (window.SessionCookiePages().Any() || !window.IsTucked && ProfileSiblings(window).Any(other => other.SessionCookiePages().Any()));
+
+    internal async Task SaveSessionSignIns(bool all, BrowserWindow? only = null)
+    {
+        if (!KeepsSessionCookies || !all && sessionCookieSaves.CurrentCount == 0) return;
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try { await sessionCookieSaves.WaitAsync(limit.Token); }
+        catch (OperationCanceledException) { return; }
+        try
+        {
+            var merge = only is { IsTucked: false } ? only.ProfileMergeId : null;
+            var views = windows.Where(window => (only == null || window == only || merge != null && window.ProfileMergeId == merge) &&
+                    !window.IsClosed && !window.PrivateWindow && !window.Transient)
+                .SelectMany(window => window.SessionCookiePages()).DistinctBy(page => page.RuntimeProfile)
+                .Where(page => (all || sessionCookieActivity.ContainsKey(page.RuntimeProfile)) &&
+                    (!sessionCookieRestores.TryGetValue(page.RuntimeProfile, out var restore) || restore.IsCompleted))
+                .ToArray();
+            await Task.WhenAll(views.Select(page => SaveSessionSignInPage(page.Core, page.RuntimeProfile, limit.Token)));
+        }
+        finally { sessionCookieSaves.Release(); }
+    }
+
+    internal async Task ClearSessionSignIn(CoreWebView2Profile profile, CoreWebView2BrowsingDataKinds kinds)
+    {
+        const CoreWebView2BrowsingDataKinds clearing = CoreWebView2BrowsingDataKinds.Cookies |
+            CoreWebView2BrowsingDataKinds.AllSite | CoreWebView2BrowsingDataKinds.AllProfile;
+        if (!profile.IsInPrivateModeEnabled && (kinds & clearing) != 0)
+        {
+            var name = profile.ProfileName;
+            if (sessionCookieRestores.TryGetValue(name, out var restore)) await restore;
+            ForgetSessionSignIn(name);
+            try { await profile.ClearBrowsingDataAsync(kinds); }
+            finally { ForgetSessionSignIn(name); }
+        }
+        else await profile.ClearBrowsingDataAsync(kinds);
+    }
+
+    internal void ForgetSessionSignIn(string profile)
+    {
+        try { CookieArchive.Forget(profile); }
+        catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
+    }
+}
+
+internal sealed partial class BrowserWindow
+{
+    internal IEnumerable<TabPage> SessionCookiePages() =>
+        web.Values.Where(page => !page.Tab.Private && !page.IsDisposed && page.Core is not null);
+}

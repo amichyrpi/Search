@@ -303,7 +303,11 @@ public static class ImportSidebars
         return new Sidebar(result);
     });
 
-    public sealed record Sidebar(IReadOnlyList<Workspace> Spaces, IReadOnlyDictionary<string, string>? ProfileNames = null);
+    public sealed record Sidebar(IReadOnlyList<Workspace> Spaces, IReadOnlyDictionary<string, string>? ProfileNames = null)
+    {
+        // An Arc profile can have favorites before it has any spaces of its own.
+        internal IReadOnlyList<Tab>? LooseFavorites { get; init; }
+    }
 
     internal sealed class Profiles
     {
@@ -320,9 +324,19 @@ public static class ImportSidebars
     }
 
     public static SpacesResult BrowserSpaces(Sidebar source, WindowSession destination, IEnumerable<Workspace> otherSpaces,
-        Func<string, Library> library, Preferences prefs)
+        Func<string, Library> library, Preferences prefs, Action<Workspace?, Workspace>? landed = null)
     {
         var current = destination.Spaces.Find(space => space.Id == destination.SpaceId);
+        if (source.Spaces.Count == 0 && source.LooseFavorites is { Count: > 0 } favorites && current != null)
+        {
+            var space = new SpacesExport.Space(current.Name)
+            {
+                Pins = favorites.Select(tab => new SpacesExport.Pin(tab.Title ?? tab.Label, tab.Url, false, null)).ToList()
+            };
+            var (pins, _) = MergeWorkspace(space, current, [], new Workspace { Tabs = favorites.ToList() });
+            landed?.Invoke(null, current);
+            return new(0, pins, 0, current);
+        }
         var single = source.Spaces.Count == 1 && source.Spaces[0].Profile == "Default" && !prefs.UsesSpaces ? current : null;
         if (single != null && single.Name == "Personal" && single.Icon == null && single.Color.Length == 0 && single.Gradient == null)
         {
@@ -358,12 +372,12 @@ public static class ImportSidebars
             }
             profiles.Add(new SpacesExport.Profile(source.ProfileNames?.GetValueOrDefault(key) ?? key, [], targets));
         }
-        return SearchSpaces(new SpacesExport.Bundle(profiles), destination, otherSpaces, library, false, bySource);
+        return SearchSpaces(new SpacesExport.Bundle(profiles), destination, otherSpaces, library, false, bySource, landed);
     }
 
     public static SpacesResult SearchSpaces(SpacesExport.Bundle bundle, WindowSession destination,
         IEnumerable<Workspace> otherSpaces, Func<string, Library> library, bool showSharedPins,
-        IReadOnlyDictionary<SpacesExport.Space, Workspace>? sources = null)
+        IReadOnlyDictionary<SpacesExport.Space, Workspace>? sources = null, Action<Workspace?, Workspace>? landed = null)
     {
         var oldHome = destination.Spaces.FirstOrDefault();
         var currentProfile = destination.Spaces.FirstOrDefault(space => space.Id == destination.SpaceId)?.Profile ?? "Default";
@@ -413,9 +427,11 @@ public static class ImportSidebars
                 }
                 targets.Add(target);
                 first ??= target;
-                var (pins, tabs) = MergeWorkspace(space, target, shared, sources?.GetValueOrDefault(space));
+                var original = sources?.GetValueOrDefault(space);
+                var (pins, tabs) = MergeWorkspace(space, target, shared, original);
                 totalPins += pins;
                 totalTabs += tabs;
+                landed?.Invoke(original, target);
             }
         }
 

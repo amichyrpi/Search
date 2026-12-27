@@ -108,7 +108,7 @@ internal sealed partial class BrowserWindow
         CloseStack(item.Id);
         RemoveDocument(item);
         ForgetSwitcherPreview(item.Id);
-        if (web.Remove(item.Id, out var target)) target.Dispose();
+        if (web.Remove(item.Id, out var target) && !app.SavesSignInBeforeDisposing(this, target)) target.Dispose();
         item.Suspended = false;
         privateSites.Remove(item.Id);
         item.Popups.Close();

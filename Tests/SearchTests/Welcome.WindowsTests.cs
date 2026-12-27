@@ -155,6 +155,9 @@ internal static partial class SmokeTest
                     await Layout();
                     var outline = VisualChildren(window).OfType<Border>().Single(item =>
                         AutomationProperties.GetAutomationId(item) == "FloatingAddressField");
+                    // Sample the resting palette even if the pointer happens to be over the field.
+                    outline.IsHitTestVisible = false;
+                    await Layout();
                     var content = (FrameworkElement)window.Content;
                     var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)content.ActualWidth,
                         (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
@@ -180,6 +183,7 @@ internal static partial class SmokeTest
                     Sample(outline, outline.ActualWidth * .8, outline.ActualHeight / 2, 25, "Address fill");
                     Check(outline.BorderBrush is SolidColorBrush { Color.R: 42, Color.G: 42, Color.B: 42 },
                         "The dark address edge is subtler than other dividers.");
+                    outline.IsHitTestVisible = true;
                     window.RunShortcut(Key.Escape, ModifierKeys.None);
                     await Layout();
                 }

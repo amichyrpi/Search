@@ -548,7 +548,7 @@ public sealed partial class Browser
         if (Selection.Count is < 2 or > SplitLayout.Limit) return null;
         var picked = SelectionOrder().Where(tab => Selection.Contains(tab.Id)).ToArray();
         if (picked.Length != Selection.Count ||
-            picked.Any(tab => tab.Private != picked[0].Private || Address.IsInternal(tab.Url)) ||
+            picked.Any(tab => tab.Private != picked[0].Private) ||
             Space.Splits.Any(split => picked.All(tab => split.Contains(tab.Id)))) return null;
         return picked;
     }

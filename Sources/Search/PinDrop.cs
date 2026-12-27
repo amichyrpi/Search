@@ -91,6 +91,56 @@ public static class PinDrop
 
 public sealed partial class Browser
 {
+    public Tab[] PickedPinTargets(Tab anchor) => Selection.Contains(anchor.Id)
+        ? SelectionOrder().Where(tab => Selection.Contains(tab.Id)).ToArray() : [];
+
+    private bool CanSetLocalPin(Tab tab, bool pinned) => Space.Tabs.Contains(tab) && !tab.Private &&
+        tab.SharedPinUrl is null && tab.Pinned != pinned;
+
+    private static bool IsPinWebPage(Tab tab) => tab.Url != Address.Blank &&
+        Uri.TryCreate(tab.Url, UriKind.Absolute, out var address) && Address.IsWebContent(address);
+
+    private Tab[]? PinnableSplit(Tab tab)
+    {
+        if (SplitOf(tab) is not { Count: >= 2 } split) return null;
+        var members = SplitMembers(tab);
+        return members.Length == split.Count && members.All(member => CanSetLocalPin(member, pinned: true) &&
+            (IsPinWebPage(member) || Address.IsInternal(member.Url))) ? members : null;
+    }
+
+    public bool CanPinSplit(Tab tab) => PinnableSplit(tab) != null;
+
+    public bool CanChangePins(Tab[] tabs, bool pinned) => tabs.Length > 0 && (pinned
+        ? tabs.Length == 1 && CanPinSplit(tabs[0]) || tabs.All(tab => CanSetLocalPin(tab, pinned: true) && IsPinWebPage(tab))
+        : tabs.SelectMany(PinUnit).All(tab => CanSetLocalPin(tab, pinned: false)));
+
+    public bool SetPins(Tab[] tabs, bool pinned, bool listed = false)
+    {
+        if (listed && !prefs.ShowsPinRows || !CanChangePins(tabs, pinned)) return false;
+        Tab[] moving;
+        if (pinned)
+        {
+            var plans = tabs.Select(tab => (Tab: tab, Split: PinnableSplit(tab))).ToArray();
+            foreach (var (tab, split) in plans)
+                if (split == null) RemoveSplitMember(tab);
+            moving = plans.SelectMany(plan => plan.Split ?? [plan.Tab]).Distinct().ToArray();
+        }
+        else moving = tabs.SelectMany(PinUnit).Distinct().ToArray();
+        var previous = moving.Select(tab => tab.GroupId).ToArray();
+        foreach (var tab in moving) tab.SetPin(pinned, listed);
+        ForgetCloseUndo();
+        ForgetSplitUndo();
+        RemoveEmptyGroups(previous);
+        Selection.Clear();
+        return true;
+    }
+
+    public bool CanChangePinDisplay(Tab tab) => prefs.ShowsPinRows && tab.Pinned && !tab.Private &&
+        tab.SharedPinUrl is null && Space.Tabs.Contains(tab) && SplitOf(tab) == null;
+
+    public bool ChangePinDisplay(Tab tab, bool listed) => CanChangePinDisplay(tab) && tab.PinnedAsRow != listed &&
+        DropTab(tab, listed ? DropZone.Listed : DropZone.Squares, listed ? 0 : int.MaxValue);
+
     public IReadOnlyList<Tab> PinUnit(Tab tab)
     {
         var ids = Space.Splits.Find(split => split.Contains(tab.Id));

@@ -75,9 +75,14 @@ internal sealed partial class TabPage : IDisposable
         control.AllowExternalDrop = false;
         control.DefaultBackgroundColor = Design.WebBackground(app.Prefs.Look);
         control.GotKeyboardFocus += (_, _) => this.owner.PageFocused(this);
-        control.MouseDown += (_, _) => this.owner.PageFocused(this);
+        control.MouseDown += (_, _) =>
+        {
+            this.owner.PageFocused(this);
+            if (!Tab.Private && !this.owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile);
+        };
         control.PreviewMouseWheel += (_, args) =>
         {
+            if (!Tab.Private && !this.owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile);
             if (TryWheelZoom(args.Delta, Keyboard.Modifiers, args.StylusDevice is not null)) args.Handled = true;
             else if (TryGlide(args)) args.Handled = true;
         };
@@ -106,7 +111,12 @@ internal sealed partial class TabPage : IDisposable
             await control.EnsureCoreWebView2Async(app.Runtime, options);
             if (disposed || Core is not { } core) return;
             core.Settings.AreHostObjectsAllowed = false;
-            if (!Tab.Private) await owner.PrepareSharedSignInsAsync(Profile, runtimeProfile);
+            if (!Tab.Private)
+            {
+                if (!owner.Transient && !IsPeek) await app.RestoreSessionSignIn(core, runtimeProfile);
+                if (disposed) return;
+                await owner.PrepareSharedSignInsAsync(Profile, runtimeProfile);
+            }
             if (disposed) return;
             core.Settings.IsWebMessageEnabled = true;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
@@ -154,6 +164,7 @@ internal sealed partial class TabPage : IDisposable
                 if (!IsPeek) ForgetPlayer();
                 else if (mainMedia is { } media) ClearMediaDocument(media);
                 privacyNavigation.DocumentLoaded(args.NavigationId);
+                if (!Tab.Private && !owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile);
                 StartKnownDusk();
                 // WebView2 reports milestones for the main document and has no estimated progress value.
                 if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad((args.NavigationId, .33));
@@ -164,8 +175,9 @@ internal sealed partial class TabPage : IDisposable
                 if (args.NavigationId == currentNavigationId && Source is { } source &&
                     ImageBackdrop.NeedsCheck(RemoteMarkdown.ContentType(this, source)))
                     _ = Execute(ImageBackdrop.DocumentStart);
+                // Arm the fallback on categories and results too. They can open listings without a new document.
                 if (args.NavigationId == currentNavigationId && OffersStoreInstall &&
-                    Source is { } listing && ExtensionStore.ListingId(listing, listing) != null)
+                    ExtensionStore.IsStoreSource(Source))
                     _ = Execute(ExtensionStore.DocumentStart(channel));
                 if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad(null);
                 owner.LittleNavigationCommitted(this);
@@ -179,6 +191,7 @@ internal sealed partial class TabPage : IDisposable
             };
             core.SourceChanged += (_, args) =>
             {
+                StoreLocationRevision++;
                 RefreshDeveloperMode();
                 if (args.IsNewDocument)
                 {
@@ -447,6 +460,8 @@ internal sealed partial class TabPage : IDisposable
             args.Cancel = true;
             return;
         }
+        // A pending document navigation also invalidates the consent tied to the current address.
+        StoreLocationRevision++;
         if (!IsPeek && currentNavigationId != 0 && !args.IsRedirected &&
             args.NavigationKind == CoreWebView2NavigationKind.NewDocument)
             owner.StartedNewPage(Tab);
@@ -738,9 +753,9 @@ internal sealed partial class TabPage : IDisposable
             if (kind.GetString() == "storeAdd" && OffersStoreInstall && ExtensionStore.ListingId(Source, from) is { } id)
             {
                 var storeOwner = owner;
-                var navigation = currentNavigationId;
+                var revision = StoreLocationRevision;
                 // Leave the WebView2 callback before opening a modal confirmation.
-                _ = storeOwner.Dispatcher.BeginInvoke(() => _ = storeOwner.InstallStoreExtension(this, id, navigation));
+                _ = storeOwner.Dispatcher.BeginInvoke(() => _ = storeOwner.InstallStoreExtension(this, id, revision));
             }
             else if (kind.GetString() == "press" && PopupGestureRelay.Read(value) is { } press)
                 Gesture.Record(PopupGesture.Origin(from), press.Kind, PopupGesture.Now, true,
@@ -966,7 +981,15 @@ internal sealed partial class TabPage : IDisposable
         owner.PageChanged(this);
     }
 
-    public void Dispose()
+    public void Dispose() => Dispose(retainController: false);
+
+    // Tear down the tab immediately. The controller stays alive briefly to
+    // finish a bounded cookie read when this was the profile's last page.
+    internal void DisposeForSignInCapture() => Dispose(retainController: true);
+
+    internal void CloseRetainedSignInController() => control.Dispose();
+
+    private void Dispose(bool retainController)
     {
         if (disposed) return;
         owner.ForgetFullScreen(this);
@@ -990,6 +1013,6 @@ internal sealed partial class TabPage : IDisposable
         CancelPermission();
         Tab.PlayingAudio = false;
         lastPreview = null;
-        control.Dispose();
+        if (!retainController) control.Dispose();
     }
 }

@@ -13,14 +13,20 @@ internal static partial class SmokeTest
         foreach (var value in new[] { "", "text with a dot.example", "localhost", ".example.test", "file:///C:/test", "javascript:alert(1)", "https://user:pass@example.test/" })
             Check(BrowserWindow.ColumnPasteTarget(value) == null, "The column menu does not offer a search or local-file paste.");
 
-        var saved = (app.Prefs.UsesSpaces, app.Prefs.PinFolders, app.Prefs.Layout, app.Prefs.Sidebar);
-        app.Prefs.UsesSpaces = app.Prefs.PinFolders = true;
+        var saved = (app.Prefs.UsesSpaces, app.Prefs.PinFolders, app.Prefs.Layout, app.Prefs.Sidebar, app.Prefs.SpacesSpread);
+        app.Prefs.UsesSpaces = app.Prefs.PinFolders = app.Prefs.SpacesSpread = true;
         app.Prefs.Layout = TabLayout.Sidebar;
         app.Prefs.Sidebar = SidebarState.Full;
         var profile = "Profile-" + Guid.NewGuid().ToString("N");
         var first = new Workspace { Name = "Research", Profile = profile, SeparateSignIns = true };
         var next = new Workspace { Name = "Reference", Profile = profile };
-        var window = app.OpenWindow(new WindowSession { Spaces = [first, next], SpaceId = first.Id });
+        var pin = new Tab { Name = "Parked pin", Url = origin + "/parked-away", PinHome = origin + "/parked-home",
+            Pinned = true, PinnedAsRow = true };
+        var open = new Tab { Name = "Parked page", Url = origin + "/parked-page" };
+        var parked = new Workspace { Name = "Parked research", Profile = profile, Tabs = [open, pin], ActiveId = open.Id };
+        var window = app.OpenWindow(new WindowSession { Spaces = [first, next, parked], SpaceId = first.Id });
+        T Find<T>(string name) where T : FrameworkElement => VisualChildren(window).OfType<T>().Single(item =>
+            item.IsVisible && AutomationProperties.GetName(item) == name);
         try
         {
             await Idle(window, token);
@@ -45,6 +51,17 @@ internal static partial class SmokeTest
             await WaitFor(window.GetPage(tab), "/column-menu", token);
 
             var library = app.Library(profile);
+            var page = window.GetPage(tab);
+            window.ShowSpacesSpread();
+            await Idle(window, token);
+            var parkedHeading = Find<Button>("Go to Parked research");
+            Check(Labels(parkedHeading.ContextMenu).Contains("Convert “Parked research” to Folder…"),
+                "The parked space's own spread menu offers conversion.");
+            Check(await window.ConvertSpaceToFolder(parked) && !window.SpaceRows.Contains(parked) &&
+                window.Active == tab && window.GetPage(tab) == page &&
+                library.BookmarkTree().First().Children.Select(node => node.Site?.Url).SequenceEqual([pin.PinHome, open.Url]),
+                "Converting a parked space saves pin homes before loose pages and preserves the foreground controller.");
+            window.CloseSpacesSpread();
             var options = app.Runtime.CreateCoreWebView2ControllerOptions();
             options.ProfileName = first.SignInStore(profile);
             var controller = await app.Runtime.CreateCoreWebView2ControllerAsync(new WindowInteropHelper(window).Handle, options)
@@ -54,7 +71,7 @@ internal static partial class SmokeTest
             controller.CoreWebView2.Profile.Deleted += (_, _) => deleted.TrySetResult();
             try
             {
-                Check(await window.ConvertActiveSpaceToFolder() && window.ActiveProfileSpace.Id == next.Id &&
+                Check(await window.ConvertSpaceToFolder(first) && window.ActiveProfileSpace.Id == next.Id &&
                     window.SpaceRows.All(row => row.Id != first.Id), "Conversion keeps the folder before removing the old space.");
                 await deleted.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
             }
@@ -71,19 +88,45 @@ internal static partial class SmokeTest
             await File.WriteAllTextAsync(file, "A local bookmark", token);
             var fileAddress = new Uri(file).AbsoluteUri;
             window.OpenTab(fileAddress);
-            Check(await window.ConvertActiveSpaceToFolder() && window.ActiveProfileSpace.Id == next.Id &&
+            Check(await window.ConvertSpaceToFolder(next) && window.ActiveProfileSpace.Id == next.Id &&
                 library.BookmarkTree().First().Label == "Reference", "Converting the last space keeps it open and saves the folder.");
             var folder = library.BookmarkTree().First();
-            Check(window.ConvertBookmarkFolderToSpace(library, folder, "Recovered reference") &&
-                window.ActiveProfileSpace.Name == "Recovered reference" &&
+            await ShowCard();
+            var input = Find<TextBox>("New space name");
+            Check(input.Text == folder.Label && VisualChildren(window).OfType<TextBlock>().Any(label =>
+                label.IsVisible && label.Text == folder.Label), "The creation card starts with the folder name and identifies its source.");
+            Find<Button>("Cancel new space").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(library.BookmarkTree().Any(node => node.Path == folder.Path) && window.SpaceRows.Count == 1,
+                "Cancel leaves the folder and current space intact.");
+
+            await ShowCard();
+            Find<TextBox>("New space name").Text = "Recovered reference";
+            Find<RadioButton>("Signed out").IsChecked = true;
+            var iconPicker = Find<Button>("Choose space icon");
+            iconPicker.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var choices = PresentationSource.CurrentSources.OfType<PresentationSource>()
+                .SelectMany(source => VisualChildren(source.RootVisual)).OfType<ContextMenu>()
+                .Single(menu => menu.IsOpen && menu.PlacementTarget == iconPicker);
+            choices.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Code"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            choices.IsOpen = false;
+            Find<Button>("Create space from folder").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(window.ActiveProfileSpace is { Name: "Recovered reference", SeparateSignIns: true,
+                    Icon: "chevron.left.forwardslash.chevron.right" } &&
                 window.ActiveProfileSpace.Tabs.Any(t => t.PinnedAsRow && t.PinHome == fileAddress) &&
                 !library.BookmarkTree().Any(node => node.Path == folder.Path),
-                "A local file round trips into a pinned row before the source folder is removed.");
+                "Create applies the name, icon and sign-in choice, then replaces the source folder with pinned rows.");
+
+            async Task ShowCard()
+            {
+                window.ShowBookmarkSpaceCard(library, folder);
+                await Idle(window, token);
+            }
         }
         finally
         {
             window.CloseRequested();
-            (app.Prefs.UsesSpaces, app.Prefs.PinFolders, app.Prefs.Layout, app.Prefs.Sidebar) = saved;
+            (app.Prefs.UsesSpaces, app.Prefs.PinFolders, app.Prefs.Layout, app.Prefs.Sidebar, app.Prefs.SpacesSpread) = saved;
         }
     }
 }

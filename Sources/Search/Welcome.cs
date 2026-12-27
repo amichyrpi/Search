@@ -325,7 +325,14 @@ internal sealed partial class WelcomePanel : Grid
             arc.Children.Clear();
             FrameworkElement action;
             if (arcMessage != null && Prefs.CanUndoArc())
-                action = Design.Pill("Undo", () => { Prefs.UndoArc(); arcMessage = null; Apply(focusArc: true); });
+                action = Design.Pill("Undo", () =>
+                {
+                    var spacesWereEnabled = Prefs.UsesSpaces;
+                    Prefs.UndoArc();
+                    app.ApplySpacesAvailability(spacesWereEnabled);
+                    arcMessage = null;
+                    Apply(focusArc: true);
+                });
             else if (Prefs.LooksLikeArc()) action = Copy("Set up like Arc", 12, "Faint");
             else action = Design.Pill("Set Up Like Arc", () =>
             {

@@ -25,6 +25,8 @@ internal static partial class SmokeTest
         var a = Sample("/profile-a");
         var b = Sample("/profile-b");
         var test = app.OpenWindow(new WindowSession { SpaceId = a.Id, Spaces = [a, b] });
+        var archive = new SessionCookieArchive(app.DataPath);
+        string SavedProfile(string name) => Path.Combine(app.DataPath, "SessionCookies", name + ".cookies");
         BrowserWindow? privateWindow = null;
         try
         {
@@ -64,8 +66,15 @@ internal static partial class SmokeTest
             Check(prefs.KeepsSignIns && second.Core!.Profile.PreferredTrackingPreventionLevel == Prevention.Balanced &&
                 page.Core.Profile.PreferredTrackingPreventionLevel == Prevention.Strict,
                 "Returning to Balanced leaves private tabs protected.");
+            await archive.Save(first.Core!, token);
+            await archive.Save(second.Core!, token);
+            await archive.Save(page.Core!, token);
+            Check(File.Exists(SavedProfile(a.Profile)) && File.Exists(SavedProfile(b.Profile)) &&
+                !File.Exists(SavedProfile(page.Core!.Profile.ProfileName)), "Only regular profiles are archived.");
             Check(!await test.ClearProfileCookies(a.Profile), "A stale prompt cannot clear an unrelated profile.");
             Check(await test.ClearProfileCookies(b.Profile), "The selected profile accepts cookie clearing.");
+            Check(File.Exists(SavedProfile(a.Profile)) && !File.Exists(SavedProfile(b.Profile)),
+                "Clearing cookies removes the selected profile's session archive.");
             Check(await second.Execute("document.cookie === '' && localStorage.getItem('test-item') === 'kept'") == "true" &&
                 await first.Execute("document.cookie === 'onlyA=1'") == "true",
                 "Cookie clearing preserves local storage and the other profile's cookies.");
@@ -73,6 +82,8 @@ internal static partial class SmokeTest
         finally
         {
             prefs.KeepsSignIns = saved;
+            archive.Forget(a.Profile);
+            archive.Forget(b.Profile);
             if (privateWindow?.IsClosed == false) privateWindow.CloseRequested();
             if (!test.IsClosed) test.CloseRequested();
             app.ClearHistory(a.Profile);
@@ -80,11 +91,52 @@ internal static partial class SmokeTest
             app.PreferencesChanged();
         }
 
+        await ExerciseLastPageCookieSave(app, origin, token);
         await ProbeSessionRestart(app, window, new Uri(origin + "/native-session"), token);
     }
 
-    // Characterize this runtime's native behavior without copying a cookie into Search.
-    // Use two distinct WebView2 browser processes, both confined to a brand-new test folder.
+    private static async Task ExerciseLastPageCookieSave(App app, string origin, CancellationToken token)
+    {
+        var saved = (app.Prefs.KeepWindowOpen, app.Prefs.CloseWindowWithPage, app.Prefs.RestoreSession, app.Prefs.StartupMode);
+        var profile = "Profile-" + Guid.NewGuid().ToString("N");
+        var tab = new Tab { Url = origin + "/last-cookie-page" };
+        var space = new Workspace { Profile = profile, Tabs = [tab], ActiveId = tab.Id };
+        var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] });
+        try
+        {
+            app.Prefs.KeepWindowOpen = true;
+            app.Prefs.RestoreSession = true;
+            app.Prefs.StartupMode = StartupMode.ContinueLast;
+            var page = window.GetPage(tab);
+            await WaitFor(page, "/last-cookie-page", token);
+            app.TestSessionSignIns = true;
+            Check(await page.Execute("document.cookie='finalTabMarker=1; Path=/'; document.cookie.includes('finalTabMarker=1')") == "true",
+                "The isolated last page has a new session cookie.");
+            var file = Path.Combine(app.DataPath, "SessionCookies", profile + ".cookies");
+            Check(!File.Exists(file) && window.RunShortcut(Key.W, ModifierKeys.Control),
+                "Ctrl+W closes the last live cookie page before periodic capture has started.");
+            await Idle(window, token);
+            Check(page.IsDisposed, "The browser tears down the closed tab while finishing the cookie read.");
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (!File.Exists(file) && timer.Elapsed < TimeSpan.FromSeconds(4)) await Task.Delay(20, token);
+            Check(File.Exists(file), "The last live page archives its sign-in before the controller is disposed.");
+        }
+        finally
+        {
+            app.TestSessionSignIns = false;
+            app.ForgetSessionSignIn(profile);
+            if (!window.IsClosed) window.CloseRequested();
+            app.Prefs.KeepWindowOpen = saved.KeepWindowOpen;
+            if (saved.CloseWindowWithPage) app.Prefs.CloseWindowWithPage = true;
+            app.Prefs.RestoreSession = saved.RestoreSession;
+            app.Prefs.StartupMode = saved.StartupMode;
+            app.ClearHistory(profile);
+            app.PreferencesChanged();
+        }
+    }
+
+    // Compare the runtime behavior and archive replay across cold WebView2
+    // launches, each confined to a disposable environment.
     private static async Task ProbeSessionRestart(App app, BrowserWindow window, Uri address, CancellationToken token)
     {
         Check(app.IsTest && address.IsLoopback && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER")),
@@ -94,7 +146,8 @@ internal static partial class SmokeTest
         var root = Path.Combine(app.DataPath, "session-probe-" + Guid.NewGuid().ToString("N"));
         var hwnd = new WindowInteropHelper(window).EnsureHandle();
 
-        async Task<bool> Launch(bool seed)
+        var archive = new SessionCookieArchive(Path.Combine(root, "Archive"));
+        async Task<string?> Launch(bool seed, bool replay = false, bool rotate = false)
         {
             var session = await CoreWebView2Environment.CreateAsync(userDataFolder: root,
                 options: new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = true }).WaitAsync(token);
@@ -110,6 +163,15 @@ internal static partial class SmokeTest
                 controller.IsVisible = false;
                 var core = controller.CoreWebView2;
                 Tracking.Apply(core.Profile, app.Prefs);
+                if (rotate)
+                {
+                    var jar = core.Profile.CookieManager;
+                    var newer = jar.CreateCookie("sessionMarker", "rotated", address.IdnHost, "/");
+                    newer.Expires = DateTime.UtcNow.AddMinutes(10);
+                    jar.AddOrUpdateCookie(newer);
+                }
+                if (!seed && replay) await archive.Restore(core, token);
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.cookieAtStart = document.cookie;");
                 var loaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 core.NavigationCompleted += (_, args) => loaded.TrySetResult(args.IsSuccess && core.Source == address.AbsoluteUri);
                 core.Navigate(address.AbsoluteUri);
@@ -121,12 +183,38 @@ internal static partial class SmokeTest
                         document.cookie = 'persistentMarker=1; Path=/; Max-Age=600';
                         localStorage.setItem('restartMarker','1');
                         """).WaitAsync(token);
+                    if (replay)
+                    {
+                        var response = await core.CallDevToolsProtocolMethodAsync("Network.setCookie",
+                            System.Text.Json.JsonSerializer.Serialize(new
+                            {
+                                name = "fixturePartition", value = "synthetic", url = address.AbsoluteUri,
+                                secure = true, sameSite = "None",
+                                partitionKey = new { topLevelSite = $"{address.Scheme}://{address.IdnHost}", hasCrossSiteAncestor = false }
+                            })).WaitAsync(token);
+                        using var result = System.Text.Json.JsonDocument.Parse(response);
+                        Check(result.RootElement.GetProperty("success").GetBoolean() &&
+                            (await core.Profile.CookieManager.GetCookiesAsync(null).WaitAsync(token))
+                            .Any(cookie => cookie.Name == "fixturePartition"), "The disposable profile has a partitioned session cookie.");
+                        await archive.Save(core, token);
+                        var file = Path.Combine(root, "Archive", "SessionCookies", "SessionProbe.cookies");
+                        Check(File.Exists(file) && !System.Text.Encoding.UTF8.GetString(await File.ReadAllBytesAsync(file, token))
+                            .Contains("sessionMarker", StringComparison.Ordinal), "The session archive protects its contents on disk.");
+                    }
                 }
                 Check(await core.ExecuteScriptAsync("""
                     localStorage.getItem('restartMarker') === '1' &&
                         document.cookie.split('; ').includes('persistentMarker=1')
                     """).WaitAsync(token) == "true", "The native probe's persistent control survives a normal shutdown.");
-                return await core.ExecuteScriptAsync("document.cookie.split('; ').includes('sessionMarker=1')").WaitAsync(token) == "true";
+                if (!seed && replay)
+                {
+                    Check(await core.ExecuteScriptAsync("!document.cookie.includes('fixturePartition')").WaitAsync(token) == "true",
+                        "Restoration never broadens a partitioned cookie into a first-party cookie.");
+                    return await core.ExecuteScriptAsync("window.cookieAtStart.split('; ').find(x => x.startsWith('sessionMarker=')) ?? null")
+                        .WaitAsync(token);
+                }
+                return await core.ExecuteScriptAsync("document.cookie.split('; ').find(x => x.startsWith('sessionMarker=')) ?? null")
+                    .WaitAsync(token);
             }
             finally
             {
@@ -136,8 +224,16 @@ internal static partial class SmokeTest
             }
         }
 
-        Check(await Launch(true), "The disposable session marker was present before shutdown.");
-        var restored = await Launch(false);
+        Check(await Launch(true) == "\"sessionMarker=1\"", "The disposable session marker was present before shutdown.");
+        var restored = await Launch(false) == "\"sessionMarker=1\"";
+        await Launch(true, replay: true);
+        Check(await Launch(false, replay: true) == "\"sessionMarker=1\"",
+            "A clean WebView2 restart brings the saved session cookie back before document start.");
+        Check(await Launch(false, replay: true, rotate: true) == "\"sessionMarker=rotated\"",
+            "A newer overlapping cookie takes priority over an archived session value.");
+        archive.ForgetAll();
+        Check(!File.Exists(Path.Combine(root, "Archive", "SessionCookies", "SessionProbe.cookies")),
+            "Starting fresh removes the saved session cookie archive.");
         var report = Path.Combine(app.DataPath, "session-cookie-probe.txt");
         Check(!File.Exists(report) || !File.GetAttributes(report).HasFlag(FileAttributes.ReparsePoint), "The test report cannot be redirected.");
         await File.WriteAllTextAsync(report, $"Native session cookie survived clean restart = {restored}\n", token);

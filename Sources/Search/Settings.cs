@@ -775,7 +775,7 @@ internal sealed partial class WpfSettings : UserControl
                     Row("Bring Arc's spaces and pins over", Design.Button(Design.Text("Bring Over…"),
                         "Import Arc sidebar", () => browser.ImportSpaces(false)));
                 Section("Spaces and profiles", "rectangle.3.group");
-                Toggle("Spaces", Prefs.UsesSpaces, on => { Prefs.UsesSpaces = on; Render(); }, "workspaces profiles");
+                Toggle("Spaces", Prefs.UsesSpaces, app.SetSpacesEnabled, "workspaces profiles", rerender: true);
                 if (Found("Profiles new profile space rename order history sign-ins bookmarks")) ProfileRows();
                 if (Found("Shared sign-ins signins.manage cookies sessions spaces")) SharedSignInsRow();
                 Toggle("Send links to a space", Prefs.SendsLinksToSpaces, on => { Prefs.SendsLinksToSpaces = on; Render(); },
@@ -810,7 +810,7 @@ internal sealed partial class WpfSettings : UserControl
                 Button("Use a named space for related tabs", "New space", () => browser.CreateSpace(false));
                 Button("Start signed out with separate cookies", "New space with separate sign-ins", () => browser.CreateSpace(false, true));
                 Section("Import and export", "\uE8B7");
-                Button("Bring Zen's spaces, pins and open tabs", "Import Zen session", () => browser.ImportSpaces(true));
+                Button("Bring Zen's spaces, pins and open tabs", "Import Zen session", browser.ImportZenSession);
                 Button("Bring Ardia's spaces and pins", "Import Ardia session", browser.ImportArdia);
                 Button("Bring Yab's spaces and pins", "Import Yab spaces", browser.ImportYab);
                 Button("Bring Dia's spaces and pins", "Import Dia SQLite export", browser.ImportDia);
@@ -1171,7 +1171,9 @@ internal sealed partial class WpfSettings : UserControl
         {
             Row(title, Design.Button(Design.Text("Undo"), "Undo Arc setup", () =>
             {
+                var spacesWereEnabled = Prefs.UsesSpaces;
                 if (!Prefs.UndoArc()) { Render(); return; }
+                app.ApplySpacesAvailability(spacesWereEnabled);
                 Changed();
                 Render();
                 message.Text = "Put back as it was";

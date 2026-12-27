@@ -151,7 +151,11 @@ public sealed partial class Library
     // Keep pixels rather than untrusted image containers or network responses.
     public const int TileIconSide = 32;
     public const int TileIconBytes = TileIconSide * TileIconSide * 4;
+    private const int MaximumImportedFavicons = 256;
+    private const int MaximumFaviconOrigin = 1024;
     private readonly Dictionary<string, byte[]> savedTileIcons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, byte[]> importedFavicons = new(StringComparer.Ordinal);
+    private readonly Queue<string> importedFaviconOrder = new();
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, string>? HomeTileIcons
@@ -170,12 +174,57 @@ public sealed partial class Library
             // after loading, when an icon is read or the library is saved.
             foreach (var (url, encoded) in value.Take(HomeTiles.Most))
             {
-                if (url.Length > TileAddress.Most || encoded?.Length != 4 * ((TileIconBytes + 2) / 3)) continue;
-                var pixels = new byte[TileIconBytes];
-                if (Convert.TryFromBase64String(encoded, pixels, out var length) && length == TileIconBytes)
-                    savedTileIcons[url] = pixels;
+                if (url.Length <= TileAddress.Most && DecodeIcon(encoded) is { } pixels) savedTileIcons[url] = pixels;
             }
         }
+    }
+
+    // Imported icons are available to pinned pages before their first navigation.
+    // Each Library belongs to one profile and stores pixels keyed by origin.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? ImportedFavicons
+    {
+        get => importedFavicons.Count == 0 ? null : importedFaviconOrder.ToDictionary(
+            origin => origin, origin => Convert.ToBase64String(importedFavicons[origin]), StringComparer.Ordinal);
+        set
+        {
+            ForgetImportedFavicons();
+            if (value == null) return;
+            foreach (var (origin, encoded) in value.Take(MaximumImportedFavicons))
+                if (origin.Length <= MaximumFaviconOrigin && ImportArc.Page(origin) is { } page &&
+                    origin == FaviconOrigin(page) && DecodeIcon(encoded) is { } pixels)
+                    RememberImportedFavicon(page, pixels);
+        }
+    }
+
+    private static byte[]? DecodeIcon(string? encoded)
+    {
+        if (encoded?.Length != 4 * ((TileIconBytes + 2) / 3)) return null;
+        var pixels = new byte[TileIconBytes];
+        return Convert.TryFromBase64String(encoded, pixels, out var length) && length == TileIconBytes ? pixels : null;
+    }
+
+    private static string? FaviconOrigin(Uri page) => page.IsAbsoluteUri && page.Scheme is "http" or "https" &&
+        page.UserInfo.Length == 0 ? page.GetLeftPart(UriPartial.Authority) : null;
+
+    public bool HasImportedFavicon(Uri page) => FaviconOrigin(page) is { } origin && importedFavicons.ContainsKey(origin);
+
+    public byte[]? ImportedFavicon(Uri page) => FaviconOrigin(page) is { } origin
+        ? importedFavicons.GetValueOrDefault(origin)?.ToArray() : null;
+
+    public void RememberImportedFavicon(Uri page, ReadOnlySpan<byte> pixels)
+    {
+        if (pixels.Length != TileIconBytes || FaviconOrigin(page) is not { Length: <= MaximumFaviconOrigin } origin ||
+            importedFavicons.ContainsKey(origin)) return;
+        if (importedFavicons.Count >= MaximumImportedFavicons) importedFavicons.Remove(importedFaviconOrder.Dequeue());
+        importedFavicons.Add(origin, pixels.ToArray());
+        importedFaviconOrder.Enqueue(origin);
+    }
+
+    public void ForgetImportedFavicons()
+    {
+        importedFavicons.Clear();
+        importedFaviconOrder.Clear();
     }
 
     public bool IsHomeTile(Uri page) => TileAddress.Check(page) == null &&

@@ -10,11 +10,14 @@ internal sealed class ImportGeckoTabs
     private readonly Dictionary<string, Workspace> spaces = new(StringComparer.Ordinal);
     private readonly Dictionary<(Workspace, string), TabGroup> folders = [];
     private readonly Dictionary<string, Tab> essentials = new(StringComparer.Ordinal);
+    private readonly List<(Workspace Space, Tab Tab)> openTabs = [];
     private int pinCount;
     private int unnamed;
 
     internal int SpaceCount => spaces.Count;
-    internal int OpenCount { get; private set; }
+    internal int OpenCount => openTabs.Count;
+    internal IReadOnlyList<(Workspace Space, Tab Tab)> OpenTabs => openTabs;
+    internal IEnumerable<Tab> Essentials => essentials.Values;
 
     internal static bool Flag(JsonElement source, string key)
     {
@@ -23,13 +26,17 @@ internal sealed class ImportGeckoTabs
             value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number != 0;
     }
 
+    private static bool Normal(JsonElement window) => window.ValueKind == JsonValueKind.Object &&
+        !Flag(window, "isPopup") && !Flag(window, "isPrivate") && !Flag(window, "isTaskbarTab");
+
+    internal static IEnumerable<JsonElement> CurrentWindows(JsonElement store) => Array(Get(store, "windows")).Where(Normal);
+
     internal static JsonElement[] Windows(JsonElement store)
     {
-        static bool Normal(JsonElement window) => window.ValueKind == JsonValueKind.Object &&
-            !Flag(window, "isPopup") && !Flag(window, "isPrivate") && !Flag(window, "isTaskbarTab");
-        var windows = Array(Get(store, "windows")).Where(Normal).ToArray();
+        var windows = CurrentWindows(store).ToArray();
         if (windows.Any(window => Array(Get(window, "tabs")).Any())) return windows;
-        return Array(Get(store, "_closedWindows")).Where(Normal).Take(1).ToArray();
+        var lastClosed = Array(Get(store, "_closedWindows")).FirstOrDefault(Normal);
+        return lastClosed.ValueKind == JsonValueKind.Object ? [lastClosed] : windows;
     }
 
     internal void AddSpaces(JsonElement list)
@@ -41,10 +48,11 @@ internal sealed class ImportGeckoTabs
         }
     }
 
-    internal void AddWindow(JsonElement window, bool pins = true, bool open = true)
+    internal void AddWindow(JsonElement window, bool pins = true, bool open = true, Workspace? unmatched = null)
     {
-        if (spaces.Count == 0) return;
-        var first = spaces.Values.First();
+        var first = spaces.Values.FirstOrDefault();
+        if (first == null && unmatched == null) return;
+        if (first == null) pins = false;
         var folderInfo = Index(Array(Get(window, "folders")), "id");
         var groupInfo = Index(Array(Get(window, "groups")), "id");
         var groups = new Dictionary<(Workspace, string), TabGroup>();
@@ -75,7 +83,8 @@ internal sealed class ImportGeckoTabs
                 continue;
             }
             var owner = Text(raw, "zenWorkspace") ?? Text(Get(raw, "attributes"), "zen-workspace-id");
-            var space = owner != null && spaces.TryGetValue(owner, out var current) ? current : first;
+            var space = owner != null && spaces.TryGetValue(owner, out var current) ? current : pinned ? first : unmatched ?? first;
+            if (space == null) continue;
             var groupId = Text(raw, "groupId");
             if (pinned)
             {
@@ -114,14 +123,15 @@ internal sealed class ImportGeckoTabs
                     }
                     tab.GroupId = known.Id;
                 }
-                OpenCount++;
+                openTabs.Add((space, tab));
             }
             space.Tabs.Add(tab);
         }
     }
 
-    internal IReadOnlyList<Workspace> Finish()
+    internal IReadOnlyList<Workspace> Finish(bool sidebarOnly = false)
     {
+        if (sidebarOnly) return spaces.Values.ToArray();
         if (spaces.Count == 0) throw new InvalidDataException("This profile doesn't contain readable Zen workspaces.");
         var room = MaximumTabs - pinCount + essentials.Count;
         foreach (var space in spaces.Values)

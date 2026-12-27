@@ -397,7 +397,9 @@ internal sealed partial class App
     {
         if (profile == null)
         {
+            var spacesWereEnabled = Prefs.UsesSpaces;
             if (!SyncSettings.Apply(live, Prefs, Library("Default"))) return false;
+            ApplySpacesAvailability(spacesWereEnabled);
             PreferencesChanged();
             return true;
         }

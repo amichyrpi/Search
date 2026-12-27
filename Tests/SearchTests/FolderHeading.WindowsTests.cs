@@ -32,8 +32,8 @@ internal static partial class SmokeTest
         try
         {
             await Ready();
-            var folderHeading = Heading(outer)!;
-            var groupHeading = Heading(group)!;
+            var folderHeading = RequiredHeading(outer);
+            var groupHeading = RequiredHeading(group);
             Check(folderHeading.ActualHeight == 36 && groupHeading.ActualHeight == 24 &&
                 Disclosure(groupHeading).Visibility == Visibility.Hidden,
                 "Roomy folder rows retain tab height and group headings reserve their hover disclosure.");
@@ -41,8 +41,7 @@ internal static partial class SmokeTest
                 "A collapsed folder exposes its state and hides its nested heading.");
 
             DoubleClick(folderHeading);
-            await Ready();
-            var field = window.TabNameEditor!;
+            var field = window.TabNameEditor ?? throw new InvalidOperationException("The folder double-click did not start renaming.");
             Check(outer.Collapsed && field.Text == "Reading" && VisualChildren(folderHeading).Contains(field),
                 "Double-click opens the name field in a full folder heading and keeps its disclosure state.");
             field.Text = "  Reading list  ";
@@ -51,8 +50,7 @@ internal static partial class SmokeTest
                 AutomationProperties.GetName(folderHeading) == outer.Name, "Enter saves the trimmed name and updates its accessible label.");
 
             Press(groupHeading, Key.F2);
-            await Ready();
-            field = window.TabNameEditor!;
+            field = window.TabNameEditor ?? throw new InvalidOperationException("F2 did not start group renaming.");
             field.Text = "Discard this";
             Press(field, Key.Escape);
             Check(group.Name == "Notes" && !group.Collapsed && window.TabNameEditor == null,
@@ -60,8 +58,8 @@ internal static partial class SmokeTest
 
             Press(folderHeading, Key.Right);
             await Ready();
-            var nestedHeading = Heading(inner)!;
-            var expanded = Heading(outer)!;
+            var nestedHeading = RequiredHeading(inner);
+            var expanded = RequiredHeading(outer);
             Check(!outer.Collapsed && nestedHeading.AllowDrop && AutomationProperties.GetItemStatus(expanded) == "Expanded folder" &&
                 ((RotateTransform)Disclosure(expanded).RenderTransform).GetAnimationBaseValue(RotateTransform.AngleProperty) is 0d,
                 "Right expands the folder, restores nested drop targets and points the disclosure down.");
@@ -75,7 +73,7 @@ internal static partial class SmokeTest
             prefs.RoomyTabs = false;
             window.RefreshPreferences();
             await Ready();
-            expanded = Heading(outer)!;
+            expanded = RequiredHeading(outer);
             Check(expanded.ActualHeight == 28 && VisualChildren(expanded).All(item =>
                 AutomationProperties.GetAutomationId(item) != "SectionDisclosure"),
                 "The Arc folder layout uses its folder mark and the regular tab height.");
@@ -83,7 +81,7 @@ internal static partial class SmokeTest
             prefs.Sidebar = SidebarState.Icons;
             window.RefreshPreferences();
             await Ready();
-            var compact = Heading(outer)!;
+            var compact = RequiredHeading(outer);
             Check(compact.ActualHeight == 18 && Title(compact, "R").FontSize == 9.5 &&
                 AutomationProperties.GetName(compact) == "Reading list", "Compact headings show an initial and retain the full accessible name.");
         }
@@ -95,6 +93,8 @@ internal static partial class SmokeTest
         }
 
         Task Ready() => window.Dispatcher.InvokeAsync(window.UpdateLayout, DispatcherPriority.ApplicationIdle, token).Task;
+        Button RequiredHeading(TabGroup item) =>
+            Heading(item) ?? throw new InvalidOperationException($"Missing heading for {item.Name}.");
         Button? Heading(TabGroup item) => VisualChildren(window).OfType<Button>().SingleOrDefault(row =>
             AutomationProperties.GetAutomationId(row) == "SectionHeading-" + item.Id);
         static FrameworkElement Disclosure(Button row) => VisualChildren(row).OfType<FrameworkElement>().Single(item =>

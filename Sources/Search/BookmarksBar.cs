@@ -521,14 +521,15 @@ internal sealed partial class BrowserWindow
         if (MessageBox.Show(this, $"Move the contents of “{folder.Label}” into pinned rows in a new space?",
                 "Convert bookmark folder", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) !=
             MessageBoxResult.OK || !BookmarkIsCurrent(library, folder)) return;
-        if (AskText("New space name", folder.Label) is { Length: > 0 } name)
-            ConvertBookmarkFolderToSpace(library, folder, name);
+        ShowBookmarkSpaceCard(library, folder);
     }
 
-    internal bool ConvertBookmarkFolderToSpace(Library library, BookmarkNode folder, string name)
+    internal bool ConvertBookmarkFolderToSpace(Library library, BookmarkNode folder, string name,
+        string? icon = null, bool separateSignIns = false)
     {
-        if (!folder.IsFolder || !CanConvertBookmarkFolder || !BookmarkIsCurrent(library, folder)) return false;
-        var space = new Workspace { Name = name, Profile = CurrentProfile };
+        if (string.IsNullOrWhiteSpace(name) || !folder.IsFolder || !CanConvertBookmarkFolder ||
+            !BookmarkIsCurrent(library, folder)) return false;
+        var space = new Workspace { Name = name.Trim(), Profile = CurrentProfile, Icon = icon, SeparateSignIns = separateSignIns };
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var bookmark in folder.Descendants().Select(node => node.Site).OfType<Bookmark>())
         {

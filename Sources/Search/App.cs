@@ -143,6 +143,7 @@ internal sealed partial class App : Application
             }
 
             var savedSession = store.Read("session", () => new List<WindowSession>());
+            StartSessionSignIns(savedSession.Count != 0);
             SeedLegacySpaceHistories(savedSession);
             await Filters.Update(Prefs, cacheOnly: true);
             _ = Filters.Update(Prefs, scheduled: true);
@@ -214,7 +215,7 @@ internal sealed partial class App : Application
         profile = ProfileName(profile);
         var library = Library(profile);
         library.ForgetHistorySince(null);
-        TileIcons.Forget(profile);
+        TileIcons.Forget(profile, library);
         Prefs.LinkChoices = LinkChooser.Cleared(Prefs.LinkChoices,
             LinkSpaces().Where(space => space.Profile == profile).Select(space => space.Id));
         ForgetClosedPages(profile, DateTimeOffset.MinValue);
@@ -440,10 +441,13 @@ internal sealed partial class App : Application
         return menu;
     }
 
-    internal void ExitSearch()
+    internal async void ExitSearch()
     {
+        if (exiting || quitting) return;
         if (!ShouldQuit(Fetches.ActiveCount, front is { IsVisible: true } ? front : null)) return;
         if (!windows.All(window => window.ConfirmDocuments())) return;
+        quitting = true;
+        await SaveSessionSignIns(all: true);
         foreach (var window in LittleWindows()) window.RememberLittleFrame();
         Save();
         exiting = true;
@@ -454,6 +458,7 @@ internal sealed partial class App : Application
     {
         SetAgentsEnabled(false);
         sharedSignInTimer?.Stop();
+        sessionCookieTimer?.Stop();
         StopUpdates();
         StopFolderSync();
         StopCaptivePortal();

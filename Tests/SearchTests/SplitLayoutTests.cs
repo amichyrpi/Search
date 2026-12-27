@@ -15,6 +15,85 @@ public sealed class SplitLayoutTests
         return browser;
     }
 
+    [Theory]
+    [InlineData(Address.Settings)]
+    [InlineData(Address.History)]
+    [InlineData(Address.Downloads)]
+    public void PinningASplitKeepsItsSearchPageInTheSavedLayout(string url)
+    {
+        var prefs = new Preferences { ListPins = true, PinsGoHome = true };
+        var browser = Open(1, out var tabs, prefs);
+        var page = tabs[0];
+        var settings = browser.Open(url);
+        var unpinnedInternal = browser.Open(url == Address.History ? Address.Downloads : Address.History, select: false);
+
+        Assert.False(browser.CanChangePins([settings], pinned: true));
+        browser.ExtendSelection(page, range: false);
+        Assert.True(browser.SplitSelection(settings));
+        Assert.True(browser.ResizeSplit([.65, .35]));
+        Assert.True(browser.CanPinSplit(settings));
+        Assert.True(browser.SetPins([settings], pinned: true));
+        Assert.Equal([page, settings], browser.PinUnit(settings));
+        Assert.Equal(url, settings.PinHome);
+
+        settings.Url = "https://example.test/away";
+        var saved = JsonSerializer.Deserialize<WindowSession>(JsonSerializer.Serialize(browser.Session.Snapshot()))!;
+        var restored = new Browser(saved, prefs);
+        restored.Restore();
+        Assert.Equal([page.Id, settings.Id], restored.Space.Panes);
+        Assert.Equal(url, restored.Active!.Url);
+        Assert.Equal(.35, restored.Space.PaneShare(settings.Id), 8);
+        Assert.DoesNotContain(restored.Space.Tabs, tab => tab.Id == unpinnedInternal.Id);
+
+        restored.StartFreshAgain();
+        Assert.Equal([page.Id, settings.Id], Assert.Single(restored.Space.Splits));
+        var pinned = restored.Space.Tabs.Single(tab => tab.Id == settings.Id);
+        Assert.True(restored.SetPins([pinned], pinned: false));
+        Assert.All(restored.Space.Tabs, tab => Assert.False(tab.IsPin));
+        Assert.Empty(restored.Space.Snapshot().Splits);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void PinningOnePageFromAnIneligibleSplitRemovesOnlyItsSplitState(int count)
+    {
+        var browser = Open(count, out var tabs, new Preferences { ListPins = true });
+        var page = tabs[0];
+        Assert.True(browser.PairTabs(page, tabs[1]));
+        Assert.True(browser.ResizeSplit([.65, .35]));
+        if (count == 3) Assert.True(browser.DropOnPane(tabs[2], tabs[1], SplitEdge.Bottom, whole: true));
+        tabs[1].Url = Address.Blank;
+        browser.Select(page);
+        var partners = tabs.Skip(1).Select(tab => tab.Id).ToArray();
+        var before = browser.Space.ShapeFor(browser.Space.Panes);
+
+        Assert.False(browser.CanPinSplit(page));
+        Assert.True(browser.SetPins([page], pinned: true, listed: true));
+        Assert.True(page.PinnedAsRow);
+        Assert.Single(browser.PinUnit(page));
+        Assert.Equal([page.Id], browser.Space.Panes);
+        Assert.DoesNotContain(page.Id, browser.Space.SplitWidths.Keys);
+        Assert.DoesNotContain(page.Id, browser.Space.SplitFocus);
+        Assert.DoesNotContain(browser.Space.SplitShapes, shape => shape.Tabs.Contains(page.Id));
+        Assert.All(tabs.Skip(1), tab => Assert.False(tab.IsPin));
+        if (partners.Length == 1)
+        {
+            Assert.Empty(browser.Space.Splits);
+            Assert.Empty(browser.Space.SplitWidths);
+            Assert.Empty(browser.Space.SplitFocus);
+        }
+        else
+        {
+            Assert.Equal(partners, Assert.Single(browser.Space.Splits));
+            var after = browser.Space.ShapeFor(partners);
+            Assert.Equal(before.Axis, after.Axis);
+            Assert.Equal(before.Along, after.Along);
+            Assert.Equal([1, 1], after.Lanes);
+            Assert.Equal([1d, 1d], after.Across);
+        }
+    }
+
     [Fact]
     public void TheColumnTakesDropsByDefaultButAllOtherOptionsAreOptIn()
     {

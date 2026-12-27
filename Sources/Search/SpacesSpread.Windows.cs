@@ -319,10 +319,14 @@ internal sealed partial class BrowserWindow
         var go = Design.Button(heading, $"Go to {space.Name}", () => OpenFromSpread(space));
         go.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         go.Margin = new Thickness(0, 0, 0, 5);
-        go.ContextMenu = Design.Menu([
+        var commands = new List<(string, Action?)>
+        {
             ("Rename space…", () => RenameSpreadSpace(space)),
             ("Change space icon…", () => { if (IsSpreadSpace(space)) PickSpreadIcon(space, go); })
-        ]);
+        };
+        if (CanConvertSpaceToFolder(space))
+            commands.Add((SpaceToFolderTitle(space), () => AskFolderFromSpace(space)));
+        go.ContextMenu = Design.Menu(commands);
         BeginSpreadDrag(go, new SpreadDrag(space));
         DockPanel.SetDock(go, Dock.Top);
         layout.Children.Add(go);

@@ -219,6 +219,140 @@ public sealed class ZenImportTests : IDisposable
         Assert.Equal("Group 1", group.Name);
     }
 
+    [Fact]
+    public void DiscoveryUsesIniNamesAndInstallDefaultBeforeMarkedAndNewestProfiles()
+    {
+        Write("zen/Profiles/marked/zen-sessions.jsonlz4", Pack("""{"spaces":[{"uuid":"m","name":"Marked"}]}"""));
+        Write("zen/Profiles/installed/zen-sessions.jsonlz4", Pack("""{"spaces":[{"uuid":"i","name":"Installed"}]}"""));
+        var direct = Write("zen/portable/sessionstore.jsonlz4", Pack("""{"windows":[{"tabs":[{"entries":[{"url":"https://portable.test/"}]}]}]}"""));
+        File.SetLastWriteTimeUtc(direct, DateTime.UtcNow.AddMinutes(1));
+        var ini = Write("zen/profiles.ini", """
+            [Profile1]
+            Name=Personal
+            Path=Profiles/marked
+            Default=1
+            [Profile2]
+            Name=Daily work
+            Path=Profiles\installed
+            [Profile3]
+            Name=Missing
+            Path=Profiles/gone
+            [Install1]
+            Default=Profiles/gone
+            [Install2]
+            Default=Profiles/installed
+            """u8.ToArray());
+        var found = ImportZen.Discover(scratch.FullName);
+        Assert.Equal(["Daily work", "Personal", "portable"], found.Profiles.Select(profile => profile.Name).Order(StringComparer.Ordinal));
+        Assert.Equal("Daily work", found.MostRecent!.Name);
+        File.WriteAllText(ini, "[Profile1]\nName=Personal\nPath=Profiles/marked\nDefault=1\n");
+        Assert.Equal("Personal", ImportZen.Discover(scratch.FullName).MostRecent!.Name);
+        File.Delete(ini);
+        Assert.Equal("portable", ImportZen.Discover(scratch.FullName).MostRecent!.Name);
+    }
+
+    [Fact]
+    public void PreviewUsesCurrentZenTabsThenRecoversLegacyOpenTabsWithoutRepeatingPins()
+    {
+        var now = new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc);
+        Write("zen/Profiles/work/zen-sessions.jsonlz4", Pack("""
+            {"spaces":[{"uuid":"w","name":"Work"}],"tabs":[
+              {"zenWorkspace":"w","pinned":true,"entries":[{"url":"https://pin.test/"}]},
+              {"zenWorkspace":"w","entries":[{"url":"https://modern.test/"}]}]}
+            """));
+        Write("zen/Profiles/work/sessionstore.jsonlz4", Pack("""
+            {"windows":[{"tabs":[{"zenWorkspace":"w","entries":[{"url":"https://stale.test/"}]}]}]}
+            """));
+        Write("zen/Profiles/home/zen-sessions.jsonlz4", "mozLz40\0garbage"u8.ToArray());
+        Write("zen/Profiles/home/zen-sessions-backup/clean.jsonlz4", Pack("""
+            {"spaces":[{"uuid":"h","name":"Home"}],"tabs":[{"zenWorkspace":"h","pinned":true,"entries":[{"url":"https://home-pin.test/"}]}]}
+            """));
+        Write("zen/Profiles/home/zen-sessions-backup/recovery.baklz4", Pack("""{"spaces":[{"uuid":"no","name":"Not clean"}]}"""));
+        var older = Write("zen/Profiles/home/sessionstore.jsonlz4", Pack("""
+             {"windows":[{"tabs":[{"zenWorkspace":"h","entries":[{"url":"https://older.test/"}]}]}]}
+             """));
+        var recovery = Write("zen/Profiles/home/sessionstore-backups/recovery.jsonlz4", Pack("""
+            {"windows":[{"tabs":[{"zenWorkspace":"h","entries":[{"url":"https://recovered.test/"}]},
+              {"zenWorkspace":"h","pinned":true,"entries":[{"url":"https://obsolete-pin.test/"}]}]}]}
+            """));
+        var broken = Write("zen/Profiles/home/sessionstore-backups/recovery.baklz4", "mozLz40\0garbage"u8.ToArray());
+        File.SetLastWriteTimeUtc(older, now);
+        File.SetLastWriteTimeUtc(recovery, now.AddMinutes(1));
+        File.SetLastWriteTimeUtc(broken, now.AddMinutes(2));
+
+        var profiles = ImportZen.Discover(scratch.FullName).Profiles;
+        var home = ImportZen.PreviewProfiles(profiles.Where(profile => profile.Name == "home"));
+        Assert.Equal("Home", Assert.Single(home.Spaces).Name);
+        Assert.Equal("https://home-pin.test/", Assert.Single(home.Spaces[0].Tabs, tab => tab.Pinned).Url);
+        Assert.Equal("https://recovered.test/", Assert.Single(home.OpenTabs).Tab.Url);
+        var all = ImportZen.PreviewProfiles(profiles);
+        Assert.Equal((2, 2, 2), (all.Spaces.Count, all.PinnedCount, all.OpenTabs.Count));
+        Assert.Equal(["https://modern.test/", "https://recovered.test/"], all.OpenTabs.Select(page => page.Tab.Url).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void ZenOptionsLandTabsInMatchingSpacesAndLeaveUnknownWorkspacesInTheCurrentSpace()
+    {
+        var source = Write("export.jsonlz4", Pack("""
+            {"spaces":[{"uuid":"w","name":"Work"},{"uuid":"n","name":"New Space"}],
+              "groups":[{"id":"g","name":"Reading","collapsed":true}],"tabs":[
+                {"zenEssential":true,"entries":[{"url":"https://essential.test/"}]},
+                {"zenWorkspace":"w","pinned":true,"entries":[{"url":"https://pin.test/"}]},
+                {"zenWorkspace":"w","groupId":"g","entries":[{"url":"https://matched.test/"}]},
+                {"zenWorkspace":"n","entries":[{"url":"https://unmade.test/"}]},
+                {"zenWorkspace":"unknown","entries":[{"url":"https://unmatched.test/"}]}]}
+            """));
+        var preview = ImportZen.PreviewFile(source);
+        Assert.Equal((2, 2, 3), (preview.Spaces.Count, preview.PinnedCount, preview.OpenTabs.Count));
+        var current = new Workspace { Name = "Here" };
+        var work = new Workspace { Name = "WORK" };
+        var window = new WindowSession { SpaceId = current.Id, Spaces = [current, work] };
+        var prefs = new Preferences { UsesSpaces = true, ListPins = true, PinFolders = true };
+        var library = new Library();
+        var tabs = ImportZen.Bring(preview, false, true, window, [], _ => library, prefs);
+        Assert.Equal((0, 0, 3), (tabs.Spaces, tabs.Pins, tabs.Tabs));
+        Assert.Equal(["https://unmade.test/", "https://unmatched.test/"], current.Tabs.Select(tab => tab.Url));
+        var workPage = Assert.Single(work.Tabs);
+        Assert.True(workPage.Waiting);
+        Assert.Equal("https://matched.test/", workPage.Url);
+        var group = Assert.Single(work.Groups);
+        Assert.Equal(("Reading", true, (Guid?)group.Id), (group.Name, group.Collapsed, workPage.GroupId));
+        Assert.Equal(0, ImportZen.Bring(preview, false, true, window, [], _ => library, prefs).Tabs);
+
+        var sidebar = ImportZen.Bring(preview, true, false, window, [], _ => library, prefs);
+        Assert.Equal((1, 3, 0), (sidebar.Spaces, sidebar.Pins, sidebar.Tabs));
+        var added = Assert.Single(window.Spaces, space => space.Name == "New Space");
+        Assert.Equal("https://essential.test/", Assert.Single(added.Tabs).Url);
+        Assert.Contains(work.Tabs, tab => tab.Url == "https://pin.test/" && tab.PinnedAsRow);
+    }
+
+    [Fact]
+    public void PreviewCanReadALegacySessionWithOpenTabsAndNoWorkspaces()
+    {
+        var store = Write("sessionstore.jsonlz4", Pack("""
+            {"windows":[{"tabs":[{"pinned":true,"entries":[{"url":"https://not-an-open-tab.test/"}]},
+              {"entries":[{"url":"https://open.test/"}]}]}]}
+            """));
+        var preview = ImportZen.PreviewFile(store);
+        Assert.Empty(preview.Spaces);
+        Assert.Equal(0, preview.PinnedCount);
+        var open = Assert.Single(preview.OpenTabs);
+        Assert.Null(open.SpaceName);
+        Assert.Equal("https://open.test/", open.Tab.Url);
+    }
+
+    [Fact]
+    public void EmptyCurrentWindowKeepsItsWorkspaceNamesWhenOpenTabsRecoverFromTheLastClosedWindow()
+    {
+        var store = Write("sessionstore.jsonlz4", Pack("""
+            {"windows":[{"spaces":[{"uuid":"w","name":"Current name"}],"tabs":[]}],"_closedWindows":[
+              {"spaces":[{"uuid":"w","name":"Old name"}],"tabs":[{"zenWorkspace":"w","entries":[{"url":"https://recovered.test/"}]}]}]}
+            """));
+        var preview = ImportZen.PreviewFile(store);
+        Assert.Equal("Current name", Assert.Single(preview.Spaces).Name);
+        Assert.Equal("Current name", Assert.Single(preview.OpenTabs).SpaceName);
+    }
+
     [Theory]
     [InlineData("#4285F4", 1)]
     [InlineData("#808080", 0)]

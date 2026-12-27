@@ -158,6 +158,7 @@ internal sealed partial class App
         var visible = new List<BrowserWindow>();
         foreach (var session in restored)
         {
+            SelectHomeWhenSpacesAreOff(session);
             var window = OpenWindow(session, show: false);
             window.SetProfileMerge(session.MergeId, session.Tucked);
             if (!session.Tucked) visible.Add(window);

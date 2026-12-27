@@ -10,10 +10,12 @@ internal static class ExtensionStore
     internal const string Home = "https://chromewebstore.google.com/category/extensions";
     private const string Host = "chromewebstore.google.com";
 
+    internal static bool IsStoreSource(Uri? source) =>
+        source is { IsAbsoluteUri: true, Scheme: "https", IdnHost: Host, IsDefaultPort: true, UserInfo: "" };
+
     internal static string? ListingId(Uri? source, Uri? sender)
     {
-        if (source is not { IsAbsoluteUri: true, IdnHost: Host } || sender is not { IsAbsoluteUri: true, IdnHost: Host })
-            return null;
+        if (source is null || sender is null || !IsStoreSource(source) || !IsStoreSource(sender)) return null;
         var id = ChromeExtensionPackage.StoreId(source.AbsoluteUri);
         return id != null && id == ChromeExtensionPackage.StoreId(sender.AbsoluteUri) ? id : null;
     }
@@ -42,31 +44,39 @@ internal static class ExtensionStore
             });
 
             let heading;
+            const visible = node => node.isConnected && node.getClientRects().length &&
+                getComputedStyle(node).visibility === 'visible';
             function place() {
-                if (heading?.isConnected && action.previousElementSibling === heading) return;
-                heading = Array.from(document.querySelectorAll('h1')).find(node => node.getClientRects().length);
+                if (heading && action.previousElementSibling === heading && visible(heading)) return;
+                heading = Array.from(document.querySelectorAll('h1')).find(visible);
                 if (heading) heading.after(action);
                 else action.remove();
             }
             const observer = new MutationObserver(place);
-            let path;
+            let watching = false;
             function update() {
-                if (path === location.pathname) return;
-                path = location.pathname;
-                observer.disconnect();
-                action.remove();
                 // Search results and the Store's search box need no install UI.
-                if (!listing()) return;
-                observer.observe(document, { childList: true, subtree: true });
+                if (!listing()) {
+                    if (watching) {
+                        observer.disconnect();
+                        watching = false;
+                        action.remove();
+                        heading = null;
+                    }
+                    return;
+                }
+                if (!watching) {
+                    // The Store can keep previous views in the DOM and hide them.
+                    observer.observe(document, { childList: true, subtree: true,
+                        attributeFilter: ['class', 'hidden', 'style'] });
+                    watching = true;
+                }
                 place();
             }
             // Same-document category and listing changes also fire this event.
-            window[hook] = () => {
-                update();
-                if (listing()) place();
-            };
+            window[hook] = update;
             window.navigation?.addEventListener('currententrychange', update);
-            window[hook]();
+            update();
         })();
         """;
 
@@ -157,9 +167,10 @@ internal static class ExtensionStore
 internal sealed partial class TabPage
 {
     private bool OffersStoreInstall => !IsPeek && !popup && !Tab.Private && !owner.Transient && !ProxyWindows.Active;
+    internal long StoreLocationRevision { get; private set; }
 
-    internal bool StillOnStoreListing(string id, ulong navigation) =>
-        OffersStoreInstall && !disposed && visible && currentNavigationId == navigation &&
+    internal bool StillOnStoreListing(string id, long revision) =>
+        OffersStoreInstall && !disposed && visible && StoreLocationRevision == revision &&
         ExtensionStore.ListingId(Source, Source) == id;
 }
 
@@ -177,10 +188,10 @@ internal sealed partial class BrowserWindow
         OpenTab(ExtensionStore.Home);
     }
 
-    internal async Task InstallStoreExtension(TabPage page, string id, ulong navigation)
+    internal async Task InstallStoreExtension(TabPage page, string id, long revision)
     {
         bool StillHere() => !closed && !ProxyWindows.Active && ExtensionButtonsVisible && ActivePage == page &&
-            page.StillOnStoreListing(id, navigation);
+            page.StillOnStoreListing(id, revision);
 
         if (!IsActive || !StillHere() || page.Core is not { } core) return;
         var key = (page.RuntimeProfile, id);

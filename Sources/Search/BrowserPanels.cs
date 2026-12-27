@@ -340,7 +340,11 @@ internal sealed partial class BrowserWindow
     private async Task<CoreWebView2Profile> StoreProfileAsync(string profile)
     {
         var existing = web.Values.FirstOrDefault(target => !target.Tab.Private && target.RuntimeProfile == profile && target.Core is not null);
-        if (existing?.Core is { } core) return core.Profile;
+        if (existing?.Core is { } core)
+        {
+            await app.RestoreSessionSignIn(core, profile);
+            return core.Profile;
+        }
         if (!settingsProfiles.TryGetValue(profile, out var initializer))
             settingsProfiles[profile] = initializer = CreateSettingsProfile(profile);
         try { return (await initializer).CoreWebView2.Profile; }
@@ -363,13 +367,14 @@ internal sealed partial class BrowserWindow
         }
         controller.IsVisible = false;
         Tracking.Apply(controller.CoreWebView2.Profile, Prefs);
+        await app.RestoreSessionSignIn(controller.CoreWebView2, profile);
         return controller;
     }
 
     internal async Task ClearSiteData()
     {
         if (await BrowserProfile() is not { } profile) return;
-        await profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.AllSite | CoreWebView2BrowsingDataKinds.DiskCache);
+        await app.ClearSessionSignIn(profile, CoreWebView2BrowsingDataKinds.AllSite | CoreWebView2BrowsingDataKinds.DiskCache);
         Status("Site data and cache cleared.");
     }
 

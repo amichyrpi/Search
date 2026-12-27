@@ -521,7 +521,8 @@ internal sealed partial class BrowserWindow
             if (switchMode)
             {
                 var words = text.Trim();
-                var tabs = browser.Session.Spaces.SelectMany(space => space.Tabs.Select(tab => (Space: space, Tab: tab)))
+                IEnumerable<Workspace> switchSpaces = Prefs.UsesSpaces ? browser.Session.Spaces : [browser.Space];
+                var tabs = switchSpaces.SelectMany(space => space.Tabs.Select(tab => (Space: space, Tab: tab)))
                     .Where(entry => entry.Tab != Active && entry.Tab.Url != Address.Blank &&
                         !browser.Hides(entry.Tab) && entry.Tab.Private == (Active?.Private == true) &&
                         MatchesSwitcher(entry.Tab, words))
@@ -530,6 +531,7 @@ internal sealed partial class BrowserWindow
                     .Select(entry => new Offer(entry.Tab.Label, Address.Pretty(entry.Tab.Url), () =>
                     {
                         DismissOverlay();
+                        if (!Prefs.UsesSpaces && entry.Space != browser.Space) return;
                         browser.SwitchSpace(entry.Space);
                         TakeLiveTwin(entry.Tab);
                         browser.Select(entry.Tab.SharedPinUrl is { } home

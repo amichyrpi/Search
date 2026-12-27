@@ -65,7 +65,7 @@ internal sealed partial class BrowserWindow
         if (profile == null || profile.IsInPrivateModeEnabled || closed || Active?.Private != false ||
             CurrentProfile != confirmedProfile || CurrentSignInStore != expectedStore || !profile.ProfileName.Equals(expectedStore, StringComparison.OrdinalIgnoreCase))
             return false;
-        await profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.Cookies);
+        await app.ClearSessionSignIn(profile, CoreWebView2BrowsingDataKinds.Cookies);
         return true;
     }
 }

@@ -209,6 +209,16 @@ public static class ImportFile
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport(Sqlite, CallingConvention = CallingConvention.Cdecl)]
         private static extern int sqlite3_column_bytes(nint statement, int index);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Sqlite, CallingConvention = CallingConvention.Cdecl)]
+        private static extern nint sqlite3_column_blob(nint statement, int index);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Sqlite, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int sqlite3_bind_text(nint statement, int index,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string value, int size, nint destroy);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Sqlite, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int sqlite3_reset(nint statement);
 
         private readonly nint database;
         private int budget = SessionLimit;
@@ -285,6 +295,37 @@ public static class ImportFile
                 return output;
             }
             finally { sqlite3_finalize(statement); }
+        }
+
+        internal List<byte[]?> Blobs(string sql, IEnumerable<(string Exact, string Root)> keys, int maximumBytes)
+        {
+            if (sqlite3_prepare_v2(database, sql, -1, out var statement, 0) != 0)
+                throw new InvalidDataException("This database does not contain the expected browser tables.");
+            try
+            {
+                var blobs = new List<byte[]?>();
+                foreach (var (exact, root) in keys)
+                    blobs.Add(Find(exact) ?? (exact != root ? Find(root) : null));
+                return blobs;
+            }
+            finally { sqlite3_finalize(statement); }
+
+            byte[]? Find(string key)
+            {
+                if (maximumBytes <= 0) return null;
+                if (sqlite3_reset(statement) != 0 || sqlite3_bind_text(statement, 1, key, -1, -1) != 0)
+                    throw new InvalidDataException("The browser database lookup could not be prepared.");
+                var step = sqlite3_step(statement);
+                if (step == Done) return null;
+                if (step != Row) throw new InvalidDataException("The browser database lookup could not be read.");
+                var raw = sqlite3_column_blob(statement, 0);
+                var size = sqlite3_column_bytes(statement, 0);
+                if (raw == 0 || size == 0 || size > maximumBytes) return null;
+                var bytes = new byte[size];
+                Marshal.Copy(raw, bytes, 0, size);
+                maximumBytes -= size;
+                return bytes;
+            }
         }
     }
 }

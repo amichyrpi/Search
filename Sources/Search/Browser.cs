@@ -46,6 +46,8 @@ internal sealed partial class BrowserWindow : Window
     private bool fullScreen;
     private bool little;
     private bool forceClose;
+    private bool savingSignInsOnClose;
+    private bool finishingSignInClose;
     private bool hiddenRevealed;
     private TextBox? address;
     private bool addressFloating;
@@ -220,6 +222,11 @@ internal sealed partial class BrowserWindow : Window
 
     private void OnClosing(object? sender, CancelEventArgs args)
     {
+        if (savingSignInsOnClose && !app.IsExiting)
+        {
+            args.Cancel = true;
+            return;
+        }
         ActivePage?.CancelPermission();
         peek?.CancelPermission();
         if (!PrivateWindow && !Transient && !AllowExit && Prefs.CloseButton == WindowAction.MinimizeToTray)
@@ -229,12 +236,35 @@ internal sealed partial class BrowserWindow : Window
             Hide();
             return;
         }
-        if (!app.IsExiting && !app.IsClosingOneWindowMember(this) && (!ConfirmDocuments() || !app.ConfirmOneWindowClose(this)))
+        if (!finishingSignInClose && !app.IsExiting && !app.IsClosingOneWindowMember(this) &&
+            (!ConfirmDocuments() || !app.ConfirmOneWindowClose(this)))
         {
             forceClose = false;
             args.Cancel = true;
         }
-        if (!args.Cancel) HandOffLiveTwins();
+        if (args.Cancel) return;
+        if (!finishingSignInClose && app.SavesSessionSignInsOnClose(this))
+        {
+            args.Cancel = true;
+            savingSignInsOnClose = true;
+            var wasEnabled = IsEnabled;
+            SetCurrentValue(IsEnabledProperty, false);
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
+            {
+                await app.SaveSessionSignIns(all: true, only: this);
+                savingSignInsOnClose = false;
+                if (closed || app.IsExiting) return;
+                finishingSignInClose = true;
+                try { Close(); }
+                finally
+                {
+                    finishingSignInClose = false;
+                    if (!closed) SetCurrentValue(IsEnabledProperty, wasEnabled);
+                }
+            });
+            return;
+        }
+        HandOffLiveTwins();
     }
 
     private void OnClosed(object? sender, EventArgs args)

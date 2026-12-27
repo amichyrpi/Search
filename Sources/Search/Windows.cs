@@ -29,6 +29,7 @@ internal sealed partial class App
             if (!kept.Spaces.Any(space => space.Profile == profile && space.Id == kept.SpaceId))
                 kept.SpaceId = kept.Spaces.First(space => space.Profile == profile).Id;
         }
+        if (kept != null) SelectHomeWhenSpacesAreOff(kept);
         return OpenWindow(kept ?? new WindowSession { Spaces = [new Workspace { Profile = profile }] });
     }
 

@@ -208,6 +208,74 @@ internal sealed partial class BrowserWindow
         else Select(tab);
     }
 
+    private void AddTabPinCommands(ContextMenu menu, Tab tab, Tab[] picked)
+    {
+        var slot = 0;
+        MenuItem Add(string name, Action run)
+        {
+            var item = SectionMenuItem(name, run);
+            menu.Items.Insert(slot++, item);
+            return item;
+        }
+        if (picked.Length < 2)
+        {
+            Tab[] single = [tab];
+            if (!tab.IsPin)
+            {
+                var split = browser.CanPinSplit(tab);
+                var canPin = browser.CanChangePins(single, pinned: true);
+                Add(split ? "Pin Split View" : "Pin tab", () => SetPins(single, pinned: true)).IsEnabled = canPin;
+                if (Prefs.ShowsPinRows && !split)
+                    Add("Pin as Row", () => SetPins(single, pinned: true, listed: true)).IsEnabled = canPin;
+            }
+            else if (tab.Pinned)
+            {
+                Add("Unpin tab", () => SetPins(single, pinned: false)).IsEnabled = browser.CanChangePins(single, pinned: false);
+                if (browser.CanChangePinDisplay(tab))
+                {
+                    var listed = !tab.PinnedAsRow;
+                    Add(listed ? "Show as Row" : "Show as Square", () =>
+                    {
+                        if (browser.ChangePinDisplay(tab, listed)) FolderChanged();
+                    });
+                }
+                if (Prefs.ShowsPinRows && Prefs.PinFolders)
+                {
+                    var fileable = browser.CanFilePinRows(single);
+                    var parent = fileable ? browser.Space.Groups.Find(folder => folder.Id == tab.GroupId && folder.PinFolder) : null;
+                    Add("New Live Folder…", () => AskForFeed(parent));
+                    if (fileable) AddFolderCommands(single, "New Folder");
+                }
+            }
+            Add("Pin in every space", () => SharePin(tab));
+            return;
+        }
+
+        if (browser.CanChangePins(picked, pinned: true))
+        {
+            Add($"Pin {picked.Length} Tabs", () => SetPins(picked, pinned: true));
+            if (Prefs.ShowsPinRows) Add($"Pin {picked.Length} Tabs as Rows", () => SetPins(picked, pinned: true, listed: true));
+        }
+        else if (browser.CanChangePins(picked, pinned: false))
+        {
+            Add($"Unpin {picked.Length} Tabs", () => SetPins(picked, pinned: false));
+        }
+        if (browser.CanFilePinRows(picked)) AddFolderCommands(picked, $"New Folder with {picked.Length} Pins");
+
+        void AddFolderCommands(Tab[] tabs, string name)
+        {
+            Add(name, () => AskForFolderWithPinRows(tabs));
+            if (PinRowFolderMenu(tabs) is { } folders) menu.Items.Insert(slot++, folders);
+        }
+
+        void SetPins(Tab[] tabs, bool pinned, bool listed = false)
+        {
+            if (!browser.SetPins(tabs, pinned, listed)) return;
+            Draw();
+            app.Dirty();
+        }
+    }
+
     private FrameworkElement PinGrid(IReadOnlyList<Button> buttons, bool listed)
     {
         var grid = new Canvas

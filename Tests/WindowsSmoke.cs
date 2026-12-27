@@ -95,6 +95,9 @@ internal static partial class SmokeTest
             await ExerciseFaviconMemory(app, baseUrl, timeout.Token);
             await ExerciseSidebarVisuals(app, timeout.Token);
             await ExerciseColumnMenu(app, baseUrl, timeout.Token);
+            await ExerciseSpacesToggle(app, baseUrl, timeout.Token);
+            await ExerciseArcImport(app, timeout.Token);
+            await ExerciseZenImport(app, timeout.Token);
             await ExerciseColumnDrag(app, timeout.Token);
             await ExerciseTabBar(app, timeout.Token);
             await ExerciseNavigationReload(app, baseUrl, timeout.Token);
@@ -275,6 +278,7 @@ internal static partial class SmokeTest
             await WaitFor(window.GetPage(window.Active!), "/alternate?q=settings%20%26%20example.test", timeout.Token);
             await ExerciseSpaces(window, app, baseUrl, timeout.Token);
             await ExercisePins(window, app, baseUrl, timeout.Token);
+            await ExerciseListedPinRows(app, baseUrl, timeout.Token);
             await ExercisePreviewCards(window, app, baseUrl, timeout.Token);
             await ExerciseFeed(window, baseUrl, timeout.Token);
             await ExerciseTabPlacement(window, app, baseUrl, timeout.Token);

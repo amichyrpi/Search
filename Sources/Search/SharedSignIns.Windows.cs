@@ -83,6 +83,7 @@ internal sealed partial class BrowserWindow
                 !target.ProfileName.Equals(store, StringComparison.OrdinalIgnoreCase)) return false;
             if (app.RetainsSignInStore(logicalProfile, store)) return true;
             target.Delete();
+            app.ForgetSessionSignIn(store);
             settingsProfiles.Remove(store);
             foreach (var (_, stores) in app.SignInVersions.Where(entry => entry.Key.Profile == logicalProfile)
                          .Select(entry => entry.Value))

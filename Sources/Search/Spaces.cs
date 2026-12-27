@@ -9,9 +9,39 @@ using System.Windows.Threading;
 
 namespace Search.Windows;
 
+internal sealed partial class App
+{
+    internal void SetSpacesEnabled(bool enabled)
+    {
+        var wasEnabled = Prefs.UsesSpaces;
+        Prefs.UsesSpaces = enabled;
+        ApplySpacesAvailability(wasEnabled);
+    }
+
+    internal void ApplySpacesAvailability(bool wasEnabled)
+    {
+        if (!wasEnabled || Prefs.UsesSpaces) return;
+        foreach (var window in windows.Where(window => !window.IsClosed && !window.PrivateWindow && !window.Transient).ToArray())
+            window.ReturnToHomeSpace();
+    }
+
+    private void SelectHomeWhenSpacesAreOff(WindowSession session)
+    {
+        if (Prefs.UsesSpaces || session.PrivateWindow ||
+            session.Spaces.Find(space => space.Id == session.SpaceId) is not { } selected) return;
+        session.SpaceId = session.Spaces.First(space => space.Profile == selected.Profile).Id;
+    }
+}
+
 internal sealed partial class BrowserWindow
 {
     internal IReadOnlyList<Workspace> SpaceRows => browser.Session.Spaces;
+
+    internal void ReturnToHomeSpace()
+    {
+        var home = SpaceRows.First(space => space.Profile == browser.Space.Profile);
+        if (home != browser.Space) ChangeSpace(home);
+    }
     internal void RefreshSpaceChrome()
     {
         foreach (var id in browser.Space.Panes) web.GetValueOrDefault(id)?.UpdatePinMode();
@@ -70,7 +100,9 @@ internal sealed partial class BrowserWindow
         name.Margin = new Thickness(7, 0, 0, 0);
         name.FontWeight = FontWeights.SemiBold;
         row.Children.Add(name);
-        var button = ToolButton("", browser.Space.Name, ShowSpaces);
+        var space = browser.Space;
+        var button = ToolButton("", space.Name, ShowSpaces);
+        AddSpaceConversionMenu(button, space);
         button.Content = row;
         button.HorizontalContentAlignment = HorizontalAlignment.Left;
         return button;
@@ -228,6 +260,7 @@ internal sealed partial class BrowserWindow
                 else ActivateSpace(space, anchor);
             });
             ApplySpacePress(button);
+            AddSpaceConversionMenu(button, space);
             shortcutSpaces[space.Id] = button;
             button.Margin = vertical ? new Thickness(0, 2, 0, 0) : new Thickness(1, 0, 1, 0);
             SizeSpaceButton(button, vertical ? 26 : dot ? 14 : size, vertical && dot ? 14 : 26);

@@ -334,15 +334,15 @@
     ],
     "Sources/Search/ImportArc.swift": [
       "Partial",
-      "ImportArc.cs locates a sidebar from packaged and local Arc installs and reads profile names, pins, and folders. ImportSidebarsTests.cs uses real file fixtures. The full profile import sheet and imported icon cache remain."
+      "ImportArc.cs and ArcImport.WindowsTests.cs cover detected Arc profiles, All profiles, selectable spaces and pins, and the post-import setup and undo. ImportSidebarsTests.cs checks profile-scoped SQLite favicon lookup, and ArcImport.WindowsTests.cs restores an imported icon from a saved library. Direct verification with a live Arc installation remains."
     ],
     "Sources/Search/ImportZen.swift": [
       "Partial",
-      "ZenImportTests.cs exercises current, recovery and legacy sessions, workspace backups, pinned tabs, privacy and limits. Automatic profile discovery remains."
+      "ImportZen.cs and ZenImport.WindowsTests.cs cover installed-profile discovery and selection, manual imports, current, recovery and legacy sessions, workspaces, pins, and optional sleeping tabs. Live imports from installed Zen versions remain unverified."
     ],
     "Sources/Search/ImportPanel.swift": [
       "Partial",
-      "ImportSidebarsTests.cs exercises Arc, Ardia and Yab folders, spaces, and local Dia exports. Encrypted Dia databases require the originating Mac."
+      "ArcImport.WindowsTests.cs and ZenImport.WindowsTests.cs exercise the Windows preview and profile-selection flow. ImportSidebarsTests.cs exercises Arc, Ardia and Yab folders, spaces, and local Dia exports. Protected Dia data and Mac-only source integrations remain."
     ],
     "Sources/Search/ImportSidebars.swift": [
       "Partial",
@@ -466,7 +466,7 @@
     ],
     "Tests/SearchTests/ZenImportTests.swift": [
       "Partial",
-      "ImportSidebarsTests.cs and ZenImportTests.cs check synthetic browser files, WAL, malformed inputs and recovery formats. Profile discovery and protected Mac databases remain."
+      "ZenImportTests.cs checks malformed inputs, current and recovery data, legacy SQLite with WAL, workspace backups, profiles and private tab exclusion. ZenImport.WindowsTests.cs checks installed and manual entry points and applies a synthetic profile import."
     ],
     "Tests/SearchTests/FoldGlassTests.swift": [
       "macOS only",
@@ -1228,9 +1228,13 @@
       "Verified",
       "LinkChooserTests.cs exercises the release model cases. LinkChooserPanelTests.cs tests live external link routing, space persistence and remembered rules."
     ],
+    "Sources/Search/SessionCookies.swift": [
+      "Partial",
+      "SessionCookies.cs archives regular-profile session cookies using Windows user data protection and restores them before the first page. Real WebView2 tests exercise clean restart, profile isolation, partition exclusion, clearing, cookie precedence and saving on the last tab close. Browser process restart recovery and write backoff remain."
+    ],
     "Tests/SearchTests/SessionCookiesTests.swift": [
       "Partial",
-      "SessionCookiesTests.cs checks isolated WebView2 profiles and a clean runtime restart. A persistent marker survived, while a session-only marker did not. The release cookie replay tests remain."
+      "SessionCookiesTests.cs covers real WebView2 process restarts, document-start cookie replay, partition exclusion, newer overlapping cookies, private profile exclusion and separate-profile clearing. Browser-process failure recovery and file-write retries remain."
     ],
     "Sources/Search/TabJumps.swift": [
       "Verified",
@@ -1898,7 +1902,7 @@
     ],
     "Sources/Search/SpaceFolders.swift": [
       "Partial",
-      "ColumnMenu.WindowsTests.cs checks both conversion directions, last-space retention, a local file round trip and deletion of an unused separate sign-in store. Conversion from noncurrent spaces and the full creation card remain."
+      "ColumnMenu.WindowsTests.cs checks both conversion directions, last-space retention, the creation card and its icon picker, parked spaces, local file round trips and deletion of an unused separate sign-in store. The full cross-window behavior remains unverified."
     ],
     "Sources/Search/WebProcess.swift": [
       "Verified",
@@ -2247,12 +2251,12 @@
       "LikeArcTests.cs and SettingsScrollKeptTests.cs cover all nine choices, preserving enabled alternatives, the searchable setup card and undo."
     ],
     "arc.import": [
-      "Partial",
-      "The Windows file picker opens at the latest detected local or packaged Arc sidebar. ImportSidebarsTests.cs checks discovery, profiles, folders and reimport. The full profile import sheet remains."
+      "Verified",
+      "ArcImport.WindowsTests.cs exercises installed-profile preview, selection, cancel, import, setup and undo, and pinned favicon persistence. ImportSidebarsTests.cs checks profile isolation, root fallback and unreadable caches."
     ],
     "spaces": [
-      "Partial",
-      "Spaces can be enabled in Settings and are enabled by creating or importing spaces. The switch controls buttons, headings, number keys and link routes. Full window switching behavior remains."
+      "Verified",
+      "SpacesToggle.WindowsTests.cs exercises the setting, switches windows to the first space in their profile and retains parked tabs across disable, enable and session restore. Ctrl+K excludes parked spaces with Spaces off. WindowsSpacesSmoke.cs covers the enabled controls and shortcuts."
     ],
     "profiles": [
       "Partial",
@@ -2267,8 +2271,8 @@
       "Site rules precede other choices. WindowsRoutingSmoke.cs and RoutingVisuals.WindowsTests.cs verify inline entry, removal, missing destinations, subdomains and external fallback."
     ],
     "pins.list": [
-      "Partial",
-      "`Side.cs` and `Pins.cs` provide listed rows, a divider, Clear and a reset icon. More pointer and multi-selection cases remain."
+      "Verified",
+      "WindowsPinsSmoke.cs checks listed rows, Clear and divider placement, folder and row selections, icon reset, and availability with vertical and top tabs. ListedPinsTilesTests.cs covers the independent tile option."
     ],
     "pins.folders": [
       "Verified",
@@ -2440,7 +2444,7 @@
     ],
     "pins.listedTiles": [
       "Verified",
-      "`ListedPinsTilesTests.cs` and `WindowsPinsSmoke.cs` cover default, eligibility, uniform tile layout and settings discovery."
+      "ListedPinsTilesTests.cs and WindowsPinsSmoke.cs cover default, eligibility, uniform tile layout, setting discovery and switching between listed rows and tiles."
     ],
     "pins.crossDeletes": [
       "Verified",
@@ -3094,7 +3098,7 @@
     ],
     "Window session restore and startup choices": [
       "Partial",
-      "Fresh installs show Welcome, with optional import and layout choices. Older profiles retain their startup state. Cold and tray launches preserve spaces, pins, groups and splits. Session-only sign-ins remain."
+      "Fresh installs show Welcome, with optional import and layout choices. Cold and tray launches preserve spaces, pins, groups and splits. The packaged app was restarted via Ctrl+Q and restored a sign-in on its first HTTP request. Fresh startup cleared the archive. Browser process crash recovery remains."
     ],
     "Tray opens Settings in a browser tab": [
       "Verified",
@@ -3118,7 +3122,7 @@
     ],
     "Split View with up to four pages": [
       "Partial",
-      "SplitLayoutTests.cs, SplitResize.WindowsTests.cs and SplitUndoTests.cs cover rows, stacks, mixed arrangements, focus, resizing, restoration and pane separation. Peek preserves a live page. Glass.WindowsTests.cs checks that the split gutter stays translucent beside opaque pages. Real pointer drags across windows still need verification."
+      "SplitLayoutTests.cs, SplitResize.WindowsTests.cs and SplitUndoTests.cs cover rows, stacks, mixed arrangements, focus, resizing, restoration and pane separation. WindowsPinsSmoke.cs pairs a native Settings pane with a live web page, pins the pair and checks single-tab detachment. Peek preserves a live page. Glass.WindowsTests.cs checks that the split gutter stays translucent beside opaque pages. Real pointer drags across windows still need verification."
     ],
     "Tab suspension and inactive-tab closure": [
       "Partial",
@@ -3129,8 +3133,8 @@
       "WindowsSpacesSmoke.cs covers live reuse, space controls, dragging, independent sign-ins, external link prompts, parked pins and history. ColumnMenu.WindowsTests.cs exercises bookmarks conversion in both directions and checks that WebView2 deletes an unused separate sign-in store. Sharing an entire split across spaces and deleting a whole profile remain incomplete."
     ],
     "Arc sidebar and Zen current session imports": [
-      "Partial",
-      "Windows reads Arc, Zen session and recovery data, Chromium and Gecko bookmarks, Yab, Ardia and unencrypted Dia files. Arc’s installed sidebar is suggested in the picker. The full profile import interface and protected Mac databases remain."
+      "Verified",
+      "Desktop tests exercise both Settings import previews with synthetic installed profiles. Arc imports selected spaces, pin folders and cached favicons that survive restart. Zen imports current and recovery data, pins and optional sleeping tab groups."
     ],
     "Bookmarks and bookmark HTML export/import": [
       "Partial",
@@ -3198,7 +3202,7 @@
     ],
     "Extension installation and management": [
       "Partial",
-      "ExtensionStore.WindowsTests.cs verifies Add to Search on a WebView2 Store fixture, including a re-rendered title, same-document navigation in both directions and search field focus. The fixture checks origin validation. Live Store installation, updates and per-site enforcement remain unverified."
+      "ExtensionStore.WindowsTests.cs verifies Add to Search on a WebView2 Store fixture, including a re-rendered title, same-document navigation in both directions and search field focus. The fixture checks hidden headings, stale listing consent and origin validation. A live test opened the Store from Settings, focused the search box and reached results after startup. Typing before startup completed was cleared in both Search and an unmodified WebView2 control. Live installation, updates and per-site enforcement remain unverified."
     ],
     "Extension toolbar, popup and side panel": [
       "Partial",
@@ -3242,7 +3246,7 @@
     ],
     "Session-cookie restoration and sign-in policy": [
       "Partial",
-      "Selected sites can share cookies across separate spaces in a profile, including sign-out. Recovery of session-only cookies after a clean WebView2 shutdown remains open."
+      "SessionCookiesTests.cs verifies a protected, per-profile archive, clean WebView2 process restart, first-document replay, clearing one profile, private exclusion, partition exclusion, newer overlapping cookies and a save when the last tab closes. The packaged app also replayed a sign-in after Ctrl+Q and cleared it on fresh startup. Recovery after a browser process crash and scoped site sign-out remain."
     ],
     "Signed Windows update distribution": [
       "Partial",
