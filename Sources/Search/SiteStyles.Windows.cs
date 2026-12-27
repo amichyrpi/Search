@@ -89,12 +89,36 @@ internal sealed partial class BrowserWindow
         if (styleEditor?.IsDescendantOf(overlay) == true) DismissOverlay();
     }
 
+    private bool CanEditTabStyle(Tab tab) =>
+        Prefs.SitesStyles && !PrivateWindow && !tab.Private && Address.IsBookmark(tab.Url);
+
+    private void EditTabStyle(Tab tab)
+    {
+        if (closed || !browser.Space.Tabs.Contains(tab) || !CanEditTabStyle(tab)) return;
+        if (tab != Active) Select(tab, focus: false);
+        if (ActivePage is not { } target || target.Tab != tab) return;
+        // A sleeping tab may still be starting its WebView. Use its saved
+        // address until the live page has a source, never the active peek.
+        var host = SiteStyles.Host(target.Source) ?? SiteStyles.Host(ReloadAddress(tab));
+        if (host != null) ShowSiteStyleEditor(target, host);
+    }
+
     private void EditSiteStyle()
     {
-        if (styleEditor?.IsDescendantOf(overlay) == true) { Close(); return; }
+        if (styleEditor?.IsDescendantOf(overlay) == true)
+        {
+            CloseSiteStyleEditor();
+            (peek ?? ActivePage)?.FocusPage();
+            return;
+        }
         if (!Prefs.SitesStyles || (peek ?? ActivePage) is not { } target ||
             SiteStyles.Host(target.Source) is not { } host) return;
         if (target.Tab.Private || PrivateWindow) { Status("Not in a private tab"); return; }
+        ShowSiteStyleEditor(target, host);
+    }
+
+    private void ShowSiteStyleEditor(TabPage target, string host)
+    {
         target.CancelPicker();
         CloseHiddenPanel();
         DismissOverlay();

@@ -1060,7 +1060,13 @@ internal sealed partial class BrowserWindow
 
     internal static ContextMenu? PrepareTabMenu(Button row)
     {
-        if (row.ContextMenu?.Tag is Func<ContextMenu> create) row.ContextMenu = create();
+        // The tab, URL or allowed site commands can change without rebuilding the row.
+        if (row.ContextMenu is { IsOpen: false, Tag: Func<ContextMenu> create })
+        {
+            var menu = create();
+            menu.Tag = create;
+            row.ContextMenu = menu;
+        }
         return row.ContextMenu;
     }
 
