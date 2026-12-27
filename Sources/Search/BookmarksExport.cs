@@ -2,11 +2,12 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Search.Core;
 
 /// <summary>Profile-specific bookmark exports and recovery copies made immediately before replacement.</summary>
-public sealed class BookmarksExport
+public sealed partial class BookmarksExport
 {
     public const int MaximumCopies = 5;
     private const int ArchiveLimit = 256 * 1024 * 1024;
@@ -44,9 +45,9 @@ public sealed class BookmarksExport
 
     public static int Write(Library library, string path)
     {
-        var bytes = Utf8.GetBytes(library.ExportBookmarks());
+        var bytes = Utf8.GetBytes(library.ExportBookmarks(out var count));
         WriteAtomically(Path.GetFullPath(path), bytes, overwrite: true);
-        return library.Bookmarks.Count;
+        return count;
     }
 
     public static string ReplacingDetail(int dropped)
@@ -94,12 +95,13 @@ public sealed class BookmarksExport
         {
             cancellation.ThrowIfCancellationRequested();
             remaining -= bytes.Length;
-            string html;
-            try { html = Utf8.GetString(bytes); }
-            catch (DecoderFallbackException) { html = Encoding.Latin1.GetString(bytes); }
+            var html = DecodeHtml(bytes);
+            // Safari archives and export folders can contain unrelated HTML files.
             if (!html.Contains("<DL", StringComparison.OrdinalIgnoreCase)) return;
+            var parsed = Library.ParseBookmarksHtml(html, out var skipped, out var recognized, cancellation, progress);
+            if (!recognized) return;
             found = true;
-            roots.AddRange(Library.ParseBookmarksHtml(html, out var skipped, cancellation, progress));
+            roots.AddRange(parsed);
             dropped += skipped;
         }
 
@@ -179,6 +181,39 @@ public sealed class BookmarksExport
         return new Import(roots, source, count, dropped);
     }
 
+    [GeneratedRegex("""<!--.*?(?:-->|\z)|<meta\s+[^>]*?\bcharset\s*=\s*["']?\s*(?<charset>[a-z0-9_-]+)""",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex HtmlCharset();
+
+    private static string DecodeHtml(ReadOnlySpan<byte> bytes)
+    {
+        foreach (var encoding in new[] { Encoding.UTF8, Encoding.UTF32, new UTF32Encoding(true, true),
+            Encoding.Unicode, Encoding.BigEndianUnicode })
+        {
+            if (bytes.StartsWith(encoding.Preamble))
+                return encoding.GetString(bytes[encoding.Preamble.Length..]);
+        }
+
+        var head = Encoding.Latin1.GetString(bytes[..Math.Min(bytes.Length, 4096)]);
+        for (var match = HtmlCharset().Match(head); match.Success; match = match.NextMatch())
+        {
+            if (match.Groups["charset"].Value is not { Length: > 0 } name) continue;
+            // HTML treats ISO-8859-1 as Windows-1252, including its punctuation extensions.
+            if (name.Equals("iso-8859-1", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("latin1", StringComparison.OrdinalIgnoreCase))
+                name = "windows-1252";
+            try
+            {
+                var legacy = CodePagesEncodingProvider.Instance.GetEncoding(name);
+                if (legacy != null) return legacy.GetString(bytes);
+            }
+            catch (ArgumentException) { }
+            break;
+        }
+        try { return Utf8.GetString(bytes); }
+        catch (DecoderFallbackException) { return Encoding.Latin1.GetString(bytes); }
+    }
+
     private static bool SafariMetadata(ZipArchiveEntry entry)
     {
         try
@@ -188,8 +223,17 @@ public sealed class BookmarksExport
             stream.ReadExactly(bytes);
             using var json = JsonDocument.Parse(bytes);
             var top = json.RootElement;
-            return ImportArc.Text(ImportArc.Get(top, "metadata"), "data_type") == "history" &&
-                ImportArc.Get(top, "history").ValueKind == JsonValueKind.Array;
+            var metadata = ImportArc.Get(top, "metadata");
+            if (ImportArc.Text(metadata, "data_type") != "history" ||
+                ImportArc.Get(top, "history").ValueKind != JsonValueKind.Array) return false;
+            return ImportArc.Text(metadata, "browser_name") switch
+            {
+                "Safari" or "Safari Technology Preview" => true,
+                // Older Safari-shaped archives lacked the browser name. Search's
+                // own history exports use a version field and must keep the ZIP's name.
+                null => ImportArc.Get(metadata, "version").ValueKind == JsonValueKind.Undefined,
+                _ => false
+            };
         }
         catch (Exception error) when (ImportFile.Unreadable(error)) { return false; }
     }

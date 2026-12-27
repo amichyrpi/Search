@@ -11,7 +11,7 @@ internal sealed partial class BrowserWindow
         app.Dirty();
         DrawChrome();
         RefreshHomeSites();
-        if (libraryPanel == LibraryPage.Bookmarks) ShowLibrary(LibraryPage.Bookmarks);
+        refreshBookmarkPanel?.Invoke();
     }
 
     private string BookmarkCommand(Tab tab) =>
@@ -145,11 +145,12 @@ internal sealed partial class BrowserWindow
         if (dialog.ShowDialog() == true) BookmarksChanged();
     }
 
-    private void FillBookmarks(StackPanel list, string filter)
+    private void FillBookmarks(StackPanel list, string filter, BookmarkManagerDrag drag, int visible = 0)
     {
         list.Children.Clear();
+        var library = Library;
         var filtering = !string.IsNullOrWhiteSpace(filter);
-        var entries = filtering ? Library.MatchBookmarks(filter).ToArray() : Library.BookmarkTree();
+        var entries = filtering ? library.MatchBookmarks(filter).ToArray() : library.BookmarkTree();
         if (entries.Count == 0)
         {
             list.Children.Add(Design.Text(filtering ? "No matches" : "Nothing here yet", "Muted"));
@@ -161,15 +162,17 @@ internal sealed partial class BrowserWindow
             foreach (var node in nodes)
             {
                 rows.Add((node, depth));
-                if (!filtering && node.IsFolder && Library.ExpandedBookmarkFolders.Contains(node.Path))
+                if (!filtering && node.IsFolder && library.ExpandedBookmarkFolders.Contains(node.Path))
                     Collect(node.Children, depth + 1);
             }
         }
         Collect(entries, 0);
         var index = 0;
+        var endTarget = new Border { Height = 14, Background = Brushes.Transparent };
         void More()
         {
-            var end = Math.Min(index + 100, rows.Count);
+            list.Children.Remove(endTarget);
+            var end = Math.Min(Math.Max(index + 100, visible), rows.Count);
             while (index < end)
             {
                 var (node, depth) = rows[index++];
@@ -190,24 +193,114 @@ internal sealed partial class BrowserWindow
                 content.Children.Add(text);
                 var row = Design.Button(content, node.Label, () =>
                 {
+                    if (!BookmarkIsCurrent(library, node)) return;
                     if (node.Site != null) { PickBookmark(node.Site); return; }
                     if (filtering) { Design.ShowMenu(content, BookmarkMenu(node.Children)); return; }
-                    Library.ToggleBookmarkFolder(node.Path);
-                    app.Dirty();
-                    DrawChrome();
-                    FillBookmarks(list, filter);
+                    library.ToggleBookmarkFolder(node.Path);
+                    BookmarksChanged();
                 });
                 row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 row.Padding = new Thickness(5 + Math.Min(depth, 9) * 13, 5, 5, 5);
+                row.DataContext = node;
                 row.ContextMenu = BookmarkActions(node);
                 BookmarkMiddleClick(row, node);
+                row.PreviewKeyDown += (_, args) =>
+                {
+                    if (args.Key != Key.F2 || !BookmarkIsCurrent(library, node)) return;
+                    args.Handled = true;
+                    if (node.Site is { } site) EditBookmark(site);
+                    else RenameBookmarkFolder(node);
+                };
+                if (!filtering) drag.AddRow(row, content, library, node);
                 list.Children.Add(row);
             }
-            if (index >= rows.Count) return;
-            Button? more = null;
-            more = Design.Button("Show more", "Show more bookmarks", () => { list.Children.Remove(more!); More(); });
-            list.Children.Add(more);
+            if (index < rows.Count)
+            {
+                Button? more = null;
+                more = Design.Button("Show more", "Show more bookmarks", () => { list.Children.Remove(more!); More(); });
+                list.Children.Add(more);
+            }
+            if (!filtering) list.Children.Add(endTarget);
         }
+        if (!filtering) drag.AddTarget(endTarget, endTarget, library, null);
         More();
+    }
+
+    private sealed class BookmarkManagerDrag
+    {
+        private const string Format = "Search.Windows.Bookmark";
+        private readonly BrowserWindow owner;
+        private (Library Library, BookmarkNode Node, string Token)? active;
+
+        internal BookmarkManagerDrag(BrowserWindow owner, ScrollViewer scroll)
+        {
+            this.owner = owner;
+            scroll.PreviewDragOver += (_, args) =>
+            {
+                if (active == null) return;
+                var y = args.GetPosition(scroll).Y;
+                if (y < 20) scroll.LineUp();
+                else if (y > scroll.ActualHeight - 20) scroll.LineDown();
+            };
+        }
+
+        internal void AddRow(Button row, UIElement content, Library library, BookmarkNode node)
+        {
+            Point? start = null;
+            row.PreviewMouseLeftButtonDown += (_, args) => start = args.GetPosition(row);
+            row.PreviewMouseLeftButtonUp += (_, _) => start = null;
+            row.MouseLeave += (_, _) => start = null;
+            row.PreviewMouseMove += (_, args) =>
+            {
+                if (start is not { } origin || active != null || args.LeftButton != MouseButtonState.Pressed) return;
+                var travel = args.GetPosition(row) - origin;
+                if (Math.Abs(travel.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                    Math.Abs(travel.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                start = null;
+                if (!owner.BookmarkIsCurrent(library, node)) return;
+                var token = Guid.NewGuid().ToString("N");
+                active = (library, node, token);
+                row.ReleaseMouseCapture();
+                try { DragDrop.DoDragDrop(row, new DataObject(Format, token), DragDropEffects.Move); }
+                finally { active = null; }
+            };
+            var outline = new Border { IsHitTestVisible = false };
+            row.Content = new Grid { Children = { content, outline } };
+            AddTarget(row, outline, library, node);
+        }
+
+        internal void AddTarget(FrameworkElement element, Border outline, Library library, BookmarkNode? target)
+        {
+            Design.Use(outline, Border.BorderBrushProperty, "Ink");
+            element.AllowDrop = true;
+            void Land(DragEventArgs args, bool commit)
+            {
+                outline.BorderThickness = new Thickness(0);
+                args.Effects = DragDropEffects.None;
+                args.Handled = true;
+                if (active is not { } drag || drag.Library != library || owner.Library != library ||
+                    args.Data.GetData(Format, autoConvert: false) as string != drag.Token) return;
+                var ratio = args.GetPosition(element).Y / Math.Max(1, element.ActualHeight);
+                var zone = target is { IsFolder: true } && ratio >= .25 && ratio < .75 ? BookmarkDropZone.Inside :
+                    ratio < .5 ? BookmarkDropZone.Before : BookmarkDropZone.After;
+                if (!library.CanDropBookmark(drag.Node, target, zone)) return;
+                if (commit)
+                {
+                    if (!library.DropBookmark(drag.Node, target, zone)) return;
+                    if (zone == BookmarkDropZone.Inside && target != null) library.ExpandedBookmarkFolders.Add(target.Path);
+                    owner.BookmarksChanged();
+                }
+                else outline.BorderThickness = zone switch
+                {
+                    BookmarkDropZone.Before => new Thickness(0, 2, 0, 0),
+                    BookmarkDropZone.After => new Thickness(0, 0, 0, 2),
+                    _ => new Thickness(1)
+                };
+                args.Effects = DragDropEffects.Move;
+            }
+            element.DragOver += (_, args) => Land(args, commit: false);
+            element.Drop += (_, args) => Land(args, commit: true);
+            element.DragLeave += (_, _) => outline.BorderThickness = new Thickness(0);
+        }
     }
 }

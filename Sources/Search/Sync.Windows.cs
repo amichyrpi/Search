@@ -508,6 +508,6 @@ internal sealed partial class BrowserWindow
     internal void RefreshFolderSync()
     {
         RefreshSpaceChrome();
-        if (libraryPanel == LibraryPage.Bookmarks) ShowLibrary(LibraryPage.Bookmarks);
+        refreshBookmarkPanel?.Invoke();
     }
 }

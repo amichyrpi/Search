@@ -15,7 +15,8 @@ internal static partial class SmokeTest
         var geckoPlaces = Path.Combine(firefox.FullName, "places.sqlite");
         File.WriteAllText(chromiumBookmarks, """
             {"roots":{"bookmark_bar":{"children":[{"type":"folder","name":"Reading","children":[
-            {"type":"url","name":"Example","url":"https://example.test/bookmark"}]}]}}}
+            {"type":"url","name":"Example","url":"https://example.test/bookmark"},
+            {"type":"folder","name":"To read","children":[]}]}]}}}
             """);
         File.WriteAllText(chromiumHistory, "Invalid history fixture");
         File.WriteAllText(geckoPlaces, "Profile discovery fixture");
@@ -31,7 +32,9 @@ internal static partial class SmokeTest
             "Welcome discovers only the types of data each browser profile has.");
 
         var chromium = WelcomeImport.Read(chromiumBookmarks, chromiumHistory);
-        Check(chromium.Bookmarks?.Single() is { Folder: "Reading", Url: "https://example.test/bookmark" } &&
+        Check(chromium.Bookmarks?.Single() is { Label: "Reading", Children: var rows } &&
+            rows[0].Site is { Folder: "Reading", Url: "https://example.test/bookmark" } &&
+            rows[1] is { Label: "To read", IsFolder: true, Children.Count: 0 } &&
             chromium.History == null && chromium.Errors.Count == 1,
             "Welcome keeps valid bookmarks when the selected history file is unreadable.");
 

@@ -411,6 +411,7 @@ internal sealed partial class BrowserWindow
     internal async void ImportBrowserBookmarks()
     {
         if (PrivateWindow || Transient) { app.RegularWindow(CurrentProfile).ImportBrowserBookmarks(); return; }
+        var owner = Library;
         var picker = new OpenFileDialog
         {
             Title = "Choose Chromium's Bookmarks file or Firefox or Zen's places.sqlite",
@@ -418,16 +419,14 @@ internal sealed partial class BrowserWindow
         };
         if (picker.ShowDialog(this) != true) return;
         var path = picker.FileName;
-        var owner = Library;
         try
         {
-            var imported = await Task.Run(() => ImportFile.BrowserBookmarks(path));
+            var imported = await Task.Run(() => ImportFile.BrowserBookmarkTree(path));
             if (closed) return;
             if (owner != Library) throw new InvalidDataException("The selected profile changed during import. Choose the file again.");
-            var count = ImportFile.MergeBookmarks(imported, owner.Bookmarks);
-            if (count > 0) app.Dirty();
-            DrawChrome();
-            ShowLibrary(LibraryPage.Bookmarks);
+            var count = owner.MergeBookmarks(imported);
+            if (imported.Count > 0) BookmarksChanged();
+            if (refreshBookmarkPanel == null) ShowLibrary(LibraryPage.Bookmarks);
             Status(count == 1 ? "Imported 1 bookmark." : $"Imported {count:N0} bookmarks.");
         }
         catch (Exception error) when (CannotReadSidebar(error))

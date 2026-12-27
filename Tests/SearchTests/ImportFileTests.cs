@@ -92,12 +92,14 @@ public sealed class ImportFileTests : IDisposable
 
         var safari = Archive("export.zip", """{"metadata":{"data_type":"history"},"history":[]}""");
         var plain = Archive("ordinary.zip", """{"metadata":{"data_type":"other"},"history":[]}""");
+        var search = Archive("search.zip", System.Text.Encoding.UTF8.GetString(HistoryExport.Data()));
         Assert.Throws<OperationCanceledException>(() => BookmarksExport.Read(safari, new CancellationToken(true)));
         var found = BookmarksExport.Read(safari);
         Assert.Equal("From zip", Assert.Single(found.Roots).Label);
         Assert.Equal("Safari", found.Source);
         Assert.Equal("ordinary", BookmarksExport.Read(plain).Source);
-        Assert.Equal(2, scratch.GetFileSystemInfos().Length);
+        Assert.Equal("search", BookmarksExport.Read(search).Source);
+        Assert.Equal(3, scratch.GetFileSystemInfos().Length);
     }
 
     [Fact]

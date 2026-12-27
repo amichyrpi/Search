@@ -13,6 +13,7 @@ internal enum LibraryPage { Bookmarks, History, Downloads }
 internal sealed partial class BrowserWindow
 {
     private LibraryPage? libraryPanel;
+    private Action? refreshBookmarkPanel;
     private readonly Dictionary<string, Task<CoreWebView2Controller>> settingsProfiles = new(StringComparer.Ordinal);
 
     internal TabPage OpenPopup(TabPage opener, Uri link, string runtimeProfile, bool foreground)
@@ -112,8 +113,26 @@ internal sealed partial class BrowserWindow
         var list = new StackPanel { Margin = new Thickness(6, 2, 6, 5) };
         var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         panel.Children.Add(scroll);
-        filter.TextChanged += (_, _) => FillBookmarks(list, filter.Text);
-        FillBookmarks(list, "");
+        var drag = new BookmarkManagerDrag(this, scroll);
+        void Refresh()
+        {
+            var rows = list.Children.OfType<Button>().Where(row => row.DataContext is BookmarkNode).ToArray();
+            var focused = rows.FirstOrDefault(row => row.IsKeyboardFocused)?.DataContext;
+            FillBookmarks(list, filter.Text, drag, rows.Length);
+            if (focused != null)
+                list.Children.OfType<Button>().FirstOrDefault(row => row.DataContext == focused)?.Focus();
+        }
+        Action refresh = Refresh;
+        panel.Loaded += (_, _) => { refreshBookmarkPanel = refresh; Refresh(); };
+        panel.Unloaded += (_, _) => { if (refreshBookmarkPanel == refresh) refreshBookmarkPanel = null; };
+        filter.TextChanged += (_, _) => { scroll.ScrollToTop(); FillBookmarks(list, filter.Text, drag); };
+        filter.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key != Key.Enter || Library.MatchBookmarks(filter.Text).FirstOrDefault(node => !node.IsFolder)?.Site is not { } site) return;
+            args.Handled = true;
+            PickBookmark(site);
+        };
+        FillBookmarks(list, "", drag);
         return panel;
     }
 
@@ -177,7 +196,12 @@ internal sealed partial class BrowserWindow
             if (request.IsCancellationRequested || closed || Library != library) return;
             bookmarkRead = null;
             DismissOverlay();
-            if (incoming.Roots.Count == 0) { Status("No bookmarks or folders to import."); return; }
+            if (incoming.Roots.Count == 0)
+            {
+                Status("No bookmarks or folders to import." +
+                    (incoming.Dropped == 0 ? "" : $" {incoming.Dropped:N0} links skipped."));
+                return;
+            }
             if (replace && (library.Bookmarks.Count > 0 || library.BookmarkFolders.Count > 0) &&
                 MessageBox.Show(this, $"Replace {BookmarkCount(library.Bookmarks.Count)} in this profile with {BookmarkCount(incoming.Count)} from the file?\n\n" +
                     BookmarksExport.ReplacingDetail(incoming.Dropped), "Replace bookmarks", MessageBoxButton.OKCancel,

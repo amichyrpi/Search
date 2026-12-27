@@ -65,7 +65,10 @@ public static class ImportFile
         catch (Exception error) when (Unreadable(error)) { return null; }
     }
 
-    public static IReadOnlyList<Bookmark> BrowserBookmarks(string path)
+    public static IReadOnlyList<Bookmark> BrowserBookmarks(string path) =>
+        Library.Pages(BrowserBookmarkTree(path)).ToArray();
+
+    public static IReadOnlyList<BookmarkNode> BrowserBookmarkTree(string path)
     {
         var extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension is ".sqlite" or ".db") return WithDatabase(path, GeckoBookmarks);
@@ -73,36 +76,48 @@ public static class ImportFile
         var roots = ImportArc.Get(document.RootElement, "roots");
         if (roots.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Choose the Bookmarks file from a Chromium profile or Firefox's places.sqlite.");
-        var results = new List<Bookmark>();
-        void Walk(JsonElement folder, string prefix, int depth)
+        var root = new BookmarkNode("", "");
+        var keys = new Library.FolderKeys();
+        var seen = 0;
+        void Walk(JsonElement folder, BookmarkNode parent, int depth)
         {
-            if (depth >= 64) return;
             foreach (var child in ImportArc.Array(ImportArc.Get(folder, "children")))
             {
-                if (results.Count >= 200000) return;
+                if (++seen > 200000) return;
                 var name = ImportArc.Text(child, "name");
                 switch (ImportArc.Text(child, "type"))
                 {
                     case "folder":
-                        Walk(child, Join(prefix, name), depth + 1);
+                        var target = depth < Library.FolderDepth ? BrowserFolder(parent, name, keys) : parent;
+                        Walk(child, target, depth + 1);
                         break;
                     case "url":
                         if (ImportArc.Page(ImportArc.Text(child, "url", 32768)) is { } url)
-                            results.Add(new Bookmark(name ?? url.IdnHost, url.AbsoluteUri, prefix));
+                            parent.Items.Add(BookmarkNode.Page(new Bookmark(name ?? url.IdnHost, url.AbsoluteUri, parent.Path)));
                         break;
                 }
             }
         }
-        Walk(ImportArc.Get(roots, "bookmark_bar"), "", 0);
-        Walk(ImportArc.Get(roots, "other"), "Other", 0);
-        Walk(ImportArc.Get(roots, "synced"), "Mobile", 0);
-        return results;
+        Walk(ImportArc.Get(roots, "bookmark_bar"), root, 0);
+        foreach (var (name, label) in new[] { ("other", "Other"), ("synced", "Mobile") })
+        {
+            var folder = BrowserFolder(root, label, keys);
+            Walk(ImportArc.Get(roots, name), folder, 1);
+            if (folder.Children.Count == 0) root.Items.Remove(folder);
+        }
+        return root.Children;
     }
 
-    private static string Join(string parent, string? name) =>
-        (parent.Length > 0 ? parent + " / " : "") + (name ?? "Folder");
+    private static BookmarkNode BrowserFolder(BookmarkNode parent, string? name, Library.FolderKeys keys)
+    {
+        var label = Library.FolderName(name ?? "");
+        if (label.Length == 0) label = "Folder";
+        var folder = new BookmarkNode(label, keys.Claim(parent.Path, label));
+        parent.Items.Add(folder);
+        return folder;
+    }
 
-    private static IReadOnlyList<Bookmark> GeckoBookmarks(Database database)
+    private static IReadOnlyList<BookmarkNode> GeckoBookmarks(Database database)
     {
         var items = database.Rows("""
             SELECT b.id, b.type, b.parent, b.title, p.url, b.guid
@@ -111,22 +126,29 @@ public static class ImportFile
             """);
         var children = items.ToLookup(row => row.Integer("parent"));
         var folders = new HashSet<long>();
-        var results = new List<Bookmark>();
-        void Walk(long folder, string prefix, int depth)
+        var root = new BookmarkNode("", "");
+        var keys = new Library.FolderKeys();
+        void Walk(long folder, BookmarkNode parent, int depth)
         {
-            if (depth >= 64 || !folders.Add(folder)) return;
+            if (depth > Library.FolderDepth || !folders.Add(folder)) return;
             foreach (var row in children[folder])
             {
                 var name = ImportArc.Named(row["title"]);
-                if (row.Integer("type") == 2 && row["guid"] != "tags________")
-                    Walk(row.Integer("id"), Join(prefix, name), depth + 1);
+                if (row.Integer("type") == 2 && row["guid"] != "tags________" && depth < Library.FolderDepth &&
+                    !folders.Contains(row.Integer("id")))
+                    Walk(row.Integer("id"), BrowserFolder(parent, name, keys), depth + 1);
                 else if (row.Integer("type") == 1 && ImportArc.Page(row["url"]) is { } url)
-                    results.Add(new Bookmark(name ?? url.IdnHost, url.AbsoluteUri, prefix));
+                    parent.Items.Add(BookmarkNode.Page(new Bookmark(name ?? url.IdnHost, url.AbsoluteUri, parent.Path)));
             }
         }
         foreach (var (guid, name) in new[] { ("toolbar_____", ""), ("menu________", ""), ("unfiled_____", "Other"), ("mobile______", "Mobile") })
-            if (items.FirstOrDefault(row => row["guid"] == guid) is { } root) Walk(root.Integer("id"), name, 0);
-        return results;
+        {
+            if (items.FirstOrDefault(row => row["guid"] == guid) is not { } browserRoot) continue;
+            var target = name.Length == 0 ? root : BrowserFolder(root, name, keys);
+            Walk(browserRoot.Integer("id"), target, name.Length == 0 ? 0 : 1);
+            if (target != root && target.Children.Count == 0) root.Items.Remove(target);
+        }
+        return root.Children;
     }
 
     public static int MergeBookmarks(IReadOnlyList<Bookmark> imported, List<Bookmark> bookmarks)

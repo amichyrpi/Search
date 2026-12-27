@@ -482,6 +482,32 @@ public sealed class ImportSidebarsTests : IDisposable
         Assert.Throws<InvalidDataException>(() => ImportFile.BrowserBookmarks(Write("not-bookmarks.json", "{}")));
     }
 
+    [Fact]
+    public void ChromiumTreeImportRetainsEmptyAndSameNameFoldersWhenMerged()
+    {
+        var path = Write("Bookmarks", """
+            {"roots":{
+              "bookmark_bar":{"children":[
+                {"type":"folder","name":"Reading / Later","children":[{"type":"url","name":"One","url":"https://one.test/"}]},
+                {"type":"folder","name":"Reading / Later","children":[]},
+                {"type":"folder","name":"Reading / Later","children":[{"type":"url","name":"Two","url":"https://two.test/"}]}]},
+              "other":{"children":[{"type":"folder","name":"Empty","children":[]}]},
+              "synced":{"children":[]}}}
+            """);
+        var incoming = ImportFile.BrowserBookmarkTree(path);
+        var library = new Library();
+        library.AddBookmark("Already here", "existing.test");
+        Assert.Equal(2, library.MergeBookmarks(incoming));
+        Assert.Equal(0, library.MergeBookmarks(incoming));
+        var rows = library.BookmarkTree();
+        Assert.Equal(["Already here", "Reading / Later", "Reading / Later", "Reading / Later", "Other"],
+            rows.Select(node => node.Label));
+        Assert.Equal("One", Assert.Single(rows[1].Children).Label);
+        Assert.Empty(rows[2].Children);
+        Assert.Equal("Two", Assert.Single(rows[3].Children).Label);
+        Assert.Equal("Empty", Assert.Single(rows[4].Children).Label);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -500,12 +526,18 @@ public sealed class ImportSidebarsTests : IDisposable
                 (5,2,1,'Tags','tags________',NULL,0),(6,2,1,'News',NULL,NULL,1),(7,2,6,'Daily',NULL,NULL,0),
                 (8,1,7,'Headlines',NULL,1,0),(9,1,2,'Menu link',NULL,2,0),
                 (10,1,3,'Other link',NULL,3,0),(11,1,4,'Phone link',NULL,4,0),
-                (12,1,1,'Invalid',NULL,5,0),(13,1,5,'Bookkeeping',NULL,6,0),(14,3,2,NULL,NULL,NULL,1);
+                (12,1,1,'Invalid',NULL,5,0),(13,1,5,'Bookkeeping',NULL,6,0),(14,3,2,NULL,NULL,NULL,1),
+                (15,2,6,'Daily',NULL,NULL,1),(16,2,2,'Empty',NULL,NULL,2);
             """, wal, () =>
         {
             var imported = ImportFile.BrowserBookmarks(file);
             Assert.Equal(["Headlines", "Menu link", "Other link", "Phone link"], imported.Select(item => item.Title));
             Assert.Equal(["News / Daily", "", "Other", "Mobile"], imported.Select(item => item.Folder));
+            var tree = ImportFile.BrowserBookmarkTree(file);
+            Assert.Equal(["News", "Menu link", "Empty", "Other", "Mobile"], tree.Select(node => node.Label));
+            Assert.Equal(["Daily", "Daily"], tree[0].Children.Select(node => node.Label));
+            Assert.Empty(tree[0].Children[1].Children);
+            Assert.Empty(tree[2].Children);
         });
     }
 
