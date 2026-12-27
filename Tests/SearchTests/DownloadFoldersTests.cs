@@ -5,6 +5,47 @@ namespace Search.Tests;
 
 public sealed class DownloadFoldersTests
 {
+    [Theory]
+    [InlineData("a.jpg")]
+    [InlineData("/etc/a.jpg")]
+    [InlineData("../a.jpg")]
+    [InlineData("x/../../a.jpg")]
+    [InlineData("x//a.jpg")]
+    [InlineData("~/a.jpg")]
+    [InlineData("./a.jpg")]
+    [InlineData(@"W:\other\a.jpg")]
+    [InlineData(@"photos\..\a.jpg")]
+    [InlineData(@"photos\bad.\a.jpg")]
+    [InlineData(@"photos\CON.txt\a.jpg")]
+    [InlineData(@"photos\name:stream\a.jpg")]
+    public void InvalidFolderRequestsStayAtTheRoot(string name) => Assert.Empty(Loot.DownloadFolders(name));
+
+    [Fact]
+    public void NestedNamesFollowTheSelectedSpaceAndNeverTheSuggestedRoot()
+    {
+        Assert.Equal(["photos", "2026"], Loot.DownloadFolders("photos/2026/a.jpg"));
+        var root = Directory.CreateTempSubdirectory("search-destination-");
+        try
+        {
+            var folder = Path.Combine(root.FullName, "photos", "2026");
+            var suggestion = Path.Combine(root.FullName, "elsewhere");
+            var path = Path.Combine(suggestion, "photos", "2026", "a.jpg");
+            Assert.Equal(folder, Loot.SuggestedFolder(root.FullName, suggestion, path));
+            Assert.True(Directory.Exists(folder));
+            Assert.False(Directory.Exists(suggestion));
+            Assert.Empty(Directory.GetFileSystemEntries(folder));
+            Assert.Equal(root.FullName, Loot.SuggestedFolder(root.FullName, suggestion + "2", path));
+            var conflict = Path.Combine(root.FullName, "taken");
+            File.WriteAllText(conflict, "preserve");
+            Assert.Equal(root.FullName, Loot.SuggestedFolder(root.FullName, suggestion, Path.Combine(suggestion, "taken", "a.jpg")));
+            Assert.Equal("preserve", File.ReadAllText(conflict));
+            File.Delete(conflict);
+            Directory.Delete(folder);
+            Directory.Delete(Path.GetDirectoryName(folder)!);
+        }
+        finally { root.Delete(); }
+    }
+
     [Fact]
     public void DestinationRespectsSpaceProfileAndSettingsInOrder()
     {

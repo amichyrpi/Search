@@ -237,7 +237,11 @@ internal sealed class Fetches(App app) : IDisposable
             replacement = DownloadReplacement.At(path);
             if (replacement == null) path = Loot.AvailablePath(Path.GetDirectoryName(path)!, name, ReservedPath);
         }
-        else path = Loot.AvailablePath(destination, name, ReservedPath);
+        else
+        {
+            var folder = Loot.SuggestedFolder(destination, source.Core?.Profile.DefaultDownloadFolderPath, args.ResultFilePath);
+            path = Loot.AvailablePath(folder, name, ReservedPath);
+        }
 
         var transfer = new Transfer(operation, profile, source.RuntimeProfile, isPrivate, space, owner, request, name, automatic,
             new Download(Path.GetFileName(path), address, path, "Downloading", DateTimeOffset.UtcNow))

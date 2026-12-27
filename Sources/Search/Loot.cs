@@ -125,6 +125,46 @@ public static partial class Loot
         return clean.Length > 190 ? clean[..190].TrimEnd(' ', '.') : clean;
     }
 
+    // A Chromium extension may request photos/2026/a.jpg. WebView2 supplies
+    // an absolute suggestion rooted at its default folder. Only carry the
+    // validated relative components into Search's per-space destination.
+    public static string[] DownloadFolders(string relative)
+    {
+        if (relative.StartsWith('~')) return [];
+        var parts = relative.Split('/', '\\');
+        if (parts.Length < 2 || parts.Length > 65 || parts[^1] is "" or "." or "..") return [];
+        foreach (var part in parts[..^1])
+            if (part.Length == 0 || part is "." or ".." || part != FileName(part)) return [];
+        return parts[..^1];
+    }
+
+    public static string SuggestedFolder(string destination, string? defaultFolder, string suggested)
+    {
+        if (string.IsNullOrEmpty(defaultFolder) || !Path.IsPathFullyQualified(defaultFolder)) return destination;
+        var prefix = Path.EndsInDirectorySeparator(defaultFolder) ? defaultFolder : defaultFolder + Path.DirectorySeparatorChar;
+        if (!suggested.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return destination;
+        var folders = DownloadFolders(suggested[prefix.Length..]);
+        if (folders.Length == 0) return destination;
+        var folder = destination;
+        try
+        {
+            foreach (var part in folders)
+            {
+                var child = new DirectoryInfo(Path.Combine(folder, part));
+                if (child.LinkTarget != null) return destination;
+                if (!child.Exists) child.Create();
+                child.Refresh();
+                if (!child.Exists || child.Attributes.HasFlag(FileAttributes.ReparsePoint)) return destination;
+                folder = child.FullName;
+            }
+            return CanWriteTo(folder) ? folder : destination;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return destination;
+        }
+    }
+
     public static string AvailablePath(string folder, string name, Func<string, bool>? reserved = null)
     {
         name = FileName(name);
