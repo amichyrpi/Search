@@ -235,6 +235,8 @@ internal sealed partial class WpfSettings
         }
     }
 
+    private const string PinPreviewTitle = "Preview pins on hover";
+
     // Find-only entries describe existing gestures and commands. The release
     // collects them in a separate card after the matching settings.
     private void AddAlwaysOnNotes(string query, Dictionary<string, int> counts)
@@ -261,6 +263,9 @@ internal sealed partial class WpfSettings
             "Type a site keyword and press Tab to search that site", "search.sites tab to search site search reddit");
         Note("Spaces & Pins", "note.sharedpins", "Pins in every space", "pin",
             "Right-click a tab and choose Pin in every space", "pins.shared shared pins favourites favorites");
+        Note("Spaces & Pins", "pins.preview", PinPreviewTitle, "rectangle.on.rectangle",
+            "Rest the pointer on a sidebar pin to see a picture and its unread count",
+            "hover card glance peek thumbnail pinned gmail unread calendar arc");
         Note("Spaces & Pins", "note.pinback", "A pin's number again goes back", "arrow.uturn.backward",
             $"Press a pin’s number again with {(TabNumberModifiers == ModifierKeys.Control ? "Ctrl" : "Ctrl+Alt")} to go back, unless number shortcuts always stay on the tab",
             "pins.numberBack ctrl 1 toggle");
@@ -967,8 +972,7 @@ internal sealed partial class WpfSettings
                 value => Prefs.PinCrossDeletes = value, "remove pin delete pin unpin minus cross close pin pinned row arc")
         ]);
         const string peek = "Peek into folded folders and groups";
-        var previews = Prefs.Layout != TabLayout.Sidebar ? "Only with the tabs down a side" :
-            !Prefs.PinPreviews ? "Only with Preview pins on hover on" : null;
+        var previews = Prefs.Layout == TabLayout.Sidebar ? null : "Only with the tabs down a side";
         AddSwitchPanel("pins.folderPeek", peek, query, found,
         [
             new("tabs.preview", "Preview every tab on hover", Prefs.TabPreviews,
@@ -1404,10 +1408,10 @@ internal sealed partial class WpfSettings
         "Pins keep their site" => "Links away from a pin’s site can open in a preview. The pinned address stays available when you return.",
         "Pinned rows" => "Use squares for sites and rows for saved pages. Right-click a tab to pin it.",
         "Listed pins as tiles" => "Show pinned rows as tiles below your shared squares. Pins in folders keep their rows.",
-        "Preview pins on hover" => "Rest the pointer on a pin to see a small preview of its page. A sleeping pin can show its last preview.",
+        PinPreviewTitle => "The card shows the pin’s title and unread count. A sleeping page can show its last picture. Search never opens or wakes a page to preview it, and private pages have no picture.",
         "Folders in pinned rows" => "Right-click a pinned row to make a folder. Drag a row onto a folder to put it inside.",
-        "Peek into folded folders and groups" => "Rest the pointer on a folded folder or group to see a list of the pages directly inside it.",
-        "Preview every tab on hover" => "Pause over a tab to see its title and a preview without switching pages.",
+        "Peek into folded folders and groups" => "After half a second, the list shows the pages directly inside the folder or group, most recently opened first. Click a page to open it and keep the folder folded. Live folders have no list. With tabs across the top, the list hangs below the group heading.",
+        "Preview every tab on hover" => "The pin preview card also appears over background tab rows, tiles in the column of icons, and pages in a folded group’s list.",
         "Open pins stay under a folded folder" => "Keep open pins visible just below the folded folder’s heading.",
         "A slash on a pinned row away from its page" => "A slash after the icon means the tab has moved away from its pinned address.",
         "Ctrl-click on a pin opens a new tab" => "Hold Ctrl while clicking a pin to open another tab at its saved address.",

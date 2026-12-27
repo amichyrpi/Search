@@ -5,6 +5,108 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseHoverPreviewSettings(App app, CancellationToken token)
+    {
+        const string pinTitle = "Preview pins on hover";
+        const string everyTab = "Preview every tab on hover";
+        const string peekTitle = "Peek into folded folders and groups";
+        var prefs = app.Prefs;
+        var saved = (prefs.Layout, prefs.PinPreviews, prefs.TabPreviews, prefs.PinFolderPeek, prefs.SettingsPage);
+        BrowserWindow? window = null;
+        try
+        {
+            prefs.Layout = TabLayout.Sidebar;
+            prefs.PinPreviews = true;
+            prefs.TabPreviews = prefs.PinFolderPeek = false;
+            window = OpenSettingsWindow();
+            await Idle(window, token);
+            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            settings.SwitchTo("Spaces & Pins");
+            Check(!HasText(pinTitle), "The default-on pin preview needs no ordinary Spaces & Pins switch.");
+            await Search("pins.preview");
+            Check(HasText(pinTitle) && ById<Border>("pins.preview") is not null && ById<CheckBox>("earlier.pins.preview") is null,
+                "Finding the built-in pin preview shows its read-only note.");
+            window.CloseRequested();
+
+            prefs.PinPreviews = false;
+            window = OpenSettingsWindow();
+            await Idle(window, token);
+            settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            await Search("pins.preview");
+            var earlier = ById<CheckBox>("earlier.pins.preview");
+            Check(VisualChildren(settings).OfType<Button>().Any(button =>
+                AutomationProperties.GetName(button) == "Open General at Your earlier choices") &&
+                earlier is { IsChecked: false, IsEnabled: true },
+                "Finding the preview setting also surfaces a saved opt-out in General’s earlier choices.");
+
+            await Search("tabs.preview");
+            var tabs = ById<CheckBox>("tabs.preview");
+            Check(HasText(everyTab) && tabs is { IsChecked: false, IsEnabled: true },
+                "The all-tabs switch is available with tabs down the side and retains its own value.");
+            Toggle(tabs!);
+            Check(prefs.TabPreviews && !prefs.PinPreviews && !prefs.PinFolderPeek,
+                "Changing the all-tabs setting preserves the pin opt-out and the folded-list default.");
+
+            prefs.Layout = TabLayout.AcrossTop;
+            window.RefreshPreferences();
+            await Idle(window, token);
+            Check(ById<CheckBox>("tabs.preview") is { IsChecked: true, IsEnabled: false },
+                "The all-tabs switch remembers its value in the top layout.");
+            await Search("pins.folderPeek");
+            var panel = ById<StackPanel>("pins.folderPeek");
+            var peek = panel?.Children.OfType<CheckBox>().SingleOrDefault();
+            Check(HasText(peekTitle) && peek is { IsEnabled: true, IsChecked: false },
+                "The folded-list switch remains available for the top strip’s groups.");
+            Toggle(peek!);
+            Check(prefs.PinFolderPeek && prefs.TabPreviews, "The folded-list switch persists independently.");
+            await Search("pins.preview");
+            Toggle(ById<CheckBox>("earlier.pins.preview")!);
+            Check(prefs.PinPreviews, "An earlier pin preview opt-out can be restored to the default.");
+            window.CloseRequested();
+
+            window = OpenSettingsWindow();
+            await Idle(window, token);
+            settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            await Search("pins.preview");
+            Check(ById<CheckBox>("earlier.pins.preview") is null, "The earlier-choice switch is gone when Settings is reopened.");
+
+            bool HasText(string value) => VisualChildren(settings).OfType<TextBlock>().Any(label => label.Text == value);
+
+            T? ById<T>(string id) where T : FrameworkElement => VisualChildren(settings).OfType<T>()
+                .SingleOrDefault(item => AutomationProperties.GetAutomationId(item) == id);
+
+            async Task Search(string query)
+            {
+                var search = VisualChildren(settings).OfType<TextBox>().Single(field => AutomationProperties.GetName(field) == "Find a setting");
+                search.Text = query;
+                await WaitForSettingsSearch(window, settings, query, token);
+                await Idle(window, token);
+            }
+        }
+        finally
+        {
+            window?.CloseRequested();
+            (prefs.Layout, prefs.PinPreviews, prefs.TabPreviews, prefs.PinFolderPeek, prefs.SettingsPage) = saved;
+        }
+
+        BrowserWindow OpenSettingsWindow()
+        {
+            var owner = app.OpenWindow(new WindowSession { Width = 1080, Height = 680 }, show: false);
+            owner.ShowActivated = owner.ShowInTaskbar = false;
+            owner.WindowStartupLocation = WindowStartupLocation.Manual;
+            owner.Left = owner.Top = -30000;
+            owner.Show();
+            owner.OpenSettings();
+            return owner;
+        }
+
+        static void Toggle(CheckBox control)
+        {
+            control.IsChecked = control.IsChecked != true;
+            control.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        }
+    }
+
     private static async Task ExercisePreviewCards(BrowserWindow window, App app, string origin, CancellationToken token)
     {
         var area = new Rect(-1200, 40, 1200, 780);
@@ -81,7 +183,7 @@ internal static partial class SmokeTest
             prefs.Layout = TabLayout.AcrossTop;
             source.RefreshPreferences();
             await Idle(source, token);
-            Check(!source.CanPreviewTab(loose[0]) && source.CanPreviewTab(loose[0], fromFolder: true),
+            Check(!source.CanPreviewTab(pin) && !source.CanPreviewTab(loose[0]) && source.CanPreviewTab(loose[0], fromFolder: true),
                 "Across the top, loose previews are available from the enabled group's peek list.");
             var groupCard = source.FolderCard(group) ?? throw new InvalidOperationException("The folded group should have a card.");
             LayoutCard(groupCard);

@@ -48,8 +48,18 @@ internal static partial class SmokeTest
         var baseUrl = $"http://127.0.0.1:{port}";
         var server = Serve(listener, timeout.Token);
         var window = app.OpenWindow();
+        var hoverOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HOVER_POINTER") == "1";
         try
         {
+            if (hoverOnly)
+            {
+                await ExercisePreviewCards(window, app, baseUrl, timeout.Token);
+                await ExerciseHoverPreviewSettings(app, timeout.Token);
+                await ExerciseHoverPointer(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS native hover dwell, handoff, dismissal, folded-list interaction, and Settings.\n");
+                return;
+            }
             await ExerciseWelcome(app, window, timeout.Token);
             app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
             using (var trayMenu = app.CreateTrayMenu())
@@ -282,6 +292,7 @@ internal static partial class SmokeTest
             await ExercisePins(window, app, baseUrl, timeout.Token);
             await ExerciseListedPinRows(app, baseUrl, timeout.Token);
             await ExercisePreviewCards(window, app, baseUrl, timeout.Token);
+            await ExerciseHoverPreviewSettings(app, timeout.Token);
             await ExerciseFeed(window, baseUrl, timeout.Token);
             await ExerciseTabPlacement(window, app, baseUrl, timeout.Token);
             await ExerciseSwitcherVisuals(window, app, baseUrl, timeout.Token);
@@ -344,6 +355,7 @@ internal static partial class SmokeTest
             try { await server; }
             catch (OperationCanceledException) { }
             window.CloseRequested();
+            if (hoverOnly) app.Shutdown();
         }
         app.Shutdown();
     }

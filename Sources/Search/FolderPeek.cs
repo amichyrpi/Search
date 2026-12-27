@@ -7,6 +7,7 @@ internal sealed partial class BrowserWindow
 {
     private HwndSource? folderPopup;
     private Button? folderAnchor;
+    private Button? pendingFolderAnchor;
     private int folderRequest;
 
     private void HideHoverCards()
@@ -17,15 +18,28 @@ internal sealed partial class BrowserWindow
 
     private void HideFolderPeek()
     {
+        CancelFolderPeek();
+        CloseFolderPeek();
+    }
+
+    private void CancelFolderPeek()
+    {
         folderRequest++;
-        folderAnchor = null;
+        pendingFolderAnchor = null;
+        UpdateHoverInput();
+    }
+
+    private void CloseFolderPeek()
+    {
+        var peek = folderPopup;
+        if (peek is null) return;
         if (previewFromFolder && previewAnchor is { } pending) LeavePreview(pending);
         if (shownPreviewFromFolder) CloseTabPreview();
-        var peek = folderPopup;
+        folderAnchor = null;
         folderPopup = null;
-        peek?.Dispose();
+        peek.Dispose();
         UpdateHoverInput();
-        if (peek is not null && OverPage && !edgeColumn.IsMouseOver) LeaveColumn(1);
+        if (OverPage && !edgeColumn.IsMouseOver) LeaveColumn(1);
     }
 
     private void AttachFolderPeek(Button heading, TabGroup group)
@@ -34,34 +48,31 @@ internal sealed partial class BrowserWindow
         heading.ToolTip = null;
         heading.MouseEnter += async (_, _) =>
         {
-            if (MousePressed || !IsActive || heading == folderAnchor) return;
-            HideFolderPeek();
-            folderAnchor = heading;
-            var request = folderRequest;
+            CancelFolderPeek();
+            if (heading == folderAnchor || !Ready() || MousePressed) return;
+            pendingFolderAnchor = heading;
+            var request = ++folderRequest;
             UpdateHoverInput();
             await Task.Delay(500);
             if (request != folderRequest) return;
+            CancelFolderPeek();
             var pages = browser.FolderPages(group.Id);
-            if (!Ready() || !heading.IsMouseOver || MousePressed || pages.Count == 0)
-            {
-                HideFolderPeek();
-                return;
-            }
+            if (!Ready() || !heading.IsMouseOver || MousePressed || pages.Count == 0) return;
+
+            CloseFolderPeek();
             var card = FolderCard(group, pages);
             var side = top ? Dock.Bottom : Prefs.SidebarOnRight ? Dock.Left : Dock.Right;
-            folderPopup = ShowHoverCard(heading, card, side, interactive: true);
-            if (folderPopup is null)
-            {
-                HideFolderPeek();
-                return;
-            }
+            if (ShowHoverCard(heading, card, side, interactive: true) is not { } popup) return;
+            folderPopup = popup;
+            folderAnchor = heading;
+            UpdateHoverInput();
             var bounds = HoverScreenBounds(heading);
             var pageIds = pages.Select(tab => tab.Id).ToArray();
             long? awaySince = null;
-            while (request == folderRequest)
+            while (true)
             {
                 await Task.Delay(100);
-                if (request != folderRequest) return;
+                if (popup != folderPopup) return;
                 if (!Ready() || HoverScreenBounds(heading) != bounds ||
                     !browser.FolderPages(group.Id).Select(tab => tab.Id).SequenceEqual(pageIds)) break;
                 var now = Environment.TickCount64;
@@ -71,17 +82,22 @@ internal sealed partial class BrowserWindow
                 var list = HoverScreenBounds(card);
                 if (OverFolderPeek(pointer, bounds, list, dpi)) awaySince = null;
                 else awaySince ??= now;
-                if (awaySince is { } since && now - since > 300) break;
+                if (awaySince is { } since && now - since >= 300) break;
             }
-            HideFolderPeek();
+            CloseFolderPeek();
         };
         heading.MouseLeave += (_, _) =>
         {
-            if (heading == folderAnchor && folderPopup is null) HideFolderPeek();
+            if (heading == pendingFolderAnchor) CancelFolderPeek();
         };
-        heading.Unloaded += (_, _) => { if (heading == folderAnchor) HideFolderPeek(); };
+        heading.Unloaded += (_, _) =>
+        {
+            if (heading == pendingFolderAnchor) CancelFolderPeek();
+            if (heading == folderAnchor) CloseFolderPeek();
+        };
 
         bool Ready() => !closed && IsActive && heading.IsVisible && (!barHidden || OverPage) &&
+            (nameEditor is null || !heading.IsAncestorOf(nameEditor)) &&
             PresentationSource.FromVisual(heading) is not null;
     }
 

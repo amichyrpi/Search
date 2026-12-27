@@ -192,7 +192,8 @@ public sealed partial class Preferences
     public bool PinPreviews { get; set; } = true;
     public bool TabPreviews { get; set; }
     public bool ShowPinCounts { get; set; } = true;
-    public bool Previews(Tab tab) => PinPreviews && (tab.IsPin || TabPreviews && Layout == TabLayout.Sidebar);
+    public bool Previews(Tab tab, bool fromFolder = false) => PinPreviews &&
+        (fromFolder || Layout == TabLayout.Sidebar) && (tab.IsPin || TabPreviews);
     public bool PinFolderKeepsOpen { get; set; }
     public bool PinCrossDeletes { get; set; }
     public bool DimWaitingPins { get; set; }

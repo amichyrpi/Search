@@ -20,7 +20,7 @@ internal sealed partial class BrowserWindow
     private bool monitoringHoverInput;
 
     internal bool CanPreviewTab(Tab tab, bool fromFolder = false) =>
-        (Prefs.Previews(tab) || fromFolder && Prefs.PinPreviews && Prefs.TabPreviews) &&
+        Prefs.Previews(tab, fromFolder) &&
         tab != Active && !browser.Space.Panes.Contains(tab.Id);
 
     private void AttachPreview(Button anchor, Tab tab, bool fromFolder = false)
@@ -48,11 +48,11 @@ internal sealed partial class BrowserWindow
                 return;
             }
             CloseTabPreview();
-            var side = top && !fromFolder ? Dock.Bottom : Prefs.SidebarOnRight ? Dock.Left : Dock.Right;
+            var side = Prefs.SidebarOnRight ? Dock.Left : Dock.Right;
             tabPreview = ShowHoverCard(anchor, PreviewCard(tab), side, interactive: false);
             shownPreviewAnchor = tabPreview is null ? null : anchor;
-            shownPreviewFromFolder = fromFolder;
-            previewAnchor = null;
+            shownPreviewFromFolder = tabPreview is not null && fromFolder;
+            CancelTabPreview();
             UpdateHoverInput();
         };
         anchor.MouseLeave += (_, _) => LeavePreview(anchor);
@@ -109,7 +109,7 @@ internal sealed partial class BrowserWindow
 
     private void UpdateHoverInput()
     {
-        var needed = previewAnchor is not null || tabPreview is not null || folderAnchor is not null;
+        var needed = previewAnchor is not null || tabPreview is not null || folderPopup is not null || pendingFolderAnchor is not null;
         if (needed == monitoringHoverInput) return;
         monitoringHoverInput = needed;
         if (needed) InputManager.Current.PreProcessInput += HoverInput;
@@ -168,6 +168,9 @@ internal sealed partial class BrowserWindow
         if (PresentationSource.FromVisual(anchor) is null || anchor.ActualWidth <= 0 || anchor.ActualHeight <= 0) return null;
         var bounds = HoverScreenBounds(anchor);
         if (bounds.IsEmpty) return null;
+        var nested = !interactive && PresentationSource.FromVisual(anchor) == folderPopup;
+        if (nested && top)
+            side = bounds.Left + bounds.Width / 2 < PointToScreen(new Point(ActualWidth / 2, 0)).X ? Dock.Right : Dock.Left;
         var monitor = System.Windows.Forms.Screen.FromPoint(
             new System.Drawing.Point((int)(bounds.Left + bounds.Width / 2), (int)(bounds.Top + bounds.Height / 2)));
         var work = monitor.WorkingArea;
@@ -206,7 +209,7 @@ internal sealed partial class BrowserWindow
         surface.Measure(new Size(surface.MaxWidth, surface.MaxHeight));
         var frame = HoverCardPlacement(ToDip(bounds), area, surface.DesiredSize, side, gap: interactive ? 6 : 10,
             shadow: shadow, topOverlap: interactive ? 6 : 4,
-            preferClearSide: !interactive && PresentationSource.FromVisual(anchor) == folderPopup);
+            preferClearSide: nested);
         source.AddHook((nint _, int message, nint _, nint _, ref bool handled) =>
         {
             if (message == 0x0021) // WM_MOUSEACTIVATE.

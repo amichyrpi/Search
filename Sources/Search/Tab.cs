@@ -858,8 +858,7 @@ internal sealed partial class TabPage : IDisposable
     // Copy the current composition surface while it is still attached to the visible pane.
     internal void RememberPreview(bool overview = false)
     {
-        var groupPreview = Tab.GroupId.HasValue && app.Prefs.PinPreviews && app.Prefs.TabPreviews;
-        if (!overview && !app.Prefs.Previews(Tab) && !groupPreview) return;
+        if (!overview && !app.Prefs.Previews(Tab, fromFolder: Tab.GroupId.HasValue)) return;
         var preview = CaptureVisiblePreview(520);
         if (preview != null && (IsPeek || HasPagePixels(preview)))
         {

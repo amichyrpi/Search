@@ -36,6 +36,7 @@ internal sealed partial class WpfSettings : UserControl
     private readonly TextBlock message = Design.Text("", "Muted", 12);
     private string current = "General";
     private string renderedQuery = "";
+    private readonly bool hasEarlierPinPreviewChoice;
     private readonly HashSet<string> expandedHelp = new();
     private Preferences Prefs => app.Prefs;
     private static readonly (string Name, string Icon)[] Categories =
@@ -51,6 +52,7 @@ internal sealed partial class WpfSettings : UserControl
     {
         this.app = app;
         this.browser = browser;
+        hasEarlierPinPreviewChoice = !Prefs.PinPreviews;
         if (PageNames.Contains(Prefs.SettingsPage)) current = Prefs.SettingsPage;
         FontFamily = Design.SmallText;
         SnapsToDevicePixels = true;
@@ -491,6 +493,13 @@ internal sealed partial class WpfSettings : UserControl
                     }
                     Choice("Open Downloads", Prefs.DownloadsOpening, value => Prefs.DownloadsOpening = value);
                     Toggle("Preview Markdown files", Prefs.PreviewMarkdown, value => Prefs.PreviewMarkdown = value);
+                    if (hasEarlierPinPreviewChoice && Found($"{PinPreviewTitle} earlier choices retired pins.preview"))
+                    {
+                        Section("Your earlier choices", "clock.arrow.circlepath");
+                        Row(PinPreviewTitle, TabLineToggle(new("earlier.pins.preview", PinPreviewTitle, Prefs.PinPreviews,
+                            value => Prefs.PinPreviews = value, "")),
+                            presentation: ("rectangle.on.rectangle", "On by default. Search keeps your earlier choice."));
+                    }
                 });
                 break;
             case "Appearance":
@@ -784,8 +793,6 @@ internal sealed partial class WpfSettings : UserControl
                 Section("Pins", "\uE718");
                 Toggle("Pinned rows", Prefs.ListPins, value => { Prefs.ListPins = value; Render(); },
                     "arc back to pinned page reset pin favicon go home", Prefs.Layout == TabLayout.Sidebar);
-                Toggle("Preview pins on hover", Prefs.PinPreviews, value => { Prefs.PinPreviews = value; Render(); },
-                    "hover card glance peek thumbnail pinned gmail unread calendar arc");
                 Toggle("Listed pins as tiles", Prefs.ListedPinTiles, value => Prefs.ListedPinTiles = value, "zen essentials bare tile", Prefs.ShowsPinRows);
                 Toggle("Folders in pinned rows", Prefs.PinFolders, value => Prefs.PinFolders = value, enabled: Prefs.ShowsPinRows);
                 Button("New folder in pinned rows", "New Folder", () => browser.CreatePinFolder());
