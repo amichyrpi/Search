@@ -7,6 +7,11 @@ namespace Search.Core;
 
 public record Bookmark(string Title, string Url, string Folder = "")
 {
+    // Local source keys. A bookmark shared by imported profiles survives until
+    // its last source is replaced. A pre-existing bookmark is never claimed.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BrowserImportProfiles { get; init; }
+
     [JsonIgnore] public bool Unnamed => string.IsNullOrWhiteSpace(Title);
     [JsonIgnore] public string Label => Unnamed ? Address.Pretty(Url) : Title;
     [JsonIgnore] public string Host => Uri.TryCreate(Url, UriKind.Absolute, out var address) && address.Host.Length != 0
@@ -631,19 +636,82 @@ public sealed partial class Library : IJsonOnDeserialized
             return Bookmarks.Count;
         }
 
+        var topSource = BookmarkImportSource;
+        var added = MergeBookmarkTree(root, incoming, source, ref topSource);
+        Keep(root.Children);
+        BookmarkImportSource = topSource;
+        return added;
+    }
+
+    public bool CanReplaceBrowserBookmarks(IEnumerable<ImportBrowsers.Profile> profiles)
+    {
+        var keys = profiles.Select(profile => profile.BookmarkSourceKey).ToHashSet(StringComparer.Ordinal);
+        return keys.Count != 0 && Bookmarks.Any(site => site.BrowserImportProfiles?.Split(' ').Any(keys.Contains) == true);
+    }
+
+    public (int Added, int Removed, bool Kept) ImportBrowserBookmarks(string source,
+        IReadOnlyList<ImportBrowsers.BookmarkRead> incoming, bool replace)
+    {
+        var sources = incoming.ToDictionary(item => item.Profile.BookmarkSourceKey, StringComparer.Ordinal);
+        var prior = Bookmarks.Where(site => site.BrowserImportProfiles != null)
+            .SelectMany(site => site.BrowserImportProfiles!.Split(' ')).Where(sources.ContainsKey)
+            .ToHashSet(StringComparer.Ordinal);
+        var kept = replace && prior.Count != 0 && sources.Any(pair => pair.Value.Error != null ||
+            pair.Value.Nodes == null && prior.Contains(pair.Key));
+        if (incoming.All(item => item.Nodes is not { Count: > 0 }) && (!replace || kept || prior.Count == 0))
+            return (0, 0, kept);
+
+        var root = Root();
+        var removed = 0;
+        if (replace && !kept && prior.Count > 0) Withdraw(root);
+        var added = 0;
+        var top = BookmarkImportSource;
+        foreach (var (key, read) in sources)
+            if (read.Nodes is { Count: > 0 } nodes)
+            {
+                if (root.Children.Count == 0) top = source;
+                added += MergeBookmarkTree(root, nodes, source, ref top, key);
+            }
+        Keep(root.Children);
+        BookmarkImportSource = top;
+        return (added, removed, kept);
+
+        void Withdraw(BookmarkNode parent)
+        {
+            var children = parent.Items;
+            int write = 0;
+            for (int read = 0; read < children.Count; read++)
+            {
+                var child = children[read];
+                if (child.IsFolder) Withdraw(child);
+                else if (child.Site is { BrowserImportProfiles: { } owners } site)
+                {
+                    var remaining = string.Join(' ', owners.Split(' ').Where(key => !prior.Contains(key)));
+                    if (remaining.Length == 0) { removed++; continue; }
+                    if (remaining != owners) child = BookmarkNode.Page(site with { BrowserImportProfiles = remaining });
+                }
+                children[write++] = child;
+            }
+            children.RemoveRange(write, children.Count - write);
+        }
+    }
+
+    private static int MergeBookmarkTree(BookmarkNode root, IReadOnlyList<BookmarkNode> incoming, string? source,
+        ref string? topSource, string? profile = null)
+    {
         // Repeat imports from the browser that originally populated a profile go to the
         // top level. For old profiles without that setting, infer it from URL overlap.
         var destination = root;
         if (!string.IsNullOrWhiteSpace(source))
         {
-            if (BookmarkImportSource == null)
+            if (topSource == null)
             {
-                var ours = Bookmarks.Select(site => site.Url).ToHashSet(StringComparer.Ordinal);
+                var ours = Pages(root.Children).Select(site => site.Url).ToHashSet(StringComparer.Ordinal);
                 var theirs = Pages(incoming).ToArray();
                 if (theirs.Length != 0 && theirs.Count(page => ours.Contains(page.Url)) * 2 >= theirs.Length)
-                    BookmarkImportSource = source;
+                    topSource = source;
             }
-            if (BookmarkImportSource != source)
+            if (topSource != source)
             {
                 var name = FolderName(source);
                 destination = FindFolder(root, name) ?? NewFolder(root, name)
@@ -654,7 +722,9 @@ public sealed partial class Library : IJsonOnDeserialized
         int added = 0;
         void Merge(BookmarkNode target, IReadOnlyList<BookmarkNode> children)
         {
-            var known = target.Children.Where(n => n.Site != null).Select(n => n.Site!.Url).ToHashSet(StringComparer.Ordinal);
+            var known = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (int i = 0; i < target.Children.Count; i++)
+                if (target.Children[i].Site is { } existing) known.TryAdd(existing.Url, i);
             // Match repeated names by sibling occurrence so reimporting a pair of same-name
             // folders neither copies them twice nor combines their children.
             var folders = target.Children.Where(n => n.IsFolder).GroupBy(n => n.Label, StringComparer.Ordinal)
@@ -664,8 +734,15 @@ public sealed partial class Library : IJsonOnDeserialized
             {
                 if (node.Site is { } site)
                 {
-                    if (!known.Add(site.Url)) continue;
-                    target.Items.Add(BookmarkNode.Page(site with { Folder = target.Path }));
+                    if (!known.TryAdd(site.Url, target.Children.Count))
+                    {
+                        var index = known[site.Url];
+                        if (profile != null && target.Children[index].Site is { BrowserImportProfiles: { } owners } existing &&
+                            !owners.Split(' ').Contains(profile, StringComparer.Ordinal))
+                            target.Items[index] = BookmarkNode.Page(existing with { BrowserImportProfiles = owners + " " + profile });
+                        continue;
+                    }
+                    target.Items.Add(BookmarkNode.Page(site with { Folder = target.Path, BrowserImportProfiles = profile }));
                     added++;
                 }
                 else
@@ -680,7 +757,6 @@ public sealed partial class Library : IJsonOnDeserialized
             }
         }
         Merge(destination, incoming);
-        Keep(root.Children);
         return added;
     }
 

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using static Search.Core.ImportArc;
 
@@ -8,15 +10,52 @@ public static class ImportBrowsers
     public sealed record Profile(string Name, string Folder, string? Bookmarks, string? History, bool HasSession, bool HasExtensions)
     {
         public string Id => Path.GetFileName(Folder);
+        internal string BookmarkSourceKey
+        {
+            get
+            {
+                var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Folder));
+                return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path)));
+            }
+        }
         internal bool IsGecko { get; init; }
         public ImportSession.Snapshot ReadSession(int limit = ImportSession.Limit) => IsGecko
             ? ImportGeckoTabs.ReadFirefox(Folder, Math.Clamp(limit, 0, ImportSession.Limit))
             : ImportSession.ReadProfile(Folder, Math.Clamp(limit, 0, ImportSession.Limit));
+
+        public BookmarkRead ReadBookmarks()
+        {
+            try
+            {
+                if (!ImportFile.Regular(Folder, directory: true))
+                    throw new InvalidDataException("This profile is missing or redirected.");
+                var path = Path.Combine(Folder, IsGecko ? "places.sqlite" : "Bookmarks");
+                var encrypted = !IsGecko && Exists(Path.Combine(Folder, "EncryptedBookmarks2"));
+                if (Bookmarks == null && !Exists(path))
+                    return new(this, null, encrypted ? "This profile has encrypted bookmarks." : null);
+                var (nodes, complete) = ImportFile.ReadBrowserBookmarks(path);
+                return new(this, nodes, encrypted ? "This profile has encrypted bookmarks." :
+                    complete ? null : "The bookmark file could only be read in part.");
+            }
+            catch (Exception error) when (ImportFile.Unreadable(error))
+            {
+                return new(this, null, error.Message);
+            }
+
+            static bool Exists(string path)
+            {
+                try { _ = File.GetAttributes(path); return true; }
+                catch (FileNotFoundException) { return false; }
+            }
+        }
     }
+
+    public sealed record BookmarkRead(Profile Profile, IReadOnlyList<BookmarkNode>? Nodes, string? Error);
 
     public sealed record Source(string Name, IReadOnlyList<Profile> Profiles, Profile MostRecent)
     {
-        public IReadOnlyList<Profile> Select(Profile? profile) => profile == null ? Profiles : [profile];
+        public IReadOnlyList<Profile> Select(Profile? profile) => profile == null ? Profiles :
+            Profiles.Contains(profile) ? [profile] : [];
     }
 
     public static IReadOnlyList<Source> Discover(string local, string roaming)
@@ -43,7 +82,8 @@ public static class ImportBrowsers
 
         var zen = ImportZen.Discover(roaming);
         var profiles = zen.Profiles.Where(profile => profile.Places != null)
-            .Select(profile => new Profile(profile.Name, profile.Folder, profile.Places, profile.Places, false, false)).ToArray();
+            .Select(profile => new Profile(profile.Name, profile.Folder, profile.Places, profile.Places, false, false)
+                { IsGecko = true }).ToArray();
         if (profiles.Length > 0) sources.Add(new("Zen", profiles, profiles[0]));
         return sources;
     }

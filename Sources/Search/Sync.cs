@@ -1002,6 +1002,7 @@ public static class SyncItems
         var found = ById(live, "bm:", ReadBookmark);
         var previous = library.SyncBookmarkIds ?? new Dictionary<string, Guid>();
         var oldNodes = library.BookmarkTree();
+        var localImports = new Dictionary<Guid, Bookmark>();
         var fallbackOrders = new Dictionary<string, List<Guid>>(StringComparer.Ordinal);
         PreserveUnreadItems(oldNodes);
         var next = new Dictionary<string, Guid>(StringComparer.Ordinal);
@@ -1033,6 +1034,7 @@ public static class SyncItems
                 if (!node.IsFolder && address == null) continue;
                 var key = node.IsFolder ? "f:" + node.Path : SiteIdentity(address!, node.Path, offsets);
                 if (!previous.TryGetValue(key, out var id)) continue;
+                if (node.Site is { BrowserImportProfiles: not null } imported) localImports[id] = imported;
                 if (!found.ContainsKey(id) && (!merged.TryGetValue(Key("bm:", id), out var item) || item.Value != null))
                     found[id] = new(node.Site?.Title ?? node.Label, address);
                 if (found.ContainsKey(id)) children.Add(id);
@@ -1080,7 +1082,10 @@ public static class SyncItems
             if (item.Url is { } url)
             {
                 next[SiteIdentity(Web(url)!, parent, offsets)] = id;
-                return BookmarkNode.Page(new Bookmark(item.Title, url, parent));
+                var site = new Bookmark(item.Title, url, parent);
+                if (localImports.TryGetValue(id, out var imported) && item.Title == imported.Title && Web(imported.Url) == Web(url))
+                    site = site with { BrowserImportProfiles = imported.BrowserImportProfiles };
+                return BookmarkNode.Page(site);
             }
             var label = string.IsNullOrWhiteSpace(item.Title) ? "Folder" : item.Title;
             var leaf = label.Replace(Separator, " ∕ ", StringComparison.Ordinal);

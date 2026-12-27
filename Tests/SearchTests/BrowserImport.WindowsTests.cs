@@ -250,6 +250,12 @@ internal static partial class SmokeTest
         var session = BrowserImportFixtures.Session(BrowserImportFixtures.Window(7, 1),
             BrowserImportFixtures.Navigation(1, 0, "https://imported-tab.example/"));
         File.WriteAllBytes(Path.Combine(scratch.Default, "Sessions", "Session_100"), session);
+        var other = Directory.CreateDirectory(Path.Combine(scratch.Browser, "Profile 1")).FullName;
+        var otherMarks = Path.Combine(other, "Bookmarks");
+        File.WriteAllText(otherMarks, BrowserImportFixtures.Bookmarks.Replace("imported-mark", "second-profile", StringComparison.Ordinal));
+        File.WriteAllText(Path.Combine(scratch.Browser, "Local State"), """
+            {"profile":{"last_used":"Default","info_cache":{"Default":{"name":"Fixture"},"Profile 1":{"name":"Fixture"}}}}
+            """);
         window.TestBrowserImportSources = () => [ImportBrowsers.InFolder("Fixture Chrome", scratch.Browser)!];
         Window? dialog = null;
         try
@@ -262,17 +268,55 @@ internal static partial class SmokeTest
                 candidate.Title == "Bring things over")) == null) await Task.Delay(20, token);
             var import = VisualChildren(dialog).OfType<Button>().Single(item => AutomationProperties.GetAutomationId(item) == "BringBrowserData");
             var tabs = VisualChildren(dialog).OfType<CheckBox>().Single(item => AutomationProperties.GetName(item) == "Open tabs & tab groups");
+            var replace = VisualChildren(dialog).OfType<CheckBox>().Single(item =>
+                AutomationProperties.GetName(item) == "Replace earlier bookmarks from the selected profiles");
+            var profiles = VisualChildren(dialog).OfType<ComboBox>().Single(item => AutomationProperties.GetName(item) == "Source profile");
             while (!tabs.IsEnabled) await Task.Delay(20, token);
-            Check(import.IsEnabled && tabs.IsChecked == false, "General opens the browser import dialog and open tabs are opt-in.");
+            var choices = profiles.Items.OfType<ComboBoxItem>().ToArray();
+            Check(import.IsEnabled && tabs.IsChecked == false && !replace.IsEnabled &&
+                choices.Select(item => item.Content).SequenceEqual(["Most recent: Fixture (Default)", "Fixture (Profile 1)", "All profiles"]) &&
+                profiles.SelectedItem == choices[0],
+                "General picks the most recent profile, distinguishes repeated display names and requires explicit replacement.");
+            profiles.SelectedIndex = -1;
+            Check(!import.IsEnabled, "An empty selection does not import from every profile.");
+            profiles.SelectedIndex = 0;
+            while (!tabs.IsEnabled) await Task.Delay(20, token);
             tabs.IsChecked = true;
-            import.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var note = VisualChildren(dialog).OfType<TextBlock>().Single(item => AutomationProperties.GetAutomationId(item) == "BrowserImportStatus");
-            while (!note.Text.Contains("open tab added", StringComparison.Ordinal)) await Task.Delay(20, token);
+            await BringAndWait("open tab added");
             Check(note.Text.Contains("bookmark added", StringComparison.Ordinal) &&
                 window.Library.Bookmarks.Any(item => item.Url == "https://imported-mark.example/") &&
+                window.Library.Bookmarks.All(item => item.Url != "https://second-profile.example/") &&
                 window.ActiveProfileSpace.Tabs.Single(tab => tab.Url == "https://imported-tab.example/") is { Awake: false } &&
                 window.Active?.Url == Address.Settings,
-                "The General entry point imports synthetic bookmarks and an asleep tab into the active space.");
+                "The General entry point imports only the selected profile's bookmarks and asleep tab into the active space.");
+
+            tabs.IsChecked = false;
+            replace.IsChecked = true;
+            profiles.SelectedIndex = 1;
+            Check(replace.IsChecked == false && !replace.IsEnabled, "Changing source profile clears the replacement choice.");
+            await BringAndWait("1 bookmark added");
+            window.Library.AddBookmark("Manual", "https://manual.example/");
+            File.WriteAllText(otherMarks, "broken");
+            File.WriteAllText(Path.Combine(scratch.Default, "Bookmarks"), """{"roots":{"bookmark_bar":{"children":[]}}}""");
+            profiles.SelectedIndex = 2;
+            replace.IsChecked = true;
+            await BringAndWait("Earlier bookmarks were kept");
+            Check(window.Library.Bookmarks.Any(item => item.Url == "https://imported-mark.example/") &&
+                window.Library.Bookmarks.Any(item => item.Url == "https://second-profile.example/") &&
+                replace.IsChecked == false, "All-profiles replacement preserves the previous import when one profile fails.");
+
+            profiles.SelectedIndex = 0;
+            replace.IsChecked = true;
+            await BringAndWait("1 earlier bookmark removed");
+            Check(window.Library.Bookmarks.Select(item => item.Url).SequenceEqual(["https://second-profile.example/", "https://manual.example/"]) &&
+                !replace.IsEnabled, "Replacing a readable empty profile preserves unrelated and manual bookmarks.");
+
+            async Task BringAndWait(string message)
+            {
+                import.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                while (!note.Text.Contains(message, StringComparison.Ordinal)) await Task.Delay(20, token);
+            }
         }
         finally
         {

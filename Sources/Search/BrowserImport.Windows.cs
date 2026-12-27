@@ -87,6 +87,7 @@ internal sealed partial class BrowserWindow
         private readonly ComboBox profile = Picker("Source profile");
         private readonly ComboBox extensionTarget = Picker("Install extensions in");
         private readonly CheckBox bookmarks;
+        private readonly CheckBox replaceBookmarks;
         private readonly CheckBox history;
         private readonly CheckBox tabs;
         private readonly CheckBox extensions;
@@ -128,6 +129,9 @@ internal sealed partial class BrowserWindow
             form.Children.Add(Labeled("Browser", browser));
             options.Children.Add(Labeled("Profile", profile));
             bookmarks = Option("Bookmarks", !extensionsOnly);
+            replaceBookmarks = Design.Toggle("Replace earlier bookmarks from the selected profiles", false);
+            if (!extensionsOnly)
+                options.Children.Add(Labeled("Replace earlier bookmarks from the selected profiles", replaceBookmarks));
             history = Option("History", !extensionsOnly);
             tabs = Option("Open tabs & tab groups", false);
             extensions = Option("Extensions", extensionsOnly);
@@ -195,8 +199,8 @@ internal sealed partial class BrowserWindow
         private bool SameDestination => !dismissed && !owner.closed && !owner.app.IsExiting &&
             ReferenceEquals(destination, owner.browser.Space) && ReferenceEquals(library, owner.Library);
 
-        private IReadOnlyList<ImportBrowsers.Profile> Selected => browser.SelectedItem is ImportBrowsers.Source source
-            ? source.Select((profile.SelectedItem as ComboBoxItem)?.Tag as ImportBrowsers.Profile) : [];
+        private IReadOnlyList<ImportBrowsers.Profile> Selected => browser.SelectedItem is ImportBrowsers.Source source &&
+            profile.SelectedItem is ComboBoxItem item ? source.Select(item.Tag as ImportBrowsers.Profile) : [];
 
         private static ComboBox Picker(string name)
         {
@@ -252,9 +256,15 @@ internal sealed partial class BrowserWindow
             profile.Items.Clear();
             if (browser.SelectedItem is ImportBrowsers.Source source)
             {
+                var repeated = source.Profiles.GroupBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
+                    .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.CurrentCultureIgnoreCase);
                 foreach (var item in source.Profiles)
+                {
+                    var name = repeated.Contains(item.Name) || item.Name.Equals("All profiles", StringComparison.CurrentCultureIgnoreCase)
+                        ? $"{item.Name} ({item.Id})" : item.Name;
                     profile.Items.Add(new ComboBoxItem { Tag = item,
-                        Content = item == source.MostRecent && source.Profiles.Count > 1 ? "Most recent: " + item.Name : item.Name });
+                        Content = item == source.MostRecent && source.Profiles.Count > 1 ? "Most recent: " + name : name });
+                }
                 if (source.Profiles.Count > 1) profile.Items.Add(new ComboBoxItem { Content = "All profiles" });
                 var saved = selections.GetValueOrDefault(source, source.MostRecent);
                 profile.SelectedItem = profile.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, saved));
@@ -266,13 +276,14 @@ internal sealed partial class BrowserWindow
         private async Task SelectProfiles()
         {
             var revision = ++generation;
+            replaceBookmarks.IsChecked = false;
             sessions = [];
             extensionIds = [];
             preview.Text = "";
             status.Text = "";
             var selected = Selected;
-            if (browser.SelectedItem is ImportBrowsers.Source source)
-                selections[source] = (profile.SelectedItem as ComboBoxItem)?.Tag as ImportBrowsers.Profile;
+            if (browser.SelectedItem is ImportBrowsers.Source source && profile.SelectedItem is ComboBoxItem item)
+                selections[source] = item.Tag as ImportBrowsers.Profile;
             Refresh();
             if (selected.Count == 0) return;
             try
@@ -318,7 +329,10 @@ internal sealed partial class BrowserWindow
         private void Refresh()
         {
             var selected = Selected;
-            bookmarks.IsEnabled = !busy && !extensionsOnly && selected.Any(item => item.Bookmarks != null);
+            var canReplace = !busy && !extensionsOnly && library.CanReplaceBrowserBookmarks(selected);
+            bookmarks.IsEnabled = !busy && !extensionsOnly && (canReplace || selected.Any(item => item.Bookmarks != null));
+            replaceBookmarks.IsEnabled = canReplace && Checked(bookmarks);
+            if (!busy && !replaceBookmarks.IsEnabled) replaceBookmarks.IsChecked = false;
             history.IsEnabled = !busy && !extensionsOnly && selected.Any(item => item.History != null);
             tabs.IsEnabled = !busy && sessions.Any(item => item.Pages.Count > 0);
             extensions.IsEnabled = !busy && !ProxyWindows.Active && extensionIds.Length > 0;
@@ -392,10 +406,12 @@ internal sealed partial class BrowserWindow
 
         private async Task Bring()
         {
+            if (busy) return;
             if (!SameDestination) { DestinationChanged(); return; }
             if (browser.SelectedItem is not ImportBrowsers.Source source) return;
             var selected = Selected;
             var wantsBookmarks = Checked(bookmarks);
+            var replacesBookmarks = Checked(replaceBookmarks);
             var wantsHistory = Checked(history);
             var snapshots = Checked(tabs) ? sessions : [];
             var ids = Checked(extensions) ? extensionIds : [];
@@ -404,17 +420,20 @@ internal sealed partial class BrowserWindow
             status.Text = "Bringing things in…";
             try
             {
-                var imports = await Task.Run(() => selected.Select(item =>
-                    WelcomeImport.Read(wantsBookmarks ? item.Bookmarks : null, wantsHistory ? item.History : null)).ToArray());
+                var (marks, imports) = await Task.Run(() =>
+                    (wantsBookmarks ? selected.Select(item => item.ReadBookmarks()).ToArray() : [],
+                     wantsHistory ? selected.Select(item => WelcomeImport.Read(null, item.History)).ToArray() : []));
                 if (!SameDestination) { if (!dismissed) DestinationChanged(); return; }
                 var messages = new List<string>();
                 if (wantsBookmarks)
                 {
-                    var count = 0;
-                    foreach (var item in imports)
-                        if (item.Bookmarks is { } tree) count += library.MergeBookmarks(tree, source.Name);
-                    if (imports.Any(item => item.Bookmarks is { Count: > 0 })) owner.BookmarksChanged();
-                    messages.Add(Count(count, "bookmark added", "bookmarks added"));
+                    var result = library.ImportBrowserBookmarks(source.Name, marks, replacesBookmarks);
+                    if (result.Removed > 0 || marks.Any(item => item.Nodes is { Count: > 0 })) owner.BookmarksChanged();
+                    messages.Add(Count(result.Added, "bookmark added", "bookmarks added"));
+                    if (result.Kept) messages.Add("Earlier bookmarks were kept because some selected bookmarks could not be read.");
+                    if (result.Removed > 0) messages.Add(Count(result.Removed, "earlier bookmark removed", "earlier bookmarks removed"));
+                    foreach (var read in marks.Where(item => item.Error != null))
+                        messages.Add($"Bookmarks from {read.Profile.Name}: {read.Error}");
                 }
                 if (wantsHistory)
                 {
@@ -456,7 +475,14 @@ internal sealed partial class BrowserWindow
             {
                 if (!dismissed) status.Text = error.Message;
             }
-            finally { if (!dismissed) SetBusy(false); }
+            finally
+            {
+                if (!dismissed)
+                {
+                    replaceBookmarks.IsChecked = false;
+                    SetBusy(false);
+                }
+            }
         }
 
         private void DestinationChanged() => status.Text = "The destination space changed. Open the import again from the space you want to use.";
