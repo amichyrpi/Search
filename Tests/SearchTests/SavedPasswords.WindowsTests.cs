@@ -149,6 +149,7 @@ internal static partial class SmokeTest
             Select("sample-alpha");
             var initial = store.List(alpha).Single(row => row.UserName == "sample-alpha");
             Click(view, "Edit saved login");
+            view.UpdateLayout();
             Control<TextBox>(view, "Username (optional)").Text = "second-account";
             VisualChildren(view).OfType<PasswordBox>().Single().Password = "edited-fixture";
             Click(view, "Save login");
@@ -163,16 +164,22 @@ internal static partial class SmokeTest
 
             view.FilterSite(alpha);
             Click(view, "Add saved login");
+            var readsBeforeTyping = (prompts, protection.SecretReads);
+            ExerciseTypedPassword(view);
+            Check((prompts, protection.SecretReads) == readsBeforeTyping, "A typed draft never requests proof or reads a saved secret.");
             Check(Control<TextBox>(view, "Site").Text == alpha.Origin, "Adding from a site view pre-fills its HTTPS origin.");
             Control<TextBox>(view, "Site").Text = "alpha.example:443/path";
             Control<TextBox>(view, "Username (optional)").Text = "renamed-alpha";
-            VisualChildren(view).OfType<PasswordBox>().Single().Password = "created-fixture";
+            const string draft = "Me\u0301lange-🔑";
+            VisualChildren(view).OfType<PasswordBox>().Single().Password = draft;
+            Click(view, "Show typed password");
             Click(view, "Save login");
             Check(store.Contains(renamed) && store.List(alpha).Count == 2, "Add leaves a duplicate account untouched.");
             Control<TextBox>(view, "Username (optional)").Text = " added-account ";
             Click(view, "Save login");
-            Check(store.List(alpha).Any(row => row.UserName == "added-account") && list.Items.Count == 3,
-                "Add saves the new account at the normalized origin.");
+            Check(store.Read(store.List(alpha).Single(row => row.UserName == "added-account"))?.Password == draft &&
+                draft != draft.Normalize() && list.Items.Count == 3,
+                "Add saves the new account at the normalized origin without rewriting the password.");
             Select("added-account");
             Click(view, "Remove saved login");
             Check(confirmation.Contains("added-account", StringComparison.Ordinal) && store.Contains(renamed) &&

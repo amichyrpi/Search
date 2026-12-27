@@ -36,6 +36,15 @@ internal static partial class SmokeTest
             var drop = DragDrop.PreviewDropEvent;
             void Drag(double x, RoutedEvent route) => window.ProbeSplitDrag(carried, x, route);
             var wait = TimeSpan.FromMilliseconds(SplitLayout.SettleMilliseconds + 100);
+            async Task WaitForEdge(SplitEdge expected)
+            {
+                // A background DispatcherTimer can run after a resumed Task.Delay
+                // when a busy UI thread processes both during the same turn.
+                for (var attempt = 0; attempt < 80 && window.ZonePreview == (true, null); attempt++)
+                    await Task.Delay(20, token);
+                Check(window.ZonePreview == (true, expected),
+                    $"Resting on {expected} should preview that edge. Saw {window.ZonePreview}.");
+            }
             window.ProbeSplitDrag(first, .05, over);
             Check(window.ZonePreview == (false, null), "The carried page never offers itself as a target.");
             Drag(.5, over);
@@ -45,13 +54,11 @@ internal static partial class SmokeTest
             Check(space.Splits.Count == 0 && window.ZonePreview == (false, null), "Releasing over the middle clears all hints.");
             Drag(.95, over);
             Check(window.ZonePreview == (true, null), "Passing through an edge does not split immediately.");
-            await Task.Delay(wait, token);
-            Check(window.ZonePreview == (true, right), "Resting on the right previews the right split.");
+            await WaitForEdge(right);
             Drag(-.1, DragDrop.PreviewDragLeaveEvent);
             Check(window.ZonePreview == (false, null), "Leaving the page clears the preview.");
             Drag(.33, over);
-            await Task.Delay(wait, token);
-            Check(window.ZonePreview == (true, left), "A third into the page previews the left split.");
+            await WaitForEdge(left);
             Drag(.33, drop);
             Check(window.ZonePreview == (false, null) && space.Panes.SequenceEqual([carried.Id, first.Id]),
                 "Releasing commits the proposed left split and removes the overlay.");

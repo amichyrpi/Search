@@ -101,7 +101,7 @@ internal sealed class SavedPasswordsView : Grid
     private readonly StackPanel editor = new() { Visibility = Visibility.Collapsed };
     private readonly TextBox site = Design.Entry("Site");
     private readonly TextBox account = Design.Entry("Username (optional)");
-    private readonly PasswordBox secret = new() { MaxLength = 4096, MinHeight = 28 };
+    private readonly TypedPassword secret = new();
     private readonly DispatcherTimer concealTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly Button show;
     private readonly Button copy;
@@ -253,7 +253,11 @@ internal sealed class SavedPasswordsView : Grid
         CloseEditor();
     }
 
-    private void Deactivated(object? sender, EventArgs args) => Conceal();
+    private void Deactivated(object? sender, EventArgs args)
+    {
+        secret.Mask();
+        Conceal();
+    }
 
     private void SessionUnavailable()
     {
@@ -341,7 +345,7 @@ internal sealed class SavedPasswordsView : Grid
         secret.Clear();
         editor.Visibility = Visibility.Visible;
         if (entry is null) site.Focus();
-        else secret.Focus();
+        else secret.FocusInput();
     }
 
     private void CloseEditor()
