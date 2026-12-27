@@ -11,8 +11,8 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Scope | Verified | Partial | Open | macOS only | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
 | Swift application, build, and plugin files | 64 | 174 | 237 | 12 | 50.1% | 13.5% |
-| Swift regression and test support files | 162 | 103 | 258 | 10 | 50.7% | 31.0% |
-| All v1.0.30 Swift files | 226 | 277 | 495 | 22 | 50.4% | 22.6% |
+| Swift regression and test support files | 168 | 100 | 255 | 10 | 51.2% | 32.1% |
+| All v1.0.30 Swift files | 232 | 274 | 492 | 22 | 50.7% | 23.2% |
 | v1.0.30 Settings index | 252 | 30 | 0 | 9 | 100.0% | 89.4% |
 | User-facing features | 19 | 30 | 0 | 1 | 100.0% | 38.8% |
 
@@ -30,14 +30,14 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Sources/Search | 64 | 156 | 81 | 12 | 73.1% | 21.3% |
 | Sources/SearchPluginAPI | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests | 0 | 0 | 4 | 0 | 0.0% | 0.0% |
-| Tests/AddressRegression | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
+| Tests/AddressRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/DevToolsFullUnitTests | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/HistoryRegression | 0 | 1 | 1 | 0 | 50.0% | 0.0% |
 | Tests/NavPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 161 | 101 | 249 | 10 | 51.3% | 31.5% |
+| Tests/SearchTests | 166 | 99 | 246 | 10 | 51.9% | 32.5% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -55,14 +55,14 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tab switching, naming, and moving | Partial | 0% | The switcher supports grid navigation, separate small windows, split previews, close, mute, reload and live transfer. Cross-monitor drags and group moves need more work. |
 | Pins, folders, and tab groups | Partial | 0% | WindowsPinsSmoke.cs covers links, script openers, redirects and close policy. IconBackdrop.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover replacement icons, group undo and folder moves. HoverPointer.WindowsTests.cs checks native dwell, nested previews and speaker clicks. Mixed-monitor pointer transitions remain. ColumnMenu.WindowsTests.cs checks the empty-area menu and space-to-folder conversion; SplitControlsTests.cs checks pinned split rows and tiles. |
 | Split View with up to four pages | Partial | 0% | SplitLayoutTests.cs, SplitResize.WindowsTests.cs and SplitUndoTests.cs cover rows, stacks, mixed arrangements, focus, resizing, restoration and pane separation. WindowsPinsSmoke.cs pairs a native Settings pane with a live web page, pins the pair and checks single-tab detachment. Peek preserves a live page. Glass.WindowsTests.cs checks that the split gutter stays translucent beside opaque pages. Real pointer drags across windows still need verification. |
-| Tab suspension and inactive-tab closure | Partial | 0% | WebView2 preserves the tab while suspended. Synthetic frame tests cover camera, microphone, screen sharing and silent WebRTC calls. Hard discard and physical devices still need verification. |
+| Tab suspension and inactive-tab closure | Partial | 0% | SleepLifecycle.WindowsTests.cs covers returning during suspension, last-window tray media, parked pins, two suspended windows and real mirror drafts. Windows uses native WebView2 suspension. Hard discard and physical devices still need verification. |
 | Spaces, profiles and routing | Partial | 0% | WindowsSpacesSmoke.cs covers live reuse, space controls, dragging, independent sign-ins, external link prompts, parked pins and history. ColumnMenu.WindowsTests.cs exercises bookmarks conversion in both directions and checks that WebView2 deletes an unused separate sign-in store. ProfileRemoval.WindowsTests.cs verifies whole-profile deletion. Sharing a whole split across spaces remains incomplete. |
 | Arc sidebar and Zen current session imports | Verified | 100% | Desktop tests exercise both Settings import previews with synthetic installed profiles. Arc imports selected spaces, pin folders and cached favicons that survive restart. Zen imports current and recovery data, pins and optional sleeping tab groups. |
-| Bookmarks and bookmark HTML export/import | Partial | 0% | BookmarksExportTests.cs verifies Chromium, Firefox, localized Safari ZIP, replacement, recovery and large trees. BookmarksVisuals.WindowsTests.cs and BookmarkBar tests check menus, folders, toolbar overflow and focus. Physical manager drags and live third-party dialogs remain. |
+| Bookmarks and bookmark HTML export/import | Partial | 0% | BookmarksExportTests.cs and BookmarkOutline.WindowsTests.cs cover replacement backups, HTML round trips, inline name and address editing, separate expansion state, folder drop decisions and live icons. Physical drag gestures and system file dialogs remain unverified. |
 | History and recently closed | Verified | 100% | HistoryScopeTests.cs, HistoryCache.WindowsTests.cs, HistoryRefresh.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover scoped visits, migration, selection, restoration, archive and recent entries. |
 | Search engines, suggestions and site keywords | Verified | 100% | EngineSuggestTests.cs, SiteSearchTests.cs and KeywordAddressTests.cs cover the release tables, provider selection, templates, private exclusions and discovery. SearchRequests.WindowsTests.cs verified profile-specific proxy routing, cancellation and cookie isolation. Search menus, address field and suggested places passed in WPF. |
-| Address commands | Partial | 0% | AddressCommandTests.cs and TabHistory.WindowsTests.cs cover named spaces, profiles, split and pin commands, duplicate history URLs and exact entry IDs. Physical long-press and third-party command variants remain. |
-| International URL display, paste, and tracking cleanup | Partial | 0% | AddressTests.cs ports the release clean-link cases. Native menus offer the clean-link command for links and trackable pages. Copy Address keeps the original query. Navigation-time tracker removal still uses a Windows list. |
+| Address commands | Partial | 0% | ReturnTakesTopTests.cs, AddressField.WindowsTests.cs and ExtensionPopupSizingTests.cs check exact aliases, ordering, live menu actions, Settings pages and installed extension actions. Some release menu gates and physical long-press behavior remain. |
+| International URL display, paste, and tracking cleanup | Partial | 0% | AddressTests.cs covers international names, malformed inputs, signed queries and escapes. PasteAndGo.WindowsTests.cs and AddressDragOutTests.WindowsTests.cs exercise native clipboard and OLE data. Navigation tracking coverage remains partial. |
 | Downloads and progress controls | Partial | 0% | Desktop fixtures cover concurrent transfers, pause, cancellation, retry, replacement, duplicate prompts, floating cards and native file drops. Recycle Bin calls use a test destination. Shell dialogs and interrupted transfers still need verification. |
 | Local Markdown editing and preview | Verified | 100% | LocalMarkdownPreviewTests.cs, MarkdownDocumentTests.cs and MarkdownRoutingTests.cs cover the parsing budget, local images, navigation, scroll, draft retention and conflicts. When transactional overwrite is unavailable, Save As preserves the draft. |
 | Remote Markdown preview | Verified | 100% | MarkdownRoutingTests.cs checks a single response, status and MIME guards, both Markdown types, plain-text URLs, explicit downloads, original source, links and navigation. ReaderMarkdownNetwork.WindowsTests.cs verifies the original response under restrictive page policies. |
@@ -897,7 +897,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/YouTubeAds.swift](Sources/Search/YouTubeAds.swift) | Open | 0% | — |
 | [Sources/Search/YouTubePiPSkip.swift](Sources/Search/YouTubePiPSkip.swift) | Open | 0% | — |
 | [Sources/SearchPluginAPI/PluginAPI.swift](Sources/SearchPluginAPI/PluginAPI.swift) | Open | 0% | — |
-| [Tests/AddressRegression/main.swift](Tests/AddressRegression/main.swift) | Partial | 0% | `Tests/AddressRegression/AddressTests.cs` ports local host, input safety, and address display cases. Some international display equivalence cases remain. |
+| [Tests/AddressRegression/main.swift](Tests/AddressRegression/main.swift) | Verified | 100% | Tests/AddressRegression/AddressTests.cs checks local and public host schemes, invalid inputs, nine international roots, restricted and malformed names, port, escaped Unicode path, query and fragment after removing credentials. |
 | [Tests/DevToolsFullUnitTests/SourceMapHostileTests.swift](Tests/DevToolsFullUnitTests/SourceMapHostileTests.swift) | Open | 0% | — |
 | [Tests/DuskHarness.swift](Tests/DuskHarness.swift) | Open | 0% | — |
 | [Tests/ExtensionFilesTests.swift](Tests/ExtensionFilesTests.swift) | Open | 0% | — |
@@ -914,7 +914,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/AdWallsTests.swift](Tests/SearchTests/AdWallsTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/AddressCommandTests.swift](Tests/SearchTests/AddressCommandTests.swift) | Partial | 0% | AddressCommandTests.cs and the generated fuzzy tests cover exact, partial, alias and extension ranking. ReturnTakesTopTests.cs checks menu execution. ExtensionPopupSizingTests.cs launches a real action by name and label. Additional menu gates remain. |
 | [Tests/SearchTests/AddressDeleteLineTests.swift](Tests/SearchTests/AddressDeleteLineTests.swift) | Open | 0% | — |
-| [Tests/SearchTests/AddressDragOutTests.swift](Tests/SearchTests/AddressDragOutTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/AddressDragOutTests.swift](Tests/SearchTests/AddressDragOutTests.swift) | Verified | 100% | AddressDragOutTests.WindowsTests.cs reads URL text and an Explorer Internet Shortcut through OLE, checking the suggested name, full destination, grapheme and byte limits, credential removal and non-web exclusions. |
 | [Tests/SearchTests/AddressLineLaunchTests.swift](Tests/SearchTests/AddressLineLaunchTests.swift) | Verified | 100% | AddressLineLaunchTests.cs covers command and click behavior, hidden and folded layouts, float and draft transitions and Unicode copy. ReturnTakesTopTests.cs checks that Ctrl+Enter bypasses an open tab suggestion. |
 | [Tests/SearchTests/AddressTests.swift](Tests/SearchTests/AddressTests.swift) | Partial | 0% | AddressTests.cs, WindowsSmoke.cs and ReturnTakesTopTests.cs check typed files, rejection rules, chip priority, protocol filtering, Unicode display and copying. A real symlink needs Windows link privileges. Handler selection uses test doubles. |
 | [Tests/SearchTests/AgentCardTests.swift](Tests/SearchTests/AgentCardTests.swift) | Open | 0% | — |
@@ -968,7 +968,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/CloseClickTests.swift](Tests/SearchTests/CloseClickTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/CloseKeysTests.swift](Tests/SearchTests/CloseKeysTests.swift) | Verified | 100% | CloseKeysTests.cs and TabCommandsTests.cs check the last page, other spaces, address field, grouped and selected tabs, and pinned pages. |
 | [Tests/SearchTests/CloseTabsBelowTests.swift](Tests/SearchTests/CloseTabsBelowTests.swift) | Partial | 0% | CloseTabsBelowTests.cs exercises adjacent tabs, bulk undo, group and split restoration and Clear. Additional display orders and document review cases remain. |
-| [Tests/SearchTests/ClosedRowKeyTests.swift](Tests/SearchTests/ClosedRowKeyTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/ClosedRowKeyTests.swift](Tests/SearchTests/ClosedRowKeyTests.swift) | Verified | 100% | ClosedRowKeyTests.cs exercises eight open and close cycles. Each new Tab.Id leaves DrawnTabs and the workspace while the original row keeps its identity. |
 | [Tests/SearchTests/ClosedTabQuestionTests.swift](Tests/SearchTests/ClosedTabQuestionTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/ClosedWindowsHistoryTests.swift](Tests/SearchTests/ClosedWindowsHistoryTests.swift) | Verified | 100% | ClosedWindowsHistoryTests.cs verifies window snapshots, ordering, profile filtering, pinned restoration and cutoff rules. |
 | [Tests/SearchTests/ColumnCarryTests.swift](Tests/SearchTests/ColumnCarryTests.swift) | Open | 0% | — |
@@ -1215,7 +1215,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/PasskeyPageOriginTests.swift](Tests/SearchTests/PasskeyPageOriginTests.swift) | Verified | 100% | PasskeyPageOriginTests.generated.cs translates every test in this release fixture and exercises the compiled Windows implementation in xUnit. |
 | [Tests/SearchTests/PasskeysOfferedTests.swift](Tests/SearchTests/PasskeysOfferedTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/PasswordOfferShapesTests.swift](Tests/SearchTests/PasswordOfferShapesTests.swift) | Partial | 0% | StrongPasswords.WindowsTests.cs checks generation with hidden, ambiguous, constrained and changed fields, a native menu command and paired fields. The release also covers saving and speech. |
-| [Tests/SearchTests/PasteAndGoTests.swift](Tests/SearchTests/PasteAndGoTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/PasteAndGoTests.swift](Tests/SearchTests/PasteAndGoTests.swift) | Verified | 100% | PasteAndGo.WindowsTests.cs verifies menu visibility, keyboard focus, a replaced clipboard, native URL data, normal Paste and navigation in the same live start tab. AddressTests.cs checks invalid clipboard destinations. |
 | [Tests/SearchTests/PeekAddressTests.swift](Tests/SearchTests/PeekAddressTests.swift) | Partial | 0% | PeekStackTests.cs checks Ctrl+L inline and floating, Ctrl+K, repeated focus, Return, Escape and field ownership on tab switches. More layout variants remain. |
 | [Tests/SearchTests/PeekBeyondTests.swift](Tests/SearchTests/PeekBeyondTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/PeekMissionTests.swift](Tests/SearchTests/PeekMissionTests.swift) | Partial | 0% | PeekStackTests.cs checks the overview list, foreground order, picking an underlying page and closing all stacks without affecting tabs. Large and narrow grid cases remain. |
@@ -1331,8 +1331,8 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/SleepPausedPlayerTests.swift](Tests/SearchTests/SleepPausedPlayerTests.swift) | Verified | 100% | SleepPausedPlayerTests.cs checks paused tracks stay warm until the release time limit. |
 | [Tests/SearchTests/SleepPowerTests.swift](Tests/SearchTests/SleepPowerTests.swift) | Partial | 0% | SleepFrontTests.cs covers real tab suspension during inactivity, low power, hidden windows, main and child frame guards and safe reactivation. Full device and lifecycle coverage remains. |
 | [Tests/SearchTests/SleepShutOrderTests.swift](Tests/SearchTests/SleepShutOrderTests.swift) | Open | 0% | — |
-| [Tests/SearchTests/SleepTypedTests.swift](Tests/SearchTests/SleepTypedTests.swift) | Partial | 0% | SleepFrontTests.cs covers real tab suspension during inactivity, low power, hidden windows, main and child frame guards and safe reactivation. Full device and lifecycle coverage remains. |
-| [Tests/SearchTests/SleepingWindowTests.swift](Tests/SearchTests/SleepingWindowTests.swift) | Partial | 0% | SleepFrontTests.cs covers real tab suspension during inactivity, low power, hidden windows, main and child frame guards and safe reactivation. Full device and lifecycle coverage remains. |
+| [Tests/SearchTests/SleepTypedTests.swift](Tests/SearchTests/SleepTypedTests.swift) | Verified | 100% | SleepPaceTests.cs checks eligible document editors. SleepLifecycle.WindowsTests.cs and SleepFrontTests.cs use trusted input to check the opt-in, manual confirmation and cancellation, and child-frame drafts. |
+| [Tests/SearchTests/SleepingWindowTests.swift](Tests/SearchTests/SleepingWindowTests.swift) | Verified | 100% | SleepLifecycle.WindowsTests.cs suspends live WebView2 pages across two windows, preserves per-window storage and inner scroll, and checks both are absent after a move to separate sign-ins. |
 | [Tests/SearchTests/SmartZoomTests.swift](Tests/SearchTests/SmartZoomTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/SnapGeometryTests.swift](Tests/SearchTests/SnapGeometryTests.swift) | Verified | 100% | CaptureGeometryTests.cs checks sizing, clipping, timestamped filenames and output policy. CapturePageTests.cs checks the Windows equivalent of the PDF raster tests, including the last pixels of a full page, copy-only output and settings availability. |
 | [Tests/SearchTests/SnappySpacesTests.swift](Tests/SearchTests/SnappySpacesTests.swift) | Verified | 100% | Two generated spring tests and WindowsTabsSmoke.cs verify the speed override, settling in both directions, settings search, default omission and persisted opt-in. |

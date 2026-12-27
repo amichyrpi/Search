@@ -449,8 +449,8 @@
       "Apple-specific appearance, account, device or Safari integration."
     ],
     "Tests/AddressRegression/main.swift": [
-      "Partial",
-      "`Tests/AddressRegression/AddressTests.cs` ports local host, input safety, and address display cases. Some international display equivalence cases remain."
+      "Verified",
+      "Tests/AddressRegression/AddressTests.cs checks local and public host schemes, invalid inputs, nine international roots, restricted and malformed names, port, escaped Unicode path, query and fragment after removing credentials."
     ],
     "Tests/HistoryRegression/main.swift": [
       "Partial",
@@ -1373,16 +1373,16 @@
       "SleepPaceTests.cs covers the 120, 30 and 10 minute intervals, power and memory limits. The desktop test checks the Energy Saver override on a running tab."
     ],
     "Tests/SearchTests/SleepTypedTests.swift": [
-      "Partial",
-      "SleepFrontTests.cs covers real tab suspension during inactivity, low power, hidden windows, main and child frame guards and safe reactivation. Full device and lifecycle coverage remains."
+      "Verified",
+      "SleepPaceTests.cs checks eligible document editors. SleepLifecycle.WindowsTests.cs and SleepFrontTests.cs use trusted input to check the opt-in, manual confirmation and cancellation, and child-frame drafts."
     ],
     "Tests/SearchTests/SleepPowerTests.swift": [
       "Partial",
       "SleepFrontTests.cs covers real tab suspension during inactivity, low power, hidden windows, main and child frame guards and safe reactivation. Full device and lifecycle coverage remains."
     ],
     "Tests/SearchTests/SleepingWindowTests.swift": [
-      "Partial",
-      "SleepFrontTests.cs covers real tab suspension during inactivity, low power, hidden windows, main and child frame guards and safe reactivation. Full device and lifecycle coverage remains."
+      "Verified",
+      "SleepLifecycle.WindowsTests.cs suspends live WebView2 pages across two windows, preserves per-window storage and inner scroll, and checks both are absent after a move to separate sign-ins."
     ],
     "Tests/SearchTests/KeepAwakeTests.swift": [
       "Partial",
@@ -2099,6 +2099,18 @@
     "Tests/SearchTests/SearchWebsiteTests.swift": [
       "Verified",
       "SearchWebsiteTests.WindowsTests.cs checks the HTTPS address and verifies the enabled Search Website commands in the live main menu and About settings."
+    ],
+    "Tests/SearchTests/ClosedRowKeyTests.swift": [
+      "Verified",
+      "ClosedRowKeyTests.cs exercises eight open and close cycles. Each new Tab.Id leaves DrawnTabs and the workspace while the original row keeps its identity."
+    ],
+    "Tests/SearchTests/AddressDragOutTests.swift": [
+      "Verified",
+      "AddressDragOutTests.WindowsTests.cs reads URL text and an Explorer Internet Shortcut through OLE, checking the suggested name, full destination, grapheme and byte limits, credential removal and non-web exclusions."
+    ],
+    "Tests/SearchTests/PasteAndGoTests.swift": [
+      "Verified",
+      "PasteAndGo.WindowsTests.cs verifies menu visibility, keyboard focus, a replaced clipboard, native URL data, normal Paste and navigation in the same live start tab. AddressTests.cs checks invalid clipboard destinations."
     ]
   },
   "settings": {
@@ -3314,7 +3326,7 @@
     ],
     "Tab suspension and inactive-tab closure": [
       "Partial",
-      "WebView2 preserves the tab while suspended. Synthetic frame tests cover camera, microphone, screen sharing and silent WebRTC calls. Hard discard and physical devices still need verification."
+      "SleepLifecycle.WindowsTests.cs covers returning during suspension, last-window tray media, parked pins, two suspended windows and real mirror drafts. Windows uses native WebView2 suspension. Hard discard and physical devices still need verification."
     ],
     "Spaces, profiles and routing": [
       "Partial",
@@ -3326,7 +3338,7 @@
     ],
     "Bookmarks and bookmark HTML export/import": [
       "Partial",
-      "BookmarksExportTests.cs verifies Chromium, Firefox, localized Safari ZIP, replacement, recovery and large trees. BookmarksVisuals.WindowsTests.cs and BookmarkBar tests check menus, folders, toolbar overflow and focus. Physical manager drags and live third-party dialogs remain."
+      "BookmarksExportTests.cs and BookmarkOutline.WindowsTests.cs cover replacement backups, HTML round trips, inline name and address editing, separate expansion state, folder drop decisions and live icons. Physical drag gestures and system file dialogs remain unverified."
     ],
     "History and recently closed": [
       "Verified",
@@ -3338,11 +3350,11 @@
     ],
     "Address commands": [
       "Partial",
-      "AddressCommandTests.cs and TabHistory.WindowsTests.cs cover named spaces, profiles, split and pin commands, duplicate history URLs and exact entry IDs. Physical long-press and third-party command variants remain."
+      "ReturnTakesTopTests.cs, AddressField.WindowsTests.cs and ExtensionPopupSizingTests.cs check exact aliases, ordering, live menu actions, Settings pages and installed extension actions. Some release menu gates and physical long-press behavior remain."
     ],
     "International URL display, paste, and tracking cleanup": [
       "Partial",
-      "AddressTests.cs ports the release clean-link cases. Native menus offer the clean-link command for links and trackable pages. Copy Address keeps the original query. Navigation-time tracker removal still uses a Windows list."
+      "AddressTests.cs covers international names, malformed inputs, signed queries and escapes. PasteAndGo.WindowsTests.cs and AddressDragOutTests.WindowsTests.cs exercise native clipboard and OLE data. Navigation tracking coverage remains partial."
     ],
     "Downloads and progress controls": [
       "Partial",
