@@ -37,7 +37,8 @@ internal sealed partial class BrowserWindow
         DrawChrome();
     }
 
-    internal async Task ShowExtension(string id, bool side, FrameworkElement? anchor = null, bool options = false)
+    internal async Task ShowExtension(string id, bool side, FrameworkElement? anchor = null, bool options = false,
+        Func<bool>? stillHere = null)
     {
         if (closed || PrivateWindow || Active?.Private == true || Transient ||
             !CurrentExtensions.ExtensionPages.TryGetValue(id, out var entry) || !entry.Enabled) return;
@@ -48,8 +49,9 @@ internal sealed partial class BrowserWindow
         {
             if (await BrowserProfile() is not { } runtime ||
                 !(await runtime.GetBrowserExtensionsAsync()).Any(item => item.Id == id && item.IsEnabled) ||
-                closed || PrivateWindow || CurrentSignInStore != profile || Active?.Private == true ||
-                CurrentExtensions.ExtensionPages.GetValueOrDefault(id) != entry) return;
+                closed || PrivateWindow || Transient || CurrentSignInStore != profile || Active?.Private == true || !entry.Enabled ||
+                !ReferenceEquals(CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry) ||
+                stillHere?.Invoke() == false) return;
             DismissOverlay();
             if (side && extensionPanel?.Id == id && extensionPanel.Address == address)
             {

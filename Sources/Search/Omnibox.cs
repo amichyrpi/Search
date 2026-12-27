@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using System.Windows.Data;
 using System.Windows.Documents;
@@ -509,7 +510,9 @@ internal sealed partial class BrowserWindow
                         Rank: AddressCommands.MenuRank(terms, command.Title, command.Id, command.Keywords)))
                     .Where(item => item.Rank >= 0).OrderByDescending(item => item.Rank)
                     .Select(item => AddressCommandOffer(item.Command));
-                SetOffers(commands.Concat(ExtensionAddressOffers(query)).Take(12), selectFirst: true);
+                var offers = commands.Take(12).ToList();
+                SetOffers(offers, selectFirst: true);
+                await AddExtensionAddressOffers(offers, query, token, 12 - offers.Count, selectFirst: offers.Count == 0);
                 return;
             }
             if (switchMode)
@@ -610,6 +613,9 @@ internal sealed partial class BrowserWindow
             if (Prefs.AddressBarCommands && (matches.Count != 0 || exact != null))
                 AddCommandOffers(matches, text, exact);
             SetOffers(matches, selectFirst: exact == null && pick);
+            if (matches.Count != 0)
+                await AddExtensionAddressOffers(matches, text, token);
+            if (token.IsCancellationRequested) return;
             if (exact == null && question != null) await SuggestWords(matches, text, question, token);
             else ClearEngineWords();
         }
@@ -736,25 +742,57 @@ internal sealed partial class BrowserWindow
         var commands = AddressMenuEntries().Where(command => !AddressCommands.RepresentsAlias(command.Id, known?.Id));
         items.AddRange(AddressCommands.Listed(text, commands.Concat(AddressSettingsEntries()), item => item.Title, item => item.Id,
             keywords: item => item.Keywords).Select(AddressCommandOffer));
-        items.AddRange(ExtensionAddressOffers(text));
     }
 
     private IEnumerable<AddressMenuEntry> AddressSettingsEntries() =>
         WpfSettings.PageNames.Select(page => new AddressMenuEntry("", page + " Settings", () => ShowSettingsCategory(page)));
 
-    private IEnumerable<Offer> ExtensionAddressOffers(string text)
+    private bool CanOfferAddressExtensions => !closed && Prefs.AddressBarCommands && !ProxyWindows.Active &&
+        ExtensionButtonsVisible && peek?.Tab.Private != true;
+
+    private async Task AddExtensionAddressOffers(List<Offer> offers, string text, CancellationToken token,
+        int room = 3, bool selectFirst = false)
     {
-        if (!ExtensionButtonsVisible) yield break;
+        if (room == 0 || !CanOfferAddressExtensions || addressOffers is not { } list) return;
         var library = CurrentExtensions;
-        foreach (var (id, entry) in AddressCommands.Extensions(text, library.ExtensionPages))
+        var matches = AddressCommands.Extensions(text, library.ExtensionPages, int.MaxValue, includeDisabled: true).ToArray();
+        if (matches.Length == 0) return;
+
+        var tab = Active;
+        var page = peek ?? ActivePage;
+        var source = page?.Source;
+        var draft = addressDraft;
+        bool InContext() => CanOfferAddressExtensions && CurrentExtensions == library && Active == tab &&
+            (peek ?? ActivePage) == page && page?.Source == source;
+        bool InField() => !token.IsCancellationRequested && addressOffers == list && addressDraft == draft && InContext();
+        try
         {
-            yield return new Offer("Open " + entry.Name, "", () =>
+            if (await BrowserProfile() is not { IsInPrivateModeEnabled: false } profile || !InField()) return;
+            var installed = await profile.GetBrowserExtensionsAsync();
+            if (!InField()) return;
+            var enabled = installed.ToDictionary(extension => extension.Id, extension => extension.IsEnabled);
+            var remaining = Math.Min(3, room);
+            foreach (var (id, entry) in matches)
             {
-                if (!ExtensionButtonsVisible || CurrentExtensions != library || !entry.Enabled ||
-                    !ReferenceEquals(entry, library.ExtensionPages.GetValueOrDefault(id))) return;
-                RunAddressCommand(() => OpenExtension(id, entry, null));
-            }, OfferKind.Extension);
+                bool SameEntry() => ReferenceEquals(entry, library.ExtensionPages.GetValueOrDefault(id));
+                if (!SameEntry() || !enabled.TryGetValue(id, out var running)) continue;
+                entry.Enabled = running;
+                if (!running) continue;
+                var offer = new Offer("Open " + entry.Name, "", () =>
+                {
+                    if (!InField() || !SameEntry() || !entry.Enabled) return;
+                    RunAddressCommand(() => OpenExtension(id, entry, null,
+                        () => InContext() && address == null && SameEntry()));
+                }, OfferKind.Extension);
+                offers.Add(offer);
+                list.Items.Add(MakeOfferRow(offer));
+                if (--remaining == 0) break;
+            }
+            if (list.Items.Count == 0) return;
+            list.Visibility = Visibility.Visible;
+            if (selectFirst) list.SelectedIndex = 0;
         }
+        catch (Exception error) when (error is InvalidOperationException or COMException or NotImplementedException) { }
     }
 
     private Offer AddressCommandOffer(AddressMenuEntry command) => new(command.Title, command.Shortcut, () =>

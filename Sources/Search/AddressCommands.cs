@@ -60,8 +60,8 @@ public static partial class AddressCommands
         keywords + " " + AlsoCalled.GetValueOrDefault(ReleaseId(id), "");
 
     public static IEnumerable<KeyValuePair<string, ExtensionEntry>> Extensions(string input,
-        IEnumerable<KeyValuePair<string, ExtensionEntry>> entries, int limit = 3) =>
-        Matches(input, entries.Where(item => item.Value.Enabled &&
+        IEnumerable<KeyValuePair<string, ExtensionEntry>> entries, int limit = 3, bool includeDisabled = false) =>
+        Matches(input, entries.Where(item => (includeDisabled || item.Value.Enabled) &&
             (ExtensionEntry.Page(item.Key, item.Value.Popup) != null || ExtensionEntry.Page(item.Key, item.Value.Panel) != null)),
             item => item.Value.Name, item => item.Value.ActionTitle ?? "", 2, limit);
 

@@ -69,7 +69,7 @@ internal sealed partial class TabPage
         };
     }
 
-    private bool CanTranslate => !Loading && Core is { IsSuspended: false } && Source is { Scheme: "http" or "https" or "file" };
+    internal bool CanTranslate => !Loading && Core is { IsSuspended: false } && Source is { Scheme: "http" or "https" or "file" };
 
     internal Task ToggleTranslation()
     {

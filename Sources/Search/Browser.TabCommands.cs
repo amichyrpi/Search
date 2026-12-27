@@ -301,10 +301,11 @@ internal sealed partial class BrowserWindow
     {
         var tab = Active;
         var page = peek ?? ActivePage;
-        var web = page?.Core != null && page.Source is { Scheme: "http" or "https" };
+        var web = page is { IsDisposed: false, Core: not null, Source.Scheme: "http" or "https" };
         var spaces = !PrivateWindow && !Transient ? app.OneWindowSpaces(this) : [];
         var profiles = CommandProfiles().ToArray();
-        var split = browser.Space.Panes.Count > 1;
+        var panes = browser.Space.Panes;
+        var split = panes.Count > 1;
         var panel = WebPanelCommands();
 
         foreach (var shortcut in Shortcuts)
@@ -341,9 +342,15 @@ internal sealed partial class BrowserWindow
                 AddressCommands.ForwardHistory => HistoryPage()?.HasHistory(back: false) == true ? shortcut.Title : null,
                 "reload" => CanReloadPages() ? shortcut.Title : null,
                 "reloadOrigin" => CanReloadPages(fromOrigin: true) ? shortcut.Title : null,
-                "view.translate" or "pip" or "hide" or "site" => page?.Core != null ? shortcut.Title : null,
+                SiteDataReload.Command => page?.ResetAddress != null && CanReloadPages(fromOrigin: true) ? shortcut.Title : null,
+                "view.translate" => page?.CanTranslate == true ? shortcut.Title : null,
+                "pip" => page?.Core != null ? shortcut.Title : null,
+                "hide" or "hidden" => Curtain.Host(page?.Source) != null ? shortcut.Title : null,
+                "site" => web ? shortcut.Title : null,
                 "split" => AddressSplitTitle(tab),
-                "paneLeft" or "paneRight" or "tabs.focusOtherPane" => split ? shortcut.Title : null,
+                "paneLeft" => split && tab != null && panes[0] != tab.Id ? shortcut.Title : null,
+                "paneRight" => split && tab != null && panes[^1] != tab.Id ? shortcut.Title : null,
+                "tabs.focusOtherPane" => split ? shortcut.Title : null,
                 "tabs.addPane" => split && CanRunAddSplitPage ? shortcut.Title : null,
                 "bookmark" => (peek?.Tab ?? tab) is { Private: false } current ? BookmarkCommand(current) : null,
                 "bookmarks.bar" => Prefs.ShowBookmarksBar ? "Hide Bookmarks Bar" : shortcut.Title,

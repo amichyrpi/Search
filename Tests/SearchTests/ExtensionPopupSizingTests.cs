@@ -46,10 +46,14 @@ internal static partial class SmokeTest
             AddressEditor(window).Text = "viol fixt";
             await Idle(window, token);
             var offers = Suggestions(window);
+            await Until(() => offers.Items.Cast<ListBoxItem>().Any(row => AutomationProperties.GetName(row) == "Open " + name),
+                "The address field finds the installed extension.");
             var offered = offers.Items.Cast<ListBoxItem>().Single(row => AutomationProperties.GetName(row) == "Open " + name);
             Check(offers.Items.IndexOf(offered) > 0 && !offered.IsSelected,
                 "The action title and extension name match together below the web search.");
             AddressEditor(window).Text = "> viol fixt";
+            await Until(() => offers.Items.Cast<ListBoxItem>().Any(row => AutomationProperties.GetName(row) == "Open " + name),
+                "The address palette finds the installed extension.");
             var command = offers.Items.Cast<ListBoxItem>().Single(row => AutomationProperties.GetName(row) == "Open " + name);
             Check(command.IsSelected, "The explicit address command palette selects the installed extension action.");
             window.AddressKey(Key.Enter);

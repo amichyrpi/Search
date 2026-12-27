@@ -128,10 +128,10 @@ internal sealed partial class BrowserWindow
         app.ExtensionsChanged(library);
     }
 
-    private void OpenExtension(string id, ExtensionEntry entry, FrameworkElement? anchor)
+    private void OpenExtension(string id, ExtensionEntry entry, FrameworkElement? anchor, Func<bool>? stillHere = null)
     {
-        if (ExtensionEntry.Page(id, entry.Popup) != null) _ = ShowExtension(id, false, anchor);
-        else if (ExtensionEntry.Page(id, entry.Panel) != null) _ = ShowExtension(id, true);
+        if (ExtensionEntry.Page(id, entry.Popup) != null) _ = ShowExtension(id, false, anchor, stillHere: stillHere);
+        else if (ExtensionEntry.Page(id, entry.Panel) != null) _ = ShowExtension(id, true, stillHere: stillHere);
         else if (ExtensionEntry.Page(id, entry.Options) != null) _ = ShowExtension(id, true, options: true);
         else ShowSettingsCategory("Extensions");
     }

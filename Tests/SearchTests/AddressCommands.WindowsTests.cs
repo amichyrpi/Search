@@ -1,4 +1,5 @@
 using System.Windows.Automation;
+using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
@@ -6,14 +7,19 @@ internal static partial class SmokeTest
 {
     private static async Task ExerciseAddressCommands(App app, string origin, CancellationToken token)
     {
+        Check(app.IsTest && new Uri(origin).IsLoopback, "Address commands use an isolated test profile and a loopback server.");
         var prefs = app.Prefs;
         var before = (prefs.Layout, prefs.Sidebar, prefs.Welcomed, prefs.AddressBarCommands, prefs.UsesSpaces,
             prefs.FloatingNewTab, prefs.SearchSuggestions, prefs.ReturnTakesTop, prefs.HomePage, prefs.NewTabsPrivate,
             prefs.CapturesPages, prefs.ListPins, prefs.SitesStyles, prefs.CloseAfterHours, prefs.ProfilesInOneWindow);
+        var features = (prefs.DarkenPages, prefs.Look, prefs.EnableDeveloperTools, prefs.Engine,
+            prefs.PrivateTabsInSeparateWindow);
         prefs.Layout = TabLayout.Sidebar;
         prefs.Sidebar = SidebarState.Full;
         prefs.Welcomed = prefs.AddressBarCommands = prefs.FloatingNewTab = true;
-        prefs.SearchSuggestions = prefs.ReturnTakesTop = prefs.NewTabsPrivate = prefs.ProfilesInOneWindow = false;
+        prefs.SearchSuggestions = prefs.ReturnTakesTop = prefs.NewTabsPrivate = prefs.ProfilesInOneWindow =
+            prefs.PrivateTabsInSeparateWindow = false;
+        prefs.Engine = new SearchEngine("Address fixture", origin + "/address-command-search?q=%s");
         prefs.HomePage = "";
         var profile = "Profile-" + Guid.NewGuid().ToString("N");
         var tab = new Tab { Url = origin + "/address-commands" };
@@ -102,6 +108,39 @@ internal static partial class SmokeTest
             prefs.SitesStyles = true;
             await CheckOffer("boost", "Edit Site Style…", offered: true);
 
+            prefs.Look = Look.Dark;
+            prefs.DarkenPages = false;
+            await CheckOffer("> pause darkening", "Pause Darkening", offered: false);
+            await CheckOffer("> darken this site", "Darken This Site", offered: false);
+            prefs.DarkenPages = true;
+            await CheckOffer("> darken this site", "Darken This Site", offered: !SystemParameters.HighContrast);
+            Check((await Offers("> pause darkening"))[0] == "Pause Darkening" && window.AddressKey(Key.Enter) && app.DuskPaused,
+                "Pause Darkening runs the native action.");
+            await CheckOffer("> darken this site", "Darken This Site", offered: false);
+            Check((await Offers("> resume darkening"))[0] == "Resume Darkening" && window.AddressKey(Key.Enter) && !app.DuskPaused,
+                "The renamed command resumes darkening.");
+
+            prefs.EnableDeveloperTools = false;
+            await CheckOffer("> web inspector", "Web Inspector", offered: false);
+            prefs.EnableDeveloperTools = true;
+            await CheckOffer("> web inspector", "Web Inspector", offered: true);
+            await CheckOffer("> summarize page", "Summarize Page", offered: false);
+            await CheckOffer("> ai settings", "AI Settings", offered: false);
+            await CheckOffer("fold all groups", "Fold All Groups", offered: false);
+            var group = new TabGroup { Name = "Address fixture group" };
+            space.Groups.Add(group);
+            tab.GroupId = group.Id;
+            Check((await Offers("> fold all groups"))[0] == "Fold All Groups" && window.AddressKey(Key.Enter) && group.Collapsed,
+                "An open group offers and runs Fold All Groups.");
+            await CheckOffer("fold all groups", "Fold All Groups", offered: false);
+            Check((await Offers("> unfold all groups"))[0] == "Unfold All Groups" && window.AddressKey(Key.Enter) && !group.Collapsed,
+                "A collapsed group offers and runs Unfold All Groups.");
+            await CheckOffer("unfold all groups", "Unfold All Groups", offered: false);
+            tab.GroupId = null;
+            space.Groups.Remove(group);
+
+            await ExerciseAddressExtensionCommands(app, window, other, tab, origin, token);
+
             prefs.CapturesPages = true;
             await CheckOffer("> capture", "Capture…", offered: true);
             prefs.CapturesPages = false;
@@ -119,6 +158,12 @@ internal static partial class SmokeTest
             await Idle(window, token);
             await CheckOffer("swap pages", "Swap Pages", offered: true);
             await CheckOffer("add page to split", "Add Page to Split View", offered: true);
+            await CheckOffer("> focus previous pane", "Focus previous pane", offered: false);
+            Check((await Offers("> focus next pane"))[0] == "Focus next pane" && window.AddressKey(Key.Enter) && window.Active != tab,
+                "The first split pane can focus the next pane.");
+            await CheckOffer("> focus next pane", "Focus next pane", offered: false);
+            await CheckOffer("> focus previous pane", "Focus previous pane", offered: true);
+            window.Select(tab);
             await CheckOffer("put tab to sleep", "Put Tab to Sleep", offered: false);
 
             labels = await Offers("new tab");
@@ -127,6 +172,8 @@ internal static partial class SmokeTest
                 "The whole new-tab alias opens a new tab directly when Ctrl+T would open a floating draft.");
             await CheckOffer("reader", "Reading mode", offered: false);
             await CheckOffer("boost", "Edit Site Style…", offered: false);
+            await CheckOffer("> translate page", "Translate Page", offered: false);
+            await CheckOffer("> clear site data and reload", SiteDataReload.Title, offered: false);
         }
         finally
         {
@@ -135,6 +182,131 @@ internal static partial class SmokeTest
             (prefs.Layout, prefs.Sidebar, prefs.Welcomed, prefs.AddressBarCommands, prefs.UsesSpaces,
                 prefs.FloatingNewTab, prefs.SearchSuggestions, prefs.ReturnTakesTop, prefs.HomePage, prefs.NewTabsPrivate,
                 prefs.CapturesPages, prefs.ListPins, prefs.SitesStyles, prefs.CloseAfterHours, prefs.ProfilesInOneWindow) = before;
+            (prefs.DarkenPages, prefs.Look, prefs.EnableDeveloperTools, prefs.Engine, prefs.PrivateTabsInSeparateWindow) = features;
+        }
+    }
+
+    private static async Task ExerciseAddressExtensionCommands(App app, BrowserWindow window, BrowserWindow other,
+        Tab tab, string origin, CancellationToken token)
+    {
+        const string popup = "Open Address Fixture Popup";
+        const string panel = "Open Address Fixture Panel";
+        var library = window.CurrentExtensions;
+        var profile = await window.BrowserProfile() ?? throw new InvalidOperationException("Missing address test profile.");
+        var extensions = new List<CoreWebView2BrowserExtension>();
+        async Task<CoreWebView2BrowserExtension> Install(string type, string action)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(app.DataPath, "address-command-" + type)).FullName;
+            File.WriteAllText(Path.Combine(folder, "manifest.json"), $$"""
+                {"manifest_version":3,"name":"Address Fixture {{type}}","version":"1",{{action}}}
+                """);
+            File.WriteAllText(Path.Combine(folder, "fixture.html"), $"<!doctype html><title>{type}</title><b>{type}</b>");
+            var extension = await profile.AddBrowserExtensionAsync(folder).WaitAsync(token);
+            extensions.Add(extension);
+            app.RegisterExtension(library, extension, folder);
+            return extension;
+        }
+
+        async Task<ListBox> Query(BrowserWindow owner, string typed)
+        {
+            owner.FocusAddress(true);
+            await Idle(owner, token);
+            AddressEditor(owner).Text = typed;
+            await Idle(owner, token);
+            return Suggestions(owner);
+        }
+        static ListBoxItem? Row(ListBox list, string name) => list.Items.OfType<ListBoxItem>()
+            .SingleOrDefault(item => AutomationProperties.GetName(item) == name);
+        async Task Until(Func<bool> ready, string failure)
+        {
+            for (var attempt = 0; attempt < 160; attempt++)
+            {
+                if (ready()) return;
+                await Task.Delay(25, token);
+            }
+            throw new InvalidOperationException(failure);
+        }
+
+        try
+        {
+            var action = await Install("Popup", "\"action\":{\"default_title\":\"Cobalt Lantern\",\"default_popup\":\"fixture.html\"}");
+            var side = await Install("Panel", "\"permissions\":[\"sidePanel\"],\"side_panel\":{\"default_path\":\"fixture.html\"}");
+            await Install("Options", "\"options_page\":\"fixture.html\"");
+            var entry = library.ExtensionPages[action.Id];
+            var rows = await Query(window, "co fixt");
+            await Until(() => Row(rows, popup) != null, "The action title and extension name must match together.");
+            Check(rows.Items.IndexOf(Row(rows, popup)) > 0 && rows.SelectedIndex == -1 && window.AddressKey(Key.Enter),
+                "Ordinary Return keeps the search while the extension appears below it.");
+            var page = window.GetPage(tab);
+            await WaitFor(page, "/address-command-search?q=co%20fixt", token);
+            Check(page.Source?.Query == "?q=co%20fixt" && window.OpenExtensionPopup == null,
+                "The plain query reached the loopback search engine without opening the extension.");
+
+            rows = await Query(window, "> co fixt");
+            await Until(() => Row(rows, popup)?.IsSelected == true, "The explicit palette must select the matching extension.");
+            Check(window.AddressKey(Key.Enter), "Enter runs the unpinned action from the palette.");
+            await Until(() => window.OpenExtensionPopup?.Control.CoreWebView2?.Source ==
+                $"chrome-extension://{action.Id}/fixture.html", "The action did not open its real WebView2 popup.");
+            window.RunShortcut(Key.Escape, ModifierKeys.None);
+
+            var outOfProfile = await Query(other, "co fixt");
+            Check(Row(outOfProfile, popup) == null, "Another profile does not inherit extension commands.");
+            var shy = window.OpenTab(origin + "/address-command-private", isPrivate: true);
+            await WaitFor(window.GetPage(shy), "/address-command-private", token);
+            Check(Row(await Query(window, "co fixt"), popup) == null &&
+                Row(await Query(window, "> show side panel"), "Show Side Panel") == null &&
+                Row(await Query(window, "> open this page in side panel"), "Open This Page in Side Panel") == null &&
+                Row(await Query(window, "boost"), "Edit Site Style…") == null,
+                "Private tabs suppress extension, website panel and site style commands.");
+            window.Select(tab);
+            Check(Row(await Query(window, "> open this page in side panel"), "Open This Page in Side Panel") != null &&
+                Row(await Query(window, "> clear site data and reload"), SiteDataReload.Title) != null,
+                "A regular loaded page offers its website panel and site-data reload actions.");
+
+            rows = await Query(window, "> co fixt");
+            await Until(() => Row(rows, popup)?.IsSelected == true, "The extension row must be ready before turning commands off.");
+            app.Prefs.AddressBarCommands = false;
+            Check(window.AddressKey(Key.Enter) && window.OpenExtensionPopup == null &&
+                Row(await Query(window, "co fixt"), popup) == null, "Turning address commands off invalidates existing extension rows.");
+            app.Prefs.AddressBarCommands = true;
+
+            rows = await Query(window, "> co fixt");
+            await Until(() => Row(rows, popup)?.IsSelected == true, "The extension row must be ready before disabling the runtime action.");
+            await action.EnableAsync(false).WaitAsync(token);
+            Check(entry.Enabled && window.AddressKey(Key.Enter), "The saved entry can still say enabled when the runtime disables it.");
+            rows = await Query(window, "address fixt");
+            await Until(() => Row(rows, panel) != null, "An enabled panel action must remain discoverable.");
+            Check(Row(rows, popup) == null && Row(rows, "Open Address Fixture Options") == null && window.OpenExtensionPopup == null,
+                "The live runtime gate excludes the disabled popup and the options-only extension.");
+            Check(Row(await Query(window, "a"), panel) == null && Row(await Query(window, "address.com"), panel) == null,
+                "An extension takes at least two characters and cannot match a typed address.");
+
+            await action.EnableAsync(true).WaitAsync(token);
+            rows = await Query(window, "address fixt");
+            await Until(() => Row(rows, popup) != null, "Re-enabling the runtime action must restore its command.");
+            await action.RemoveAsync().WaitAsync(token);
+            extensions.Remove(action);
+            rows = await Query(window, "address fixt");
+            await Until(() => Row(rows, panel) != null, "The panel remains available after removal of another extension.");
+            Check(library.ExtensionPages.ContainsKey(action.Id) && Row(rows, popup) == null,
+                "A removed action is absent even while its saved manifest entry remains.");
+            rows.SelectedItem = Row(rows, panel);
+            Check(window.AddressKey(Key.Enter), "The ordinary suggestion runs the panel when explicitly selected.");
+            await Until(() => window.OpenExtensionPanel?.Control.CoreWebView2?.Source ==
+                $"chrome-extension://{side.Id}/fixture.html", "The extension command did not dock its real WebView2 panel.");
+            Invoke(window, "Close extension panel");
+            library.ForgetExtension(action.Id);
+        }
+        finally
+        {
+            app.Prefs.AddressBarCommands = true;
+            foreach (var extension in extensions)
+            {
+                var id = extension.Id;
+                await extension.RemoveAsync().WaitAsync(token);
+                library.ForgetExtension(id);
+            }
+            app.ExtensionsChanged(library);
         }
     }
 }
