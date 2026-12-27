@@ -261,6 +261,31 @@ internal static partial class SmokeTest
         var squeezed = DownloadsPlacement.Card(Dock.Bottom, new Rect(515, 460, 26, 26), room, 367, 520, 200, false);
         Check(squeezed.Top == 504 && squeezed.Bottom == room.Bottom,
             "A narrow opening keeps the card inside visible room and away from its button.");
+
+        foreach (var size in new[] { new Size(1180, 780), new Size(420, 260), new Size(260, 180) })
+        {
+            var inner = new Rect(new Point(8, 8), new Size(size.Width - 16, size.Height - 16));
+            var anchors = new (Dock Edge, Rect Button, bool Hanging)[]
+            {
+                (Dock.Bottom, new Rect(size.Width - 60, 8, 26, 26), false),
+                (Dock.Right, new Rect(150, size.Height - 36, 26, 26), false),
+                (Dock.Left, new Rect(size.Width - 176, size.Height - 36, 26, 26), false),
+                (Dock.Right, new Rect(9, 40, 26, 26), true),
+                (Dock.Left, new Rect(size.Width - 35, 40, 26, 26), true)
+            };
+            foreach (var (edge, anchor, hanging) in anchors)
+            {
+                var card = DownloadsPlacement.Card(edge, anchor, inner, 380, size.Height, 200, hanging);
+                Check(inner.Contains(card) && !card.IntersectsWith(anchor),
+                    $"A {edge} card stays inside the window and off the button at {size}.");
+            }
+        }
+
+        var full = new Rect(8, 8, 1164, 764);
+        var top = new Rect(1120, 8, 26, 26);
+        double Height(double content) => DownloadsPlacement.Card(Dock.Bottom, top, full, 380, 780, content, false).Height;
+        Check(Height(40) == 120 && Height(149.2) == 150 && Height(900) == 390 && Height(double.PositiveInfinity) == 390,
+            "The top-strip card rounds content height up, with room for its header and a half-window maximum.");
     }
 
     private static MouseButtonEventArgs PressDownloadVisual(UIElement element, MouseButton button)

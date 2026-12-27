@@ -13,12 +13,14 @@ public sealed record Download(string Name, string Url, string Path, string Statu
 // or headers in Downloads, or replay a form submission as a second purchase.
 public sealed record DownloadRequest(Uri Address, string Method)
 {
+    public static bool IsReplayable(string? method, bool hasBody) =>
+        !hasBody && method?.ToUpperInvariant() is "GET" or "HEAD";
+
     public static DownloadRequest? ForRetry(string? source, string? method, bool hasBody)
     {
-        var verb = method?.ToUpperInvariant();
-        return !hasBody && verb is "GET" or "HEAD" &&
+        return IsReplayable(method, hasBody) &&
             Uri.TryCreate(source, UriKind.Absolute, out var address) &&
-            address.Scheme is "http" or "https" && address.UserInfo.Length == 0 ? new(address, verb) : null;
+            address.Scheme is "http" or "https" && address.UserInfo.Length == 0 ? new(address, method!.ToUpperInvariant()) : null;
     }
 }
 

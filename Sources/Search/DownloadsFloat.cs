@@ -322,7 +322,7 @@ internal sealed partial class BrowserWindow
 
     private void DownloadsChanged(string profile)
     {
-        if (closed || profile != CurrentProfile) return;
+        if (closed || !profile.Equals(CurrentProfile, StringComparison.OrdinalIgnoreCase)) return;
         UpdateDownloadDoor();
     }
 

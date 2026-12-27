@@ -224,6 +224,7 @@ internal static partial class SmokeTest
 
             await ExerciseDownloads(window, normalPage, app, baseUrl, timeout.Token);
             await ExerciseDownloadsVisuals(app, timeout.Token);
+            await ExerciseDownloadParity(app, timeout.Token);
 
             var privateTab = window.OpenTab(baseUrl + "/private", isPrivate: true);
             var privatePage = window.GetPage(privateTab);

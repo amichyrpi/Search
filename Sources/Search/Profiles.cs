@@ -215,11 +215,11 @@ internal sealed partial class App
             }
 
             var spaces = removal.RemovedSpaceIds(ProfileRemovalSpaces().Concat(known));
+            Fetches.ForgetProfile(removal, spaces);
             CloseProfileWindows(removal);
             removal.PruneWindows(closedWindows);
             RecentlyClosedWindows.RemoveProfile(removal);
             removal.PrunePreferences(Prefs, spaces);
-            Fetches.ForgetProfile(removal, spaces);
             foreach (var key in sharedSites.Keys.Where(removal.Owns).ToArray()) sharedSites.Remove(key);
             foreach (var key in SignInVersions.Keys.Where(key => removal.Owns(key.Profile)).ToArray()) SignInVersions.Remove(key);
             if (sharedSites.Values.All(sites => sites.Count == 0)) sharedSignInTimer?.Stop();

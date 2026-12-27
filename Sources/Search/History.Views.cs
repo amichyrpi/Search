@@ -63,9 +63,7 @@ internal sealed partial class App
     {
         var library = Library(profile);
         Loot.ForgetAddresses(library.Downloads, cutoff);
-        foreach (var item in Fetches.Listed(profile))
-            if (item.Record.At >= cutoff) item.Record = item.Record with { Url = "" };
-        Fetches.Refresh(profile);
+        Fetches.ForgetAddresses(profile, cutoff);
     }
 
     internal void SaveHistoryRemoval(string profile, bool forgetSessionBackup = false)

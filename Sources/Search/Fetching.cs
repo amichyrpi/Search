@@ -11,7 +11,7 @@ internal sealed partial class TabPage
 {
     // DownloadStarting doesn't identify the request method. Only offer a fresh
     // request when we saw the matching, bodyless document request on this view.
-    private DownloadRequest? latestDownload;
+    private (string Uri, string Method, bool HasBody)? latestDownload;
 
     private void ObserveDownloadRequest(CoreWebView2WebResourceRequestedEventArgs args)
     {
@@ -20,17 +20,20 @@ internal sealed partial class TabPage
         try
         {
             var request = args.Request;
-            latestDownload = DownloadRequest.ForRetry(request.Uri, request.Method, request.Content != null);
+            latestDownload = (request.Uri, request.Method, request.Content != null);
         }
         catch (Exception error) when (error is COMException or InvalidOperationException) { }
     }
 
-    internal DownloadRequest? TakeDownloadRequest(string uri)
+    internal (DownloadRequest? Retry, string? RepeatAddress, bool MayResume) TakeDownloadRequest(string uri)
     {
         var request = latestDownload;
         latestDownload = null;
-        return request != null && Uri.TryCreate(uri, UriKind.Absolute, out var address) &&
-            address.AbsoluteUri == request.Address.AbsoluteUri ? request : null;
+        if (request is not { } seen || !Uri.TryCreate(seen.Uri, UriKind.Absolute, out var original) ||
+            !Uri.TryCreate(uri, UriKind.Absolute, out var address) || original.AbsoluteUri != address.AbsoluteUri)
+            return (null, null, true);
+        var plain = DownloadRequest.IsReplayable(seen.Method, seen.HasBody);
+        return (DownloadRequest.ForRetry(seen.Uri, seen.Method, seen.HasBody), plain ? Loot.AddressOf(uri) : null, plain);
     }
 }
 
@@ -57,10 +60,10 @@ internal sealed class Fetches(App app) : IDisposable
     internal bool JustCompleted(string profile) => completed.GetValueOrDefault(profile) > DateTimeOffset.UtcNow;
 
     internal IEnumerable<Transfer> Listed(string profile) =>
-        transfers.Where(item => item.Profile == profile && !item.Private);
+        transfers.Where(item => item.Profile.Equals(profile, StringComparison.OrdinalIgnoreCase) && !item.Private);
 
     internal IEnumerable<Transfer> Running(string profile) =>
-        transfers.Where(item => item.Profile == profile && item.IsRunning);
+        transfers.Where(item => item.Profile.Equals(profile, StringComparison.OrdinalIgnoreCase) && item.IsRunning);
 
     private DownloadScope Scope(string profile, Guid space) =>
         new(profile, app.Prefs.UsesSpaces ? space : null);
@@ -85,7 +88,8 @@ internal sealed class Fetches(App app) : IDisposable
             };
             path = app.IsTest ? FolderForTest?.Invoke(picker) :
                 picker.ShowDialog(owner) == true ? picker.FolderName : null;
-            if (string.IsNullOrEmpty(path) || owner.IsClosed || !Directory.Exists(path)) return false;
+            if (string.IsNullOrEmpty(path) || owner.IsClosed || app.IsRetiredProfile(profile) || !Directory.Exists(path))
+                return false;
         }
         if (perSpace)
         {
@@ -129,7 +133,7 @@ internal sealed class Fetches(App app) : IDisposable
     internal void Start(BrowserWindow owner, TabPage source, Guid space, CoreWebView2DownloadStartingEventArgs args)
     {
         var deferral = args.GetDeferral();
-        var request = source.TakeDownloadRequest(args.DownloadOperation.Uri);
+        var (retry, repeatAddress, mayResume) = source.TakeDownloadRequest(args.DownloadOperation.Uri);
         _ = owner.Dispatcher.BeginInvoke(() =>
         {
             try
@@ -139,7 +143,7 @@ internal sealed class Fetches(App app) : IDisposable
                     args.Cancel = true;
                     return;
                 }
-                SelectDestination(owner, source, space, args, request);
+                SelectDestination(owner, source, space, args, retry, repeatAddress, mayResume);
             }
             catch (Exception error) when (TransferProblem(error))
             {
@@ -155,13 +159,13 @@ internal sealed class Fetches(App app) : IDisposable
 
     private string? Pick(BrowserWindow owner, string name, string folder)
     {
-        var picker = new SaveFileDialog { FileName = name, InitialDirectory = folder, OverwritePrompt = false };
+        var picker = new SaveFileDialog { FileName = name, InitialDirectory = folder, OverwritePrompt = true };
         if (app.IsTest) return ChooseForTest?.Invoke(picker);
         return picker.ShowDialog(owner) == true ? picker.FileName : null;
     }
 
     private void SelectDestination(BrowserWindow owner, TabPage source, Guid space,
-        CoreWebView2DownloadStartingEventArgs args, DownloadRequest? request)
+        CoreWebView2DownloadStartingEventArgs args, DownloadRequest? request, string? repeatAddress, bool mayResume)
     {
         var operation = args.DownloadOperation;
         var profile = App.ProfileName(source.Profile);
@@ -174,25 +178,27 @@ internal sealed class Fetches(App app) : IDisposable
         var ask = app.Prefs.AskToSaveDownloads;
         var address = isPrivate ? "" : Loot.AddressOf(operation.Uri);
         var name = Loot.FileName(args.ResultFilePath);
-        if (StopAutomaticRestart(args, profile, isPrivate)) return;
+        if (StopAutomaticRestart(args, profile, source.RuntimeProfile, isPrivate)) return;
 
-        if (!ask && !isPrivate && app.Prefs.WarnDownloadingTwice &&
-            Loot.Duplicate(address, Listed(profile).Where(item => item.IsRunning || item.IsPaused).Select(item => item.Record),
+        if (!ask && !isPrivate && app.Prefs.WarnDownloadingTwice && repeatAddress != null &&
+            Loot.Duplicate(repeatAddress, Listed(profile).Where(item => item.IsRunning || item.IsPaused).Select(item => item.Record),
                 app.Library(profile).Downloads) is { } duplicate)
         {
             if (Listed(profile).FirstOrDefault(item => ReferenceEquals(item.Record, duplicate)) is { } ongoing)
             {
                 args.Cancel = true;
                 ongoing.Spotlight();
-                owner.ShowDownloads();
-                owner.Status("Already downloading " + duplicate.Name);
+                var viewer = owner.CurrentProfile.Equals(profile, StringComparison.OrdinalIgnoreCase) && !owner.Transient
+                    ? owner : app.RegularWindow(profile);
+                viewer.ShowDownloads();
+                viewer.Status("Already downloading " + duplicate.Name);
                 Refresh(profile);
                 return;
             }
 
             var answer = app.IsTest ? ConfirmRepeatForTest?.Invoke(duplicate) ?? DownloadRepeat.Cancel :
                 owner.AskDownloadAgain(duplicate);
-            if (answer != DownloadRepeat.Again || owner.IsClosed || app.IsRetiredProfile(profile))
+            if (answer != DownloadRepeat.Again || owner.IsClosed || source.IsDisposed || app.IsRetiredProfile(profile))
             {
                 args.Cancel = true;
                 if (answer == DownloadRepeat.Reveal && File.Exists(duplicate.Path))
@@ -205,6 +211,7 @@ internal sealed class Fetches(App app) : IDisposable
         }
 
         string? path;
+        DownloadReplacement? replacement = null;
         var scope = Scope(profile, space);
         var destination = scope.Folder(app.Prefs, WindowsFolders.Downloads);
         var remember = ask && app.Prefs.RememberDownloadFolder;
@@ -213,7 +220,7 @@ internal sealed class Fetches(App app) : IDisposable
         {
             var initial = folders.Initial(scope, isPrivate, remember, destination);
             path = Pick(owner, name, initial);
-            if (path == null || owner.IsClosed || disposed || app.IsRetiredProfile(profile))
+            if (path == null || owner.IsClosed || source.IsDisposed || disposed || app.IsRetiredProfile(profile))
             {
                 args.Cancel = true;
                 return;
@@ -227,13 +234,14 @@ internal sealed class Fetches(App app) : IDisposable
             if (!ask && !isPrivate) KeepFolder(scope, destination, path);
             folders.Remember(scope, isPrivate, remember, path, destination);
             name = Path.GetFileName(path);
-            path = Loot.AvailablePath(Path.GetDirectoryName(path)!, name, ReservedPath);
+            replacement = DownloadReplacement.At(path);
+            if (replacement == null) path = Loot.AvailablePath(Path.GetDirectoryName(path)!, name, ReservedPath);
         }
         else path = Loot.AvailablePath(destination, name, ReservedPath);
 
-        var transfer = new Transfer(operation, profile, isPrivate, space, owner, request, name, automatic,
+        var transfer = new Transfer(operation, profile, source.RuntimeProfile, isPrivate, space, owner, request, name, automatic,
             new Download(Path.GetFileName(path), address, path, "Downloading", DateTimeOffset.UtcNow))
-            { SourceTab = source.Tab.Id };
+            { SourceTab = source.Tab.Id, Replacement = replacement, MayResume = mayResume };
         PrepareFile(transfer, args);
         transfers.Insert(0, transfer);
         completed.Remove(profile);
@@ -266,8 +274,9 @@ internal sealed class Fetches(App app) : IDisposable
             try
             {
                 // This rename stays on the same volume and preserves the browser's
-                // security metadata. No file already at the destination is replaced.
-                File.Move(file.Partial, path, overwrite: false);
+                // security metadata. Only the file approved by the save dialog may be replaced.
+                var replace = item.Replacement is { } approved && approved == DownloadReplacement.At(path);
+                File.Move(file.Partial, path, overwrite: replace);
                 item.Record = item.Record with { Name = Path.GetFileName(path), Path = path, Status = "Completed" };
                 if (!item.Private) Remember(item.Profile, item.Record);
                 Detach(item, cancel: false);
@@ -309,7 +318,7 @@ internal sealed class Fetches(App app) : IDisposable
     // On a truncated response WebView2 can raise DownloadStarting again with the
     // same interrupt reason, leaving the first operation "InProgress" forever
     // if this is treated as a duplicate click. Keep one failed row for Retry.
-    private bool StopAutomaticRestart(CoreWebView2DownloadStartingEventArgs args, string profile, bool isPrivate)
+    private bool StopAutomaticRestart(CoreWebView2DownloadStartingEventArgs args, string profile, string store, bool isPrivate)
     {
         var next = args.DownloadOperation;
         var reason = next.InterruptReason;
@@ -317,6 +326,7 @@ internal sealed class Fetches(App app) : IDisposable
             Interrupt.NetworkDisconnected or Interrupt.NetworkTimeout or Interrupt.NetworkServerDown or
             Interrupt.ServerFailed or Interrupt.FileTooShort)) return false;
         var previous = Running(profile).FirstOrDefault(item => item.Private == isPrivate &&
+            item.Store.Equals(store, StringComparison.OrdinalIgnoreCase) &&
             item.State == TransferState.Downloading && item.Operation.InterruptReason == reason &&
             item.Operation.Uri == next.Uri);
         if (previous == null) return false;
@@ -389,7 +399,7 @@ internal sealed class Fetches(App app) : IDisposable
     internal void Saved(BrowserWindow owner, string profile, bool isPrivate, string path, string? address)
     {
         var name = Path.GetFileName(path);
-        if (!isPrivate)
+        if (!isPrivate && !app.IsRetiredProfile(profile))
         {
             Remember(profile, new Download(name, Loot.AddressOf(address), path, "Completed", DateTimeOffset.UtcNow));
             Refresh(profile);
@@ -399,6 +409,7 @@ internal sealed class Fetches(App app) : IDisposable
 
     private void Remember(string profile, Download record)
     {
+        if (app.IsRetiredProfile(profile)) return;
         Loot.Add(app.Library(profile).Downloads, record);
         app.Dirty();
     }
@@ -449,7 +460,8 @@ internal sealed class Fetches(App app) : IDisposable
     private void SetPaused(Transfer item, bool pause)
     {
         if (!transfers.Contains(item) || !(pause ? item.CanPause : item.CanResume)) return;
-        if (!pause && (File.Exists(item.Record.Path) || Directory.Exists(item.Record.Path)))
+        if (!pause && (File.Exists(item.Record.Path) || Directory.Exists(item.Record.Path)) &&
+            (item.Replacement is not { } approved || approved != DownloadReplacement.At(item.Record.Path)))
         {
             StopOperation(item, cancel: true);
             item.State = TransferState.Failed;
@@ -471,11 +483,11 @@ internal sealed class Fetches(App app) : IDisposable
         Refresh(item.Profile);
     }
 
-    // Start from zero in a dedicated view of the same regular profile. This keeps
-    // authentication in WebView2, even if the initiating tab was closed meanwhile.
+    // Keep the initiating tab's sign-in store, including a space's separate store.
     internal async Task Retry(BrowserWindow owner, Transfer item, string? picked = null)
     {
-        if (disposed || owner.IsClosed || owner.CurrentProfile != item.Profile || owner.PrivateWindow ||
+        if (disposed || owner.IsClosed || owner.PrivateWindow || app.IsRetiredProfileStore(item.Store) ||
+            !owner.CurrentProfile.Equals(item.Profile, StringComparison.OrdinalIgnoreCase) ||
             !transfers.Contains(item) || !item.CanRetry || item.Request is not { } request) return;
 
         StopOperation(item, cancel: true);
@@ -492,16 +504,32 @@ internal sealed class Fetches(App app) : IDisposable
             var folder = Path.GetDirectoryName(item.Record.Path) ??
                 Scope(item.Profile, item.Space).Folder(app.Prefs, WindowsFolders.Downloads);
             var path = picked ?? Loot.AvailablePath(folder, item.RetryName, candidate => ReservedPath(candidate, item));
+            item.Replacement = picked == null ? null : DownloadReplacement.At(path);
             item.Record = item.Record with { Name = Path.GetFileName(path), Path = path };
             Refresh(item.Profile);
             var options = app.Runtime.CreateCoreWebView2ControllerOptions();
-            options.ProfileName = item.Profile;
-            controller = await app.Runtime.CreateCoreWebView2ControllerAsync(new WindowInteropHelper(owner).EnsureHandle(), options);
+            options.ProfileName = item.Store;
+            var handle = new WindowInteropHelper(owner).EnsureHandle();
+            for (var start = 0; ; start++)
+            {
+                try
+                {
+                    controller = await app.Runtime.CreateCoreWebView2CompositionControllerAsync(handle, options);
+                    break;
+                }
+                catch (COMException error) when (error.HResult == unchecked((int)0x8007139F) && start < 3)
+                {
+                    // Closing the last page can leave the browser process shutting down.
+                    await Task.Delay(150, attempt.Token);
+                    if (!Current()) return;
+                    if (owner.IsClosed) throw new InvalidOperationException("The downloads window closed.");
+                }
+            }
             if (!Current()) return;
             if (owner.IsClosed) throw new InvalidOperationException("The downloads window closed.");
             controller.IsVisible = false;
             var core = controller.CoreWebView2;
-            if (core.Profile.IsInPrivateModeEnabled || !core.Profile.ProfileName.Equals(item.Profile, StringComparison.OrdinalIgnoreCase))
+            if (core.Profile.IsInPrivateModeEnabled || !core.Profile.ProfileName.Equals(item.Store, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The original profile is unavailable.");
             core.Settings.IsScriptEnabled = false;
             core.Settings.IsWebMessageEnabled = false;
@@ -540,7 +568,7 @@ internal sealed class Fetches(App app) : IDisposable
             core.DownloadStarting += (_, args) =>
             {
                 args.Handled = true;
-                if (item.Helper == controller && StopAutomaticRestart(args, item.Profile, isPrivate: false)) return;
+                if (item.Helper == controller && StopAutomaticRestart(args, item.Profile, item.Store, isPrivate: false)) return;
                 if (!Current() || started.Task.IsCompleted) { args.Cancel = true; return; }
                 try
                 {
@@ -585,10 +613,10 @@ internal sealed class Fetches(App app) : IDisposable
         Refresh(item.Profile);
     }
 
-    internal void ForgetAddresses(string profile)
+    internal void ForgetAddresses(string profile, DateTimeOffset? since = null)
     {
         foreach (var item in Listed(profile))
-            item.Record = item.Record with { Url = "" };
+            if (since == null || item.Record.At >= since) item.Record = item.Record with { Url = "" };
         Refresh(profile);
     }
 
@@ -642,6 +670,16 @@ internal sealed class Fetches(App app) : IDisposable
     }
 }
 
+internal sealed record DownloadReplacement(string Path, long Length, DateTime Created, DateTime Modified)
+{
+    internal static DownloadReplacement? At(string path)
+    {
+        var file = new FileInfo(path);
+        return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint)
+            ? new(path, file.Length, file.CreationTimeUtc, file.LastWriteTimeUtc) : null;
+    }
+}
+
 internal sealed class DownloadFile
 {
     private readonly string folder;
@@ -680,7 +718,7 @@ internal sealed class DownloadFile
     private static extern bool CreateDirectoryW(string name, IntPtr security);
 }
 
-internal sealed class Transfer(CoreWebView2DownloadOperation operation, string profile, bool isPrivate, Guid space,
+internal sealed class Transfer(CoreWebView2DownloadOperation operation, string profile, string store, bool isPrivate, Guid space,
     BrowserWindow owner, DownloadRequest? request, string retryName, bool automatic, Download record)
 {
     private readonly Stopwatch time = Stopwatch.StartNew();
@@ -688,12 +726,15 @@ internal sealed class Transfer(CoreWebView2DownloadOperation operation, string p
     private DateTimeOffset spotlightUntil;
     internal Guid SourceTab { get; init; }
     internal DownloadFile? File { get; set; }
+    internal DownloadReplacement? Replacement { get; set; }
+    internal bool MayResume { get; init; }
 
     internal CoreWebView2DownloadOperation Operation { get; set; } = operation;
     internal CoreWebView2Controller? Helper { get; set; }
     internal CancellationTokenSource? Pending { get; set; }
     internal WeakReference<BrowserWindow> Owner { get; } = new(owner);
     internal string Profile { get; } = profile;
+    internal string Store { get; } = store;
     internal bool Private { get; } = isPrivate;
     internal Guid Space { get; } = space;
     internal DownloadRequest? Request { get; } = request;
@@ -706,7 +747,7 @@ internal sealed class Transfer(CoreWebView2DownloadOperation operation, string p
     internal bool IsRunning => State is TransferState.Downloading or TransferState.Pausing or TransferState.Resuming;
     internal bool IsPaused => State == TransferState.Paused;
     internal bool CanPause => State == TransferState.Downloading && Request != null;
-    internal bool CanResume => State is TransferState.Paused or TransferState.Failed && Request != null &&
+    internal bool CanResume => State is TransferState.Paused or TransferState.Failed && MayResume &&
         StateHandler != null && Operation.CanResume && Operation.InterruptReason is not
             (Interrupt.FileAccessDenied or Interrupt.FileFailed or Interrupt.FileNoSpace or Interrupt.FileTooLarge or
              Interrupt.FileNameTooLong or Interrupt.FileMalicious or Interrupt.FileBlockedByPolicy or

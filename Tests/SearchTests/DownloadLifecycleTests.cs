@@ -22,6 +22,7 @@ internal static partial class SmokeTest
         var complete = false;
         var successfulRequests = 0;
         var fullRequest = false;
+        var retryCanFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         async Task ServeFixture()
         {
@@ -50,12 +51,20 @@ internal static partial class SmokeTest
                     using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
                     if (await reader.ReadLineAsync(token).ConfigureAwait(false) is not { } line) return;
                     var route = line.Split(' ')[1];
+                    var offset = 0;
                     var ranged = false;
                     var sameProfile = false;
                     while (await reader.ReadLineAsync(token).ConfigureAwait(false) is { Length: > 0 } header)
                     {
                         if (header.StartsWith("Range:", StringComparison.OrdinalIgnoreCase)) ranged = true;
+                        if (header.StartsWith("Range: bytes=", StringComparison.OrdinalIgnoreCase))
+                            _ = int.TryParse(header["Range: bytes=".Length..].Split('-', 2)[0], out offset);
                         if (header.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase) && header.Contains("probe=1")) sameProfile = true;
+                    }
+                    if (route == "/resume.bin")
+                    {
+                        await ServeSlowDownload(stream, Math.Clamp(offset, 0, SlowDownload.Length - 1), token).ConfigureAwait(false);
+                        return;
                     }
                     if (route is not ("/failure.bin" or "/pause.bin" or "/cancel.bin"))
                     {
@@ -79,6 +88,7 @@ internal static partial class SmokeTest
                     for (var sent = 0; sent < bytes; sent += 64 * 1024)
                     {
                         await stream.WriteAsync(SlowDownload.AsMemory(sent, 64 * 1024), token).ConfigureAwait(false);
+                        if (restart && sent == 0) await retryCanFinish.Task.WaitAsync(token).ConfigureAwait(false);
                         await Task.Delay(restart ? 12 : 32, token).ConfigureAwait(false);
                     }
                 }
@@ -88,8 +98,15 @@ internal static partial class SmokeTest
 
         var serving = ServeFixture();
         var tab = new Tab { Url = origin + "/page" };
-        var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N"), Tabs = [tab], ActiveId = tab.Id };
-        var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] });
+        var space = new Workspace
+        {
+            Profile = "Profile-" + Guid.NewGuid().ToString("N"), SeparateSignIns = true, Tabs = [tab], ActiveId = tab.Id
+        };
+        var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] }, show: false);
+        window.ShowActivated = window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
         var page = window.GetPage(tab);
         var profile = space.Profile;
         var before = app.Prefs.DownloadsOpening;
@@ -97,6 +114,24 @@ internal static partial class SmokeTest
         try
         {
             await WaitFor(page, "/page", token);
+            Check(page.RuntimeProfile == space.SignInStore(profile) && page.RuntimeProfile != profile,
+                "The lifecycle fixture uses an independent sign-in store within its profile.");
+            StartDownload(page, origin, "/resume.bin");
+            var resumable = await Poll(() => app.Fetches.Listed(profile).FirstOrDefault(item =>
+                item.Received >= 64 * 1024 && item.IsRunning), token, "The resume fixture did not start.");
+            app.Fetches.Pause(resumable);
+            await Poll(() => resumable.IsPaused ? resumable : null, token, "The range-capable download did not pause.");
+            var resumedPath = resumable.Record.Path;
+            app.ClearHistorySince(profile, resumable.Record.At);
+            app.Fetches.Resume(resumable);
+            app.Fetches.Resume(resumable);
+            await Poll(() => window.Library.Downloads.FirstOrDefault(item => item.Path == resumedPath), token,
+                "The resumed download did not complete at its original path.");
+            Check(window.Library.Downloads.Single().Url == "" && !app.Fetches.Listed(profile).Any() &&
+                (await File.ReadAllBytesAsync(resumedPath, token)).SequenceEqual(SlowDownload),
+                "Resuming a paused download keeps its destination and bytes while preserving the address deletion.");
+            window.Library.Downloads.Clear();
+
             StartDownload(page, origin, "/pause.bin");
             var paused = await Poll(() => app.Fetches.Listed(profile).FirstOrDefault(item =>
                 item.Received >= 64 * 1024 && item.IsRunning), token, "The pause fixture did not start.");
@@ -148,19 +183,20 @@ internal static partial class SmokeTest
                 "Retry remains available after the originating page closes.");
 
             Volatile.Write(ref complete, true);
-            Invoke(window, "Retry");
-            await Poll(() => failed.IsRunning ? failed : null, token, "Retry did not restart the failed transfer.");
+            var restarting = app.Fetches.Retry(window, failed);
             await app.Fetches.Retry(window, failed);
-            Check(app.Fetches.Listed(profile).Single() == failed && failed.Failure == null,
-                "A repeated retry keeps a single row and resets its error.");
+            await restarting.WaitAsync(token);
+            Check(app.Fetches.Listed(profile).Single() == failed && failed.IsRunning && failed.Failure == null,
+                "A repeated retry keeps a single running row and resets its error. " + failed.Failure);
             var collision = failed.Record.Path;
             Check(Path.GetFileName(collision) == "failure.bin", "Retry can reclaim the original file name.");
             await using (var other = new FileStream(collision, FileMode.CreateNew, FileAccess.Write))
                 await other.WriteAsync(new byte[] { 99 }, token);
+            retryCanFinish.SetResult();
             var result = await Poll(() => window.Library.Downloads.FirstOrDefault(), token,
                 "The replacement transfer did not complete.");
             Check(Volatile.Read(ref successfulRequests) == 1, "The Retry command only starts one request.");
-            Check(fullRequest, "Retry starts at zero and carries the original profile's site marker.");
+            Check(fullRequest, "Retry starts at zero and carries the original space's separate sign-in marker.");
             Check((await File.ReadAllBytesAsync(result.Path, token)).SequenceEqual(SlowDownload),
                 "The retried download saves all bytes.");
             Check(Path.GetFileName(result.Path) == "failure (1).bin" &&

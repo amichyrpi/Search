@@ -105,7 +105,7 @@ internal sealed class DownloadsPanel : DockPanel
 
     private void Changed(string profile)
     {
-        if (profile != Profile) return;
+        if (!profile.Equals(Profile, StringComparison.OrdinalIgnoreCase)) return;
         if (filter is { Text.Length: > 0 } search &&
             app.Fetches.Listed(Profile).Any(item => item.Spotlit && !Matches(item.Record, search.Text.Trim())))
             search.Clear();
