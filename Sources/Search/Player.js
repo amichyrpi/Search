@@ -105,8 +105,14 @@
     if (action === 'discard') {
       held = [];
       heldSession = false;
-    } else if (action === 'pause') {
+    } else if (action === 'pause' || action === 'hush') {
       const elements = [...new Set([...active(), ...document.querySelectorAll('audio,video')])].filter(available);
+      if (action === 'hush') {
+        const handled = primary && (elements.length > 0 || sessionPlaying() || sessionReady()) && send('pause');
+        for (const el of elements) pause.call(el);
+        changed();
+        return elements.length || Number(handled);
+      }
       held = elements.map(el => ({ el, src: el.currentSrc, stream: el.srcObject, connected: el.isConnected }));
       heldSession = primary && (elements.length > 0 || sessionPlaying() || sessionReady()) && send('pause');
       if (!heldSession) for (const el of elements) pause.call(el);

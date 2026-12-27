@@ -17,6 +17,7 @@ internal sealed partial class BrowserWindow
     private double spreadHorizontalOffset;
     private readonly ScaleTransform spreadZoom = new();
     private SpreadDrag? spreadDrag;
+    internal Func<bool>? ConfirmMoveToSeparateSignInsForTest { get; set; }
 
     private sealed record SpreadDrag(Workspace Space, Tab? Tab = null, TabGroup? Group = null);
 
@@ -641,9 +642,7 @@ internal sealed partial class BrowserWindow
             ? source.Tabs.Where(item => item.GroupId == carried.Id).ToArray() : [];
         if (crossing && tabs.Any(item => !browser.CanMoveTabInSpread(source, item, target))) return;
         var newProfile = crossing && !source.SharesStore(target);
-        if (newProfile && (!tabs.All(CanCloseDocument) || tabs.Any(HasLivePage) && MessageBox.Show(this,
-            $"Moved pages reopen with the sign-ins of {target.Name}. Unsaved form entries may be lost. Move these pages?",
-            "Move to Space", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)) return;
+        if (newProfile && (!tabs.All(CanCloseDocument) || tabs.Any(HasLivePage) && !ConfirmMove())) return;
 
         var moved = drag.Tab != null ? browser.MoveTabInSpread(source, drag.Tab, target, group, onto) : drag.Group != null
             ? browser.MoveGroupInSpread(source, drag.Group, target, group) : browser.MoveSpaceInSpread(source, target);
@@ -663,5 +662,10 @@ internal sealed partial class BrowserWindow
             }
         }
         SpreadChanged();
+
+        bool ConfirmMove() => app.IsTest ? ConfirmMoveToSeparateSignInsForTest?.Invoke() == true :
+            MessageBox.Show(this,
+                $"Moved pages reopen with the sign-ins of {target.Name}. Unsaved form entries may be lost. Move these pages?",
+                "Move to Space", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 }

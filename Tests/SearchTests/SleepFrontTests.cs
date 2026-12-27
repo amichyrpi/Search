@@ -104,6 +104,16 @@ internal static partial class SmokeTest
             Check(declined == "cancelled" && window.Active == front && !core.IsSuspended,
                 "Declining the sleep warning leaves the draft in front. " + declined);
 
+            window.ConfirmDraftSleepForTest = () => true;
+            Check(window.RunShortcut(Key.F9, ModifierKeys.Control | ModifierKeys.Shift),
+                "The assigned sleep command can request confirmation for the draft.");
+            await Poll(() => core.IsSuspended ? page : null, token, "Approving the draft warning should suspend the page.");
+            Check(window.Active == before, "The confirmed command returns to the preceding tab.");
+            window.Select(front);
+            await Idle(window, token);
+            Check(await page.Execute("document.getElementById('draft').value") == "\"keep this draft\"",
+                "The same draft is available when the approved tab wakes.");
+
             window.Select(before);
             await Idle(window, token);
             var age = DateTimeOffset.UtcNow.AddDays(-2);
@@ -153,5 +163,9 @@ internal static partial class SmokeTest
             window.CloseRequested();
         }
         await ExerciseSleepActivity(app, origin, token);
+        await ExerciseParkedPinSleep(app, origin, token);
+        await ExerciseTypedSleep(app, origin, token);
+        await ExerciseSleepingWindows(app, origin, token);
+        await ExerciseHiddenSleep(app, origin, token);
     }
 }

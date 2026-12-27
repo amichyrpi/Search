@@ -64,6 +64,21 @@ internal static partial class SmokeTest
         var recovery = Environment.GetEnvironmentVariable("SEARCH_SMOKE_BROWSER_RECOVERY") == "1"
             ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         var server = Serve(listener, timeout.Token, recovery);
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_SLEEP") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                app.Prefs.Welcomed = true;
+                app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
+                await ExerciseTabSleep(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS WebView2 tab suspension, wake, parked pins, tray hide and inactive-tab closure.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
         var profileExtensionsPhase = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PROFILE_EXTENSIONS");
         if (profileExtensionsPhase is "shared" or "separate" or "restored")
         {

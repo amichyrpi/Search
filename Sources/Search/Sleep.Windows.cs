@@ -198,7 +198,9 @@ internal sealed partial class TabPage
                 if (el instanceof HTMLSelectElement || el instanceof HTMLInputElement &&
                     ["password","file","checkbox","radio"].includes(el.type)) extra.add(new WeakRef(el));
               }, true);
-              Object.defineProperty(globalThis, "{{probe}}", { value: () => {
+              Object.defineProperty(globalThis, "{{probe}}", { value: (mayPause = false) => {
+                if (mayPause) return !activity() && !document.pictureInPictureElement &&
+                  !globalThis.documentPictureInPicture?.window;
                 if (typeof draft !== "function") return null;
                 let typed = draft() === true;
                 for (const ref of extra) {
@@ -270,18 +272,37 @@ internal sealed partial class TabPage
         { return null; }
     }
 
+    internal async Task<bool> HushHiddenPage(Func<bool> stillHidden)
+    {
+        try
+        {
+            if (disposed || Core is not { IsSuspended: false } core || InPicture ||
+                owner.IsFloating(this) || !(Tab.PlayingAudio || core.IsDocumentPlayingAudio)) return false;
+            var document = SleepState;
+            var check = await CheckSleep();
+            if (!stillHidden() || disposed || SleepState != document || InPicture || owner.IsFloating(this) ||
+                check is not { Busy: null or "playing media" }) return false;
+            var primary = CurrentPlayer();
+            var results = await Task.WhenAll(MediaDocuments().Select(media => RunMediaScript(media.Run,
+                $"globalThis.{sleepProbe}?.(true) ? ({PlayerCommand("hush", media, media == primary)}) : 0")));
+            return results.Any(result => int.TryParse(result, out var count) && count > 0);
+        }
+        catch (Exception error) when (IsSleepRuntimeError(error)) { return false; }
+    }
+
     // A native suspension preserves history, arbitrary inner scroll positions,
     // document state and session storage without copying them out of WebView2.
     internal Task Suspend() => owner.PutToSleep(Tab, manual: true);
 
-    internal async Task<bool> SuspendChecked(SleepCheck check)
+    internal async Task<bool> SuspendChecked(SleepCheck check, Func<bool> stillEligible)
     {
         var document = SleepState;
         if (visible || check.Revision != document.Activity || BusyReason() != null || Core is not { } core) return false;
-        return await SuspendPage(core, document, check);
+        return await SuspendPage(core, document, check, stillEligible);
     }
 
-    private async Task<bool> SuspendPage(CoreWebView2 core, (ulong Navigation, ulong Activity) document, SleepCheck? check)
+    private async Task<bool> SuspendPage(CoreWebView2 core, (ulong Navigation, ulong Activity) document, SleepCheck? check,
+        Func<bool>? stillEligible = null)
     {
         if (suspending) return false;
         suspending = true;
@@ -299,7 +320,7 @@ internal sealed partial class TabPage
             if (disposed || !success || !core.IsSuspended) return false;
             Tab.Suspended = true;
             sleepNeedsRefresh = true;
-            if (visible || (check.HasValue ? SleepState != document : !Tab.Waiting))
+            if (visible || stillEligible?.Invoke() == false || (check.HasValue ? SleepState != document : !Tab.Waiting))
             {
                 WakeIfNeeded(keepRunning: true);
                 return false;
@@ -379,9 +400,16 @@ internal sealed partial class TabPage
     }
 }
 
+internal sealed partial class App
+{
+    internal bool LastRegularWindowHidden(BrowserWindow owner) =>
+        !windows.Any(window => window != owner && window.IsVisible && !window.IsClosed &&
+            !window.PrivateWindow && !window.Transient && !window.IsTucked);
+}
+
 internal sealed partial class BrowserWindow
 {
-    private bool checkingSleep;
+    private Task? inactiveCheck;
     private int visibilityVersion;
     internal Func<bool>? ConfirmDraftSleepForTest { get; set; }
 
@@ -403,7 +431,7 @@ internal sealed partial class BrowserWindow
                 foreach (var id in browser.Space.Panes) web.GetValueOrDefault(id)?.SetVisible(SplitPaneIsVisible(id));
                 return;
             }
-            if (!Prefs.SleepTabs || PrivateWindow || Transient || IsTucked) return;
+            if (PrivateWindow || Transient || IsTucked) return;
             foreach (var id in browser.Space.Panes) web.GetValueOrDefault(id)?.SetVisible(false);
             _ = SleepHidden(version);
         };
@@ -411,18 +439,41 @@ internal sealed partial class BrowserWindow
 
     private async Task SleepHidden(int version)
     {
-        await SleepOldTabs();
-        if (closed || IsVisible || !web.Values.Any(page => page.Loading)) return;
-        await Task.Delay(TimeSpan.FromSeconds(15));
-        if (!closed && !IsVisible && visibilityVersion == version) await SleepOldTabs();
+        bool StillHidden() => !closed && !app.IsExiting && !IsVisible && !IsTucked && visibilityVersion == version;
+        bool LastWindow() => StillHidden() && app.LastRegularWindowHidden(this);
+        var hushed = LastWindow() &&
+            (await Task.WhenAll(web.Values.Select(page => page.HushHiddenPage(LastWindow)).ToArray())).Any(result => result);
+        if (!StillHidden() || !Prefs.SleepTabs) return;
+        await CheckWhenHidden();
+        if (hushed && StillHidden())
+        {
+            // WebView2 can still report audio for a moment after pausing.
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            await CheckWhenHidden();
+        }
+        if (StillHidden() && web.Values.Any(page => page.Loading))
+        {
+            await Task.Delay(TimeSpan.FromSeconds(15));
+            await CheckWhenHidden();
+        }
+
+        async Task CheckWhenHidden()
+        {
+            if (inactiveCheck is { IsCompleted: false } current) await current;
+            if (StillHidden()) await SleepOldTabs();
+        }
     }
 
     private Task SleepOldTabs() => CheckInactive(DateTimeOffset.UtcNow, SleepResources.Saving, SleepResources.Pressure());
 
-    internal async Task CheckInactive(DateTimeOffset now, bool energySaver, MemoryPressure pressure)
+    internal Task CheckInactive(DateTimeOffset now, bool energySaver, MemoryPressure pressure)
     {
-        if (closed || checkingSleep || Transient || app.IsExiting) return;
-        checkingSleep = true;
+        if (closed || inactiveCheck is { IsCompleted: false } || Transient || app.IsExiting) return Task.CompletedTask;
+        return inactiveCheck = CheckInactiveCore(now, energySaver, pressure);
+    }
+
+    private async Task CheckInactiveCore(DateTimeOffset now, bool energySaver, MemoryPressure pressure)
+    {
         try
         {
             if (Prefs.SleepTabs)
@@ -430,20 +481,27 @@ internal sealed partial class BrowserWindow
                 var delay = Sleep.Wait(Prefs, energySaver, pressure);
                 var urgent = pressure != MemoryPressure.Normal;
                 var hidden = !IsVisible && !IsTucked;
+                var version = visibilityVersion;
+                bool Continue() => !closed && !app.IsExiting && Prefs.SleepTabs &&
+                    (!hidden || !IsVisible && !IsTucked && visibilityVersion == version);
                 var pending = web.Values.Where(page => hidden || page.LeftLongEnough(now, delay, urgent))
                     .OrderBy(page => page.Tab.LastLook).ToArray();
                 foreach (var page in pending)
                 {
-                    if (closed || app.IsExiting || !Prefs.SleepTabs || hidden && IsVisible) break;
+                    if (!Continue()) break;
                     if (!hidden && !page.LeftLongEnough(now, delay, urgent)) continue;
-                    try { await PutToSleep(page.Tab).WaitAsync(TimeSpan.FromSeconds(3)); }
-                    catch (TimeoutException) { }
+                    var timedOut = false;
+                    try
+                    {
+                        await PutToSleep(page.Tab, mayContinue: () => !timedOut && Continue())
+                            .WaitAsync(TimeSpan.FromSeconds(3));
+                    }
+                    catch (TimeoutException) { timedOut = true; }
                 }
             }
             if (!closed && !app.IsExiting && Prefs.CloseAfterHours > 0) await CloseLeftAlone(now);
         }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
-        finally { checkingSleep = false; }
     }
 
     private Workspace? SpaceHolding(Tab tab) => browser.Session.Spaces.Find(space => space.Tabs.Contains(tab));
@@ -481,13 +539,16 @@ internal sealed partial class BrowserWindow
         if (!closed && reason != null && reason != "cancelled") Status("Stays awake — " + reason);
     }
 
-    internal async Task<string?> PutToSleep(Tab tab, bool manual = false, bool leaveFront = false)
+    internal async Task<string?> PutToSleep(Tab tab, bool manual = false, bool leaveFront = false, Func<bool>? mayContinue = null)
     {
         if (AwakeReason(tab, manual, !leaveFront) is { } initial) return initial;
         var page = web[tab.Id];
         var document = page.SleepState;
         var touched = tab.LastLook;
+        bool StillCurrent() => mayContinue?.Invoke() != false && !page.IsDisposed && page.SleepState == document &&
+            tab.LastLook == touched && web.GetValueOrDefault(tab.Id) == page;
         if (await page.CheckSleep() is not { } check) return "the page didn't answer";
+        if (!StillCurrent()) return "page changed";
         if (check.Busy != null) return check.Busy;
         if (AwakeReason(tab, manual, !leaveFront, check.MayNotify) is { } blocked) return blocked;
         var approved = false;
@@ -499,7 +560,7 @@ internal sealed partial class BrowserWindow
                     "Put Tab to Sleep?", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
             if (!approved) return "cancelled";
         }
-        if (page.SleepState != document || tab.LastLook != touched || page.IsDisposed) return "page changed";
+        if (!StillCurrent()) return "page changed";
         if (leaveFront)
         {
             if (tab != Active || browser.Space.Panes.Count != 1) return "page changed";
@@ -508,12 +569,11 @@ internal sealed partial class BrowserWindow
             else Select(before, focus: false);
             touched = tab.LastLook;
         }
-        if (await page.CheckSleep() is not { } last || page.SleepState != document ||
-            tab.LastLook != touched || page.IsDisposed) return "page changed";
+        if (await page.CheckSleep() is not { } last || !StillCurrent()) return "page changed";
         if (last.Busy != null) return last.Busy;
         if (last.Typed && !approved && !Prefs.AllowsTypedSleep(tab)) return "holding something typed";
         if (AwakeReason(tab, manual, true, last.MayNotify) is { } reason) return reason;
-        return await page.SuspendChecked(last) ? null : "the page is still busy";
+        return await page.SuspendChecked(last, StillCurrent) ? null : "the page is still busy";
     }
 
     private void AddKeepAwake(Panel panel, TabPage target)
