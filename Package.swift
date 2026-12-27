@@ -97,7 +97,7 @@ let windowsSourceFiles = [
     "PinFolders.cs", "UnreadBadge.cs", "FolderPeek.cs", "PinPreview.cs", "SideIcons.cs",
     "Peek.cs", "Registrable.cs", "public_suffix_list.dat",
     "ImportSidebars.cs", "PinDrop.cs", "PinIconHome.cs", "Pins.cs", "SpaceGradient.cs", "Spaces.cs", "SpacesExport.cs",
-    "Address.cs", "AddressCommands.cs", "AddressCommands.generated.cs", "App.cs", "Browser.cs", "BrowserPanels.cs", "Crx.cs",
+    "Address.cs", "AddressCommands.cs", "AddressCommands.generated.cs", "App.cs", "Browser.cs", "BrowserPanels.cs", "SiteCard.cs", "Crx.cs",
     "DefaultBrowser.cs", "Design.cs", "DownloadsFloat.cs", "DownloadsPanel.cs", "Extensions.cs", "Fetching.cs", "DownloadFiles.Windows.cs",
     "Fuzzy.cs", "GlobalUsings.cs", "ImportArc.cs", "ImportPanel.cs", "ImportZen.cs", "ImportZen.Windows.cs", "KeptScroll.cs",
     "Launcher.cs", "Library.cs", "Lights.cs", "LocalMarkdownView.cs", "LocalText.cs", "Loot.cs", "MarkdownDocument.cs",

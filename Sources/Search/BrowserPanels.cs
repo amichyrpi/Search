@@ -301,8 +301,8 @@ internal sealed partial class BrowserWindow
         url.Margin = new Thickness(SiteCardMenu.TextInset, 0, SiteCardMenu.TextInset, 0);
         url.Height = SiteCardMenu.RowHeight;
         panel.Children.Add(url);
-        panel.Children.Add(SiteCardMenu.Row(
-            uri.Scheme == "https" ? "HTTPS connection" : "Connection is not encrypted", "Muted"));
+        panel.Children.Add(SiteCardMenu.Command(target.Connection(uri).Title,
+            () => ShowConnection(target, uri, anchor, trailing), "›"));
         void Command(string title, Action invoke, string? id = null)
         {
             panel.Children.Add(SiteCardMenu.Command(title, () => Run(invoke), id is null ? "" : SiteCardShortcut(id)));

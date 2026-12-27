@@ -25,7 +25,7 @@
     <Compile Include="BlockedPopups.Views.cs" />
     <Compile Include="WebsitePopup.cs" />
     <Compile Include="Browser.Capture.cs" />
-    <Compile Include="CaptureChoices.cs" />
+    <Compile Include="CaptureChoices.cs;SiteCard.cs" />
     <Compile Include="ExtensionsUI.cs;SidePanel.cs" />
     <Compile Include="Browser.TabCommands.cs;Browser.TabHistory.Windows.cs;Sharing.cs" />
     <Compile Include="Tab.Markdown.cs" />

@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using System.Windows.Automation;
 using Kind = Microsoft.Web.WebView2.Core.CoreWebView2PermissionKind;
 using State = Microsoft.Web.WebView2.Core.CoreWebView2PermissionState;
@@ -29,6 +32,19 @@ internal static partial class SmokeTest
 
             T? Find<T>(string name) where T : FrameworkElement => VisualChildren(window).OfType<T>()
                 .SingleOrDefault(item => item.IsVisible && AutomationProperties.GetName(item) == name);
+            VerifyConnectionStates();
+            window.ExecuteCommand("site");
+            await Idle(window, token);
+            Find<Button>("Connection is not secure")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle(window, token);
+            Check(Find<Button>("Show Certificate…") == null && VisualChildren(window).OfType<TextBlock>()
+                .Any(item => item.IsVisible && item.Text == SiteConnection.Plain.Detail),
+                "A plain HTTP page explains the risk without a certificate command.");
+            Find<Button>("Back")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle(window, token);
+            Check(Find<Button>("Site Permissions") != null, "Connection details return to the same site card.");
+            window.RunShortcut(Key.Escape, ModifierKeys.None);
+
             async Task Open()
             {
                 window.ExecuteCommand("site");
@@ -84,5 +100,29 @@ internal static partial class SmokeTest
             window.CloseRequested();
             (prefs.SiteNotifications, prefs.PrivateTabsInSeparateWindow) = before;
         }
+    }
+
+    private static void VerifyConnectionStates()
+    {
+        using var key = ECDsa.Create();
+        var request = new CertificateRequest("CN=example.test", key, HashAlgorithmName.SHA256);
+        using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(5));
+        var site = new Uri("https://example.test/");
+        JsonElement StateFor(string level, string? problem = null, params string[] issues) =>
+            JsonSerializer.SerializeToElement(new
+            {
+                securityState = level, securityStateIssueIds = issues,
+                certificateSecurityState = new { certificate = new[] { cert.RawData }, certificateNetworkError = problem }
+            });
+        var secure = StateFor("secure");
+        var info = SiteConnection.Read(site, secure);
+        Check(info.Title == "Connection is secure" && cert.RawData.SequenceEqual(info.Certificate!),
+            "Only the certificate reported for the current host reaches the native viewer.");
+        Check(SiteConnection.Read(new Uri("https://another.test"), secure) == SiteConnection.Unknown &&
+            SiteConnection.Read(site, JsonSerializer.SerializeToElement(new { securityState = "secure" })) == SiteConnection.Unknown,
+            "Missing and previous-host certificate details cannot claim a secure page.");
+        Check(SiteConnection.Read(site, StateFor("neutral", null, "mixed-content")).Title == "Connection is not secure" &&
+            SiteConnection.Read(site, StateFor("insecure", "net::ERR_CERT_DATE_INVALID")).Title == "Connection is not secure",
+            "Mixed content and certificate errors never carry the secure label.");
     }
 }

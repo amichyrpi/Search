@@ -179,6 +179,8 @@ internal sealed partial class TabPage : IDisposable
             if (disposed) return;
             await InstallPasswordProof(core);
             if (disposed) return;
+            await ObserveConnection(core);
+            if (disposed) return;
             await InstallMessageCodesAsync(core);
             if (disposed) return;
             await InstallSwipe(core);
