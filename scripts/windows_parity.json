@@ -270,7 +270,7 @@
     ],
     "Sources/Search/PageFind.swift": [
       "Partial",
-      "PageFind.generated.cs uses the release script. PageFindHarness.cs and PageFindTests.cs cover HTML, live forms, frames and selection. PDF fallback supports active result, Next and Previous. WebView2 lacks PDF whole-word and case options."
+      "PageFind.generated.cs uses the release script. PageFindHarness.cs, PageFindTests.cs and FindFallback.WindowsTests.cs cover HTML, live forms, frames, selection and PDF navigation including uncased queries. As on macOS, PDF whole words is unavailable. WebView2 ignores case for cased PDF text."
     ],
     "Sources/Search/Shield.swift": [
       "Partial",
@@ -318,11 +318,11 @@
     ],
     "Sources/Search/Crx.swift": [
       "Partial",
-      "Verified CRX3 installation and WebView2 extension management. `ExtensionPackageTests.cs` verifies a signed fixture, and the smoke suite loads an unpacked extension."
+      "Verified CRX3 installation and WebView2 extension management. `ExtensionPackageTests.cs` verifies a signed fixture, and the smoke suite loads an unpacked extension. ExtensionUpdate.WindowsTests.cs checks signed version and ID matching and replacement with preserved storage. Automatic checks are opt-in and installation requires approval."
     ],
     "Sources/Search/Extensions.swift": [
       "Partial",
-      "Verified CRX3 installation and WebView2 extension management. `ExtensionPackageTests.cs` verifies a signed fixture, and the smoke suite loads an unpacked extension."
+      "Verified CRX3 installation and WebView2 extension management. `ExtensionPackageTests.cs` verifies a signed fixture, and the smoke suite loads an unpacked extension. ExtensionUpdate.WindowsTests.cs checks signed version and ID matching and replacement with preserved storage. Automatic checks are opt-in and installation requires approval."
     ],
     "Sources/Search/ExtensionsUI.swift": [
       "Partial",
@@ -2543,6 +2543,10 @@
     "Tests/SearchTests/GroupHeadingDropTests.swift": [
       "Verified",
       "TabDrag.WindowsTests.cs routes live WPF OLE drops through sidebar and top strip. The window-scoped group token reorders headings, pasted drag IDs open nothing, and external web links open a new tab. TabCloseParityTests.cs covers undo and split retention."
+    ],
+    "Tests/SearchTests/ExtensionUpdateTests.swift": [
+      "Verified",
+      "ExtensionUpdateTests.cs and ExtensionUpdate.WindowsTests.cs exercise one timer across recent checks, pending deduplication, bounded retry after failure, deferred review, default Cancel and explicit approval in a disposable WebView2 profile."
     ]
   },
   "settings": {
@@ -3692,7 +3696,7 @@
     ],
     "inlinePredictions": [
       "Partial",
-      "Browsing opens Windows typing settings. Per-browser prediction and hardware keyboard behavior remain unverified."
+      "TypingTests.cs and Typing.WindowsTests.cs check the switch, persistence, site overrides and suppression and restoration of writing suggestions in live WebView2 fields. Hardware predictions depend on Windows. The WPF input controls lack a matching switch."
     ],
     "signins.manage": [
       "Verified",
@@ -3834,7 +3838,7 @@
     ],
     "Extension installation and management": [
       "Partial",
-      "ExtensionStore.WindowsTests.cs verifies Add to Search on a WebView2 Store fixture, including a re-rendered title, same-document navigation in both directions and search field focus. Inline settings tests cover links, IDs, duplicate installs and lookalike domains. ExtensionSiteAccess.WindowsTests.cs checks the installed menu, version, source and native enable switch. The Store fixture checks hidden headings, stale listing consent and origin validation. A live test opened the Store from Settings, focused the search box and reached results after startup. Typing before startup completed was cleared in both Search and an unmodified WebView2 control. A live uBlock Origin Lite listing accepted Add to Search, presented consent and installed the signed package under the expected extension ID in a disposable profile. Removal passed. Updates and per-site enforcement remain unverified."
+      "ExtensionStore.WindowsTests.cs verifies Add to Search on a WebView2 Store fixture, including a re-rendered title, same-document navigation in both directions and search field focus. Inline settings tests cover links, IDs, duplicate installs and lookalike domains. ExtensionSiteAccess.WindowsTests.cs checks the installed menu, version, source and native enable switch. The Store fixture checks hidden headings, stale listing consent and origin validation. A live test opened the Store from Settings, focused the search box and reached results after startup. Typing before startup completed was cleared in both Search and an unmodified WebView2 control. A live uBlock Origin Lite listing accepted Add to Search, presented consent and installed the signed package under the expected extension ID in a disposable profile. Removal passed. ExtensionUpdate.WindowsTests.cs replaces a locally signed package after review and checks its storage, ID, pin, popup size and cancelled and invalid updates. Live update delivery and per-site enforcement remain unverified."
     ],
     "Extension toolbar, popup and side panel": [
       "Partial",
@@ -3846,7 +3850,7 @@
     ],
     "Find in page and screenshots": [
       "Partial",
-      "WebView2 fixtures exercise hidden and cross-origin frames, Find, selection, PNG pixels, cropped captures, PDF fallback and screenshot watching. Native clipboard transfer and PDF word and case filters remain unverified."
+      "WebView2 fixtures exercise hidden and cross-origin frames, Find, selection, PNG pixels, cropped captures, PDF fallback and screenshot watching. FindFallback.WindowsTests.cs checks PDF wrap, misses and uncased-script handling. Cased PDF matching and native clipboard transfer remain open."
     ],
     "Docked Web Inspector entry point": [
       "Verified",

@@ -141,6 +141,12 @@ internal static partial class SmokeTest
             window.ExecuteCommand("edit.findPrevious");
             for (var n = 0; n < 100 && native.ActiveMatchIndex != 1; n++) await Task.Delay(20, token);
             Check(native.ActiveMatchIndex == 1, "Previous returns to the first PDF match.");
+            window.ExecuteCommand("edit.findPrevious");
+            for (var n = 0; n < 100 && native.ActiveMatchIndex != 3; n++) await Task.Delay(20, token);
+            Check(native.ActiveMatchIndex == 3, "Previous wraps to the last PDF match.");
+            window.ExecuteCommand("edit.findNext");
+            for (var n = 0; n < 100 && native.ActiveMatchIndex != 1; n++) await Task.Delay(20, token);
+            Check(native.ActiveMatchIndex == 1, "Next wraps to the first PDF match.");
             Check(!Option("Match case").IsEnabled && !Option("Whole words").IsEnabled,
                 "The PDF Find menu disables unsupported options.");
             field.Text = "absentword";
@@ -151,14 +157,30 @@ internal static partial class SmokeTest
             field.Text = "loopback";
             await Expect("1 of 1");
             SetOption("Match case", true);
+            SetOption("Whole words", true);
             window.Navigate(origin + "/find-pdf");
             while (page.Loading || !page.Core!.Source.EndsWith("/find-pdf", StringComparison.Ordinal))
                 await Task.Delay(20, token);
-            field.Text = "pdfneedle";
+            field.Text = "1030";
+            await Expect("Whole words unavailable");
+            Check(Option("Whole words").IsChecked && Option("Match case").IsChecked,
+                "Both Find preferences survive navigation into a PDF.");
+            SetOption("Whole words", false);
+            await Expect("Match found");
+            Check(native.MatchCount == 2 && native.ActiveMatchIndex == 1 && Option("Match case").IsChecked,
+                "Match case permits numeric PDF searches without resetting the preference.");
+            window.ExecuteCommand("edit.findNext");
+            for (var n = 0; n < 100 && native.ActiveMatchIndex != 2; n++) await Task.Delay(20, token);
+            Check(native.ActiveMatchIndex == 2, "Numeric Find moves the viewer's active PDF match.");
+            field.Text = "1040";
+            await Expect("No matches");
+            field.Text = "Pdfneedle";
             await Expect("Match case unavailable");
             Check(Option("Match case").IsChecked, "Find retains the case preference on navigation into a PDF.");
             SetOption("Match case", false);
             await Expect("Match found");
+            Check(native.MatchCount == 3 && !Option("Match case").IsEnabled,
+                "Clearing Match case searches every casing and disables the unsupported switch.");
             Check(window.RunShortcut(Key.Escape, ModifierKeys.None) && Field() == null,
                 "Escape dismisses Find in a PDF.");
         }
@@ -172,7 +194,7 @@ internal static partial class SmokeTest
 
     private static byte[] FindPdfFixture()
     {
-        const string text = "BT /F1 24 Tf 30 180 Td (pdfneedle pdfneedle Pdfneedle) Tj ET";
+        const string text = "BT /F1 24 Tf 30 180 Td (pdfneedle pdfneedle Pdfneedle) Tj 0 -40 Td (1030 1030) Tj ET";
         string[] objects =
         [
             "<< /Type /Catalog /Pages 2 0 R >>",

@@ -179,6 +179,7 @@ internal sealed partial class App : Application
             if (RestoreOneWindowSessions(restored, showWindows) == null) OpenWindow(show: showWindows);
             StartFolderSync();
             StartUpdates();
+            StartExtensionUpdates();
             Activated += (_, _) => ScheduleFolderSync();
             if (initialUrl is not null)
                 OpenExternal(initialUrl);

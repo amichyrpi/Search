@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 namespace Search.Core;
@@ -14,19 +16,30 @@ public static partial class PageFind
         bool Found = false, bool NativeFallback = false, bool Available = true,
         bool Stale = false, Indicator? Mark = null, bool IsPdf = false)
     {
-        private string? UnavailableOption(bool wholeWords, bool matchCase) =>
-            NativeFallback && wholeWords ? "Whole words unavailable" :
-            IsPdf && matchCase ? "Match case unavailable" : null;
+        // The PDF viewer ignores case sensitivity. An inherited Match case preference
+        // still permits exact searches for numbers, punctuation and uncased scripts.
+        private static bool HasCase(string query)
+        {
+            foreach (var rune in query.EnumerateRunes())
+                if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter
+                    or UnicodeCategory.TitlecaseLetter || Rune.ToUpperInvariant(rune) != Rune.ToLowerInvariant(rune))
+                    return true;
+            return false;
+        }
 
-        public bool Missed(bool wholeWords, bool matchCase = false) =>
-            Available && !Found && UnavailableOption(wholeWords, matchCase) == null;
+        public string? UnavailableOption(bool wholeWords, bool matchCase, string? query) =>
+            NativeFallback && wholeWords ? "Whole words unavailable" :
+            IsPdf && matchCase && (query == null || HasCase(query)) ? "Match case unavailable" : null;
+
+        public bool Missed(bool wholeWords, bool matchCase = false, string? query = null) =>
+            Available && !Found && UnavailableOption(wholeWords, matchCase, query) == null;
 
         public string? Status(string? query, bool wholeWords, bool matchCase = false)
         {
             if (Stale || string.IsNullOrWhiteSpace(query)) return null;
             if (!Available) return "Search unavailable";
             if (NativeFallback)
-                return UnavailableOption(wholeWords, matchCase) ?? (Found ? "Match found" : "No matches");
+                return UnavailableOption(wholeWords, matchCase, query) ?? (Found ? "Match found" : "No matches");
             if (Index == null || Count is not > 0) return "No matches";
             return $"{Index} of {Count}{(More ? "+" : "")}";
         }

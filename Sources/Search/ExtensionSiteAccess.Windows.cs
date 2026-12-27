@@ -118,6 +118,7 @@ internal sealed partial class WpfSettings
         var name = Address.Clean(extension.Name);
         var entry = library.ExtensionPages.GetValueOrDefault(id);
         var folder = library.ExtensionFolders.GetValueOrDefault(id);
+        var managed = entry?.Version != null && ExtensionStore.Managed(ExtensionsDirectory, id, folder);
         var body = new StackPanel();
         var row = new Border { Child = body, Background = Brushes.Transparent, Padding = new Thickness(14, 10, 14, 10) };
         row.MouseEnter += (_, _) => Design.Use(row, Border.BackgroundProperty, "Hover");
@@ -171,6 +172,14 @@ internal sealed partial class WpfSettings
         detail.Margin = new Thickness(0, 2, 0, 0);
         labels.Children.Add(detail);
         line.Children.Add(labels);
+        if (managed && entry?.Update?.Available is { } offered && ExtensionUpdate.Newer(offered, entry.Version))
+        {
+            var review = Design.Button($"Review Update…  {offered}", "Review Update", () => RunUpdate(review: true), "Tile");
+            AutomationProperties.SetAutomationId(review, "ReviewExtensionUpdate-" + id);
+            review.HorizontalAlignment = HorizontalAlignment.Left;
+            review.Margin = new Thickness(34, 8, 0, 0);
+            body.Children.Add(review);
+        }
         row.ContextMenuOpening += (_, args) =>
         {
             args.Handled = true;
@@ -179,6 +188,24 @@ internal sealed partial class WpfSettings
         return row;
 
         bool Current() => row.IsVisible && enabled.IsEnabled && browser.ExtensionsAvailable && browser.CurrentExtensions == library;
+
+        async void RunUpdate(bool review)
+        {
+            if (!Current() || entry == null || !ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry)) return;
+            var store = browser.CurrentSignInStore;
+            row.IsEnabled = false;
+            try
+            {
+                message.Text = review ? "Verifying update…" : "Checking the Chrome Web Store…";
+                var result = review
+                    ? await browser.ReviewExtensionUpdate(library, id, entry, () => row.IsVisible && browser.CurrentSignInStore == store)
+                    : await app.CheckExtensionUpdate(store, library, id, entry);
+                if (!host.IsVisible || browser.CurrentExtensions != library) return;
+                message.Text = result;
+                await FillExtensions(host, library);
+            }
+            finally { row.IsEnabled = true; }
+        }
 
         void OpenMenu(FrameworkElement anchor)
         {
@@ -199,6 +226,18 @@ internal sealed partial class WpfSettings
                 details.Content ??= ExtensionSiteAccessView.Details(ExtensionSiteAccessView.Manifest(library, id), extension.IsEnabled);
                 details.Visibility = details.IsVisible ? Visibility.Collapsed : Visibility.Visible;
             }));
+            if (managed && entry != null)
+            {
+                actions.Add(("Check for Updates", () => RunUpdate(review: false)));
+                var automatic = entry.Update?.Automatic == true;
+                actions.Add((automatic ? "Stop Automatic Update Checks" : "Check for Updates Automatically", () =>
+                {
+                    if (!Current() || !ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry)) return;
+                    (entry.Update ??= new()).Automatic = !automatic;
+                    app.Dirty();
+                    if (!automatic) RunUpdate(review: false);
+                }));
+            }
             actions.Add(("", null));
             actions.Add(("Remove", () => { if (Current()) _ = ChangeExtension(extension, true, host, library); }));
             row.ContextMenu = Design.Menu(actions);

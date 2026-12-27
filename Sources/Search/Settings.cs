@@ -819,9 +819,22 @@ internal sealed partial class WpfSettings : UserControl
                     Prefs.Autocorrect = value;
                     _ = app.ApplyWebTypingPreference();
                 }, "autocorrect automatic spelling corrections typing");
-                if (Found("Show inline predictions suggestions Windows keyboard typing inlinePredictions"))
-                    Row("Show inline predictions", Design.Button(Design.Text("Typing settings…"), "Open Windows typing settings",
-                        () => App.OpenSystem(Typing.WindowsSettingsUri)));
+                if (MatchRow("Show inline predictions", "suggestions Windows keyboard typing inlinePredictions"))
+                {
+                    const string label = "Show inline predictions";
+                    var predictions = Design.Toggle(label, Prefs.InlinePredictions != false);
+                    predictions.Click += (_, _) =>
+                    {
+                        Prefs.InlinePredictions = predictions.IsChecked == true;
+                        _ = app.ApplyWebTypingPreference();
+                        Changed();
+                    };
+                    var system = Design.Button(Design.Text("Typing settings…"), "Open Windows typing settings",
+                        () => App.OpenSystem(Typing.WindowsSettingsUri));
+                    system.HorizontalAlignment = HorizontalAlignment.Left;
+                    Row(label, predictions, presentation: (RowPresentation(label).Symbol,
+                        "Allow writing suggestions in web forms when supported by the site and keyboard."), below: system);
+                }
                 AddTranslationSettings(Found);
                 if (MatchRow("Your own style for a site", "boost boosts CSS stylesheet customize custom CSS Arc theme"))
                     SiteStyleSettings();

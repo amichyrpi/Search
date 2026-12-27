@@ -97,8 +97,8 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
             if (!Current(request)) return PageFind.Stale;
             var result = await Evaluate(request, center, reduceMotion);
             if (!Current(request)) return PageFind.Stale;
-            // WebView2's PDF viewer can return case-insensitive matches even with IsCaseSensitive set.
-            if (!result.NativeFallback || request.Search.WholeWords || result.IsPdf && request.Search.MatchCase)
+            var spec = request.Search;
+            if (!result.NativeFallback || result.UnavailableOption(spec.WholeWords, spec.MatchCase, spec.Query) != null)
             {
                 StopNative();
                 return result;

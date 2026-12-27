@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
-internal static class ExtensionStore
+internal static partial class ExtensionStore
 {
     internal const string Downloading = "Downloading extension…";
     internal const string Home = "https://chromewebstore.google.com/category/extensions";
@@ -139,7 +139,7 @@ internal static class ExtensionStore
     }) { Timeout = TimeSpan.FromSeconds(45) };
 
     internal static async Task<ChromeExtensionPackage> Fetch(string id, string productVersion,
-        CancellationToken token)
+        CancellationToken token, HttpClient? transport = null)
     {
         var version = productVersion.Split(' ', 2)[0];
         if (!Version.TryParse(version, out _)) throw new InvalidOperationException("The WebView2 version is unavailable.");
@@ -147,7 +147,7 @@ internal static class ExtensionStore
             Uri.EscapeDataString(version) + "&acceptformat=crx3&x=" + Uri.EscapeDataString($"id={id}&installsource=ondemand&uc"));
         for (var tries = 0; tries < 5; tries++)
         {
-            using var response = await Client.GetAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            using var response = await (transport ?? Client).GetAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Redirect or HttpStatusCode.SeeOther or
                 HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
             {
@@ -228,7 +228,12 @@ internal sealed partial class TabPage
 internal sealed partial class App
 {
     internal string PersonalProfileName => Address.Clean(Library("Default").ProfileLabel ?? "Personal");
-    internal HashSet<(string Profile, string Id)> ExtensionInstalls { get; } = [];
+    // WebView2 can return the same profile name in lower case. Its install
+    // and Search's update must still contend for the same extension.
+    internal HashSet<(string Profile, string Id)> ExtensionInstalls { get; } =
+        new(EqualityComparer<(string Profile, string Id)>.Create(
+            (a, b) => a.Id == b.Id && StringComparer.OrdinalIgnoreCase.Equals(a.Profile, b.Profile),
+            key => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(key.Profile), key.Id)));
 }
 
 internal sealed partial class BrowserWindow

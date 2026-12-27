@@ -298,7 +298,7 @@ internal sealed partial class BrowserWindow
             var ellipsis = new GeometryGroup();
             foreach (var x in new[] { 1.2, 5, 8.8 })
                 ellipsis.Children.Add(new EllipseGeometry(new Point(x, 5), .95, .95));
-            casing.ToolTip = "Match uppercase and lowercase letters exactly. This option is unavailable for PDF pages.";
+            casing.ToolTip = "Match uppercase and lowercase letters exactly. In PDFs, turn this off to search text with uppercase or lowercase letters.";
             words.ToolTip = "Match complete words. This option is unavailable for PDF pages.";
             menu.SetBinding(Control.BackgroundProperty, new Binding(nameof(Background)) { Source = this });
             menu.SetBinding(Control.ForegroundProperty, new Binding(nameof(Field.Foreground)) { Source = Field });
@@ -349,7 +349,7 @@ internal sealed partial class BrowserWindow
         {
             nativeFallback = result.NativeFallback;
             pdf = result.IsPdf;
-            SetAnswer(result.Status(Field.Text, WholeWords, MatchCase), result.Missed(WholeWords, MatchCase));
+            SetAnswer(result.Status(Field.Text, WholeWords, MatchCase), result.Missed(WholeWords, MatchCase, Field.Text));
         }
 
         private void SetAnswer(string? text, bool isMiss)

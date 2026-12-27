@@ -148,7 +148,9 @@ internal static partial class SmokeTest
         var checkTransition = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FULLSCREEN_TRANSITION") == "1";
         var checkReload = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HUNG_RELOAD") == "1";
         var checkApps = Environment.GetEnvironmentVariable("SEARCH_SMOKE_APP_SITES") == "1";
-        if (checkTransition || checkReload || checkApps)
+        var checkTyping = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TYPING") == "1";
+        var checkExtensions = Environment.GetEnvironmentVariable("SEARCH_SMOKE_EXTENSION_UPDATE") == "1";
+        if (checkTransition || checkReload || checkApps || checkTyping || checkExtensions)
         {
             try
             {
@@ -165,6 +167,16 @@ internal static partial class SmokeTest
                 {
                     await ExerciseHungPageReload(app, baseUrl, timeout.Token);
                     checks.Add("responsive and stuck page reloads");
+                }
+                if (checkTyping)
+                {
+                    await ExerciseWebTyping(app, baseUrl, timeout.Token);
+                    checks.Add("typing preferences");
+                }
+                if (checkExtensions)
+                {
+                    await ExerciseExtensionUpdates(app, timeout.Token);
+                    checks.Add("extension updates");
                 }
                 if (checkApps)
                 {
@@ -553,6 +565,7 @@ internal static partial class SmokeTest
             await ExerciseNavigationReload(app, baseUrl, timeout.Token);
             await ExerciseSiteDataReload(app, baseUrl, timeout.Token);
             await ExerciseAppSites(app, timeout.Token);
+            await ExerciseExtensionUpdates(app, timeout.Token);
             await ExerciseBrowserProcess(app, baseUrl, timeout.Token);
             await ExerciseHungPageReload(app, baseUrl, timeout.Token);
             await ExerciseLoadingLine(app, baseUrl, timeout.Token);

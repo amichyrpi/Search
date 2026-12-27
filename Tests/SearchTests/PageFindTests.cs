@@ -98,6 +98,26 @@ public sealed class PageFindTests
     }
 
     [Theory]
+    [InlineData("2026-12-28", true)]
+    [InlineData("東京 ١٢", true)]
+    [InlineData("𠀀", true)]
+    [InlineData("2026a", false)]
+    [InlineData("ß", false)]
+    [InlineData("ǅ", false)]
+    [InlineData("Ⅳ", false)]
+    [InlineData("𐐀", false)]
+    public void InheritedCasePreferenceOnlyBlocksCaseDependentPdfQueries(string query, bool searchable)
+    {
+        var pdf = Read("""{"status":"pdf"}""");
+        Assert.Equal(searchable ? "No matches" : "Match case unavailable", pdf.Status(query, false, true));
+        Assert.Equal(searchable, pdf.Missed(false, true, query));
+        Assert.Equal(searchable ? "Match found" : "Match case unavailable",
+            (pdf with { Found = true }).Status(query, false, true));
+        Assert.Equal("Whole words unavailable", pdf.Status(query, true, true));
+        Assert.False(pdf.Missed(true, true, query));
+    }
+
+    [Theory]
     [InlineData("null")]
     [InlineData("{}")]
     [InlineData("""{"status":"ok","count":1}""")]
