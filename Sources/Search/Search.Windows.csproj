@@ -16,6 +16,7 @@
     <Compile Include="Spaces.cs;Pins.cs;FolderPeek.cs;PinPreview.cs;SideIcons.cs;PinFolderViews.cs" />
     <Compile Include="App.cs;Browser.cs;BrowserPanels.cs;DefaultBrowser.cs;Design.cs;Glass.cs;Dusk.cs;DownloadsFloat.cs;DownloadsPanel.cs;Extensions.cs;Fetching.cs;GlobalUsings.cs;ImportPanel.cs;KeptScroll.cs;Launcher.cs;Lights.cs;WindowCorners.cs;LocalMarkdownView.cs;Omnibox.cs;PageScripts.cs;RemoteMarkdown.cs;Screenshots.cs;Settings.cs;Shortcuts.cs;Side.cs;TabBar.cs;TabDrag.Windows.cs;Tab.cs" />
     <Compile Include="../../Icon/IconSource.cs" Link="IconSource.cs" />
+    <Compile Include="../../Tests/WindowsRecorderSmoke.cs" Link="WindowsRecorderSmoke.cs" />
     <Compile Include="../../Tests/WindowsSmoke.cs" Link="WindowsSmoke.cs" />
     <Compile Include="ShieldSettings.cs;Windows.cs;SpaceRouteSettings.cs" />
     <Compile Include="Little.cs;HotKey.cs;AddressLauncher.Windows.cs" />
@@ -47,7 +48,7 @@
     <Compile Include="../DevToolsFull/DeveloperNetworkView.Windows.cs" />
     <Compile Include="SettingsIndex.cs;Profiles.cs" />
     <Compile Include="Twins.Windows.cs;LivePages.cs;Proxy.Windows.cs;ExtensionSiteAccess.Windows.cs;SearchRequests.Windows.cs" />
-    <Compile Include="DeveloperLite.Windows.cs;../DevToolsShared/LighthouseScripts.cs" />
+    <Compile Include="DeveloperLite.Windows.cs;../DevToolsShared/LighthouseScripts.cs;../DevToolsShared/Recorder.Windows.cs;../DevToolsShared/RecorderScripts.Windows.cs;BrowserImport.Windows.cs" />
     <Compile Include="CardEdge.Windows.cs;Symbols.Windows.cs" />
     <Compile Include="MenuBarOverPage.Windows.cs;Typing.Windows.cs;StrongPasswords.Windows.cs;Updater.Windows.cs;UpdateNotice.cs;LocalAutomation.Windows.cs" />
     <Compile Include="../../Tests/SearchTests/SitePanelFrameRateTests.cs" Link="SitePanelFrameRateTests.cs" />

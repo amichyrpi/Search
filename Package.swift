@@ -5,6 +5,7 @@ import Foundation
 // Keep the Windows sources beside their Swift counterparts without adding
 // the WPF projects and assets to the Swift package's macOS target.
 let windowsSourceFiles = [
+    "ImportBrowsers.cs", "ImportSession.cs", "BrowserImport.Windows.cs",
     "CustomFilters.cs", "FilterRules.cs", "FilterResponses.cs", "ShieldSettings.cs", "Windows.cs",
     "SpaceRoutes.cs", "SpaceRouteSettings.cs", "Fold.cs",
     "Omnibox.Layout.cs",
@@ -113,7 +114,8 @@ func windowsCandidates(in folder: String) -> [String] {
     return files.compactMap { $0 as? String }.filter { $0.hasSuffix(".candidate.cs") }.sorted()
 }
 
-let sharedWindows = (["DeviceToolbar.cs", "Lighthouse.cs", "LighthouseScripts.cs"]
+let sharedWindows = (["DeviceToolbar.cs", "Lighthouse.cs", "LighthouseScripts.cs",
+                      "Recorder.cs", "Recorder.Windows.cs", "RecorderScripts.Windows.cs"]
     + windowsCandidates(in: "Sources/DevToolsShared")).map { "Shared/" + $0 }
 
 let package = Package(
@@ -246,6 +248,7 @@ let package = Package(
                       "CardEdge.WindowsTests.cs", "LocalAutomation.WindowsTests.cs", "LocalAutomationTests.cs",
                       "MenuBarOverPage.WindowsTests.cs", "MenuBarOverPageTests.cs", "StrongPasswords.WindowsTests.cs",
                       "StrongPasswordsTests.cs", "Symbols.WindowsTests.cs", "Typing.WindowsTests.cs",
+                      "RecorderTests.cs", "BrowserImport.WindowsTests.cs", "ProfileExtensions.WindowsTests.cs",
                       "TypingTests.cs", "UpdateNotice.WindowsTests.cs", "UpdateQuitTabsTests.cs", "Updater.WindowsTests.cs", "UpdaterTests.cs",
                       "RestingLights.WindowsTests.cs",
                       "ImageBackdrop.WindowsTests.cs",

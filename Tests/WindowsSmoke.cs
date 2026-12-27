@@ -122,6 +122,10 @@ internal static partial class SmokeTest
             ExerciseSymbols();
             ExerciseSiteCardControls();
             ExerciseWelcomeImportFixtures();
+            ExerciseBrowserImportFixtures();
+            ExerciseChromiumSessionImport();
+            await ExerciseBrowserImportSettings(app, timeout.Token);
+            await ExerciseProfileExtensions(app, timeout.Token);
             ExerciseCaptionButtons();
             await ExerciseSettingsScroll(app, timeout.Token);
             await ExerciseSettingsParity(app, timeout.Token);
@@ -181,6 +185,7 @@ internal static partial class SmokeTest
             await ExerciseSitePanelFrameRate(app, baseUrl, timeout.Token);
             await ExerciseWebInspector(app, baseUrl, timeout.Token);
             await ExerciseDeveloperNetwork(app, timeout.Token);
+            await ExerciseRecorder(app, timeout.Token);
             await ExerciseDeveloperLite(app, baseUrl, timeout.Token);
             await ExerciseExtensionSiteAccess(app, baseUrl, timeout.Token);
             await ExerciseUpdater();
