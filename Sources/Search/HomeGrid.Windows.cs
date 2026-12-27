@@ -110,6 +110,32 @@ internal sealed partial class BrowserWindow
         AutomationProperties.SetName(sites, "Sites");
         stack.Children.Add(sites);
         PopulateHomeSites(sites);
+        // Keep the choices inside the editor overlay so a press on a row
+        // does not first dismiss the editor and replace the pressed button.
+        if (!launching && browser.Space.Panes.Count > 1 && SplitOpenTabs(tab) is { } choices)
+        {
+            choices.HorizontalAlignment = HorizontalAlignment.Stretch;
+            choices.Margin = new Thickness(0, 12, 0, 0);
+            stack.Children.Add(choices);
+            void Place()
+            {
+                if (address != box || !choices.IsLoaded ||
+                    paneBorders.FirstOrDefault(pane => Equals(pane.Tag, tab.Id)) is not { } pane) return;
+                var top = choices.TranslatePoint(new Point(), pane).Y;
+                choices.MaxHeight = Math.Max(0, pane.ActualHeight - top - 8);
+            }
+            void ShowChoices() => choices.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            ShowChoices();
+            void ResizeChoices(object? sender, SizeChangedEventArgs args) => Place();
+            choices.Loaded += (_, _) =>
+            {
+                Place();
+                stage.SizeChanged += ResizeChoices;
+            };
+            choices.Unloaded += (_, _) => stage.SizeChanged -= ResizeChoices;
+            stack.SizeChanged += ResizeChoices;
+            box.TextChanged += (_, _) => ShowChoices();
+        }
         box.TextChanged += (_, _) =>
         {
             if (previewingOffer) return;

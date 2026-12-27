@@ -160,6 +160,7 @@ internal static partial class SmokeTest
             if (splitOnly)
             {
                 app.Prefs.Welcomed = true;
+                await ExerciseSplitZones(app, baseUrl, timeout.Token);
                 await ExerciseSplitResize(app, baseUrl, timeout.Token);
                 await ExerciseSplitControls(app, baseUrl, timeout.Token);
                 await ExerciseListedPinSplit(app, baseUrl, timeout.Token);
@@ -294,6 +295,7 @@ internal static partial class SmokeTest
             await ExerciseSplitControls(app, baseUrl, timeout.Token);
             await ExerciseSharedPinSplit(app, baseUrl, timeout.Token);
             await ExerciseListedPinSplit(app, baseUrl, timeout.Token);
+            await ExerciseSplitZones(app, baseUrl, timeout.Token);
             await ExerciseSplitResize(app, baseUrl, timeout.Token);
             await ExerciseTabSleep(app, baseUrl, timeout.Token);
             await ExerciseDusk(app, baseUrl, timeout.Token);

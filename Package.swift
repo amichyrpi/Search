@@ -302,7 +302,7 @@ let package = Package(
                       "WebmailRoutingTests.cs", "WebmailTests.cs", "BrowserRegistrationTests.cs",
                       "SearchWebsiteTests.WindowsTests.cs",
                       "WindowTitleTests.WindowsTests.cs", "CutShortTests.WindowsTests.cs",
-                      "ContactFillTests.WindowsTests.cs", "CompositionReturnTests.WindowsTests.cs", "PDFUnclipTests.WindowsTests.cs",
+                      "FindFallback.WindowsTests.cs", "SplitZonesTests.WindowsTests.cs", "ContactFillTests.WindowsTests.cs", "CompositionReturnTests.WindowsTests.cs", "PDFUnclipTests.WindowsTests.cs",
                       "FindStageTests.cs", "FindReturnTests.cs", "PageFindTests.cs",
                       "PeekStackTests.cs",
                       "SettingsScrollKeptTests.cs",

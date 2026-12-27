@@ -628,11 +628,13 @@ public sealed partial class Browser
         return true;
     }
 
+    public bool CanFillSplitPane(Tab blank, Tab tab) =>
+        blank.Url == Address.Blank && tab.Url != Address.Blank && CanSplitTab(blank) && CanSplitTab(tab) &&
+        blank.Private == tab.Private && SplitOf(blank) is { } split && !split.Contains(tab.Id);
+
     public bool FillSplitPane(Tab blank, Tab tab)
     {
-        if (blank.Url != Address.Blank || tab.Url == Address.Blank || !CanSplitTab(blank) ||
-            !CanSplitTab(tab) || blank.Private != tab.Private || SplitOf(blank) is not { } split ||
-            split.Contains(tab.Id)) return false;
+        if (!CanFillSplitPane(blank, tab) || SplitOf(blank) is not { } split) return false;
         ForgetSplitUndo();
         if (tab.IsPin) HandOffSplitPin(tab);
         RemoveSplitMember(tab);

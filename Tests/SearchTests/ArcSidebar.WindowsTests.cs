@@ -110,16 +110,16 @@ internal static partial class SmokeTest
             var grid = Part<Canvas>("PinGrid");
             var ghost = Part<Border>("PinDropSlot");
             var later = new Point(cards[3].Left - cards[0].Left + 10, cards[3].Top - cards[0].Top + 10);
-            window.ProbePinGridDrag(grid, pins[0], later, DragDrop.PreviewDragOverEvent);
+            window.ProbeTabDrag(grid, pins[0], later, DragDrop.PreviewDragOverEvent);
             await Layout();
             Check(favourite.Visibility == Visibility.Hidden && ghost.IsVisible && Math.Abs(Bounds(ghost).Top - cards[3].Top) <= 1 &&
                 Math.Abs(Bounds(Find(pins[1].Label)).Left - cards[0].Left) <= 1,
                 "The carried tile opens its proposed slot and neighboring tiles move into the old place.");
-            window.ProbePinGridDrag(grid, pins[0], new Point(-20, -20), DragDrop.PreviewDragLeaveEvent);
+            window.ProbeTabDrag(grid, pins[0], new Point(-20, -20), DragDrop.PreviewDragLeaveEvent);
             await Layout();
             Check(favourite.IsVisible && !ghost.IsVisible && Bounds(favourite) == cards[0],
                 "Leaving the grid restores the pin layout without changing order.");
-            window.ProbePinGridDrag(grid, pins[0], later, DragDrop.PreviewDropEvent);
+            window.ProbeTabDrag(grid, pins[0], later, DragDrop.PreviewDropEvent);
             await Layout();
             Check(pins.Skip(1).Append(pins[0]).SequenceEqual(space.Tabs.Where(tab => tab.Pinned && !tab.PinnedAsRow)),
                 "The native drop lands the pin in the previewed slot.");
@@ -185,7 +185,7 @@ internal static partial class SmokeTest
 
 internal sealed partial class BrowserWindow
 {
-    internal void ProbePinGridDrag(Canvas target, Tab tab, Point point, RoutedEvent route)
+    internal void ProbeTabDrag(FrameworkElement target, Tab tab, Point point, RoutedEvent route)
     {
         var token = Guid.NewGuid().ToString("N");
         var data = new DataObject(TabDragFormat, token);

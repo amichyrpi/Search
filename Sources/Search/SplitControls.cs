@@ -135,13 +135,11 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private void AddSplitOpenTabs(Tab blank, Grid home)
+    private ScrollViewer? SplitOpenTabs(Tab blank)
     {
-        if (home.Tag is not Button field) return;
-        var candidates = browser.Space.Tabs.Where(tab => tab.Private == blank.Private && tab.Url != Address.Blank &&
-                !Address.IsInternal(tab.Url) && !browser.Space.Panes.Contains(tab.Id))
+        var candidates = browser.Space.Tabs.Where(tab => browser.CanFillSplitPane(blank, tab))
             .OrderByDescending(tab => tab.LastUsed).Take(6).ToArray();
-        if (candidates.Length == 0) return;
+        if (candidates.Length == 0) return null;
         var list = new StackPanel();
         var label = Design.Text("Or bring in an open tab", "Muted", 11.5);
         label.Margin = new Thickness(10, 0, 10, 4);
@@ -168,12 +166,17 @@ internal sealed partial class BrowserWindow
             item.Tag = new CornerRadius(8);
             list.Children.Add(item);
         }
-        var scroll = new ScrollViewer
+        return new ScrollViewer
         {
-            Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Padding = new Thickness(12, 0, 12, 0), Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Center
         };
+    }
+
+    private void AddSplitOpenTabs(Tab blank, Grid home)
+    {
+        if (home.Tag is not Button field || SplitOpenTabs(blank) is not { } scroll) return;
         home.Children.Add(scroll);
         var sites = home.Children.OfType<SitesPanel>().FirstOrDefault();
         void Place()
