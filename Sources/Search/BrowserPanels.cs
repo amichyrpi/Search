@@ -356,11 +356,14 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private async Task<CoreWebView2Controller> CreateSettingsProfile(string profile)
+    private async Task<CoreWebView2Controller> CreateSettingsProfile(string profile, bool composition = false)
     {
         var options = app.Runtime.CreateCoreWebView2ControllerOptions();
         options.ProfileName = profile;
-        var controller = await app.Runtime.CreateCoreWebView2ControllerAsync(new WindowInteropHelper(this).EnsureHandle(), options);
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        var controller = composition
+            ? await app.Runtime.CreateCoreWebView2CompositionControllerAsync(handle, options)
+            : await app.Runtime.CreateCoreWebView2ControllerAsync(handle, options);
         if (closed)
         {
             controller.Close();

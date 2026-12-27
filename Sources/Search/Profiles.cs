@@ -149,7 +149,7 @@ internal sealed partial class App
 
     internal async Task RemoveProfileAsync(BrowserWindow owner, string profile, string name, bool retry)
     {
-        if (!ProfileRemoval.CanRemove(profile) || removingProfile || IsExiting || IsTest || owner.IsClosed) return;
+        if (!ProfileRemoval.CanRemove(profile) || removingProfile || IsExiting || owner.IsClosed) return;
         removingProfile = true;
         await SignInGate.WaitAsync();
         try
@@ -215,7 +215,7 @@ internal sealed partial class App
             pendingProfileRemovals.Remove(removal);
             if (!host.IsClosed) host.Status($"Deleted “{name}”.");
         }
-        catch (Exception error) when (ProfileRemovalError(error))
+        catch (Exception error) when (!IsTest && ProfileRemovalError(error))
         {
             var message = pendingProfileRemovals.Any(item => item.Owns(profile))
                 ? $"Search couldn't finish deleting “{name}”. Use Retry under Spaces & Pins.\n\n{error.Message}"
@@ -333,7 +333,8 @@ internal sealed partial class BrowserWindow
     {
         const int DeletePending = unchecked((int)0x8007012F);
         CoreWebView2Controller controller;
-        try { controller = await CreateSettingsProfile(storeName); }
+        // Match the WPF tabs' controller type when opening a store in the running browser process.
+        try { controller = await CreateSettingsProfile(storeName, composition: true); }
         // The runtime has already accepted deletion and will retry removal of its files.
         catch (Exception error) when (error.HResult == DeletePending) { return; }
         try
