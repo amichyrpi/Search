@@ -180,7 +180,11 @@ public sealed partial class Preferences
     public bool HideProfileButton { get; set; }
     public bool ButtonsAtTop { get; set; }
     public bool PageCard { get; set; } = true;
-    public bool SiteIcons { get; set; } = true;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SiteIcons { get => SiteIconsChoice ?? true; set => SiteIconsChoice = value; }
+    [System.Text.Json.Serialization.JsonPropertyName("SiteIcons")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SiteIconsChoice { get; set; }
     public bool RoomyTabs { get; set; }
     public bool RoomySquares { get; set; } = true;
     public PinCorner PinCorner { get; set; } = PinCorner.Rounded;

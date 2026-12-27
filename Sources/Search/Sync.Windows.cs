@@ -220,17 +220,19 @@ internal sealed class FolderSync
     {
         if (stopped || sync is not { } target || active.IsCancellationRequested) return false;
         pending.Stop();
+        var started = configurationVersion;
         var token = active.Token;
+        bool IsCurrent() => started == configurationVersion && !token.IsCancellationRequested;
         var profiles = app.FolderSyncProfiles();
         var peers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var failed = false;
         foreach (var (scope, profile) in profiles)
         {
-            if (token.IsCancellationRequested) return false;
+            if (!IsCurrent()) return false;
             try
             {
                 var read = await Task.Run(() => target.Read(scope, token), token);
-                token.ThrowIfCancellationRequested();
+                if (!IsCurrent()) return false;
                 if (profile != null && !app.FolderSyncProfiles().ContainsKey(scope)) continue;
                 applying = true;
                 Dictionary<string, SyncEntry> merged;
@@ -260,13 +262,13 @@ internal sealed class FolderSync
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
             catch (Exception error) when (StorageError(error))
             {
-                if (token.IsCancellationRequested) return false;
+                if (!IsCurrent()) return false;
                 failed = true;
                 Problem = error is not IOException io || io.GetType() != typeof(IOException)
                     ? "Search couldn't read or write the sync folder." : io.Message;
             }
         }
-        if (token.IsCancellationRequested) return false;
+        if (!IsCurrent()) return false;
         Others = peers.Values.OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToArray();
         if (!failed)
         {
@@ -342,9 +344,10 @@ internal sealed partial class App
     {
         var profiles = new Dictionary<string, string?>(StringComparer.Ordinal) { [SyncFolder.AppScope] = null };
         profiles[SyncFolder.ProfileScope(SyncFolder.Personal)] = "Default";
-        foreach (var profile in FolderSyncWindows().SelectMany(window => window.SpaceRows).Concat(FolderSyncClosed().SelectMany(session => session.Spaces))
-            .Select(space => ProfileName(space.Profile)))
-            if (profile != "Default" && Guid.TryParseExact(profile[8..], "N", out var id))
+        foreach (var profile in FolderSyncWindows().SelectMany(window => window.SpaceRows)
+            .Concat(FolderSyncClosed().SelectMany(session => session.Spaces))
+            .Select(space => ProfileName(space.Profile)).Concat(profileLayouts.Keys))
+            if (ProfileRemoval.CanRemove(profile) && !IsRetiredProfile(profile) && Guid.TryParseExact(profile[8..], "N", out var id))
                 profiles.TryAdd(SyncFolder.ProfileScope(id), profile);
         return profiles;
     }
