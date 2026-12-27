@@ -9,6 +9,8 @@ namespace Search.Windows;
 
 internal sealed partial class App
 {
+    internal DeveloperConsoleHistory ConsoleHistory { get; } = new();
+
     internal void RefreshWebInspectors()
     {
         foreach (var window in windows.ToArray()) window.RefreshWebInspector();
@@ -18,6 +20,7 @@ internal sealed partial class App
 internal sealed partial class BrowserWindow
 {
     private InspectorView? dockedInspector;
+    internal DeveloperConsoleHistory ConsoleHistory => app.ConsoleHistory;
     internal bool InspectorOwnsKeyboard => dockedInspector?.IsKeyboardFocusWithin == true;
 
     private TabPage? WebInspectorTarget => !closed && Prefs.EnableDeveloperTools && fullScreenPage is null
@@ -138,15 +141,17 @@ internal sealed partial class BrowserWindow
     }
 }
 
-internal enum InspectorTool { Elements, Console }
+internal enum InspectorTool { Elements, Console, Network }
 
 internal sealed partial class InspectorView : Border
 {
     private readonly DockPanel body = new();
     private readonly DockPanel header = new() { LastChildFill = false };
+    private readonly DockPanel actions = new() { Margin = new Thickness(5, 3, 5, 3) };
     private readonly Thumb grip = new();
     private readonly Border elementsTab;
     private readonly Border consoleTab;
+    private readonly Border networkTab;
     private readonly Button pick;
     private readonly Button refresh;
     private readonly Button clear;
@@ -159,6 +164,8 @@ internal sealed partial class InspectorView : Border
     private readonly ICollectionView visibleMessages;
     private readonly DockPanel elementPane = new();
     private readonly DockPanel consolePane = new();
+    private readonly DeveloperConsoleHistoryCursor historyCursor = new();
+    private readonly DeveloperConsoleHistory history;
     private InspectorTool tool;
     private double sideExtent = InspectorLayout.DefaultExtent(InspectorDock.Right);
     private double bottomExtent = InspectorLayout.DefaultExtent(InspectorDock.Bottom);
@@ -173,6 +180,7 @@ internal sealed partial class InspectorView : Border
     internal InspectorView(BrowserWindow owner, TabPage target, InspectorDock placement)
     {
         Target = target;
+        history = target.Tab.Private ? new DeveloperConsoleHistory() : owner.ConsoleHistory;
         AutomationProperties.SetAutomationId(this, "WebInspector");
         AutomationProperties.SetName(this, "Web Inspector");
         ClipToBounds = true;
@@ -224,8 +232,10 @@ internal sealed partial class InspectorView : Border
         body.Children.Add(header);
         elementsTab = ToolTab("Elements", InspectorTool.Elements);
         consoleTab = ToolTab("Console", InspectorTool.Console);
+        networkTab = ToolTab("Network", InspectorTool.Network);
         header.Children.Add(elementsTab);
         header.Children.Add(consoleTab);
+        header.Children.Add(networkTab);
 
         var close = Design.Button("×", "Close Web Inspector", () => owner.CloseWebInspector());
         var dockButton = Design.Button(Design.Icon("\uE712"), "Dock Web Inspector", () => { });
@@ -247,7 +257,6 @@ internal sealed partial class InspectorView : Border
         header.Children.Add(close);
         header.Children.Add(dockButton);
 
-        var actions = new DockPanel { Margin = new Thickness(5, 3, 5, 3) };
         pick = Design.Button(Design.Icon("\uE7C8"), "Pick an element from the page", () => _ = TogglePick());
         refresh = Design.Button(Design.Icon("\uE72C"), "Refresh elements", () => _ = RefreshElements());
         clear = Design.Button("Clear", "Clear console", () => messages.Clear());
@@ -269,12 +278,22 @@ internal sealed partial class InspectorView : Border
         elementPane.Children.Add(elements);
 
         SetEntry(prompt, "WebInspectorPrompt", "JavaScript expression");
-        prompt.KeyDown += (_, args) =>
+        prompt.PreviewKeyDown += (_, args) =>
         {
+            if (Keyboard.Modifiers == ModifierKeys.None && args.Key is Key.Up or Key.Down &&
+                historyCursor.Move(args.Key == Key.Up ? -1 : 1, prompt.Text, history) is { } recalled)
+            {
+                args.Handled = true;
+                prompt.Text = recalled;
+                prompt.CaretIndex = recalled.Length;
+                return;
+            }
             if (args.Key != Key.Enter) return;
             args.Handled = true;
             var expression = prompt.Text;
             if (string.IsNullOrWhiteSpace(expression)) return;
+            history.Remember(expression);
+            historyCursor.Reset();
             prompt.Clear();
             _ = Evaluate(expression);
         };
@@ -299,8 +318,12 @@ internal sealed partial class InspectorView : Border
         };
         console.ItemsSource = visibleMessages;
         consolePane.Children.Add(console);
-        body.Children.Add(elementPane);
-        body.Children.Add(consolePane);
+        BuildNetworkPane();
+        var tools = new Grid();
+        tools.Children.Add(elementPane);
+        tools.Children.Add(consolePane);
+        tools.Children.Add(networkPane);
+        body.Children.Add(tools);
         ShowTool(InspectorTool.Elements);
     }
 
@@ -340,9 +363,13 @@ internal sealed partial class InspectorView : Border
     {
         tool = value;
         var isElements = value == InspectorTool.Elements;
+        var isNetwork = value == InspectorTool.Network;
         if (!isElements) CancelPick();
         elementPane.Visibility = pick.Visibility = refresh.Visibility = isElements ? Visibility.Visible : Visibility.Collapsed;
-        consolePane.Visibility = clear.Visibility = isElements ? Visibility.Collapsed : Visibility.Visible;
+        consolePane.Visibility = clear.Visibility = value == InspectorTool.Console ? Visibility.Visible : Visibility.Collapsed;
+        actions.Visibility = isNetwork ? Visibility.Collapsed : Visibility.Visible;
+        networkPane.Visibility = isNetwork ? Visibility.Visible : Visibility.Collapsed;
+        if (isNetwork) RenderNetwork();
         PaintTabs();
     }
 
@@ -350,6 +377,7 @@ internal sealed partial class InspectorView : Border
     {
         Design.Use(elementsTab, BorderBrushProperty, tool == InspectorTool.Elements ? "InspectorAccent" : "Frame");
         Design.Use(consoleTab, BorderBrushProperty, tool == InspectorTool.Console ? "InspectorAccent" : "Frame");
+        Design.Use(networkTab, BorderBrushProperty, tool == InspectorTool.Network ? "InspectorAccent" : "Frame");
     }
 
     internal void Paint(Look look, bool chrome, bool dark)
@@ -386,6 +414,7 @@ internal sealed partial class InspectorView : Border
     {
         if (!IsVisible || dead) return;
         if (tool == InspectorTool.Console) prompt.Focus();
+        else if (tool == InspectorTool.Network) networkList.Focus();
         else elements.Focus();
     });
 
@@ -393,17 +422,19 @@ internal sealed partial class InspectorView : Border
     {
         if (find == InspectorFind.Field)
         {
-            filter.Focus();
-            filter.SelectAll();
+            var entry = tool == InspectorTool.Network ? networkQuery : filter;
+            entry.Focus();
+            entry.SelectAll();
             return;
         }
-        if (tool == InspectorTool.Console)
+        if (tool != InspectorTool.Elements)
         {
-            var index = Next(console.SelectedIndex, console.Items.Count);
+            var list = tool == InspectorTool.Network ? networkList : console;
+            var index = Next(list.SelectedIndex, list.Items.Count);
             if (index < 0) return;
-            console.SelectedItems.Clear();
-            console.SelectedIndex = index;
-            console.ScrollIntoView(console.SelectedItem);
+            if (list.SelectionMode != SelectionMode.Single) list.SelectedItems.Clear();
+            list.SelectedIndex = index;
+            list.ScrollIntoView(list.SelectedItem);
             return;
         }
         var matches = LoadedNodes(elements)

@@ -155,11 +155,16 @@ internal sealed partial class InspectorView
         {
             var type = message.GetProperty("type").GetString();
             if (type == "clear") { messages.Clear(); return; }
-            var arguments = message.GetProperty("args").EnumerateArray().Select(Describe);
+            var arguments = message.GetProperty("args").EnumerateArray().Select(DeveloperConsoleObjects.Describe);
             AddMessage($"[{type}] {string.Join(" ", arguments)}");
         });
         Subscribe("Runtime.exceptionThrown", message =>
-            AddMessage("Error: " + ExceptionText(message.GetProperty("exceptionDetails"))));
+            AddMessage("Error: " + DeveloperConsoleObjects.ExceptionText(message.GetProperty("exceptionDetails"))));
+        foreach (var name in DeveloperNetworkLog.Events)
+            Subscribe(name, message =>
+            {
+                if (networkLog.Apply(name, message)) RefreshNetworkSoon();
+            });
         Subscribe("Overlay.inspectNodeRequested", message =>
         {
             if (!wantsPicker || !Target.CanUseInspector ||
@@ -169,6 +174,7 @@ internal sealed partial class InspectorView
         });
         Subscribe("Overlay.inspectModeCanceled", _ => CancelPick());
         _ = EnableConsole();
+        _ = EnableNetwork(core);
         _ = RefreshElements();
     }
 
@@ -204,6 +210,17 @@ internal sealed partial class InspectorView
         }
     }
 
+    private async Task EnableNetwork(CoreWebView2 core)
+    {
+        try { await InspectorProtocol.Call(core, "Network.enable", new { maxPostDataSize = 0 }); }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error))
+        {
+            if (dead) return;
+            networkUnavailable = true;
+            ShowNetworkDetails();
+        }
+    }
+
     internal void CloseProtocol()
     {
         CancelPick();
@@ -214,6 +231,7 @@ internal sealed partial class InspectorView
             catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
         }
         subscriptions.Clear();
+        // Leave the Network domain enabled for the page's HTTPS fallback.
         inspectedCore = null;
     }
 
@@ -415,13 +433,24 @@ internal sealed partial class InspectorView
         AddMessage("> " + expression);
         try
         {
+            // Ask V8 whether this is an object expression without running it. A block
+            // submitted at the prompt still runs as written if it cannot be wrapped.
+            if (DeveloperConsoleObjects.ObjectExpression(expression) is { } wrapped)
+            {
+                var compiled = await InspectorProtocol.Call(core, "Runtime.compileScript",
+                    new { expression = wrapped, sourceURL = "", persistScript = false });
+                if (!CurrentDocument(document) || !Target.CanUseInspector) return;
+                if (!compiled.TryGetProperty("exceptionDetails", out _)) expression = wrapped;
+            }
             var result = await InspectorProtocol.Call(core, "Runtime.evaluate", new
             {
-                expression, objectGroup, awaitPromise = true, userGesture = false, returnByValue = false
+                expression, objectGroup, awaitPromise = true, userGesture = false, returnByValue = false,
+                generatePreview = true, replMode = true
             });
             if (!CurrentDocument(document)) return;
             AddMessage(result.TryGetProperty("exceptionDetails", out var exception)
-                ? "Error: " + ExceptionText(exception) : Describe(result.GetProperty("result")));
+                ? "Error: " + DeveloperConsoleObjects.ExceptionText(exception)
+                : DeveloperConsoleObjects.Describe(result.GetProperty("result")));
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error))
         {
@@ -432,16 +461,5 @@ internal sealed partial class InspectorView
             try { await InspectorProtocol.Call(core, "Runtime.releaseObjectGroup", new { objectGroup }); }
             catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
         }
-    }
-
-    private static string ExceptionText(JsonElement exception) => exception.TryGetProperty("exception", out var value)
-        ? Describe(value) : exception.GetProperty("text").GetString() ?? "JavaScript exception";
-
-    private static string Describe(JsonElement value)
-    {
-        if (value.TryGetProperty("value", out var literal))
-            return literal.ValueKind == JsonValueKind.String ? literal.GetString() ?? "" : literal.GetRawText();
-        if (value.TryGetProperty("description", out var description)) return description.GetString() ?? "";
-        return value.TryGetProperty("type", out var type) ? type.GetString() ?? "" : "";
     }
 }
