@@ -286,7 +286,7 @@ let package = Package(
                       "SleepPaceTests.cs", "KeepAwakeTests.cs", "ArchiveTests.cs", "TabCloseTests.cs",
                       "OpenedBehindNoticeTests.cs",
                       "UserScripts.WindowsTests.cs", "UserScriptsTests.cs",
-                      "SiteStyles.WindowsTests.cs", "SiteStylesTests.cs",
+                      "SitePanelStyles.WindowsTests.cs", "SiteStyles.WindowsTests.cs", "SiteStylesTests.cs",
                       "SplitControlsTests.cs", "SplitLayoutTests.cs",
                       "TabSwitcherTests.cs",
                       "SpaceShortcutHintTests.cs", "DownloadLifecycleRulesTests.cs",
