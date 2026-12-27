@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 
 namespace Search.Windows;
@@ -33,14 +34,14 @@ internal static partial class SmokeTest
         window.Show();
 
         static string[] Names(ContextMenu menu) => menu.Items.OfType<MenuItem>().Select(AutomationProperties.GetName).ToArray();
+        ContextMenu? Menu() => PresentationSource.CurrentSources.OfType<PresentationSource>()
+            .SelectMany(source => VisualChildren(source.RootVisual)).OfType<ContextMenu>().FirstOrDefault(candidate =>
+                candidate.IsOpen && candidate.PlacementTarget != null && window.IsAncestorOf(candidate.PlacementTarget));
         async Task<ContextMenu> OpenMenu()
         {
             for (var attempt = 0; attempt < 160; attempt++)
             {
-                var menu = PresentationSource.CurrentSources.OfType<PresentationSource>()
-                    .SelectMany(source => VisualChildren(source.RootVisual)).OfType<ContextMenu>().FirstOrDefault(candidate =>
-                        candidate.IsOpen && candidate.PlacementTarget != null && window.IsAncestorOf(candidate.PlacementTarget));
-                if (menu != null) return menu;
+                if (Menu() is { } menu) return menu;
                 await Task.Delay(25, token);
             }
             throw new InvalidOperationException("The tab history menu did not open.");
@@ -100,6 +101,53 @@ internal static partial class SmokeTest
             forward = await window.ShowTabHistory(false);
             Choose(forward!, "Last");
             await WaitFor(page, "/tab-history-last", token);
+            await Idle(window, token);
+
+            Button NavigationButton(string name) => VisualChildren(VisualChildren(window).OfType<Border>().Single(border =>
+                AutomationProperties.GetAutomationId(border) == "PaneToolbar-" + regular.Id)).OfType<Button>().Single(button =>
+                    AutomationProperties.GetName(button) == name);
+            var backButton = NavigationButton("Back");
+            HistoryMouseDown(backButton);
+            Check(!HistoryMouseUp(backButton), "Releasing Back before the hold leaves its ordinary click available.");
+            await Task.Delay(500, token);
+            Check(Menu() == null, "A short press does not open History after release.");
+
+            HistoryMouseDown(backButton);
+            backButton.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseLeaveEvent });
+            await Task.Delay(500, token);
+            Check(Menu() == null && !HistoryMouseUp(backButton), "Leaving the button cancels a Back hold.");
+            backButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, backButton));
+            await WaitFor(page, "/tab-history-repeat", token);
+            await Idle(window, token);
+
+            var forwardButton = NavigationButton("Forward");
+            HistoryMouseDown(forwardButton);
+            forward = await OpenMenu();
+            Check(forward.PlacementTarget is Button target && AutomationProperties.GetName(target) == "Forward" &&
+                forward.Placement == PlacementMode.MousePoint && forward.Items.Count == 1 &&
+                forward.Items[0] is MenuItem { ToolTip: string url } && url == origin + "/tab-history-last",
+                $"Holding Forward opens its one forward entry under the pointer. Placement {forward.Placement}, rows {string.Join(", ", Names(forward))}.");
+            var last = (MenuItem)forward.Items[0];
+            var release = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = Mouse.PreviewMouseUpEvent };
+            last.RaiseEvent(release);
+            Check(release.Handled, "Releasing the held press over a row picks it.");
+            await WaitFor(page, "/tab-history-last", token);
+            await Idle(window, token);
+
+            forwardButton = NavigationButton("Forward");
+            HistoryMouseDown(forwardButton);
+            await Task.Delay(500, token);
+            Check(Menu() == null && !HistoryMouseUp(forwardButton), "Holding Forward with no history does not consume the click.");
+            backButton = NavigationButton("Back");
+            HistoryMouseDown(backButton);
+            back = await OpenMenu();
+            Check(Names(back).Length == 4 && HistoryMouseUp(backButton) &&
+                page.Tab.Url == origin + "/tab-history-last",
+                "A Back hold consumes its release over the button and preserves the current entry.");
+            back.IsOpen = false;
+            HistoryMouseDown(backButton);
+            Check(!HistoryMouseUp(backButton), "A completed hold does not swallow the next short click.");
 
             var front = window.GetPage(other);
             await WaitFor(front, "/tab-history-other", token);
@@ -164,5 +212,18 @@ internal static partial class SmokeTest
                 prefs.ReturnTakesTop, prefs.SearchSuggestions, prefs.SaveHistory, prefs.PaneToolbars,
                 prefs.AlwaysShowAddress, prefs.AddressAbovePage, prefs.Welcomed) = before;
         }
+    }
+
+    // Routed mouse input keeps the real WPF timer and popup while leaving the desktop cursor alone.
+    private static void HistoryMouseDown(Button button) => button.RaiseEvent(
+        new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+
+    private static bool HistoryMouseUp(Button button)
+    {
+        var release = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent };
+        button.RaiseEvent(release);
+        return release.Handled;
     }
 }

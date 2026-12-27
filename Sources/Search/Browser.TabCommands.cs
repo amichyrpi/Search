@@ -303,7 +303,8 @@ internal sealed partial class BrowserWindow
         var page = peek ?? ActivePage;
         var web = page?.Core != null && page.Source is { Scheme: "http" or "https" };
         var spaces = !PrivateWindow && !Transient ? app.OneWindowSpaces(this) : [];
-        var profiles = spaces.GroupBy(space => space.Profile).ToArray();
+        var profiles = CommandProfiles().ToArray();
+        var split = browser.Space.Panes.Count > 1;
         var panel = WebPanelCommands();
 
         foreach (var shortcut in Shortcuts)
@@ -320,8 +321,8 @@ internal sealed partial class BrowserWindow
                 "tabs.closeAbove" => browser.Closing(TabCloseAction.Above).Length == 0 ? null : top ? "Close Tabs to the Left" : shortcut.Title,
                 "tabs.closeBelow" => browser.Closing(TabCloseAction.Below).Length == 0 ? null : top ? "Close Tabs to the Right" : shortcut.Title,
                 "tabs.closeOthers" => browser.Closing(TabCloseAction.Others).Length == 0 ? null : shortcut.Title,
-                "tabs.sleep" => browser.Space.Panes.Count == 1 ? shortcut.Title : null,
-                "view.style" => tab?.Private == false && Prefs.SitesStyles ? shortcut.Title : null,
+                "tabs.sleep" => !split ? shortcut.Title : null,
+                "view.style" => page?.Tab.Private == false && Prefs.SitesStyles ? shortcut.Title : null,
                 "view.sitePanel" => panel.FirstOrDefault().Item1,
                 "view.capture" => Prefs.CapturesPages && web ? shortcut.Title : null,
                 "view.dusk" => page?.CanDusk == true ? shortcut.Title : null,
@@ -342,8 +343,8 @@ internal sealed partial class BrowserWindow
                 "reloadOrigin" => CanReloadPages(fromOrigin: true) ? shortcut.Title : null,
                 "view.translate" or "pip" or "hide" or "site" => page?.Core != null ? shortcut.Title : null,
                 "split" => AddressSplitTitle(tab),
-                "paneLeft" or "paneRight" or "tabs.focusOtherPane" => browser.Space.Panes.Count > 1 ? shortcut.Title : null,
-                "tabs.addPane" => CanRunAddSplitPage ? shortcut.Title : null,
+                "paneLeft" or "paneRight" or "tabs.focusOtherPane" => split ? shortcut.Title : null,
+                "tabs.addPane" => split && CanRunAddSplitPage ? shortcut.Title : null,
                 "bookmark" => (peek?.Tab ?? tab) is { Private: false } current ? BookmarkCommand(current) : null,
                 "bookmarks.bar" => Prefs.ShowBookmarksBar ? "Hide Bookmarks Bar" : shortcut.Title,
                 "bookmarks.all" => Search.Core.Library.BookmarkableTabs(browser.Space.Tabs).Count > 0 ? shortcut.Title : null,
@@ -361,8 +362,8 @@ internal sealed partial class BrowserWindow
             }
             if (id.StartsWith("profiles.", StringComparison.Ordinal) && int.TryParse(id.AsSpan(9), out var index))
             {
-                if (profiles.ElementAtOrDefault(index - 1) is not { } profile || profile.Key == browser.Space.Profile) continue;
-                title = AddressProfileName(App.ProfileName(profile.Key), profile.First().Name);
+                if (profiles.ElementAtOrDefault(index - 1) is not { } profile || profile.Key == CurrentProfile) continue;
+                title = AddressProfileName(profile.Key, profile.First().Name);
             }
 
             yield return new(id, title, () => ExecuteCommand(id), Prefs.Shortcuts.GetValueOrDefault(id, shortcut.Default),
@@ -379,23 +380,16 @@ internal sealed partial class BrowserWindow
         if (Prefs.UsesSpaces)
             foreach (var space in spaces.Skip(9).Where(space => space != browser.Space))
                 yield return new("spaces.switch", space.Name, () => ChangeSpace(space), Keywords: "switch space");
-        if (!PrivateWindow && !Transient)
-        {
-            var numbered = profiles.Take(9).Select(group => App.ProfileName(group.Key)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var group in app.LinkSpaces().GroupBy(space => App.ProfileName(space.Profile), StringComparer.OrdinalIgnoreCase))
-            {
-                var profile = group.Key;
-                if (profile == CurrentProfile || numbered.Contains(profile)) continue;
-                yield return new("profiles.switch", AddressProfileName(profile, group.First().Name),
-                    () => app.ActivateProfile(profile), Keywords: "switch profile");
-            }
-        }
+        foreach (var profile in profiles.Skip(9).Where(group => group.Key != CurrentProfile))
+            yield return new("profiles.switch", AddressProfileName(profile.Key, profile.First().Name),
+                () => app.ActivateProfile(profile.Key), Keywords: "switch profile");
 
         yield return new("app.welcome", "Welcome…", ShowWelcome);
         if (app.HasAgent)
             yield return new("file.stopAgent", "Stop Agent", app.StopAgent);
         if (!PrivateWindow && !Transient)
         {
+            yield return new("file.import", "Bring Things Over…", BringThingsOver);
             yield return new("file.exportBookmarks", "Export Bookmarks…", ExportBookmarks);
             yield return new("file.exportHistory", "Export History…", ExportHistory);
             yield return new("history.clearData", "Clear History…", ShowClearHistory, Keywords: "clear browsing data");
@@ -412,7 +406,7 @@ internal sealed partial class BrowserWindow
             yield return new("tabs.smallWindow", "Open in Small Window", () => OpenInLittleWindow(tab));
         if (OffersPinless)
             yield return new("view.pinless", browser.PinlessTitle, TogglePinless);
-        if (browser.Space.Panes.Count > 1)
+        if (split)
         {
             yield return new("tabs.swapSplit", "Swap Pages", () => ChangeSplit(() => browser.SwapSplit(tab)));
         }

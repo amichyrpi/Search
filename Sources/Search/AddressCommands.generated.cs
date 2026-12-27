@@ -14,7 +14,7 @@ public static partial class AddressCommands
         new("history", "History", "history"),
         new("download", "Downloads", "downloads"),
         new("passwords", "Passwords", "passwords"),
-        new("sidebar", "Toggle Sidebar", "toggle sidebar", "sidebar"),
+        new("layout", "Toggle Sidebar", "toggle sidebar", "sidebar"),
     ];
 
     private static readonly Dictionary<string, string> AlsoCalled = new()

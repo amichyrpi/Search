@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 
@@ -81,42 +82,53 @@ internal sealed partial class BrowserWindow
 
     private void HookHistoryButton(Button button, bool back, Tab? pane = null)
     {
-        var hold = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(500) };
+        var hold = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(350) };
         var origin = new Point();
-        var held = false;
+        TabPage? pressedPage = null;
+        var consumed = false;
+        void CancelHold()
+        {
+            hold.Stop();
+            pressedPage = null;
+        }
         if (pane == null) button.Loaded += (_, _) => historyButtons.Add((button, back));
         button.Unloaded += (_, _) =>
         {
-            hold.Stop();
+            CancelHold();
             if (pane == null) historyButtons.Remove((button, back));
         };
         button.PreviewMouseLeftButtonDown += (_, args) =>
         {
-            held = false;
+            CancelHold();
+            consumed = false;
+            if (!button.IsEnabled || HistoryPage(pane) is not { } page || !page.HasHistory(back)) return;
             origin = args.GetPosition(button);
-            if (HistoryPage(pane)?.HasHistory(back) == true) hold.Start();
+            pressedPage = page;
+            hold.Start();
         };
+        bool WithinPress(Point point) => new Rect(button.RenderSize).Contains(point) &&
+            Math.Abs(point.X - origin.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(point.Y - origin.Y) < SystemParameters.MinimumVerticalDragDistance;
         button.PreviewMouseMove += (_, args) =>
         {
-            var delta = args.GetPosition(button) - origin;
-            if (Math.Abs(delta.X) >= SystemParameters.MinimumHorizontalDragDistance ||
-                Math.Abs(delta.Y) >= SystemParameters.MinimumVerticalDragDistance) hold.Stop();
+            if (pressedPage != null && !WithinPress(args.GetPosition(button))) CancelHold();
         };
         button.PreviewMouseLeftButtonUp += (_, args) =>
         {
-            hold.Stop();
-            if (held) args.Handled = true;
+            CancelHold();
+            if (consumed) args.Handled = true;
+            consumed = false;
         };
-        button.MouseLeave += (_, _) => hold.Stop();
-        button.LostMouseCapture += (_, _) => hold.Stop();
+        button.MouseLeave += (_, _) => CancelHold();
+        button.LostMouseCapture += (_, _) => CancelHold();
         hold.Tick += (_, _) =>
         {
-            hold.Stop();
-            if (!button.IsEnabled || !button.IsMouseOver || Mouse.LeftButton != MouseButtonState.Pressed ||
-                HistoryPage(pane)?.HasHistory(back) != true) return;
-            held = true;
+            var page = pressedPage;
+            CancelHold();
+            if (!button.IsVisible || !button.IsEnabled || page != HistoryPage(pane) || page?.HasHistory(back) != true) return;
+            consumed = true;
             if (button.IsMouseCaptured) button.ReleaseMouseCapture();
-            _ = ShowTabHistory(back, pane, button);
+            _ = ShowTabHistory(back, pane, button, fromHold: true);
         };
         button.ContextMenuOpening += (_, args) =>
         {
@@ -132,7 +144,7 @@ internal sealed partial class BrowserWindow
         };
     }
 
-    internal async Task<ContextMenu?> ShowTabHistory(bool back, Tab? pane = null, Button? button = null)
+    internal async Task<ContextMenu?> ShowTabHistory(bool back, Tab? pane = null, Button? button = null, bool fromHold = false)
     {
         if (HistoryPage(pane) is not { Core: { } core } page || !page.HasHistory(back)) return null;
         var request = ++tabHistoryRequest;
@@ -181,8 +193,27 @@ internal sealed partial class BrowserWindow
         }
         tabHistoryMenu = menu;
         menu.Closed += (_, _) => { if (tabHistoryMenu == menu) tabHistoryMenu = null; };
+        if (fromHold)
+        {
+            // A held button already consumed mouse-down. A release over a history row picks it.
+            var picking = true;
+            menu.PreviewMouseLeftButtonDown += (_, _) => picking = false;
+            menu.PreviewMouseLeftButtonUp += (_, args) =>
+            {
+                if (!picking) return;
+                picking = false;
+                var hit = args.OriginalSource as DependencyObject;
+                var item = hit == null ? null : ItemsControl.ContainerFromElement(menu, hit) as MenuItem;
+                if (item == null && menu.InputHitTest(args.GetPosition(menu)) is DependencyObject visible)
+                    item = ItemsControl.ContainerFromElement(menu, visible) as MenuItem;
+                if (item is not { IsEnabled: true }) return;
+                args.Handled = true;
+                menu.IsOpen = false;
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
+            };
+        }
         if (anchor == null) menu.PlacementRectangle = new Rect(8, 8, 0, 0);
-        Design.ShowMenu(anchor ?? page.View, menu);
+        Design.ShowMenu(anchor ?? page.View, menu, fromHold ? PlacementMode.MousePoint : PlacementMode.Bottom);
         return menu;
     }
 

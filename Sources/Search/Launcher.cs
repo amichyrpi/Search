@@ -283,7 +283,7 @@ internal sealed class Launcher : Window
         }
         rows.Items.Clear();
         var exact = app.Prefs.AddressBarCommands ? AddressCommands.Exact(typed, app.Prefs.UsesSpaces) : null;
-        if (exact != null) Add(exact.Title, "", new(typed, () => Run(exact.Id)), "command");
+        if (exact != null) Add(exact.Title, "", new(typed, () => Run(exact)), "command");
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var terms = Fuzzy.Words(typed.Trim());
         foreach (var (window, tab) in app.VisibleTabs(profile)
@@ -317,7 +317,7 @@ internal sealed class Launcher : Window
             Add(typed, name, new(typed, SubmitWords), "search", url: url?.AbsoluteUri);
         }
         if (app.Prefs.AddressBarCommands && AddressCommands.Near(typed, app.Prefs.UsesSpaces) is { } near)
-            Add(near.Title, "", new(near.Title, () => Run(near.Id)), "command");
+            Add(near.Title, "", new(near.Title, () => Run(near)), "command");
         SetListVisible(rows.Items.Count != 0);
 
         static string Editable(string address) => Uri.TryCreate(address, UriKind.Absolute, out var uri)
@@ -473,7 +473,7 @@ internal sealed class Launcher : Window
             else RefuseSearch();
         }
         else if (rows.SelectedItem is ListBoxItem { Tag: Offer row }) row.Choose();
-        else if (app.Prefs.AddressBarCommands && AddressCommands.Exact(typed, app.Prefs.UsesSpaces) is { } exact) Run(exact.Id);
+        else if (app.Prefs.AddressBarCommands && AddressCommands.Exact(typed, app.Prefs.UsesSpaces) is { } exact) Run(exact);
         else if (FinishedPlace is { } finished) Go(finished);
         else SubmitWords();
         return true;
@@ -512,10 +512,10 @@ internal sealed class Launcher : Window
         else Go(app.Prefs.Engine.Search(value).AbsoluteUri);
     }
 
-    private void Run(string command)
+    private void Run(AddressCommands.Alias command)
     {
         Finish();
-        if (!app.IsRetiredProfile(profile)) app.RegularWindow(profile).ExecuteCommand(command);
+        if (!app.IsRetiredProfile(profile)) app.RegularWindow(profile).ExecuteAddressAlias(command);
     }
 
     private void Go(string url)

@@ -146,6 +146,20 @@ internal static partial class SmokeTest
             finally { timeout.Cancel(); }
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_ADDRESS_COMMANDS") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                await ExerciseAddressCommands(app, baseUrl, timeout.Token);
+                await ExerciseTabHistory(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS address aliases, live menu gates, tab history commands and routed Back/Forward holds.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
         var tabDragOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG") == "1";
         var splitOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SPLIT_VIEW") == "1";
         var tabDragCompleted = false;
@@ -258,6 +272,7 @@ internal static partial class SmokeTest
             await ExerciseTabRename(app, baseUrl, timeout.Token);
             await ExerciseTabReadingProgress(app, baseUrl, timeout.Token);
             await ExerciseTabHistory(app, baseUrl, timeout.Token);
+            await ExerciseAddressCommands(app, baseUrl, timeout.Token);
             await ExerciseTabShare(app, baseUrl, timeout.Token);
             await ExerciseShortcutHints(app, timeout.Token);
             await ExerciseBookmarkBar(app, baseUrl, timeout.Token);

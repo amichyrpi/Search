@@ -75,11 +75,13 @@ internal sealed partial class BrowserWindow
         return RestAddress(peek?.Tab ?? Active) is { } link ? Address.Displayed(link) : "";
     }
 
-    internal void LaunchNewTab()
+    internal void LaunchNewTab() => LaunchNewTab(allowFloating: true);
+
+    private void LaunchNewTab(bool allowFloating)
     {
         if (launching) { DismissOverlay(); return; }
         var privateLaunch = Prefs.NewTabsPrivate && Active?.Private != true;
-        if (!Prefs.FloatingNewTab || privateLaunch || Active is not { Url: not Address.Blank } || peek != null)
+        if (!allowFloating || !Prefs.FloatingNewTab || privateLaunch || Active is not { Url: not Address.Blank } || peek != null)
         {
             var home = Prefs.HomePage.Length == 0 ? Address.Blank : Address.Resolve(Prefs.HomePage, Prefs.Engine).AbsoluteUri;
             var fromDraft = privateLaunch && WordsToCarry() == null ? launchDraft : "";
@@ -389,7 +391,7 @@ internal sealed partial class BrowserWindow
         if (!aside && !switchMode && !forceSearch && Prefs.AddressBarCommands &&
             AddressCommands.Exact(value, Prefs.UsesSpaces) is { } command)
         {
-            RunAddressCommand(command.Id);
+            RunAddressAlias(command);
             return;
         }
         if (!forceSearch && Address.OtherApp(value, _ => true) is { } protocol)
@@ -727,7 +729,7 @@ internal sealed partial class BrowserWindow
         if (known is not null)
         {
             var hint = Shortcuts.FirstOrDefault(shortcut => shortcut.Id == known.Id)?.Default ?? "";
-            var offer = new Offer(known.Title, Prefs.Shortcuts.GetValueOrDefault(known.Id, hint), () => RunAddressCommand(known.Id),
+            var offer = new Offer(known.Title, Prefs.Shortcuts.GetValueOrDefault(known.Id, hint), () => RunAddressAlias(known),
                 OfferKind.Command);
             if (exact is not null) items.Insert(0, offer); else items.Add(offer);
         }
@@ -755,10 +757,24 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private Offer AddressCommandOffer(AddressMenuEntry command) => new(command.Title, command.Shortcut,
-        () => RunAddressCommand(command.Run), OfferKind.Command);
+    private Offer AddressCommandOffer(AddressMenuEntry command) => new(command.Title, command.Shortcut, () =>
+    {
+        if (!Prefs.AddressBarCommands) return;
+        var current = command.Id.Length == 0 ? command : AddressMenuEntries().FirstOrDefault(entry =>
+            entry.Id == command.Id && entry.Title == command.Title);
+        if (current != null) RunAddressCommand(current.Run);
+    }, OfferKind.Command);
 
     private void RunAddressCommand(string id) => RunAddressCommand(() => ExecuteCommand(id));
+
+    private void RunAddressAlias(AddressCommands.Alias alias) => RunAddressCommand(() => ExecuteAddressAlias(alias));
+
+    internal void ExecuteAddressAlias(AddressCommands.Alias alias)
+    {
+        if (closed || !Prefs.AddressBarCommands || alias.Id == "newSpace" && !Prefs.UsesSpaces) return;
+        if (alias.Id == "newTab") LaunchNewTab(allowFloating: false);
+        else ExecuteCommand(alias.Id);
+    }
 
     private void RunAddressCommand(Action action)
     {

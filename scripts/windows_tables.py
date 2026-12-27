@@ -285,7 +285,7 @@ def address_commands(sources):
     tree = sources["AddressCommands"]
     cases, = [v for k, v in declarations(tree) if k == "allCases"]
     ids = {"settings": "preferences", "newPrivateTab": "private", "downloads": "download",
-           "toggleSidebar": "sidebar", "openBlankTab": "blankTab"}
+           "toggleSidebar": "layout", "openBlankTab": "blankTab"}
     words = {}
     for node in descendants(tree):
         if node.type != "switch_entry":

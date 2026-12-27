@@ -259,22 +259,26 @@ internal sealed partial class BrowserWindow
         return false;
     }
 
+    private IEnumerable<IGrouping<string, Workspace>> CommandProfiles() => PrivateWindow || Transient ? [] :
+        app.ManagedProfileSpaces().GroupBy(space => App.ProfileName(space.Profile), StringComparer.OrdinalIgnoreCase);
+
     internal void ExecuteCommand(string id)
     {
         if (closed) return;
         var target = peek ?? ActivePage;
         if (id.StartsWith("profiles.", StringComparison.Ordinal))
         {
-            var profiles = app.OneWindowSpaces(this).GroupBy(space => space.Profile).ToArray();
-            var current = Array.FindIndex(profiles, group => group.Key == browser.Space.Profile);
+            var profiles = CommandProfiles().ToArray();
+            if (profiles.Length < 2) return;
+            var current = Array.FindIndex(profiles, group => group.Key == CurrentProfile);
             var index = id switch
             {
                 "profiles.next" => (current + 1) % profiles.Length,
                 "profiles.previous" => (current + profiles.Length - 1) % profiles.Length,
                 _ => int.TryParse(id.AsSpan(9), out var n) ? n - 1 : -1,
             };
-            if (index != current && profiles.ElementAtOrDefault(index) is { } profile && !app.TryJoinProfile(this, profile.Key))
-                ChangeSpace(profile.MaxBy(space => space.Active?.LastUsed ?? DateTimeOffset.MinValue)!);
+            if (index != current && profiles.ElementAtOrDefault(index) is { } profile)
+                app.ActivateProfile(profile.Key);
             return;
         }
         if (id.StartsWith("spaces.", StringComparison.Ordinal) && int.TryParse(id.AsSpan(7), out var number))
