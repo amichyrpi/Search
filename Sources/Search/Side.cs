@@ -275,9 +275,11 @@ internal sealed partial class BrowserWindow
     private FrameworkElement MakeTopStrip()
     {
         if (LittlePreview) return MakeLittleStrip();
-        var strip = new DockPanel { Margin = new Thickness(8, 0, 12, 0), Height = Prefs.CompactTabStrip ? 36 : 52 };
         var controls = MakeWindowControls(false);
-        if (controls.Children.Count != 0) controls.Margin = new Thickness(6.5, 0, 16.5, 0);
+        // Keep the first glyph at x=26 with a full-width Windows hit target.
+        var left = controls.Children.Count == 0 ? 8 : 26 - CaptionButtons.StandardWidth / 2;
+        var strip = new DockPanel { Margin = new Thickness(left, 0, 12, 0), Height = Prefs.CompactTabStrip ? 36 : 52 };
+        if (controls.Children.Count != 0) controls.Margin = new Thickness(0, 0, 8, 0);
         DockPanel.SetDock(controls, Dock.Left);
         strip.Children.Add(controls);
         if (WebsitePopup)

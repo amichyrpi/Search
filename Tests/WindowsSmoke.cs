@@ -470,6 +470,7 @@ internal static partial class SmokeTest
             CaptivePortalWindowsTests.Run();
             await ExerciseFrameRate(app, baseUrl, timeout.Token);
             await ExerciseSitePanelFrameRate(app, baseUrl, timeout.Token);
+            await ExerciseDeveloperSources(app, timeout.Token);
             await ExerciseWebInspector(app, baseUrl, timeout.Token);
             await ExerciseDeveloperNetwork(app, timeout.Token);
             await ExerciseRecorder(app, timeout.Token);
