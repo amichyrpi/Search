@@ -33,7 +33,7 @@ internal static class RemoteMarkdown
 
     internal static string? ContentType(TabPage page, Uri address) =>
         Responses.TryGetValue(page, out var observation) && observation.Current is { } response &&
-        SameResponse(response.Address, address) ? response.Mime : null;
+        response.Id == page.MarkdownNavigationId && SameResponse(response.Address, address) ? response.Mime : null;
 
     // Keep only the main navigation's metadata. The bytes are read from the document WebView2
     // already loaded, so a redirect or an authenticated export never needs a second request.
@@ -77,66 +77,87 @@ internal static class RemoteMarkdown
     internal static async Task Display(TabPage page, Uri address, bool dark, int statusCode = 200)
     {
         if (page.IsDisposed || address.Scheme is not ("https" or "http") || statusCode is < 200 or >= 300 ||
+            page.Core is not { } core ||
             !Responses.TryGetValue(page, out var observation) ||
             observation.Current is not { Ready: true, Attachment: false, Render: null } response ||
-            !SameResponse(response.Address, address) || response.Length > LocalText.Limit ||
+            response.Id != page.MarkdownNavigationId || !SameResponse(response.Address, address) ||
+            response.Length > LocalText.Limit ||
             response.Mime != null && !MarkdownDocument.AcceptsResponse(address, response.Mime, statusCode, response.Length))
             return;
         using var render = new CancellationTokenSource();
         response.Render = render;
         var cancellation = render.Token;
-        var documentToken = JsonSerializer.Serialize(Guid.NewGuid().ToString("N"));
-        var expected = JsonSerializer.Serialize(ResponseUrl(address));
+        var documentToken = Guid.NewGuid().ToString("N");
+        var expected = ResponseUrl(address);
         try
         {
-            var raw = await page.Execute($$"""
-                (() => {
+            using var tree = await Call("Page.getFrameTree", new { });
+            var frameId = tree.RootElement.GetProperty("frameTree").GetProperty("frame").GetProperty("id").GetString();
+            using var world = await Call("Page.createIsolatedWorld", new { frameId, worldName = "Search.Markdown" });
+            var context = world.RootElement.GetProperty("executionContextId").GetInt32();
+            var raw = await Invoke(context, """
+                function(expected, mime, hasExtension, limit, token) {
                     const url = new URL(location.href);
                     url.hash = '';
                     const type = document.contentType.toLowerCase();
-                    const mime = {{JsonSerializer.Serialize(response.Mime)}};
-                    if (url.href !== new URL({{expected}}).href || (mime && mime !== type)) return null;
+                    if (url.href !== new URL(expected).href || (mime && mime !== type)) return null;
                     if (type !== 'text/markdown' && type !== 'text/x-markdown' &&
-                        !(type === 'text/plain' && {{JsonSerializer.Serialize(MarkdownDocument.IsMarkdown(address))}})) return null;
+                        !(type === 'text/plain' && hasExtension)) return null;
                     const pre = document.body?.querySelector(':scope > pre');
                     const text = pre?.textContent;
-                    if (text == null || text.length > {{LocalText.Limit}}) return null;
-                    pre.searchMarkdownToken = {{documentToken}};
+                    if (text == null || text.length > limit) return null;
+                    pre.searchMarkdownToken = token;
                     return text;
-                })()
-                """);
-            cancellation.ThrowIfCancellationRequested();
-            if (page.IsDisposed || raw is null or "null") return;
-            var fragment = await Task.Run(() => JsonSerializer.Deserialize<string>(raw) is { } source
-                ? MarkdownDocument.RenderFragment(source, address, cancellation) : null, cancellation);
-            cancellation.ThrowIfCancellationRequested();
-            if (page.IsDisposed || fragment == null) return;
-            await page.Execute($$"""
-                (() => {
+                }
+                """, expected, response.Mime, MarkdownDocument.IsMarkdown(address), LocalText.Limit, documentToken);
+            if (raw.ValueKind != JsonValueKind.String || raw.GetString() is not { } source) return;
+            var fragment = await Task.Run(() => MarkdownDocument.RenderFragment(source, address, cancellation), cancellation);
+            var sheet = MarkdownDocument.Style + (dark ? "\n:root { color-scheme: dark; }" : "\n:root { color-scheme: light; }");
+            await Invoke(context, """
+                function(expected, token, css, html, filename) {
                     const pre = document.body?.querySelector(':scope > pre');
                     const url = new URL(location.href);
                     url.hash = '';
-                    if (url.href !== new URL({{expected}}).href || pre?.searchMarkdownToken !== {{documentToken}}) return;
-                    const style = document.createElement('style');
-                    style.textContent = {{JsonSerializer.Serialize(MarkdownDocument.Style)}};
-                    document.head.append(style);
-                    document.documentElement.style.colorScheme = {{JsonSerializer.Serialize(dark ? "dark" : "light")}};
+                    if (url.href !== new URL(expected).href || pre?.searchMarkdownToken !== token) return;
+                    const sheet = new CSSStyleSheet();
+                    sheet.replaceSync(css);
+                    document.adoptedStyleSheets.push(sheet);
                     const template = document.createElement('template');
-                    template.innerHTML = {{JsonSerializer.Serialize(fragment)}};
+                    template.innerHTML = html;
                     const main = document.createElement('main');
                     main.append(template.content);
                     pre.replaceWith(main);
-                    document.title = main.querySelector('h1')?.textContent ||
-                        {{JsonSerializer.Serialize(Uri.UnescapeDataString(Path.GetFileName(address.AbsolutePath)))}};
+                    document.title = main.querySelector('h1')?.textContent || filename;
                     const hash = location.hash.slice(1);
                     if (hash) {
                         try { document.getElementById(decodeURIComponent(hash))?.scrollIntoView(); }
                         catch { document.getElementById(hash)?.scrollIntoView(); }
                     }
-                })()
-                """);
+                }
+                """, expected, documentToken, sheet, fragment,
+                Uri.UnescapeDataString(Path.GetFileName(address.AbsolutePath)));
         }
-        catch (Exception error) when (error is JsonException or InvalidDataException or OperationCanceledException) { }
+        catch (Exception error) when (error is JsonException or InvalidDataException or OperationCanceledException or
+            COMException or InvalidOperationException or KeyNotFoundException or TimeoutException) { }
         finally { response.Render = null; }
+
+        async Task<JsonDocument> Call(string method, object arguments)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (page.IsDisposed || page.Core != core || page.MarkdownNavigationId != response.Id) throw new OperationCanceledException();
+            var result = await core.CallDevToolsProtocolMethodAsync(method, JsonSerializer.Serialize(arguments))
+                .WaitAsync(TimeSpan.FromSeconds(9), cancellation);
+            return JsonDocument.Parse(result);
+        }
+
+        async Task<JsonElement> Invoke(int context, string function, params object?[] values)
+        {
+            using var reply = await Call("Runtime.callFunctionOn", new
+            {
+                functionDeclaration = function, executionContextId = context,
+                arguments = values.Select(value => new { value }).ToArray(), returnByValue = true
+            });
+            return reply.RootElement.GetProperty("result").TryGetProperty("value", out var value) ? value.Clone() : default;
+        }
     }
 }

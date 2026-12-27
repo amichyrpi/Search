@@ -286,7 +286,6 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
             restoreOffset = position;
             renderedFile = fileAddress;
             core.Navigate(current.Address.AbsoluteUri + fragment);
-            fragment = "";
             rendered = text;
             renderedDark = dark;
             renderedWide = wide;
@@ -332,7 +331,7 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
             if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var url) && current?.IsDocument(url) == true)
             {
                 // Every rendered snapshot has a new origin. WebView2 marks host Navigate calls as user initiated.
-                if (restoreOffset > 0 && previewNavigation == null) previewNavigation = args.NavigationId;
+                previewNavigation ??= args.NavigationId;
                 return;
             }
             args.Cancel = true;
@@ -342,10 +341,16 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
         {
             if (disposed || previewNavigation != args.NavigationId) return;
             previewNavigation = null;
-            var position = restoreOffset;
-            restoreOffset = 0;
-            if (!args.IsSuccess || position <= 0 || current is not { } document ||
+            if (!args.IsSuccess)
+            {
+                rendered = null;
+                return;
+            }
+            if (current is not { } document ||
                 !Uri.TryCreate(core.Source, UriKind.Absolute, out var source) || !document.IsDocument(source)) return;
+            fragment = "";
+            var position = restoreOffset;
+            if (position <= 0) return;
             try
             {
                 await core.ExecuteScriptAsync($$"""
@@ -354,6 +359,7 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
                     """);
             }
             catch (Exception error) when (error is InvalidOperationException or COMException) { }
+            finally { if (current == document) restoreOffset = 0; }
         };
         core.NewWindowRequested += (_, args) =>
         {

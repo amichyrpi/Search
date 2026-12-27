@@ -12,7 +12,7 @@ internal static partial class SmokeTest
     {
         ExerciseLocalRasterAssets(token);
         await ExerciseMarkdownHistory(window, token);
-        await ExerciseMarkdownLifecycle(window, token);
+        await ExerciseMarkdownLifecycle(window, origin, token);
         await ExerciseMarkdownDialogs(window, token);
         var page = window.GetPage(window.Active!);
         var core = page.Core ?? throw new InvalidOperationException("The remote preview needs an initialized WebView2.");
@@ -145,7 +145,7 @@ internal static partial class SmokeTest
         }
     }
 
-    private static async Task ExerciseMarkdownLifecycle(BrowserWindow window, CancellationToken token)
+    private static async Task ExerciseMarkdownLifecycle(BrowserWindow window, string origin, CancellationToken token)
     {
         var previous = window.Active!;
         var enabled = window.Prefs.PreviewMarkdown;
@@ -192,6 +192,18 @@ internal static partial class SmokeTest
             await WaitForTitle(view, "Second");
             Check(window.Active == tab && tab.Url == secondUrl && closed.Title != "Second",
                 "Closing or superseding a pending local open keeps the newest file in its own tab.");
+            var preview = view.PreviewCore!;
+            Check(preview.Profile.IsInPrivateModeEnabled && !preview.Settings.IsScriptEnabled &&
+                !preview.Settings.IsWebMessageEnabled && !preview.Settings.AreHostObjectsAllowed,
+                "The local preview runs in a private WebView2 profile without a page script or host bridge.");
+            Check(await preview.ExecuteScriptAsync("""
+                (() => {
+                  const script = document.createElement('script');
+                  script.textContent = "document.body.dataset.ran = 'yes'";
+                  document.body.append(script);
+                  return !document.body.dataset.ran;
+                })()
+                """) == "true", "The local preview's own document cannot run a script.");
 
             var mode = VisualChildren(view).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Edit Markdown");
             var source = VisualChildren(view).OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Markdown source");
@@ -212,12 +224,63 @@ internal static partial class SmokeTest
             await WaitForTitle(view, "Latest");
             Check(view.HasChanges && source.Text == "# Latest", "A later draft replaces pending preview work.");
 
-            var body = string.Concat(Enumerable.Repeat("\n\nA paragraph to give the preview room to scroll.", 100));
+            foreach (var spelling in new[] { "\u00e9", "e\u0301" })
+            {
+                Toggle();
+                source.Text = $"# Unicode\n\n```\n{spelling}\n```";
+                Toggle();
+                await view.ShowPreview().WaitAsync(token);
+                var until = DateTime.UtcNow.AddSeconds(5);
+                while (await preview.ExecuteScriptAsync("document.querySelector('code')?.textContent") is not { } code ||
+                    JsonSerializer.Deserialize<string>(code) != spelling)
+                {
+                    Check(DateTime.UtcNow < until, "The local code preview changed the draft's Unicode spelling.");
+                    await Task.Delay(20, token);
+                }
+            }
+            var body = $"\n\n[Jump](#scroll-draft) [Open]({origin}/note-link)" +
+                string.Concat(Enumerable.Repeat("\n\nA paragraph to give the preview room to scroll.", 100));
             Toggle();
             source.Text = "# Scroll draft" + body;
             Toggle();
             await WaitForTitle(view, "Scroll draft");
-            var preview = view.PreviewCore!;
+            await ClickLink(0);
+            var anchorDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (!preview.Source.EndsWith("#scroll-draft", StringComparison.Ordinal))
+            {
+                Check(DateTime.UtcNow < anchorDeadline, "A local Markdown anchor stays inside the preview.");
+                await Task.Delay(20, token);
+            }
+            await ClickLink(1);
+            var linkDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (window.Active?.Url != origin + "/note-link")
+            {
+                Check(DateTime.UtcNow < linkDeadline, "An explicit HTTP link opens a Search tab from the isolated preview.");
+                await Task.Delay(20, token);
+            }
+            Check(window.CurrentMarkdown == null && tab.Url == secondUrl,
+                "The original Markdown tab and its file remain in place when a link opens.");
+            window.ExecuteCommand("closeTab");
+            window.Select(tab, focus: false);
+            await WaitForTitle(view, "Scroll draft");
+
+            async Task ClickLink(int index)
+            {
+                using var bounds = JsonDocument.Parse(await preview.ExecuteScriptAsync($$"""
+                    (() => {
+                      const link = document.querySelectorAll('main a')[{{index}}];
+                      link.scrollIntoView({block: 'center'});
+                      const bounds = link.getBoundingClientRect();
+                      return [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2];
+                    })()
+                    """));
+                var x = bounds.RootElement[0].GetDouble();
+                var y = bounds.RootElement[1].GetDouble();
+                foreach (var (type, buttons) in new[] { ("mousePressed", 1), ("mouseReleased", 0) })
+                    await preview.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", JsonSerializer.Serialize(
+                        new { type, x, y, button = "left", buttons, clickCount = 1 })).WaitAsync(token);
+            }
+
             var before = preview.Source;
             Check(await preview.ExecuteScriptAsync("window.scrollTo(0, 480); Math.abs(window.scrollY - 480) < 2") == "true",
                 "The local preview fixture must be scrollable before the width changes.");
@@ -247,8 +310,12 @@ internal static partial class SmokeTest
             Check(window.CurrentMarkdown == null, "Reload applies the disabled Markdown setting.");
             window.Prefs.PreviewMarkdown = true;
             window.ExecuteCommand("reload");
-            await WaitForTitle(await WaitForEditor(), "Second");
+            var reopened = await WaitForEditor();
+            await WaitForTitle(reopened, "Second");
+            var pending = reopened.ShowPreview(debounce: true);
             window.ExecuteCommand("closeTab");
+            await pending.WaitAsync(token);
+            Check(reopened.PreviewCore == null, "Closing the native note cancels pending preview rendering.");
         }
         finally
         {
@@ -325,13 +392,14 @@ internal static partial class SmokeTest
 
             Click(edit);
             source.Text = draft;
-            Check(source.Focus(), "Editing the note gives the source editor keyboard focus.");
+            var sourceFocused = source.IsKeyboardFocused;
+            Check(!window.IsActive || sourceFocused, "Editing the note gives the active window's source editor keyboard focus.");
             foreach (var key in new[] { Key.W, Key.R })
             {
                 Check(window.RunShortcut(key, ModifierKeys.Control), $"The dirty document handles Ctrl+{key}.");
                 await Idle(window, token);
                 Check(window.Active == tab && window.CurrentMarkdown == view && tab.Url == address &&
-                    source.IsKeyboardFocused && source.Text == draft && view.HasChanges &&
+                    source.IsKeyboardFocused == sourceFocused && source.Text == draft && view.HasChanges &&
                     File.ReadAllText(path) == saved, $"Cancel on Ctrl+{key} preserves the same draft, focus and file.");
             }
             Check(reviewPrompts == 2, "Close and reload each show one save prompt.");
@@ -399,6 +467,7 @@ internal static partial class SmokeTest
         var index = Path.Combine(folder.FullName, "index.html");
         var first = Path.Combine(folder.FullName, "note.md");
         var second = Path.Combine(folder.FullName, "next.markdown");
+        var anchored = Path.Combine(folder.FullName, "anchors.md");
         var invalid = Path.Combine(folder.FullName, "invalid.md");
         var copy = Path.Combine(folder.FullName, "renamed.md");
 
@@ -455,6 +524,44 @@ internal static partial class SmokeTest
             await WaitFor(page, "/start.html", token);
             Check(!window.CanStep(false), "Following a different WebView2 link clears the old Forward path.");
 
+            var anchors = "# First target\n\n" + string.Concat(Enumerable.Repeat("A paragraph to give the preview room to scroll.\n\n", 80)) +
+                "## Second target\n\n" + string.Concat(Enumerable.Repeat("More content follows the second heading.\n\n", 24));
+            File.WriteAllText(anchored, anchors);
+            var firstAnchor = new Uri(anchored).AbsoluteUri + "#first-target";
+            var lastAnchor = new Uri(anchored).AbsoluteUri + "#second-target";
+            window.Navigate(firstAnchor);
+            await WaitForAnchor(firstAnchor, "first-target", scrolls: false);
+            window.Navigate(lastAnchor);
+            await WaitForAnchor(lastAnchor, "second-target", scrolls: true);
+            window.ExecuteCommand("back");
+            await WaitForAnchor(firstAnchor, "first-target", scrolls: false);
+            window.ExecuteCommand("reload");
+            await WaitForAnchor(firstAnchor, "first-target", scrolls: false);
+            Check(window.CanStep(false), "Reloading a local anchor preserves Forward to the next anchor.");
+            window.ExecuteCommand("forward");
+            await WaitForAnchor(lastAnchor, "second-target", scrolls: true);
+
+            async Task WaitForAnchor(string address, string fragment, bool scrolls)
+            {
+                var until = DateTime.UtcNow.AddSeconds(8);
+                while (true)
+                {
+                    var core = window.CurrentMarkdown?.PreviewCore;
+                    if (window.Active?.Url == address && core != null &&
+                        await core.ExecuteScriptAsync($$"""
+                            location.hash === '#{{fragment}}' && document.getElementById('{{fragment}}') !== null &&
+                            {{(scrolls ? "scrollY > 300" : "scrollY < 60")}}
+                            """) == "true") return;
+                    if (DateTime.UtcNow >= until)
+                    {
+                        var status = core == null ? "No preview" : await core.ExecuteScriptAsync("[location.href,scrollY,document.title]");
+                        throw new InvalidOperationException($"The local Markdown preview did not open and scroll to {address}. " +
+                            $"Active URL: {window.Active?.Url}. Preview: {status}.");
+                    }
+                    await Task.Delay(20, token);
+                }
+            }
+
             Check(!window.DropMarkdown(new DataObject(DataFormats.FileDrop, new[] { index })),
                 "The Markdown file handler leaves unrelated drops alone.");
             Check(window.DropMarkdown(new DataObject(DataFormats.FileDrop, new[] { first })), "Dropping a Markdown file opens a new tab.");
@@ -485,7 +592,7 @@ internal static partial class SmokeTest
         {
             window.Prefs.PreviewMarkdown = enabled;
             window.Select(previous);
-            foreach (var path in new[] { start, index, first, second, invalid, copy }) File.Delete(path);
+            foreach (var path in new[] { start, index, first, second, anchored, invalid, copy }) File.Delete(path);
             folder.Delete();
         }
     }

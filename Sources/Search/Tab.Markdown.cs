@@ -71,7 +71,8 @@ internal sealed partial class BrowserWindow
         if (web.ContainsKey(tab.Id) || !Uri.TryCreate(tab.Url, UriKind.Absolute, out var address) || !address.IsFile)
             return null;
         var state = MarkdownFor(tab);
-        if (state.Document != address)
+        // Uri.Equals ignores fragments, but each preview address has its own anchor and history entry.
+        if (state.Document?.AbsoluteUri != address.AbsoluteUri)
         {
             if (!AcceptsMarkdown(address)) return null;
             state.Document = address;
@@ -94,7 +95,7 @@ internal sealed partial class BrowserWindow
             if (!StillHere(tab, state, generation)) return;
             if (Active == tab) DrawChrome();
             var file = await Task.Run(() => LocalText.Read(address.LocalPath));
-            if (!StillHere(tab, state, generation) || state.Document != address) return;
+            if (!StillHere(tab, state, generation) || state.Document?.AbsoluteUri != address.AbsoluteUri) return;
             var view = new LocalMarkdownView(this, app, tab, file, address.Fragment);
             view.PreviewMouseDown += (_, _) => FocusPane(tab);
             view.GotKeyboardFocus += (_, _) => FocusPane(tab);
@@ -165,7 +166,7 @@ internal sealed partial class BrowserWindow
         var history = await Snapshot(page);
         if (!StillHere(tab, state, generation) || page.IsDisposed || page.MarkdownNavigationId != navigation) return;
         foreach (var address in history.Back) state.Back.Push(address);
-        if (history.Current == target)
+        if (history.Current?.AbsoluteUri == target.AbsoluteUri)
         {
             // Reloading a raw .md file after turning the preview on keeps both directions.
             foreach (var address in history.Forward) state.Forward.Push(address);
@@ -189,7 +190,7 @@ internal sealed partial class BrowserWindow
         if (!markdownStates.TryGetValue(tab, out var state)) return false;
         if (state.Document is { } previous)
         {
-            if (previous == target)
+            if (previous.AbsoluteUri == target.AbsoluteUri)
             {
                 DismissOverlay();
                 return ReloadMarkdown();

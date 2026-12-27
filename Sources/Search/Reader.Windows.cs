@@ -20,8 +20,8 @@ internal sealed partial class TabPage
     {
         if (reading != null) return reading.Close(readerControls?.IsKeyboardFocusWithin == true);
         if (openingReader != null) return openingReader;
-        if (Core is not { IsSuspended: false } core || Source is not { Scheme: "https" or "http" } source ||
-            !string.IsNullOrEmpty(source.UserInfo)) return Task.CompletedTask;
+        if (Core is not { IsSuspended: false } core || Source is not { } source ||
+            !MarkdownDocument.IsLink(source)) return Task.CompletedTask;
         var session = new ReaderSession(this, core, source, core.Source, ++readerGeneration);
         return openingReader = OpenReader(session);
     }
@@ -289,7 +289,7 @@ internal sealed partial class TabPage
             context = world.RootElement.GetProperty("executionContextId").GetInt32();
             var prefs = page.app.Prefs;
             object? twin = null;
-            if (Current && prefs.ReadsTwins)
+            if (Current && prefs.ReadsTwins && source.Scheme is "http" or "https")
             {
                 try { twin = await FindTwin(); }
                 catch (Exception error) when (ReaderError(error)) { }
