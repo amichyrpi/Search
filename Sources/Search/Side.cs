@@ -336,6 +336,7 @@ internal sealed partial class BrowserWindow
             DockPanel.SetDock(spaces, Prefs.SpaceButtons ? Dock.Right : Dock.Left);
             strip.Children.Add(spaces);
         }
+        AddUpdateNotice(strip, strip: true);
         var tabs = MakeTabList(horizontal: true, out var end);
         strip.Children.Add(tabs);
         // The tint and drag surface run edge to edge. Only the controls are inset.
@@ -520,6 +521,7 @@ internal sealed partial class BrowserWindow
         }
         DockPanel.SetDock(foot, Dock.Bottom);
         sidebar.Children.Add(foot);
+        AddUpdateNotice(sidebar, strip: false);
         AddPlayerRows();
         sidebar.Children.Add(MakeTabList(horizontal: false, out _));
 

@@ -22,6 +22,7 @@ internal sealed partial class WpfSettings
     {
         var updates = app.Updates;
         var panel = new StackPanel { MaxWidth = 283 };
+        AutomationProperties.SetAutomationId(panel, "updates.version");
         var status = Design.Text("", "Muted", 12);
         status.TextWrapping = TextWrapping.Wrap;
         var actions = new WrapPanel();
@@ -31,10 +32,14 @@ internal sealed partial class WpfSettings
         {
             var state = updates.State;
             status.Text = state.Message;
+            if (updates.HasProvider && !state.IsBusy && state.Stage != UpdateStage.Ready)
+                status.Text += state.LastChecked is { } last
+                    ? $" Last checked {last.LocalDateTime:g}. Checks hourly." : " Checks hourly.";
             actions.Children.Clear();
             if (!updates.HasProvider || state.IsBusy) return;
             if (state.CanInstall) ActionButton("Install update", () => _ = updates.InstallAsync());
-            else if (state.Stage != UpdateStage.Ready) ActionButton("Check for updates", () => _ = updates.CheckAsync());
+            else if (state.Stage == UpdateStage.Ready) ActionButton("Restart", app.ActOnUpdate);
+            else ActionButton("Check for updates", () => _ = updates.CheckAsync());
             if (updates.ShouldShowNotice) ActionButton("Dismiss notice", app.DismissUpdateNotice);
         }
         void ActionButton(string name, Action action)

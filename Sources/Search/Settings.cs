@@ -1001,7 +1001,7 @@ internal sealed partial class WpfSettings : UserControl
                     Row("Found something wrong?", Design.Button("Send Feedback", "Send Feedback", browser.WriteFeedback, "Tile"));
                 AddOptInSettings(Found);
                 Section("Updates", "\uE895");
-                if (Found("Windows updates update distribution available version check auto install updates.auto updates.notice"))
+                if (Found("Windows updates update distribution available version check auto install updates.version updates.auto updates.notice"))
                     AddUpdateSettings();
                 if (app.Updates.SupportsAutomaticInstall)
                     Toggle("Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,

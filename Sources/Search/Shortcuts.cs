@@ -813,8 +813,8 @@ internal sealed partial class BrowserWindow
             .. (Prefs.EnableDeveloperTools ? new (string, Action?)[] {
                 ("Web Inspector", ToggleWebInspector), ("Show web console", ShowWebConsole),
                 ("Inspect element", InspectWebElement) } : []),
-            .. (app.Updates.ShouldShowNotice ? new (string, Action?)[] {
-                ("Search update…", () => ShowSettingsCategory("About")) } : []),
+            .. (app.Updates.State.Stage == UpdateStage.Ready || app.Updates.State.CanInstall ? new (string, Action?)[] {
+                (app.Updates.State.CanInstall ? "Install update" : "Restart to update", app.ActOnUpdate) } : []),
             ("Settings", OpenSettings),
             ("What's New…", OpenWhatsNew),
             ("Welcome…", ShowWelcome),

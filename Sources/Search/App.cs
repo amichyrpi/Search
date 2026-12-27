@@ -108,7 +108,18 @@ internal sealed partial class App : Application
 
             var app = new App(store, target, test);
             _ = app.ListenAsync(pipe);
-            return app.Run();
+            var exitCode = app.Run();
+            if (app.restartTarget != null && exitCode == 0)
+            {
+                // Release the single-instance lock before activating the updated package.
+                instance.Dispose();
+                try { Process.Start(new ProcessStartInfo(app.restartTarget) { UseShellExecute = true }); }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    MessageBox.Show("The update is ready. Open Search again from Start.", "Search");
+                }
+            }
+            return exitCode;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or TimeoutException)
         {
@@ -446,7 +457,9 @@ internal sealed partial class App : Application
         return menu;
     }
 
-    internal async void ExitSearch()
+    internal void ExitSearch() => ExitSearch(null);
+
+    private async void ExitSearch(string? restart)
     {
         if (exiting || quitting) return;
         if (!ShouldQuit(Fetches.ActiveCount, front is { IsVisible: true } ? front : null)) return;
@@ -455,6 +468,14 @@ internal sealed partial class App : Application
         await SaveSessionSignIns(all: true);
         foreach (var window in LittleWindows()) window.RememberLittleFrame();
         Save();
+        if (restart != null && (dataFailure != null || Fetches.ActiveCount > 0 ||
+            windows.Any(window => window.HasUnsavedUpdateDocuments)))
+        {
+            quitting = false;
+            front?.Status("Finish downloads and save your work before restarting Search.");
+            return;
+        }
+        restartTarget = restart;
         exiting = true;
         Shutdown();
     }

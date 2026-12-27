@@ -9,6 +9,22 @@ namespace Search.Windows;
 internal sealed partial class App
 {
     private WindowsUpdater? updates;
+    private string? restartTarget;
+
+    internal void ActOnUpdate()
+    {
+        if (Updates.State.CanInstall) { _ = Updates.InstallAsync(); return; }
+        if (Updates.State.Stage != UpdateStage.Ready || IsTest) return;
+        if (PrepareUpdate() is { } problem) { front?.Status(problem); return; }
+        // The old package path may disappear at shutdown. Activate the registered
+        // application identity, never an executable or a URL supplied by an update.
+        try { ExitSearch(@"shell:AppsFolder\" + AppInfo.Current.AppUserModelId); }
+        catch (Exception error) when (WindowsUpdateSources.IsProviderError(error))
+        {
+            front?.Status("The update is ready. Reopen Search from Start to use it.");
+        }
+    }
+
     private DispatcherTimer? updateTimer;
 
     internal WindowsUpdater Updates => updates ??= new WindowsUpdater(() => Prefs,
