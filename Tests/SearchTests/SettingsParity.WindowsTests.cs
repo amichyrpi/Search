@@ -335,7 +335,9 @@ internal static partial class SmokeTest
             Check(Named<CheckBox>("Mission Control for peeks").IsEnabled && Named<CheckBox>("Peek stays with its tab").IsEnabled,
                 "Pin peeks also enable the two dependent controls.");
 
-            Check(VisualChildren(WithId<StackPanel>("mouse.habits")).OfType<CheckBox>().Count() == 8 &&
+            var habits = WithId<StackPanel>("mouse.habits");
+            Check(VisualChildren(habits).OfType<CheckBox>().Count() == 11 &&
+                VisualChildren(habits).Contains(WithId<StackPanel>("bookmarks.fromMenu")) &&
                 VisualChildren(WithId<StackPanel>("bookmarks.fromMenu")).OfType<CheckBox>()
                     .Select(AutomationProperties.GetName).SequenceEqual(["Bookmark", "Go to selected address", "Open in another browser"]),
                 "The keyboard and mouse panel groups eight habits and the three contextual actions.");

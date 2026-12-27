@@ -37,6 +37,7 @@ internal sealed partial class WpfSettings : UserControl
     private string current = "General";
     private string renderedQuery = "";
     private readonly bool hasEarlierPinPreviewChoice;
+    private readonly bool hasEarlierSwipeHistoryChoice;
     private readonly HashSet<string> expandedHelp = new();
     private Preferences Prefs => app.Prefs;
     private static readonly (string Name, string Icon)[] Categories =
@@ -53,6 +54,7 @@ internal sealed partial class WpfSettings : UserControl
         this.app = app;
         this.browser = browser;
         hasEarlierPinPreviewChoice = !Prefs.PinPreviews;
+        hasEarlierSwipeHistoryChoice = !Prefs.HoldsSwipeHistory;
         if (PageNames.Contains(Prefs.SettingsPage)) current = Prefs.SettingsPage;
         FontFamily = Design.SmallText;
         SnapsToDevicePixels = true;
@@ -499,12 +501,18 @@ internal sealed partial class WpfSettings : UserControl
                     }
                     Choice("Open Downloads", Prefs.DownloadsOpening, value => Prefs.DownloadsOpening = value);
                     Toggle("Preview Markdown files", Prefs.PreviewMarkdown, value => Prefs.PreviewMarkdown = value);
+                    Section("Your earlier choices", "clock.arrow.circlepath");
                     if (hasEarlierPinPreviewChoice && Found($"{PinPreviewTitle} earlier choices retired pins.preview"))
                     {
-                        Section("Your earlier choices", "clock.arrow.circlepath");
                         Row(PinPreviewTitle, TabLineToggle(new("earlier.pins.preview", PinPreviewTitle, Prefs.PinPreviews,
                             value => Prefs.PinPreviews = value, "")),
                             presentation: ("rectangle.on.rectangle", "On by default. Search keeps your earlier choice."));
+                    }
+                    if (hasEarlierSwipeHistoryChoice && Found($"{SwipeHistoryTitle} earlier choices retired {Swipe.HistoryKey}"))
+                    {
+                        Row(SwipeHistoryTitle, TabLineToggle(new("earlier." + Swipe.HistoryKey, SwipeHistoryTitle,
+                            Prefs.HoldsSwipeHistory, value => Prefs.HoldsSwipeHistory = value, "")),
+                            presentation: ("hand.draw", "On by default. Search keeps your earlier choice."));
                     }
                 });
                 break;
@@ -755,7 +763,6 @@ internal sealed partial class WpfSettings : UserControl
                     "hidden out of sight video");
                 Toggle("Show YouTube’s Skip Ad in floating video", Prefs.FloatYouTubeSkipAd, value => Prefs.FloatYouTubeSkipAd = value);
                 Toggle("Minimize the floating video", Prefs.FloatMinimizes, value => Prefs.FloatMinimizes = value);
-                Toggle("Flick the floating video to a corner", Prefs.FloatFlicks, value => Prefs.FloatFlicks = value);
                 Toggle("Google Meet mini window", Prefs.MeetPiP, value => Prefs.MeetPiP = value);
                 Toggle("Space and arrow keys control videos", Prefs.VideoKeys, value => Prefs.VideoKeys = value, "video keyboard spacebar seek");
                 Section("Pages", "\uE7C3");
@@ -912,9 +919,6 @@ internal sealed partial class WpfSettings : UserControl
                 Button("Reset all site permissions", "Reset permissions", () => _ = ResetPermissions());
                 break;
             case "Keyboard & Mouse":
-                Section("Touchpad", "\uE815");
-                Toggle("Hold a swipe to pick from history", Prefs.HoldsSwipeHistory, value => Prefs.HoldsSwipeHistory = value,
-                    "gesture trackpad touchpad back forward");
                 Section("Mouse and trackpad", "\uE962");
                 Toggle("Peek at a link", Prefs.PeekLinks, value => { Prefs.PeekLinks = value; Render(); },
                     "peek at links preview shift click middle click");

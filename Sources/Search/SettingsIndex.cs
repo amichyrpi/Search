@@ -168,6 +168,7 @@ internal sealed partial class WpfSettings
             var titled = group.Title.Length != 0;
             var widePanel = group.Advanced && (page == "Tabs" && group.Title is TabMarksTitle or TabClickTitle or TabCloseTitle ||
                 page == "Appearance" && group.Title is MotionTitle or InspectorTitle or ColumnTitle ||
+                page == "Keyboard & Mouse" && group.Title == MouseHabitsTitle ||
                 page == "Browsing" && group.Title == PageExtras);
             var title = group.Title;
             if (searching) title = titled && page != group.Title ? $"{page}  ›  {group.Title}" : page;
@@ -241,6 +242,10 @@ internal sealed partial class WpfSettings
     }
 
     private const string PinPreviewTitle = "Preview pins on hover";
+    private const string MouseHabitsTitle = "Mouse and key habits";
+    private const string ContextMenuTitle = "In the right-click menu";
+    private const string SwipeHistoryTitle = "Hold a swipe to pick from history";
+    private const string SwipeTapsTitle = "Trackpad taps on back and forward swipes";
 
     // Find-only entries describe existing gestures and commands. The release
     // collects them in a separate card after the matching settings.
@@ -276,6 +281,11 @@ internal sealed partial class WpfSettings
             "pins.numberBack ctrl 1 toggle");
         Note("Browsing", "note.links", "Show where links go", "link",
             "Rest the pointer on a link to see its address at the bottom of the page", "links.show hover status bar");
+        Note("Keyboard & Mouse", Swipe.HistoryKey, SwipeHistoryTitle, "hand.draw",
+            "Keep your fingers down after swiping back or forward, then move up or down to pick a page",
+            "gesture trackpad touchpad");
+        Note("Browsing", "note.flick", "Flick the floating video to a corner", "hand.raised.fingers.spread",
+            "Two fingers send the floating video to the corner they point at", "float.flicks gesture trackpad touchpad");
         if (notes.Children.Count == 0) return;
         var heading = Caption("Always on, nothing to set", "checkmark.circle");
         heading.Margin = new Thickness(2, 0, 0, 8);
@@ -1006,7 +1016,18 @@ internal sealed partial class WpfSettings
 
     private void AddMouseHabits(string query, Func<string, bool> found)
     {
-        AddSwitchPanel("mouse.habits", "Mouse and key habits", query, found,
+        TabSettingLine[] menu =
+        [
+            new("menu.bookmark", "Bookmark", Prefs.BookmarksFromMenu,
+                value => Prefs.BookmarksFromMenu = value, "bookmark page context menu tabs favorite save page"),
+            new("menu.goToSelection", "Go to selected address", Prefs.GoToSelection,
+                value => Prefs.GoToSelection = value, "open address selected text selection url domain",
+                More: "Go to opens an address in selected text in a new tab."),
+            new("menu.otherBrowsers", "Open in another browser", Prefs.OffersOtherBrowsers,
+                value => Prefs.OffersOtherBrowsers = value, "chrome edge firefox hand off open link tab bookmark",
+                More: "Send just the web address to the browser you pick. Private tabs never offer this command.")
+        ];
+        var showHabits = AddSwitchPanel("mouse.habits", MouseHabitsTitle, query, found,
         [
             new("keys.backspaceBack", "Backspace goes back", Prefs.BackspaceGoesBack,
                 value => Prefs.BackspaceGoesBack = value, "delete key back previous page go back shift history keyboard",
@@ -1017,26 +1038,32 @@ internal sealed partial class WpfSettings
                 value => Prefs.EscapeStopsLoading = value, "esc stop loading cancel keyboard"),
             new("media.keepKeys", "Keep media keys on a paused tab", Prefs.KeepsMediaKeys,
                 value => Prefs.KeepsMediaKeys = value, "pause play music audio"),
-            new("swipe.taps", "Trackpad taps on back and forward swipes", Prefs.SwipeTaps,
-                value => Prefs.SwipeTaps = value, "gesture touchpad haptic feedback"),
+            new(Swipe.TapsKey, SwipeTapsTitle, Prefs.SwipeTaps,
+                value => Prefs.SwipeTaps = value, "gesture touchpad haptic feedback force touch click vibration",
+                More: "Turning off taps keeps back and forward swipes working without touchpad feedback."),
             new("autoscroll", "Scroll with the middle button", Prefs.AutoScroll,
                 value => Prefs.AutoScroll = value, "autoscroll middle click wheel"),
             new("wheel.smooth", "Smooth scrolling with a mouse wheel", Prefs.WheelGlides,
                 value => Prefs.WheelGlides = value, "wheel smooth notch logitech jumpy choppy"),
             new("wheel.zoom", "Zoom with Ctrl and the mouse wheel", Prefs.WheelZoom,
                 value => Prefs.WheelZoom = value, "scroll bigger smaller ctrl")
-        ]);
-        AddSwitchPanel("bookmarks.fromMenu", "In the right-click menu", query, found,
-        [
-            new("menu.bookmark", "Bookmark", Prefs.BookmarksFromMenu,
-                value => Prefs.BookmarksFromMenu = value, "bookmark page context menu tabs favorite save page"),
-            new("menu.goToSelection", "Go to selected address", Prefs.GoToSelection,
-                value => Prefs.GoToSelection = value, "open address selected text selection url domain",
-                More: "Go to opens an address in selected text in a new tab."),
-            new("menu.otherBrowsers", "Open in another browser", Prefs.OffersOtherBrowsers,
-                value => Prefs.OffersOtherBrowsers = value, "chrome edge firefox hand off open link tab bookmark",
-                More: "Send just the web address to the browser you pick. Private tabs never offer this command.")
-        ], words: "right click context menu");
+        ], lastLine: MenuLines);
+        if (!showHabits)
+            AddSwitchPanel("bookmarks.fromMenu", ContextMenuTitle, query, found,
+                menu, words: "right click context menu", withinSection: true);
+
+        StackPanel MenuLines()
+        {
+            var panel = new StackPanel { Children = { Design.Text(ContextMenuTitle, "Muted", 12) } };
+            AutomationProperties.SetAutomationId(panel, "bookmarks.fromMenu");
+            foreach (var line in menu)
+            {
+                var row = TabLine(line);
+                row.Margin = new Thickness(0, 6, 0, 0);
+                panel.Children.Add(row);
+            }
+            return panel;
+        }
     }
 
     private void AddSpaceSettings(string query, Func<string, bool> found)
@@ -1242,10 +1269,11 @@ internal sealed partial class WpfSettings
     }
 
     private bool AddSwitchPanel(string key, string title, string query, Func<string, bool> found,
-        IReadOnlyList<TabSettingLine> lines, Func<FrameworkElement>? choices = null, string words = "", Func<FrameworkElement>? lastLine = null)
+        IReadOnlyList<TabSettingLine> lines, Func<FrameworkElement>? choices = null, string words = "",
+        Func<FrameworkElement>? lastLine = null, bool withinSection = false)
     {
         var (icon, detail) = RowPresentation(title);
-        if (choices == null) Section(title, icon);
+        if (choices == null && !withinSection) Section(title, icon);
         var showPanel = query.Length == 0 || found($"{title} {detail} {key} {words}");
         if (showPanel)
         {
@@ -1552,8 +1580,9 @@ internal sealed partial class WpfSettings
         "Clicks on pins" => ("\uE718", "Ctrl-click opens a tab, and links from a pin open beside it"),
         "Peek into folded folders and groups" => ("\uE8B7", "Rest the pointer on a folded folder or tab group for a list of its pages"),
         "The Ctrl+T field" => ("\uE721", "Position, bookmarks and open tabs"),
-        "Mouse and key habits" => ("\uE962", "Backspace, swipe taps, middle-button scrolling and the mouse wheel"),
-        "In the right-click menu" => ("\uE8A1", "Bookmark, go to a selected address or open a link, tab or bookmark in another browser"),
+        MouseHabitsTitle => ("\uE962", "Backspace, swipe taps, middle-button scrolling, a smooth wheel and menu extras"),
+        SwipeTapsTitle => ("hand.tap", "A tap when a swipe is far enough to go, a lighter one when it steps back"),
+        ContextMenuTitle => ("\uE8A1", "Bookmark, go to a selected address or open a link, tab or bookmark in another browser"),
         TabClickTitle => ("\uE962", "Rename tabs, copy selected addresses, or maximize from beside the tabs"),
         TabSleepTitle => ("\uE708", "A resting tab lets its page go and comes back where you left it"),
         SelfSavingSleepTitle => ("\uE8A5", "Docs, Sheets and Slides can sleep even with something typed in them"),

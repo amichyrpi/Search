@@ -72,7 +72,7 @@ internal sealed partial class TabPage : IDisposable
         AttachPullRequestStatus();
         Profile = App.ProfileName(profile);
         IsPeek = isPeek;
-        AttachSwipe();
+        owner.EnsureSwipeInput();
         if (!IsPeek) Tab.SoundChanged += PlayerSoundChanged;
         runtimeProfile = inheritedProfile ?? (tab.Private ? "Private-" + tab.Id.ToString("N") : Profile);
         navigateWhenReady = !popup;
@@ -87,6 +87,11 @@ internal sealed partial class TabPage : IDisposable
         };
         control.PreviewMouseWheel += (_, args) =>
         {
+            if (PickingSwipeHistory && !Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            {
+                args.Handled = true;
+                return;
+            }
             if (!Tab.Private && !this.owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile, scroll: true);
             if (TryWheelZoom(args.Delta, Keyboard.Modifiers, args.StylusDevice is not null)) args.Handled = true;
             else if (TryGlide(args)) args.Handled = true;

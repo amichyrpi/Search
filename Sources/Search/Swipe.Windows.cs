@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Windows.Automation;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
@@ -58,15 +59,6 @@ internal sealed partial class TabPage
     private PageSwipe? pageSwipe;
     private Border? swipeOverlay;
 
-    private void AttachSwipe()
-    {
-        owner.EnsureSwipeInput();
-        control.PreviewMouseWheel += (_, args) =>
-        {
-            if (pageSwipe?.PickingHistory == true && !Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) args.Handled = true;
-        };
-    }
-
     private async Task InstallSwipe(CoreWebView2 core)
     {
         await core.AddScriptToExecuteOnDocumentCreatedAsync(SwipeScrollWatch.Replace("__SEARCH_SWIPE__", SwipeScriptName));
@@ -84,11 +76,11 @@ internal sealed partial class TabPage
 
     private string SwipeScriptName => "__searchSwipe" + channel;
 
-    internal void StartSwipe(Point screen)
+    internal void StartSwipe(Point screen, Action<bool>? tap = null)
     {
         CancelSwipe();
         if (Core is { } core && control.IsVisible && !pointerLocked)
-            pageSwipe = new(this, core, control.PointFromScreen(screen));
+            pageSwipe = new(this, core, control.PointFromScreen(screen), tap ?? SwipeHaptics.Play);
     }
 
     internal void MoveSwipe(double x, double y, double scale) => pageSwipe?.Move(x, y, scale);
@@ -96,6 +88,8 @@ internal sealed partial class TabPage
     internal void FinishSwipe() => pageSwipe?.Finish();
 
     internal void CancelSwipe() => pageSwipe?.Cancel();
+
+    private bool PickingSwipeHistory => pageSwipe?.PickingHistory == true;
 
     internal SwipeAction SwipeDestination(bool back) => Core is { } core
         ? Swipe.Destination(back, core.CanGoBack, core.CanGoForward, owner.CanSwipeClose(this))
@@ -178,6 +172,7 @@ internal sealed partial class TabPage
                 VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
                 Margin = new Thickness(12), Padding = new Thickness(8), CornerRadius = new CornerRadius(8)
             };
+            AutomationProperties.SetAutomationId(swipeOverlay, "SwipeHistoryOverlay");
             Design.Use(swipeOverlay, Border.BackgroundProperty, "Ground");
             container.Children.Add(swipeOverlay);
         }
@@ -206,7 +201,7 @@ internal sealed partial class TabPage
         swipeOverlay.Child = list;
     }
 
-    private sealed class PageSwipe(TabPage page, CoreWebView2 core, Point point)
+    private sealed class PageSwipe(TabPage page, CoreWebView2 core, Point point, Action<bool> tap)
     {
         private readonly SwipePull pull = new(Environment.TickCount64);
         private readonly long started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 40;
@@ -218,8 +213,9 @@ internal sealed partial class TabPage
         private int shownPick = -1;
         private int armVersion;
 
-        private bool Current => page.pageSwipe == this && page.Core == core && page.control.IsVisible && page.owner.IsActive;
-        internal bool PickingHistory => !ended && Current && history.Length >= 2 && page.app.Prefs.HoldsSwipeHistory;
+        // The native source starts gestures only on the active window and cancels on deactivation.
+        private bool Current => page.pageSwipe == this && page.Core == core && page.control.IsVisible;
+        internal bool PickingHistory => Current && history.Length >= 2 && page.app.Prefs.HoldsSwipeHistory;
 
         internal void Move(double x, double y, double scale)
         {
@@ -293,6 +289,7 @@ internal sealed partial class TabPage
             var entries = await page.ReadSwipeHistory(back);
             if (ended || !Current || version != armVersion || !page.app.Prefs.HoldsSwipeHistory || !pull.OpenHistory(entries.Length)) return;
             history = entries;
+            page.StopWheelGlide();
             Tap(true);
             Update();
         }
@@ -303,11 +300,14 @@ internal sealed partial class TabPage
             if (!Current || pull.Back is not bool back || !pull.Commits(Environment.TickCount64)) { Cancel(); return; }
             ended = true;
             StopHold();
-            // Chromium can dispatch a wheel event or its scroll after lift.
-            await Task.Delay(48);
-            if (!Current || await page.SwipePageClaimed(point, back, started) || !Current) { Cancel(); return; }
-            var picked = history.Length > 0 && page.app.Prefs.HoldsSwipeHistory ? history[pull.Picked] : null;
-            if (shownArmed != true && picked == null) Tap(true);
+            var picked = PickingHistory ? history[pull.Picked] : null;
+            if (picked == null)
+            {
+                // Chromium can dispatch a wheel event or its scroll after lift.
+                await Task.Delay(48);
+                if (!Current || await page.SwipePageClaimed(point, back, started) || !Current) { Cancel(); return; }
+                if (shownArmed != true && pull.Armed) Tap(true);
+            }
             Cancel();
             if (picked == null) page.CommitSwipe(back);
             else await page.GoToSwipeHistory(picked);
@@ -332,7 +332,7 @@ internal sealed partial class TabPage
 
         private void Tap(bool firm)
         {
-            if (page.app.Prefs.SwipeTaps) SwipeHaptics.Play(firm);
+            if (page.app.Prefs.SwipeTaps) tap(firm);
         }
     }
 
