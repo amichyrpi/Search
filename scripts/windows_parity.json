@@ -86,7 +86,7 @@
     ],
     "Sources/Search/EngineSuggest.swift": [
       "Partial",
-      "EngineSuggest.cs implements the eight endpoints, private and sensitive input exclusions, 120 ms delay, 800 ms timeout, cancellation, six-result parser and cookie-free requests. Swift per-profile proxy routing and diagnostics remain."
+      "EngineSuggestTests.cs and SearchRequests.WindowsTests.cs verify eight endpoints, private and sensitive input exclusions, 120 ms delay, bounded timeout, cancellation and profile proxy routing without cookies or referrers. Full diagnostics remain."
     ],
     "Sources/Search/Fuzzy.swift": [
       "Verified",
@@ -146,7 +146,7 @@
     ],
     "Sources/Search/Profiles.swift": [
       "Partial",
-      "Profiles.cs supports create, open, rename, reordering and deletion. ProfileRemoval.WindowsTests.cs verifies WebView2 store removal and retry. Closed profiles still need durable discovery."
+      "Profiles.cs and Profiles.Stored.cs handle profile names, order, home, independent data stores, closed profile layouts and deletion. The real desktop fixtures cover live and dormant profiles and delayed cleanup. Direct migration from macOS profile files remains."
     ],
     "Sources/Search/TabSwitcher.swift": [
       "Partial",
@@ -809,8 +809,8 @@
       "AddressTests.cs, WindowsSmoke.cs and ReturnTakesTopTests.cs check typed files, rejection rules, chip priority, protocol filtering, Unicode display and copying. A real symlink needs Windows link privileges. Handler selection uses test doubles."
     ],
     "Sources/Search/SiteSearch.swift": [
-      "Partial",
-      "SiteSearch.cs, SiteSearch.generated.cs and Tab.cs implement 16 localized site searches, aliases, ranking, past searches and same-site OpenSearch discovery with capped storage and history clearing. Per-profile proxy routing remains."
+      "Verified",
+      "SiteSearch.cs, SiteSearch.generated.cs, Tab.cs and SearchRequests.Windows.cs cover the release aliases, personal-only OpenSearch discovery, same-site HTTPS redirects, bounded XML, visits, ranking, history clearing and requests through WebView2 profile routes. SiteSearchTests.cs and SearchRequests.WindowsTests.cs exercise the behavior."
     ],
     "Tests/SearchTests/BookmarksAfterHistoryTests.swift": [
       "Verified",
@@ -2311,8 +2311,8 @@
       "SpacesToggle.WindowsTests.cs exercises the setting, switches windows to the recorded home even after reordering and retains parked tabs across disable, enable and session restore. Ctrl+K excludes parked spaces with Spaces off. WindowsSpacesSmoke.cs covers the enabled controls and shortcuts."
     ],
     "profiles": [
-      "Partial",
-      "Creation, switching, renaming and reordering are implemented. ProfileRemoval.WindowsTests.cs exercises deletion of both regular and isolated sign-in stores, archive locks and retained profiles. Discovery after clearing history remains."
+      "Verified",
+      "RoutingVisuals.WindowsTests.cs checks order and routing. Profiles.WindowsTests.cs reopens a named, closed profile through Settings with history disabled, preserves selection and the moved home, and deletes it. ProfileRemoval.WindowsTests.cs covers locked files, pending deletion, both WebView2 stores and isolation."
     ],
     "profiles.extensions": [
       "Partial",
@@ -3197,8 +3197,8 @@
       "HistoryScopeTests.cs, HistoryCache.WindowsTests.cs, HistoryRefresh.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover scoped visits, migration, selection, restoration, archive and recent entries."
     ],
     "Search engines, suggestions and site keywords": [
-      "Partial",
-      "The release engine and site tables now generate C# directly. Windows tests cover private exclusions, suggestion selection, site shortcuts, result ordering and HTTPS OpenSearch descriptions. Profile-specific request routing remains."
+      "Verified",
+      "EngineSuggestTests.cs, SiteSearchTests.cs and KeywordAddressTests.cs cover the release tables, provider selection, templates, private exclusions and discovery. SearchRequests.WindowsTests.cs verified profile-specific proxy routing, cancellation and cookie isolation. Search menus, address field and suggested places passed in WPF."
     ],
     "Address commands": [
       "Partial",

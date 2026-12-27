@@ -444,6 +444,7 @@ public static class ImportSidebars
                 destination.SpaceId = destination.Spaces.First(space => space.Profile == currentProfile).Id;
         }
 
+        destination.EnsureProfileHomes();
         return new(totalSpaces, totalPins, totalTabs, first);
 
         string ProfileFor(string label)

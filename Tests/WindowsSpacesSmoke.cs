@@ -16,6 +16,14 @@ internal static partial class SmokeTest
         await ExerciseSharedPinReuse(app, origin, token);
         await ExerciseSpaceButtonDrag(app, token);
         await ExerciseSpaceButtons(app, token);
+        // Import replaces an untouched blank Personal space. Keep a real home
+        // page so the three imported spaces have the same slots in isolated runs.
+        if (window.SpaceRows.Count == 1 && window.ActiveProfileSpace.Tabs.All(tab =>
+            tab.Url == Address.Blank || Address.IsInternal(tab.Url)))
+        {
+            var existing = window.OpenTab(origin + "/spaces-existing");
+            await WaitFor(window.GetPage(existing), "/spaces-existing", token);
+        }
         var path = Path.Combine(app.DataPath, "Spaces.JSON");
         var html = Path.Combine(app.DataPath, "Spaces.html");
         var shared = new SpacesExport.Pin("Shared calendar", origin + "/calendar");
@@ -37,6 +45,9 @@ internal static partial class SmokeTest
         var studio = window.SpaceRows.Single(space => space.Name == "Studio");
         var reading = window.SpaceRows.Single(space => space.Name == "Reading");
         var club = window.SpaceRows.Single(space => space.Name == "Club space");
+        Check(window.SpaceRows.Count == 4 && window.SpaceRows[0].IsProfileHome &&
+            !studio.IsProfileHome && !reading.IsProfileHome && club.IsProfileHome,
+            "The original profile retains its home and the imported profile has its own home.");
         Check(window.Active?.Url == Address.Blank && window.Active == studio.Active &&
             studio.Tabs.Where(tab => tab.Url != Address.Blank).All(tab => !window.HasLivePage(tab)),
             "Imported tabs wait for selection.");
