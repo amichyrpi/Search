@@ -18,6 +18,19 @@ internal static class MeCard
         ("address-level2", "City"), ("address-level1", "State or region"),
         ("postal-code", "Postal code"), ("country-name", "Country"), ("country", "Country code")
     ];
+    private const int Choices = 4;
+    private static readonly string[] PlaceKeys = Fields.SkipWhile(field => field.Key != "address-line1")
+        .Select(field => field.Key).ToArray();
+    private static readonly (string Key, string Label)[] Repeated =
+    [
+        ("email-label", "Email label"), ("tel-label", "Phone label"), ("place-label", "Address label")
+    ];
+    // Unsuffixed keys retain cards saved by the original single-address editor.
+    private static string Key(string field, int index) => index == 0 ? field : $"{field}:{index}";
+    private static IEnumerable<(string Key, string Label)> Slot(int index) =>
+        (index == 0 ? Fields : Fields.SkipWhile(field => field.Key != "email")).Concat(Repeated)
+            .Select(field => (Key(field.Key, index), index == 0 ? field.Label : $"{field.Label} {index + 1}"));
+
     private static readonly byte[] Scope = "Search contact details"u8.ToArray();
     internal static long Revision { get; private set; }
 
@@ -33,7 +46,7 @@ internal static class MeCard
     internal static void Save(string directory, Dictionary<string, string> values)
     {
         var path = Path.Combine(directory, "Contact.dat");
-        var data = Fields.Where(field => !string.IsNullOrWhiteSpace(values.GetValueOrDefault(field.Key)))
+        var data = Enumerable.Range(0, Choices).SelectMany(Slot).Where(field => !string.IsNullOrWhiteSpace(values.GetValueOrDefault(field.Key)))
             .ToDictionary(field => field.Key, field => values[field.Key].Trim());
         if (data.Count == 0) File.Delete(path);
         else
@@ -54,7 +67,49 @@ internal static class MeCard
         Revision++;
     }
 
-    internal static Dictionary<string, string> FormValues(Dictionary<string, string> details)
+    internal sealed record Offer(string Title, string Detail, Dictionary<string, string> Values);
+
+    internal static IEnumerable<Offer> Offers(Dictionary<string, string> details, string kind)
+    {
+        var slots = Enumerable.Range(0, Choices).ToArray();
+        bool Has(string field, int index) => !string.IsNullOrWhiteSpace(details.GetValueOrDefault(Key(field, index)));
+        var emails = slots.Where(i => Has("email", i)).ToArray();
+        var phones = slots.Where(i => Has("tel", i)).ToArray();
+        var places = slots.Where(i => PlaceKeys.Any(key => Has(key, i))).ToArray();
+        var address = PlaceKeys.Contains(kind) || kind == "street-address";
+        var phone = kind is "tel" or "tel-national";
+        var indices = kind == "email" ? emails : phone ? phones :
+            address || places.Length > 0 ? places : [0];
+        foreach (var index in indices)
+        {
+            var fields = new Dictionary<string, string>();
+            foreach (var (key, _) in Fields)
+            {
+                var slot = key switch
+                {
+                    "email" => kind == "email" ? index : emails.FirstOrDefault(),
+                    "tel" => phone ? index : phones.FirstOrDefault(),
+                    _ when PlaceKeys.Contains(key) => phone || kind == "email" ? places.FirstOrDefault() : index,
+                    _ => 0
+                };
+                if (Has(key, slot)) fields[key] = details[Key(key, slot)];
+            }
+            var values = FormValues(fields);
+            string Get(string field) => values.GetValueOrDefault(field, "");
+            var title = Get(kind == "country" ? "country-name" : kind).Replace("\n", ", ");
+            if (title.Length == 0) continue;
+            var label = details.GetValueOrDefault(Key(kind == "email" ? "email-label" :
+                phone ? "tel-label" : "place-label", index), "");
+            var place = string.Join(", ", new[] { Get("address-line1"), Get("address-level2") }.Where(s => s.Length > 0));
+            string[] parts = phone || kind == "email" ? [Get("name"), label] :
+                address ? [label, kind is "address-line1" or "street-address" ? Get("name") : place] :
+                places.Length == 0 ? [Get("email"), Get("tel")] : [place, label];
+            var detail = string.Join(" · ", parts.Where(s => s.Length > 0 && s != title));
+            yield return new Offer(title, detail.Length == 0 ? "Your card" : detail, values);
+        }
+    }
+
+    private static Dictionary<string, string> FormValues(Dictionary<string, string> details)
     {
         var values = new Dictionary<string, string>(details);
         string Combine(string separator, params string[] keys) => string.Join(separator,
@@ -63,7 +118,7 @@ internal static class MeCard
         values["street-address"] = Combine("\n", "address-line1", "address-line2");
         values["country"] = Combine("", "country").ToUpperInvariant();
         values["tel-national"] = Regex.Replace(Combine("", "tel"), @"^\s*\+\d{1,3}[\s.\-]+", "");
-        return values;
+        return values.Where(pair => !string.IsNullOrWhiteSpace(pair.Value)).ToDictionary();
     }
 
     internal static void Edit(BrowserWindow owner, string directory)
@@ -95,7 +150,23 @@ internal static class MeCard
         var rows = new StackPanel();
         body.Children.Add(new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var inputs = new Dictionary<string, TextBox>();
-        foreach (var (key, title) in Fields)
+        for (var index = 0; index < Choices; index++)
+        {
+            var group = new StackPanel();
+            if (index == 0) rows.Children.Add(group);
+            else
+            {
+                var section = new Expander
+                {
+                    Header = Design.Text($"Additional email, phone or address {index + 1}"),
+                    Content = group, IsExpanded = Slot(index).Any(field => existing.ContainsKey(field.Key)),
+                    Margin = new Thickness(0, 6, 0, 0)
+                };
+                rows.Children.Add(section);
+            }
+            foreach (var (key, title) in Slot(index)) AddField(group, key, title);
+        }
+        void AddField(StackPanel group, string key, string title)
         {
             var row = new DockPanel { Margin = new Thickness(0, 3, 10, 3) };
             var label = Design.Text(title);
@@ -103,9 +174,9 @@ internal static class MeCard
             label.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(label);
             var input = inputs[key] = Design.Entry(title, existing.GetValueOrDefault(key, ""));
-            input.MaxLength = key == "country" ? 2 : 256;
+            input.MaxLength = key.Split(':')[0] == "country" ? 2 : 256;
             row.Children.Add(input);
-            rows.Children.Add(row);
+            group.Children.Add(row);
         }
         var pick = Design.Button(Design.Text("From Contacts…"), "Choose your card from Windows Contacts", Pick, "Tile");
         actions.Children.Add(pick);
@@ -121,21 +192,34 @@ internal static class MeCard
                 foreach (var field in new[] { ContactFieldType.Email, ContactFieldType.PhoneNumber, ContactFieldType.Address })
                     picker.DesiredFieldsWithContactFieldType.Add(field);
                 if (await picker.PickContactAsync() is not { } contact || !dialog.IsVisible) return;
-                var address = contact.Addresses.FirstOrDefault();
-                var street = address?.StreetAddress.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries) ?? [];
+                foreach (var input in inputs.Values) input.Clear();
                 inputs["given-name"].Text = contact.FirstName;
                 inputs["additional-name"].Text = contact.MiddleName;
                 inputs["family-name"].Text = contact.LastName;
                 inputs["organization"].Text = contact.JobInfo.FirstOrDefault()?.CompanyName ?? "";
-                inputs["email"].Text = contact.Emails.FirstOrDefault()?.Address ?? "";
-                inputs["tel"].Text = contact.Phones.FirstOrDefault()?.Number ?? "";
-                inputs["address-line1"].Text = street.FirstOrDefault() ?? "";
-                inputs["address-line2"].Text = string.Join(", ", street.Skip(1));
-                inputs["address-level2"].Text = address?.Locality ?? "";
-                inputs["address-level1"].Text = address?.Region ?? "";
-                inputs["postal-code"].Text = address?.PostalCode ?? "";
-                inputs["country-name"].Text = address?.Country ?? "";
-                inputs["country"].Text = "";
+                for (var i = 0; i < Choices; i++)
+                {
+                    var email = contact.Emails.ElementAtOrDefault(i);
+                    var phone = contact.Phones.ElementAtOrDefault(i);
+                    var address = contact.Addresses.ElementAtOrDefault(i);
+                    var street = address?.StreetAddress.Split(['\r', '\n'],
+                        StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+                    void Set(string key, string? value) => inputs[Key(key, i)].Text = value ?? "";
+                    Set("email", email?.Address);
+                    Set("email-label", email?.Kind.ToString());
+                    Set("tel", phone?.Number);
+                    Set("tel-label", phone?.Kind.ToString());
+                    Set("place-label", address?.Kind.ToString());
+                    Set("address-line1", street.FirstOrDefault());
+                    Set("address-line2", string.Join(", ", street.Skip(1)));
+                    Set("address-level2", address?.Locality);
+                    Set("address-level1", address?.Region);
+                    Set("postal-code", address?.PostalCode);
+                    Set("country-name", address?.Country);
+                }
+                foreach (var section in rows.Children.OfType<Expander>())
+                    section.IsExpanded = ((StackPanel)section.Content).Children.OfType<DockPanel>()
+                        .Any(row => row.Children.OfType<TextBox>().Any(input => input.Text.Length != 0));
             }
             catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException
                 or ArgumentException or UnauthorizedAccessException or NotSupportedException or OperationCanceledException) { Manual(); }

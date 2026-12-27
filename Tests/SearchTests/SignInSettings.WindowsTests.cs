@@ -73,12 +73,22 @@ internal static partial class SmokeTest
                             AutomationProperties.GetName(item) == "Email");
                         void Click(string name) => VisualChildren(editor).OfType<Button>().Single(item =>
                             AutomationProperties.GetName(item) == name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        var more = VisualChildren(editor).OfType<Expander>().First();
+                        more.IsExpanded = true;
+                        editor.UpdateLayout();
+                        var second = VisualChildren(editor).OfType<TextBox>().Single(item =>
+                            AutomationProperties.GetName(item) == "Email 2");
                         if (clear)
                         {
-                            Check(input.Text == "card@example.test", "Opening the editor restores saved fields.");
+                            Check(input.Text == "card@example.test" && second.Text == "another@example.test",
+                                "Opening the editor restores both saved emails.");
                             Click("Clear fields");
                         }
-                        else input.Text = "card@example.test";
+                        else
+                        {
+                            input.Text = "card@example.test";
+                            second.Text = "another@example.test";
+                        }
                         Click("Save contact details");
                     }
                     finally { if (editor.IsVisible) editor.Close(); }

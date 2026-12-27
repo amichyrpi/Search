@@ -312,8 +312,8 @@ internal sealed partial class TabPage
           // Only a trusted click can ask the native view to display account names.
           // Keep the offer tied to the exact controls, including across DOM replacement.
           let offered, serial = 0;
-          function dismiss() {
-            if (!offered) return;
+          function dismiss(event) {
+            if (!offered || (event?.key === 'Shift' && offered.id.startsWith('contact:'))) return;
             offered = null;
             globalThis.__searchLoginOffer?.('');
           }

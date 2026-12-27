@@ -101,11 +101,14 @@ internal sealed partial class TabPage
             !response.RootElement.GetProperty("result").TryGetProperty("value", out var value) ||
             value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: > 0 } kind) return;
 
-        var values = MeCard.FormValues(MeCard.Read(app.DataPath));
-        var title = values.GetValueOrDefault(kind == "country" ? "country-name" : kind)?.Replace("\n", ", ");
-        if (string.IsNullOrWhiteSpace(title)) return;
-        ShowLoginOffer(target, left, top, bottom, width, [(Address.Clean(title), "Fill contact details", Choose)]);
-        async Task Choose()
+        var offers = MeCard.Offers(MeCard.Read(app.DataPath), kind).ToArray();
+        if (offers.Length == 0) return;
+        ShowLoginOffer(target, left, top, bottom, width, offers.Select(offer =>
+        {
+            Task Select() => Choose(offer.Values);
+            return (Address.Clean(offer.Title), "Fill contact details", (Func<Task>)Select);
+        }), offers.Select(offer => Address.Clean(offer.Detail)).ToArray());
+        async Task Choose(Dictionary<string, string> values)
         {
             if (!Current()) return;
             var alone = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
@@ -144,12 +147,14 @@ internal sealed partial class TabPage
 
     private void LoginOfferKey(object sender, KeyEventArgs args)
     {
+        // Shift-click fills only the focused contact field.
+        if (args.Key is Key.LeftShift or Key.RightShift && loginOffer?.Tag is true) return;
         DismissLoginOffer();
         if (args.Key == Key.Escape) args.Handled = true;
     }
 
     private void ShowLoginOffer(SavedLoginDocument target, double left, double top, double bottom, double width,
-        IEnumerable<(string Label, string Name, Func<Task> Choose)> choices)
+        IEnumerable<(string Label, string Name, Func<Task> Choose)> choices, IReadOnlyList<string>? details = null)
     {
         // Keep the entire picker, including account labels, outside the renderer.
         const double gap = 4;
@@ -174,15 +179,24 @@ internal sealed partial class TabPage
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             }
         };
+        menu.Tag = details != null;
         AutomationProperties.SetAutomationId(menu, "SavedLoginOffers");
         Design.Use(menu, Border.BackgroundProperty, "Ground");
         Design.Use(menu, Border.BorderBrushProperty, "Hairline");
         var fillRevision = app.Prefs.PasswordFillRevision;
+        var index = 0;
         foreach (var (text, name, choose) in choices)
         {
             var label = Design.Text(text, "Ink", 13);
             label.TextTrimming = TextTrimming.CharacterEllipsis;
-            var button = Design.Button(label, name, async () =>
+            FrameworkElement content = label;
+            if (details != null)
+            {
+                var detail = Design.Text(details[index++], "Muted", 11);
+                detail.TextTrimming = TextTrimming.CharacterEllipsis;
+                content = new StackPanel { Children = { label, detail } };
+            }
+            var button = Design.Button(content, name, async () =>
             {
                 if (loginOffer != menu) return;
                 DismissLoginOffer();
