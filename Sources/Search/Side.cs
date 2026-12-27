@@ -1442,27 +1442,7 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private System.Windows.Shapes.Path SidebarLoadingRing()
-    {
-        var turn = new RotateTransform();
-        var ring = new System.Windows.Shapes.Path
-        {
-            Width = 15, Height = 15,
-            Data = Geometry.Parse("M7.5,1.25 A6.25,6.25 0 1 1 1.25,7.5"),
-            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-            StrokeThickness = 1.25, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
-            RenderTransform = turn, RenderTransformOrigin = new Point(.5, .5)
-        };
-        Design.Use(ring, System.Windows.Shapes.Shape.StrokeProperty, "Muted");
-        AutomationProperties.SetName(ring, "Loading");
-        if (AddressMotion.Animates(Prefs))
-        {
-            ring.Loaded += (_, _) => turn.BeginAnimation(RotateTransform.AngleProperty,
-                new DoubleAnimation(0, 360, TimeSpan.FromSeconds(.8)) { RepeatBehavior = RepeatBehavior.Forever });
-            ring.Unloaded += (_, _) => turn.BeginAnimation(RotateTransform.AngleProperty, null);
-        }
-        return ring;
-    }
+    private System.Windows.Shapes.Path SidebarLoadingRing() => Design.LoadingRing(Prefs);
 
     private Border MakeTabBadge(Tab tab, bool tile = false, bool listed = false)
     {

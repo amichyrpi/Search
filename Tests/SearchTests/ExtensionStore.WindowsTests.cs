@@ -43,11 +43,34 @@ internal static partial class SmokeTest
         {
             window.ShowSettingsCategory("Extensions");
             await Idle(window, token);
+            var link = VisualChildren(window).OfType<TextBox>().Single(box =>
+                box.IsVisible && System.Windows.Automation.AutomationProperties.GetName(box) == "Paste a link to an extension, or its id");
+            var submit = VisualChildren(window).OfType<Button>().Single(button =>
+                button.IsVisible && System.Windows.Automation.AutomationProperties.GetName(button) == "Add extension from link");
+            Check(!submit.IsEnabled, "An empty extension link cannot start an install.");
+            link.Text = "https://chromewebstore.google.com.example.org/detail/" + id;
+            Check(!submit.IsEnabled, "The inline installer rejects lookalike domains.");
+            link.Text = id;
+            Check(submit.IsEnabled, "A Chrome extension ID is enough.");
+            link.Text = sameListing.AbsoluteUri;
+            Check(submit.IsEnabled, "The inline installer accepts a Store listing with a locale query.");
+            var profileForSettings = await window.BrowserProfile().WaitAsync(token);
+            var reserved = (profileForSettings!.ProfileName, id);
+            Check(app.ExtensionInstalls.Add(reserved), "Reserve the download in this test profile.");
+            try
+            {
+                submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+                for (int attempt = 0; attempt < 100 && link.IsReadOnly; attempt++) await Task.Delay(20, token);
+                Check(!link.IsReadOnly && submit.IsEnabled && link.Text == sameListing.AbsoluteUri &&
+                    VisualChildren(window).OfType<TextBlock>().Any(label => label.Text == "This extension is already being installed."),
+                    "Duplicate installs keep the inline entry intact and do not download another copy.");
+            }
+            finally { app.ExtensionInstalls.Remove(reserved); }
             var add = VisualChildren(window).OfType<Button>().Single(button =>
-                button.IsVisible && System.Windows.Automation.AutomationProperties.GetName(button) == "Add extension…");
+                button.IsVisible && System.Windows.Automation.AutomationProperties.GetName(button) == "Open the Store");
             // Handle Click synchronously so the fixture can intercept the first document before WebView2 starts.
             add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, add));
-            Check(window.Active is { Url: ExtensionStore.Home }, "The Add extension button opens the Chrome Web Store.");
+            Check(window.Active is { Url: ExtensionStore.Home }, "Open the Store loads the Chrome Web Store in a tab.");
 
             var page = window.GetPage(window.Active!);
             var view = VisualChildren(page.View).OfType<WebView2CompositionControl>().Single();

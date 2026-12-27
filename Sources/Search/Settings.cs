@@ -1069,18 +1069,25 @@ internal sealed partial class WpfSettings : UserControl
                 }
                 if (terms.Length == 0 && MultipleExtensionProfiles)
                     ProfileExtensionsRow(true);
-                Button("Install from the Chrome Web Store", "Add extension…", browser.OpenExtensionStore);
-                Button("Bring extensions from another browser", "Bring Extensions Over…", () => browser.BringThingsOver(true));
-                Button("Install a trusted unpacked Chromium extension", "Load unpacked", () => _ = LoadExtension());
+                if (Found("Add from the Chrome Web Store install extension link id"))
+                    AddStoreCard();
+                Section("", "puzzlepiece.extension");
                 if (browser.CanInstallFromPersonal && Found("Install from Personal copy extensions profiles"))
                     AddPersonalExtensions();
+                Section("", "puzzlepiece.extension");
+                if (MatchRow("From another browser", "Bring them over import extensions Chrome Arc Brave"))
+                    Row("From another browser", Design.ActionPill("Bring them over…", "Bring them over…", () => browser.BringThingsOver(true)));
                 if (Found("Installed extensions site access compatibility extensions.sites"))
                 {
-                    var host = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-                    Section("Installed", "puzzlepiece.extension");
-                    Row("Installed extensions", host, wide: true);
+                    var host = new StackPanel();
+                    AutomationProperties.SetAutomationId(host, "InstalledExtensions");
+                    Section("", "puzzlepiece.extension");
+                    BeginSection();
+                    rows.Children.Add(host);
                     _ = FillExtensions(host, browser.CurrentExtensions);
                 }
+                Section("", "puzzlepiece.extension");
+                Button("Load an unpacked extension", "Load unpacked", () => _ = LoadExtension());
                 break;
             case "About":
                 if (query.Length == 0) AddAboutHeader();
@@ -1869,6 +1876,98 @@ internal sealed partial class WpfSettings : UserControl
         }
     }
 
+    private void AddStoreCard()
+    {
+        Section("", "puzzlepiece.extension");
+        BeginSection();
+        var body = new StackPanel { Margin = new Thickness(14) };
+        var head = new DockPanel();
+        var store = Design.ActionPill("Open the Store", "Open the Store", browser.OpenExtensionStore);
+        DockPanel.SetDock(store, Dock.Right);
+        head.Children.Add(store);
+        var title = Design.Text("Add from the Chrome Web Store");
+        title.TextWrapping = TextWrapping.Wrap;
+        title.Margin = new Thickness(0, 0, 8, 0);
+        head.Children.Add(title);
+        body.Children.Add(head);
+
+        const string hint = "Paste a link to an extension, or its id";
+        var line = new DockPanel { Margin = new Thickness(0, 10, 0, 10) };
+        var field = Design.Entry(hint);
+        field.FontSize = 12.5;
+        field.MinHeight = 0;
+        field.Padding = new Thickness(0);
+        field.Background = Brushes.Transparent;
+        field.BorderThickness = new Thickness(0);
+        var placeholder = Design.Text(hint, "Muted", 12.5);
+        placeholder.IsHitTestVisible = false;
+        placeholder.Opacity = .8;
+        var entry = new Border
+        {
+            Padding = new Thickness(10, 7, 10, 7), CornerRadius = new CornerRadius(9),
+            Child = new Grid { Children = { field, placeholder } }
+        };
+        Design.Use(entry, Border.BackgroundProperty, "Wash");
+        var add = new Button { Content = Design.Text("Add") };
+        AutomationProperties.SetName(add, "Add extension from link");
+        Design.StyleActionPill(add, filled: true);
+        var busy = new Grid { Width = 12, Height = 12, Visibility = Visibility.Collapsed };
+        var action = new Grid { Margin = new Thickness(8, 0, 0, 0), Children = { add, busy } };
+        DockPanel.SetDock(action, Dock.Right);
+        line.Children.Add(action);
+        line.Children.Add(entry);
+        body.Children.Add(line);
+        const string guidance = "Or find it in the store and press Add to Search on its page.";
+        var note = Design.Text(guidance, "Muted", 11.5);
+        note.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetLiveSetting(note, AutomationLiveSetting.Polite);
+        body.Children.Add(note);
+        rows.Children.Add(body);
+        add.Click += (_, _) => _ = Add();
+        field.TextChanged += (_, _) => { note.Text = guidance; Update(); };
+        field.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key != Key.Enter) return;
+            args.Handled = true;
+            if (!args.IsRepeat && add.IsEnabled) _ = Add();
+        };
+        Update();
+
+        void Update()
+        {
+            placeholder.Visibility = field.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            add.IsEnabled = !field.IsReadOnly && ChromeExtensionPackage.StoreId(field.Text) != null;
+        }
+
+        async Task Add()
+        {
+            if (!add.IsEnabled || !body.IsVisible) return;
+            field.IsReadOnly = true;
+            Update();
+            add.Visibility = Visibility.Hidden;
+            busy.Children.Add(new Viewbox { Child = Design.LoadingRing(Prefs) });
+            busy.Visibility = Visibility.Visible;
+            try
+            {
+                if (await browser.InstallStoreLink(field.Text, () => body.IsVisible, text => note.Text = text))
+                {
+                    if (body.IsVisible) Render();
+                }
+                else if (note.Text == ExtensionStore.Downloading) note.Text = guidance;
+            }
+            catch (Exception error) when (error is InvalidOperationException or COMException)
+            { note.Text = error.Message; }
+            finally
+            {
+                field.IsReadOnly = false;
+                busy.Visibility = Visibility.Collapsed;
+                busy.Children.Clear();
+                add.Visibility = Visibility.Visible;
+                Update();
+            }
+        }
+    }
+
     private async Task FillExtensions(StackPanel host, ExtensionCatalog library)
     {
         try
@@ -1879,21 +1978,21 @@ internal sealed partial class WpfSettings : UserControl
             var installed = await profile.GetBrowserExtensionsAsync();
             if (!browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
             host.Children.Clear();
-            if (installed.Count == 0) host.Children.Add(Design.Text("No extensions installed in this profile.", "Muted"));
+            if (installed.Count == 0)
+            {
+                var empty = Design.Text("No extensions yet.", "Muted");
+                empty.Margin = new Thickness(14);
+                host.Children.Add(empty);
+            }
             foreach (var extension in installed)
             {
-                var line = new DockPanel { Margin = new Thickness(0, 2, 0, 4) };
-                var remove = Design.ActionPill("Remove", "Remove extension", () => _ = ChangeExtension(extension, true, host, library));
-                remove.Margin = new Thickness(8, 0, 0, 0);
-                var enable = Design.ActionPill(extension.IsEnabled ? "Disable" : "Enable", "Toggle " + extension.Name,
-                    () => _ = ChangeExtension(extension, false, host, library));
-                DockPanel.SetDock(remove, Dock.Right);
-                DockPanel.SetDock(enable, Dock.Right);
-                line.Children.Add(remove);
-                line.Children.Add(enable);
-                line.Children.Add(Design.Text(extension.Name));
-                host.Children.Add(line);
-                AddExtensionSiteAccess(host, library, extension);
+                if (host.Children.Count > 0)
+                {
+                    var divider = Design.Line();
+                    divider.Margin = new Thickness(0);
+                    host.Children.Add(divider);
+                }
+                host.Children.Add(InstalledExtension(host, library, extension));
             }
         }
         catch (Exception error) when (error is InvalidOperationException or COMException) { message.Text = error.Message; }

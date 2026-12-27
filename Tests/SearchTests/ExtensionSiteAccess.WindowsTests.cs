@@ -68,8 +68,26 @@ internal static partial class SmokeTest
                     "The extension card describes why the current page matches the manifest.");
 
                 window.ShowSettingsCategory("Extensions");
-                var details = await WaitElement<Expander>(accessId);
-                details.IsExpanded = true;
+                async Task<ContentControl> OpenAccess()
+                {
+                    var row = await WaitElement<Border>("ExtensionRow-" + id);
+                    var more = await WaitElement<Button>("ExtensionMore-" + id);
+                    Check(more.Width == 26 && Contains(row, "Version 1 · From"), "Installed extensions show the manifest version and source beside a compact menu.");
+                    more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var menu = row.ContextMenu ?? throw new InvalidOperationException("Missing installed extension menu.");
+                    Check(menu.IsOpen && menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Remove")),
+                        "The installed extension menu offers removal.");
+                    menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, ExtensionSiteAccessView.Title))
+                        .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    return await WaitElement<ContentControl>(accessId);
+                }
+                async Task ToggleEnabled()
+                {
+                    var toggle = await WaitElement<CheckBox>("ExtensionEnabled-" + id);
+                    var peer = new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(toggle);
+                    ((System.Windows.Automation.Provider.IToggleProvider)peer).Toggle();
+                }
+                var details = await OpenAccess();
                 await Idle(window, testToken);
                 Check(Contains(details, "Enabled in this profile") &&
                     Contains(details, "http://" + host + allowed + "*") && Contains(details, "http://localhost/*") &&
@@ -77,12 +95,11 @@ internal static partial class SmokeTest
                     Contains(details, ExtensionSiteAccessView.ProfileControl),
                     "Extension settings presents requested and optional patterns, script exclusions, API compatibility, and the profile control.");
 
-                Invoke(window, "Toggle " + name);
+                await ToggleEnabled();
                 while ((await profile.GetBrowserExtensionsAsync().WaitAsync(testToken)).Single(item => item.Id == id).IsEnabled ||
-                       ReferenceEquals(Find<Expander>(accessId), details))
+                       ReferenceEquals(Find<ContentControl>(accessId), details))
                     await Task.Delay(30, testToken);
-                details = await WaitElement<Expander>(accessId);
-                details.IsExpanded = true;
+                details = await OpenAccess();
                 await Idle(window, testToken);
                 Check(Contains(details, "Disabled in this profile"), "Extension settings reflects the native disable operation.");
 
@@ -90,8 +107,7 @@ internal static partial class SmokeTest
                     "A matching page receives no content script while the extension is disabled in this profile.");
 
                 window.ShowSettingsCategory("Extensions");
-                await WaitElement<Expander>(accessId);
-                Invoke(window, "Toggle " + name);
+                await ToggleEnabled();
                 while (!(await profile.GetBrowserExtensionsAsync().WaitAsync(testToken)).Single(item => item.Id == id).IsEnabled)
                     await Task.Delay(30, testToken);
                 Check(await (await Load(allowed + "-after-enable")).Execute(marker) == "\"loaded\"",

@@ -1796,6 +1796,8 @@ internal sealed partial class WpfSettings
         "Let sites ask to read a MIDI keyboard" => ("\uE8D6", "Allow input requests after a click or keypress"),
         "Block automatic pop-ups" => ("\uE8A7", null),
         "Block ads and trackers" => ("shield.lefthalf.filled", "Block ads and tracking requests before they load"),
+        "From another browser" => ("arrow.down.circle", "Install Chrome Web Store extensions from another browser, with your approval for each one"),
+        "Load an unpacked extension" => ("puzzlepiece.extension", "Choose a trusted folder containing a manifest.json file"),
         "Your passwords" => ("key.viewfinder", "View and manage sign-ins saved in this profile"),
         "Stop trackers following you between sites" => ("eye.slash", "Private tabs keep this on"),
         "Send Global Privacy Control" => ("hand.raised", "Tell sites not to sell or share your data"),

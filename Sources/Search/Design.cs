@@ -530,6 +530,28 @@ internal static class Design
         return toggle;
     }
 
+    internal static System.Windows.Shapes.Path LoadingRing(Preferences prefs)
+    {
+        var turn = new RotateTransform();
+        var ring = new System.Windows.Shapes.Path
+        {
+            Width = 15, Height = 15,
+            Data = Geometry.Parse("M7.5,1.25 A6.25,6.25 0 1 1 1.25,7.5"),
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+            StrokeThickness = 1.25, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
+            RenderTransform = turn, RenderTransformOrigin = new Point(.5, .5)
+        };
+        Use(ring, System.Windows.Shapes.Shape.StrokeProperty, "Muted");
+        AutomationProperties.SetName(ring, "Loading");
+        if (AddressMotion.Animates(prefs))
+        {
+            ring.Loaded += (_, _) => turn.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(0, 360, TimeSpan.FromSeconds(.8)) { RepeatBehavior = RepeatBehavior.Forever });
+            ring.Unloaded += (_, _) => turn.BeginAnimation(RotateTransform.AngleProperty, null);
+        }
+        return ring;
+    }
+
     internal static Border Line()
     {
         var line = new Border { Height = 1, Margin = new Thickness(3, 5, 3, 5) };

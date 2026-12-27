@@ -87,7 +87,7 @@ internal sealed partial class BrowserWindow
         return Design.Text(entry.Name.Length == 0 ? "+" : System.Globalization.StringInfo.GetNextTextElement(entry.Name), "Ink", 13);
     }
 
-    private Image? ExtensionImage(ExtensionCatalog library, string id, ExtensionEntry entry, double size, bool actionArtwork)
+    internal Image? ExtensionImage(ExtensionCatalog library, string id, ExtensionEntry entry, double size, bool actionArtwork)
     {
         var artwork = extensionArtwork.GetOrCreateValue(entry);
         BitmapSource? AtScale(DpiScale dpi)
@@ -268,7 +268,7 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private void PinExtension(string id, ExtensionEntry entry, bool pin)
+    internal void PinExtension(string id, ExtensionEntry entry, bool pin)
     {
         var library = CurrentExtensions;
         if (!ExtensionButtonsVisible || !entry.Enabled || !ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry)) return;

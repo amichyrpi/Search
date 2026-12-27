@@ -11,6 +11,7 @@ public sealed partial record ExtensionEntry(string Name, string? Popup, string? 
 
     public bool Pinned { get; set; }
     public bool Enabled { get; set; } = true;
+    public string? Version { get; init; }
     public string? ActionTitle { get; init; }
     public PopupSize? Size { get; set; }
 
@@ -31,6 +32,7 @@ public sealed partial record ExtensionEntry(string Name, string? Popup, string? 
             ?? Value("page_action", "default_title");
         return new ExtensionEntry(Address.Clean(title), popup, panel, Value("options_ui", "page") ?? Value("options_page"))
         {
+            Version = Value("version") is { } version ? Address.Clean(version) : null,
             ActionTitle = actionTitle != null ? Address.Clean(actionTitle) : null,
             SiteAccess = ExtensionSiteAccess.Read(root)
         };

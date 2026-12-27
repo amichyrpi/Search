@@ -8,6 +8,7 @@ namespace Search.Windows;
 
 internal static class ExtensionStore
 {
+    internal const string Downloading = "Downloading extension…";
     internal const string Home = "https://chromewebstore.google.com/category/extensions";
     private const string Host = "chromewebstore.google.com";
 
@@ -296,6 +297,23 @@ internal sealed partial class BrowserWindow
         OpenTab(ExtensionStore.Home);
     }
 
+    internal async Task<bool> InstallStoreLink(string link, Func<bool> isCurrent, Action<string> status)
+    {
+        if (!ExtensionsAvailable || ChromeExtensionPackage.StoreId(link) is not { } id) return false;
+        var library = CurrentExtensions;
+        var tab = Active;
+        bool StillHere() => ExtensionsAvailable && Active == tab && CurrentExtensions == library && isCurrent();
+        if (!StillHere() || await BrowserProfile() is not { IsInPrivateModeEnabled: false } profile || !StillHere())
+            return false;
+        if (app.ExtensionInstalls.Contains((profile.ProfileName, id)))
+        {
+            status("This extension is already being installed.");
+            return false;
+        }
+        // Direct entry and listing clicks share the signed package and permission review path.
+        return await AddStoreExtension(profile, library, id, this, StillHere, () => IsActive, status);
+    }
+
     internal async Task InstallStoreExtension(TabPage page, string id, long revision)
     {
         bool StillHere() => !closed && !ProxyWindows.Active && ExtensionButtonsVisible && ActivePage == page &&
@@ -320,7 +338,7 @@ internal sealed partial class BrowserWindow
             var installed = await profile.GetBrowserExtensionsAsync();
             if (!stillHere() || AlreadyInstalled(installed, id, status)) return false;
 
-            status("Downloading extension…");
+            status(ExtensionStore.Downloading);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var package = await ExtensionStore.Fetch(id, app.Runtime.BrowserVersionString, timeout.Token);
             if (!stillHere()) return false;
