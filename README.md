@@ -41,7 +41,7 @@ Press `Alt+F` for the Search menu or `Ctrl+,` for Settings. The tray menu also o
 - **A background for new tabs.** Choose a solid color, a gradient or your own picture under **Themes**. A fresh profile starts with a plain background.
 - **Bookmarks, history and downloads.** Each has a searchable view. Press `Ctrl+Alt+B`, `Ctrl+Y` or `Ctrl+Shift+J`. Downloads can open in a floating list, a side panel or a tab.
 - **Extensions.** In **Settings › Extensions**, choose **Open the Store** and select **Add to Search** on a listing. You can also paste a Chrome Web Store link or extension ID and choose **Add**, or choose **Load unpacked** for a local folder. Press `Ctrl+Alt+E` to open the extensions menu. Compatibility depends on which Chromium APIs WebView2 supports.
-- **Docked Web Inspector.** Turn on **Enable developer tools** in **Settings › About**. Press `F12` to dock the inspector on the left, right or bottom of a page. Use **Sources** to search the current file or all loaded resources. With **Developer Tools Lite** enabled, press `Ctrl+Shift+M` to try a device size.
+- **Docked Web Inspector.** Turn on **Enable developer tools** in **Settings › About**. Press `F12` to open the inspector below the page. Use its menu to dock it on either side. Drag the divider to resize it. Search remembers the bottom height and side width separately. Use **Sources** to search the current file or all loaded resources. With **Developer Tools Lite** enabled, press `Ctrl+Shift+M` to try a device size.
 
 ## What it doesn't do
 

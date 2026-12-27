@@ -1932,6 +1932,14 @@
       "Partial",
       "DeveloperConsoleView.cs and DevToolsFullTests.cs cover part of the panel. Command recall, edits and draft restoration with the arrow keys."
     ],
+    "Sources/DevToolsFull/DeveloperToolsDock.swift": [
+      "Partial",
+      "InspectorDockTests.cs and Inspector.WindowsTests.cs check the bottom default, separate stored dimensions, redocking and panel selection. Detached tools and extension panels remain."
+    ],
+    "Sources/Search/DevToolsPackages.swift": [
+      "Partial",
+      "Inspector.Windows.cs keeps the dock mounted on edge changes, with a one-point divider and nine-point resize target. Inspector.WindowsTests.cs checks hit testing and a fresh dock. Signed package installation and updates remain."
+    ],
     "Sources/DevToolsFull/DeveloperToolsSessionTypes.swift": [
       "Partial",
       "DeveloperToolsSessionTypes.cs and DevToolsFullTests.cs cover part of the panel. Request records track status, cache, failure, transfer size and duration."

@@ -6,7 +6,6 @@ namespace Search.Windows;
 
 internal sealed partial class TabPage
 {
-    private InspectorDock inspectorDock;
     internal InspectorView? Inspector { get; private set; }
     internal bool WebInspectorOpen => Inspector is not null;
     internal long InspectorDocument { get; private set; }
@@ -14,13 +13,23 @@ internal sealed partial class TabPage
         Source is { Scheme: "http" or "https" or "file" };
 
     internal bool CanUseInspector => owner.CanInspectPage(this);
-    internal void RememberInspectorDock(InspectorDock placement) => inspectorDock = placement;
+    internal void RememberInspectorDock(InspectorDock placement, double? extent = null)
+    {
+        if (Tab.Private) return;
+        app.Prefs.DeveloperDock = placement;
+        if (extent is double requested)
+        {
+            if (placement == InspectorDock.Bottom) app.Prefs.DeveloperDockHeight = requested;
+            else app.Prefs.DeveloperDockWidth = requested;
+        }
+        app.Dirty();
+    }
 
     internal InspectorView? OpenWebInspector()
     {
         if (!CanInspect || Core is not { } core) return null;
         if (Inspector is not null) return Inspector;
-        Inspector = new InspectorView(owner, this, inspectorDock);
+        Inspector = new InspectorView(owner, this, app.Prefs);
         Inspector.StartProtocol(core);
         return Inspector;
     }

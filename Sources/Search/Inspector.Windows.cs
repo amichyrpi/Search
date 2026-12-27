@@ -183,8 +183,8 @@ internal sealed partial class InspectorView : Border
     private readonly DeveloperConsoleHistoryCursor historyCursor = new();
     private readonly DeveloperConsoleHistory history;
     private InspectorTool tool;
-    private double sideExtent = InspectorLayout.DefaultExtent(InspectorDock.Right);
-    private double bottomExtent = InspectorLayout.DefaultExtent(InspectorDock.Bottom);
+    private double sideExtent;
+    private double bottomExtent;
     private bool chromeColors;
     private bool highContrast;
     private bool painted;
@@ -194,7 +194,7 @@ internal sealed partial class InspectorView : Border
     internal InspectorRecorderPane Recorder { get; }
     internal InspectorDock Placement { get; private set; }
 
-    internal InspectorView(BrowserWindow owner, TabPage target, InspectorDock placement)
+    internal InspectorView(BrowserWindow owner, TabPage target, Preferences prefs)
     {
         Target = target;
         history = target.Tab.Private ? new DeveloperConsoleHistory() : owner.ConsoleHistory;
@@ -206,44 +206,85 @@ internal sealed partial class InspectorView : Border
 
         var frame = new DockPanel();
         Child = frame;
-        Design.Use(grip, Control.BackgroundProperty, "Hairline");
-        var gripSurface = new FrameworkElementFactory(typeof(Border));
-        gripSurface.SetValue(BackgroundProperty,
-            new Binding(nameof(Control.Background)) { RelativeSource = RelativeSource.TemplatedParent });
-        grip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = gripSurface };
+        sideExtent = InspectorLayout.StoredExtent(InspectorDock.Right, prefs.DeveloperDockWidth);
+        bottomExtent = InspectorLayout.StoredExtent(InspectorDock.Bottom, prefs.DeveloperDockHeight);
+        var seam = new Grid();
+        Design.Use(seam, Panel.BackgroundProperty, "Hairline");
+        var handle = new Border { CornerRadius = new CornerRadius(2), Opacity = 0, IsHitTestVisible = false };
+        Design.Use(handle, BackgroundProperty, "Muted");
+        AutomationProperties.SetName(grip, "Resize the developer tools");
+        var surface = new FrameworkElementFactory(typeof(Border));
+        surface.SetValue(BackgroundProperty, Brushes.Transparent);
+        grip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = surface };
+        seam.Children.Add(handle);
+        seam.Children.Add(grip);
+        Panel.SetZIndex(seam, 1);
+        frame.Children.Add(seam);
+        frame.Children.Add(body);
+
+        void LightGrip(bool lit)
+        {
+            var from = handle.Opacity;
+            var to = lit ? 1d : 0d;
+            handle.Opacity = to;
+            handle.BeginAnimation(OpacityProperty, Design.MotionAllowed ? AddressMotion.Tween(from, to) : null);
+        }
+        grip.MouseEnter += (_, _) => LightGrip(true);
+        grip.MouseLeave += (_, _) => LightGrip(grip.IsDragging);
+        double original = 0;
         grip.DragStarted += (_, _) =>
         {
-            if (Placement == InspectorDock.Bottom) bottomExtent = ActualHeight;
-            else sideExtent = ActualWidth;
+            original = Placement == InspectorDock.Bottom ? bottomExtent : sideExtent;
+            LightGrip(true);
         };
         grip.DragDelta += (_, args) =>
         {
+            // Thumb reports displacement relative to the moving grip.
             var change = InspectorLayout.Drag(Placement, args.HorizontalChange, args.VerticalChange);
-            if (Placement == InspectorDock.Bottom) bottomExtent += change;
-            else sideExtent += change;
+            if (Placement == InspectorDock.Bottom) bottomExtent = InspectorLayout.StoredExtent(Placement, ActualHeight + change);
+            else sideExtent = InspectorLayout.StoredExtent(Placement, ActualWidth + change);
             InvalidateMeasure();
         };
-        frame.Children.Add(grip);
-        frame.Children.Add(body);
+        grip.DragCompleted += (_, args) =>
+        {
+            LightGrip(grip.IsMouseOver);
+            if (args.Canceled)
+            {
+                if (Placement == InspectorDock.Bottom) bottomExtent = original;
+                else sideExtent = original;
+                InvalidateMeasure();
+                return;
+            }
+            target.RememberInspectorDock(Placement, Placement == InspectorDock.Bottom ? bottomExtent : sideExtent);
+        };
 
         void SetDock(InspectorDock dock)
         {
             Placement = dock;
-            target.RememberInspectorDock(dock);
-            DockPanel.SetDock(grip, dock switch
+            DockPanel.SetDock(seam, dock switch
             {
                 InspectorDock.Bottom => Dock.Top,
                 InspectorDock.Left => Dock.Right,
                 _ => Dock.Left
             });
-            grip.Width = dock == InspectorDock.Bottom ? double.NaN : 4;
-            grip.Height = dock == InspectorDock.Bottom ? 4 : double.NaN;
-            grip.Cursor = dock == InspectorDock.Bottom ? Cursors.SizeNS : Cursors.SizeWE;
+            var bottom = dock == InspectorDock.Bottom;
+            seam.Width = bottom ? double.NaN : 1;
+            seam.Height = bottom ? 1 : double.NaN;
+            handle.Width = bottom ? 40 : 4;
+            handle.Height = bottom ? 4 : 40;
+            // Keep the entire hit target inside the inspector beside the WebView.
+            handle.Margin = grip.Margin = dock switch
+            {
+                InspectorDock.Bottom => new Thickness(0, 0, 0, -8),
+                InspectorDock.Left => new Thickness(-8, 0, 0, 0),
+                _ => new Thickness(0, 0, -8, 0)
+            };
+            grip.Cursor = bottom ? Cursors.SizeNS : Cursors.SizeWE;
             InvalidateMeasure();
             owner.RedockWebInspector(this);
         }
 
-        SetDock(placement);
+        SetDock(Enum.IsDefined(prefs.DeveloperDock) ? prefs.DeveloperDock : InspectorDock.Bottom);
         DockPanel.SetDock(header, Dock.Top);
         Design.Use(header, Panel.BackgroundProperty, "Frame");
         body.Children.Add(header);
@@ -262,10 +303,10 @@ internal sealed partial class InspectorView : Border
         deviceToggle = Design.Button(Design.Icon("\uE8CC"), "Toggle Device Toolbar", owner.ToggleDeviceToolbar);
         AutomationProperties.SetAutomationId(deviceToggle, "WebInspectorDeviceToggle");
         dockButton.ContextMenu = new ContextMenu();
-        foreach (var (side, label) in new[] { (InspectorDock.Right, "Dock right"), (InspectorDock.Bottom, "Dock bottom"), (InspectorDock.Left, "Dock left") })
+        foreach (var (side, label) in new[] { (InspectorDock.Left, "Dock left"), (InspectorDock.Bottom, "Dock bottom"), (InspectorDock.Right, "Dock right") })
         {
             var entry = new MenuItem { Header = label, IsCheckable = true, Tag = side };
-            entry.Click += (_, _) => { if (side != Placement) SetDock(side); };
+            entry.Click += (_, _) => { if (side != Placement) { SetDock(side); target.RememberInspectorDock(side); } };
             dockButton.ContextMenu.Items.Add(entry);
         }
         dockButton.Click += (_, _) =>

@@ -61,6 +61,8 @@ internal static partial class SmokeTest
         var fixtureOrigin = JsonSerializer.Serialize(new Uri(origin).GetLeftPart(UriPartial.Authority));
 
         var prefs = app.Prefs;
+        var savedDock = (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight);
+        (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = (InspectorDock.Bottom, 485, 338);
         var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark,
             prefs.Look, prefs.FloatingNewTab);
         prefs.EnableDeveloperTools = true;
@@ -143,8 +145,8 @@ internal static partial class SmokeTest
             Check(window.RunShortcut(Key.I, ModifierKeys.Control | ModifierKeys.Shift), "The Web Inspector shortcut is registered.");
             await Until(() => Element<TreeView>("WebInspectorElements")?.Items.Count > 0, "The Elements tree did not load.");
             var inspector = Element<InspectorView>("WebInspector")!;
-            Check(inspector.Target == firstPage && inspector.Placement == InspectorDock.Right && inspector.ActualHeight > 260,
-                "The inspector is docked alongside the selected page.");
+            Check(inspector.Target == firstPage && inspector.Placement == InspectorDock.Bottom && Math.Abs(inspector.ActualHeight - 338) <= 1,
+                "The inspector opens below the selected page at the release height.");
             window.InspectWebElement(firstPage, firstPage.InspectorDocument, 25, 25);
             await Until(() => Element<TextBox>("WebInspectorNode")?.Text.Contains("inspector-target") == true,
                 "Inspect Element did not reveal the DOM node at the page location.");
@@ -162,10 +164,24 @@ internal static partial class SmokeTest
             dock.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => menuOpened,
                 "The docking picker shares Search’s popup surface and font.");
-            var grip = VisualChildren(inspector).OfType<Thumb>().First();
+            var grip = VisualChildren(inspector).OfType<Thumb>().Single(t =>
+                AutomationProperties.GetName(t) == "Resize the developer tools");
+            bool HitsGrip(double x, double y) =>
+                inspector.InputHitTest(grip.TranslatePoint(new Point(x, y), inspector)) is DependencyObject hit &&
+                (hit == grip || grip.IsAncestorOf(hit));
+            Check(grip.ActualHeight == 9 && grip.Cursor == Cursors.SizeNS && HitsGrip(grip.ActualWidth / 2, 8),
+                "The bottom dock has a nine-point resize target.");
+            ClickInspectorMenuItem(dock, "Dock right");
+            await Idle(window, token);
+            Check(inspector.Placement == InspectorDock.Right && Math.Abs(inspector.ActualWidth - 485) <= 1 &&
+                grip.ActualWidth == 9 && grip.Cursor == Cursors.SizeWE && HitsGrip(8, grip.ActualHeight / 2),
+                "The side dock uses its own width and horizontal grip.");
             grip.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
             grip.RaiseEvent(new DragDeltaEventArgs(1000, 0) { RoutedEvent = Thumb.DragDeltaEvent });
             await Idle(window, token);
+            grip.RaiseEvent(new DragCompletedEventArgs(1000, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+            Check(prefs.DeveloperDockWidth == 270 && prefs.DeveloperDockHeight == 338 &&
+                prefs.DeveloperDock == InspectorDock.Right, "Dragging the side dock respects the minimum and retains the bottom height.");
             Button TabButton(string title) => VisualChildren(inspector).OfType<Button>().Single(button =>
                 AutomationProperties.GetName(button) == title);
             var overflow = Element<Button>("WebInspectorMoreTools");
@@ -190,11 +206,18 @@ internal static partial class SmokeTest
             ClickInspectorMenuItem(dock, "Dock bottom");
             await Idle(window, token);
             Check(inspector.Placement == InspectorDock.Bottom && inspector.ActualWidth > inspector.ActualHeight &&
+                Math.Abs(inspector.ActualHeight - 338) <= 1 && prefs.DeveloperDock == InspectorDock.Bottom &&
                 inspector.TranslatePoint(new Point(), window).Y > firstPage.View.TranslatePoint(new Point(), window).Y &&
                 Element<Button>("WebInspectorMoreTools") is null && TabButton("Elements").IsVisible &&
                 TabButton("Network").IsVisible && !unloaded,
                 "The bottom dock gives all tabs room on one row and keeps the inspector mounted.");
 
+            grip.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+            grip.RaiseEvent(new DragDeltaEventArgs(0, 60) { RoutedEvent = Thumb.DragDeltaEvent });
+            grip.RaiseEvent(new DragCompletedEventArgs(0, 60, false) { RoutedEvent = Thumb.DragCompletedEvent });
+            await Idle(window, token);
+            Check(Math.Abs(prefs.DeveloperDockHeight - 278) <= 1 && prefs.DeveloperDockWidth == 270,
+                "Dragging the bottom dock retains the independently selected side width.");
             Check(window.RunShortcut(Key.J, ModifierKeys.Control | ModifierKeys.Alt), "The Web Console shortcut is registered.");
             await Until(() => Element<TextBox>("WebInspectorPrompt") is not null, "The console did not open.");
             await Until(() => window.InspectorOwnsKeyboard, "The console did not receive keyboard focus.");
@@ -248,6 +271,9 @@ internal static partial class SmokeTest
             window.ShowWebConsole();
             Submit("document.querySelector('main').textContent.toUpperCase()");
             await Until(() => ConsoleHas("SECOND INSPECTOR MARKER"), "The second page did not get its own console.");
+            Check(secondPage.Inspector is { Placement: InspectorDock.Bottom } secondInspector &&
+                Math.Abs(secondInspector.ActualHeight - prefs.DeveloperDockHeight) <= 1,
+                "A newly created inspector restores the last selected edge and height.");
             Check(!Element<ListBox>("WebInspectorConsole")!.Items.Contains("INSPECTOR MARKER"),
                 "The second page does not evaluate in the first page's document.");
             Check(!ConsoleHas("inspector-console-warning"), "The inspector keeps logs with the page that produced them.");
@@ -297,6 +323,7 @@ internal static partial class SmokeTest
         finally
         {
             window.Close();
+            (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = savedDock;
             (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark,
                 prefs.Look, prefs.FloatingNewTab) = saved;
         }

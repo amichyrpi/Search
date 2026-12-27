@@ -526,6 +526,9 @@ public sealed partial class Preferences
     public bool Welcomed { get; set; } = true;
     public string SettingsPage { get; set; } = "General";
     public static Preferences FreshInstall() => new() { OpenLinksInLittle = true, Welcomed = false, DeveloperToolsLite = false };
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.dock")] public InspectorDock DeveloperDock { get; set; } = InspectorDock.Bottom;
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.dock.width")] public double DeveloperDockWidth { get; set; } = InspectorLayout.DefaultExtent(InspectorDock.Right);
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.dock.height")] public double DeveloperDockHeight { get; set; } = InspectorLayout.DefaultExtent(InspectorDock.Bottom);
     public bool EnableDeveloperTools { get; set; } = true;
     // Older Windows profiles already had the built-in Lite tools available.
     [System.Text.Json.Serialization.JsonPropertyName("devtools.lite")] public bool DeveloperToolsLite { get; set; } = true;

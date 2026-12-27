@@ -10,9 +10,9 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
-| Swift application, build, and plugin files | 66 | 177 | 230 | 14 | 51.4% | 14.0% |
+| Swift application, build, and plugin files | 66 | 179 | 228 | 14 | 51.8% | 14.0% |
 | Swift regression and test support files | 183 | 97 | 242 | 11 | 53.6% | 35.1% |
-| All v1.0.30 Swift files | 249 | 274 | 472 | 25 | 52.6% | 25.0% |
+| All v1.0.30 Swift files | 249 | 276 | 470 | 25 | 52.8% | 25.0% |
 | v1.0.30 Settings index | 253 | 27 | 0 | 11 | 100.0% | 90.4% |
 | User-facing features | 21 | 28 | 0 | 1 | 100.0% | 42.9% |
 
@@ -24,10 +24,10 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Installer | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Package manifest | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Prototype | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Sources/DevToolsFull | 0 | 10 | 148 | 0 | 6.3% | 0.0% |
+| Sources/DevToolsFull | 0 | 11 | 147 | 0 | 7.0% | 0.0% |
 | Sources/DevToolsLite | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Sources/DevToolsShared | 0 | 5 | 4 | 0 | 55.6% | 0.0% |
-| Sources/Search | 66 | 159 | 74 | 14 | 75.3% | 22.1% |
+| Sources/Search | 66 | 160 | 73 | 14 | 75.6% | 22.1% |
 | Sources/SearchPluginAPI | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests | 0 | 1 | 3 | 0 | 25.0% | 0.0% |
 | Tests/AddressRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
@@ -561,7 +561,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/DevToolsFull/DeveloperTabBar.swift](Sources/DevToolsFull/DeveloperTabBar.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperTools.swift](Sources/DevToolsFull/DeveloperTools.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperToolsBridgeScript.swift](Sources/DevToolsFull/DeveloperToolsBridgeScript.swift) | Open | 0% | — |
-| [Sources/DevToolsFull/DeveloperToolsDock.swift](Sources/DevToolsFull/DeveloperToolsDock.swift) | Open | 0% | — |
+| [Sources/DevToolsFull/DeveloperToolsDock.swift](Sources/DevToolsFull/DeveloperToolsDock.swift) | Partial | 0% | InspectorDockTests.cs and Inspector.WindowsTests.cs check the bottom default, separate stored dimensions, redocking and panel selection. Detached tools and extension panels remain. |
 | [Sources/DevToolsFull/DeveloperToolsKeys.swift](Sources/DevToolsFull/DeveloperToolsKeys.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperToolsSessionTypes.swift](Sources/DevToolsFull/DeveloperToolsSessionTypes.swift) | Partial | 0% | DeveloperToolsSessionTypes.cs and DevToolsFullTests.cs cover part of the panel. Request records track status, cache, failure, transfer size and duration. |
 | [Sources/DevToolsFull/DeveloperToolsShell.swift](Sources/DevToolsFull/DeveloperToolsShell.swift) | Open | 0% | — |
@@ -640,7 +640,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/DateOrder.swift](Sources/Search/DateOrder.swift) | macOS only | — | A workaround for missing Swift Foundation date comparison symbols on certain macOS 27.2 builds. Windows uses the .NET DateTimeOffset comparison operators. |
 | [Sources/Search/Design.swift](Sources/Search/Design.swift) | Partial | 0% | Design.cs supplies dark neutrals, edge colors, motion and capsule geometry. Design.WindowsTests.cs checks rendered arcs and changes in size. Platform typography and material rendering differ. |
 | [Sources/Search/DevMode.swift](Sources/Search/DevMode.swift) | Partial | 0% | DevMode.cs and DevMode.Windows.cs implement host-level overrides, the address overlay, reload with cache controls and inspector gating. Live cache, host and same-document tests pass. Inspector launch and copying to the real clipboard remain unverified. |
-| [Sources/Search/DevToolsPackages.swift](Sources/Search/DevToolsPackages.swift) | Open | 0% | — |
+| [Sources/Search/DevToolsPackages.swift](Sources/Search/DevToolsPackages.swift) | Partial | 0% | Inspector.Windows.cs keeps the dock mounted on edge changes, with a one-point divider and nine-point resize target. Inspector.WindowsTests.cs checks hit testing and a fresh dock. Signed package installation and updates remain. |
 | [Sources/Search/Dialogs.swift](Sources/Search/Dialogs.swift) | Partial | 0% | Dialogs.generated.cs translates alert-call decisions. Integration of all JavaScript dialogs remains. |
 | [Sources/Search/DownloadFlight.swift](Sources/Search/DownloadFlight.swift) | Verified | 100% | DownloadFlight.cs and DownloadFlight.Windows.cs implement click age checks, arc geometry, completion and folded edge presentation. WindowsDownloadSmoke.cs checks a live transfer and reduced motion. |
 | [Sources/Search/DownloadsFloat.swift](Sources/Search/DownloadsFloat.swift) | Partial | 0% | WindowsDownloadSmoke.cs and DownloadsVisuals.WindowsTests.cs cover folder scope, save dialogs, progress, pause, retry and presentation. Some OS and server paths remain unverified. |
