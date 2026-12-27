@@ -194,6 +194,9 @@ internal sealed partial class WpfSettings
         Toggle("Full screen in this window", Prefs.FullScreenInWindow, value => { Prefs.FullScreenInWindow = value; Changed(); });
         Toggle("Open pins stay under a folded folder", Prefs.PinFolderKeepsOpen,
             value => { Prefs.PinFolderKeepsOpen = value; Changed(); }, enabled: Prefs.ShowsPinRows);
+        if (Prefs.ShowBookmarksBar)
+            Toggle("Show icons only on the bookmarks bar", Prefs.BookmarksIconsOnly,
+                value => { Prefs.BookmarksIconsOnly = value; Changed(); });
         Toggle(WhatsNew.PreferenceTitle, Prefs.UpdateNote, value =>
         {
             app.SetUpdateNote(value);

@@ -9,6 +9,7 @@ internal sealed partial class BrowserWindow
     private const double BookmarkButtonSize = 22;
     private const double BookmarkTreeIndent = 14;
     private const double BookmarkTreeGutter = 16;
+    private const double SidebarBookmarkGap = 2;
 
     private FrameworkElement MakeBookmarksBar()
     {
@@ -109,10 +110,10 @@ internal sealed partial class BrowserWindow
         return menu;
     }
 
-    private void AddSideBookmarks(StackPanel list)
+    private FrameworkElement? AddSideBookmarks(StackPanel list)
     {
         var roots = Library.BookmarkTree();
-        if (roots.Count == 0) return;
+        if (roots.Count == 0) return null;
         var compact = icons || OpeningIcons;
         var panel = new StackPanel { ContextMenu = BookmarkBarMenu(), ClipToBounds = true };
         var folders = new Dictionary<string, Button>(StringComparer.Ordinal);
@@ -128,16 +129,19 @@ internal sealed partial class BrowserWindow
                 {
                     if (tiles == null)
                     {
-                        tiles = new WrapPanel { Margin = new Thickness(Indent(BookmarkTreeGutter), 0, 0, 0) };
+                        // The child margins are gaps between tiles. Allow the last margin
+                        // to extend past the run so it does not count towards fitting or height.
+                        tiles = new WrapPanel { Margin = new Thickness(Indent(BookmarkTreeGutter), BeforeRow(),
+                            -SidebarBookmarkGap, -SidebarBookmarkGap) };
                         panel.Children.Add(tiles);
                     }
-                    button.Margin = new Thickness(0, 0, 2, 2);
+                    button.Margin = new Thickness(0, 0, SidebarBookmarkGap, SidebarBookmarkGap);
                     tiles.Children.Add(button);
                 }
                 else
                 {
                     tiles = null;
-                    button.Margin = new Thickness(Indent(0), 0, 0, 2);
+                    button.Margin = new Thickness(Indent(0), BeforeRow(), 0, 0);
                     panel.Children.Add(button);
                     if (node.IsFolder) folders[node.Path] = button;
                     if (node.IsFolder && !compact && Library.SideExpandedBookmarkFolders.Contains(node.Path))
@@ -145,6 +149,7 @@ internal sealed partial class BrowserWindow
                 }
             }
             double Indent(double gutter) => Math.Min(depth * BookmarkTreeIndent + gutter, Math.Max(0, LiveColumnWidth - 92));
+            double BeforeRow() => panel.Children.Count == 0 ? 0 : SidebarBookmarkGap;
         }
         void Toggle(BookmarkNode folder)
         {
@@ -160,8 +165,10 @@ internal sealed partial class BrowserWindow
         list.Children.Add(panel);
         var line = Design.Line();
         var inset = compact ? 8 : 10;
-        line.Margin = new Thickness(inset, 4, inset, 6);
+        line.Margin = new Thickness(inset, 6, inset, 6);
+        AutomationProperties.SetAutomationId(line, "SidebarBookmarksDivider");
         list.Children.Add(line);
+        return line;
     }
 
     private FrameworkElement BookmarkIcon(BookmarkNode node, bool inline = false, double size = 16)

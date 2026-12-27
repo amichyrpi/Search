@@ -22,6 +22,7 @@ internal static partial class SmokeTest
         library.AddBookmark("Alpha", "https://alpha.example/");
         library.AddBookmarkFolder("Reading");
         library.AddBookmark("Beta", "https://beta.example/", "Reading");
+        library.AddBookmark("Gamma", "https://gamma.example/");
         library.AddBookmarkFolder("Empty");
         library.ToggleBookmarkFolder("Reading");
         library.ToggleBookmarkFolder("Empty");
@@ -90,8 +91,10 @@ internal static partial class SmokeTest
                 .SelectMany(source => VisualChildren(source.RootVisual)).OfType<ContextMenu>()
                 .Single(menu => menu.IsOpen && menu.PlacementTarget == door);
             var dropdown = Dropdown();
-            Check(Elements().OfType<TextBox>().All(box => AutomationProperties.GetName(box) != "Search bookmarks") &&
-                library.ExportBookmarks() == before, "A single click opens the dropdown without editing any stored title.");
+            Check(dropdown.Items.OfType<MenuItem>().Select(AutomationProperties.GetName).Where(name => name.Length > 0)
+                    .SequenceEqual(new[] { "Alpha", "Reading", "Gamma", "Empty" }) &&
+                Elements().OfType<TextBox>().All(box => AutomationProperties.GetName(box) != "Search bookmarks") &&
+                library.ExportBookmarks() == before, "A single click shows the ordered names without editing any saved fields.");
             var alphaItem = dropdown.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetName(item) == "Alpha");
             var readingItem = dropdown.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetName(item) == "Reading");
             readingItem.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent));
@@ -103,9 +106,19 @@ internal static partial class SmokeTest
             await Layout();
             Check(!dropdown.IsOpen && Named<TextBox>("Search bookmarks").IsVisible,
                 "A right click closes the dropdown and opens the bookmark manager.");
-            Check(library.ExportBookmarks() == before && Elements().OfType<TextBlock>().Any(label => label.Text == "Beta") &&
+            Check(library.ExportBookmarks() == before && Named<Button>("Edit Beta").IsVisible &&
                 Elements().OfType<TextBlock>().Any(label => label.Text == "Empty" && label.Parent is Border { AllowDrop: true }),
                 "Showing the editable outline leaves bookmark and folder names alone and shows open empty folders.");
+            var filter = Named<TextBox>("Search bookmarks");
+            foreach (var query in new[] { "gamma.example", "beta.example", "" })
+            {
+                filter.Text = query;
+                await Layout();
+                Check(Named<Button>(query == "beta.example" ? "Edit Beta" : "Edit Gamma").IsVisible &&
+                    library.ExportBookmarks() == before &&
+                    Elements().OfType<TextBox>().All(box => AutomationProperties.GetName(box) is not ("Bookmark name" or "Bookmark address")),
+                    "Revealing rows through search preserves every saved name and address without starting an edit.");
+            }
             Named<Button>("Close panel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
             Click(door);

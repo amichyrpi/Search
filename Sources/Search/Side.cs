@@ -762,6 +762,7 @@ internal sealed partial class BrowserWindow
         var showFolders = Prefs.ShowsPinRows && Prefs.PinFolders && browser.Space.Groups.Any(group => group.PinFolder);
         var listed = Prefs.ShowsListedPinTiles && !showFolders
             ? tabs.Where(tab => tab.Pinned && tab.PinnedAsRow).ToArray() : [];
+        FrameworkElement? bookmarksDivider = null;
         if (horizontal)
         {
             if (!PrivateWindow && !browser.HidesPins) foreach (var pin in SharedPinEntries) list.Children.Add(SharedPinButton(pin));
@@ -772,7 +773,7 @@ internal sealed partial class BrowserWindow
         {
             if (!browser.HidesPins)
             {
-                if (Prefs.SideBookmarks) AddSideBookmarks(list);
+                if (Prefs.SideBookmarks) bookmarksDivider = AddSideBookmarks(list);
                 var pins = SharedPinEntries.Where(pin => !ShowsSharedPinAsRow(pin)).Select(SharedPinButton)
                     .Concat(pinned.Select(tab => MakeTabRow(tab, true, true))).ToList();
                 if (pins.Count > 0) AddSquares(pins, false);
@@ -814,7 +815,11 @@ internal sealed partial class BrowserWindow
             var hasListedPins = tabs.Any(tab => tab.Pinned && tab.PinnedAsRow);
             var hasKeptItems = tabs.Any(tab => tab.Pinned) || Library.SharedPins.Count > 0 || tabGroups.Length > 0;
             if (hasKeptItems && (hasListedPins || loose.Any(tab => tab.GroupId == null && tab.Url != Address.Blank)))
+            {
+                if (bookmarksDivider != null && list.Children[list.Children.Count - 1] == bookmarksDivider)
+                    list.Children.Remove(bookmarksDivider);
                 list.Children.Add(MakeKeepLine());
+            }
             foreach (var tab in loose) AddRow(tab);
         }
         else
