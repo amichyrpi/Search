@@ -25,8 +25,8 @@
       "WindowCorners.cs and WindowCorners.WindowsTests.cs cover native Windows rounding, the outline, resize grips and square maximized and full-screen frames. Desktop composition controls the exterior shadow."
     ],
     "Sources/Search/WindowTitle.swift": [
-      "Partial",
-      "Native WPF windows and tray in `App.cs`, `Browser.cs`, and `Lights.cs`. Window policy and restoration variants remain."
+      "Verified",
+      "WindowTitle.cs applies tab switches immediately, coalesces page title changes over 250 ms and always names private tabs Private Tab. WindowTitleTests.WindowsTests.cs exercises the OS-facing WPF Title property."
     ],
     "Sources/Search/Relaunch.swift": [
       "Partial",
@@ -2083,6 +2083,22 @@
     "Sources/Search/PDFUnclip.swift": [
       "Verified",
       "PDFUnclipTests.WindowsTests.cs exports a fixed-position scrolling report to multiple PDF sheets. It checks ordinary pages and exact style and scroll restoration after successful and failed exports."
+    ],
+    "Sources/Search/CutShort.swift": [
+      "Verified",
+      "Tab.cs checks the committed navigation before probing interrupted HTTP responses in an isolated WebView2 world. CutShortTests.WindowsTests.cs verifies the release script on visibly incomplete and blank documents."
+    ],
+    "Tests/SearchTests/CutShortTests.swift": [
+      "Verified",
+      "CutShortTests.WindowsTests.cs checks strict boolean replies, premature EOF after a document commits, retained text and canvas, and a reload notice when the document is blank."
+    ],
+    "Tests/SearchTests/WindowTitleTests.swift": [
+      "Verified",
+      "WindowTitleTests.WindowsTests.cs checks the exact update count during a title burst, whitespace, blank titles, a private tab switch during a pending rename and restored custom names."
+    ],
+    "Tests/SearchTests/SearchWebsiteTests.swift": [
+      "Verified",
+      "SearchWebsiteTests.WindowsTests.cs checks the HTTPS address and verifies the enabled Search Website commands in the live main menu and About settings."
     ]
   },
   "settings": {
@@ -2464,7 +2480,7 @@
     ],
     "passwords.fill": [
       "Partial",
-      "PasswordProof.WindowsTests.cs exercises same-origin HTTPS fields, account choice, stale accounts and origin changes. Inline suggestions remain."
+      "SignInSettings.WindowsTests.cs and PasswordProof.WindowsTests.cs check the persisted switch, dependent controls, revoked pending fills, multiple accounts and same-origin HTTPS checks. Inline suggestions remain."
     ],
     "contacts.fill": [
       "Partial",

@@ -10,9 +10,9 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 
 | Scope | Verified | Partial | Open | macOS only | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
-| Swift application, build, and plugin files | 62 | 175 | 238 | 12 | 49.9% | 13.1% |
-| Swift regression and test support files | 159 | 103 | 261 | 10 | 50.1% | 30.4% |
-| All v1.0.30 Swift files | 221 | 278 | 499 | 22 | 50.0% | 22.1% |
+| Swift application, build, and plugin files | 64 | 174 | 237 | 12 | 50.1% | 13.5% |
+| Swift regression and test support files | 162 | 103 | 258 | 10 | 50.7% | 31.0% |
+| All v1.0.30 Swift files | 226 | 277 | 495 | 22 | 50.4% | 22.6% |
 | v1.0.30 Settings index | 252 | 30 | 0 | 9 | 100.0% | 89.4% |
 | User-facing features | 19 | 30 | 0 | 1 | 100.0% | 38.8% |
 
@@ -27,7 +27,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Sources/DevToolsFull | 0 | 10 | 148 | 0 | 6.3% | 0.0% |
 | Sources/DevToolsLite | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Sources/DevToolsShared | 0 | 5 | 4 | 0 | 55.6% | 0.0% |
-| Sources/Search | 62 | 157 | 82 | 12 | 72.8% | 20.6% |
+| Sources/Search | 64 | 156 | 81 | 12 | 73.1% | 21.3% |
 | Sources/SearchPluginAPI | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests | 0 | 0 | 4 | 0 | 0.0% | 0.0% |
 | Tests/AddressRegression | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 158 | 101 | 252 | 10 | 50.7% | 30.9% |
+| Tests/SearchTests | 161 | 101 | 249 | 10 | 51.3% | 31.5% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -334,7 +334,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Shared sign-ins | spaces | `signins.manage` | Verified | 100% | The manager and Share This Sign-In switch use the same profile choices. SharedSignIns.WindowsTests.cs and SharedSignInsSettings.WindowsTests.cs check active and inactive spaces, conflicts, private exclusion, sign-out, stopping and separation. |
 | Your passwords | passwords | `passwords.open` | Verified | 100% | SavedPasswords.WindowsTests.cs opens the all-sites manager, searches synthetic entries and exercises protected actions. SignInSettings.WindowsTests.cs checks Windows-protected storage. Live Hello is tracked separately. |
 | Offer to save passwords | passwords | `passwords.save` | Partial | 0% | Engine password saving, general autofill and browser-provided WebAuthn behavior are available. Search's custom UI and tests remain. |
-| Fill in sign-ins | passwords | `passwords.fill` | Partial | 0% | PasswordProof.WindowsTests.cs exercises same-origin HTTPS fields, account choice, stale accounts and origin changes. Inline suggestions remain. |
+| Fill in sign-ins | passwords | `passwords.fill` | Partial | 0% | SignInSettings.WindowsTests.cs and PasswordProof.WindowsTests.cs check the persisted switch, dependent controls, revoked pending fills, multiple accounts and same-origin HTTPS checks. Inline suggestions remain. |
 | Ask for Touch ID before filling | passwords | `passwords.fill.prove` | Partial | 0% | Require Windows Hello to fill Search logins gates Search's manual fill on Windows 11. PasswordProofTests.cs and PasswordProof.WindowsTests.cs check denials, reuse and invalidation with injected proof. Live Hello validation remains. |
 | Offer codes from Messages | passwords | `passwords.messages` | Partial | 0% | Offer codes from Messages enables Paste copied verification code for eligible HTTPS fields. MessageCodeTarget.WindowsTests.cs uses a synthetic clipboard. Copying from Phone Link is manual and direct OS suggestions remain. |
 | Offer passkeys | passwords | `passkeys` | Partial | 0% | Engine password saving, general autofill and browser-provided WebAuthn behavior are available. Search's custom UI and tests remain. |
@@ -634,7 +634,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/Crx.swift](Sources/Search/Crx.swift) | Partial | 0% | Verified CRX3 installation and WebView2 extension management. `ExtensionPackageTests.cs` verifies a signed fixture, and the smoke suite loads an unpacked extension. |
 | [Sources/Search/Curtain.swift](Sources/Search/Curtain.swift) | Verified | 100% | windows_curtain.py binds the release picker. CurtainTests.cs and HidePatternTests.cs cover matching, guarded selections, drag, resize, storage, undo, restrictive style policies and inline !important rollback. |
 | [Sources/Search/CustomFilters.swift](Sources/Search/CustomFilters.swift) | Partial | 0% | `CustomFilters.cs` validates, downloads, caches and refreshes lists with cancellation and offline fallback. It recompiles cached inputs on launch. Persisted compiled list reuse is pending. |
-| [Sources/Search/CutShort.swift](Sources/Search/CutShort.swift) | Open | 0% | — |
+| [Sources/Search/CutShort.swift](Sources/Search/CutShort.swift) | Verified | 100% | Tab.cs checks the committed navigation before probing interrupted HTTP responses in an isolated WebView2 world. CutShortTests.WindowsTests.cs verifies the release script on visibly incomplete and blank documents. |
 | [Sources/Search/DNSRetry.swift](Sources/Search/DNSRetry.swift) | Open | 0% | — |
 | [Sources/Search/DataPages.swift](Sources/Search/DataPages.swift) | Open | 0% | — |
 | [Sources/Search/DateOrder.swift](Sources/Search/DateOrder.swift) | macOS only | — | A workaround for missing Swift Foundation date comparison symbols on certain macOS 27.2 builds. Windows uses the .NET DateTimeOffset comparison operators. |
@@ -892,7 +892,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/WheelGlide.swift](Sources/Search/WheelGlide.swift) | Partial | 0% | WheelGlide.cs and WheelGlide.Windows.cs translate the release spring and line settings. Unit tests and WebView2 wheel events verify movement, stopping and reduced motion. Physical precision devices remain unverified. |
 | [Sources/Search/WheelZoom.swift](Sources/Search/WheelZoom.swift) | Verified | 100% | WheelZoomTests.generated.cs exercises release notch and modifier rules. WindowsSmoke.cs tests WebView2 wheel dispatch alongside default scale, keyboard aliases and resetting. |
 | [Sources/Search/WindowCorners.swift](Sources/Search/WindowCorners.swift) | Verified | 100% | WindowCorners.cs and WindowCorners.WindowsTests.cs cover native Windows rounding, the outline, resize grips and square maximized and full-screen frames. Desktop composition controls the exterior shadow. |
-| [Sources/Search/WindowTitle.swift](Sources/Search/WindowTitle.swift) | Partial | 0% | Native WPF windows and tray in `App.cs`, `Browser.cs`, and `Lights.cs`. Window policy and restoration variants remain. |
+| [Sources/Search/WindowTitle.swift](Sources/Search/WindowTitle.swift) | Verified | 100% | WindowTitle.cs applies tab switches immediately, coalesces page title changes over 250 ms and always names private tabs Private Tab. WindowTitleTests.WindowsTests.cs exercises the OS-facing WPF Title property. |
 | [Sources/Search/Windows.swift](Sources/Search/Windows.swift) | Partial | 0% | `App.cs` and `Windows.cs` manage regular and private windows, tray activation, window selection and persistence. More window restoration and popup policies remain. |
 | [Sources/Search/YouTubeAds.swift](Sources/Search/YouTubeAds.swift) | Open | 0% | — |
 | [Sources/Search/YouTubePiPSkip.swift](Sources/Search/YouTubePiPSkip.swift) | Open | 0% | — |
@@ -984,7 +984,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/CrashLoopTests.swift](Tests/SearchTests/CrashLoopTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/CrxLengthTests.swift](Tests/SearchTests/CrxLengthTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/CustomFiltersTests.swift](Tests/SearchTests/CustomFiltersTests.swift) | Partial | 0% | `CustomFiltersTests.cs` covers URL validation, disabled and offline operation, stale refreshes, cancellation and atomic list changes. Compiled startup cache reuse remains. |
-| [Tests/SearchTests/CutShortTests.swift](Tests/SearchTests/CutShortTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/CutShortTests.swift](Tests/SearchTests/CutShortTests.swift) | Verified | 100% | CutShortTests.WindowsTests.cs checks strict boolean replies, premature EOF after a document commits, retained text and canvas, and a reload notice when the document is blank. |
 | [Tests/SearchTests/DNSRetryTests.swift](Tests/SearchTests/DNSRetryTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/DataLossTests.swift](Tests/SearchTests/DataLossTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/DataPagesTests.swift](Tests/SearchTests/DataPagesTests.swift) | Open | 0% | — |
@@ -1286,7 +1286,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/ScriptProfilesTests.swift](Tests/SearchTests/ScriptProfilesTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/ScrollRelayTests.swift](Tests/SearchTests/ScrollRelayTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/ScrollbarsTests.swift](Tests/SearchTests/ScrollbarsTests.swift) | Verified | 100% | ScrollbarsTests.cs and Scrollbars.WindowsTests.cs verify default off, live updates, native and browser overlays, nested two-axis scrolling, frame updates, restoration and subsequent navigation. |
-| [Tests/SearchTests/SearchWebsiteTests.swift](Tests/SearchTests/SearchWebsiteTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/SearchWebsiteTests.swift](Tests/SearchTests/SearchWebsiteTests.swift) | Verified | 100% | SearchWebsiteTests.WindowsTests.cs checks the HTTPS address and verifies the enabled Search Website commands in the live main menu and About settings. |
 | [Tests/SearchTests/SecureInputReleaseTests.swift](Tests/SearchTests/SecureInputReleaseTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/SelectedAddressTests.swift](Tests/SearchTests/SelectedAddressTests.swift) | Verified | 100% | GoToSelection.cs and SelectedAddressTests.cs cover address selection, punctuation, multiple links and ambiguity. BookmarkNativeMenu.WindowsTests.cs dispatches a real page selection. |
 | [Tests/SearchTests/SessionCookiesTests.swift](Tests/SearchTests/SessionCookiesTests.swift) | Verified | 100% | SessionCookiesTests.cs and SiteDataReload.WindowsTests.cs cover age, path and domain overlaps, partitioned and private cookie exclusion, unchanged files, shared restore deadlines, polling, clock jumps, archive write failure, per-site clearing and restart. Tests/test-webview-recovery.ps1 stopped the isolated WebView2 process and verified the first HTTP request carried the restored cookie. Background tabs stayed dormant until selected. |
@@ -1424,7 +1424,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/WindowFieldColumnTests.swift](Tests/SearchTests/WindowFieldColumnTests.swift) | Verified | 100% | `WindowFieldColumnTests.generated.cs` tests sizing and centering thresholds, and `WindowsTabsSmoke.cs` checks actual WPF placement on both sides. |
 | [Tests/SearchTests/WindowMoveDraftTests.swift](Tests/SearchTests/WindowMoveDraftTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/WindowRoomTests.swift](Tests/SearchTests/WindowRoomTests.swift) | Verified | 100% | WindowRoomTests.cs exercises the half-point threshold in both directions on both axes. Spaces.cs applies the last published dimensions to the window gradient. |
-| [Tests/SearchTests/WindowTitleTests.swift](Tests/SearchTests/WindowTitleTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/WindowTitleTests.swift](Tests/SearchTests/WindowTitleTests.swift) | Verified | 100% | WindowTitleTests.WindowsTests.cs checks the exact update count during a title burst, whitespace, blank titles, a private tab switch during a pending rename and restored custom names. |
 | [Tests/SearchTests/YouTubeAdsTests.swift](Tests/SearchTests/YouTubeAdsTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/YouTubeAmbientTests.swift](Tests/SearchTests/YouTubeAmbientTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/YouTubePiPSkipTests.swift](Tests/SearchTests/YouTubePiPSkipTests.swift) | Open | 0% | — |
