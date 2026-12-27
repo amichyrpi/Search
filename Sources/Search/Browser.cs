@@ -273,6 +273,7 @@ internal sealed partial class BrowserWindow : Window
     private void OnClosed(object? sender, EventArgs args)
     {
         closed = true;
+        pendingWindowTitle?.Stop();
         System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage -= SettingsSwitcherMessage;
         RefreshLoadingLine();
         RemoveCaptivePortalBar();
@@ -717,8 +718,7 @@ internal sealed partial class BrowserWindow : Window
     private void UpdateTitle()
     {
         RefreshPaneToolbars();
-        var tab = Active;
-        Title = tab?.Url is null or Address.Blank ? "Search" : $"{tab.Label} — Search";
+        RefreshWindowName();
         RefreshLoadingLine();
     }
 
