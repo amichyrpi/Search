@@ -483,7 +483,7 @@ internal sealed partial class BrowserWindow
             choices.Add(("Copy address", () => CopyAddress(tab.Url)));
             if (ShareAddress(tab) != null) choices.Add(("Share…", () => ShareTabs([tab])));
             choices.Add(("Copy clean address", () => CopyAddress(tab.Url, true)));
-            choices.Add(("Duplicate tab", () => { if (OpenFromSpread(space, tab)) OpenTab(tab.Url, tab.Private); }));
+            choices.Add(("Duplicate tab", () => { if (OpenFromSpread(space, tab)) _ = DuplicateTab(tab); }));
             if (!tab.IsPin && !tab.Private)
             {
                 choices.Add(("Pin tab", () => PinFromSpread(space, tab, false)));

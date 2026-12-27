@@ -356,7 +356,7 @@ internal sealed partial class BrowserWindow
             case "view.translate": TranslatePage(); break;
             case "view.sitePanel": WebPanelCommands().FirstOrDefault().Item2?.Invoke(); break;
             case "spaces.spread": if (Prefs.ShowsSpacesSpread && !PrivateWindow && !top) ShowSpacesSpread(); break;
-            case "duplicate": if (Active is { } original) OpenTab(original.Url, original.Private); break;
+            case "duplicate": if (Active is { } original) _ = DuplicateTab(original); break;
             case "file.share":
                 if ((target?.Tab ?? Active) is { } shareTab) ShareTabs([shareTab]);
                 break;
@@ -701,7 +701,7 @@ internal sealed partial class BrowserWindow
         var picked = browser.PickedPinTargets(tab);
         var menu = Design.Menu([
             ("Rename tab", () => RenameFromMenu(tab)),
-            ("Duplicate tab", () => OpenTab(tab.Url, tab.Private)),
+            ("Duplicate tab", () => _ = DuplicateTab(tab)),
             ("Move to new window", () => MoveToWindow(tab)),
             ("Group tab…", () => GroupTab(tab)),
             (tab.Muted ? "Unmute tab" : "Mute tab", () => ToggleMute(tab)),

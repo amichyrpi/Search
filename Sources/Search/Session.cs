@@ -7,6 +7,9 @@ public sealed partial class Tab
     public Guid Id { get; set; } = Guid.NewGuid();
     public string? Title { get; set; }
     [JsonIgnore] public bool Private { get; set; }
+    // Private duplicates share the source's in-memory store. Unrelated
+    // private tabs retain their own WebView2 profiles.
+    [JsonIgnore] public Guid? PrivateStoreId { get; set; }
     [JsonIgnore] public string Draft { get; set; } = "";
     [JsonIgnore] public BlockedPopups Popups { get; } = new();
     [JsonIgnore] public Guid? OpenedFrom { get; set; }

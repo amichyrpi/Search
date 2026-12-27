@@ -9,10 +9,11 @@ namespace Search.Windows;
 
 internal sealed partial class TabPage
 {
-    internal sealed record HistoryEntry(int Id, Uri Url, string Title);
+    internal sealed record HistoryEntry(int Id, Uri Url, string Title, int SavedSteps = 0);
 
     internal bool HasHistory(bool back) => Core is { IsSuspended: false } core &&
-        Tab.Url != Address.Blank && !Address.IsInternal(Tab.Url) && (back ? core.CanGoBack : core.CanGoForward);
+        Tab.Url != Address.Blank && !Address.IsInternal(Tab.Url) && ((back ? core.CanGoBack : core.CanGoForward) ||
+            !IsPeek && owner.SavedSteps(Tab, back).Any());
 
     internal static async Task<HistoryEntry[]> ReadHistory(CoreWebView2 core, bool back)
     {
@@ -57,6 +58,45 @@ internal sealed partial class TabPage
 
 internal sealed partial class BrowserWindow
 {
+    // WebView2 has no history-clone operation. Reuse the native-document
+    // boundary stacks. Only the current URL loads when duplicating, and a
+    // later Back or Forward loads the requested destination on demand.
+    internal async Task DuplicateTab(Tab original)
+    {
+        var space = browser.Space;
+        var address = original.Url;
+        var front = Active;
+        var profile = CurrentProfile;
+        var page = web.GetValueOrDefault(original.Id);
+        var navigation = page?.MarkdownNavigationId;
+        var native = page == null ? null : await Snapshot(page);
+        if (closed || browser.Space != space || Active != front || CurrentProfile != profile ||
+            !space.Tabs.Contains(original) || original.Url != address || page?.IsDisposed == true ||
+            page?.MarkdownNavigationId != navigation) return;
+        var back = SavedSteps(original, true).Reverse().Concat(native?.Back ?? []).ToArray();
+        var forward = SavedSteps(original, false).Reverse().Concat(native?.Forward ?? []).ToArray();
+        var copy = OpenTab(address, original.Private, privateStoreId: original.Private ? original.PrivateStoreId ?? original.Id : null);
+        if (copy == original || copy.Private != original.Private || Address.IsInternal(address) ||
+            back.Length + forward.Length == 0) return;
+        var destination = app.Windows.OfType<BrowserWindow>().FirstOrDefault(w => w.Active == copy);
+        if (destination == null || destination.CurrentProfile != profile) return;
+        var state = destination.MarkdownFor(copy);
+        foreach (var url in back) state.Back.Push(url);
+        foreach (var url in forward) state.Forward.Push(url);
+        destination.DrawChrome();
+    }
+
+    internal IEnumerable<Uri> SavedSteps(Tab tab, bool back) =>
+        markdownStates.TryGetValue(tab, out var state) ? state.Steps(back) : [];
+
+    internal async Task<TabPage.HistoryEntry[]> HistoryEntries(TabPage page, CoreWebView2 core, bool back)
+    {
+        var native = await TabPage.ReadHistory(core, back);
+        if (page.IsPeek) return native;
+        return native.Concat(SavedSteps(page.Tab, back).Select((url, index) =>
+            new TabPage.HistoryEntry(0, url, url.Host.Length == 0 ? url.AbsoluteUri : url.IdnHost, index + 1))).ToArray();
+    }
+
     private readonly List<(Button Button, bool Back)> historyButtons = [];
     private ContextMenu? tabHistoryMenu;
     private int tabHistoryRequest;
@@ -150,7 +190,7 @@ internal sealed partial class BrowserWindow
         var request = ++tabHistoryRequest;
         if (tabHistoryMenu != null) tabHistoryMenu.IsOpen = false;
         var active = Active;
-        var entries = await TabPage.ReadHistory(core, back);
+        var entries = await HistoryEntries(page, core, back);
         bool IsCurrent() => Active == active && HistoryPage(pane) == page && page.Core == core;
         if (request != tabHistoryRequest || !IsCurrent() || entries.Length == 0) return null;
 
@@ -176,9 +216,9 @@ internal sealed partial class BrowserWindow
                 var modifiers = Keyboard.Modifiers;
                 if (request != tabHistoryRequest || !IsCurrent()) return;
                 // A page can replace the forward branch while the menu is open.
-                var latest = await TabPage.ReadHistory(core, back);
+                var latest = await HistoryEntries(page, core, back);
                 if (request != tabHistoryRequest || !IsCurrent() ||
-                    !latest.Any(candidate => candidate.Id == entry.Id && candidate.Url.AbsoluteUri == entry.Url.AbsoluteUri)) return;
+                    !latest.Any(candidate => candidate.Id == entry.Id && candidate.SavedSteps == entry.SavedSteps && candidate.Url.AbsoluteUri == entry.Url.AbsoluteUri)) return;
                 if (modifiers.HasFlag(ModifierKeys.Control) && Address.IsWebContent(entry.Url) &&
                     entry.Url.AbsoluteUri != Address.Blank && source != null && source.Private == page.Tab.Private)
                 {
@@ -186,8 +226,9 @@ internal sealed partial class BrowserWindow
                     return;
                 }
                 if (pane != null) FocusPane(pane);
-                if (HistoryPage(pane) == page && page.Core == core)
-                    await TabPage.GoToHistoryEntry(core, entry.Id);
+                if (HistoryPage(pane) != page || page.Core != core) return;
+                if (entry.SavedSteps > 0) await StepPage(back, page, entry.SavedSteps);
+                else await TabPage.GoToHistoryEntry(core, entry.Id);
             };
             menu.Items.Add(item);
         }

@@ -74,7 +74,7 @@ internal sealed partial class TabPage : IDisposable
         IsPeek = isPeek;
         owner.EnsureSwipeInput();
         if (!IsPeek) Tab.SoundChanged += PlayerSoundChanged;
-        runtimeProfile = inheritedProfile ?? (tab.Private ? "Private-" + tab.Id.ToString("N") : Profile);
+        runtimeProfile = inheritedProfile ?? (tab.Private ? "Private-" + (tab.PrivateStoreId ?? tab.Id).ToString("N") : Profile);
         navigateWhenReady = !popup;
         pendingRestore = tab.ScrollX != 0 || tab.ScrollY != 0;
         AttachDownloadDrops();

@@ -71,16 +71,16 @@ internal sealed partial class App
         else ShowFront().OpenTab(isPrivate: isPrivate, focus: true);
     }
 
-    internal BrowserWindow OpenPrivateWindow(string profile, string url, bool focus, string draft = "", bool show = true)
+    internal BrowserWindow OpenPrivateWindow(string profile, string url, bool focus, string draft = "", bool show = true, Guid? privateStoreId = null)
     {
         var window = windows.FirstOrDefault(item => item.PrivateWindow && !item.Transient && item.CurrentProfile == profile && !item.IsClosed);
         if (window == null)
         {
-            var tab = new Tab { Private = true, Url = url };
+            var tab = new Tab { Private = true, Url = url, PrivateStoreId = privateStoreId };
             var space = new Workspace { Profile = profile, Tabs = [tab], ActiveId = tab.Id };
             window = OpenWindow(new WindowSession { PrivateWindow = true, Spaces = [space] }, show: false);
         }
-        else window.OpenTab(url, isPrivate: true, focus: focus);
+        else window.OpenTab(url, isPrivate: true, focus: focus, privateStoreId: privateStoreId);
         if (window.Active is { Url: Address.Blank } blank && draft.Length > 0) blank.Draft = draft;
         if (show)
         {

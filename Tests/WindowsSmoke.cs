@@ -273,6 +273,7 @@ internal static partial class SmokeTest
             await ExerciseTabReadingProgress(app, baseUrl, timeout.Token);
             await ExerciseTabHistory(app, baseUrl, timeout.Token);
             await ExerciseAddressCommands(app, baseUrl, timeout.Token);
+            await ExerciseDuplicateTabHistory(app, baseUrl, timeout.Token);
             await ExerciseTabShare(app, baseUrl, timeout.Token);
             await ExerciseShortcutHints(app, timeout.Token);
             await ExerciseBookmarkBar(app, baseUrl, timeout.Token);

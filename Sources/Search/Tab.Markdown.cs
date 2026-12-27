@@ -225,16 +225,16 @@ internal sealed partial class BrowserWindow
         (back ? (peek ?? ActivePage)?.Core?.CanGoBack : (peek ?? ActivePage)?.Core?.CanGoForward) == true ||
         peek == null && Active is { } tab && markdownStates.TryGetValue(tab, out var state) && state.Steps(back).Count > 0;
 
-    internal async Task StepPage(bool back, TabPage? page)
+    internal async Task StepPage(bool back, TabPage? page, int savedSteps = 0)
     {
         var native = back ? page?.Core?.CanGoBack : page?.Core?.CanGoForward;
-        if (native == true)
+        if (savedSteps == 0 && native == true)
         {
             if (back) page!.Back(); else page!.Forward();
             return;
         }
         if (page?.IsPeek == true || (page?.Tab ?? Active) is not { } tab ||
-            !markdownStates.TryGetValue(tab, out var state) || !state.Steps(back).TryPeek(out var destination) ||
+            !markdownStates.TryGetValue(tab, out var state) || state.Steps(back).Count < Math.Max(1, savedSteps) ||
             !ReviewMarkdownTransition(tab, state)) return;
 
         var generation = ++state.Generation;
@@ -249,8 +249,10 @@ internal sealed partial class BrowserWindow
         }
         else if (state.Document is { } document) away.Push(document);
         else if (tab.Url is Address.History or Address.Settings or Address.Passwords) away.Push(new Uri(tab.Url));
-        state.Steps(back).Pop();
-        ReplaceSurface(tab, state, destination);
+        // A history menu may jump over several saved entries. Keep the
+        // intervening URLs on the return stack without loading them.
+        for (var i = 1; i < savedSteps; i++) away.Push(state.Steps(back).Pop());
+        ReplaceSurface(tab, state, state.Steps(back).Pop());
     }
 
     private sealed record WebHistory(IEnumerable<Uri> Back, Uri? Current, IEnumerable<Uri> Forward);

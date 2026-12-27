@@ -91,57 +91,37 @@ internal sealed partial class TabPage
 
     private bool PickingSwipeHistory => pageSwipe?.PickingHistory == true;
 
-    internal SwipeAction SwipeDestination(bool back) => Core is { } core
-        ? Swipe.Destination(back, core.CanGoBack, core.CanGoForward, owner.CanSwipeClose(this))
+    internal SwipeAction SwipeDestination(bool back) => Core != null
+        ? Swipe.Destination(back, HasHistory(true), HasHistory(false), owner.CanSwipeClose(this))
         : SwipeAction.None;
 
     internal void CommitSwipe(bool back)
     {
         switch (SwipeDestination(back))
         {
-            case SwipeAction.Back: Back(); break;
-            case SwipeAction.Forward: Forward(); break;
+            case SwipeAction.Back: case SwipeAction.Forward: _ = owner.StepPage(back, this); break;
             case SwipeAction.CloseTab: owner.CloseFromSwipe(this); break;
         }
     }
 
-    internal sealed record SwipeHistoryEntry(int Id, string Title, string Url);
+    internal sealed record SwipeHistoryEntry(int Id, string Title, string Url, bool Back, int SavedSteps);
 
     internal async Task<SwipeHistoryEntry[]> ReadSwipeHistory(bool back)
     {
         if (Core is not { } core) return [];
-        try
-        {
-            using var history = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Page.getNavigationHistory", "{}"));
-            if (Core != core) return [];
-            var entries = history.RootElement.GetProperty("entries");
-            var current = history.RootElement.GetProperty("currentIndex").GetInt32();
-            var start = back ? Math.Max(0, current - Swipe.HistoryLimit) : current + 1;
-            var end = back ? current : Math.Min(entries.GetArrayLength(), start + Swipe.HistoryLimit);
-            var result = new List<SwipeHistoryEntry>();
-            for (var index = start; index < end; index++)
-            {
-                var entry = entries[index];
-                var url = entry.GetProperty("url").GetString() ?? "";
-                var title = entry.GetProperty("title").GetString();
-                result.Add(new(entry.GetProperty("id").GetInt32(), string.IsNullOrWhiteSpace(title) ? url : title, url));
-            }
-            return result.ToArray();
-        }
-        catch (Exception error) when (error is InvalidOperationException or COMException or JsonException or KeyNotFoundException)
-        {
-            return [];
-        }
+        var entries = await owner.HistoryEntries(this, core, back);
+        if (Core != core) return [];
+        var nearest = entries.Take(Swipe.HistoryLimit);
+        return (back ? nearest.Reverse() : nearest).Select(entry =>
+            new SwipeHistoryEntry(entry.Id, entry.Title, entry.Url.AbsoluteUri, back, entry.SavedSteps)).ToArray();
     }
 
     internal async Task GoToSwipeHistory(SwipeHistoryEntry entry)
     {
         if (Core is not { } core) return;
-        try
-        {
-            await core.CallDevToolsProtocolMethodAsync("Page.navigateToHistoryEntry", JsonSerializer.Serialize(new { entryId = entry.Id }));
-        }
-        catch (Exception error) when (error is InvalidOperationException or COMException) { }
+        if (entry.SavedSteps == 0) await GoToHistoryEntry(core, entry.Id);
+        else if (!IsPeek && owner.SavedSteps(Tab, entry.Back).ElementAtOrDefault(entry.SavedSteps - 1)?.AbsoluteUri == entry.Url)
+            await owner.StepPage(entry.Back, this, entry.SavedSteps);
     }
 
     internal async Task<bool> SwipePageClaimed(Point viewPoint, bool back, long? gestureStarted = null)

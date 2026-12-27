@@ -369,10 +369,10 @@ internal sealed partial class BrowserWindow : Window
         statusTimer.Start();
     }
 
-    internal Tab OpenTab(string url = Address.Blank, bool isPrivate = false, bool focus = false, bool foreground = true, Uri? guess = null)
+    internal Tab OpenTab(string url = Address.Blank, bool isPrivate = false, bool focus = false, bool foreground = true, Uri? guess = null, Guid? privateStoreId = null)
     {
         if (WebsitePopup)
-            return app.RegularWindow(CurrentProfile).OpenTab(url, isPrivate || PrivateWindow, focus, foreground, guess);
+            return app.RegularWindow(CurrentProfile).OpenTab(url, isPrivate || PrivateWindow, focus, foreground, guess, privateStoreId);
         if (url == Address.Settings) return OpenSettingsTab();
         if (url == Address.Downloads) return OpenDownloadsTab();
         if (url == Address.History) return OpenHistoryTab();
@@ -382,8 +382,9 @@ internal sealed partial class BrowserWindow : Window
         var carry = focus && isPrivate && previous is { Url: not Address.Blank } ? WordsToCarry() ?? "" : "";
         if (foreground) DismissOverlay();
         if (isPrivate && !PrivateWindow && Prefs.PrivateTabsInSeparateWindow)
-            return app.OpenPrivateWindow(CurrentProfile, url, focus, carry).Active!;
+            return app.OpenPrivateWindow(CurrentProfile, url, focus, carry, privateStoreId: privateStoreId).Active!;
         var tab = focus && foreground ? browser.LaunchTab(url, isPrivate) : browser.Open(url, isPrivate, foreground);
+        if (tab.Private && privateStoreId.HasValue) tab.PrivateStoreId = privateStoreId;
         if (guess != null) MarkHTTPSGuess(tab, guess);
         if (previous != null && !browser.Space.Tabs.Contains(previous) && web.Remove(previous.Id, out var idle)) idle.Dispose();
         if (carry.Length > 0 && tab.Url == Address.Blank) tab.Draft = carry;
