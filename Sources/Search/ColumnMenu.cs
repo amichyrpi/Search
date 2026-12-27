@@ -14,10 +14,11 @@ internal sealed partial class BrowserWindow
         {
             if (args.Handled) return;
             var interactive = false;
-            for (var hit = args.OriginalSource as DependencyObject; hit is Visual && hit != region;
-                 hit = VisualTreeHelper.GetParent(hit))
+            // The title can report a Run, which belongs to the text content
+            // tree. Follow it back to the label before walking up to the tab.
+            for (var hit = args.OriginalSource as DependencyObject; hit != null && hit != region; hit = MenuParent(hit))
             {
-                if (hit is FrameworkElement { ContextMenu: not null }) return;
+                if (ContextMenuService.GetContextMenu(hit) != null) return;
                 interactive |= hit is ButtonBase or TextBoxBase or ScrollBar;
             }
             args.Handled = true;
@@ -26,6 +27,13 @@ internal sealed partial class BrowserWindow
                     () => AddressFieldMenu.Read(Clipboard.GetDataObject, preferLink: true)), PlacementMode.MousePoint);
         };
     }
+
+    private static DependencyObject? MenuParent(DependencyObject hit) => hit switch
+    {
+        ContentElement content => ContentOperations.GetParent(content) ?? (content as FrameworkContentElement)?.Parent,
+        Visual visual => VisualTreeHelper.GetParent(visual),
+        _ => null
+    };
 
     internal static Uri? ColumnPasteTarget(string? text)
     {

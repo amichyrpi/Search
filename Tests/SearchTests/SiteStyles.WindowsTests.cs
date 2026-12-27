@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Windows.Automation;
 using System.Text.Json;
 
@@ -9,8 +10,12 @@ internal static partial class SmokeTest
     {
         if (!app.IsTest || !new Uri(origin).IsLoopback) throw new InvalidOperationException("Site style tests require local pages.");
         var prefs = app.Prefs;
-        var saved = (prefs.SitesStyles, prefs.PrivateTabsInSeparateWindow, prefs.StyleWidth, prefs.StyleHeight);
+        var saved = (prefs.SitesStyles, prefs.PrivateTabsInSeparateWindow, prefs.StyleWidth, prefs.StyleHeight,
+            prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover);
         prefs.SitesStyles = true;
+        prefs.Layout = TabLayout.Sidebar;
+        prefs.Sidebar = SidebarState.Full;
+        prefs.HideSidebarUntilHover = false;
         prefs.PrivateTabsInSeparateWindow = false;
         prefs.StyleWidth = prefs.StyleHeight = 0;
         var window = app.OpenWindow(new WindowSession { Width = 1040, Height = 730 });
@@ -28,6 +33,35 @@ internal static partial class SmokeTest
             var page = window.GetPage(tab);
             await WaitFor(page, "/style-editor", token);
             await page.Execute("window.styleProbe = 'not reloaded'");
+            tab.Name = "Site style target";
+            var blank = window.OpenTab();
+            await Idle(window, token);
+            Button Row(Tab item) => window.RenameRow(item) ?? TabRow(window, item);
+            bool OffersStyle(Tab item) => BrowserWindow.PrepareTabMenu(Row(item))!.Items
+                .OfType<MenuItem>().Any(command => Equals(command.Header, "Edit Site Style…"));
+            Check(!OffersStyle(blank), "Blank tabs have no site to style.");
+            foreach (var layout in new[] { TabLayout.AcrossTop, TabLayout.Sidebar })
+            {
+                prefs.Layout = layout;
+                window.RefreshPreferences();
+                await Idle(window, token);
+                var menu = OpenTabTitleMenu(Row(tab));
+                Check(window.Active == blank, "Opening a background tab's menu keeps the active page.");
+                var edit = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Edit Site Style…"));
+                if (layout == TabLayout.AcrossTop) menu.IsOpen = false;
+                else edit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await Idle(window, token);
+            }
+            Check(window.Active == tab && Editor() != null, "Edit Site Style opens the clicked tab's editor.");
+            Invoke(window, "Done editing site style");
+            await Idle(window, token);
+            tab.SetPin(true);
+            window.RefreshPreferences();
+            await Idle(window, token);
+            Check(OffersStyle(tab), "Pinned sites offer the same editor.");
+            tab.SetPin(false);
+            window.RefreshPreferences();
+            await Idle(window, token);
             window.ExecuteCommand("site");
             await Idle(window, token);
             Invoke(window, "Edit Site Style…");
@@ -64,6 +98,7 @@ internal static partial class SmokeTest
             var privatePage = window.GetPage(privateTab);
             await WaitFor(privatePage, "/style-private", token);
             await WaitForDocumentCheck(privatePage, styled, "An existing style is visible in private browsing.", token);
+            Check(!OffersStyle(privateTab), "Private tabs do not offer the site editor.");
             window.ExecuteCommand("view.style");
             await Idle(window, token);
             Check(Editor() == null, "Private browsing cannot edit styles.");
@@ -71,10 +106,11 @@ internal static partial class SmokeTest
             window.ExecuteCommand("view.style");
             await Idle(window, token);
             Check(Editor()?.Text == style, "Reopening the editor restores the sheet.");
+            Check(OffersStyle(tab), "The current site offers style editing.");
             prefs.SitesStyles = false;
             await app.Restyle();
             await Idle(window, token);
-            Check(Editor() == null && !window.Shortcuts.Any(command => command.Id == "view.style") &&
+            Check(Editor() == null && !OffersStyle(tab) && !window.Shortcuts.Any(command => command.Id == "view.style") &&
                 app.Styles.Written(host) == style && await page.Execute(styled) == "false",
                 "Turning styles off closes the editor, hides the command, and keeps the text.");
             prefs.SitesStyles = true;
@@ -100,9 +136,25 @@ internal static partial class SmokeTest
         finally
         {
             if (!window.IsClosed) window.CloseRequested();
-            (prefs.SitesStyles, prefs.PrivateTabsInSeparateWindow, prefs.StyleWidth, prefs.StyleHeight) = saved;
+            (prefs.SitesStyles, prefs.PrivateTabsInSeparateWindow, prefs.StyleWidth, prefs.StyleHeight,
+                prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover) = saved;
             await app.SetSiteStyle(host, old, profile);
         }
+    }
+
+    // Route a right-click from the text Run through WPF itself. Calling
+    // PrepareTabMenu directly would miss an ancestor taking over the menu.
+    private static ContextMenu OpenTabTitleMenu(Button row)
+    {
+        var title = VisualChildren(row).OfType<TextBlock>().First(text => text.Text == AutomationProperties.GetName(row));
+        var service = typeof(ContextMenu).Assembly.GetType("System.Windows.Controls.PopupControlService", true)!;
+        var instance = service.GetProperty("Current", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null);
+        var open = service.GetMethod("RaiseContextMenuOpeningEvent", BindingFlags.NonPublic | BindingFlags.Instance,
+            [typeof(IInputElement), typeof(double), typeof(double), typeof(bool)])!;
+        open.Invoke(instance, [title.Inlines.FirstInline, 2d, 2d, false]);
+        Check(row.ContextMenu is { IsOpen: true } && row.ContextMenu.Items.OfType<MenuItem>()
+            .Any(item => Equals(item.Header, "Duplicate tab")), "A right-click on the title must open the tab menu.");
+        return row.ContextMenu!;
     }
 
     private static async Task WaitForDocumentCheck(TabPage page, string expression, string failure, CancellationToken token)

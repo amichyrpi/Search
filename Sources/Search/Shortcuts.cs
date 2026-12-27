@@ -722,6 +722,7 @@ internal sealed partial class BrowserWindow
                 Prefs.KeepAwake(tab, !(tab.Awake || Prefs.KeepsAwake(tab)));
                 app.PreferencesChanged();
             }),
+            .. (CanEditTabStyle(tab) ? new (string, Action?)[] { ("Edit Site Style…", () => EditTabStyle(tab)) } : []),
             ("Add page to Split View", browser.CanAddSplitPane(tab) ? () => SplitWithNewPage(tab) : null),
             ("Copy address", () => CopyTabAddresses(tab)),
             ("Share…", ShareAddress(tab) != null || browser.Selection.Contains(tab.Id) &&
