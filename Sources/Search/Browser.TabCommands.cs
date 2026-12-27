@@ -332,7 +332,7 @@ internal sealed partial class BrowserWindow
                 "spaces.previous" => AdjacentProfileSpace(-1) != null ? shortcut.Title : null,
                 "history.archive" => Prefs.CloseAfterHours != 0 ? shortcut.Title : null,
                 "developer" or "view.webInspector" or "view.webConsole" or "view.inspectElement" =>
-                    Prefs.EnableDeveloperTools && page?.Core != null ? shortcut.Title : null,
+                    HasInspectorTarget ? shortcut.Title : null,
                 "view.developerMode" => web ? shortcut.Title : null,
                 "back" => CanStep(true) ? shortcut.Title : null,
                 "forward" => CanStep(false) ? shortcut.Title : null,
@@ -367,6 +367,13 @@ internal sealed partial class BrowserWindow
 
             yield return new(id, title, () => ExecuteCommand(id), Prefs.Shortcuts.GetValueOrDefault(id, shortcut.Default),
                 title == shortcut.Title ? "" : shortcut.Title);
+        }
+
+        if (CanUseDeveloperLite)
+        {
+            yield return new("developer.device", "Device Toolbar", ToggleDeviceToolbar);
+            yield return new("developer.lighthouse", "Lighthouse", ToggleLighthouse);
+            yield return new("developer.recorder", "Recorder", ShowRecorder);
         }
 
         if (Prefs.UsesSpaces)

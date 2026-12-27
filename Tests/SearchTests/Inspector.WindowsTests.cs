@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Automation;
+using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
@@ -40,9 +41,11 @@ internal static partial class SmokeTest
         var fixtureOrigin = JsonSerializer.Serialize(new Uri(origin).GetLeftPart(UriPartial.Authority));
 
         var prefs = app.Prefs;
-        var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark, prefs.Look);
+        var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark,
+            prefs.Look, prefs.FloatingNewTab, prefs.InspectElementWithChromium);
         prefs.EnableDeveloperTools = true;
         prefs.InspectorChrome = prefs.InspectorDark = false;
+        prefs.FloatingNewTab = prefs.InspectElementWithChromium = false;
         prefs.Look = Look.Light;
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 1080, Height = 720, SpaceId = space.Id, Spaces = [space] });
@@ -60,6 +63,30 @@ internal static partial class SmokeTest
         }
         bool ConsoleHas(string text) => Element<ListBox>("WebInspectorConsole")?.Items.Cast<string>().Any(
             line => line.Contains(text, StringComparison.Ordinal)) == true;
+        MenuItem? MenuEntry(string title) => window.BuildMainMenu(window).Items.OfType<MenuItem>()
+            .FirstOrDefault(item => Equals(item.Header, title));
+        bool AddressHasFocus() => Element<TextBox>("AddressEditor")?.IsKeyboardFocusWithin == true;
+        async Task<string[]> InspectEntries(CoreWebView2 core)
+        {
+            var shown = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Menu(object? sender, CoreWebView2ContextMenuRequestedEventArgs args)
+            {
+                var entries = args.MenuItems.Where(item => item.Name == "inspectElement" || item.Label == "Inspect Element")
+                    .Select(item => item.Name).ToArray();
+                args.Handled = true;
+                shown.TrySetResult(entries);
+            }
+            core.ContextMenuRequested += Menu;
+            try
+            {
+                await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
+                    new { type = "mousePressed", x = 25, y = 25, button = "right", clickCount = 1 });
+                await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
+                    new { type = "mouseReleased", x = 25, y = 25, button = "right", clickCount = 1 });
+                return await shown.Task.WaitAsync(TimeSpan.FromSeconds(4), token);
+            }
+            finally { core.ContextMenuRequested -= Menu; }
+        }
         void Submit(string expression)
         {
             var prompt = Element<TextBox>("WebInspectorPrompt")!;
@@ -73,12 +100,28 @@ internal static partial class SmokeTest
         {
             window.ToggleWebInspector();
             Check(Element<InspectorView>("WebInspector") is null, "A new empty tab has no inspector.");
+            Check(MenuEntry("Web Inspector") is null && MenuEntry("Chromium DevTools") is null &&
+                !window.RunShortcut(Key.F12, ModifierKeys.None), "Empty tabs offer no inspector commands.");
             var first = window.OpenTab(origin + "/inspector-first");
             var firstPage = window.GetPage(first);
             await WaitFor(firstPage, "/inspector-first", token);
             Check(await firstPage.Execute($"location.origin === {fixtureOrigin}") == "true",
                 "The first fixture loaded a real loopback document.");
             await firstPage.Execute("document.body.innerHTML='<main id=\"inspector-target\" style=\"position:fixed;inset:0\">Inspector marker</main>'");
+            var core = firstPage.Core!;
+            var defaultEntries = await InspectEntries(core);
+            Check(defaultEntries.Length == 1 && defaultEntries[0] != "inspectElement",
+                "The page menu offers exactly one Inspect Element entry routed to Search.");
+            var inspectWith = MenuEntry("Inspect Element with")!;
+            var chromium = inspectWith.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Chromium DevTools"));
+            chromium.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(prefs.InspectElementWithChromium && !firstPage.WebInspectorOpen &&
+                (await InspectEntries(core)).SequenceEqual(["inspectElement"]),
+                "The menu choice keeps the native page command and leaves closed inspectors closed.");
+            MenuEntry("Inspect Element with")!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Web Inspector"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(!prefs.InspectElementWithChromium && (await InspectEntries(core)).SequenceEqual(defaultEntries),
+                "Switching back restores the Search page command without restarting.");
 
             Check(window.RunShortcut(Key.I, ModifierKeys.Control | ModifierKeys.Shift), "The Web Inspector shortcut is registered.");
             await Until(() => Element<TreeView>("WebInspectorElements")?.Items.Count > 0, "The Elements tree did not load.");
@@ -119,6 +162,11 @@ internal static partial class SmokeTest
             await Until(() => ConsoleHas("INSPECTOR MARKER"), "The console did not evaluate in the selected page.");
             await firstPage.Execute("console.warn('inspector-console-warning')");
             await Until(() => ConsoleHas("[warning] inspector-console-warning"), "The console did not show a warning from the page.");
+            await firstPage.Execute("console.log(1e20, 123456789012345678901)");
+            await Until(() => ConsoleHas("[log] 100000000000000000000 123456789012345680000"),
+                "Live console events must display large numbers with JavaScript's shortest digits.");
+            Submit("-1e20");
+            await Until(() => ConsoleHas("-100000000000000000000"), "The prompt did not display a large negative number.");
 
             prefs.InspectorChrome = prefs.InspectorDark = true;
             app.RefreshWebInspectors();
@@ -139,7 +187,6 @@ internal static partial class SmokeTest
             await firstPage.Execute("document.querySelector('main').id='picker-target'");
             window.ExecuteCommand("view.inspectElement");
             await Until(() => inspector.PickingElement, "Inspect Element did not restart the element picker.");
-            var core = firstPage.Core!;
             await InspectorProtocol.Call(core, "Input.dispatchMouseEvent", new { type = "mouseMoved", x = 25, y = 25 });
             await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
                 new { type = "mousePressed", x = 25, y = 25, button = "left", clickCount = 1 });
@@ -167,8 +214,18 @@ internal static partial class SmokeTest
             window.ToggleWebInspector();
             Check(!firstPage.WebInspectorOpen && secondPage.WebInspectorOpen && Element<InspectorView>("WebInspector") is null,
                 "Toggling the inspector closes the selected page's dock.");
+            for (var round = 0; round < 2; round++)
+            {
+                window.Select(first);
+                Check(window.RunShortcut(Key.T, ModifierKeys.Control), "Ctrl+T opens a new tab after closing the inspector.");
+                await Until(() => window.Active?.Url == Address.Blank && AddressHasFocus(),
+                    "The new tab's editor did not receive focus after using Developer Tools.");
+                Keyboard.ClearFocus();
+                Check(window.RunShortcut(Key.L, ModifierKeys.Control), "Ctrl+L opens the address editor.");
+                await Until(AddressHasFocus, "Ctrl+L did not give focus back to the new tab's address editor.");
+            }
             prefs.EnableDeveloperTools = false;
-            app.RefreshWebInspectors();
+            app.PreferencesChanged();
             Check(!secondPage.WebInspectorOpen, "Disabling developer tools also closes background docks.");
 
             var path = "/inspector-standalone-" + Guid.NewGuid().ToString("N");
@@ -177,8 +234,13 @@ internal static partial class SmokeTest
             await WaitFor(target, path, token);
             var pid = target.Core!.BrowserProcessId;
             var marker = new Uri(origin).Authority + path;
-            Check(ExternalInspector(pid, marker) == 0, "The new page starts without an external inspector.");
+            Check(ExternalInspector(pid, marker) == 0 && MenuEntry("Web Inspector") is null &&
+                !target.Core.Settings.AreDevToolsEnabled && (await InspectEntries(target.Core)).Length == 0 &&
+                !window.RunShortcut(Key.I, ModifierKeys.Control | ModifierKeys.Shift) &&
+                !window.RunShortcut(Key.F12, ModifierKeys.None),
+                "Disabling developer tools removes their live menu, keyboard and page-menu entry points.");
             prefs.EnableDeveloperTools = true;
+            app.PreferencesChanged();
             Check(window.RunShortcut(Key.F12, ModifierKeys.None), "F12 is routed to WebView2.");
             await Until(() => ExternalInspector(pid, marker) != 0, "F12 did not open DevTools for the active page.");
             var tools = ExternalInspector(pid, marker);
@@ -190,7 +252,8 @@ internal static partial class SmokeTest
         finally
         {
             window.Close();
-            (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark, prefs.Look) = saved;
+            (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark,
+                prefs.Look, prefs.FloatingNewTab, prefs.InspectElementWithChromium) = saved;
         }
     }
 }

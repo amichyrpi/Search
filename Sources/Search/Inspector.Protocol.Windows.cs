@@ -46,9 +46,15 @@ internal sealed partial class TabPage
     {
         core.ContextMenuRequested += (_, args) =>
         {
-            if (!CanUseInspector || args.Handled) return;
+            if (args.Handled) return;
             var items = args.MenuItems;
             var index = PageMenuIndex(items, "inspectElement");
+            if (!CanUseInspector)
+            {
+                if (index >= 0) items.RemoveAt(index);
+                return;
+            }
+            if (app.Prefs.InspectElementWithChromium && index >= 0) return;
             var entry = core.Environment.CreateContextMenuItem("Inspect Element", null, CoreWebView2ContextMenuItemKind.Command);
             var location = args.Location;
             var document = InspectorDocument;

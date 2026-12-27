@@ -9,9 +9,8 @@ internal sealed partial class BrowserWindow
 {
     private DeveloperLiteSession? dockedDeveloperLite;
 
-    private TabPage? DeveloperLiteTarget => !closed && !PrivateWindow && Prefs.EnableDeveloperTools &&
-        fullScreenPage is null && CurrentMarkdown is null && Active?.Private == false &&
-        (peek ?? ActivePage) is { SupportsDeveloperLite: true } target ? target : null;
+    private TabPage? DeveloperLiteTarget => !PrivateWindow && Active?.Private == false &&
+        WebInspectorTarget is { SupportsDeveloperLite: true } target ? target : null;
 
     internal bool CanUseDeveloperLite => DeveloperLiteTarget is not null;
     internal bool DeveloperLiteTargets(TabPage target) => DeveloperLiteTarget == target;
@@ -61,10 +60,13 @@ internal sealed partial class BrowserWindow
 
     internal void RefreshDeveloperLite()
     {
-        if (!Prefs.EnableDeveloperTools)
+        if (!Prefs.EnableDeveloperTools || !Prefs.DeveloperToolsLite)
         {
-            foreach (var target in web.Values) target.DeveloperLite?.Disable();
-            foreach (var target in peekStacks.Values.SelectMany(stack => stack)) target.DeveloperLite?.Disable();
+            foreach (var target in web.Values.Concat(peekStacks.Values.SelectMany(stack => stack)))
+            {
+                target.ReleaseDeveloperLite();
+                target.Inspector?.UpdateRecorderAvailability();
+            }
         }
         RedockDeveloperLite();
     }
@@ -88,7 +90,8 @@ internal sealed partial class TabPage
 {
     private Task developerLiteReset = Task.CompletedTask;
     internal DeveloperLiteSession? DeveloperLite { get; private set; }
-    internal bool SupportsDeveloperLite => !disposed && !Tab.Private &&
+    internal bool SupportsDeveloperLite => app.Prefs.EnableDeveloperTools && app.Prefs.DeveloperToolsLite &&
+        !disposed && !Tab.Private &&
         Core is { IsSuspended: false, Profile.IsInPrivateModeEnabled: false } &&
         Source is { Scheme: "http" or "https" };
 
@@ -145,6 +148,7 @@ internal sealed class DeveloperLiteSession : IDisposable
     internal Task PreviewIdle { get; private set; }
     internal LiteDeviceBar? Toolbar { get; private set; }
     internal LiteAuditPanel? Audit { get; private set; }
+    internal bool IsOpen => Toolbar is not null || Audit is not null;
 
     internal DeveloperLiteSession(TabPage target, CoreWebView2 core, Task previousReset, Action toggleDevice, Action toggleAudit)
     {
@@ -179,7 +183,7 @@ internal sealed class DeveloperLiteSession : IDisposable
         UpdatePreview();
     }
 
-    internal void Disable()
+    private void Disable()
     {
         CancelRunningAudit();
         Toolbar = null;

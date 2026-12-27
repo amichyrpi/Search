@@ -52,9 +52,16 @@ internal sealed partial class TabPage
 
     internal void OpenSleepProtectedDevTools()
     {
-        if (Core is not { } core) return;
-        core.OpenDevToolsWindow();
-        protectingDevTools = true;
+        if (!CanUseInspector || Core is not { } core) return;
+        try
+        {
+            core.OpenDevToolsWindow();
+            protectingDevTools = true;
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error))
+        {
+            owner.Status("Couldn't open Chromium DevTools.");
+        }
     }
 
     // Only the draft flag crosses the browser boundary. Never ask for text,
@@ -222,7 +229,7 @@ internal sealed partial class TabPage
         if (disposed || Core == null) return "no page";
         if (suspending) return "still going to sleep";
         if (wakeForActivity) return "still waking up";
-        if (protectingDevTools || WebInspectorOpen) return "a developer tool is open";
+        if (protectingDevTools || WebInspectorOpen || DeveloperLite?.IsOpen == true) return "a developer tool is open";
         if (PermissionPending) return "a question waiting";
         if (Loading) return "still loading";
         if (InPicture || owner.PageFillsScreen(this)) return "its video is out";

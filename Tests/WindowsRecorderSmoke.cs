@@ -17,8 +17,9 @@ internal static partial class SmokeTest
         listener.Start();
         var serving = ServeRecorder(listener, lifetime.Token);
         var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
-        var oldPreferences = (app.Prefs.EnableDeveloperTools, app.Prefs.Welcomed);
+        var oldPreferences = (app.Prefs.EnableDeveloperTools, app.Prefs.DeveloperToolsLite, app.Prefs.Welcomed);
         app.Prefs.EnableDeveloperTools = true;
+        app.Prefs.DeveloperToolsLite = true;
         app.Prefs.Welcomed = true;
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 1080, Height = 740, SpaceId = space.Id, Spaces = [space] });
@@ -177,7 +178,7 @@ internal static partial class SmokeTest
         {
             privateWindow?.Close();
             window.Close();
-            (app.Prefs.EnableDeveloperTools, app.Prefs.Welcomed) = oldPreferences;
+            (app.Prefs.EnableDeveloperTools, app.Prefs.DeveloperToolsLite, app.Prefs.Welcomed) = oldPreferences;
             lifetime.Cancel();
             await serving;
         }

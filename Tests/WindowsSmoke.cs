@@ -79,6 +79,23 @@ internal static partial class SmokeTest
             app.Prefs.Welcomed = true;
             app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseDeveloperMode(app, baseUrl, timeout.Token);
+                await ExerciseWebInspector(app, baseUrl, timeout.Token);
+                await ExerciseDeveloperLite(app, baseUrl, timeout.Token);
+                await ExerciseDeveloperNetwork(app, timeout.Token);
+                await ExerciseRecorder(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS Developer Tools Settings, menus and activation, Developer Mode, Web Inspector, Chromium DevTools, Lite, Network and Recorder.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_SLEEP") == "1")
         {
             try

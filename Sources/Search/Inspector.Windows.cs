@@ -23,10 +23,30 @@ internal sealed partial class BrowserWindow
     internal DeveloperConsoleHistory ConsoleHistory => app.ConsoleHistory;
     internal bool InspectorOwnsKeyboard => dockedInspector?.IsKeyboardFocusWithin == true;
 
-    private TabPage? WebInspectorTarget => !closed && Prefs.EnableDeveloperTools && fullScreenPage is null
-        ? peek ?? (CurrentMarkdown is null ? ActivePage : null) : null;
+    private TabPage? WebInspectorTarget => !closed && fullScreenPage is null &&
+        (peek ?? (CurrentMarkdown is null ? ActivePage : null)) is { CanInspect: true } target ? target : null;
 
-    internal bool CanInspectPage(TabPage tab) => WebInspectorTarget == tab && tab.CanInspect;
+    internal bool CanInspectPage(TabPage tab) => WebInspectorTarget == tab;
+
+    private bool HasInspectorTarget => WebInspectorTarget is not null;
+
+    private void OpenChromiumDevTools() => WebInspectorTarget?.OpenSleepProtectedDevTools();
+
+    private MenuItem InspectElementMenu()
+    {
+        var menu = new MenuItem { Header = "Inspect Element with" };
+        foreach (var (label, chromium) in new[] { ("Web Inspector", false), ("Chromium DevTools", true) })
+        {
+            var item = new MenuItem { Header = label, IsCheckable = true, IsChecked = Prefs.InspectElementWithChromium == chromium };
+            item.Click += (_, _) =>
+            {
+                Prefs.InspectElementWithChromium = chromium;
+                app.Dirty();
+            };
+            menu.Items.Add(item);
+        }
+        return menu;
+    }
 
     internal void ToggleWebInspector()
     {
@@ -73,8 +93,7 @@ internal sealed partial class BrowserWindow
 
     internal void ArrangeWebInspector()
     {
-        var target = WebInspectorTarget;
-        var next = target?.CanInspect == true ? target.Inspector : null;
+        var next = WebInspectorTarget?.Inspector;
         if (dockedInspector != next && dockedInspector is { } previous)
         {
             previous.CancelPick();
@@ -101,12 +120,15 @@ internal sealed partial class BrowserWindow
 
     internal void RefreshWebInspector()
     {
-        if (!Prefs.EnableDeveloperTools)
+        if (Prefs.EnableDeveloperTools)
         {
-            foreach (var target in web.Values) target.ReleaseWebInspector();
-            foreach (var target in peekStacks.Values.SelectMany(stack => stack)) target.ReleaseWebInspector();
+            dockedInspector?.Paint(Prefs.Look, Prefs.InspectorChrome, Prefs.InspectorDark);
+            return;
         }
-        else dockedInspector?.Paint(Prefs.Look, Prefs.InspectorChrome, Prefs.InspectorDark);
+        var focusedPage = InspectorOwnsKeyboard ? dockedInspector?.Target : null;
+        foreach (var target in web.Values.Concat(peekStacks.Values.SelectMany(stack => stack)))
+            target.ReleaseWebInspector();
+        focusedPage?.FocusPage();
     }
 
     internal bool CloseWebInspector()
@@ -402,7 +424,16 @@ internal sealed partial class InspectorView : Border
     {
         var supported = Target.SupportsDeveloperLite;
         recorderTab.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
-        if (!supported && tool == InspectorTool.Recorder) ShowTool(InspectorTool.Elements);
+        if (!supported)
+        {
+            if (Recorder.Busy) Recorder.Deactivate();
+            if (tool == InspectorTool.Recorder)
+            {
+                var hadFocus = IsKeyboardFocusWithin;
+                ShowTool(InspectorTool.Elements);
+                if (hadFocus) FocusTool();
+            }
+        }
         Recorder.UpdateControls();
     }
 

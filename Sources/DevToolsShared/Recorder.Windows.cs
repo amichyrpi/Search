@@ -9,11 +9,11 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
-    internal bool CanShowRecorder => WebInspectorTarget is { SupportsDeveloperLite: true };
+    internal bool CanShowRecorder => CanUseDeveloperLite;
 
     internal void ShowRecorder()
     {
-        if (WebInspectorTarget is { SupportsDeveloperLite: true } target)
+        if (DeveloperLiteTarget is { } target)
             OpenWebInspector(target, InspectorTool.Recorder)?.FocusTool();
     }
 }

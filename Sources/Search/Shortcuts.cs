@@ -89,10 +89,10 @@ internal sealed partial class BrowserWindow
         new("tabs.focusOtherPane", "Focus Other Page", Key.None, ModifierKeys.None, ""),
         new("site", "Site card", Key.I, Ctrl, "Ctrl+I"),
         new("fullscreen", "Full screen", Key.F11, ModifierKeys.None, "F11"),
-        new("developer", "Developer tools", Key.F12, ModifierKeys.None, "F12"),
+        new("developer", "Chromium DevTools", Key.F12, ModifierKeys.None, "F12"),
         new("view.webInspector", "Web Inspector", Key.I, Ctrl | Shift, "Ctrl+Shift+I"),
-        new("view.webConsole", "Show web console", Key.J, Ctrl | Alt, "Ctrl+Alt+J"),
-        new("view.inspectElement", "Inspect element", Key.C, Ctrl | Alt, "Ctrl+Alt+C"),
+        new("view.webConsole", "JavaScript Console", Key.J, Ctrl | Alt, "Ctrl+Alt+J"),
+        new("view.inspectElement", "Inspect Element", Key.C, Ctrl | Alt, "Ctrl+Alt+C"),
         new("view.developerMode", "Developer Mode", Key.I, Ctrl | Alt | Shift, "Ctrl+Alt+Shift+I"),
         new("extensions", "Extensions", Key.E, Ctrl | Alt, "Ctrl+Alt+E"),
         new("openFile", "Open file", Key.O, Ctrl, "Ctrl+O"),
@@ -233,6 +233,8 @@ internal sealed partial class BrowserWindow
         {
             if (!MatchesShortcut(shortcut, key, mods)) continue;
             if (shortcut.Id is "view.dusk" or "view.duskPause" && !Prefs.DarkenPages) return false;
+            if (shortcut.Id is "developer" or "view.webInspector" or "view.webConsole" or "view.inspectElement" &&
+                !HasInspectorTarget) return false;
             if (shortcut.Id is "nextTab" or "previousTab")
             {
                 CycleRecent(shortcut.Id == "nextTab" ? 1 : -1);
@@ -371,7 +373,7 @@ internal sealed partial class BrowserWindow
             case "tabs.focusOtherPane": MovePane(1, wrap: true); break;
             case "site": ShowSiteCard(); break;
             case "fullscreen": ToggleFullScreen(); break;
-            case "developer": if (Prefs.EnableDeveloperTools) target?.OpenSleepProtectedDevTools(); break;
+            case "developer": OpenChromiumDevTools(); break;
             case "view.webInspector": ToggleWebInspector(); break;
             case "view.webConsole": ShowWebConsole(); break;
             case "view.inspectElement": InspectWebElement(); break;
@@ -851,13 +853,11 @@ internal sealed partial class BrowserWindow
                 ("Run local test plan…", ChooseLocalAutomationPlan) } : []),
             .. (IsLocalAutomationRunning ? new (string, Action?)[] {
                 ("Stop local test plan", CancelLocalAutomation) } : []),
-            ("Developer tools", () => ExecuteCommand("developer")),
+            .. (HasInspectorTarget ? new (string, Action?)[] {
+                ("Web Inspector", ToggleWebInspector), ("JavaScript Console", ShowWebConsole),
+                ("Inspect Element", InspectWebElement), ("Chromium DevTools", OpenChromiumDevTools) } : []),
             .. (CanUseDeveloperLite ? new (string, Action?)[] {
-                ("Device Toolbar", ToggleDeviceToolbar), ("Lighthouse", ToggleLighthouse) } : []),
-            .. (CanShowRecorder ? new (string, Action?)[] { ("Recorder", ShowRecorder) } : []),
-            .. (Prefs.EnableDeveloperTools ? new (string, Action?)[] {
-                ("Web Inspector", ToggleWebInspector), ("Show web console", ShowWebConsole),
-                ("Inspect element", InspectWebElement) } : []),
+                ("Device Toolbar", ToggleDeviceToolbar), ("Lighthouse", ToggleLighthouse), ("Recorder", ShowRecorder) } : []),
             .. (app.Updates.State.Stage == UpdateStage.Ready || app.Updates.State.CanInstall ? new (string, Action?)[] {
                 (app.Updates.State.CanInstall ? "Install update" : "Restart to update", app.ActOnUpdate) } : []),
             ("Settings", OpenSettings),
@@ -867,6 +867,11 @@ internal sealed partial class BrowserWindow
             ("Send Feedback", WriteFeedback),
             ("Exit Search", app.ExitSearch)
         ]);
+        if (HasInspectorTarget)
+        {
+            var inspect = menu.Items.OfType<MenuItem>().First(item => Equals(item.Header, "Inspect Element"));
+            menu.Items.Insert(menu.Items.IndexOf(inspect) + 1, InspectElementMenu());
+        }
         if (!PrivateWindow && !Transient && Active is not { Private: true })
         {
             var side = new MenuItem { Header = "Side Panel" };
