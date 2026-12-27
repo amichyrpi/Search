@@ -166,6 +166,16 @@ public sealed class AddressFieldTests
         Assert.Equal(expected, Address.ForCopy(Shield.CleanLink(new Uri(raw))));
 
     [Theory]
+    [InlineData("https://example.com/p?%75tm_source=x&value=%41&other=a+b&mark=%7e#section",
+        "https://example.com/p?value=%41&other=a+b&mark=%7e#section")]
+    [InlineData("https://example.com/p?gclid=click&%73ignature=abc&value=%41#section",
+        "https://example.com/p?gclid=click&%73ignature=abc&value=%41#section")]
+    [InlineData("https://name:password@例え.jp:8443/p?gclid=click&value=%41",
+        "https://xn--r8jz45g.jp:8443/p?value=%41")]
+    public void CleanClipboardTextKeepsTheOriginalQueryEscapes(string raw, string expected) =>
+        Assert.Equal(expected, Shield.CleanLinkForCopy(new Uri(raw)));
+
+    [Theory]
     [InlineData("https://example.com/")]
     [InlineData("https://example.com/?q=a+b&x=%2F#top")]
     [InlineData("https://example.com/?si=keep")]

@@ -86,7 +86,7 @@ internal sealed partial class BrowserWindow
     private string AddressForCopy(string url, bool clean)
     {
         if (Uri.TryCreate(url, UriKind.Absolute, out var target))
-            url = Address.ForCopy(clean ? Shield.CleanLink(target) : target);
+            url = clean ? Shield.CleanLinkForCopy(target) : Address.ForCopy(target);
         return Address.Clean(url);
     }
 

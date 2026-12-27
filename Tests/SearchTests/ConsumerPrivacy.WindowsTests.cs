@@ -130,11 +130,21 @@ internal static partial class SmokeTest
             while (await panelCore.ExecuteScriptAsync("window.panelFetch") == "null") await Task.Delay(25, token);
             Check(await panelCore.ExecuteScriptAsync("window.panelFetch") == "\"\"",
                 "An already loaded website panel keeps its request header until its next navigation.");
+            await PanelFrameSignal(panelCore, enabled: false);
             await panelCore.ExecuteScriptAsync("location.href = '/privacy-panel" + decorated + "'");
-            panelCore = await WaitPanel("/privacy-panel" + cleaned);
+            Check(ReferenceEquals(panelCore, await WaitPanel("/privacy-panel" + cleaned)),
+                "A privacy preference change keeps the same website panel.");
             Check(await panelCore.ExecuteScriptAsync("privacyRequest.gpc === '1' && privacyOnLoad === true") == "true",
                 "An open website panel takes the updated privacy preferences on its next navigation.");
             prefs.GlobalPrivacyControl = prefs.StripTracking = false;
+            window.RefreshPreferences();
+            await PanelFrameSignal(panelCore, enabled: true);
+            var reloadPanel = VisualChildren(window).OfType<Button>().Single(button =>
+                System.Windows.Automation.AutomationProperties.GetName(button) == "Reload side panel");
+            reloadPanel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, reloadPanel));
+            await CheckPanelScript(panelCore, "window.privacyOnLoad === false && window.privacyRequest?.gpc === ''",
+                "Reloading the open panel uses the current preference for both the header and the first script.");
+            await PanelFrameSignal(panelCore, enabled: false);
 
             var privateTab = window.OpenTab(origin + "/privacy-private" + decorated, isPrivate: true);
             var privatePage = window.GetPage(privateTab);
@@ -359,6 +369,39 @@ internal static partial class SmokeTest
                 }
                 throw new InvalidOperationException($"Expected the website panel at {target}. Panel source: {current}; tab: {tab.Url}.");
             }
+
+            async Task PanelFrameSignal(CoreWebView2 panel, bool enabled)
+            {
+                var frameURL = $"http://localhost:{((IPEndPoint)listener.LocalEndpoint).Port}/privacy-panel-frame";
+                await panel.ExecuteScriptAsync($$"""
+                    (() => {
+                        const url = new URL({{JsonSerializer.Serialize(frameURL)}});
+                        const frame = document.createElement('iframe');
+                        window.privacyPanelFrame = null;
+                        window.addEventListener('message', event => {
+                            if (event.origin === url.origin && event.source === frame.contentWindow)
+                                window.privacyPanelFrame = event.data;
+                        });
+                        frame.src = url;
+                        document.body.append(frame);
+                    })();
+                    """).WaitAsync(token);
+                await CheckPanelScript(panel, "window.privacyPanelFrame?.header !== undefined", "The cross-origin frame reports its signal.");
+                using var result = JsonDocument.Parse(await panel.ExecuteScriptAsync("window.privacyPanelFrame").WaitAsync(token));
+                Check(result.RootElement.GetProperty("header").GetString() == (enabled ? "1" : "") &&
+                    result.RootElement.GetProperty("firstScript").GetBoolean() == enabled,
+                    $"A new cross-origin frame uses its panel's loaded GPC value ({enabled}). Got {result.RootElement}.");
+            }
+
+            async Task CheckPanelScript(CoreWebView2 panel, string script, string failure)
+            {
+                for (var attempt = 0; attempt < 160; attempt++)
+                {
+                    if (await panel.ExecuteScriptAsync(script).WaitAsync(token) == "true") return;
+                    await Task.Delay(35, token);
+                }
+                throw new InvalidOperationException(failure);
+            }
         }
         finally
         {
@@ -501,6 +544,14 @@ internal static partial class SmokeTest
                 string content;
                 switch (route)
                 {
+                    case "/privacy-panel-frame":
+                        type = "text/html";
+                        content = $$"""
+                            <!doctype html><script>
+                                parent.postMessage({header: '{{gpc}}', firstScript: navigator.globalPrivacyControl}, '*');
+                            </script>
+                            """;
+                        break;
                     case "/privacy-resource":
                         content = gpc;
                         break;

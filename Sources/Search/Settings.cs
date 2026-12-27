@@ -908,8 +908,9 @@ internal sealed partial class WpfSettings : UserControl
                     });
                 Section("Privacy and history", "\uEA18");
                 Toggle("Remove click trackers from links", Prefs.StripTracking, value => Prefs.StripTracking = value,
-                    "privacy.clickIDs tracking parameters copied addresses campaign fbclid gclid");
-                Toggle("Send Global Privacy Control", Prefs.GlobalPrivacyControl, value => Prefs.GlobalPrivacyControl = value);
+                    "privacy.clickIDs click id link tracking tracking parameters campaign fbclid gclid");
+                Toggle("Send Global Privacy Control", Prefs.GlobalPrivacyControl, value => Prefs.GlobalPrivacyControl = value,
+                    "privacy.gpc gpc do not sell do not track dnt global privacy control");
                 Toggle("Stop trackers following you between sites", !Prefs.KeepsSignIns, value => Prefs.KeepsSignIns = !value,
                     "private tabs cookies tracking cross-site intelligent tracking prevention itp");
                 Toggle("Remember browsing history", Prefs.SaveHistory, value => Prefs.SaveHistory = value);

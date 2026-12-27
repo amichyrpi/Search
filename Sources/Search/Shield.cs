@@ -83,18 +83,49 @@ public static class Shield
     {
         if (address.Scheme is not ("http" or "https") || address.Query.Length < 2)
             return address;
-        var fields = address.Query[1..].Split('&');
+        var clean = CleanCopyQuery(address.Query[1..], address.IdnHost);
+        return clean == null ? address : WithQuery(address, clean);
+    }
+
+    public static string CleanLinkForCopy(Uri address)
+    {
+        var copied = Address.ForCopy(address);
+        if (address.Scheme is not ("http" or "https") || address.Query.Length < 2) return copied;
+
+        // Uri normalizes escapes such as %41 in already encoded query values.
+        // Keep the original query bytes when they form valid escaped URL text.
+        var begin = copied.IndexOf('?');
+        var end = copied.IndexOf('#', begin);
+        if (end < 0) end = copied.Length;
+        var query = copied[(begin + 1)..end];
+        if (address.IsWellFormedOriginalString())
+        {
+            var original = address.OriginalString;
+            var originalBegin = original.IndexOf('?');
+            var originalEnd = original.IndexOf('#', originalBegin);
+            if (originalEnd < 0) originalEnd = original.Length;
+            var originalQuery = original.AsSpan((originalBegin + 1)..originalEnd);
+            if (!originalQuery.ContainsAnyExceptInRange('!', '~')) query = originalQuery.ToString();
+        }
+
+        var clean = CleanCopyQuery(query, address.IdnHost);
+        var queryPart = clean is { Length: 0 } ? "" : "?" + (clean == null ? query : string.Join('&', clean));
+        return copied[..begin] + queryPart + copied[end..];
+    }
+
+    private static string[]? CleanCopyQuery(string query, string host)
+    {
+        var fields = query.Split('&');
         var names = fields.Select(QueryName).ToArray();
-        if (names.Any(Signatures.Contains)) return address;
-        var share = HostMatches(address.IdnHost, "youtube.com") || HostMatches(address.IdnHost, "youtu.be") ||
-            HostMatches(address.IdnHost, "spotify.com");
+        if (names.Any(Signatures.Contains)) return null;
+        var share = HostMatches(host, "youtube.com") || HostMatches(host, "youtu.be") || HostMatches(host, "spotify.com");
         var clean = fields.Where((_, index) =>
         {
             var key = names[index];
             return !key.StartsWith("utm_", StringComparison.OrdinalIgnoreCase) && !ClickIds.Contains(key) &&
                 !(share && key.Equals("si", StringComparison.OrdinalIgnoreCase));
         }).ToArray();
-        return clean.Length == fields.Length ? address : WithQuery(address, clean);
+        return clean.Length == fields.Length ? null : clean;
     }
 
     private static bool HostMatches(string host, string domain) => host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||

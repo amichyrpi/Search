@@ -32,7 +32,7 @@ internal sealed class PrivacySignal
     private bool? documentSignal;
     private readonly SemaphoreSlim scriptUpdate = new(1, 1);
     private string? script;
-    private bool? scriptSignal;
+    private (bool Top, bool Frame)? scriptSignal;
 
     internal void Attach(CoreWebView2 core, Func<bool> enabled)
     {
@@ -40,7 +40,7 @@ internal sealed class PrivacySignal
         {
             if (args.Cancel || !Uri.TryCreate(args.Uri, UriKind.Absolute, out var address)) return;
             var signal = args.IsRedirected && navigation is { } current && current.Id == args.NavigationId
-                ? current.Enabled : scriptSignal ?? enabled();
+                ? current.Enabled : scriptSignal?.Top ?? enabled();
             navigation = (args.NavigationId, address, signal);
         };
         core.ContentLoading += (_, args) =>
@@ -48,6 +48,7 @@ internal sealed class PrivacySignal
             if (navigation is not { } current || current.Id != args.NavigationId) return;
             if (!args.IsErrorPage) documentSignal = current.Enabled;
             navigation = null;
+            if (!args.IsErrorPage) _ = Update(core, () => current.Enabled);
         };
         core.NavigationCompleted += (_, args) =>
         {
@@ -77,23 +78,25 @@ internal sealed class PrivacySignal
         await scriptUpdate.WaitAsync();
         try
         {
-            // A change during a redirect must not replace the script for that load.
             if (!preparingNavigation && navigation != null) return;
-            var nextSignal = enabled();
-            if (scriptSignal == nextSignal) return;
-            var next = await core.AddScriptToExecuteOnDocumentCreatedAsync(DocumentStart(nextSignal));
+            var top = enabled();
+            // A new top-level load uses the preference. Its predecessor can still
+            // create frames, which inherit the committed document's signal.
+            var signal = (Top: top, Frame: documentSignal ?? top);
+            if (scriptSignal == signal) return;
+            var next = await core.AddScriptToExecuteOnDocumentCreatedAsync(DocumentStart(signal.Top, signal.Frame));
             if (script != null) core.RemoveScriptToExecuteOnDocumentCreated(script);
             script = next;
-            scriptSignal = nextSignal;
+            scriptSignal = signal;
         }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
         finally { scriptUpdate.Release(); }
     }
 
-    private static string DocumentStart(bool enabled) => $$"""
+    private static string DocumentStart(bool topSignal, bool frameSignal) => $$"""
         (() => {
           if (!/^https?:$/.test(location.protocol) && location.href !== 'about:blank') return;
-          let enabled = {{(enabled ? "true" : "false")}};
+          let enabled = window === top ? {{(topSignal ? "true" : "false")}} : {{(frameSignal ? "true" : "false")}};
           if (window !== top) {
             try { enabled = top.navigator.globalPrivacyControl ?? enabled; } catch {}
           }
@@ -116,18 +119,18 @@ internal sealed partial class TabPage
             target.Kind == CoreWebView2ContextMenuTargetKind.Page && !target.IsEditable ? target.PageUri : null;
         if (!Uri.TryCreate(raw, UriKind.Absolute, out var link) || link.Scheme is not ("http" or "https")) return;
 
-        var cleaned = Shield.CleanLink(link);
         var items = args.MenuItems;
         var after = PageMenuIndex(items, target.HasLinkUri ? "copyLinkLocation" : "reload");
         if (target.HasLinkUri && after < 0) after = PageMenuIndex(items, "copyLink");
-        if (after < 0 || !target.HasLinkUri && cleaned == link) return;
+        if (after < 0 || !target.HasLinkUri && Shield.CleanLink(link) == link) return;
+        var cleaned = Shield.CleanLinkForCopy(link);
         var command = core.Environment.CreateContextMenuItem("Copy Clean Link", null, CoreWebView2ContextMenuItemKind.Command);
         command.CustomItemSelected += (_, _) => owner.Dispatcher.BeginInvoke(() =>
         {
             if (disposed || owner.IsClosed) return;
             try
             {
-                Clipboard.SetText(Address.ForCopy(cleaned));
+                Clipboard.SetText(cleaned);
                 owner.Status("Clean link copied.");
             }
             catch (COMException) { owner.Status("The clipboard is busy."); }

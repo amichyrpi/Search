@@ -1465,7 +1465,7 @@ internal sealed partial class WpfSettings
         "Let sites ask to read a MIDI keyboard" => "A secure site can ask to read notes from a MIDI keyboard after you interact with the page.",
         "Send Global Privacy Control" => "Ask websites not to sell or share your information. Private tabs always send this signal. Websites decide how they respond.",
         "Try HTTPS first" => "Try an encrypted connection for eligible HTTP links and addresses. On a connection failure, Search can retry once over HTTP. Local addresses open as requested.",
-        "Remove click trackers from links" => "Remove advertising click IDs before opening a page. Campaign tags stay in the loaded address. The setting also cleans copied links. Private tabs always remove click IDs.",
+        "Remove click trackers from links" => "Remove advertising click IDs before opening a page. Campaign tags stay in the loaded address. Private tabs always remove click IDs.",
         "Backspace goes back" => "Use Backspace to go back and Shift+Backspace to go forward. Text fields and editors keep their usual behavior. Holding Ctrl, Alt or the Windows key leaves navigation alone.",
         "Ctrl+Z reopens a closed tab" => "Right after a close or a move to a folder or group, Ctrl+Z undoes that action. A page that handles undo itself keeps the shortcut. Clicking or typing ends the opportunity.",
         "Single-key navigation" => "Text fields and forms keep their usual keys.",
