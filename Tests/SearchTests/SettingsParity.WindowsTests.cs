@@ -182,6 +182,8 @@ internal static partial class SmokeTest
             }
             foreach (var (query, label) in new[]
             {
+                ("Ctrl+Shift+D", "Darken pages that stay light"),
+                ("sync.folder", "Sync devices through a folder"),
                 ("reorder", "Spaces"), ("arrange", "Spaces"), ("order", "Spaces"),
                 ("delete profile", "Profiles"), ("remove profile", "Profiles"),
                 ("rename profile", "Profiles"), ("manage profiles", "Profiles"),

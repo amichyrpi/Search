@@ -354,28 +354,36 @@ def settings_keywords(_):
         "bench": "Allow local test plans",
         "note.translate": "Translate pages on this device",
     }
-    rows = settings(include_words=True, include_icons=True)
+    rows = settings(include_words=True, include_icons=True, include_search=True)
     if not (excluded | renamed.keys()) <= rows.keys():
         raise ValueError("Check Windows settings aliases against release IDs")
+    pages = {"general": "General", "appearance": "Appearance", "themes": "Themes", "tabs": "Tabs",
+             "browsing": "Browsing", "spaces": "Spaces & Pins", "passwords": "Passwords", "privacy": "Privacy",
+             "extensions": "Extensions", "keyboard": "Keyboard & Mouse", "about": "About"}
     lines = ["namespace Search.Windows;", "", "internal sealed partial class WpfSettings", "{",
-             "    private static string ReleaseWords(string titleOrId) => ReleaseRow(titleOrId).Words;",
-             "    internal static (string Words, string Icon) ReleaseRow(string titleOrId) => titleOrId switch", "    {"]
-    for key, (_, title, words, icon) in rows.items():
+             "    private static SettingEntry[] ReleaseSettings() =>", "    ["]
+    seen = set()
+    order = list(pages)
+    for key, (page, title, words, icon, group, _, advanced, keys) in sorted(
+            rows.items(), key=lambda pair: (order.index(pair[1][0]), pair[1][5])):
         if key in excluded:
             continue
         label = renamed.get(key, title.replace("⌘-", "Ctrl-").replace("⌘", "Ctrl+")
                             .replace("⌃", "Ctrl+").replace("⌥", "Alt"))
-        terms = " ".join(dict.fromkeys([key, *words]))
-        aliases = [key, label]
-        if key == "downloads.folder":
-            aliases.extend(["Download folder", "Space download folder", "Profile download folder"])
-        if key == "clear.history":
-            aliases.append("Clear browsing history")
-        if key == "tabs.shortcuts":
-            aliases.append("Show tab numbers while Ctrl+Alt is held")
-        pattern = " or ".join(map(csharp_string, aliases))
-        lines.append(f"        {pattern} => ({csharp_string(terms)}, {csharp_string(icon)}),")
-    return "\n".join([*lines, '        _ => ("", "")', "    };", "}", ""])
+        terms = " ".join(dict.fromkeys([key, *words, *keys]))
+        aliases = {
+            "downloads.folder": ["Download folder", "Space download folder", "Profile download folder"],
+            "clear.history": ["Clear browsing history"],
+            "tabs.shortcuts": ["Show tab numbers while Ctrl+Alt is held"]
+        }.get(key, [])
+        for alias in (key, label, *aliases):
+            if alias in seen:
+                raise ValueError(f"Duplicate settings lookup name {alias}")
+            seen.add(alias)
+        values = [key, label, icon, pages[page], group + (" advanced" if advanced else ""), terms, *aliases]
+        lines.append(f"        new({', '.join(map(csharp_string, values))}),")
+    return "\n".join([*lines, "    ];", "}", ""])
+
 
 
 def main():

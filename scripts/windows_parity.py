@@ -29,25 +29,34 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, encoding="utf-8")
 
 
-def settings(*, include_words=False, include_icons=False):
+def settings(*, include_words=False, include_icons=False, include_search=False):
     source = git("show", f"{BASELINE}:{SETTINGS_SOURCE}")
     groups_code, items_code = source.split("static let items: [SettingsItem] = ([", 1)
     groups = dict(re.findall(r'\.init\(id: "([^"]+)", page: \.(\w+),', groups_code))
     items_code = items_code.split("] as [SettingsItem]).filter(offered)", 1)[0]
     starts = list(re.finditer(r'\.init\(id: ("[^"]+"|[\w.]+), group: "([^"]+)",', items_code))
     output = {}
+    owners = {**EXPRESSION_FILES, "Motion": "Design", "Preferences": "Prefs", "TabKeyPins": "Prefs",
+              "SleepPace": "Sleep", "SwipeGlide": "SpaceSwipe"}
+    declarations = {}
+    def resolve(token):
+        if token.startswith('"'):
+            return json.loads(token)
+        owner, member = token.split(".")
+        if owner not in declarations:
+            filename = owners.get(owner, owner)
+            swift = git("show", f"{BASELINE}:Sources/Search/{filename}.swift")
+            body = re.split(rf"\b(?:struct|enum|class) {owner}\b", swift, maxsplit=1)[1]
+            declarations[owner] = body.split("\n}", 1)[0]
+        value = re.search(rf'\bstatic let {member} = "([^"]+)"', declarations[owner])
+        if value is None:
+            raise ValueError(f"Unable to resolve {token}")
+        return value[1]
+
+    labels = dict(re.findall(r'\.init\(id: "([^"]+)", page: \.\w+, title: "([^"]*)"', groups_code))
     for index, match in enumerate(starts):
         key, group = match.groups()
-        if key.startswith('"'):
-            key = json.loads(key)
-        else:
-            owner, member = key.split(".")
-            filename = EXPRESSION_FILES.get(owner, owner)
-            swift = git("show", f"{BASELINE}:Sources/Search/{filename}.swift")
-            value = re.search(rf'\bstatic let {member} = "([^"]+)"', swift)
-            if value is None:
-                raise ValueError(f"Unable to resolve {key}")
-            key = value[1]
+        key = resolve(key)
         end = starts[index + 1].start() if index + 1 < len(starts) else len(items_code)
         title = re.search(r'title: ("(?:[^"\\]|\\.)*")', items_code[match.end():end])
         if title is None or key in output:
@@ -64,6 +73,11 @@ def settings(*, include_words=False, include_icons=False):
             if not icon:
                 raise ValueError(f"Unable to extract icon for {key}")
             row += (icon[1],)
+        if include_search:
+            body = items_code[match.end():end]
+            keys = re.search(r'keys: \[(.*?)\]', body, re.S)
+            aliases = [resolve(token.strip()) for token in keys[1].split(",") if token.strip()] if keys else []
+            row += (labels[group], list(groups).index(group), "advanced: true" in body, aliases)
         output[key] = row
     return output
 

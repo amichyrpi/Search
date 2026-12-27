@@ -6,6 +6,50 @@ namespace Search.Windows;
 
 internal sealed partial class WpfSettings
 {
+    // Keep localized Windows labels and explanations searchable alongside
+    // the release keywords. Profile paths and current shortcuts stay dynamic.
+    internal sealed class SettingEntry(string id, string label, string icon, string page, string group,
+        string words, params string[] aliases)
+    {
+        internal readonly string Id = id;
+        internal readonly string Label = label;
+        internal readonly string Icon = icon;
+        internal readonly string Page = page;
+        internal readonly string[] Aliases = aliases;
+        internal readonly string Text = $"{page} {group} {label} {words} {StaticPresentation(label).Detail} {Explanation(label)}";
+
+        internal bool Matches(string[] terms, string extra = "")
+        {
+            foreach (var term in terms)
+                if (!Contains(Text, term) && !Contains(extra, term)) return false;
+            return terms.Length != 0;
+        }
+
+        private static bool Contains(string text, string term) => term.Length == 1
+            ? Fuzzy.StartsWord(term, text) : text.Contains(term, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static class Index
+    {
+        internal static readonly SettingEntry[] Rows = ReleaseSettings();
+        internal static readonly Dictionary<string, SettingEntry> ByName = new(StringComparer.Ordinal);
+
+        static Index()
+        {
+            foreach (var row in Rows)
+            {
+                ByName.Add(row.Id, row);
+                ByName.Add(row.Label, row);
+                foreach (var alias in row.Aliases) ByName.Add(alias, row);
+            }
+        }
+    }
+
+    internal static IReadOnlyList<SettingEntry> SearchEntries => Index.Rows;
+    internal static (string Words, string Icon) ReleaseRow(string name) =>
+        Index.ByName.TryGetValue(name, out var row) ? (row.Text, row.Icon) : ("", "");
+    private static string ReleaseWords(string name) => ReleaseRow(name).Words;
+
     // Section names and ordering follow SettingsIndex.swift. A heading only appears
     // when at least one of its rows passes the current search.
     private sealed record SettingsGroup(string Title, string Icon, bool Advanced);
@@ -1585,11 +1629,17 @@ internal sealed partial class WpfSettings
 
     private (string Symbol, string? Detail) RowPresentation(string name) => name switch
     {
+        "Download folder" => ("\uE8B7", Prefs.DownloadFolder.Length == 0 ? "Your Windows Downloads folder" : Prefs.DownloadFolder),
+        "Spaces" => ("square.3.layers.3d", "Separate sets of tabs, switched with " + (Prefs.SpacesOnControl ? "Ctrl+1–9" : "Ctrl+Alt+1–9") + " or a swipe"),
+        _ => StaticPresentation(name) is { Symbol.Length: > 0 } row ? row : (sectionIcon, null)
+    };
+
+    private static (string Symbol, string? Detail) StaticPresentation(string name) => name switch
+    {
         "Open links from other apps" => ("\uE774", "Choose Search for web links in Windows"),
         "Email links open in" => ("\uE715", "Write mail in an app or a browser tab"),
         "Make Search open email links" => ("\uE8A7", "Open email links from other apps in your webmail"),
         "Bring things over" => ("\uE896", "Import bookmarks, history, open tabs and extensions"),
-        "Download folder" => ("\uE8B7", Prefs.DownloadFolder.Length == 0 ? "Your Windows Downloads folder" : Prefs.DownloadFolder),
         "Ask where to save each download" => ("\uE8E5", "Choose a location each time you save a file"),
         "Show screenshots in Downloads" => ("\uE722", null),
         "Show download speed" => ("\uEC4A", null),
@@ -1632,7 +1682,6 @@ internal sealed partial class WpfSettings
         "Search's own pages beside the spaces" => ("sidebar.left", "Bookmarks, Downloads, Settings, History and Archive in place of the panels"),
         "Ask which space for links from other apps" => ("questionmark.square.dashed", "Choose the space before the link loads"),
         "Use the same tab across spaces" => ("pin", "A pin kept in every space keeps its page in spaces that share sign-ins"),
-        "Spaces" => ("square.3.layers.3d", "Separate sets of tabs, switched with " + (Prefs.SpacesOnControl ? "Ctrl+1–9" : "Ctrl+Alt+1–9") + " or a swipe"),
         "Send links to a space" => ("\uE71C", "Links to sites you choose open in their space, with its sign-ins"),
         "Pins keep their site" => ("\uE718", "Links elsewhere open over the pin, and Ctrl+W takes it back home"),
         EnergySaverTitle => ("\uE8BE", "Shorter transitions and earlier sleep for idle tabs while Windows saves power"),
@@ -1740,6 +1789,6 @@ internal sealed partial class WpfSettings
         "Let sites ask to send notifications" => ("bell.badge", "Choose whether a site can send notifications when it asks"),
         "Found something wrong?" => ("\uE939", "Open a draft in your email app"),
         "Browser data" => ("\uE8B7", null),
-        _ => (sectionIcon, null)
+        _ => ("", null)
     };
 }

@@ -441,8 +441,17 @@ internal sealed partial class WpfSettings : UserControl
             return terms.All(term => term.Length == 1 ? Fuzzy.StartsWord(term, text) :
                 text.Contains(term, StringComparison.OrdinalIgnoreCase));
         }
-        bool MatchRow(string title, string words = "") => terms.Length == 0 ||
-            Found($"{title} {RowPresentation(title).Detail} {ReleaseWords(title)} {words}");
+        bool MatchRow(string title, string words = "")
+        {
+            if (terms.Length == 0) return true;
+            if (Index.ByName.TryGetValue(title, out var row))
+            {
+                if (title == row.Label && title != "Spaces")
+                    return row.Matches(terms, $"{sectionTitle} {(renderingAdvanced ? "advanced" : "")} {words}");
+                return Found($"{title} {RowPresentation(title).Detail} {row.Text} {words}");
+            }
+            return Found($"{title} {RowPresentation(title).Detail} {Explanation(title)} {words}");
+        }
         switch (category)
         {
             case WhatsNewPage:
