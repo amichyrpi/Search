@@ -58,15 +58,17 @@ internal static partial class SmokeTest
             var first = SavedLoginSite.For("A", new Uri("https://one.example/login"), regular: true)!;
             var other = SavedLoginSite.For("B", new Uri("https://one.example/login"), regular: true)!;
             vault.Save(first, new SavedLogin("test-one", "synthetic-entry"));
-            Check(vault.Read(other) == null && new WindowsSavedLoginStore(folder).Read(first) is
+            var saved = vault.List(first).Single();
+            Check(vault.List(other).Count == 0 && new WindowsSavedLoginStore(folder).Read(saved) is
                 { UserName: "test-one", Password: "synthetic-entry" }, "Protected logins survive a reopen within their own profile.");
-            vault.Save(first, new SavedLogin("test-replaced", "updated-fixture"));
+            vault.Save(first, new SavedLogin("test-replaced", "updated-fixture"), saved);
             vault.Save(other, new SavedLogin("test-two", "second-fixture"));
-            Check(vault.Read(first)?.Password == "updated-fixture", "A replacement is saved to the same site.");
+            var secondProfile = vault.List(other).Single();
+            Check(vault.Read(vault.List(first).Single())?.Password == "updated-fixture", "An edit replaces the selected account.");
             vault.Clear("A");
-            Check(!vault.Contains(first) && vault.Read(other)?.UserName == "test-two", "Clear only removes the chosen profile.");
-            vault.Remove(other);
-            Check(vault.Read(other) == null, "Removing a site forgets the stored login.");
+            Check(vault.List(first).Count == 0 && vault.Read(secondProfile)?.UserName == "test-two", "Clear only removes the chosen profile.");
+            vault.Remove(secondProfile);
+            Check(vault.Read(secondProfile) == null, "Removing an account forgets the stored login.");
         }
         finally
         {

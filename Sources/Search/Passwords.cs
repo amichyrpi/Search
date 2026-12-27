@@ -13,7 +13,7 @@ internal sealed partial class BrowserWindow
     {
         if (app.IsTest || !IsActive) return;
         if (ActivePage is { } page) page.ManageSavedLogin();
-        else Status("Open a regular HTTPS tab to manage its saved login.");
+        else Status("Open a regular HTTPS tab to manage its saved logins.");
     }
 
     internal async void FillSavedLoginForCurrentTab()
@@ -105,30 +105,12 @@ internal sealed partial class TabPage
     internal void ManageSavedLogin()
     {
         if (app.IsTest) return;
-        var window = owner;
         if (PasswordDocument() is not { } target)
         {
-            window.Status("Open a regular HTTPS tab to manage its saved login.");
+            owner.Status("Open a regular HTTPS tab to manage its saved logins.");
             return;
         }
-
-        var store = new WindowsSavedLoginStore(app.DataPath);
-        SavedLoginDialog.Show(window, target.Site.Origin, store.Contains(target.Site), login =>
-        {
-            if (PasswordDocument() != target) return "The tab changed. Open this command again for the current site.";
-            try
-            {
-                if (login is null) store.Remove(target.Site);
-                else store.Save(target.Site, login);
-                PasswordProofWindows.Shared.Proof.Invalidate();
-                window.Status(login is null ? "Saved login removed." : "Login saved in Search.");
-                return null;
-            }
-            catch (Exception error) when (SavedLoginUnavailable(error))
-            {
-                return login is null ? "Search couldn’t remove this login." : "Search couldn’t save this login.";
-            }
-        });
+        owner.OpenPasswordsForSite(target.Site);
     }
 
     internal async Task FillSavedLogin()
@@ -146,14 +128,15 @@ internal sealed partial class TabPage
         {
             var store = new WindowsSavedLoginStore(app.DataPath);
             var result = await FillSavedLogin(target, PasswordProofWindows.Shared.Proof, store,
+                (site, choices) => SavedLoginPicker.Show(window, site, choices),
                 isCurrent => PasswordProofWindows.Verify(window, target.Site.Origin, isCurrent));
-            if (window.IsClosed || window.Active != target.Tab) return;
+            if (result == SavedLoginFillResult.Cancelled || window.IsClosed || window.Active != target.Tab) return;
             window.Status(result switch
             {
                 SavedLoginFillResult.Filled => "Saved login filled.",
                 SavedLoginFillResult.VerificationFailed => "Windows Hello didn’t verify this fill.",
                 SavedLoginFillResult.SiteChanged => "The page changed while Search was preparing to fill.",
-                SavedLoginFillResult.Unavailable => "Use Manage saved login for this site to add a login.",
+                SavedLoginFillResult.Unavailable => "No saved login is available to fill for this site.",
                 _ => "Focus the password field in a sign-in form for this site and check that its fields are empty."
             });
         }
@@ -167,14 +150,16 @@ internal sealed partial class TabPage
         }
     }
 
-    internal Task<SavedLoginFillResult> FillSavedLoginForSmoke(PasswordProof proof, ISavedLoginStore store, Func<Task<bool>> verify) =>
+    internal Task<SavedLoginFillResult> FillSavedLoginForSmoke(PasswordProof proof, WindowsSavedLoginStore store,
+        Func<SavedLoginSite, IReadOnlyList<SavedPasswordEntry>, SavedPasswordEntry?> choose, Func<Task<bool>> verify) =>
         app.IsTest && PasswordDocument() is { } target
-            ? FillSavedLogin(target, proof, store, _ => verify())
+            ? FillSavedLogin(target, proof, store, choose, _ => verify())
             : Task.FromResult(SavedLoginFillResult.SiteChanged);
 
     private SavedLoginDocument? PasswordDocument()
     {
         if (disposed || !visible || !control.IsVisible || Loading || IsPeek || Tab.Private || owner.PrivateWindow ||
+            Profile != owner.CurrentProfile || app.IsRetiredProfile(Profile) ||
             owner.IsClosed || !owner.IsVisible || owner.WindowState == WindowState.Minimized ||
             owner.WebsitePopup || owner.LittlePreview || owner.Active != Tab ||
             passwordLoadedNavigation != currentNavigationId || Core is not { } core ||
@@ -185,10 +170,13 @@ internal sealed partial class TabPage
     }
 
     private async Task<SavedLoginFillResult> FillSavedLogin(SavedLoginDocument target, PasswordProof proof,
-        ISavedLoginStore store, Func<Func<bool>, Task<bool>> verify)
+        WindowsSavedLoginStore store, Func<SavedLoginSite, IReadOnlyList<SavedPasswordEntry>, SavedPasswordEntry?> choose,
+        Func<Func<bool>, Task<bool>> verify)
     {
-        if (!store.Contains(target.Site)) return SavedLoginFillResult.Unavailable;
         var requireProof = app.Prefs.ProvePasswordFill;
+        var choices = store.List(target.Site).OrderBy(entry => entry.UserName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => entry.UserName, StringComparer.Ordinal).ToArray();
+        if (choices.Length == 0) return SavedLoginFillResult.Unavailable;
         var token = Guid.NewGuid().ToString("N");
         var core = target.Core;
         var origin = target.Site.Origin;
@@ -198,8 +186,12 @@ internal sealed partial class TabPage
             "function (token, origin) { return globalThis.searchSavedLogins?.prepare(token, origin) === true; }",
             token, origin).WaitAsync(TimeSpan.FromSeconds(2))) return SavedLoginFillResult.FieldsChanged;
 
-        return await proof.FillAsync(target.Site, target.Window, requireProof, StillHere,
-            () => verify(StillHere), store, login => PasswordFillCall(core, context,
+        if (!StillHere()) return SavedLoginFillResult.SiteChanged;
+        if (choose(target.Site, choices) is not { } selected) return SavedLoginFillResult.Cancelled;
+        if (!choices.Contains(selected)) return SavedLoginFillResult.Unavailable;
+
+        return await proof.FillAsync(target.Window, requireProof, StillHere, () => verify(StillHere),
+            () => store.Contains(selected), () => store.Read(selected), login => PasswordFillCall(core, context,
                 "function (token, origin, sentAt, name, password) { " +
                 "return globalThis.searchSavedLogins?.fill(token, origin, sentAt, name, password) === true; }",
                 token, origin, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture),
@@ -336,81 +328,39 @@ internal sealed partial class TabPage
         """;
 }
 
-internal static class SavedLoginDialog
+internal static class SavedLoginPicker
 {
-    internal static void Show(Window owner, string origin, bool exists, Func<SavedLogin?, string?> change)
+    internal static SavedPasswordEntry? Show(Window owner, SavedLoginSite site, IReadOnlyList<SavedPasswordEntry> choices)
     {
-        var title = exists ? "Manage saved login" : "Add saved login";
         var panel = new StackPanel { Margin = new Thickness(22) };
         var dialog = new Window
         {
-            Owner = owner, Title = title, ShowInTaskbar = false, Content = panel, Width = 440,
+            Owner = owner, Title = "Choose a saved login", ShowInTaskbar = false, Content = panel, Width = 440,
             SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
-        panel.Children.Add(new TextBlock { Text = origin, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
         panel.Children.Add(new TextBlock
         {
-            Text = exists ? "Enter a new login to replace the saved one." : "Enter a login to save in this Search profile.",
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 14)
+            Text = site.Origin, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold
         });
-
-        var name = new TextBox { MaxLength = 512, MinHeight = 28, VerticalContentAlignment = VerticalAlignment.Center };
-        var password = new PasswordBox { MaxLength = 4096, MinHeight = 28, VerticalContentAlignment = VerticalAlignment.Center };
-        AddField("_Username (optional)", name);
-        AddField("_Password", password);
-        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
-        AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
-        panel.Children.Add(message);
-
+        var list = new ListBox
+        {
+            ItemsSource = choices, DisplayMemberPath = nameof(SavedPasswordEntry.AccountLabel),
+            MaxHeight = 240, Margin = new Thickness(0, 12, 0, 12)
+        };
+        AutomationProperties.SetName(list, "Saved accounts");
+        panel.Children.Add(list);
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
         panel.Children.Add(actions);
-        if (exists)
-            AddButton("_Remove login", () =>
-            {
-                if (MessageBox.Show(dialog, "Remove the saved Search login for " + origin + "?", title,
-                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
-                    Complete(null);
-            });
-        AddButton("Cancel", () => dialog.Close()).IsCancel = true;
-        AddButton(exists ? "Replace login" : "Save login", () =>
+        actions.Children.Add(new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(12, 4, 12, 4) });
+        var fill = new Button
         {
-            var login = new SavedLogin(name.Text, password.Password);
-            if (login.IsValid) Complete(login);
-            else SetMessage("Enter a password to save this login.");
-        }).IsDefault = true;
-        dialog.Loaded += (_, _) => name.Focus();
-        dialog.Closed += (_, _) => password.Clear();
-        dialog.ShowDialog();
-
-        void Complete(SavedLogin? login)
-        {
-            if (change(login) is { } failure) SetMessage(failure);
-            else dialog.Close();
-        }
-
-        void SetMessage(string text)
-        {
-            message.Text = text;
-            System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(message)?
-                .RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
-        }
-
-        void AddField(string caption, Control input)
-        {
-            var label = new Label { Content = caption, Target = input, Padding = new Thickness(0, 0, 0, 4) };
-            AutomationProperties.SetLabeledBy(input, label);
-            panel.Children.Add(label);
-            input.Margin = new Thickness(0, 0, 0, 10);
-            panel.Children.Add(input);
-        }
-
-        Button AddButton(string label, Action click)
-        {
-            var button = new Button { Content = label, Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(5, 0, 0, 0) };
-            button.Click += (_, _) => click();
-            actions.Children.Add(button);
-            return button;
-        }
+            Content = "Fill login", IsDefault = true, IsEnabled = false, Padding = new Thickness(12, 4, 12, 4),
+            Margin = new Thickness(5, 0, 0, 0)
+        };
+        actions.Children.Add(fill);
+        list.SelectionChanged += (_, _) => fill.IsEnabled = list.SelectedItem is SavedPasswordEntry;
+        fill.Click += (_, _) => { if (list.SelectedItem is SavedPasswordEntry) dialog.DialogResult = true; };
+        return dialog.ShowDialog() == true ? list.SelectedItem as SavedPasswordEntry : null;
     }
 }

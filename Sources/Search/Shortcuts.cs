@@ -765,7 +765,7 @@ internal sealed partial class BrowserWindow
             .. (!PrivateWindow && !Transient && ActivePage is { Tab.Private: false, Source.Scheme: "https" }
                 ? new (string, Action?)[] {
                     ("Fill saved login", FillSavedLoginForCurrentTab),
-                    ("Manage saved login for this site…", ManageSavedLoginForCurrentTab) } : []),
+                    ("Manage saved logins for this site…", ManageSavedLoginForCurrentTab) } : []),
             ("Find on page", OpenFind),
             .. ReloadMenuCommands(CanReloadPages(), CanReloadPages(fromOrigin: true)),
             ("Reading mode", () => ExecuteCommand("reader")),

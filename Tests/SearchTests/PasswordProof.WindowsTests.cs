@@ -1,4 +1,7 @@
 using System.Text;
+using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -13,6 +16,8 @@ internal static partial class SmokeTest
         const string clear = "Array.from(document.querySelectorAll('input')).every(box => box.value === '')";
         const string filled = "document.querySelector('#name').value === 'synthetic-login' && " +
             "document.querySelector('#password').value === 'synthetic-password' && window.inputEvents === 0";
+        const string secondFilled = "document.querySelector('#name').value === 'second-login' && " +
+            "document.querySelector('#password').value === 'second-password' && window.inputEvents === 0";
         var saved = (app.Prefs.ProvePasswordFill, app.Prefs.PrivateTabsInSeparateWindow);
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 900, Height = 680, SpaceId = space.Id, Spaces = [space] }, show: false);
@@ -21,7 +26,9 @@ internal static partial class SmokeTest
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Left = window.Top = -30000;
         window.Show();
-        var store = new PasswordFixtureStore();
+        var protection = new PasswordManagerProtection();
+        var store = new WindowsSavedLoginStore(Path.Combine(app.DataPath, "fill-" + Guid.NewGuid().ToString("N")),
+            protection.Protect, protection.Unprotect);
         var proof = new PasswordProof();
         var prompts = 0;
         var grant = false;
@@ -37,18 +44,31 @@ internal static partial class SmokeTest
             Intercept(core);
             var site = SavedLoginSite.For(page.Profile, new Uri(origin), regular: true)!;
             store.Save(site, new("synthetic-login", "synthetic-password"));
+            store.Save(site, new("second-login", "second-password"));
+            var otherProfile = SavedLoginSite.For("other-profile", new Uri(origin), regular: true)!;
+            store.Save(otherProfile, new("somebody-else", "separate-password"));
             await Open(page, origin, "/sign-in");
             Check(await page.Execute("typeof searchSavedLogins === 'undefined'") == "true",
                 "The isolated password fill command is invisible to page scripts.");
-            Check(await Fill(page) == SavedLoginFillResult.VerificationFailed && prompts == 1 && store.Reads == 0 &&
+            Check(await page.FillSavedLoginForSmoke(proof, store, (target, accounts) =>
+            {
+                Check(target == site && accounts.Select(row => row.UserName).SequenceEqual(new[] { "second-login", "synthetic-login" }),
+                    "The chooser receives only the named accounts at this profile and origin.");
+                return null;
+            }, () => throw new InvalidOperationException("Cancellation requested proof.")) == SavedLoginFillResult.Cancelled &&
+                protection.SecretReads == 0 && await page.Execute(clear) == "true",
+                "Cancelling the account choice keeps the page empty and never opens a password.");
+            Check(await Fill(page) == SavedLoginFillResult.VerificationFailed && prompts == 1 && protection.SecretReads == 0 &&
                 await page.Execute(clear) == "true", "Denied proof leaves fields empty and never opens the saved login.");
 
             grant = true;
             Check(await Fill(page) == SavedLoginFillResult.Filled && prompts == 2 &&
                 await page.Execute(filled) == "true", "Successful proof fills only the synthetic login into the selected form.");
             await Open(page, origin, "/again");
-            Check(await Fill(page) == SavedLoginFillResult.Filled && prompts == 2 && await page.Execute(filled) == "true",
-                "A later user-selected fill can reuse proof in this window.");
+            Check(await page.FillSavedLoginForSmoke(proof, store, PickSecond, Verify).WaitAsync(token) ==
+                SavedLoginFillResult.Filled && prompts == 2 &&
+                await page.Execute(secondFilled) == "true",
+                "A later fill uses the newly selected account even when it reuses proof in this window.");
 
             foreach (var path in new[] { "/get", "/foreign-action", "/submit-override", "/blank", "/read-only", "/unfocused", "/frame" })
             {
@@ -60,8 +80,8 @@ internal static partial class SmokeTest
             }
 
             await Open(page, origin, "/occupied");
-            var reads = store.Reads;
-            Check(await Fill(page) == SavedLoginFillResult.FieldsChanged && store.Reads == reads &&
+            var reads = protection.SecretReads;
+            Check(await Fill(page) == SavedLoginFillResult.FieldsChanged && protection.SecretReads == reads &&
                 await page.Execute("document.querySelector('#password').value === 'synthetic-existing'") == "true",
                 "A nonempty password field is left alone without opening the saved login.");
 
@@ -75,7 +95,7 @@ internal static partial class SmokeTest
             await Open(page, origin, "/pending");
             var startedProof = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var pendingProof = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var pendingFill = page.FillSavedLoginForSmoke(proof, store, () =>
+            var pendingFill = page.FillSavedLoginForSmoke(proof, store, SelectFirst, () =>
             {
                 startedProof.TrySetResult();
                 return pendingProof.Task;
@@ -86,8 +106,22 @@ internal static partial class SmokeTest
             Check(await pendingFill.WaitAsync(token) == SavedLoginFillResult.SiteChanged && await page.Execute(clear) == "true",
                 "Navigating while consent is pending cancels the fill even at the same origin.");
 
+            await Open(page, origin, "/stale-account");
+            var selected = store.List(site).Single(row => row.UserName == "second-login");
+            reads = protection.SecretReads;
+            var stale = await page.FillSavedLoginForSmoke(proof, store, (_, _) => selected, () =>
+            {
+                Check(store.Remove(selected) &&
+                    store.Save(site, new("second-login", "new-second-password")) == SavedPasswordWriteResult.Saved,
+                    "The selected account is removed and a new one with the same username is added during consent.");
+                return Task.FromResult(true);
+            }).WaitAsync(token);
+            Check(stale == SavedLoginFillResult.Unavailable && protection.SecretReads == reads && await page.Execute(clear) == "true",
+                "A stale choice never reads or fills the replacement account or the other login.");
+            proof.Invalidate();
+
             await Open(page, origin, "/changed-form");
-            var result = await page.FillSavedLoginForSmoke(proof, store, async () =>
+            var result = await page.FillSavedLoginForSmoke(proof, store, SelectFirst, async () =>
             {
                 await page.Execute("const field = document.querySelector('#password'); field.replaceWith(field.cloneNode());");
                 await page.Execute("document.querySelector('#password').focus()");
@@ -116,11 +150,39 @@ internal static partial class SmokeTest
             (app.Prefs.ProvePasswordFill, app.Prefs.PrivateTabsInSeparateWindow) = saved;
         }
 
-        Task<SavedLoginFillResult> Fill(TabPage page) => page.FillSavedLoginForSmoke(proof, store, () =>
+        Task<SavedLoginFillResult> Fill(TabPage page) =>
+            page.FillSavedLoginForSmoke(proof, store, SelectFirst, Verify).WaitAsync(token);
+
+        Task<bool> Verify()
         {
             prompts++;
             return Task.FromResult(grant);
-        }).WaitAsync(token);
+        }
+
+        static SavedPasswordEntry SelectFirst(SavedLoginSite _, IReadOnlyList<SavedPasswordEntry> accounts) =>
+            accounts.Single(row => row.UserName == "synthetic-login");
+
+        SavedPasswordEntry? PickSecond(SavedLoginSite site, IReadOnlyList<SavedPasswordEntry> accounts)
+        {
+            var interaction = window.Dispatcher.InvokeAsync(() =>
+            {
+                var picker = window.OwnedWindows.Cast<Window>().Single(item => item.Title == "Choose a saved login");
+                try
+                {
+                    var list = VisualChildren(picker).OfType<ListBox>().Single(item => AutomationProperties.GetName(item) == "Saved accounts");
+                    var button = VisualChildren(picker).OfType<Button>().Single(item => Equals(item.Content, "Fill login"));
+                    Check(list.Items.Count == 2 && list.SelectedItem is null && !button.IsEnabled,
+                        "The fill picker requires a choice and never preselects an account.");
+                    list.SelectedItem = accounts.Single(row => row.UserName == "second-login");
+                    Check(button.IsEnabled, "An explicit account choice enables fill.");
+                    button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                }
+                finally { if (picker.IsVisible) picker.Close(); }
+            }, DispatcherPriority.ApplicationIdle, token);
+            var selected = SavedLoginPicker.Show(window, site, accounts);
+            interaction.Task.GetAwaiter().GetResult();
+            return selected;
+        }
 
         async Task Open(TabPage page, string host, string path)
         {
@@ -165,19 +227,5 @@ internal static partial class SmokeTest
                     200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n");
             };
         }
-    }
-
-    private sealed class PasswordFixtureStore : ISavedLoginStore
-    {
-        private readonly Dictionary<SavedLoginSite, SavedLogin> logins = [];
-        internal int Reads;
-        public bool Contains(SavedLoginSite site) => logins.ContainsKey(site);
-        public SavedLogin? Read(SavedLoginSite site)
-        {
-            Reads++;
-            return logins.GetValueOrDefault(site);
-        }
-        public void Save(SavedLoginSite site, SavedLogin login) => logins[site] = login;
-        public void Remove(SavedLoginSite site) => logins.Remove(site);
     }
 }

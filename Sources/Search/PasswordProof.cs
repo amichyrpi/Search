@@ -53,7 +53,8 @@ public enum SavedLoginFillResult
     Unavailable,
     VerificationFailed,
     SiteChanged,
-    FieldsChanged
+    FieldsChanged,
+    Cancelled
 }
 
 public sealed class PasswordProof
@@ -121,11 +122,16 @@ public sealed class PasswordProof
         generation++;
     }
 
-    public async Task<SavedLoginFillResult> FillAsync(SavedLoginSite site, object window, bool requireProof,
-        Func<bool> isCurrent, Func<Task<bool>> verify, ISavedLoginStore store, Func<SavedLogin, Task<bool>> fill)
+    public Task<SavedLoginFillResult> FillAsync(SavedLoginSite site, object window, bool requireProof,
+        Func<bool> isCurrent, Func<Task<bool>> verify, ISavedLoginStore store, Func<SavedLogin, Task<bool>> fill) =>
+        FillAsync(window, requireProof, isCurrent, verify, () => store.Contains(site), () => store.Read(site), fill);
+
+    public async Task<SavedLoginFillResult> FillAsync(object window, bool requireProof,
+        Func<bool> isCurrent, Func<Task<bool>> verify, Func<bool> contains, Func<SavedLogin?> read,
+        Func<SavedLogin, Task<bool>> fill)
     {
         if (!isCurrent()) return SavedLoginFillResult.SiteChanged;
-        if (!store.Contains(site)) return SavedLoginFillResult.Unavailable;
+        if (!contains()) return SavedLoginFillResult.Unavailable;
 
         long requestGeneration;
         bool requestProof;
@@ -155,15 +161,15 @@ public sealed class PasswordProof
             }
         }
 
-        if (!isCurrent()) return SavedLoginFillResult.SiteChanged;
-        if (store.Read(site) is not { IsValid: true } login) return SavedLoginFillResult.Unavailable;
-
         Task<bool> filling;
         lock (gate)
         {
             if (generation != requestGeneration || !sessionAvailable || !isCurrent())
                 return SavedLoginFillResult.SiteChanged;
             if (requireProof && !Fresh(window)) return SavedLoginFillResult.VerificationFailed;
+            if (read() is not { IsValid: true } login) return SavedLoginFillResult.Unavailable;
+            if (generation != requestGeneration || !sessionAvailable || !isCurrent())
+                return SavedLoginFillResult.SiteChanged;
             filling = fill(login);
         }
         return await filling ? SavedLoginFillResult.Filled : SavedLoginFillResult.FieldsChanged;

@@ -31,6 +31,12 @@ internal sealed partial class BrowserWindow
         ReplaceSurface(settings, state, new Uri(Address.Passwords));
     }
 
+    internal void OpenPasswordsForSite(SavedLoginSite site)
+    {
+        var tab = OpenPasswordsTab();
+        if (PasswordsTabView(tab) is SavedPasswordsView view && view.Profile == site.Profile) view.FilterSite(site);
+    }
+
     private Tab OpenPasswordsTab()
     {
         if (PrivateWindow || Transient) return app.RegularWindow(CurrentProfile).OpenPasswordsTab();
@@ -85,7 +91,7 @@ internal sealed class SavedPasswordsView : Grid
     private readonly SavedPasswordsAccess access;
     private readonly Func<bool> isCurrent;
     private readonly TextBox search = Design.Entry("Search sites and accounts");
-    private readonly ListBox sites = new() { DisplayMemberPath = "Site.Origin" };
+    private readonly ListBox sites = new() { DisplayMemberPath = nameof(SavedPasswordEntry.DisplayLabel) };
     private readonly TextBlock message = Design.Text("", "Muted", 12);
     private readonly TextBlock count = Design.Text("", "Muted", 12);
     private readonly TextBlock empty = Design.Text("", "Muted");
@@ -105,6 +111,7 @@ internal sealed class SavedPasswordsView : Grid
     private IReadOnlyList<SavedPasswordEntry> entries = [];
     private SavedPasswordEntry[] shown = [];
     private SavedPasswordEntry? editing;
+    private SavedLoginSite? siteFilter;
     private int unlisted;
     private long revision;
     private bool busy;
@@ -189,7 +196,11 @@ internal sealed class SavedPasswordsView : Grid
         Design.Use(sites, Control.BorderBrushProperty, "Hairline");
         AutomationProperties.SetName(sites, "Saved sites");
         ScrollViewer.SetHorizontalScrollBarVisibility(sites, ScrollBarVisibility.Disabled);
-        search.TextChanged += (_, _) => RenderList();
+        search.TextChanged += (_, _) =>
+        {
+            siteFilter = null;
+            RenderList();
+        };
         sites.SelectionChanged += (_, _) => { if (!updating) SelectionChanged(); };
         editor.PreviewKeyDown += (_, args) =>
         {
@@ -226,6 +237,14 @@ internal sealed class SavedPasswordsView : Grid
     private SavedPasswordEntry? Selected => sites.SelectedItem as SavedPasswordEntry;
     private bool Current() => IsLoaded && IsVisible && isCurrent();
     internal void FocusSearch() => search.Focus();
+
+    internal void FilterSite(SavedLoginSite target)
+    {
+        search.Text = target.Origin;
+        siteFilter = target;
+        sites.SelectedItem = null;
+        RenderList();
+    }
 
     private void Leave()
     {
@@ -272,9 +291,12 @@ internal sealed class SavedPasswordsView : Grid
     {
         var selected = Selected;
         var query = search.Text.Trim();
-        shown = entries.Where(entry => entry.Site.Origin.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            entry.UserName.Contains(query, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(entry => entry.Site.Origin, StringComparer.OrdinalIgnoreCase).ToArray();
+        shown = entries.Where(entry => siteFilter is { } target ? entry.Site == target :
+            entry.Site.Origin.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            entry.UserName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
+            .OrderBy(entry => entry.Site.Origin, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => entry.UserName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => entry.UserName, StringComparer.Ordinal).ToArray();
         updating = true;
         sites.ItemsSource = shown;
         if (selected != null && shown.Contains(selected)) sites.SelectedItem = shown.First(entry => entry == selected);
@@ -294,8 +316,9 @@ internal sealed class SavedPasswordsView : Grid
     {
         revision++;
         Conceal();
+        CloseEditor();
         details.Visibility = Selected is null ? Visibility.Collapsed : Visibility.Visible;
-        username.Text = Selected is { UserName.Length: > 0 } selected ? selected.UserName : "No username";
+        username.Text = Selected?.AccountLabel ?? "";
         SetActions();
     }
 
@@ -308,11 +331,11 @@ internal sealed class SavedPasswordsView : Grid
 
     private void Edit(SavedPasswordEntry? entry)
     {
-        if (!Current()) return;
+        if (!Current() || busy) return;
         Conceal();
         revision++;
         editing = entry;
-        site.Text = entry?.Site.Origin ?? "";
+        site.Text = entry?.Site.Origin ?? siteFilter?.Origin ?? "";
         site.IsReadOnly = entry != null;
         account.Text = entry?.UserName ?? "";
         secret.Clear();
@@ -334,7 +357,7 @@ internal sealed class SavedPasswordsView : Grid
 
     private void Save()
     {
-        if (!Current() || editor.Visibility != Visibility.Visible) return;
+        if (!Current() || busy || editor.Visibility != Visibility.Visible) return;
         var input = site.Text.Trim();
         var address = input.Contains("://", StringComparison.Ordinal) ? input : "https://" + input;
         if (input.Any(char.IsControl) || !Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
@@ -344,23 +367,21 @@ internal sealed class SavedPasswordsView : Grid
             return;
         }
 
-        var expected = editing;
-        var editRevision = revision;
         try
         {
-            if (expected is null && access.Store.Contains(target) &&
-                !access.Confirm("Replace the saved Search login for " + target.Origin + "?")) return;
-            if (!Current() || revision != editRevision) return;
-            if (expected != null && !access.Store.Contains(expected))
-            {
-                CloseEditor();
-                Refresh();
-                Announce("The saved login changed. Select it again to edit it.");
-                return;
-            }
-            var login = new SavedLogin(account.Text.Trim(), secret.Password);
+            var login = new SavedLogin(editing is null ? account.Text.Trim() : account.Text, secret.Password);
             if (!login.IsValid) { Announce("Enter a valid username and password."); return; }
-            access.Store.Save(target, login);
+            switch (access.Store.Save(target, login, editing))
+            {
+                case SavedPasswordWriteResult.Duplicate:
+                    Announce("This site already has a saved login with that username.");
+                    return;
+                case SavedPasswordWriteResult.Changed:
+                    CloseEditor();
+                    Refresh();
+                    Announce("The saved login changed. Select it again to edit it.");
+                    return;
+            }
             access.Proof.Invalidate();
             CloseEditor();
             Refresh();
@@ -377,7 +398,7 @@ internal sealed class SavedPasswordsView : Grid
         if (!toClipboard && revealed) { Conceal(); return; }
         if (!Current() || busy || Selected is not { } target) return;
         Conceal();
-        await WithProof((toClipboard ? "copy" : "show") + " the saved Search password for " + target.Site.Origin, () =>
+        await WithProof((toClipboard ? "copy" : "show") + " the saved Search password for " + target.DisplayLabel, () =>
         {
             if (access.Store.Read(target) is not { IsValid: true } login)
             {
@@ -416,8 +437,7 @@ internal sealed class SavedPasswordsView : Grid
             if (!Current() || revision != requestRevision) return;
             foreach (var (target, login) in rows)
             {
-                if (access.Store.Contains(target)) { skipped++; continue; }
-                access.Store.Save(target, login);
+                if (access.Store.Save(target, login) != SavedPasswordWriteResult.Saved) { skipped++; continue; }
                 added++;
             }
             Announce($"Imported {added} {(added == 1 ? "password" : "passwords")}." +
@@ -482,7 +502,7 @@ internal sealed class SavedPasswordsView : Grid
         if (!Current() || busy || Selected is not { } target) return;
         Conceal();
         var selectionRevision = revision;
-        if (!access.Confirm("Remove the saved Search login for " + target.Site.Origin + "?") ||
+        if (!access.Confirm("Remove this saved Search login?\n\n" + target.DisplayLabel) ||
             !Current() || revision != selectionRevision) return;
         Remove([target]);
     }

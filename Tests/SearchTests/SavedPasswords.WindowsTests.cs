@@ -25,6 +25,7 @@ internal static partial class SmokeTest
         var grant = false;
         var confirm = false;
         var copied = false;
+        var confirmation = "";
         var export = Path.Combine(data, "synthetic-passwords.csv");
         TaskCompletionSource<bool>? pending = null;
         var alpha = Site(profile, "https://alpha.example");
@@ -36,25 +37,37 @@ internal static partial class SmokeTest
             Check(isCurrent(), "Proof starts in the selected Passwords view.");
             prompts++;
             return pending?.Task ?? Task.FromResult(grant);
-        }, _ => { confirmations++; return confirm; }, value => copied = value == "alpha-secret-fixture", () => export);
+        }, message => { confirmation = message; confirmations++; return confirm; },
+            value => copied = value == "alpha-secret-fixture", () => export);
 
         try
         {
-            store.Save(alpha, new("sample-alpha", "alpha-secret-fixture"));
-            store.Save(beta, new("sample-beta", "beta-secret-fixture"));
+            Check(store.Save(alpha, new("sample-alpha", "alpha-secret-fixture")) == SavedPasswordWriteResult.Saved &&
+                store.Save(alpha, new("second-account", "second-secret-fixture")) == SavedPasswordWriteResult.Saved &&
+                store.Save(alpha, new("sample-alpha", "duplicate-fixture")) == SavedPasswordWriteResult.Duplicate,
+                "Adding a second account at one origin preserves the first and rejects duplicate usernames.");
             store.Save(other, new("separate-profile", "other-secret-fixture"));
-            WriteLegacyFixture();
+            WriteLegacyFixture(legacy, new("sample-legacy", "legacy-secret-fixture"), indexed: false);
+            WriteLegacyFixture(beta, new("sample-beta", "beta-secret-fixture"), indexed: true);
             var reopened = new WindowsSavedLoginStore(data, protection.Protect, protection.Unprotect);
             var entries = reopened.List(profile, out var unlisted);
-            Check(entries.Count == 2 && unlisted == 1 && protection.SecretReads == 0 &&
+            Check(entries.Count == 3 && unlisted == 1 && protection.SecretReads == 0 &&
+                reopened.List(alpha).Count == 2 &&
                 reopened.List(other.Profile, out _).Single().Site == other,
                 "A reopened store lists account metadata for the chosen profile without opening any password.");
-            Check(reopened.Read(legacy)?.UserName == "sample-legacy" &&
-                reopened.List(profile, out unlisted).Count == 3 && unlisted == 0,
-                "Reading an older login at its known origin adds it to the manager.");
+            var raw = reopened.List(legacy).Single();
+            Check(raw.UserName is null && protection.SecretReads == 0 &&
+                store.Save(legacy, new("new-legacy-site-account", "coexisting-fixture")) == SavedPasswordWriteResult.Saved &&
+                reopened.List(legacy).Count == 2 && reopened.Read(raw)?.UserName == "sample-legacy" &&
+                reopened.List(profile, out unlisted).Count == 5 && unlisted == 0 &&
+                reopened.List(legacy).Single(row => row.UserName == "sample-legacy").Revision == raw.Revision,
+                "Opening an unindexed legacy account preserves its choice and indexes it beside a newer login.");
             var old = entries.Single(row => row.Site == beta);
-            store.Save(beta, new("sample-beta", "replacement-fixture"));
-            Check(!store.Remove(old) && store.Read(old) == null, "A stale row can’t read or remove a replacement login.");
+            Check(reopened.Read(old)?.Password == "beta-secret-fixture" &&
+                store.Save(beta, new("sample-beta", "replacement-fixture"), old) == SavedPasswordWriteResult.Saved &&
+                !store.Remove(old) && store.Read(old) == null &&
+                store.Save(beta, new("sample-beta", "stale-edit-fixture"), old) == SavedPasswordWriteResult.Changed,
+                "Indexed legacy records can be read and edited, and stale rows cannot read, edit or remove their replacements.");
             var baseline = protection.SecretReads;
 
             window.Show();
@@ -74,7 +87,11 @@ internal static partial class SmokeTest
             var view = VisualChildren(window).OfType<SavedPasswordsView>().Single();
             var list = Control<ListBox>(view, "Saved sites");
             var filter = Control<TextBox>(view, "Search sites and accounts");
-            Check(list.Items.Count == 3 && protection.SecretReads == baseline, "Opening Passwords doesn’t read any password.");
+            Check(list.Items.Count == 5 && protection.SecretReads == baseline, "Opening Passwords doesn’t read any password.");
+            view.FilterSite(alpha);
+            Check(list.Items.Count == 2 && list.SelectedItem is null &&
+                list.Items.Cast<SavedPasswordEntry>().Select(row => row.DisplayLabel).Distinct().Count() == 2,
+                "The site view displays both accounts with different labels and starts without a selection.");
             filter.Text = " SAMPLE-ALPHA ";
             Check(list.Items.Count == 1 && ((SavedPasswordEntry)list.Items[0]).Site == alpha,
                 "Filtering matches the saved username, ignoring case and surrounding whitespace.");
@@ -105,40 +122,69 @@ internal static partial class SmokeTest
             pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Click(view, "Show password");
             var beforePending = protection.SecretReads;
-            filter.Text = "beta.example:444";
+            filter.Text = "second-account";
+            list.SelectedIndex = 0;
             pending.SetResult(true);
             pending = null;
             await Idle(window, token);
-            Check(list.Items.Count == 1 && ((SavedPasswordEntry)list.Items[0]).Site == beta &&
-                protection.SecretReads == beforePending, "Changing the search during proof cancels a stale reveal.");
+            Check(list.Items.Count == 1 && ((SavedPasswordEntry)list.Items[0]).UserName == "second-account" &&
+                protection.SecretReads == beforePending, "Changing accounts at the same origin during proof cancels the reveal.");
+            Click(view, "Show password");
+            Check(VisibleText(view, "second-secret-fixture"), "The other account reveals its own password.");
 
+            filter.Text = "beta.example:444";
             Click(view, "Remove 1 saved password");
-            Check(confirmations == 1 && store.Contains(beta), "Cancelling filtered removal leaves the entry in place.");
+            Check(confirmations == 1 && store.List(beta).Count == 1, "Cancelling filtered removal leaves the entry in place.");
             confirm = true;
             grant = false;
             Click(view, "Remove 1 saved password");
-            Check(confirmations == 2 && store.Contains(beta), "Denied proof leaves the confirmed batch in place.");
+            Check(confirmations == 2 && store.List(beta).Count == 1, "Denied proof leaves the confirmed batch in place.");
             grant = true;
             Click(view, "Remove 1 saved password");
-            Check(!store.Contains(beta) && store.Contains(alpha) && store.Contains(legacy) && store.Contains(other),
-                "Remove shown deletes the confirmed matches in the current profile only.");
+            Check(store.List(beta).Count == 0 && store.List(alpha).Count == 2 &&
+                store.List(legacy).Count == 2 && store.List(other).Count == 1,
+                "Remove shown deletes the confirmed matches from the current profile.");
 
-            filter.Clear();
+            filter.Text = alpha.Origin;
+            Select("sample-alpha");
+            var initial = store.List(alpha).Single(row => row.UserName == "sample-alpha");
+            Click(view, "Edit saved login");
+            Control<TextBox>(view, "Username (optional)").Text = "second-account";
+            VisualChildren(view).OfType<PasswordBox>().Single().Password = "edited-fixture";
+            Click(view, "Save login");
+            Check(store.Contains(initial) && store.List(alpha).Count == 2, "Editing into another username leaves both accounts intact.");
+            Control<TextBox>(view, "Username (optional)").Text = "renamed-alpha";
+            Click(view, "Save login");
+            var renamed = store.List(alpha).Single(row => row.UserName == "renamed-alpha");
+            Check(renamed.AccountId == initial.AccountId && renamed.Revision != initial.Revision &&
+                store.Read(renamed)?.Password == "edited-fixture" &&
+                store.Read(store.List(alpha).Single(row => row.UserName == "second-account"))?.Password == "second-secret-fixture",
+                "Editing one account keeps its identity and preserves the other account.");
+
+            view.FilterSite(alpha);
             Click(view, "Add saved login");
-            Control<TextBox>(view, "Site").Text = "new.example:8443/path";
-            Control<TextBox>(view, "Username (optional)").Text = " added-account ";
+            Check(Control<TextBox>(view, "Site").Text == alpha.Origin, "Adding from a site view pre-fills its HTTPS origin.");
+            Control<TextBox>(view, "Site").Text = "alpha.example:443/path";
+            Control<TextBox>(view, "Username (optional)").Text = "renamed-alpha";
             VisualChildren(view).OfType<PasswordBox>().Single().Password = "created-fixture";
             Click(view, "Save login");
-            var added = Site(profile, "https://new.example:8443");
-            Check(store.Read(added)?.UserName == "added-account" && list.Items.Count == 3,
-                "Add saves and lists the normalized HTTPS origin and account through the existing store.");
-            list.SelectedItem = list.Items.Cast<SavedPasswordEntry>().Single(item => item.Site == added);
+            Check(store.Contains(renamed) && store.List(alpha).Count == 2, "Add leaves a duplicate account untouched.");
+            Control<TextBox>(view, "Username (optional)").Text = " added-account ";
+            Click(view, "Save login");
+            Check(store.List(alpha).Any(row => row.UserName == "added-account") && list.Items.Count == 3,
+                "Add saves the new account at the normalized origin.");
+            Select("added-account");
             Click(view, "Remove saved login");
-            Check(!store.Contains(added) && list.Items.Count == 2, "Removing a selected login updates the site list.");
+            Check(confirmation.Contains("added-account", StringComparison.Ordinal) && store.Contains(renamed) &&
+                list.Items.Count == 2 && store.List(alpha).All(row => row.UserName != "added-account"),
+                "Confirmation identifies the selected account and removal leaves its neighbors intact.");
 
+            filter.Clear();
             var imported = Site(profile, "https://imported.example");
             File.WriteAllText(export, "url,username,password\n" +
-                "https://alpha.example/,duplicate,ignored-fixture\n" +
+                "https://alpha.example/,renamed-alpha,ignored-fixture\n" +
+                "https://alpha.example/,imported-alpha,other-import-fixture\n" +
+                "https://alpha.example/,imported-alpha,ignored-fixture\n" +
                 "https://imported.example/path,\"example,name\",\"fixture,with comma\"\n" +
                 "http://imported.example/,unsupported,ignored-fixture\n");
             Click(view, "Import passwords from CSV");
@@ -148,12 +194,15 @@ internal static partial class SmokeTest
                 importTimeout.CancelAfter(TimeSpan.FromSeconds(5));
                 while (!import.IsEnabled) await Task.Delay(20, importTimeout.Token);
             }
-            Check(store.Read(alpha)?.UserName == "sample-alpha" && list.Items.Count == 3 &&
-                store.Read(imported) is { UserName: "example,name", Password: "fixture,with comma" },
-                "Import accepts quoted CSV fields and HTTPS origins, and skips existing sites and unsupported rows.");
+            Check(store.Read(renamed)?.Password == "edited-fixture" && list.Items.Count == 6 &&
+                store.Read(store.List(alpha).Single(row => row.UserName == "imported-alpha"))?.Password == "other-import-fixture" &&
+                store.Read(store.List(imported).Single()) is { UserName: "example,name", Password: "fixture,with comma" },
+                "Import keeps existing accounts, adds another at the same HTTPS origin and skips duplicate rows.");
 
             Click(view, "Remove all saved passwords");
-            Check(list.Items.Count == 0 && store.Contains(other), "Remove all clears the shown profile and preserves other profiles.");
+            Check(list.Items.Count == 0 && store.List(other).Count == 1, "Remove all clears the shown profile and preserves other profiles.");
+
+            void Select(string account) => list.SelectedItem = list.Items.Cast<SavedPasswordEntry>().Single(row => row.UserName == account);
         }
         finally
         {
@@ -167,13 +216,21 @@ internal static partial class SmokeTest
         static bool VisibleText(DependencyObject root, string text) => VisualChildren(root).OfType<TextBlock>()
             .Any(item => item.IsVisible && item.Text == text);
 
-        void WriteLegacyFixture()
+        void WriteLegacyFixture(SavedLoginSite site, SavedLogin login, bool indexed)
         {
-            var scope = Encoding.UTF8.GetBytes("Search Saved Login v1\n" + profile + "\n" + legacy.Origin);
+            var scope = Encoding.UTF8.GetBytes("Search Saved Login v1\n" + profile + "\n" + site.Origin);
             var folder = Path.Combine(data, "SavedLogins", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profile))));
             var filename = Convert.ToHexString(SHA256.HashData(scope)) + ".login";
-            var clear = JsonSerializer.SerializeToUtf8Bytes(new SavedLogin("sample-legacy", "legacy-secret-fixture"));
-            File.WriteAllBytes(Path.Combine(folder, filename), protection.Protect(clear, scope));
+            using var file = new BinaryWriter(File.Create(Path.Combine(folder, filename)));
+            if (indexed)
+            {
+                var metadata = JsonSerializer.SerializeToUtf8Bytes(new { site.Origin, login.UserName, Revision = Guid.NewGuid() });
+                var protectedMetadata = protection.Protect(metadata, Encoding.UTF8.GetBytes("Search Saved Login List v2\n" + profile));
+                file.Write("SRCHLG2\0"u8);
+                file.Write(protectedMetadata.Length);
+                file.Write(protectedMetadata);
+            }
+            file.Write(protection.Protect(JsonSerializer.SerializeToUtf8Bytes(login), scope));
         }
     }
 
@@ -193,7 +250,8 @@ internal static partial class SmokeTest
         {
             if (!records.TryGetValue(new Guid(token), out var record) || !record.Scope.AsSpan().SequenceEqual(scope))
                 throw new CryptographicException("Synthetic storage scope mismatch.");
-            if (scope.AsSpan().StartsWith("Search Saved Login v1\n"u8)) SecretReads++;
+            if (scope.AsSpan().StartsWith("Search Saved Login v1\n"u8) ||
+                scope.AsSpan().StartsWith("Search Saved Login v3\n"u8)) SecretReads++;
             return record.Bytes.ToArray();
         }
     }
