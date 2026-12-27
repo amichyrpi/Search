@@ -2038,7 +2038,7 @@
     ],
     "Tests/SearchTests/SettingsIndexTests.swift": [
       "Partial",
-      "SettingsParity.WindowsTests.cs exercises find-only notes, group order, gated controls, tab layout, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain."
+      "SettingsFindTimingTests.WindowsTests.cs checks 52 settings against release search phrases. SettingsParity.WindowsTests.cs exercises find-only notes, live prerequisite text, group order, dependent controls, tab layout, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain."
     ],
     "Tests/SearchTests/DefaultsOnTests.swift": [
       "Partial",
@@ -2712,15 +2712,15 @@
     ],
     "pins.size": [
       "Verified",
-      "`PinLookTests.cs` measures compact and large layouts. The desktop suite checks keywords and placement restrictions."
+      "PinLookTests.cs measures compact and large layouts. WindowsPinsSmoke.cs selects both sizes and checks top-tab search and sidebar placement."
     ],
     "pins.corner": [
       "Verified",
-      "`PinLookTests.cs` checks all corner ratios. `WindowsPinsSmoke.cs` verifies the rounded native tile and keyword search."
+      "PinLookTests.cs checks all radius ratios. WindowsPinsSmoke.cs selects each of the four segments and checks visibility, disabled search results and the rounded tile."
     ],
     "sidebar.roomy.squares": [
       "Verified",
-      "`PinLookTests.cs` checks compact, roomy and Arc heights. `Settings.cs` gates the control on sidebar layout and roomier tabs."
+      "PinLookTests.cs checks compact, roomy and Arc heights. SettingsParity.WindowsTests.cs finds both switches with “bigger pinned” and checks the disabled choice explains its dependency."
     ],
     "pins.listedTiles": [
       "Verified",
@@ -2948,7 +2948,7 @@
     ],
     "sidebar.spotify.style": [
       "Verified",
-      "PlayerRowTests.cs exercises playback controls, the visibility setting and Spotify row styles with a test transport session."
+      "SettingsParity.WindowsTests.cs selects Thin and Album art in the column. PlayerRowTests.cs exercises playback controls, visibility and both layouts with a test transport session."
     ],
     "sidebar.spotify": [
       "Partial",
@@ -3060,7 +3060,7 @@
     ],
     "layout.cardsFullScreen": [
       "Verified",
-      "FullScreenEscapeTests.cs and InWindowFullScreenTests.cs cover page card eligibility and the optional Exit full screen control beside the tabs."
+      "FullScreenEscapeTests.cs and InWindowFullScreenTests.cs cover page card eligibility and the Exit control. SettingsParity.WindowsTests.cs checks both requirements appear in search."
     ],
     "window.lightsFullScreen": [
       "Verified",

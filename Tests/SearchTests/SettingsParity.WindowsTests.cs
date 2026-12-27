@@ -47,7 +47,7 @@ internal static partial class SmokeTest
         var alternate = prefs.AlternateSearchEngine;
         var buttons = (prefs.ShowBack, prefs.ShowForward, prefs.ShowReload, prefs.HideBookmarksButton);
         var column = (prefs.HideSidebarUntilHover, prefs.FoldToIcons, prefs.PageCard,
-            prefs.NarrowsToIcons, prefs.Narrowed, prefs.ShowsSpotifyPlayer, prefs.ShowsReading);
+            prefs.NarrowsToIcons, prefs.Narrowed, prefs.ShowsSpotifyPlayer, prefs.SpotifyRowStyle, prefs.ShowsReading, prefs.RoomyTabs);
         var window = app.OpenWindow(new WindowSession { Width = 1280, Height = 680 }, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -210,6 +210,14 @@ internal static partial class SmokeTest
             search.Text = "pins.numberBack";
             await WaitForSettingsSearch(window, view, search.Text, token);
             Check(Shows("A pin's number again goes back") && !Shows("Pins in every space"), "A precise pin query shows its own note.");
+            prefs.RoomyTabs = false;
+            search.Text = "bigger pinned";
+            await WaitForSettingsSearch(window, view, search.Text, token);
+            Check(Shows("Roomier tabs") && Shows("Bigger pinned squares") &&
+                !Named<CheckBox>("Bigger pinned squares").IsEnabled &&
+                Shows("Only with Roomier tabs on and titles in the column"),
+                "A search for bigger pins includes the prerequisite and the dependent switch.");
+
             search.Text = "bookmarks bar";
             await WaitForSettingsSearch(window, view, search.Text, token);
             Check(Named<CheckBox>("Show icons only on the bookmarks bar").IsEnabled, "Search exposes the live bookmark extras.");
@@ -272,10 +280,23 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(Shows("Float the hidden column as a card") && !Shows("Keep the card in full screen"),
                 "Switching the page layout immediately swaps the applicable card choices.");
+            search.Text = "full screen";
+            await WaitForSettingsSearch(window, view, search.Text, token);
+            Check(!WithId<CheckBox>("layout.cardsFullScreen").IsEnabled &&
+                Shows("Only with the tabs down a side and The page as a card on"),
+                "Full-screen card search explains both requirements in edge-to-edge mode.");
+            Named<Button>("Open Appearance at The column").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle(window, token);
             await Switch("Spotify in the sidebar");
-            Check(VisualChildren(WithId<StackPanel>("window.column")).OfType<Button>()
-                .Any(button => AutomationProperties.GetAutomationId(button) == "sidebar.spotify.style" && button.IsEnabled),
-                "Turning on Spotify adds its row picker inside The column.");
+            var playerStyle = WithId<Border>("sidebar.spotify.style");
+            var playerChoices = VisualChildren(playerStyle).OfType<RadioButton>().ToArray();
+            Check(VisualChildren(WithId<StackPanel>("window.column")).Contains(playerStyle) && playerStyle.IsEnabled &&
+                playerChoices.Select(AutomationProperties.GetName).SequenceEqual(["Thin", "Album art"]),
+                "Turning on Spotify shows its two row styles inside The column.");
+            playerChoices[1].IsChecked = true;
+            Check(prefs.SpotifyRowStyle == SpotifyRowStyle.AlbumArt, "Album art selects the tall player.");
+            playerChoices[0].IsChecked = true;
+            Check(prefs.SpotifyRowStyle == SpotifyRowStyle.Thin, "Thin restores the compact player.");
             await Switch("Narrow to icons");
             Check(WithId<CheckBox>("sidebar.narrowIcons.helm").IsEnabled, "Narrowing reveals strip navigation.");
             prefs.Layout = TabLayout.AcrossTop;
@@ -319,7 +340,9 @@ internal static partial class SmokeTest
             Check(!WithId<CheckBox>("extensions.atTop").IsEnabled && prefs.ExtensionsAtTop != extensionPosition.ExtensionsAtTop,
                 "Moving all buttons up dims the individual option and preserves its choice.");
             await Switch("Buttons at the top");
-            Check(!Shows("A toolbar on each page in Split View"), "Pane toolbars require the address bar above the page.");
+            Check(!Shows("A toolbar on each page in Split View") && !Shows("A toolbar for the page beside the Side Panel") &&
+                !Shows("Show Side Panel's toolbar") && !Shows("Address width") && Shows("Address bar position"),
+                "Appearance shows the placement choice and omits unavailable toolbar and width choices.");
             prefs.AddressAbovePage = true;
             view.Refresh();
             Check(!WithId<CheckBox>("extensions.atTop").IsEnabled &&
@@ -497,7 +520,7 @@ internal static partial class SmokeTest
             (prefs.ButtonsAtTop, prefs.HideExtensionsButton, prefs.ExtensionsAtTop) = extensionPosition;
             (prefs.ShowBack, prefs.ShowForward, prefs.ShowReload, prefs.HideBookmarksButton) = buttons;
             (prefs.HideSidebarUntilHover, prefs.FoldToIcons, prefs.PageCard,
-                prefs.NarrowsToIcons, prefs.Narrowed, prefs.ShowsSpotifyPlayer, prefs.ShowsReading) = column;
+                prefs.NarrowsToIcons, prefs.Narrowed, prefs.ShowsSpotifyPlayer, prefs.SpotifyRowStyle, prefs.ShowsReading, prefs.RoomyTabs) = column;
             prefs.Shortcuts.Clear();
             foreach (var (command, key) in savedKeys) prefs.Shortcuts[command] = key;
             app.PreferencesChanged();

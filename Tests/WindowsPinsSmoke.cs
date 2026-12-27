@@ -83,9 +83,44 @@ internal static partial class SmokeTest
             window.RefreshPreferences();
             settings.SwitchTo("Appearance");
             await Idle(window, token);
-            Check(VisualChildren(settings).OfType<Button>().Single(button =>
-                AutomationProperties.GetName(button) == "Pinned square size").IsEnabled == (layout == TabLayout.Sidebar),
-                "Pin sizes apply only in the column.");
+            RadioButton[] Segments(string title)
+            {
+                var track = VisualChildren(settings).OfType<Border>().Single(border => AutomationProperties.GetName(border) == title);
+                return VisualChildren(track).OfType<RadioButton>().ToArray();
+            }
+            if (layout == TabLayout.AcrossTop)
+            {
+                Check(!VisualChildren(settings).OfType<TextBlock>().Any(label =>
+                    label.Text is "Pinned square size" or "Pinned square corners" or "Bigger pinned squares"),
+                    "The Appearance page omits column pin choices with top tabs.");
+                search.Text = "pinned square";
+                await WaitForSettingsSearch(window, settings, search.Text, token);
+                Check(VisualChildren(settings).OfType<TextBlock>().Any(label => label.Text == "Only with titles in the column"),
+                    "Searching still explains why pin shapes and sizes are unavailable.");
+            }
+            var sizes = Segments("Pinned square size");
+            var corners = Segments("Pinned square corners");
+            Check(sizes.Select(AutomationProperties.GetName).SequenceEqual(["Compact", "Large"]) &&
+                corners.Select(AutomationProperties.GetName).SequenceEqual(["Sharp", "Boxy", "Rounded", "Round"]) &&
+                sizes.Concat(corners).All(option => option.IsEnabled == (layout == TabLayout.Sidebar)),
+                "Pin sizes and corners show the release choices and apply only in the column.");
+            if (layout == TabLayout.Sidebar)
+            {
+                var original = (prefs.PinSize, prefs.PinCorner);
+                foreach (var size in Enum.GetValues<PinSize>())
+                {
+                    sizes[(int)size].IsChecked = true;
+                    Check(prefs.PinSize == size, "Choosing a pin size updates the layout preference.");
+                }
+                foreach (var corner in Enum.GetValues<PinCorner>())
+                {
+                    corners[(int)corner].IsChecked = true;
+                    Check(prefs.PinCorner == corner, "Choosing a pin shape updates the corner preference.");
+                }
+                sizes[(int)original.PinSize].IsChecked = true;
+                corners[(int)original.PinCorner].IsChecked = true;
+            }
+            search.Clear();
             settings.SwitchTo("Spaces & Pins");
             await Idle(window, token);
             Check(VisualChildren(settings).OfType<CheckBox>().Single(toggle =>

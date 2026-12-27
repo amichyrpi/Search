@@ -596,12 +596,20 @@ internal sealed partial class WpfSettings : UserControl
                     AddPageCards(sideLayout);
                 AddGlassSettings(query, Found);
                 Section("Tabs", "textformat.size");
-                if (sideTitles || query.Length != 0)
-                    Toggle("Roomier tabs", Prefs.RoomyTabs, value => { Prefs.RoomyTabs = value; Render(); }, enabled: sideTitles);
+                const string columnTitles = "Only with titles in the column";
+                Toggle("Roomier tabs", Prefs.RoomyTabs, value => Prefs.RoomyTabs = value,
+                    enabled: sideTitles, rerender: true, requirement: columnTitles);
                 Toggle("Bigger pinned squares", Prefs.RoomySquares, value => Prefs.RoomySquares = value,
-                    "small smaller favorites arc laptop", Prefs.ShowsPinSquares && Prefs.RoomyTabs);
-                Choice("Pinned square corners", Prefs.PinCorner, value => Prefs.PinCorner = value, "boxy sharp round pin corners", Prefs.ShowsPinSquares);
-                Choice("Pinned square size", Prefs.PinSize, value => Prefs.PinSize = value, "large compact zen tiles essentials", Prefs.ShowsPinSquares);
+                    "small smaller favorites arc laptop", sideTitles && Prefs.RoomyTabs,
+                    requirement: "Only with Roomier tabs on and titles in the column");
+                if ((sideTitles || query.Length != 0) && MatchRow("Pinned square corners", "sharp boxy rounded round pin corners"))
+                {
+                    var corners = Design.Segmented("Pinned square corners", Enum.GetNames<PinCorner>(),
+                        (int)Prefs.PinCorner, index => { Prefs.PinCorner = (PinCorner)index; Changed(); });
+                    ChoiceRow("Pinned square corners", corners, sideTitles, columnTitles);
+                }
+                Pair("Pinned square size", "Compact", "Large", Prefs.PinSize == PinSize.Large,
+                    large => Prefs.PinSize = large ? PinSize.Large : PinSize.Compact, "zen tiles essentials", sideTitles, columnTitles);
                 Toggle("High contrast tab titles", Prefs.HighContrastTabs, value => Prefs.HighContrastTabs = value);
                 Toggle("Show how far you've read", Prefs.ShowsReading, value => Prefs.ShowsReading = value,
                     "tabs.reading reading progress scroll fill grey");
@@ -610,31 +618,36 @@ internal sealed partial class WpfSettings : UserControl
                 Section("Address bar", "\uE721");
                 Toggle("Always show the address bar", Prefs.AlwaysShowAddress, value => { Prefs.AlwaysShowAddress = value; Render(); });
                 Toggle("Ctrl+L opens the floating address field", Prefs.FloatingAddressOnCommand,
-                    value => Prefs.FloatingAddressOnCommand = value, "address bar command", Prefs.AlwaysShowAddress);
+                    value => Prefs.FloatingAddressOnCommand = value, "address bar command", Prefs.AlwaysShowAddress,
+                    requirement: "Only with Always show the address bar on");
                 Toggle("A click on the address bar opens the floating field", Prefs.FloatingAddressOnClick,
-                    value => Prefs.FloatingAddressOnClick = value, "floating address", Prefs.AlwaysShowAddress);
+                    value => Prefs.FloatingAddressOnClick = value, "floating address", Prefs.AlwaysShowAddress,
+                    requirement: "Only with Always show the address bar on");
                 Pair("Address bar position", "Sidebar", "Above the page", Prefs.AddressAbovePage,
                     value => { Prefs.AddressAbovePage = value; Render(); }, "place the address bar above the page",
-                    Prefs.AlwaysShowAddress && Prefs.Layout == TabLayout.Sidebar);
-                if (Prefs.Toolbar || query.Length != 0)
-                    Toggle("A toolbar on each page in Split View", Prefs.PaneToolbars, value => Prefs.PaneToolbars = value,
-                        "split addresses navigation pane toolbars", Prefs.Toolbar);
+                    Prefs.AlwaysShowAddress && sideLayout, "Only with the tabs down a side and Always show the address bar on");
+                Toggle("A toolbar on each page in Split View", Prefs.PaneToolbars, value => Prefs.PaneToolbars = value,
+                    "split addresses navigation pane toolbars", Prefs.Toolbar,
+                    requirement: "Only with Split View on and the address bar above the page");
                 Toggle("A toolbar for the page beside the Side Panel", Prefs.PanelBeside,
-                    value => { Prefs.PanelBeside = value; Render(); }, "address bar side panel websites", Prefs.Toolbar);
+                    value => { Prefs.PanelBeside = value; Render(); }, "address bar side panel websites", Prefs.Toolbar,
+                    requirement: "Only with the address bar above the page");
                 Toggle("Show Side Panel's toolbar", Prefs.PanelToolbar, value => Prefs.PanelToolbar = value,
-                    "address bar side panel websites", Prefs.Toolbar && Prefs.PanelBeside);
+                    "address bar side panel websites", Prefs.Toolbar && Prefs.PanelBeside,
+                    requirement: "Only with A toolbar for the page beside the Side Panel on");
                 Toggle("Show only the site in the address bar", !Prefs.ShowFullAddress, value => Prefs.ShowFullAddress = !value,
                     "domain hide full address", Prefs.AlwaysShowAddress);
                 Toggle("The address bar in the page's colour", Prefs.PageColourAddress, value => Prefs.PageColourAddress = value,
                     "toolbar colour color tint blend theme page colour dark Safari", Prefs.AlwaysShowAddress);
                 Pair("Address width", "Small", "Medium", Prefs.AddressWidth == AddressWidth.Medium,
                     value => Prefs.AddressWidth = value ? AddressWidth.Medium : AddressWidth.Small,
-                    "address bar url width wide", Prefs.AlwaysShowAddress && Prefs.Layout == TabLayout.AcrossTop);
+                    "address bar url width wide", Prefs.AlwaysShowAddress && !sideLayout,
+                    "Only with the tabs across the top and Always show the address bar on");
                 Section("Bookmarks and navigation", "\uE8A4");
                 Toggle("Show the bookmarks bar", Prefs.ShowBookmarksBar, value => { Prefs.ShowBookmarksBar = value; Render(); });
                 Toggle("Show the bookmarks bar in the sidebar", Prefs.BookmarksInSidebar,
                     value => { Prefs.BookmarksInSidebar = value; Render(); }, "bookmarks folders open inline",
-                    Prefs.ShowBookmarksBar && Prefs.Layout == TabLayout.Sidebar);
+                    Prefs.ShowBookmarksBar && sideLayout, requirement: "Only with the bookmarks bar shown and the tabs down a side");
                 Advanced(category, query, () =>
                 {
                     AddSwitchPanel("inspector.colors", InspectorTitle, query, Found,
@@ -688,7 +701,8 @@ internal sealed partial class WpfSettings : UserControl
                 });
                 Choice("Open new tabs", Prefs.NewTabPosition, value => Prefs.NewTabPosition = value);
                 Toggle("Ctrl+T opens after current too", Prefs.NewTabAfterCurrent, value => Prefs.NewTabAfterCurrent = value,
-                    "new tab next to beside position order", Prefs.NewTabPosition == NewTabPlacement.BesideCurrent);
+                    "new tab next to beside position order", Prefs.NewTabPosition == NewTabPlacement.BesideCurrent,
+                    requirement: "Only with New tab position on After current");
                 Toggle("Ctrl+T always opens another tab", Prefs.NewTabEveryTime, value => Prefs.NewTabEveryTime = value,
                     "empty blank reuse safari");
                 Toggle("Open private tabs in a separate window", Prefs.PrivateTabsInSeparateWindow,
@@ -1134,27 +1148,42 @@ internal sealed partial class WpfSettings : UserControl
                 break;
         }
 
-        void Toggle(string title, bool value, Action<bool> set, string keywords = "", bool enabled = true, bool rerender = false)
+        // An unavailable dependent row is omitted from its page. Search still
+        // exposes the saved choice and tells the user how to enable it.
+        void ChoiceRow(string title, FrameworkElement control, bool enabled, string? requirement)
         {
+            control.IsEnabled = enabled;
+            if (!enabled && control is Border) control.Opacity = .45;
+            if (!enabled && requirement != null)
+            {
+                AutomationProperties.SetHelpText(control, requirement);
+                Row(title, control, presentation: (RowPresentation(title).Symbol, requirement));
+            }
+            else Row(title, control);
+        }
+
+        void Toggle(string title, bool value, Action<bool> set, string keywords = "", bool enabled = true,
+            bool rerender = false, string? requirement = null)
+        {
+            if (!enabled && requirement != null && terms.Length == 0) return;
             if (!MatchRow(title, keywords)) return;
             var control = Design.Toggle(title, value);
-            control.IsEnabled = enabled;
             control.Click += (_, _) =>
             {
                 set(control.IsChecked == true);
                 Changed();
                 if (rerender) Render();
             };
-            Row(title, control);
+            ChoiceRow(title, control, enabled, requirement);
         }
 
-        void Pair(string title, string first, string second, bool right, Action<bool> set, string keywords, bool enabled = true)
+        void Pair(string title, string first, string second, bool right, Action<bool> set, string keywords,
+            bool enabled = true, string? requirement = null)
         {
+            if (!enabled && requirement != null && terms.Length == 0) return;
             if (!MatchRow(title, $"{first} {second} {keywords}")) return;
             var control = Design.Segmented(title, first, second, right, value => { set(value); Changed(); });
-            control.IsEnabled = enabled;
-            control.Opacity = enabled ? 1 : .45;
-            Row(title, control);
+            ChoiceRow(title, control, enabled, requirement);
         }
 
         void Choice<T>(string title, T value, Action<T> set, string keywords = "", bool enabled = true) where T : struct, Enum

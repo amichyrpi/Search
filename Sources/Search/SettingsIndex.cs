@@ -1262,7 +1262,7 @@ internal sealed partial class WpfSettings
         var column = sideLayout ? null : "Only with the tabs down a side";
         var titles = sideTitles ? null : "Only with titles in the column";
         var fold = manualFold ? null : "Only with the tabs down a side and automatic hiding off";
-        var spotify = titles ?? (Prefs.ShowsSpotifyPlayer ? null : "Only with Spotify in the sidebar on");
+        var spotify = titles ?? (Prefs.ShowsSpotifyPlayer ? null : "Turn on Spotify in the sidebar");
         const string spotifyKey = "sidebar.spotify.style";
         var showPanel = AddSwitchPanel("window.column", ColumnTitle, query, found,
         [
@@ -1277,7 +1277,7 @@ internal sealed partial class WpfSettings
             new("fold.saysOpenedBehind", "Say when a link opens behind the folded column", Prefs.SaysOpenedBehind,
                 value => Prefs.SaysOpenedBehind = value, "opened in a new tab notice toast background tab ctrl click folded hidden sidebar arc"),
             new("layout.cardsFullScreen", "Keep the card in full screen", Prefs.CardsInFullScreen, value => Prefs.CardsInFullScreen = value,
-                "fullscreen rounded margin zen arc", column ?? (Prefs.PageCard ? null : "Only with The page as a card on")),
+                "fullscreen rounded margin zen arc", sideLayout && Prefs.PageCard ? null : "Only with the tabs down a side and The page as a card on"),
             new("sidebar.floating", "Float the hidden column as a card", Prefs.FloatingColumn, value => Prefs.FloatingColumn = value,
                 "floating island sidebar edge to edge rounded folded", column ?? (Prefs.PageCard ? "Only with Edge to edge selected" : null)),
             new("window.squareFolded", "Square window corners with the column folded away", Prefs.SquareFolded, value => Prefs.SquareFolded = value,
@@ -1319,15 +1319,15 @@ internal sealed partial class WpfSettings
             found($"{SpotifyRowTitle} {spotifyKey} {detail} compact thin album art cover artist song"))
             Row(SpotifyRowTitle, SpotifyPicker(), presentation: (icon, spotify ?? detail));
 
-        Button SpotifyPicker()
+        Border SpotifyPicker()
         {
-            var picker = Picker(SpotifyRowTitle, Label(Prefs.SpotifyRowStyle), Enum.GetValues<SpotifyRowStyle>()
-                .Select<SpotifyRowStyle, (string, Action?)>(style => (Label(style), () =>
+            var picker = Design.Segmented(SpotifyRowTitle, "Thin", "Album art",
+                Prefs.SpotifyRowStyle == SpotifyRowStyle.AlbumArt, artwork =>
                 {
-                    Prefs.SpotifyRowStyle = style;
+                    Prefs.SpotifyRowStyle = artwork ? SpotifyRowStyle.AlbumArt : SpotifyRowStyle.Thin;
                     Changed();
-                    Render();
-                })));
+                });
+            picker.Opacity = spotify == null ? 1 : .45;
             picker.IsEnabled = spotify == null;
             AutomationProperties.SetAutomationId(picker, spotifyKey);
             AutomationProperties.SetHelpText(picker, spotify ?? RowPresentation(SpotifyRowTitle).Detail ?? "");
@@ -1722,7 +1722,10 @@ internal sealed partial class WpfSettings
         "Show the bookmarks bar only on new tabs" => ("square.on.square", "Hide the bar while a page is open"),
         "Cache" => ("\uE7F1", "Only the saved copies of pages' pictures and files"),
         "Sidebar button" => ("\uE700", null),
-        "Roomier tabs" => ("\uE8BB", null),
+        "Roomier tabs" => ("\uE8BB", "Taller rows, larger titles and bigger pinned squares in the column"),
+        "Bigger pinned squares" => ("square.grid.2x2", "The pinned squares grow with the rows. Turn this off to keep their usual size"),
+        "Pinned square corners" => ("square.on.square", "From sharp, boxy corners to round ones"),
+        "Pinned square size" => ("square.grid.2x2", "As many to a row as fit, or fewer and wider"),
         "Tabs show" => ("\uE774", "A letter or the site's icon"),
         "Address bar position" => ("\uE8D2", null),
         "Address width" => ("\uE8D2", null),
