@@ -178,6 +178,7 @@ internal static partial class SmokeTest
             await ExerciseFrameRate(app, baseUrl, timeout.Token);
             await ExerciseSitePanelFrameRate(app, baseUrl, timeout.Token);
             await ExerciseWebInspector(app, baseUrl, timeout.Token);
+            await ExerciseDeveloperNetwork(app, timeout.Token);
             await ExerciseDeveloperLite(app, baseUrl, timeout.Token);
             await ExerciseExtensionSiteAccess(app, baseUrl, timeout.Token);
             await ExerciseUpdater();

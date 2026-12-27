@@ -67,6 +67,7 @@
     <Compile Include="../../Tests/SearchTests/FloatingAddressCommandTests.cs" Link="FloatingAddressCommandTests.cs" />
     <Compile Include="../../Tests/SearchTests/AddressLineLaunchTests.cs" Link="AddressLineLaunchTests.cs" />
     <Compile Include="../../Tests/SearchTests/ReturnTakesTopTests.cs" Link="ReturnTakesTopTests.cs" />
+    <Compile Include="../../Tests/SearchTests/DevTools/DeveloperNetwork.WindowsTests.cs" Link="DeveloperNetwork.WindowsTests.cs" />
     <Compile Include="../../Tests/SearchTests/*.WindowsTests.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../../Tests/SearchTests/FloatUnseenTests.cs" Link="FloatUnseenTests.cs" />
     <Compile Include="../../Tests/SearchTests/FoldIconsEdgeTests.cs" Link="FoldIconsEdgeTests.cs" />
