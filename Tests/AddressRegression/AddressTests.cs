@@ -93,6 +93,8 @@ public sealed class AddressTests
     [InlineData("gοοgle.com")]
     [InlineData("ạpple.com")]
     [InlineData("аррӏе.рф")]
+    [InlineData("аррӏе.com")]
+    [InlineData("ɢoogle.com")]
     [InlineData("appᅵe.com")]
     [InlineData("goo一gle.com")]
     [InlineData("ʙank.com")]
@@ -108,6 +110,26 @@ public sealed class AddressTests
         var host = new Uri("https://" + name + "/").IdnHost;
         Assert.Contains("xn--", host);
         Assert.Equal("https://" + host + "/", Address.Displayed(new Uri("https://" + host + "/")));
+    }
+
+    [Theory]
+    [InlineData("xn--google-.com")]
+    [InlineData("xn--a.com")]
+    public void InvalidInternationalLabelsNeverBecomeFriendlyNames(string host)
+    {
+        var encoded = $"https://{host}/";
+        Assert.Equal(encoded, Address.Displayed(new Uri(encoded)));
+        Assert.False(Address.TryNavigate(encoded, out _));
+    }
+
+    [Fact]
+    public void InternationalAddressRetainsPortEscapedPathAndQueryWhenRemovingCredentials()
+    {
+        var page = new Uri("https://user:pass@日本語.jp:8443/новости?q=a%2Fb#part");
+        var clean = Address.WithoutCredentials(page);
+        var host = InternationalDomain.CanCheckDisplay ? "日本語.jp" : "xn--wgv71a119e.jp";
+        Assert.Equal($"https://{host}:8443/%D0%BD%D0%BE%D0%B2%D0%BE%D1%81%D1%82%D0%B8?q=a%2Fb#part",
+            Address.Displayed(clean));
     }
 
     [Fact]
