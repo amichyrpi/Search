@@ -184,6 +184,26 @@ internal static partial class SmokeTest
             finally { timeout.Cancel(); }
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_EXTENSION_UI") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                app.Prefs.Welcomed = true;
+                var extensionWindow = app.OpenWindow();
+                var tab = extensionWindow.OpenTab(baseUrl + "/extensions");
+                await WaitFor(extensionWindow.GetPage(tab), "/extensions", timeout.Token);
+                var profile = await extensionWindow.BrowserProfile().WaitAsync(timeout.Token);
+                Check(profile != null, "The extension window has a regular WebView2 profile.");
+                await ExerciseExtensionPopup(app, extensionWindow, profile!, timeout.Token);
+                await ExerciseFullScreenHelm(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS native WebView2 extension controls, address pins, popup sizing, and header and footer placement.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
         var tabDragOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG") == "1";
         var splitOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SPLIT_VIEW") == "1";
         var tabDragCompleted = false;

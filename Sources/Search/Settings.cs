@@ -985,6 +985,14 @@ internal sealed partial class WpfSettings : UserControl
                         Row("Extensions paused while using a proxy", Design.Button("Privacy", "Proxy settings", () => SwitchTo("Privacy"), "Tile"));
                     break;
                 }
+                if (!browser.ExtensionsAvailable)
+                {
+                    BeginSection();
+                    var unavailable = Design.Text("Open a regular tab to manage extensions.", "Muted");
+                    unavailable.Margin = new Thickness(13, 10, 13, 10);
+                    rows.Children.Add(unavailable);
+                    break;
+                }
                 if (terms.Length == 0 && MultipleExtensionProfiles)
                     ProfileExtensionsRow(true);
                 Button("Install from the Chrome Web Store", "Add extension…", browser.OpenExtensionStore);
@@ -1774,10 +1782,11 @@ internal sealed partial class WpfSettings : UserControl
     {
         try
         {
+            if (!browser.ExtensionsAvailable) return;
             var profile = await browser.BrowserProfile();
-            if (profile is null) { host.Children.Add(Design.Text("Open a regular tab to manage extensions.", "Muted")); return; }
+            if (profile is not { IsInPrivateModeEnabled: false }) return;
             var installed = await profile.GetBrowserExtensionsAsync();
-            if (browser.IsClosed || browser.CurrentExtensions != library) return;
+            if (!browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
             host.Children.Clear();
             if (installed.Count == 0) host.Children.Add(Design.Text("No extensions installed in this profile.", "Muted"));
             foreach (var extension in installed)
@@ -1803,10 +1812,10 @@ internal sealed partial class WpfSettings : UserControl
     {
         try
         {
-            if (browser.IsClosed || browser.CurrentExtensions != library) return;
+            if (!browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
             if (remove)
             {
-                if (!Confirm($"Remove {extension.Name}?") || browser.IsClosed || browser.CurrentExtensions != library) return;
+                if (!Confirm($"Remove {extension.Name}?") || !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
                 var id = extension.Id;
                 await extension.RemoveAsync();
                 library.ForgetExtension(id);
@@ -1832,6 +1841,8 @@ internal sealed partial class WpfSettings : UserControl
 
     private async Task LoadExtension()
     {
+        if (!browser.ExtensionsAvailable) return;
+        var library = browser.CurrentExtensions;
         using var dialog = new Forms.FolderBrowserDialog { Description = "Choose the extension folder containing manifest.json" };
         if (dialog.ShowDialog() != Forms.DialogResult.OK) return;
         if (!File.Exists(Path.Combine(dialog.SelectedPath, "manifest.json")))
@@ -1839,9 +1850,9 @@ internal sealed partial class WpfSettings : UserControl
         if (!Confirm("Load this extension? Its requested permissions can grant it access to pages and data in this profile.")) return;
         try
         {
-            var library = browser.CurrentExtensions;
-            if (await browser.BrowserProfile() is not { } profile) { message.Text = "Open a regular tab to manage extensions."; return; }
-            if (browser.IsClosed || browser.CurrentExtensions != library) return;
+            if (!browser.ExtensionsAvailable || browser.CurrentExtensions != library ||
+                await browser.BrowserProfile() is not { IsInPrivateModeEnabled: false } profile ||
+                !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
             var extension = await profile.AddBrowserExtensionAsync(dialog.SelectedPath);
             app.RegisterExtension(library, extension, dialog.SelectedPath);
             message.Text = extension.Name + " installed.";

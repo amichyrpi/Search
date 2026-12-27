@@ -29,6 +29,7 @@ internal static partial class SmokeTest
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Left = window.Top = -30000;
         window.Show();
+        const string extension = "abcdefghijklmnopabcdefghijklmnop";
         try
         {
             await Layout();
@@ -61,6 +62,7 @@ internal static partial class SmokeTest
             prefs.ShowSidebarButton = false;
             prefs.SidebarWidth = 202;
             prefs.ButtonsAtTop = true;
+            window.Library.ExtensionPages.Add(extension, new ExtensionEntry("Toolbar fixture", null, null, null));
             await Refresh();
             Check(Named("Extensions (Ctrl+Alt+E)") is { } door && Near(Center(door).Y, 26) &&
                 Named("Bookmarks") is { } adjacent && Near(Center(adjacent).Y, 26),
@@ -96,8 +98,6 @@ internal static partial class SmokeTest
             CheckRow(26, [23], "One visible navigation control stays at the start.");
             prefs.ShowBack = prefs.ShowForward = true;
 
-            const string extension = "abcdefghijklmnopabcdefghijklmnop";
-            window.Library.ExtensionPages.Add(extension, new ExtensionEntry("Toolbar fixture", null, null, null));
             prefs.SidebarWidth = 120;
             prefs.AlwaysShowAddress = prefs.ExtensionsAtTop = true;
             const string puzzle = "Extensions (Ctrl+Alt+E)";

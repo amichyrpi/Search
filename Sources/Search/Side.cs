@@ -310,7 +310,7 @@ internal sealed partial class BrowserWindow
             if (ShowProfileDoor) AtEnd(ToolButton("person.crop.circle", "Profiles", ShowProfiles));
             if (!browser.HidesPins && !Prefs.HideBookmarksButton) AtEnd(BookmarkDoor());
             if (ShowExtensionDoor) AtEnd(ExtensionButton());
-            foreach (var button in PinnedExtensions()) AtEnd(button);
+            if (PinnedExtensions() is { Length: > 0 } pins) AtEnd(new ExtensionPinPanel(pins));
         }
         if (little)
         {
@@ -1531,8 +1531,6 @@ internal sealed partial class BrowserWindow
     private bool ShowProfileDoor => !browser.HidesPins && !PrivateWindow && !Prefs.HideProfileButton &&
         app.LinkSpaces().Any(space => App.ProfileName(space.Profile) != CurrentProfile);
 
-    private bool ShowExtensionDoor => ExtensionButtonsVisible && !Prefs.HideExtensionsButton;
-
     private Button BookmarkDoor()
     {
         var target = Library.BookmarkTarget(Active);
@@ -1624,8 +1622,8 @@ internal sealed partial class BrowserWindow
             AutomationProperties.SetAutomationId(column, "SidebarFooter");
             var leading = new StackPanel();
             if (downloads) AddDownloadDoor(leading);
-            if (!PinnedAtAddress && !ExtensionsInToolbar)
-                foreach (var pin in PinnedExtensions()) Add(leading, pin);
+            if (!PinnedAtAddress && !ExtensionsInToolbar && PinnedExtensions() is { Length: > 0 } pins)
+                leading.Children.Add(new ExtensionPinPanel(pins, perRow: 1) { Margin = new Thickness(0, 2, 0, 0) });
             if (extensions) Add(leading, ExtensionButton());
             if (bookmarks) Add(leading, BookmarkDoor());
             var trailing = new StackPanel();
@@ -1669,12 +1667,11 @@ internal sealed partial class BrowserWindow
             var across = Math.Max(0, (int)((room + 2) / 28) - reserved);
             if (across > 0)
             {
-                var pins = PinnedExtensions().Take(2 * across).ToArray();
+                var pins = PinnedExtensions(2 * across);
                 if (pins.Length > 0)
                 {
-                    var run = new WrapPanel { Width = 28 * Math.Min(across, pins.Length), VerticalAlignment = VerticalAlignment.Center };
-                    foreach (var pin in pins) Add(run, pin);
-                    pinnedWidth = run.Width;
+                    pinnedWidth = ExtensionSlot.Step * Math.Min(across, pins.Length);
+                    var run = new ExtensionPinPanel(pins, perRow: across) { Width = pinnedWidth };
                     foot.Children.Add(run);
                 }
             }

@@ -803,7 +803,7 @@ internal sealed partial class WpfSettings
         const string detail = "Beside back, forward and reload, leaving the sidebar's bottom row to the spaces";
         const string words = "extensions.atTop puzzle toolbar footer bottom address bar sidebar";
         if (!found($"{title} {detail} {ReleaseWords(title)} {words}")) return;
-        var needs = !Prefs.AlwaysShowAddress || Prefs.Layout != TabLayout.Sidebar || Prefs.Toolbar
+        var needs = !ExtensionsAtAddress.Offered(Prefs, iconColumn: false)
             ? "Only with Always show the address bar on and Address bar position set to Sidebar"
             : Prefs.IconColumn || Prefs.ButtonsAtTop || Prefs.HideExtensionsButton
                 ? "Only with titles in the column, Buttons at the top off and the extensions button shown"
@@ -1225,7 +1225,7 @@ internal sealed partial class WpfSettings
                 "arc sidebar layout favorites pins folders look cards",
                 sideLayout && !Prefs.IconColumn ? null : "Only with titles in the column"),
             new("extensions.atAddress", "Extensions at the address", Prefs.ExtensionsAtAddress, value => Prefs.ExtensionsAtAddress = value,
-                "pinned extension rows grid toolbar", sideLayout && !Prefs.IconColumn && Prefs.AlwaysShowAddress && !Prefs.Toolbar
+                "pinned extension rows grid toolbar", ExtensionsAtAddress.Offered(Prefs, Prefs.IconColumn)
                     ? null : "Only with the address bar in the column"),
             new("sidebar.foldButton", "Sidebar button", Prefs.ShowSidebarButton, value => Prefs.ShowSidebarButton = value,
                 "show hide fold collapse toggle toolbar safari arc", titles),

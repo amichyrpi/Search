@@ -112,8 +112,8 @@ internal sealed partial class BrowserWindow
                 Prefs.SidebarOnRight ? Dock.Right : Dock.Left);
         var navigation = MakeNav(false);
         if (navigation.Children.Count > 0) Add(navigation, Dock.Left);
-        if (ExtensionButtonsVisible && !Prefs.HideExtensionsButton) Add(ExtensionButton(), Dock.Right);
-        foreach (var button in PinnedExtensions()) Add(button, Dock.Right);
+        if (ShowExtensionDoor) Add(ExtensionButton(), Dock.Right);
+        if (PinnedExtensions() is { Length: > 0 } pins) Add(new ExtensionPinPanel(pins), Dock.Right);
         var addressLine = MakeRestingAddress();
         addressLine.Margin = new Thickness(8, 0, 8, 0);
         row.Children.Add(addressLine);
