@@ -91,7 +91,7 @@ internal static partial class SmokeTest
         {
             await Layout();
             CheckGrip(false, true);
-            var names = new[] { "Close", "Minimize", "Maximize", "Fold or show tabs (Ctrl+S)", "Back (Ctrl+[)",
+            var names = new[] { "Minimize", "Maximize", "Close", "Fold or show tabs (Ctrl+S)", "Back (Ctrl+[)",
                 "Forward (Ctrl+])", "Reload (Ctrl+R)" };
             var controls = names.Select(name => Centre(Find(name))).ToArray();
             Check(controls.All(point => Math.Abs(point.Y - controls[0].Y) < 1) &&
@@ -99,14 +99,13 @@ internal static partial class SmokeTest
                 "Caption, fold and navigation share one ordered horizontal row.");
             Check(Math.Abs(controls[0].X - 26) < 1 && Math.Abs(controls[0].Y - 26) < 1 &&
                 Math.Abs(controls[1].X - 49) < 1 && Math.Abs(controls[2].X - 72) < 1,
-                "The three traffic lights match the 52-point Search title band.");
+                "The Windows caption buttons fit the 52-point Search title band.");
             Check(controls.Skip(3).Select((point, index) => Math.Abs(point.X - (103 + 30 * index)) < 1).All(fits => fits),
                 "The fold control and three navigation buttons have four-point gaps after the lights.");
-            var lights = (TrafficLights)Find("Close").Parent;
-            lights.SetSnapHover(true);
-            Check(lights.Colored && lights.Revealed && lights.Children.OfType<TrafficLightButton>().Select(b => b.Kind)
-                .SequenceEqual([LightKind.Close, LightKind.Minimize, LightKind.Zoom]), "Snap hover lights the group in Mac order.");
-            lights.SetSnapHover(false);
+            var captions = (CaptionButtons)Find("Close").Parent;
+            Check(captions.Children.OfType<CaptionButton>().Select(button => button.Action)
+                .SequenceEqual([CaptionAction.Minimize, CaptionAction.Maximize, CaptionAction.Close]),
+                "Caption controls use the Windows order.");
 
             var tiles = pins.Select(tab => Bounds(Find(tab.Label))).ToArray();
             Check(tiles.Select((tile, i) => Math.Abs(tile.Left - (10 + 54 * i)) < 1 &&
@@ -242,9 +241,10 @@ internal static partial class SmokeTest
             window.ResizeColumn(Metrics.iconColumn);
             await Layout();
             var stack = names.Skip(4).Select(name => Centre(Find(name))).ToArray();
-            Check(stack.All(point => Math.Abs(point.X - Centre(Find("Close")).X) < 1) &&
-                stack[0].Y > Centre(Find("Maximize")).Y && stack[0].Y < stack[1].Y && stack[1].Y < stack[2].Y,
-                "The strip stacks Back, Forward and Reload under the traffic lights during the drag.");
+            var stackedCaptions = Bounds((CaptionButtons)Find("Minimize").Parent);
+            Check(stack.All(point => Math.Abs(point.X - stackedCaptions.Left - stackedCaptions.Width / 2) < 1) &&
+                stack[0].Y > stackedCaptions.Bottom && stack[0].Y < stack[1].Y && stack[1].Y < stack[2].Y,
+                "The strip stacks Back, Forward and Reload under the window buttons during the drag.");
             window.ResizeColumn(260);
             await Layout();
             // The lights are still turning. Compare to the original navigation band.
@@ -255,15 +255,15 @@ internal static partial class SmokeTest
             window.RefreshPreferences();
             await Layout();
             Check(!VisualChildren(window).OfType<Button>().Any(b => b.IsVisible &&
-                names.Skip(3).Contains(AutomationProperties.GetName(b))) && Math.Abs(Centre(Find("Close")).X - 26) < 1,
+                names.Skip(3).Contains(AutomationProperties.GetName(b))) && Math.Abs(Centre(Find("Minimize")).X - 26) < 1,
                 "Hiding the fold, back, forward and reload controls leaves the caption at the same position.");
             prefs.ShowSidebarButton = prefs.ShowForward = prefs.ShowBack = prefs.ShowReload = true;
             prefs.SidebarOnRight = true;
             window.RefreshPreferences();
             await Layout();
             Check(Centre(Find("Minimize")).X > window.ActualWidth / 2 &&
-                Centre(Find("Minimize")).X > Centre(Find("Close")).X,
-                "Moving the sidebar to the right preserves traffic light order.");
+                Centre(Find("Minimize")).X < Centre(Find("Close")).X,
+                "Moving the sidebar to the right preserves Windows caption order.");
             CheckGrip(true, true);
             prefs.PageCard = false;
             window.RefreshPreferences();
@@ -276,8 +276,8 @@ internal static partial class SmokeTest
             await Task.Delay(300, token);
             var minimize = Centre(Find("Minimize"));
             var captionClose = Centre(Find("Close"));
-            Check(Math.Abs(minimize.X - captionClose.X) < 1 && Math.Abs(captionClose.Y - 22) < 1 &&
-                Math.Abs(minimize.Y - 45) < 1 && Math.Abs(Centre(Find("Maximize")).Y - 68) < 1,
+            Check(Math.Abs(minimize.X - captionClose.X) < 1 && Math.Abs(captionClose.Y - 68) < 1 &&
+                Math.Abs(minimize.Y - 22) < 1 && Math.Abs(Centre(Find("Maximize")).Y - 45) < 1,
                 $"The narrow strip stacks the lights vertically. Close {captionClose}, minimize {minimize}, maximize {Centre(Find("Maximize"))}.");
             var narrowDoor = Find("Bookmarks");
             var narrowSpace = Find(space.Name);

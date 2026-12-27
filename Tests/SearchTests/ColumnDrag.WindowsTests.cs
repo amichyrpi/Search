@@ -110,7 +110,7 @@ internal static partial class SmokeTest
             {
                 if (sidebar)
                 {
-                    var header = VisualChildren(window).OfType<DockPanel>().Single(item => item.Children.OfType<TrafficLights>().Any());
+                    var header = VisualChildren(window).OfType<DockPanel>().Single(item => item.Children.OfType<CaptionButtons>().Any());
                     return PointIn(header.Children.OfType<Grid>().Last());
                 }
                 var row = VisualChildren(window).OfType<Button>().Single(item => AutomationProperties.GetName(item) == tab.Label);

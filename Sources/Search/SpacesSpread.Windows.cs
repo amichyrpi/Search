@@ -127,13 +127,12 @@ internal sealed partial class BrowserWindow
         if (!Prefs.SpacesSpreadPages) spreadPlace = SpreadPlace.Spaces;
 
         var right = Prefs.SidebarOnRight;
-        scene.Children.Clear();
+        KeepPageMounted(scene.Children, page);
         scene.ColumnDefinitions.Clear();
         scene.ColumnDefinitions.Add(new ColumnDefinition());
         scene.ColumnDefinitions.Add(new ColumnDefinition());
         Grid.SetColumn(page, right ? 0 : 1);
         Grid.SetColumn(spreadSurface, right ? 1 : 0);
-        scene.Children.Add(page);
         scene.Children.Add(spreadSurface);
         ResizeSpacesSpread();
 

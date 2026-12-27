@@ -128,7 +128,7 @@ internal sealed partial class BrowserWindow
             WindowChrome.SetWindowChrome(this, frame.Chrome);
             if (PresentationSource.FromVisual(this) is HwndSource source)
             {
-                // Reattaching WindowChrome puts its hit test ahead of the green light.
+                // Reattaching WindowChrome puts its hit test ahead of the maximize button.
                 source.RemoveHook(CaptionMessages);
                 source.AddHook(CaptionMessages);
             }

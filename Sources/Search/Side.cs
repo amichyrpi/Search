@@ -32,14 +32,14 @@ internal sealed partial class BrowserWindow
         edgeColumn.Child = null;
         if (tabScroller is not null) tabScroll = top ? tabScroller.HorizontalOffset : tabScroller.VerticalOffset;
         ResetShortcutRows();
-        chrome.Children.Clear();
+        KeepPageMounted(chrome.Children, scene);
         chrome.RowDefinitions.Clear();
         chrome.ColumnDefinitions.Clear();
         sidebar.Children.Clear();
-        page.Children.Clear();
+        KeepPageMounted(page.Children, stageCard);
         // Keep the live page in place when only the header or bookmarks change.
         if (cardBody.Children.Count > 1) cardBody.Children.RemoveRange(0, cardBody.Children.Count - 1);
-        scene.Children.Clear();
+        KeepPageMounted(scene.Children, page);
         addressAnchor = null;
         maximizeButton = null;
         top = Prefs.Layout == TabLayout.AcrossTop;
@@ -65,7 +65,6 @@ internal sealed partial class BrowserWindow
         }
 
         Grid.SetRow(scene, 1);
-        chrome.Children.Add(scene);
         scene.ColumnDefinitions.Clear();
         var sideWidth = LiveColumnWidth;
         if (OpeningIcons)
@@ -121,7 +120,6 @@ internal sealed partial class BrowserWindow
             scene.ColumnDefinitions.Add(new ColumnDefinition());
             Grid.SetColumn(page, 0);
         }
-        scene.Children.Add(page);
         DockWebPanel(beforeToolbar: true);
         if (!little && Prefs.Toolbar && !PaneToolbarsShown)
         {
@@ -138,12 +136,12 @@ internal sealed partial class BrowserWindow
         }
         DockPanel.SetDock(accessory, Dock.Right);
         DockWebPanel(beforeToolbar: false);
-        page.Children.Add(accessory);
+        DockBesidePage(accessory);
         var gap = card ? Design.CardGap : 0;
         stageCard.Margin = new Thickness(barHidden || Prefs.SidebarOnRight ? gap : 0, gap,
             barHidden || !Prefs.SidebarOnRight ? gap : 0, gap);
         stageCard.SetCard(card ? Design.CardRadius : 0);
-        PaintPageGround(stageCard);
+        PaintStageGround();
         UpdateSplitCards(card);
         Design.Use(stageCard, Border.BorderBrushProperty, "PageEdgeInk");
         stageCard.AllowDrop = true;
@@ -151,7 +149,6 @@ internal sealed partial class BrowserWindow
         stageCard.Drop += DropOnPage;
         ArrangeWebInspector();
         ArrangeDeveloperLite();
-        page.Children.Add(stageCard);
         if (barHidden && !little && !browser.HidesPins) AddDownloadDoor(downloadEdge);
         if (little && !fullScreen)
         {
@@ -176,6 +173,21 @@ internal sealed partial class BrowserWindow
         }
         RestoreHints();
         ApplySpacesSpreadLayout();
+    }
+
+    // WebView2CompositionControl needs a stable presentation source while
+    // controls around the page are rebuilt.
+    private static void KeepPageMounted(UIElementCollection children, UIElement live)
+    {
+        for (var index = children.Count - 1; index >= 0; index--)
+            if (children[index] != live) children.RemoveAt(index);
+        if (!children.Contains(live)) children.Add(live);
+    }
+
+    private void DockBesidePage(UIElement panel)
+    {
+        var index = page.Children.IndexOf(stageCard);
+        page.Children.Insert(index >= 0 ? index : page.Children.Count, panel);
     }
 
     private Func<double, bool>? adjustHeader;

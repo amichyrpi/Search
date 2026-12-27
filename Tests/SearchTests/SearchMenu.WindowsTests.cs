@@ -108,9 +108,12 @@ internal static partial class SmokeTest
                 Check(invokes == (dark ? 2 : 1) && toggle.IsChecked == !dark && !menu.IsOpen,
                     $"Invoking the {look} checkable command toggles it once and dismisses its menu.");
 
-                tray.Show(new Drawing.Point(area.Right - 2, area.Bottom - 2));
+                // Keep the synthetic bottom-right anchor on its intended monitor.
+                tray.Show(new Drawing.Point(area.Right - 2, area.Bottom - 2), Forms.ToolStripDropDownDirection.AboveLeft);
                 Check(tray.Visible && tray.BackColor.R == expected && !tray.ShowImageMargin &&
-                    area.Contains(tray.Bounds), $"The {look} tray menu updates its palette on opening and fits on screen.");
+                    area.Contains(tray.Bounds), $"The {look} tray menu updates its palette and fits on screen. " +
+                    $"Visible={tray.Visible} palette={tray.BackColor.R}/{expected} " +
+                    $"margin={tray.ShowImageMargin} bounds={tray.Bounds} work area={area}.");
                 trayAction.Select();
                 Check(trayAction.Selected, "The tray renderer preserves item selection.");
                 trayAction.PerformClick();

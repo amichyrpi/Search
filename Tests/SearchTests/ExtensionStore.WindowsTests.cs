@@ -22,7 +22,8 @@ internal static partial class SmokeTest
         Check(ExtensionStore.ListingId(new Uri(ExtensionStore.Home), listing) == null,
             "A Store category page cannot request an install.");
 
-        var savedCategory = app.Prefs.SettingsPage;
+        var (savedCategory, savedLayout) = (app.Prefs.SettingsPage, app.Prefs.Layout);
+        app.Prefs.Layout = TabLayout.Sidebar;
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] }, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;
@@ -45,20 +46,46 @@ internal static partial class SmokeTest
             core.WebResourceRequested += (_, args) =>
             {
                 if (args.Request.Uri != listing.AbsoluteUri) return;
-                var html = new MemoryStream(Encoding.UTF8.GetBytes("<!doctype html><h1>Store fixture</h1>"));
+                var html = new MemoryStream(Encoding.UTF8.GetBytes("""
+                    <!doctype html><h1>Store fixture</h1>
+                    <input type="search" aria-label="Search extensions">
+                    <script>
+                      window.resizes = 0;
+                      addEventListener('resize', () => resizes++);
+                    </script>
+                    """));
                 args.Response = app.Runtime.CreateWebResourceResponse(html, 200, "OK", "Content-Type: text/html; charset=utf-8");
             };
             page.Navigate(listing);
             await WaitFor(page, listing.AbsolutePath, token);
             Check(await page.Execute("document.querySelector('h1 + button')?.textContent") == "\"Add to Search\"",
                 "Search places its install action next to the Store listing title.");
+            await page.Execute("document.querySelector('input').focus(); document.querySelector('input').value = 'notes';");
+            var view = VisualChildren(page.View).OfType<Microsoft.Web.WebView2.Wpf.WebView2CompositionControl>().Single();
+            var presentation = PresentationSource.FromVisual(view);
+            var sourceChanges = 0;
+            SourceChangedEventHandler change = (_, _) => sourceChanges++;
+            PresentationSource.AddSourceChangedHandler(view, change);
+            try
+            {
+                window.RefreshColumn();
+                await Idle(window, token);
+                Check(presentation != null && PresentationSource.FromVisual(view) == presentation && sourceChanges == 0 &&
+                    await page.Execute("document.activeElement?.value") == "\"notes\"",
+                    "Chrome refresh leaves the Store WebView mounted and its search field focused.");
+            }
+            finally
+            {
+                PresentationSource.RemoveSourceChangedHandler(view, change);
+            }
+
             await page.Execute("history.pushState(null, '', '/category/extensions'); document.body.append(document.createElement('span'));");
             Check(await page.Execute("document.querySelector('h1 + button') === null") == "true",
                 "The action disappears when the Store navigates to a category within the same document.");
         }
         finally
         {
-            app.Prefs.SettingsPage = savedCategory;
+            (app.Prefs.SettingsPage, app.Prefs.Layout) = (savedCategory, savedLayout);
             window.CloseRequested();
         }
     }

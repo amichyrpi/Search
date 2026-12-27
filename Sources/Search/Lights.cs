@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using System.Windows.Interop;
+using System.Windows.Documents;
 using System.Windows.Media.Animation;
 using System.Windows.Shell;
 
@@ -8,9 +9,9 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
-    private TrafficLightButton? maximizeButton;
-    private TrafficLightButton? pressedMaximizeButton;
-    private TrafficLights? lights;
+    private CaptionButton? maximizeButton;
+    private CaptionButton? pressedMaximizeButton;
+    private CaptionButtons? lights;
     private const int CancelMode = 0x001F;
     private const int NcHitTest = 0x0084;
     private const int NcMouseMove = 0x00A0;
@@ -31,8 +32,8 @@ internal sealed partial class BrowserWindow
             source.AddHook(CaptionMessages);
             source.AddHook(SpaceMessages);
         }
-        Activated += (_, _) => lights?.Refresh();
-        Deactivated += (_, _) => lights?.Refresh();
+        Activated += (_, _) => lights?.SetActive(true);
+        Deactivated += (_, _) => lights?.SetActive(false);
     }
 
     private StackPanel MakeWindowControls(bool vertical)
@@ -43,14 +44,15 @@ internal sealed partial class BrowserWindow
             return new StackPanel();
         }
         var previous = lights;
-        var group = new TrafficLights(this, vertical, Design.IsDark(Prefs.Look));
+        var group = new CaptionButtons(vertical);
         lights = group;
-        group.Add(LightKind.Close, "Close", () => SystemCommands.CloseWindow(this));
-        var yellow = group.Add(LightKind.Minimize, "Minimize", () => SystemCommands.MinimizeWindow(this));
-        yellow.IsEnabled = !fullScreen;
+        var minimize = group.Add(CaptionAction.Minimize, "Minimize", () => SystemCommands.MinimizeWindow(this));
+        minimize.IsEnabled = !fullScreen;
         var restore = WindowState == WindowState.Maximized;
-        maximizeButton = group.Add(fullScreen || restore ? LightKind.Restore : LightKind.Zoom,
+        maximizeButton = group.Add(fullScreen || restore ? CaptionAction.Restore : CaptionAction.Maximize,
             fullScreen ? "Exit full screen" : restore ? "Restore" : "Maximize", ToggleMaximize);
+        group.Add(CaptionAction.Close, "Close", () => SystemCommands.CloseWindow(this));
+        group.SetActive(IsActive);
         if (previous != null && previous.Orientation != group.Orientation &&
             !Prefs.InstantMotion && SystemParameters.ClientAreaAnimation && !top && !fullScreen)
             group.Turn(vertical);
@@ -98,14 +100,13 @@ internal sealed partial class BrowserWindow
             handled = true;
             return new IntPtr(HitMaximize);
         }
-        // Windows handles pointer tracking over the green button for Snap Layouts.
-        // Forward that hover to the group, just like WPF pointer and focus events.
+        // The native Snap hit bypasses WPF mouse tracking.
         if (message is NcMouseMove or NcMouseLeave)
-            lights?.SetSnapHover(message == NcMouseMove && value.ToInt64() == HitMaximize);
+            button.SetSnapHover(message == NcMouseMove && value.ToInt64() == HitMaximize);
         return IntPtr.Zero;
     }
 
-    private static bool CaptionContains(TrafficLightButton button, Point screen)
+    private static bool CaptionContains(CaptionButton button, Point screen)
     {
         if (!button.IsLoaded || !button.IsVisible || !button.IsEnabled) return false;
         var point = button.PointFromScreen(screen);
@@ -120,204 +121,118 @@ internal sealed partial class BrowserWindow
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool ReleaseCapture();
 }
 
-internal enum LightKind { Close, Minimize, Zoom, Restore }
+internal enum CaptionAction { Minimize, Maximize, Restore, Close }
 
-internal sealed class TrafficLights : StackPanel
+internal sealed class CaptionButtons : StackPanel
 {
     internal const double Spacing = 23;
-    internal const double Diameter = 14;
-    internal const double HitSize = Diameter + 4;
-    internal const double Inset = (Spacing - HitSize) / 2;
-    private readonly Window owner;
-    private bool snapHover;
-    private bool pointerInside;
-    internal bool Dark { get; }
-    internal bool Revealed => snapHover || pointerInside || IsKeyboardFocusWithin;
-    internal bool Colored => owner.IsActive || Revealed;
 
-    internal TrafficLights(Window owner, bool vertical, bool dark)
+    internal CaptionButtons(bool vertical)
     {
-        this.owner = owner;
-        Dark = dark;
         Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
-        HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left;
         VerticalAlignment = VerticalAlignment.Center;
-        Background = Brushes.Transparent;
-        MouseEnter += (_, e) => TrackPointer(e.GetPosition(this));
-        MouseMove += (_, e) => TrackPointer(e.GetPosition(this));
-        MouseLeave += (_, _) => TrackPointer(null);
-        IsKeyboardFocusWithinChanged += (_, _) => Refresh();
-        IsVisibleChanged += (_, _) => ResetTracking();
-        Unloaded += (_, _) => ResetTracking();
+        HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left;
     }
 
-    // Search tracks the union of the circles plus two points on each side.
-    // This includes the gaps, while the actual click and Snap targets stay separate.
-    internal void TrackPointer(Point? position)
+    internal CaptionButton Add(CaptionAction action, string title, Action run)
     {
-        var inside = position is { } p && Children.Count != 0 &&
-            p.X >= Inset && p.Y >= Inset && p.X < ActualWidth - Inset && p.Y < ActualHeight - Inset;
-        if (pointerInside == inside) return;
-        pointerInside = inside;
-        Refresh();
-    }
-
-    private void ResetTracking()
-    {
-        TrackPointer(null);
-        SetSnapHover(false);
-    }
-
-    internal TrafficLightButton Add(LightKind kind, string name, Action run)
-    {
-        var button = new TrafficLightButton(this, kind) { ToolTip = name };
+        var button = new CaptionButton(action) { ToolTip = title };
         button.Click += (_, _) => run();
         WindowChrome.SetIsHitTestVisibleInChrome(button, true);
-        AutomationProperties.SetName(button, name);
+        AutomationProperties.SetName(button, title);
         Children.Add(button);
         return button;
     }
 
-    internal void SetSnapHover(bool value)
+    internal void SetActive(bool active)
     {
-        if (snapHover == value) return;
-        snapHover = value;
-        Refresh();
-    }
-
-    internal void Refresh()
-    {
-        foreach (TrafficLightButton button in Children) button.InvalidateVisual();
+        foreach (CaptionButton button in Children)
+        {
+            Design.Use(button, Control.ForegroundProperty, active ? "Ink" : "Muted");
+            if (!active) button.SetSnapHover(false);
+        }
     }
 
     internal void Turn(bool vertical)
     {
-        // Animate the actual hit targets with the column. The red light stays
-        // at the pivot, four points higher when the lights stand vertically.
         var sign = vertical ? 1 : -1;
-        for (var i = 0; i < Children.Count; i++)
+        for (var index = 0; index < Children.Count; index++)
         {
             var transform = new TranslateTransform();
-            Children[i].RenderTransform = transform;
-            Slide(TranslateTransform.XProperty, sign * i * Spacing);
-            Slide(TranslateTransform.YProperty, sign * (4 - i * Spacing));
+            Children[index].RenderTransform = transform;
+            Slide(TranslateTransform.XProperty, sign * index * Spacing);
+            Slide(TranslateTransform.YProperty, sign * (4 - index * Spacing));
             void Slide(DependencyProperty property, double from) =>
-                transform.BeginAnimation(property, new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(vertical ? 220 : 260))
-                {
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop
-                });
+                transform.BeginAnimation(property, new DoubleAnimation(from, 0,
+                    TimeSpan.FromMilliseconds(vertical ? 220 : 260))
+                    {
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                        FillBehavior = FillBehavior.Stop
+                    });
         }
     }
 }
 
-internal sealed class TrafficLightButton : Button
+internal sealed class CaptionButton : Button
 {
-    private static readonly Geometry Outward = Geometry.Parse("M-3.6,2.1 V-3.6 H2.1 Z M3.6,-2.1 V3.6 H-2.1 Z");
-    private static readonly Geometry Inward = Geometry.Parse("M-4.5,-0.35 H-0.35 V-4.5 Z M4.5,0.35 H0.35 V4.5 Z");
-    // Golden Gate lights have a saturated core, a softer lower reflection and
-    // two narrow arcs of light on the rim. Keep these in local coordinates so
-    // stacking the lights never rotates the highlight or the button signs.
-    private static readonly Brush[] ActiveColors =
-    [
-        Face(0xF04D43, 0xE94339, 0xF8796A),
-        Face(0xFFBF00, 0xF5AC00, 0xFFDB34),
-        Face(0x10C500, 0x07B000, 0x5ADC37)
-    ];
+    private static readonly ControlTemplate Caption = MakeTemplate(false);
+    private static readonly ControlTemplate CloseCaption = MakeTemplate(true);
+    private bool snapHovered;
+    internal CaptionAction Action { get; }
 
-    private static Brush Face(int core, int edge, int glow)
+    internal CaptionButton(CaptionAction action)
     {
-        static Color Rgb(int n) => Color.FromRgb((byte)(n >> 16), (byte)(n >> 8), (byte)n);
-        var brush = new RadialGradientBrush
-        {
-            Center = new Point(.5, .61), GradientOrigin = new Point(.5, .88),
-            RadiusX = .58, RadiusY = .63, GradientStops =
-            {
-                new GradientStop(Rgb(glow), 0),
-                new GradientStop(Rgb(core), .53),
-                new GradientStop(Rgb(edge), 1)
-            }
-        };
-        brush.Freeze();
-        return brush;
-    }
-
-    private static readonly Brush Reflections = new LinearGradientBrush
-    {
-        StartPoint = new Point(.5, 0), EndPoint = new Point(.5, 1),
-        GradientStops =
-        {
-            new GradientStop(Color.FromArgb(218, 255, 255, 255), 0),
-            new GradientStop(Color.FromArgb(45, 255, 255, 255), .085),
-            new GradientStop(Color.FromArgb(0, 255, 255, 255), .24),
-            new GradientStop(Color.FromArgb(0, 255, 255, 255), .79),
-            new GradientStop(Color.FromArgb(37, 255, 255, 255), .89),
-            new GradientStop(Color.FromArgb(194, 255, 255, 255), 1)
-        }
-    };
-    private static readonly Brush DimLight = new SolidColorBrush(Color.FromRgb(204, 204, 204));
-    private static readonly Brush DimDark = new SolidColorBrush(Color.FromRgb(77, 77, 77));
-    private static readonly Brush Glyph = new SolidColorBrush(Color.FromArgb(179, 0, 0, 0));
-    private static readonly Pen Rim = new(new SolidColorBrush(Color.FromArgb(42, 0, 0, 0)), .5);
-    private static readonly Brush Shade = new SolidColorBrush(Color.FromArgb(50, 0, 0, 0));
-    private static readonly Brush Down = new SolidColorBrush(Color.FromArgb(43, 0, 0, 0));
-    private static readonly ControlTemplate Empty = new(typeof(Button)) { VisualTree = new FrameworkElementFactory(typeof(Border)) };
-    private readonly TrafficLights group;
-    internal LightKind Kind { get; }
-
-    internal TrafficLightButton(TrafficLights group, LightKind kind)
-    {
-        this.group = group;
-        Kind = kind;
-        Width = Height = TrafficLights.HitSize;
-        Margin = new Thickness(TrafficLights.Inset);
+        Action = action;
+        Width = Height = CaptionButtons.Spacing;
         Background = BorderBrush = Brushes.Transparent;
-        BorderThickness = Padding = new Thickness(0);
-        Template = Empty;
+        Template = action == CaptionAction.Close ? CloseCaption : Caption;
+        FontFamily = new FontFamily("Segoe MDL2 Assets");
+        FontSize = 10;
+        UseLayoutRounding = true;
+        Content = action switch
+        {
+            CaptionAction.Minimize => "\uE921",
+            CaptionAction.Maximize => "\uE922",
+            CaptionAction.Restore => "\uE923",
+            _ => "\uE8BB"
+        };
     }
 
-    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs args)
+    internal void SetSnapHover(bool hovered)
     {
-        base.OnPropertyChanged(args);
-        if (args.Property == IsPressedProperty || args.Property == IsEnabledProperty || args.Property == IsKeyboardFocusedProperty)
-            InvalidateVisual();
+        if (snapHovered == hovered) return;
+        snapHovered = hovered;
+        if (hovered) Design.Use(this, BackgroundProperty, "Hover");
+        else Background = Brushes.Transparent;
     }
 
-    protected override void OnRender(DrawingContext dc)
+    private static ControlTemplate MakeTemplate(bool close)
     {
-        dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
-        var center = new Point(ActualWidth / 2, ActualHeight / 2);
-        var contrast = SystemParameters.HighContrast;
-        var colored = group.Colored && IsEnabled;
-        var face = contrast ? SystemColors.ControlBrush : colored ? ActiveColors[Math.Min((int)Kind, 2)] :
-            group.Dark ? DimDark : DimLight;
-        const double radius = TrafficLights.Diameter / 2;
-        if (contrast)
-            dc.DrawEllipse(face, new Pen(SystemColors.ControlTextBrush, 1), center, radius - .5, radius - .5);
-        else if (colored)
+        var surface = new FrameworkElementFactory(typeof(Border), "Surface");
+        surface.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
+        var glyph = new FrameworkElementFactory(typeof(ContentPresenter));
+        glyph.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        glyph.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        surface.AppendChild(glyph);
+        var template = new ControlTemplate(typeof(CaptionButton)) { VisualTree = surface };
+        var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
+        var press = new Trigger { Property = IsPressedProperty, Value = true };
+        foreach (var state in new[] { hover, press })
         {
-            dc.DrawEllipse(Shade, null, new Point(center.X, center.Y + .5), radius + .5, radius + .5);
-            dc.DrawEllipse(face, null, center, radius, radius);
-            dc.DrawEllipse(Reflections, Rim, center, radius - .25, radius - .25);
+            if (close && !SystemParameters.HighContrast)
+            {
+                state.Setters.Add(new Setter(Border.BackgroundProperty,
+                    new SolidColorBrush(Color.FromRgb(196, 43, 28)), "Surface"));
+                state.Setters.Add(new Setter(TextElement.ForegroundProperty, Brushes.White, "Surface"));
+            }
+            else state.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("Hover"), "Surface"));
         }
-        else dc.DrawEllipse(face, null, center, radius, radius);
-        if (IsPressed) dc.DrawEllipse(Down, null, center, radius, radius);
-        if (!IsEnabled || !contrast && !group.Revealed) return;
-        dc.PushTransform(new TranslateTransform(center.X, center.Y));
-        var ink = contrast ? SystemColors.ControlTextBrush : Glyph;
-        var stroke = new Pen(ink, 1.4) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-        switch (Kind)
-        {
-            case LightKind.Close:
-                dc.DrawLine(stroke, new Point(-2.7, -2.7), new Point(2.7, 2.7));
-                dc.DrawLine(stroke, new Point(-2.7, 2.7), new Point(2.7, -2.7));
-                break;
-            case LightKind.Minimize:
-                dc.DrawLine(stroke, new Point(-3.5, 0), new Point(3.5, 0));
-                break;
-            default:
-                dc.DrawGeometry(ink, null, Kind == LightKind.Restore ? Inward : Outward);
-                break;
-        }
-        dc.Pop();
+        press.Setters.Add(new Setter(OpacityProperty, .75, "Surface"));
+        var disabled = new Trigger { Property = IsEnabledProperty, Value = false };
+        disabled.Setters.Add(new Setter(OpacityProperty, .36, "Surface"));
+        template.Triggers.Add(hover);
+        template.Triggers.Add(press);
+        template.Triggers.Add(disabled);
+        return template;
     }
 }

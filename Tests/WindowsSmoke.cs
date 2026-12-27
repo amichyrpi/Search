@@ -106,7 +106,7 @@ internal static partial class SmokeTest
             ExerciseSymbols();
             ExerciseSiteCardControls();
             ExerciseWelcomeImportFixtures();
-            ExerciseRestingLights();
+            ExerciseCaptionButtons();
             await ExerciseSettingsScroll(app, timeout.Token);
             await ExerciseSettingsParity(app, timeout.Token);
             await ExerciseExtensionStore(app, timeout.Token);

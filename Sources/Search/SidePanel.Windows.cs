@@ -124,7 +124,7 @@ internal sealed partial class BrowserWindow
         var card = PageIsCard;
         panel.Arrange(onLeft, card, beside, beside && Prefs.PanelToolbar);
         DockPanel.SetDock(panel.View, onLeft ? Dock.Left : Dock.Right);
-        if (beside) page.Children.Add(panel.View);
+        if (beside) DockBesidePage(panel.View);
         else cardBody.Children.Insert(cardBody.Children.Count - 1, panel.View);
     }
 

@@ -610,7 +610,7 @@ internal sealed partial class BrowserWindow
         }
         else surface.Background.Opacity = strength.Opacity(dark);
         Grid.SetRowSpan(surface, 2);
-        chrome.Children.Add(surface);
+        chrome.Children.Insert(0, surface);
     }
 
     private Action? cancelSpaceLook;

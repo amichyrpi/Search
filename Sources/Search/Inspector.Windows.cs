@@ -82,16 +82,13 @@ internal sealed partial class BrowserWindow
             InspectorDock.Left => Dock.Left,
             _ => Dock.Right
         });
-        page.Children.Add(next);
+        DockBesidePage(next);
     }
 
     private void DockWebInspectorNow()
     {
         if (dockedInspector is { } old) page.Children.Remove(old);
-        var hasStage = page.Children.Contains(stageCard);
-        if (hasStage) page.Children.Remove(stageCard);
         ArrangeWebInspector();
-        if (hasStage) page.Children.Add(stageCard);
     }
 
     internal void RefreshWebInspector()

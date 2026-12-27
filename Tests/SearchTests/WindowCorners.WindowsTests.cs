@@ -75,7 +75,7 @@ internal static partial class SmokeTest
                 Check(GetClientRect(handle, out var client) && origin == new Point(work.Left, work.Top) &&
                     client.Right == work.Width && client.Bottom == work.Height,
                     $"The maximized client fills the monitor work area ({origin}, {client.Right}x{client.Bottom}, {work}).");
-                var close = VisualChildren(window).OfType<TrafficLightButton>().FirstOrDefault(button =>
+                var close = VisualChildren(window).OfType<CaptionButton>().FirstOrDefault(button =>
                     button.IsVisible && AutomationProperties.GetName(button) == "Close");
                 var surface = (Grid)window.Content;
                 Check(close != null && window.WindowState == WindowState.Maximized && !window.GlassActive &&
@@ -84,16 +84,16 @@ internal static partial class SmokeTest
                 CheckFrame(rounded: false);
             }
 
-            async Task ClickGreen(string name, bool releaseInside = true)
+            async Task ClickMaximize(string name, bool releaseInside = true)
             {
-                var button = VisualChildren(window).OfType<TrafficLightButton>().Single(item =>
+                var button = VisualChildren(window).OfType<CaptionButton>().Single(item =>
                     item.IsVisible && AutomationProperties.GetName(item) == name);
                 var center = button.PointToScreen(new Point(button.ActualWidth / 2, button.ActualHeight / 2));
                 static nint Pack(Point point) => (nint)((uint)(ushort)(short)point.X | (uint)(ushort)(short)point.Y << 16);
                 var release = releaseInside ? center : button.PointToScreen(new Point(button.ActualWidth + 4, button.ActualHeight + 4));
-                Check(SendMessage(handle, 0x0084, 0, Pack(center)) == 9, "The green light advertises its native Snap hit target.");
+                Check(SendMessage(handle, 0x0084, 0, Pack(center)) == 9, "The maximize button advertises its native Snap hit target.");
                 Check(PostCaptionMessage(handle, 0x00A1, 9, Pack(center)) && PostCaptionMessage(handle, 0x00A2, 9, Pack(release)),
-                    "Windows accepted the green light press and release messages.");
+                    "Windows accepted the maximize button press and release messages.");
                 await Idle(window, token);
             }
 
@@ -113,9 +113,9 @@ internal static partial class SmokeTest
             var snapAvailable = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
             if (snapAvailable)
             {
-                await ClickGreen("Maximize", releaseInside: false);
-                Check(window.WindowState == WindowState.Normal, "Releasing outside the green light cancels the click.");
-                await ClickGreen("Maximize");
+                await ClickMaximize("Maximize", releaseInside: false);
+                Check(window.WindowState == WindowState.Normal, "Releasing outside the maximize button cancels the click.");
+                await ClickMaximize("Maximize");
             }
             else window.WindowState = WindowState.Maximized;
             await Idle(window, token);
@@ -129,7 +129,7 @@ internal static partial class SmokeTest
             window.ExecuteCommand("fullscreen");
             await Idle(window, token);
             CheckMaximized();
-            if (snapAvailable) await ClickGreen("Restore");
+            if (snapAvailable) await ClickMaximize("Restore");
             else window.WindowState = WindowState.Normal;
             await Idle(window, token);
             Check(window.RestoreBounds == restored, "Restoring from maximize returns the normal window bounds.");

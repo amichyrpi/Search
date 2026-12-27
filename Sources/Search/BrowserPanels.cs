@@ -402,8 +402,7 @@ internal static class SiteCardMenu
                 <Condition Property="IsMouseOver" Value="True" />
                 <Condition Property="IsEnabled" Value="True" />
               </MultiTrigger.Conditions>
-              <Setter TargetName="Surface" Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
-              <Setter TargetName="Surface" Property="TextElement.Foreground" Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}" />
+              <Setter TargetName="Surface" Property="Background" Value="{DynamicResource Hover}" />
             </MultiTrigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="Surface" Property="Opacity" Value=".55" />

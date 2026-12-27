@@ -130,6 +130,14 @@ internal sealed partial class BrowserWindow
             frame.GlassFrameThickness = margins;
     }
 
+    private void PaintStageGround()
+    {
+        PaintPageGround(stageCard);
+        // Individual pane cards own their opaque backing. The gutters expose
+        // the same frame material and space wash as the rest of the chrome.
+        if (browser.Space.Panes.Count > 1) stageCard.Background = Brushes.Transparent;
+    }
+
     private void PaintPageGround(CardEdge card)
     {
         card.GlassPage = PagesOnGlass;

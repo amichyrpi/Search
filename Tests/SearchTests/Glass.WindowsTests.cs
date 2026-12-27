@@ -1,7 +1,7 @@
 using System.Windows.Automation;
 using System.Windows.Interop;
-using System.Windows.Media.Imaging;
 using System.Windows.Shell;
+using System.Windows.Media.Imaging;
 
 namespace Search.Windows;
 
@@ -132,8 +132,24 @@ internal static partial class SmokeTest
             await Apply();
             window.ExecuteCommand("split");
             await Idle(window, token);
-            var pair = VisualChildren(window).OfType<CardEdge>().Where(item => item.Tag is Guid).ToArray();
+            CardEdge[] SplitCards() => VisualChildren(window).OfType<CardEdge>().Where(item => item.Tag is Guid).ToArray();
+            var pair = SplitCards();
             Check(pair.Length == 2 && pair.All(item => item.HasCard && item.GlassPage), "The two split panes have glass cards.");
+            p.GlassPages = false;
+            await Apply();
+            Check(card.Background is SolidColorBrush { Color.A: 0 } && SplitCards().All(item => item.HasCard && !item.GlassPage) &&
+                view.DefaultBackgroundColor.A == 255, "Opaque split pages leave the gutter open to window glass.");
+            var divider = VisualChildren(window).OfType<GridSplitter>().Single(item =>
+                AutomationProperties.GetName(item) == "Resize split pages");
+            var point = divider.TranslatePoint(new Point(divider.ActualWidth / 2, 20), content);
+            var gutter = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            gutter.Render(content);
+            var pixel = new byte[4];
+            gutter.CopyPixels(new Int32Rect((int)point.X, (int)point.Y, 1, 1), pixel, 4, 0);
+            Check(pixel[3] < 180, "The split gutter renders translucent beside opaque pages.");
+            p.GlassPages = true;
+            await Apply();
+            pair = SplitCards();
             window.ExecuteCommand("fullscreen");
             await Idle(window, token);
             Check(pair.All(item => !item.HasCard && !item.GlassPage && item.Child?.Clip == null),

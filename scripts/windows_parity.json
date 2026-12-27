@@ -34,7 +34,7 @@
     ],
     "Sources/Search/Lights.swift": [
       "Partial",
-      "Lights.cs and RestingLights.WindowsTests.cs cover the three Golden Gate-style lights, precise group hover, inactive palette and orientation. Floating offsets and live multi-monitor changes need comparison."
+      "Windows caption glyphs sit in the Search header and stack in the narrow sidebar. WindowCorners.WindowsTests.cs checks the native maximize hit code, maximize, restore and F11."
     ],
     "Sources/Search/Side.swift": [
       "Partial",
@@ -1754,7 +1754,7 @@
     ],
     "Tests/SearchTests/RestingLightsTests.swift": [
       "Verified",
-      "RestingLights.WindowsTests.cs checks group tracking over gaps, exit, reset, disabled minimize, inactive fills and hover signs in both orientations at 100%, 150% and 200%."
+      "RestingLights.WindowsTests.cs checks the Windows glyph font, title-band dimensions, accessible labels and command dispatch in both orientations."
     ],
     "Tests/SearchTests/LikeArcTests.swift": [
       "Verified",
@@ -2060,11 +2060,11 @@
     ],
     "sidebar.foldButton": [
       "Verified",
-      "SideBar.WindowsTests.cs toggles the fold control, checks its position beside the lights and checks the opposite sidebar and vertical arrangement."
+      "SideBar.WindowsTests.cs checks the fold control, the opposite sidebar and vertical navigation below the caption controls."
     ],
     "helm.shown": [
       "Verified",
-      "SettingsParity.WindowsTests.cs checks all three navigation choices and changes Reload. SideBar.WindowsTests.cs hides and restores the controls without shifting the traffic lights."
+      "SettingsParity.WindowsTests.cs checks all three navigation choices and changes Reload. SideBar.WindowsTests.cs hides and restores the controls without shifting the caption controls."
     ],
     "buttons.shown": [
       "Verified",
@@ -2748,11 +2748,11 @@
     ],
     "layout.cardsFullScreen": [
       "Verified",
-      "FullScreenEscapeTests.cs and InWindowFullScreenTests.cs cover page card eligibility and the three traffic lights in both orientations."
+      "FullScreenEscapeTests.cs and InWindowFullScreenTests.cs cover page card eligibility and the optional Exit full screen control beside the tabs."
     ],
     "window.lightsFullScreen": [
       "Verified",
-      "FullScreenEscapeTests.cs and InWindowFullScreenTests.cs cover page card eligibility and the three traffic lights in both orientations."
+      "FullScreenEscapeTests.cs and InWindowFullScreenTests.cs cover page card eligibility and the optional window controls in both orientations."
     ],
     "fullscreen.inWindow": [
       "Verified",
@@ -3050,7 +3050,7 @@
   "features": {
     "Native Windows caption commands and compact orientation": [
       "Verified",
-      "The window controls use Search's traffic lights and dispatch Windows system commands. Desktop tests check both orientations, both top bar heights, Snap hit testing, inactive and hover colors and full-screen exit."
+      "Search uses Windows caption glyphs and system commands in its custom header. Tests cover both orientations, both top bar heights, the native Snap hit target, maximize, restore and full-screen exit."
     ],
     "Navigate an HTTP page in WebView2": [
       "Verified",
@@ -3090,7 +3090,7 @@
     ],
     "Split View with up to four pages": [
       "Partial",
-      "SplitLayoutTests.cs, SplitResize.WindowsTests.cs and SplitUndoTests.cs cover rows, stacks, mixed arrangements, focus, resizing, restoration and pane separation. Peek preserves a live page. Real pointer drags across windows still need verification."
+      "SplitLayoutTests.cs, SplitResize.WindowsTests.cs and SplitUndoTests.cs cover rows, stacks, mixed arrangements, focus, resizing, restoration and pane separation. Peek preserves a live page. Glass.WindowsTests.cs checks that the split gutter stays translucent beside opaque pages. Real pointer drags across windows still need verification."
     ],
     "Tab suspension and inactive-tab closure": [
       "Partial",
@@ -3170,7 +3170,7 @@
     ],
     "Extension installation and management": [
       "Partial",
-      "ExtensionStore.WindowsTests.cs checks Add to Search on a WebView2 Store fixture, listing navigation and origin validation. Live Store installation, updates and per-site enforcement remain unverified."
+      "ExtensionStore.WindowsTests.cs checks Add to Search on a WebView2 Store fixture, listing navigation and origin validation, and verifies that rebuilding the browser controls leaves the search field focused in its original WebView. Live Store installation, updates and per-site enforcement remain unverified."
     ],
     "Extension toolbar, popup and side panel": [
       "Partial",
