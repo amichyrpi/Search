@@ -10,7 +10,7 @@ internal static class PageScripts
     internal const string BrowserSheetMarker = BrowserSheetSelector + " {}";
 
     internal static string DocumentStart(Preferences prefs, Library library, string privateHost,
-        SitePreferences? privateSite, string channel, bool peekWindow = false, bool privateBrowsing = false)
+        SitePreferences? privateSite, string channel, bool peekWindow = false)
     {
         var siteMap = privateSite is null && privateHost.Length == 0 ? library.Sites :
             privateSite is null ? new Dictionary<string, SitePreferences>() :
@@ -23,8 +23,7 @@ internal static class PageScripts
             }),
             shield = prefs.Shield, paused = prefs.PausedShieldSites, slots = Shield.Cosmetics,
             peek = prefs.PeekLinks, modifier = LinkModifier(prefs.PeekModifier), peekWindow,
-            split = !peekWindow && prefs.AltClickSplits,
-            globalPrivacyControl = prefs.GlobalPrivacyControl || privateBrowsing
+            split = !peekWindow && prefs.AltClickSplits
         });
         return StartWithScroll.Replace("__SEARCH_OPTIONS__", options, StringComparison.Ordinal);
     }
@@ -33,6 +32,23 @@ internal static class PageScripts
     {
         LinkPeekKey.Alt => "altKey", LinkPeekKey.Control => "ctrlKey", _ => "shiftKey"
     };
+
+    internal static string CustomFilterStyles(Uri address, IReadOnlyList<string> selectors) => $$"""
+        (() => {
+          if (location.href !== {{JsonSerializer.Serialize(address.AbsoluteUri)}}) return;
+          const next = document.adoptedStyleSheets.filter(sheet => !sheet.__searchCustomFilters);
+          const selectors = {{JsonSerializer.Serialize(selectors)}};
+          if (selectors.length) {
+            const sheet = new CSSStyleSheet();
+            sheet.__searchCustomFilters = true;
+            for (const selector of selectors) {
+              try { sheet.insertRule(selector + '{display:none!important}', sheet.cssRules.length); } catch {}
+            }
+            next.push(sheet);
+          }
+          document.adoptedStyleSheets = next;
+        })()
+        """;
 
     private static readonly string StartWithScroll = Start.Replace("__SEARCH_BROWSER_SHEET__", BrowserSheetMarker, StringComparison.Ordinal)
         .Replace("__SEARCH_KEPT_SCROLL__", KeptScroll.Script, StringComparison.Ordinal)
@@ -89,10 +105,6 @@ internal static class PageScripts
           "use strict";
           const config = __SEARCH_OPTIONS__;
           const webDocument = /^https?:$/.test(location.protocol);
-          // WebView2 can run document-start scripts before an iframe's URL leaves about:blank.
-          if (config.globalPrivacyControl && (webDocument || location.href === 'about:blank')) {
-            Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true, configurable: true });
-          }
           if (!webDocument || window !== window.top) return;
           const host = location.hostname.toLowerCase();
           __SEARCH_KEPT_SCROLL__

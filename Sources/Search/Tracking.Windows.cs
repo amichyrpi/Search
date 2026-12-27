@@ -24,8 +24,91 @@ internal static class Tracking
     }
 }
 
+// A document keeps the signal it loaded with. Shared and service workers
+// can be dispatched to any view in the profile, so use the profile preference.
+internal sealed class PrivacySignal
+{
+    private (ulong Id, Uri Address, bool Enabled)? navigation;
+    private bool? documentSignal;
+    private readonly SemaphoreSlim scriptUpdate = new(1, 1);
+    private string? script;
+    private bool? scriptSignal;
+
+    internal void Attach(CoreWebView2 core, Func<bool> enabled)
+    {
+        core.NavigationStarting += (_, args) =>
+        {
+            if (args.Cancel || !Uri.TryCreate(args.Uri, UriKind.Absolute, out var address)) return;
+            var signal = args.IsRedirected && navigation is { } current && current.Id == args.NavigationId
+                ? current.Enabled : scriptSignal ?? enabled();
+            navigation = (args.NavigationId, address, signal);
+        };
+        core.ContentLoading += (_, args) =>
+        {
+            if (navigation is not { } current || current.Id != args.NavigationId) return;
+            if (!args.IsErrorPage) documentSignal = current.Enabled;
+            navigation = null;
+        };
+        core.NavigationCompleted += (_, args) =>
+        {
+            if (navigation?.Id == args.NavigationId) navigation = null;
+            _ = Update(core, enabled);
+        };
+        core.WebResourceRequested += (_, args) =>
+        {
+            if (!Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")) return;
+            var headers = args.Request.Headers;
+            if (args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document)
+            {
+                PrivacyNavigation.ApplySignal(headers, enabled());
+                return;
+            }
+            if (navigation is not { } current || !PrivacyNavigation.IsMainDocument(args, url, current.Address))
+            {
+                PrivacyNavigation.ApplySignal(headers, documentSignal ?? enabled());
+                return;
+            }
+            PrivacyNavigation.ApplySignal(headers, current.Enabled);
+        };
+    }
+
+    internal async Task Update(CoreWebView2 core, Func<bool> enabled, bool preparingNavigation = false)
+    {
+        await scriptUpdate.WaitAsync();
+        try
+        {
+            // A change during a redirect must not replace the script for that load.
+            if (!preparingNavigation && navigation != null) return;
+            var nextSignal = enabled();
+            if (scriptSignal == nextSignal) return;
+            var next = await core.AddScriptToExecuteOnDocumentCreatedAsync(DocumentStart(nextSignal));
+            if (script != null) core.RemoveScriptToExecuteOnDocumentCreated(script);
+            script = next;
+            scriptSignal = nextSignal;
+        }
+        catch (Exception error) when (error is InvalidOperationException or COMException) { }
+        finally { scriptUpdate.Release(); }
+    }
+
+    private static string DocumentStart(bool enabled) => $$"""
+        (() => {
+          if (!/^https?:$/.test(location.protocol) && location.href !== 'about:blank') return;
+          let enabled = {{(enabled ? "true" : "false")}};
+          if (window !== top) {
+            try { enabled = top.navigator.globalPrivacyControl ?? enabled; } catch {}
+          }
+          Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', {
+            get: () => enabled, configurable: true
+          });
+        })();
+        """;
+}
+
 internal sealed partial class TabPage
 {
+    private readonly PrivacySignal privacySignal = new();
+    private bool SendsPrivacySignal() => app.Prefs.GlobalPrivacyControl || Tab.Private;
+
     private void AddCleanLinkMenu(CoreWebView2 core, CoreWebView2ContextMenuRequestedEventArgs args)
     {
         var target = args.ContextMenuTarget;

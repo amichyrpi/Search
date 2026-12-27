@@ -27,6 +27,7 @@ internal sealed partial class TabPage : IDisposable
     private string? currentScript;
     private readonly SemaphoreSlim documentScriptUpdate = new(1, 1);
     private Uri? pending;
+    private long issuedNavigation;
     private Uri? navigationSite;
     private ulong currentNavigationId;
     private ulong readingNavigation;
@@ -277,6 +278,7 @@ internal sealed partial class TabPage : IDisposable
             core.ContainsFullScreenElementChanged += (_, _) => owner.OnWebFullscreen(this, core.ContainsFullScreenElement);
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
+            privacySignal.Attach(core, SendsPrivacySignal);
             core.WebResourceRequested += ResourceRequested;
             await privacyNavigation.ObserveTLS(core);
             if (disposed) return;
@@ -364,10 +366,12 @@ internal sealed partial class TabPage : IDisposable
         try
         {
             if (disposed || Core is not { } core) return;
+            await privacySignal.Update(core, SendsPrivacySignal);
+            if (disposed) return;
             var location = pending ?? navigationSite ?? Source;
             var privateHost = Tab.Private ? location?.IdnHost ?? "" : "";
             var privateSite = Tab.Private && location is not null ? owner.Site(this, location) : null;
-            var config = PageScripts.DocumentStart(app.Prefs, app.Library(Profile), privateHost, privateSite, channel, IsPeek, Tab.Private);
+            var config = PageScripts.DocumentStart(app.Prefs, app.Library(Profile), privateHost, privateSite, channel, IsPeek);
             config += MediaDocumentStart(location);
             config += InputDocumentStart();
             config += WebMIDIDocumentStart();
@@ -441,9 +445,12 @@ internal sealed partial class TabPage : IDisposable
         if (!disposed) control.AllowExternalDrop = enabled;
     }
 
-    private void Go(Uri url)
+    private async void Go(Uri url)
     {
         if (Core is not { } core) return;
+        var navigation = ++issuedNavigation;
+        await privacySignal.Update(core, SendsPrivacySignal, preparingNavigation: true);
+        if (disposed || navigation != issuedNavigation) return;
         notice.Visibility = Visibility.Collapsed;
         pending = PrepareHTTPSNavigation(Address.Reachable(url));
         core.Navigate(pending.AbsoluteUri);
@@ -578,32 +585,15 @@ internal sealed partial class TabPage : IDisposable
         if (Core is not { IsSuspended: false } || Source is not { Scheme: "http" or "https" } url) return;
         var rules = app.Prefs.UsesCustomFilters && ShieldEnabled(url) ? app.Filters.Rules : null;
         if (rules == appliedRules && (rules == null || filteredPage == url)) return;
-        var selectors = rules?.Selectors(url) ?? [];
         filteredPage = url;
         appliedRules = rules;
-        await Execute($$"""
-            (() => {
-              if (location.origin !== {{JsonSerializer.Serialize(url.GetLeftPart(UriPartial.Authority))}}) return;
-              const next = document.adoptedStyleSheets.filter(sheet => !sheet.__searchCustomFilters);
-              const selectors = {{JsonSerializer.Serialize(selectors)}};
-              if (selectors.length) {
-                const sheet = new CSSStyleSheet();
-                sheet.__searchCustomFilters = true;
-                for (const selector of selectors) {
-                  try { sheet.insertRule(selector + '{display:none!important}', sheet.cssRules.length); } catch {}
-                }
-                next.push(sheet);
-              }
-              document.adoptedStyleSheets = next;
-            })()
-            """);
+        await Execute(PageScripts.CustomFilterStyles(url, rules?.Selectors(url) ?? []));
     }
 
     private void ResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs args)
     {
         if (disposed || !Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             return;
-        PrivacyNavigation.ApplySignal(args.Request.Headers, app.Prefs.GlobalPrivacyControl || Tab.Private);
         // A shared or service worker can be routed through any view in its profile.
         // Its request has no relationship to this tab's first-party address.
         if (args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document) return;

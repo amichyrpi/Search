@@ -250,12 +250,8 @@ internal sealed class PrivacyNavigation
     internal bool Redirect(CoreWebView2WebResourceRequestedEventArgs args, Uri url, CoreWebView2Environment runtime,
         Preferences prefs, bool privateBrowsing = false)
     {
-        if (documentRequest is not { } document || !SameRequest(document.Address, url) ||
-            args.ResourceContext != CoreWebView2WebResourceContext.Document ||
-            args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document) return false;
+        if (documentRequest is not { } document || !IsMainDocument(args, url, document.Address)) return false;
         var request = args.Request;
-        var headers = request.Headers;
-        if (headers.Contains("Sec-Fetch-Dest") && headers.GetHeader("Sec-Fetch-Dest") is "iframe" or "frame") return false;
         documentRequest = null;
         if (request.Method != "GET" || request.Content != null)
         {
@@ -303,6 +299,14 @@ internal sealed class PrivacyNavigation
     internal void DocumentLoaded(ulong id)
     {
         if (documentRequest?.Id == id) documentRequest = null;
+    }
+
+    internal static bool IsMainDocument(CoreWebView2WebResourceRequestedEventArgs args, Uri url, Uri mainAddress)
+    {
+        if (args.ResourceContext != CoreWebView2WebResourceContext.Document ||
+            args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document || !SameRequest(mainAddress, url)) return false;
+        var headers = args.Request.Headers;
+        return !headers.Contains("Sec-Fetch-Dest") || headers.GetHeader("Sec-Fetch-Dest") is not ("iframe" or "frame");
     }
 
     private static Uri Clean(Uri url, Preferences prefs, bool privateBrowsing) =>

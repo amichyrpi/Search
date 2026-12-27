@@ -9,14 +9,15 @@ public static class CustomFilters
     public const int Limit = 50_000_000;
     private static readonly HttpClient Client = new(new HttpClientHandler
     {
-        UseCookies = false, UseDefaultCredentials = false, AutomaticDecompression = DecompressionMethods.All
+        UseCookies = false, UseDefaultCredentials = false, AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.All
     }) { Timeout = TimeSpan.FromSeconds(30) };
 
     internal static async Task<string> Download(Uri url, CancellationToken token)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(60));
-        using var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
+        using var response = await RequestList(url, limit.Token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         if (response.RequestMessage?.RequestUri?.Scheme != "https" || response.Content.Headers.ContentLength > Limit)
             throw new InvalidDataException("A subscription needs an HTTPS list under 50 MB.");
@@ -30,6 +31,23 @@ public static class CustomFilters
             buffer.Write(chunk, 0, length);
         }
         return new UTF8Encoding(false, true).GetString(buffer.GetBuffer(), 0, (int)buffer.Length).TrimStart('\ufeff');
+    }
+
+    private static async Task<HttpResponseMessage> RequestList(Uri url, CancellationToken token)
+    {
+        for (var redirects = 0; ; redirects++)
+        {
+            var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
+                HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)) return response;
+            using (response)
+            {
+                if (redirects >= 10 || response.Headers.Location is not { } target ||
+                    !Uri.TryCreate(url, target, out var address) || SubscriptionUrl(address.OriginalString) is not { } next)
+                    throw new InvalidDataException("A subscription must redirect to HTTPS without credentials.");
+                url = next;
+            }
+        }
     }
 
     public static Uri? SubscriptionUrl(string? address)
@@ -54,12 +72,15 @@ public sealed class FilterService(string dataPath, Func<Uri, CancellationToken, 
     private readonly string cache = Path.Combine(dataPath, "FilterLists");
     private readonly Dictionary<string, DateTimeOffset> attempted = new();
     private readonly Dictionary<string, string> errors = new();
+    private readonly Dictionary<string, DateTime> lastUpdated = new();
     private CancellationTokenSource? active;
     private string? previous;
     private string[] subscribed = [];
     public FilterRules Rules { get; private set; } = new();
     public IReadOnlyDictionary<string, string> Errors => errors;
+    public IReadOnlyDictionary<string, DateTime> LastUpdated => lastUpdated;
     public bool Busy => active != null;
+    public bool Preparing { get; private set; }
     public event Action? Changed;
 
     private string CacheFile(string list) => Path.Combine(cache,
@@ -70,19 +91,26 @@ public sealed class FilterService(string dataPath, Func<Uri, CancellationToken, 
         var lists = CustomFilters.NewSubscriptions(prefs.FilterSubscriptions, []).ToArray();
         var text = prefs.UsesCustomFilters ? prefs.CustomFilters : null;
         var same = previous == text && subscribed.SequenceEqual(lists);
-        if (!force && same && (!scheduled || Busy)) return;
+        if (same && (Busy || !force && !scheduled)) return;
         active?.Cancel();
         active = null;
+        Preparing = false;
         foreach (var removed in subscribed.Except(lists))
         {
             errors.Remove(removed);
             attempted.Remove(removed);
+            lastUpdated.Remove(removed);
             try { File.Delete(CacheFile(removed)); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
         previous = text;
         subscribed = lists;
         if (text == null) { Rules = new(); Changed?.Invoke(); return; }
+        foreach (var list in lists)
+        {
+            var file = CacheFile(list);
+            if (File.Exists(file)) lastUpdated[list] = File.GetLastWriteTimeUtc(file);
+        }
         using var request = new CancellationTokenSource();
         active = request;
         var token = request.Token;
@@ -90,10 +118,7 @@ public sealed class FilterService(string dataPath, Func<Uri, CancellationToken, 
         {
             if (!same)
             {
-                var cached = await Compile();
-                token.ThrowIfCancellationRequested();
-                Rules = cached;
-                Changed?.Invoke();
+                await PublishRules();
             }
             if (cacheOnly) return;
             var downloaded = false;
@@ -105,7 +130,6 @@ public sealed class FilterService(string dataPath, Func<Uri, CancellationToken, 
                 {
                     if (!force && DateTimeOffset.UtcNow - attempted.GetValueOrDefault(list) < TimeSpan.FromDays(1)) continue;
                     if (!force && File.Exists(file) && DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromDays(1)) continue;
-                    attempted[list] = DateTimeOffset.UtcNow;
                     Changed?.Invoke();
                     var contents = await (fetch ?? CustomFilters.Download)(new Uri(list), token);
                     token.ThrowIfCancellationRequested();
@@ -120,30 +144,42 @@ public sealed class FilterService(string dataPath, Func<Uri, CancellationToken, 
                         token.ThrowIfCancellationRequested();
                         File.Move(temp, file, overwrite: true);
                     }
-                    finally { File.Delete(temp); }
+                    finally
+                    {
+                        try { File.Delete(temp); }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                    }
                     downloaded = true;
+                    lastUpdated[list] = File.GetLastWriteTimeUtc(file);
                     errors.Remove(list);
+                    attempted[list] = DateTimeOffset.UtcNow;
                 }
                 catch (Exception error) when (!token.IsCancellationRequested && error is HttpRequestException or
                     IOException or UnauthorizedAccessException or InvalidDataException or DecoderFallbackException or OperationCanceledException)
                 {
                     errors[list] = error.Message;
+                    attempted[list] = DateTimeOffset.UtcNow;
                 }
             }
-            if (downloaded)
-            {
-                var fresh = await Compile();
-                token.ThrowIfCancellationRequested();
-                Rules = fresh;
-            }
+            if (downloaded) await PublishRules();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally
         {
-            if (active == request) { active = null; Changed?.Invoke(); }
+            if (active == request) { active = null; Preparing = false; Changed?.Invoke(); }
         }
 
-        Task<FilterRules> Compile() => Task.Run(() => FilterRules.Compile(Inputs(), token), token);
+        async Task PublishRules()
+        {
+            Preparing = true;
+            Changed?.Invoke();
+            var compiled = await Task.Run(() => FilterRules.Compile(Inputs(), token), token);
+            token.ThrowIfCancellationRequested();
+            Rules = compiled;
+            Preparing = false;
+            Changed?.Invoke();
+        }
+
         IEnumerable<string> Inputs()
         {
             yield return text;

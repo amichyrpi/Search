@@ -32,9 +32,11 @@ public sealed class CustomFiltersTests
         await service.Update(prefs);
         await service.Update(prefs, scheduled: true);
         Assert.Equal(1, hits);
+        var savedDate = Assert.Single(service.LastUpdated).Value;
         await service.Update(prefs, force: true);
         Assert.Equal(2, hits);
         Assert.Equal("Offline", Assert.Single(service.Errors).Value);
+        Assert.Equal(savedDate, Assert.Single(service.LastUpdated).Value);
         Assert.True(service.Rules.Evaluate(new(Source, "subscription-pixel.js"), Source, "script").Blocked);
         using var offline = new FilterService(root.Path, (_, _) => throw new InvalidOperationException("Unexpected network access"));
         await offline.Update(prefs, cacheOnly: true);
@@ -43,6 +45,7 @@ public sealed class CustomFiltersTests
         prefs.FilterSubscriptions.Clear();
         await offline.Update(prefs);
         Assert.Equal(0, offline.Rules.Count);
+        Assert.Empty(offline.LastUpdated);
         Assert.Empty(Directory.GetFiles(root.Path, "*.txt", SearchOption.AllDirectories));
     }
 
@@ -86,6 +89,35 @@ public sealed class CustomFiltersTests
         Assert.False(service.Busy);
         Assert.Equal(0, service.Rules.Count);
         Assert.Empty(Directory.GetFiles(root.Path, "*.txt", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task EditingDuringRefreshRestartsTheUnfinishedSubscription()
+    {
+        using var root = new Fixture();
+        var prefs = new Preferences { UsesCustomFilters = true, CustomFilters = "original.js",
+            FilterSubscriptions = ["https://example.com/list"] };
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var oldDownload = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hits = 0;
+        using var service = new FilterService(root.Path, (_, _) =>
+        {
+            if (Interlocked.Increment(ref hits) != 1) return Task.FromResult("fresh.js");
+            started.SetResult();
+            return oldDownload.Task;
+        });
+        var pending = service.Update(prefs);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await service.Update(prefs, force: true);
+        Assert.Equal(1, hits);
+        prefs.CustomFilters = "updated.js";
+        await service.Update(prefs).WaitAsync(TimeSpan.FromSeconds(5));
+        oldDownload.SetResult("obsolete.js");
+        await pending;
+        Assert.Equal(2, hits);
+        Assert.True(service.Rules.Evaluate(new(Source, "updated.js"), Source, "script").Blocked);
+        Assert.True(service.Rules.Evaluate(new(Source, "fresh.js"), Source, "script").Blocked);
+        Assert.False(service.Rules.Evaluate(new(Source, "obsolete.js"), Source, "script").Blocked);
     }
 
     private sealed class Fixture : IDisposable

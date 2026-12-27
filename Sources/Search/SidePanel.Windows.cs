@@ -158,10 +158,13 @@ internal sealed partial class BrowserWindow
         private Uri? pending;
         private ulong navigation;
         private readonly PrivacyNavigation privacyNavigation = new();
+        private readonly PrivacySignal privacySignal = new();
         private string? documentScript;
-        private bool? scriptSignal;
+        private string? scriptSource;
         private Task documentScriptUpdate = Task.CompletedTask;
         private long scriptRevision;
+        private FilterRules? appliedRules;
+        private Uri? filteredPage;
 
         internal DockPanel View { get; } = new();
         internal Uri First { get; }
@@ -191,9 +194,9 @@ internal sealed partial class BrowserWindow
             Add(heading, Command("\uE8A7", "Open side panel page in a tab", Promote), Dock.Right);
             heading.Children.Add(site);
 
-            back = Command("\uE72B", "Side panel back", () => Run(core => { if (core.CanGoBack) core.GoBack(); }));
-            forward = Command("\uE72A", "Side panel forward", () => Run(core => { if (core.CanGoForward) core.GoForward(); }));
-            reload = Command("\uE72C", "Reload side panel", () => Run(core => core.Reload()));
+            back = Command("\uE72B", "Side panel back", () => RunNavigation(core => { if (core.CanGoBack) core.GoBack(); }));
+            forward = Command("\uE72A", "Side panel forward", () => RunNavigation(core => { if (core.CanGoForward) core.GoForward(); }));
+            reload = Command("\uE72C", "Reload side panel", () => RunNavigation(core => core.Reload()));
             Add(toolbar, back, Dock.Left);
             Add(toolbar, forward, Dock.Left);
             Add(toolbar, reload, Dock.Left);
@@ -275,6 +278,7 @@ internal sealed partial class BrowserWindow
             heading.Visibility = withToolbar ? Visibility.Collapsed : Visibility.Visible;
             control.DefaultBackgroundColor = Design.WebBackground(owner.Prefs.Look);
             _ = UpdateDocumentScript();
+            _ = ApplyCustomFilters();
             SizeToRoom();
         }
 
@@ -369,11 +373,18 @@ internal sealed partial class BrowserWindow
                     privacyNavigation.DocumentLoaded(args.NavigationId);
                     if (args.NavigationId == navigation && !args.IsErrorPage) CommitAddress(core);
                 };
-                core.SourceChanged += (_, args) => { if (!args.IsNewDocument && Arrived != null) CommitAddress(core); };
+                core.SourceChanged += (_, args) =>
+                {
+                    if (args.IsNewDocument || Arrived == null) return;
+                    CommitAddress(core);
+                    _ = ApplyCustomFilters();
+                };
                 core.HistoryChanged += (_, _) => RefreshAddress();
                 core.DOMContentLoaded += (_, args) =>
                 {
-                    if (args.NavigationId == navigation && Arrived is { } address) _ = AddCustomCosmetics(core, address);
+                    if (args.NavigationId != navigation) return;
+                    appliedRules = null;
+                    _ = ApplyCustomFilters();
                 };
                 core.NavigationCompleted += (_, args) =>
                 {
@@ -396,6 +407,7 @@ internal sealed partial class BrowserWindow
                 };
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
                     CoreWebView2WebResourceRequestSourceKinds.All);
+                privacySignal.Attach(core, SendsPrivacySignal);
                 core.WebResourceRequested += ResourceRequested;
                 await privacyNavigation.ObserveTLS(core);
                 if (disposed) return;
@@ -408,25 +420,35 @@ internal sealed partial class BrowserWindow
             }
         }
 
-        private void Navigate(Uri target) => Run(core =>
+        private bool SendsPrivacySignal() => owner.Prefs.GlobalPrivacyControl;
+
+        private void Navigate(Uri target) => RunNavigation(core =>
             core.Navigate(privacyNavigation.Prepare(Address.Reachable(target), owner.Prefs).AbsoluteUri));
+
+        private async void RunNavigation(Action<CoreWebView2> navigate)
+        {
+            if (Core is not { } core) return;
+            await privacySignal.Update(core, SendsPrivacySignal, preparingNavigation: true);
+            await UpdateDocumentScript();
+            Run(navigate);
+        }
 
         private Task UpdateDocumentScript()
         {
             if (Core is not { } core) return Task.CompletedTask;
-            var signal = owner.Prefs.GlobalPrivacyControl;
-            if (scriptSignal == signal) return documentScriptUpdate;
-            scriptSignal = signal;
+            _ = privacySignal.Update(core, SendsPrivacySignal);
+            var source = PageScripts.DocumentStart(owner.Prefs, owner.app.Library(Profile), "", null, "", peekWindow: true);
+            if (scriptSource == source) return documentScriptUpdate;
+            scriptSource = source;
             var revision = ++scriptRevision;
-            return documentScriptUpdate = ReplaceDocumentScript(core, revision);
+            return documentScriptUpdate = ReplaceDocumentScript(core, source, revision);
         }
 
-        private async Task ReplaceDocumentScript(CoreWebView2 core, long revision)
+        private async Task ReplaceDocumentScript(CoreWebView2 core, string source, long revision)
         {
             try
             {
-                var next = await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.DocumentStart(
-                    owner.Prefs, owner.app.Library(Profile), "", null, "", peekWindow: true));
+                var next = await core.AddScriptToExecuteOnDocumentCreatedAsync(source);
                 if (disposed) return;
                 if (revision != scriptRevision)
                 {
@@ -438,7 +460,7 @@ internal sealed partial class BrowserWindow
             }
             catch (Exception error) when (Unavailable(error))
             {
-                if (revision == scriptRevision) scriptSignal = null;
+                if (revision == scriptRevision) scriptSource = null;
             }
         }
 
@@ -461,7 +483,6 @@ internal sealed partial class BrowserWindow
         {
             if (disposed || WebPanelSites.OpenAddress(args.Request.Uri) is not { } url) return;
             var prefs = owner.Prefs;
-            PrivacyNavigation.ApplySignal(args.Request.Headers, prefs.GlobalPrivacyControl);
             if (args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document) return;
             if (privacyNavigation.Redirect(args, url, owner.app.Runtime, prefs)) return;
             if ((pending ?? Arrived) is not { } firstParty || url == firstParty && args.ResourceContext == CoreWebView2WebResourceContext.Document ||
@@ -499,23 +520,16 @@ internal sealed partial class BrowserWindow
         private bool ShieldEnabled(Uri firstParty) => !Shield.Paused(owner.Prefs.PausedShieldSites, firstParty.IdnHost) &&
             (owner.app.Library(Profile).Sites.GetValueOrDefault(firstParty.IdnHost)?.BlockAds ?? owner.Prefs.Shield);
 
-        private async Task AddCustomCosmetics(CoreWebView2 core, Uri address)
+        internal async Task ApplyCustomFilters()
         {
-            if (disposed || !owner.Prefs.UsesCustomFilters || !ShieldEnabled(address)) return;
-            var selectors = owner.app.Filters.Rules.Selectors(address);
-            if (selectors.Count == 0) return;
+            if (Core is not { IsSuspended: false } core || Arrived is not { } address) return;
+            var rules = owner.Prefs.UsesCustomFilters && ShieldEnabled(address) ? owner.app.Filters.Rules : null;
+            if (rules == appliedRules && (rules == null || filteredPage == address)) return;
+            filteredPage = address;
+            appliedRules = rules;
             try
             {
-                await core.ExecuteScriptAsync($$"""
-                    (() => {
-                        if (location.href !== {{JsonSerializer.Serialize(address.AbsoluteUri)}}) return;
-                        const sheet = new CSSStyleSheet();
-                        for (const selector of {{JsonSerializer.Serialize(selectors)}}) {
-                            try { sheet.insertRule(selector + '{display:none!important}', sheet.cssRules.length); } catch {}
-                        }
-                        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-                    })()
-                    """);
+                await core.ExecuteScriptAsync(PageScripts.CustomFilterStyles(address, rules?.Selectors(address) ?? []));
             }
             catch (Exception error) when (Unavailable(error)) { }
         }
