@@ -58,5 +58,6 @@
     <Compile Include="ImportSidebars.cs;PinDrop.cs;PinIconHome.cs;SpaceGradient.cs;SpacesExport.cs" />
     <Compile Include="Address.cs;AddressCommands.cs;GoToSelection.cs;Crx.cs;Fuzzy.cs;ImportArc.cs;ImportZen.cs;Library.cs;LocalText.cs;Loot.cs;MarkdownDocument.cs;Prefs.cs;Session.cs;SettingsTransfer.cs;Shield.cs;Store.cs;WheelZoom.cs" />
     <EmbeddedResource Include="Shield.json" LogicalName="Search.Core.Shield.json" />
+    <InternalsVisibleTo Include="Search.Tests" />
   </ItemGroup>
 </Project>

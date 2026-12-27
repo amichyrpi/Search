@@ -18,7 +18,7 @@
     <Compile Include="../../Icon/IconSource.cs" Link="IconSource.cs" />
     <Compile Include="../../Tests/WindowsRecorderSmoke.cs" Link="WindowsRecorderSmoke.cs" />
     <Compile Include="../../Tests/WindowsSmoke.cs" Link="WindowsSmoke.cs" />
-    <Compile Include="ShieldSettings.cs;Windows.cs;SpaceRouteSettings.cs" />
+    <Compile Include="ShieldSettings.cs;WebShield.cs;Windows.cs;SpaceRouteSettings.cs" />
     <Compile Include="Little.cs;HotKey.cs;AddressLauncher.Windows.cs" />
     <Compile Include="AtRest.Windows.cs" />
     <Compile Include="SpaceSwipe.cs" />
@@ -115,7 +115,7 @@
     <Compile Include="../../Tests/WindowsPinsSmoke.cs" Link="WindowsPinsSmoke.cs" />
     <Compile Include="../../Tests/SearchTests/PinSpeakerClickTests.cs;../../Tests/SearchTests/TabSpeakerClickTests.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../../Tests/WindowsDownloadSmoke.cs" Link="WindowsDownloadSmoke.cs" />
-    <EmbeddedResource Include="Reader.js;Player.js;../../Icon/Search.ico" LogicalName="Search.Windows.Assets.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Reader.js;Player.js;YouTubeShield.js;../../Icon/Search.ico" LogicalName="Search.Windows.Assets.%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <ProjectReference Include="Search.Core.csproj" />
   </ItemGroup>

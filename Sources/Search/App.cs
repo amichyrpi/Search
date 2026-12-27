@@ -141,6 +141,7 @@ internal sealed partial class App : Application
         {
             Directory.CreateDirectory(DataPath);
             var browserArguments = ProxyWindows.ConfigureAtStartup(Prefs.Proxy, WebMIDIWindows.BrowserArguments);
+            if (IsTest && SmokeTest.ShieldOnly) browserArguments += " " + SmokeTest.ShieldBrowserArguments;
             await ReloadPageScripts();
             environment = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(DataPath, "WebView2"),
                 options: new CoreWebView2EnvironmentOptions

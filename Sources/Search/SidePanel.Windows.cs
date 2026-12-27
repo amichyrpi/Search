@@ -416,6 +416,7 @@ internal sealed partial class BrowserWindow
                     CoreWebView2WebResourceRequestSourceKinds.All);
                 privacySignal.Attach(core, SendsPrivacySignal);
                 core.WebResourceRequested += ResourceRequested;
+                if (owner.app.IsTest) SmokeTest.AttachMediaShieldFixture(core, owner.app.Runtime);
                 await privacyNavigation.ObserveTLS(core);
                 if (disposed) return;
                 await UpdateDocumentScript();
@@ -520,7 +521,7 @@ internal sealed partial class BrowserWindow
             if (privacyNavigation.Redirect(args, url, owner.app.Runtime, prefs)) return;
             if ((pending ?? Arrived) is not { } firstParty || url == firstParty && args.ResourceContext == CoreWebView2WebResourceContext.Document ||
                 !ShieldEnabled(firstParty)) return;
-            var blocked = Shield.Blocks(url, firstParty);
+            var blocked = WebShield.Blocks(args, url, firstParty);
             if (!blocked && prefs.UsesCustomFilters)
             {
                 var resource = args.ResourceContext switch

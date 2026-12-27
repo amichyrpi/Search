@@ -415,6 +415,7 @@ public sealed partial class Preferences
 
     public bool AddressBarCommands { get; set; } = true;
     public bool Shield { get; set; } = true;
+    public bool YouTubeAdFreeRequests { get; set; } = true;
     public List<string> PausedShieldSites { get; set; } = [];
     public bool UsesCustomFilters { get; set; }
     public string CustomFilters { get; set; } = "";

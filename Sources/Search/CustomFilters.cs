@@ -7,17 +7,26 @@ namespace Search.Core;
 public static class CustomFilters
 {
     public const int Limit = 50_000_000;
-    private static readonly HttpClient Client = new(new HttpClientHandler
-    {
-        UseCookies = false, UseDefaultCredentials = false, AllowAutoRedirect = false,
-        AutomaticDecompression = DecompressionMethods.All
-    }) { Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly HttpClient Client = CreateClient(new HttpClientHandler());
 
-    internal static async Task<string> Download(Uri url, CancellationToken token)
+    internal static HttpClient CreateClient(HttpClientHandler handler)
     {
+        handler.UseCookies = false;
+        handler.UseDefaultCredentials = false;
+        handler.AllowAutoRedirect = false;
+        handler.AutomaticDecompression = DecompressionMethods.All;
+        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+    }
+
+    internal static Task<string> Download(Uri url, CancellationToken token) => Download(Client, url, token);
+
+    internal static async Task<string> Download(HttpClient client, Uri url, CancellationToken token)
+    {
+        if (!url.IsAbsoluteUri || SubscriptionUrl(url.OriginalString) is not { } address)
+            throw new InvalidDataException("A subscription needs an HTTPS list without credentials.");
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(60));
-        using var response = await RequestList(url, limit.Token).ConfigureAwait(false);
+        using var response = await RequestList(client, address, limit.Token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         if (response.RequestMessage?.RequestUri?.Scheme != "https" || response.Content.Headers.ContentLength > Limit)
             throw new InvalidDataException("A subscription needs an HTTPS list under 50 MB.");
@@ -33,17 +42,18 @@ public static class CustomFilters
         return new UTF8Encoding(false, true).GetString(buffer.GetBuffer(), 0, (int)buffer.Length).TrimStart('\ufeff');
     }
 
-    private static async Task<HttpResponseMessage> RequestList(Uri url, CancellationToken token)
+    private static async Task<HttpResponseMessage> RequestList(HttpClient client, Uri url, CancellationToken token)
     {
         for (var redirects = 0; ; redirects++)
         {
-            var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
                 HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)) return response;
             using (response)
             {
-                if (redirects >= 10 || response.Headers.Location is not { } target ||
-                    !Uri.TryCreate(url, target, out var address) || SubscriptionUrl(address.OriginalString) is not { } next)
+                if (redirects >= 10) throw new InvalidDataException("The subscription redirected too many times.");
+                if (response.Headers.Location is not { } target || !Uri.TryCreate(url, target, out var address) ||
+                    SubscriptionUrl(address.OriginalString) is not { } next)
                     throw new InvalidDataException("A subscription must redirect to HTTPS without credentials.");
                 url = next;
             }

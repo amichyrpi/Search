@@ -8,6 +8,13 @@ public static class Shield
     private static readonly JsonDocument Rules = LoadRules();
     private static readonly string[] Trackers = Read("unwanted");
     public static IReadOnlyList<string> Cosmetics { get; } = Array.AsReadOnly(Read("slots"));
+    public static IReadOnlyList<string> YouTubeCosmetics { get; } = Array.AsReadOnly(Read("youtubeSlots"));
+
+    private static readonly string[] YouTubeAdPaths =
+    [
+        "/api/stats/ads", "/pagead/", "/ptracking", "/get_midroll_info",
+        "/youtubei/v1/player/ad_break", "/pcs/activeview"
+    ];
 
     private static readonly HashSet<string> ClickIds = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -83,16 +90,38 @@ public static class Shield
             site.Contains('.') && HostMatches(host, site));
     }
 
-    public static bool Blocks(Uri request, Uri? page)
+    public static bool IsYouTubeStatusScript(Uri request) =>
+        request.IdnHost.TrimEnd('.').Equals("static.doubleclick.net", StringComparison.OrdinalIgnoreCase) &&
+        request.AbsolutePath.Equals("/instream/ad_status.js", StringComparison.OrdinalIgnoreCase);
+
+    public static bool Blocks(Uri request, Uri? page) => Blocks(request, page, null);
+
+    public static bool Blocks(Uri request, Uri? page, Uri? frame)
     {
         if (page is null)
             return false;
-        if (HostMatches(page.IdnHost, "soundcloud.com") &&
-            (HostMatches(request.IdnHost, "adswizz.com") || HostMatches(request.IdnHost, "htlbid.com") ||
-             request.IdnHost == "api-v2.soundcloud.com" && request.AbsolutePath.StartsWith("/audio-ads", StringComparison.Ordinal)))
+        var host = request.IdnHost.TrimEnd('.');
+        var site = page.IdnHost.TrimEnd('.');
+        var path = request.AbsolutePath;
+        if (host == "api-v2.soundcloud.com" && path.StartsWith("/audio-ads", StringComparison.OrdinalIgnoreCase))
             return true;
-        return Trackers.Any(domain => HostMatches(request.IdnHost, domain) && !HostMatches(page.IdnHost, domain));
+        if (HostMatches(site, "soundcloud.com") && (HostMatches(host, "adswizz.com") || HostMatches(host, "htlbid.com")))
+            return true;
+        if (HostMatches(host, "youtube.com") &&
+            (YouTubeAdPaths.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ||
+             path.Equals("/api/stats/qoe", StringComparison.OrdinalIgnoreCase) &&
+             request.Query.Contains("adformat=", StringComparison.OrdinalIgnoreCase)))
+            return true;
+        if (IsYouTubeSite(site) &&
+            (HostMatches(host, "google.com") && path.StartsWith("/pagead/", StringComparison.OrdinalIgnoreCase) ||
+             host == "imasdk.googleapis.com"))
+            return true;
+        if (IsYouTubeStatusScript(request) && frame is { Scheme: "http" or "https" } && IsYouTubeSite(frame.IdnHost.TrimEnd('.')))
+            return false;
+        return Trackers.Any(domain => HostMatches(host, domain) && !HostMatches(site, domain));
     }
+
+    private static bool IsYouTubeSite(string host) => HostMatches(host, "youtube.com") || HostMatches(host, "youtube-nocookie.com");
 
     public static Uri CleanLink(Uri address)
     {

@@ -50,6 +50,17 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (ShieldOnly)
+        {
+            using var shieldTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            app.Prefs.Welcomed = true;
+            await ExerciseShieldSettings(app, shieldTimeout.Token);
+            await ExerciseMediaShield(app, shieldTimeout.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                $"PASS Shield settings, media rules and player handling in WebView2 {app.Runtime.BrowserVersionString}.");
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_CONSUMER_PRIVACY") == "1")
         {
             app.Prefs.Welcomed = true;

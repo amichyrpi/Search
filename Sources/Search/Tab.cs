@@ -301,6 +301,7 @@ internal sealed partial class TabPage : IDisposable
                 CoreWebView2WebResourceRequestSourceKinds.All);
             privacySignal.Attach(core, SendsPrivacySignal);
             core.WebResourceRequested += ResourceRequested;
+            if (app.IsTest) SmokeTest.AttachMediaShieldFixture(core, app.Runtime);
             await privacyNavigation.ObserveTLS(core);
             if (disposed) return;
             await InstallWebMIDI(core);
@@ -636,7 +637,7 @@ internal sealed partial class TabPage : IDisposable
         var firstParty = navigationSite ?? Source;
         if (args.ResourceContext == CoreWebView2WebResourceContext.Document && uri == firstParty) return;
         if (firstParty is not { Scheme: "http" or "https" } || !ShieldEnabled(firstParty)) return;
-        var blocked = Shield.Blocks(uri, firstParty);
+        var blocked = WebShield.Blocks(args, uri, firstParty);
         if (!blocked && app.Prefs.UsesCustomFilters)
         {
             var resource = args.ResourceContext switch
