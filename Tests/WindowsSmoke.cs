@@ -48,11 +48,21 @@ internal static partial class SmokeTest
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(12));
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var baseUrl = $"http://127.0.0.1:{port}";
-        var server = Serve(listener, timeout.Token);
+        var recovery = Environment.GetEnvironmentVariable("SEARCH_SMOKE_BROWSER_RECOVERY") == "1"
+            ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+        var server = Serve(listener, timeout.Token, recovery);
         var window = app.OpenWindow();
         var hoverOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HOVER_POINTER") == "1";
         try
         {
+            if (recovery != null)
+            {
+                await ExerciseAbruptBrowserExit(app, baseUrl, recovery, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS WebView2 process replacement, first request sign-in and deferred background recovery.");
+                app.Shutdown();
+                return;
+            }
             if (hoverOnly)
             {
                 await ExercisePreviewCards(window, app, baseUrl, timeout.Token);
@@ -537,7 +547,7 @@ internal static partial class SmokeTest
         }
     }
 
-    private static async Task Serve(TcpListener listener, CancellationToken token)
+    private static async Task Serve(TcpListener listener, CancellationToken token, TaskCompletionSource<bool>? recovery = null)
     {
         var clients = new List<Task>();
         try
@@ -546,13 +556,13 @@ internal static partial class SmokeTest
             {
                 var client = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
                 clients.RemoveAll(task => task.IsCompletedSuccessfully);
-                clients.Add(ServeClient(client, token));
+                clients.Add(ServeClient(client, token, recovery));
             }
         }
         finally { await Task.WhenAll(clients).ConfigureAwait(false); }
     }
 
-    private static async Task ServeClient(TcpClient client, CancellationToken token)
+    private static async Task ServeClient(TcpClient client, CancellationToken token, TaskCompletionSource<bool>? recovery = null)
     {
         const string html = """
             <!doctype html><meta charset="utf-8"><title>Search Windows test</title>
@@ -571,13 +581,20 @@ internal static partial class SmokeTest
                 if (request?.StartsWith("GET ", StringComparison.Ordinal) != true) return;
                 var offset = 0;
                 var hasCookie = false;
+                var hasRecoveryCookie = false;
                 while (await reader.ReadLineAsync(token).ConfigureAwait(false) is { Length: > 0 } line)
-                    if (line.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase)) hasCookie = true;
+                    if (line.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasCookie = true;
+                        hasRecoveryCookie = line["Cookie:".Length..].Split(';', StringSplitOptions.TrimEntries)
+                            .Contains("processFixture=ready");
+                    }
                     else if (line.StartsWith("Range: bytes=", StringComparison.OrdinalIgnoreCase) &&
                         int.TryParse(line["Range: bytes=".Length..].Split('-', 2)[0], out var rangeOffset) &&
                         rangeOffset >= 0 && rangeOffset < SlowDownload.Length)
                         offset = rangeOffset;
                 var route = request.Split(' ', 3)[1];
+                if (route == "/after-process-loss") recovery?.TrySetResult(hasRecoveryCookie);
                 if (route == "/image-backdrop.gif")
                 {
                     var image = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==");

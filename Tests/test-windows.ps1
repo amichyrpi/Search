@@ -25,4 +25,5 @@ if ($Smoke) {
     $report = Join-Path $data 'smoke-test.txt'
     if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
     if ($child.ExitCode -ne 0) { throw "Search smoke test exited with $($child.ExitCode). Test data is in $data" }
+    & (Join-Path $PSScriptRoot 'test-webview-recovery.ps1') -App $app
 }

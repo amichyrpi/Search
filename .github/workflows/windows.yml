@@ -22,6 +22,7 @@ on:
       - 'scripts/*swift*.py'
       - 'scripts/swift_transpile_requirements.txt'
       - 'Tests/test-windows.ps1'
+      - 'Tests/test-webview-recovery.ps1'
       - '.github/workflows/windows.yml'
   pull_request:
     paths:
@@ -44,6 +45,7 @@ on:
       - 'scripts/*swift*.py'
       - 'scripts/swift_transpile_requirements.txt'
       - 'Tests/test-windows.ps1'
+      - 'Tests/test-webview-recovery.ps1'
       - '.github/workflows/windows.yml'
 
 permissions:
