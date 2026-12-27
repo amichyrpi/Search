@@ -54,14 +54,14 @@ internal static partial class SmokeTest
                 "Opening or dismissing the offer does not read the clipboard or fill a field.");
             Check(await Offer(page) is { } && reads == 0, "The focused one-time-code field offers the command again.");
 
-            var use = (await Offer(page))!;
+            var use = await RequireOffer(page);
             Check(await use() && reads == 1 && await page.Execute(filled) == "true",
                 "Selecting the command reads the synthetic clipboard once and fills only the code.");
             Check(!await use() && reads == 1, "A selected message-code offer cannot be replayed.");
 
             await Open(page, https, "eligible");
             clipboard = "The order number is 074239.";
-            Check(!await (await Offer(page))!() && reads == 2 && await page.Execute(empty) == "true",
+            Check(!await (await RequireOffer(page))() && reads == 2 && await page.Execute(empty) == "true",
                 "The selection does not paste unrelated clipboard text.");
             clipboard = "074239";
 
@@ -72,33 +72,33 @@ internal static partial class SmokeTest
             }
 
             await Open(page, https, "pattern");
-            Check(!await (await Offer(page))!() && reads == 3 && await page.Execute(empty) == "true",
+            Check(!await (await RequireOffer(page))() && reads == 3 && await page.Execute(empty) == "true",
                 "A pasted code must satisfy the field's pattern.");
 
             await Open(page, https, "eligible");
-            use = (await Offer(page))!;
+            use = await RequireOffer(page);
             await page.Execute("const box = document.querySelector('#candidate'); " +
                 "box.replaceWith(box.cloneNode()); document.querySelector('#candidate').focus();");
             Check(!await use() && reads == 3 && await page.Execute(empty) == "true",
                 "Selection cannot read the clipboard for a replaced field.");
 
-            use = (await Offer(page))!;
+            use = await RequireOffer(page);
             await Open(page, https, "different");
             Check(!await use() && reads == 3 && await page.Execute(empty) == "true",
                 "Selection cannot read the clipboard after navigation.");
 
-            use = (await Offer(page))!;
+            use = await RequireOffer(page);
             await page.Execute("history.pushState({}, '', '#new'); history.replaceState({}, '', location.pathname);");
             await Idle(window, token);
             Check(!await use() && reads == 3 && await page.Execute(empty) == "true",
                 "A same-document address change invalidates the open offer even after returning to the same URL.");
 
-            use = (await Offer(page))!;
+            use = await RequireOffer(page);
             app.Prefs.OffersMessageCodes = false;
             Check(!await use() && reads == 3, "Turning off message codes invalidates an open offer.");
             app.Prefs.OffersMessageCodes = true;
 
-            use = (await Offer(page))!;
+            use = await RequireOffer(page);
             window.OpenTab(Address.Blank);
             Check(!await use() && reads == 3, "Selecting another tab invalidates the open offer.");
             window.Select(tab);
@@ -212,6 +212,16 @@ internal static partial class SmokeTest
             Check(page.Source?.GetLeftPart(UriPartial.Authority) == host, "The message-code fixture retained its requested origin.");
         }
 
+        async Task<Func<Task<bool>>> RequireOffer(TabPage page, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+        {
+            // NavigationCompleted and the DevTools security state can arrive in either order.
+            // Wait for the loopback document to be ready before sending a single user gesture.
+            for (var i = 0; i < 80 && !page.MessageCodeReadyForSmoke; i++)
+                await Task.Delay(25, token);
+            return await Offer(page) ?? throw new InvalidOperationException(
+                $"Missing message-code offer at fixture line {line} (active={window.IsActive}, ready={page.MessageCodeReadyForSmoke}).");
+        }
+
         async Task<Func<Task<bool>>?> Offer(TabPage page)
         {
             await RightClick(page);
@@ -241,6 +251,9 @@ internal sealed partial class TabPage
         if (!app.IsTest) throw new InvalidOperationException("Message-code fixtures require Search's test profile.");
         messageCodeClipboardForTest = read;
     }
+
+    internal bool MessageCodeReadyForSmoke => app.IsTest && messageCodeSecurePage &&
+        messageCodeNavigation == currentNavigationId && !Loading && control.IsVisible;
 
     internal Task<Func<Task<bool>>?> MessageCodeCommandForSmoke()
     {
