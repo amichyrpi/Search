@@ -115,7 +115,7 @@ internal sealed partial class TabPage
 
     internal async Task FillSavedLogin()
     {
-        if (app.IsTest || fillingSavedLogin) return;
+        if (app.IsTest || fillingSavedLogin || !app.Prefs.FillsPasswords) return;
         var window = owner;
         if (PasswordDocument() is not { } target)
         {
@@ -173,6 +173,8 @@ internal sealed partial class TabPage
         WindowsSavedLoginStore store, Func<SavedLoginSite, IReadOnlyList<SavedPasswordEntry>, SavedPasswordEntry?> choose,
         Func<Func<bool>, Task<bool>> verify)
     {
+        if (!app.Prefs.FillsPasswords) return SavedLoginFillResult.Unavailable;
+        var revision = app.Prefs.PasswordFillRevision;
         var requireProof = app.Prefs.ProvePasswordFill;
         var choices = store.List(target.Site).OrderBy(entry => entry.UserName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(entry => entry.UserName, StringComparer.Ordinal).ToArray();
@@ -197,7 +199,8 @@ internal sealed partial class TabPage
                 token, origin, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture),
                 login.UserName, login.Password).WaitAsync(TimeSpan.FromSeconds(2)));
 
-        bool StillHere() => app.Prefs.ProvePasswordFill == requireProof && PasswordDocument() == target;
+        bool StillHere() => app.Prefs.FillsPasswords && app.Prefs.PasswordFillRevision == revision &&
+            app.Prefs.ProvePasswordFill == requireProof && PasswordDocument() == target;
     }
 
     private async Task<string?> PasswordFillContext(CoreWebView2 core)
@@ -252,7 +255,7 @@ internal sealed partial class TabPage
           function canFill(box) {
             return box.getRootNode() === document && !box.hasAttribute('is') &&
               !box.matches(':disabled, :autofill') && !box.readOnly &&
-              !box.closest('[inert], [aria-hidden="true"]') &&
+              !box.closest('[hidden], [inert], [aria-hidden="true" i]') &&
               box.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
               box.getBoundingClientRect().width > 3 && box.getBoundingClientRect().height > 3;
           }

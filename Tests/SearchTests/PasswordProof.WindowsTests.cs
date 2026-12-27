@@ -18,7 +18,7 @@ internal static partial class SmokeTest
             "document.querySelector('#password').value === 'synthetic-password' && window.inputEvents === 0";
         const string secondFilled = "document.querySelector('#name').value === 'second-login' && " +
             "document.querySelector('#password').value === 'second-password' && window.inputEvents === 0";
-        var saved = (app.Prefs.ProvePasswordFill, app.Prefs.PrivateTabsInSeparateWindow);
+        var saved = (app.Prefs.ProvePasswordFill, app.Prefs.PrivateTabsInSeparateWindow, app.Prefs.FillsPasswords);
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 900, Height = 680, SpaceId = space.Id, Spaces = [space] }, show: false);
         window.ShowActivated = false;
@@ -50,6 +50,18 @@ internal static partial class SmokeTest
             await Open(page, origin, "/sign-in");
             Check(await page.Execute("typeof searchSavedLogins === 'undefined'") == "true",
                 "The isolated password fill command is invisible to page scripts.");
+            app.Prefs.FillsPasswords = false;
+            Check(await Fill(page) == SavedLoginFillResult.Unavailable && prompts == 0 &&
+                protection.SecretReads == 0 && await page.Execute(clear) == "true",
+                "Disabling sign-in filling blocks account access before requesting verification.");
+            app.Prefs.FillsPasswords = true;
+            Check(await page.FillSavedLoginForSmoke(proof, store, SelectFirst, () =>
+            {
+                app.Prefs.FillsPasswords = false;
+                app.Prefs.FillsPasswords = true;
+                return Task.FromResult(true);
+            }) == SavedLoginFillResult.SiteChanged && protection.SecretReads == 0 && await page.Execute(clear) == "true",
+                "Turning filling off and back on invalidates pending account approval.");
             Check(await page.FillSavedLoginForSmoke(proof, store, (target, accounts) =>
             {
                 Check(target == site && accounts.Select(row => row.UserName).SequenceEqual(new[] { "second-login", "synthetic-login" }),
@@ -147,7 +159,7 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (app.Prefs.ProvePasswordFill, app.Prefs.PrivateTabsInSeparateWindow) = saved;
+            (app.Prefs.ProvePasswordFill, app.Prefs.PrivateTabsInSeparateWindow, app.Prefs.FillsPasswords) = saved;
         }
 
         Task<SavedLoginFillResult> Fill(TabPage page) =>

@@ -5,6 +5,20 @@ namespace Search.Tests;
 
 public sealed class PasswordProofTests
 {
+    [Fact]
+    public void FillPreferenceDefaultsOnAndKeepsVerificationIndependent()
+    {
+        Assert.True(Preferences.FreshInstall().FillsPasswords);
+        Assert.True(System.Text.Json.JsonSerializer.Deserialize<Preferences>("{}")!.FillsPasswords);
+        var prefs = new Preferences { ProvePasswordFill = true, FillsPasswords = false };
+        var json = System.Text.Json.JsonSerializer.Serialize(prefs);
+        Assert.Contains("passwords.fill", json);
+        Assert.DoesNotContain("PasswordFillRevision", json);
+        var restored = System.Text.Json.JsonSerializer.Deserialize<Preferences>(json)!;
+        Assert.False(restored.FillsPasswords);
+        Assert.True(restored.ProvePasswordFill);
+    }
+
     [Theory]
     [InlineData("https://WORK.example:443/a", "https://work.example")]
     [InlineData("https://work.example:444/a", "https://work.example:444")]

@@ -375,6 +375,7 @@ internal sealed partial class WpfSettings
             "WebView2 and extensions manage their own autofill.";
         if (!found(title + " passwords.fill.prove autofill verify authenticate biometrics PIN fingerprint")) return;
         var toggle = Design.Toggle(title, Prefs.ProvePasswordFill);
+        toggle.IsEnabled = Prefs.FillsPasswords;
         toggle.ToolTip = detail;
         AutomationProperties.SetHelpText(toggle, detail);
         toggle.Click += (_, _) =>

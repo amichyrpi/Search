@@ -86,6 +86,7 @@ internal sealed partial class TabPage
         var window = owner;
         var tab = Tab;
         var nav = currentNavigationId;
+        var revision = app.Prefs.PasswordFillRevision;
         var page = Source;
         if (!StillHere() || page is null) return null;
         var token = Guid.NewGuid().ToString("N");
@@ -101,6 +102,7 @@ internal sealed partial class TabPage
 
         bool StillHere() => !disposed && visible && !IsPeek && !Loading && !window.IsClosed && window.IsVisible &&
             owner == window && Tab == tab && window.Active == tab &&
+            app.Prefs.FillsPasswords && app.Prefs.PasswordFillRevision == revision &&
             StrongPasswords.CanOffer(app.Prefs.GeneratesPasswords, tab.Private || window.PrivateWindow, mainFrame, page) &&
             menu == strongPasswordMenu && nav == currentNavigationId &&
             nav == strongPasswordNavigation && Core == core && Source?.AbsoluteUri == page?.AbsoluteUri;

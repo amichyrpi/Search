@@ -841,8 +841,10 @@ internal sealed partial class WpfSettings : UserControl
                 if (Found("Your passwords Open passwords.open saved logins password manager"))
                     Row("Your passwords", Design.Button(Design.Text("Open…"), "Open saved passwords", browser.OpenPasswords, "Tile"));
                 Toggle("Offer to save sign-ins", Prefs.SavePasswords, value => Prefs.SavePasswords = value);
+                Toggle("Fill in sign-ins", Prefs.FillsPasswords, value => Prefs.FillsPasswords = value,
+                    "passwords.fill", rerender: true);
                 Toggle("Suggest strong passwords", Prefs.GeneratesPasswords, value => Prefs.GeneratesPasswords = value,
-                    "passwords.generate generate new password sign up");
+                    "passwords.generate generate new password sign up", Prefs.FillsPasswords);
                 PasswordProofSetting(Found);
                 Toggle("Offer codes from Messages", Prefs.OffersMessageCodes, value => Prefs.OffersMessageCodes = value,
                     "passwords.messages paste copied verification code SMS Phone Link OTP 2FA");

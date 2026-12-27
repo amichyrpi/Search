@@ -764,7 +764,7 @@ internal sealed partial class BrowserWindow
             ("Share…", ShareAddress(peek?.Tab ?? Active) != null ? () => ExecuteCommand("file.share") : null),
             .. (!PrivateWindow && !Transient && ActivePage is { Tab.Private: false, Source.Scheme: "https" }
                 ? new (string, Action?)[] {
-                    ("Fill saved login", FillSavedLoginForCurrentTab),
+                    ("Fill saved login", Prefs.FillsPasswords ? FillSavedLoginForCurrentTab : null),
                     ("Manage saved logins for this site…", ManageSavedLoginForCurrentTab) } : []),
             ("Find on page", OpenFind),
             .. ReloadMenuCommands(CanReloadPages(), CanReloadPages(fromOrigin: true)),

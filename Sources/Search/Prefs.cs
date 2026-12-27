@@ -431,6 +431,24 @@ public sealed partial class Preferences
     public bool SavePasswords { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName(MessageCodeTarget.Key)]
     public bool OffersMessageCodes { get; set; }
+    private bool fillsPasswords = true;
+    [System.Text.Json.Serialization.JsonPropertyName("passwords.fill")]
+    public bool FillsPasswords
+    {
+        get => fillsPasswords;
+        set
+        {
+            if (fillsPasswords == value) return;
+            fillsPasswords = value;
+            PasswordFillRevision++;
+            if (!value) PasswordProofDisabled?.Invoke();
+        }
+    }
+
+    // An in-flight account choice cannot be revived by turning filling back on.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long PasswordFillRevision { get; private set; }
+
     private bool provePasswordFill;
     public static event Action? PasswordProofDisabled;
     [System.Text.Json.Serialization.JsonPropertyName("passwords.fill.prove")]

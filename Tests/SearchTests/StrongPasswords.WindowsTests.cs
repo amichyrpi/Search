@@ -17,7 +17,7 @@ internal static partial class SmokeTest
         const string occupied = "<input type='password' id='candidate' autocomplete='new-password' value='" + fixtureSecret + "'>";
         const string current = "<input type='password' id='current' autocomplete='current-password' value='" + fixtureSecret + "'>";
         const string empty = "document.querySelector('#candidate').value === ''";
-        var saved = (app.Prefs.GeneratesPasswords, app.Prefs.PrivateTabsInSeparateWindow);
+        var saved = (app.Prefs.GeneratesPasswords, app.Prefs.PrivateTabsInSeparateWindow, app.Prefs.FillsPasswords);
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 900, Height = 680, SpaceId = space.Id, Spaces = [space] }, show: false);
         window.ShowActivated = false;
@@ -39,6 +39,9 @@ internal static partial class SmokeTest
             Check(!await Offer(page), "The password offer is absent with the setting off.");
 
             app.Prefs.GeneratesPasswords = true;
+            app.Prefs.FillsPasswords = false;
+            Check(!await Offer(page), "A disabled Fill in sign-ins switch blocks generation.");
+            app.Prefs.FillsPasswords = true;
             await Open(page, origin, "/synthetic");
             await page.Execute("const box = document.querySelector('#candidate'); box.focus(); " +
                 "box.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true}));");
@@ -148,7 +151,7 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (app.Prefs.GeneratesPasswords, app.Prefs.PrivateTabsInSeparateWindow) = saved;
+            (app.Prefs.GeneratesPasswords, app.Prefs.PrivateTabsInSeparateWindow, app.Prefs.FillsPasswords) = saved;
         }
 
         void Intercept(CoreWebView2 core)
