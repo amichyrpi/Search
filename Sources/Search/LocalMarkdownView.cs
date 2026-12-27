@@ -376,7 +376,7 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
         _ = Dispatcher.BeginInvoke(() =>
         {
             if (disposed) return;
-            if (target.Scheme == "mailto") owner.FollowEmailLink(target, tab.Private);
+            if (target.Scheme == "mailto") owner.FollowEmailLink(target.OriginalString, tab);
             else if (MarkdownDocument.IsLink(target)) owner.OpenTab(target.AbsoluteUri, isPrivate: tab.Private);
         });
     }

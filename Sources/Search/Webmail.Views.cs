@@ -8,7 +8,8 @@ internal sealed partial class App
 {
     internal Func<MailRoute, bool>? ConfirmMailForTest { get; set; }
     internal Action<MailRoute, Tab?>? DeliverMailForTest { get; set; }
-    internal bool PickMailAppForTest { get; set; }
+    internal Func<Uri, Uri>? ComposePageForTest { get; set; }
+    internal Func<string, DefaultBrowser.AssociationString, string?>? DefaultAssociationForTest { get; set; }
 
     private void OpenExternalMail(string raw) =>
         DeliverEmail(raw, window: null, source: null, userInitiated: true, external: true);
@@ -16,17 +17,20 @@ internal sealed partial class App
     internal async void DeliverEmail(string raw, BrowserWindow? window, Tab? source, bool userInitiated, bool external)
     {
         var provider = Prefs.EmailLinks;
-        var choose = provider == Webmail.WindowsDefault && (IsTest ? PickMailAppForTest : DefaultBrowser.PickMailApp);
+        var choose = provider == Webmail.WindowsDefault && DefaultBrowser.PickMailApp;
         var route = Mail.Route(provider, raw, userInitiated, external, choose);
         if (route == null)
         {
             window?.Status("This email link couldn't be opened.");
             return;
         }
-        // Never allow a smoke run to open Windows UI, send a draft to an app, or contact a provider.
+        // Smoke runs use the same tab and window routing with a local compose page.
         if (IsTest)
         {
-            if (!route.Confirm || ConfirmMailForTest?.Invoke(route) == true) DeliverMailForTest?.Invoke(route, source);
+            if (route.Confirm && ConfirmMailForTest?.Invoke(route) != true) return;
+            DeliverMailForTest?.Invoke(route, source);
+            if (route.Delivery == MailDelivery.Compose && ComposePageForTest is { } fixture)
+                OpenComposeTarget(fixture(route.Target), window, source);
             return;
         }
         if (route.Confirm)
@@ -40,13 +44,20 @@ internal sealed partial class App
         }
         if (route.Delivery == MailDelivery.Compose)
         {
-            if (external) OpenExternal(route.Target.AbsoluteUri);
-            else window?.OpenCompose(route.Target, source);
+            OpenComposeTarget(route.Target, window, source);
             return;
         }
         try
         {
-            var options = new LauncherOptions { DisplayApplicationPicker = route.Delivery == MailDelivery.PickApp };
+            var options = new LauncherOptions
+            {
+                DisplayApplicationPicker = route.Delivery == MailDelivery.PickApp || DefaultBrowser.PickMailApp
+            };
+            if ((window ?? NextRegularWindow()) is { } owner)
+            {
+                var handle = new System.Windows.Interop.WindowInteropHelper(owner).EnsureHandle();
+                global::WinRT.Interop.InitializeWithWindow.Initialize(options, handle);
+            }
             if (!await WindowsLauncher.LaunchUriAsync(route.Target, options))
                 (window ?? NextRegularWindow())?.Status("No email app opened this link.");
         }
@@ -57,19 +68,20 @@ internal sealed partial class App
             (window ?? NextRegularWindow())?.Status("Windows couldn't open this email link.");
         }
     }
+
+    private void OpenComposeTarget(Uri compose, BrowserWindow? window, Tab? source)
+    {
+        if (window == null) OpenExternal(compose.AbsoluteUri);
+        else window.OpenCompose(compose, source);
+    }
 }
 
 internal sealed partial class BrowserWindow
 {
-    // A Markdown link uses the same path as a web view. The source's privacy never changes
-    // the profile where webmail is signed in.
-    internal void FollowEmailLink(Uri url, bool isPrivate) =>
-        FollowEmailLink(url.OriginalString, Active?.Private == isPrivate ? Active : null);
-
-    internal void FollowEmailLink(string raw, Tab? source, bool userInitiated = true, bool external = false)
+    internal void FollowEmailLink(string raw, Tab source, bool userInitiated = true)
     {
         if (closed || !MailDraft.IsMailto(raw)) return;
-        app.DeliverEmail(raw, this, source, userInitiated, external);
+        app.DeliverEmail(raw, this, source, userInitiated, external: false);
     }
 
     internal void OpenCompose(Uri compose, Tab? source)

@@ -1307,7 +1307,7 @@ internal sealed partial class WpfSettings
         GlassPagesTitle => "Glass shows through where a site or an extension's styles leave the background clear. Most sites draw their own background and look the same.",
         Scrollbars.Title => "Show a thin bar over the page as it scrolls. It fades away when you stop.",
         "Keep selected sites awake" => "Kept pages stay loaded when idle. You can mark their icons with a ring in Tabs settings. You can still close them yourself.",
-        "Email links open in" => "An email link opens a new message in your chosen webmail. Search fills in the recipient, subject and message when the link includes them.",
+        "Email links open in" => "Search fills in the recipient, subject and message from the link. Links on pages open a compose tab beside the page, including from private tabs. Use Make Search open email links to get drafts from other apps too.",
         "Make Search open email links" => "Choose Search for MAILTO links in Windows Default apps. You can change the association there at any time.",
         "Bring things over" => "Choose a browser profile or an exported file. You can also move settings and spaces between copies of Search.",
         "Export spaces" => "Choose bookmarks for another browser, or use Search’s own format to move your spaces to another copy of Search.",
@@ -1462,10 +1462,9 @@ internal sealed partial class WpfSettings
 
     private (string Symbol, string? Detail) RowPresentation(string name) => name switch
     {
-        "Open links from other apps" => ("\uE774", DefaultBrowser.IsBrowserDefault
-            ? "Search is the default browser on this PC" : "Choose Search for web links in Windows"),
+        "Open links from other apps" => ("\uE774", "Choose Search for web links in Windows"),
         "Email links open in" => ("\uE715", "Write mail in an app or a browser tab"),
-        "Make Search open email links" => ("\uE8A7", "Choose the handler for mailto links in Windows"),
+        "Make Search open email links" => ("\uE8A7", "Open email links from other apps in your webmail"),
         "Bring things over" => ("\uE896", "Import bookmarks, history, open tabs and extensions"),
         "Download folder" => ("\uE8B7", Prefs.DownloadFolder.Length == 0 ? "Your Windows Downloads folder" : Prefs.DownloadFolder),
         "Ask where to save each download" => ("\uE8E5", "Choose a location each time you save a file"),

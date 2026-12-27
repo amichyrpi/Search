@@ -181,11 +181,12 @@ public static class Mail
     public static MailRoute? Route(Webmail provider, string raw, bool userInitiated, bool external, bool pickApplication)
     {
         if (MailDraft.Parse(raw) is not { } draft) return null;
+        var confirm = !external && !userInitiated;
         if (provider != Webmail.WindowsDefault)
             return provider.Compose(draft) is { } compose
-                ? new MailRoute(MailDelivery.Compose, compose, !external && !userInitiated) : null;
+                ? new MailRoute(MailDelivery.Compose, compose, confirm) : null;
         return draft.SystemLink() is { } native
-            ? new MailRoute(pickApplication ? MailDelivery.PickApp : MailDelivery.SystemApp, native, !external) : null;
+            ? new MailRoute(pickApplication ? MailDelivery.PickApp : MailDelivery.SystemApp, native, confirm) : null;
     }
 
     /// <summary>Insert beside a page or its split, keeping signed-in compose pages outside private tabs.</summary>

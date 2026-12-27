@@ -1,3 +1,8 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+using System.Windows.Automation;
+
 namespace Search.Windows;
 
 internal static partial class SmokeTest
@@ -33,14 +38,16 @@ internal static partial class SmokeTest
             window.FollowEmailLink(link, privateSource, userInitiated: false);
             Check(prompts == 2 && seen.Count == 3, "Approving the script request delivers one draft.");
             app.Prefs.EmailLinks = Webmail.WindowsDefault;
-            app.PickMailAppForTest = true;
+            app.DefaultAssociationForTest = (scheme, field) => scheme == "mailto" &&
+                field == DefaultBrowser.AssociationString.ProgId ? BrowserRegistration.MailProtocol : null;
             app.OpenExternal(link);
             Check(seen.Count == 4 && seen[^1].Route.Delivery == MailDelivery.PickApp,
                 "No webmail with Search still the default asks for another app.");
-            app.PickMailAppForTest = false;
-            window.FollowEmailLink(new Uri("mailto:test@example.test"), isPrivate: false);
-            Check(seen.Count == 5 && prompts == 3 && seen[^1].Route.Delivery == MailDelivery.SystemApp,
-                "A local Markdown link goes through the same controlled hand-off.");
+            app.DefaultAssociationForTest = (scheme, field) => scheme == "mailto" &&
+                field == DefaultBrowser.AssociationString.ProgId ? "ExampleMail" : null;
+            window.FollowEmailLink("mailto:test@example.test", privateSource);
+            Check(seen.Count == 5 && prompts == 2 && seen[^1].Route.Delivery == MailDelivery.SystemApp,
+                "A clicked email link opens the Windows mail app directly.");
             window.ExecuteCommand("help.feedback");
             var draft = MailDraft.Parse(seen[^1].Route.Target.AbsoluteUri);
             Check(seen.Count == 6 && draft?.To.Single() == "hello@searchbrowser.app" &&
@@ -51,14 +58,193 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(seen.Count == 7 && seen[^1].Route.Delivery == MailDelivery.Compose &&
                 seen[^1].Route.Target.Host == "mail.google.com", "Ctrl+Shift+F respects the webmail choice.");
-            await Idle(window, token);
+            await ExerciseLiveWebmail(app, token);
         }
         finally
         {
             app.Prefs.EmailLinks = saved;
-            app.PickMailAppForTest = false;
+            app.DefaultAssociationForTest = null;
             app.DeliverMailForTest = null;
             app.ConfirmMailForTest = null;
+        }
+    }
+
+    private static async Task ExerciseLiveWebmail(App app, CancellationToken token)
+    {
+        const string mail = "mailto:a@example.com,user+tag@example.com?cc=c@example.com&subject=Hi%20%26%20bye&body=line%201%0D%0Aline%202";
+        const string mailSetting = "Make Search open email links";
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(35));
+        token = limit.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var serving = Serve(listener, token);
+        var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+        var profile = "Mail-" + Guid.NewGuid().ToString("N");
+        var space = new Workspace { Profile = profile };
+        var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
+        var prefs = app.Prefs;
+        var saved = (prefs.OpenLinksInLittle, prefs.AsksSpaceForLinks, prefs.LinksFindTabs, prefs.PrivateTabsInSeparateWindow,
+            prefs.NewTabPosition, prefs.SettingsPage);
+        var initialLittleWindows = app.LittleWindows();
+        BrowserWindow? privateWindow = null;
+        var deliveries = new List<(MailRoute Route, Tab? Source)>();
+        app.DeliverMailForTest = (route, source) => deliveries.Add((route, source));
+        app.ComposePageForTest = target => new Uri(origin + "/mail-compose" + target.Query);
+        try
+        {
+            prefs.OpenLinksInLittle = prefs.AsksSpaceForLinks = prefs.LinksFindTabs = prefs.PrivateTabsInSeparateWindow = false;
+            prefs.NewTabPosition = NewTabPlacement.End;
+            app.DefaultAssociationForTest = (scheme, field) => scheme != "mailto" ? null : field switch
+            {
+                DefaultBrowser.AssociationString.ProgId => "FixtureMail",
+                DefaultBrowser.AssociationString.FriendlyAppName => "Fixture Mail",
+                _ => null
+            };
+            Show(window);
+            window.ShowSettingsCategory("General");
+            await Idle(window, token);
+            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            prefs.EmailLinks = Webmail.WindowsDefault;
+            settings.Refresh();
+            await Idle(window, token);
+            Check(!HasName(mailSetting) && HasName("Make Search the default browser"),
+                "General offers the default browser action and hides the email action while Your mail app is selected.");
+            var picker = VisualChildren(settings).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == "Email links open in");
+            picker.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, picker));
+            await Idle(window, token);
+            var gmail = picker.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Gmail"));
+            gmail.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, gmail));
+            picker.ContextMenu.IsOpen = false;
+            await Idle(window, token);
+            Check(prefs.EmailLinks == Webmail.Gmail && HasName(mailSetting) &&
+                HasName("Make Search the default email handler") &&
+                VisualChildren(settings).OfType<TextBlock>().Any(label => label.Text == "Email links from other apps go to Fixture Mail now"),
+                "Choosing Gmail offers registration and identifies the current Windows email app.");
+            app.DefaultAssociationForTest = (scheme, field) => field == DefaultBrowser.AssociationString.ProgId
+                ? (scheme == "mailto" ? BrowserRegistration.MailProtocol : BrowserRegistration.Protocol) : null;
+            settings.Refresh();
+            await Idle(window, token);
+            Check(HasName("Search is the default email handler") && HasName("Search is the default browser") &&
+                VisualChildren(settings).OfType<TextBlock>().Any(label => label.Text == "Email links from other apps open here"),
+                "Settings shows when Windows already sends email links to Search.");
+            window.CloseSettings();
+
+            app.OpenExternal(BrowserRegistration.LaunchTarget([BrowserRegistration.LaunchSwitch, mail])!);
+            Check(deliveries.Count == 1 && deliveries[0].Source == null && window.Active is { Private: false } active &&
+                IsCompose(active) && IsGmailDraft(deliveries[0].Route.Target),
+                "An external mail activation opens a populated compose draft in the regular window.");
+
+            var inline = window.OpenTab(origin + "/regular", isPrivate: true);
+            var neighbor = window.OpenTab(origin + "/mail-neighbor", foreground: false);
+            await ClickMail(window, inline, targetBlank: false);
+            CheckBeside(inline, neighbor, "A click in a private tab opens one ordinary compose tab beside it.");
+            var previousCompose = window.Active!;
+            await ClickMail(window, inline, targetBlank: true);
+            CheckBeside(inline, previousCompose, "A target-blank email link inserts one tab without leaving a blank popup.");
+            previousCompose = window.Active!;
+            await ClickMail(window, inline, targetBlank: false, embedded: true);
+            CheckBeside(inline, previousCompose, "A click on an email link in a frame opens one draft beside the source.");
+
+            prefs.PrivateTabsInSeparateWindow = true;
+            privateWindow = app.OpenPrivateWindow(profile, origin + "/regular", focus: false, show: false);
+            Show(privateWindow);
+            var privateTab = privateWindow.Active!;
+            var before = space.Tabs.Count;
+            await ClickMail(privateWindow, privateTab, targetBlank: false);
+            var regularDraft = window.Active!;
+            Check(space.Tabs.Count == before + 1 && IsCompose(regularDraft) && !regularDraft.Private &&
+                window.GetPage(regularDraft).RuntimeProfile == window.CurrentSignInStore &&
+                privateWindow.SpaceRows.Single().Tabs.SequenceEqual([privateTab]) && privateTab.Url == origin + "/regular",
+                "A private window opens the draft in the regular window with its signed-in store.");
+
+            before = space.Tabs.Count;
+            prefs.EmailLinks = Webmail.WindowsDefault;
+            app.OpenExternal(mail);
+            Check(deliveries[^1].Route.Delivery == MailDelivery.PickApp && space.Tabs.Count == before,
+                "With Search still the default, an external link requests an app picker without opening a tab.");
+
+            prefs.OpenLinksInLittle = true;
+            prefs.EmailLinks = Webmail.Outlook;
+            app.OpenExternal(mail);
+            var little = app.LittleWindows().Except(initialLittleWindows).Single();
+            Check(little.Active is { } preview && IsCompose(preview) && space.Tabs.Count == before &&
+                deliveries[^1].Route.Target.Host == "outlook.live.com" && deliveries[^1].Source == null,
+                "An external webmail draft follows the small-window preference.");
+            window.ExecuteCommand("help.feedback");
+            Check(space.Tabs.Count == before + 1 && window.Active is { } feedback && IsCompose(feedback) &&
+                deliveries[^1].Route.Target.Query.Contains("hello%40searchbrowser.app", StringComparison.Ordinal) &&
+                app.LittleWindows().Except(initialLittleWindows).SequenceEqual([little]),
+                "Send Feedback opens a compose tab even with small windows enabled.");
+        }
+        finally
+        {
+            app.ComposePageForTest = null;
+            foreach (var little in app.LittleWindows().Except(initialLittleWindows)) little.CloseRequested();
+            privateWindow?.CloseRequested();
+            window.CloseRequested();
+            (prefs.OpenLinksInLittle, prefs.AsksSpaceForLinks, prefs.LinksFindTabs, prefs.PrivateTabsInSeparateWindow,
+                prefs.NewTabPosition, prefs.SettingsPage) = saved;
+            await limit.CancelAsync();
+            try { await serving; }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+
+        static void Show(BrowserWindow owner)
+        {
+            owner.ShowActivated = owner.ShowInTaskbar = false;
+            owner.WindowStartupLocation = WindowStartupLocation.Manual;
+            owner.Left = owner.Top = -30000;
+            owner.Show();
+        }
+
+        bool HasName(string name) => VisualChildren(window).OfType<FrameworkElement>()
+            .Any(element => AutomationProperties.GetName(element) == name);
+
+        bool IsCompose(Tab tab) => tab.Url.StartsWith(origin + "/mail-compose?", StringComparison.Ordinal);
+
+        static bool IsGmailDraft(Uri uri) => uri.Host == "mail.google.com" &&
+            Uri.UnescapeDataString(uri.Query).Contains(
+                "to=a@example.com,user+tag@example.com&cc=c@example.com&su=Hi & bye&body=line 1\nline 2", StringComparison.Ordinal);
+
+        void CheckBeside(Tab source, Tab after, string behavior)
+        {
+            var index = space.Tabs.IndexOf(source);
+            Check(window.Active is { Private: false, OpenedFrom: null } compose && IsCompose(compose) &&
+                space.Tabs[index + 1] == compose && space.Tabs[index + 2] == after &&
+                source.Url == origin + "/regular" && deliveries[^1].Source == source &&
+                IsGmailDraft(deliveries[^1].Route.Target) && app.LittleWindows().SequenceEqual(initialLittleWindows), behavior);
+        }
+
+        async Task ClickMail(BrowserWindow owner, Tab tab, bool targetBlank, bool embedded = false)
+        {
+            owner.Select(tab);
+            var page = owner.GetPage(tab);
+            await WaitFor(page, "/regular", token);
+            var href = WebUtility.HtmlEncode(mail);
+            var target = targetBlank ? "_blank" : "_self";
+            var anchor = $"<a href=\"{href}\" target=\"{target}\" style=\"position:fixed;inset:0;display:block\">Write</a>";
+            var content = embedded
+                ? $"<iframe srcdoc=\"{WebUtility.HtmlEncode(anchor)}\" style=\"position:fixed;inset:0;border:0;width:100%;height:100%\"></iframe>"
+                : anchor;
+            await page.Execute($"document.body.innerHTML = {JsonSerializer.Serialize(content)}");
+            if (embedded)
+            {
+                for (var attempt = 0; await page.Execute("Boolean(document.querySelector('iframe').contentDocument.querySelector('a'))") != "true"; attempt++)
+                {
+                    Check(attempt < 120, "The email fixture's frame loads its link.");
+                    await Task.Delay(25, token);
+                }
+            }
+            var before = deliveries.Count;
+            foreach (var type in new[] { "mousePressed", "mouseReleased" })
+                await page.Core!.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                    JsonSerializer.Serialize(new { type, x = 25, y = 25, button = "left", clickCount = 1 })).WaitAsync(token);
+            for (var attempt = 0; deliveries.Count == before && attempt < 120; attempt++)
+                await Task.Delay(25, token);
+            await Idle(owner, token);
+            Check(deliveries.Count == before + 1, "A WebView2 email click delivers exactly one compose draft.");
         }
     }
 }

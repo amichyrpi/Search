@@ -10,9 +10,18 @@ public static class BrowserRegistration
     public const string Document = "SearchBrowser.HTML";
     private const string RegisteredPath = @"Software\Clients\StartMenuInternet\SearchBrowser";
     private const string Capabilities = RegisteredPath + @"\Capabilities";
+    private const string UrlAssociations = Capabilities + @"\URLAssociations";
 
     public sealed record Entry(string Key, string Name, string Value);
     public static string SettingsUri => "ms-settings:defaultapps?registeredAppUser=" + Uri.EscapeDataString(ApplicationName);
+
+    public static void Write(string executable, bool includeMail, Func<string, string, string?> read, Action<Entry> write)
+    {
+        // A later browser registration can point to a new copy of Search.exe.
+        // Keep the command for any mail association already offered by Search up to date too.
+        var offersMail = includeMail || string.Equals(read(UrlAssociations, "mailto"), MailProtocol, StringComparison.OrdinalIgnoreCase);
+        foreach (var entry in Plan(executable, offersMail)) write(entry);
+    }
 
     public static IReadOnlyList<Entry> Plan(string executable, bool includeMail)
     {
@@ -30,18 +39,18 @@ public static class BrowserRegistration
             new(RegisteredPath + @"\shell\open\command", "", $"\"{executable}\""),
             new(Capabilities, "ApplicationName", ApplicationName),
             new(Capabilities, "ApplicationDescription", "Search is a browser for Windows."),
-            new(Capabilities, "ApplicationIcon", icon),
-            new(Capabilities + @"\URLAssociations", "http", Protocol),
-            new(Capabilities + @"\URLAssociations", "https", Protocol),
-            new(Capabilities + @"\FileAssociations", ".htm", Document),
-            new(Capabilities + @"\FileAssociations", ".html", Document)
+            new(Capabilities, "ApplicationIcon", icon)
         };
         WriteClass(Protocol, "Search URL", protocol: true);
         WriteClass(Document, "Search HTML document", protocol: false);
+        entries.Add(new(UrlAssociations, "http", Protocol));
+        entries.Add(new(UrlAssociations, "https", Protocol));
+        entries.Add(new(Capabilities + @"\FileAssociations", ".htm", Document));
+        entries.Add(new(Capabilities + @"\FileAssociations", ".html", Document));
         if (includeMail)
         {
-            entries.Add(new(Capabilities + @"\URLAssociations", "mailto", MailProtocol));
             WriteClass(MailProtocol, "Search email link", protocol: true);
+            entries.Add(new(UrlAssociations, "mailto", MailProtocol));
         }
         entries.Add(new(@"Software\RegisteredApplications", ApplicationName, Capabilities));
         return entries;
@@ -64,8 +73,16 @@ public static class BrowserRegistration
         if (raw.Length == 0 || raw.Contains('"') || raw.Any(char.IsControl)) return null;
         if (MailDraft.IsMailto(raw))
             return raw.Length <= 16382 ? raw : MailDraft.Parse(raw)?.SystemLink()?.OriginalString;
-        if (Uri.TryCreate(raw, UriKind.Absolute, out var link) && link.Scheme is "http" or "https" &&
-            Address.TryNavigate(raw, out var page)) return page.AbsoluteUri;
+        if (Uri.TryCreate(raw, UriKind.Absolute, out var link))
+        {
+            if (link.Scheme is "http" or "https" && Address.TryNavigate(raw, out var page)) return page.AbsoluteUri;
+            if (raw.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!link.IsFile || link.IsUnc || link.Host.Length != 0 || link.Query.Length != 0 || link.Fragment.Length != 0)
+                    return null;
+                raw = link.LocalPath;
+            }
+        }
         if (Address.LocalFile(raw) is not { } file) return null;
         return Path.GetExtension(file.LocalPath).ToLowerInvariant() is ".htm" or ".html" ? file.AbsoluteUri : null;
     }

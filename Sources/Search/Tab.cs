@@ -190,6 +190,17 @@ internal sealed partial class TabPage : IDisposable
             RemoteMarkdown.Observe(this, core);
             ObserveZoom(core);
             core.NavigationStarting += NavigationStarting;
+            core.FrameNavigationStarting += (_, args) =>
+            {
+                if (!MailDraft.IsMailto(args.Uri)) return;
+                args.Cancel = true;
+                // Only a gesture can ask for a draft from an embedded page.
+                if (args.IsUserInitiated) FollowEmailLink(args.Uri, userInitiated: true);
+            };
+            core.LaunchingExternalUriScheme += (_, args) =>
+            {
+                if (MailDraft.IsMailto(args.Uri)) args.Cancel = true;
+            };
             core.NavigationCompleted += NavigationCompleted;
             core.FrameCreated += WatchDuskFrame;
             core.ContentLoading += (_, args) =>
@@ -462,9 +473,7 @@ internal sealed partial class TabPage : IDisposable
         if (MailDraft.IsMailto(args.Uri))
         {
             args.Cancel = true;
-            var raw = args.Uri;
-            var initiated = args.IsUserInitiated;
-            _ = owner.Dispatcher.BeginInvoke(() => owner.FollowEmailLink(raw, Tab, initiated));
+            FollowEmailLink(args.Uri, args.IsUserInitiated);
             return;
         }
         if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var url) || !Address.IsWebContent(url))
@@ -632,14 +641,15 @@ internal sealed partial class TabPage : IDisposable
             args.Response = app.Runtime.CreateWebResourceResponse(null, 403, "Blocked by Search", "Cache-Control: no-store");
     }
 
+    private void FollowEmailLink(string raw, bool userInitiated) =>
+        _ = owner.Dispatcher.BeginInvoke(() => { if (!disposed) owner.FollowEmailLink(raw, Tab, userInitiated); });
+
     private async void NewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs args)
     {
         args.Handled = true;
         if (MailDraft.IsMailto(args.Uri))
         {
-            var raw = args.Uri;
-            var initiated = args.IsUserInitiated;
-            _ = owner.Dispatcher.BeginInvoke(() => owner.FollowEmailLink(raw, Tab, initiated));
+            FollowEmailLink(args.Uri, args.IsUserInitiated);
             return;
         }
         if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var link) || link.Scheme is not ("http" or "https") &&

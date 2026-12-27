@@ -1087,23 +1087,30 @@ internal sealed partial class WpfSettings : UserControl
         void DefaultAction(string title, bool mail)
         {
             var name = mail ? "Make Search the default email handler" : "Make Search the default browser";
-            if (!MatchRow(title, name + " Make default Windows Default apps " + (mail ? DefaultBrowser.MailHandlerName : ""))) return;
-            bool IsDefault() => mail ? DefaultBrowser.IsMailDefault : DefaultBrowser.IsBrowserDefault;
-            var assigned = IsDefault();
+            (bool Assigned, string? Handler) Status()
+            {
+                var assigned = mail ? DefaultBrowser.IsMailDefault : DefaultBrowser.IsBrowserDefault;
+                return (assigned, mail && !assigned ? DefaultBrowser.MailHandlerName : null);
+            }
+            var status = Status();
+            var (assigned, handler) = status;
+            var (icon, detail) = RowPresentation(title);
+            if (assigned) detail = mail ? "Email links from other apps open here" : "Search is the default browser on this PC";
+            else if (handler != null) detail = $"Email links from other apps go to {handler} now";
+            var words = mail ? "email mailto webmail Gmail Outlook Fastmail Proton Mail default email handler" : "default browser";
+            if (!Found($"{title} {detail} {name} Windows Default apps {words}")) return;
             FrameworkElement control = assigned
                 ? new Border { Width = 24, Child = Symbols.Draw("checkmark", "Ink", 12) }
                 : Design.Button(Design.Text("Make default"), name, () => OpenDefaultApps(mail));
             if (assigned)
                 AutomationProperties.SetName(control, mail ? "Search is the default email handler" : "Search is the default browser");
-            // Windows owns the chooser. Re-read the association on return,
-            // including when the user closed Settings without making a change.
             void Activated(object? sender, EventArgs args)
             {
-                if (control.IsVisible && assigned != IsDefault()) Render();
+                if (control.IsVisible && status != Status()) Render();
             }
             control.Loaded += (_, _) => browser.Activated += Activated;
             control.Unloaded += (_, _) => browser.Activated -= Activated;
-            Row(title, control, primary: !assigned);
+            Row(title, control, primary: !assigned, presentation: (icon, detail));
         }
 
         void Button(string title, string name, Action action)
@@ -1614,6 +1621,9 @@ internal sealed partial class WpfSettings : UserControl
         {
             if (mail) DefaultBrowser.OpenMailPicker();
             else DefaultBrowser.OpenPicker();
+            if (!app.IsTest)
+                message.Text = mail ? "Choose Search for MAILTO in Windows Default apps." :
+                    "Choose Search for web links in Windows Default apps.";
         }
         catch (Exception error) when (error is UnauthorizedAccessException or IOException or
                                       InvalidOperationException or System.ComponentModel.Win32Exception)
