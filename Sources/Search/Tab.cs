@@ -77,7 +77,7 @@ internal sealed partial class TabPage : IDisposable
         runtimeProfile = inheritedProfile ?? (tab.Private ? "Private-" + tab.Id.ToString("N") : Profile);
         navigateWhenReady = !popup;
         pendingRestore = tab.ScrollX != 0 || tab.ScrollY != 0;
-        control.AllowExternalDrop = false;
+        AttachDownloadDrops();
         control.DefaultBackgroundColor = Design.WebBackground(app.Prefs.Look);
         control.GotKeyboardFocus += (_, _) => this.owner.PageFocused(this);
         control.MouseDown += (_, _) =>
@@ -460,11 +460,6 @@ internal sealed partial class TabPage : IDisposable
         navigateWhenReady = true;
         if (AwaitingReload) _ = StartAsync();
         else if (Core is not null && initialization?.IsCompletedSuccessfully == true) Go(url);
-    }
-
-    internal void AcceptFileDrop(bool enabled)
-    {
-        if (!disposed) control.AllowExternalDrop = enabled;
     }
 
     private async void Go(Uri url)
@@ -1053,6 +1048,7 @@ internal sealed partial class TabPage : IDisposable
         DetachSwipe();
         ResetWebMIDI();
         DetachPullRequestStatus();
+        if (downloadDropTarget != null) AcceptFileDrop(false);
         disposed = true;
         siteDiscovery?.Cancel();
         ClearLinkDestination();

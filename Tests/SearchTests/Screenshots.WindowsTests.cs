@@ -78,5 +78,61 @@ internal static partial class SmokeTest
                 "The new screenshot was missed when its containing folder was renamed into place.");
             Check(recorded.Count == 3, "Moving a folder into place skips captures made before watching started.");
         }
+
+        await CheckScreenshotSetting(app, root, token);
+    }
+
+    private static async Task CheckScreenshotSetting(App app, string root, CancellationToken token)
+    {
+        Check(app.IsTest, "Screenshot settings use a disposable profile.");
+        var prefs = app.Prefs;
+        var saved = (prefs.ScreenshotsInDownloads, prefs.ScreenshotFolder, prefs.Welcomed);
+        var profile = "Profile-" + Guid.NewGuid().ToString("N");
+        var space = new Workspace { Profile = profile };
+        prefs.Welcomed = true;
+        var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] }, show: false);
+        try
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, "alternate")).FullName;
+            var alternate = Directory.CreateDirectory(Path.Combine(root, "changed")).FullName;
+            var old = Path.Combine(folder, "Screenshot (21).png");
+            File.WriteAllBytes(old, [1]);
+            prefs.ScreenshotFolder = folder + Path.DirectorySeparatorChar;
+            prefs.ScreenshotsInDownloads = true;
+            app.PreferencesChanged();
+            Check(app.ScreenshotDownloadsFolder(prefs.ScreenshotFolder) == folder && app.ScreenshotWatchError == null,
+                "The setting uses the normalized alternate capture folder.");
+            Check(app.ScreenshotDownloadsFolder(Path.GetDirectoryName(app.DataPath)) == Path.Combine(app.DataPath, "screenshots"),
+                "A test cannot configure the watcher outside its disposable data directory.");
+            var first = Path.Combine(folder, "Screenshot (22).png");
+            File.WriteAllBytes(first, [2]);
+            await Poll(() => window.Library.Downloads.FirstOrDefault(item => item.Path == first), token,
+                "The alternate folder's screenshot was not listed in the front profile.");
+
+            var alreadyThere = Path.Combine(alternate, "Screenshot (23).png");
+            File.WriteAllBytes(alreadyThere, [3]);
+            prefs.ScreenshotFolder = alternate;
+            app.PreferencesChanged();
+            File.WriteAllBytes(Path.Combine(folder, "Screenshot (24).png"), [4]);
+            var second = Path.Combine(alternate, "Screenshot (25).png");
+            File.WriteAllBytes(second, [5]);
+            var capture = await Poll(() => window.Library.Downloads.FirstOrDefault(item => item.Path == second), token,
+                "The setting did not follow the newly selected capture folder.");
+            Check(capture.IsScreenshot && capture.Url.Length == 0 &&
+                window.Library.Downloads.Select(item => item.Path).SequenceEqual([second, first]),
+                "Changing the capture folder lists only new arrivals and keeps their original paths.");
+
+            prefs.ScreenshotsInDownloads = false;
+            app.PreferencesChanged();
+            File.WriteAllBytes(Path.Combine(alternate, "Screenshot (26).png"), [6]);
+            await Task.Delay(350, token);
+            Check(window.Library.Downloads.Count == 2, "Turning the setting off stops new captures.");
+        }
+        finally
+        {
+            (prefs.ScreenshotsInDownloads, prefs.ScreenshotFolder, prefs.Welcomed) = saved;
+            app.PreferencesChanged();
+            window.CloseRequested();
+        }
     }
 }

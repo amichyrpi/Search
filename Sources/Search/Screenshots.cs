@@ -197,13 +197,31 @@ internal sealed partial class App
 
     internal string ScreenshotDownloadsFolder(string? folderOverride = null)
     {
-        if (IsTest) return Path.Combine(DataPath, "screenshots");
         if (folderOverride is not null && Path.IsPathFullyQualified(folderOverride))
         {
-            try { return Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderOverride)); }
-            catch (Exception error) when (error is ArgumentException or IOException) { }
+            try
+            {
+                var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderOverride));
+                if (!IsTest || IsTestScreenshotFolder(folder)) return folder;
+            }
+            catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException) { }
         }
-        return Path.TrimEndingDirectorySeparator(WindowsFolders.Screenshots);
+        return IsTest ? Path.Combine(DataPath, "screenshots") :
+            Path.TrimEndingDirectorySeparator(WindowsFolders.Screenshots);
+    }
+
+    private bool IsTestScreenshotFolder(string folder)
+    {
+        var root = Path.TrimEndingDirectorySeparator(DataPath) + Path.DirectorySeparatorChar;
+        if (!folder.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return false;
+        for (var directory = new DirectoryInfo(folder); directory != null; directory = directory.Parent)
+        {
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(directory.FullName); }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { continue; }
+            if (attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+        }
+        return true;
     }
 
     private void ConfigureScreenshotDownloads(string? folderOverride = null)

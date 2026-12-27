@@ -1,7 +1,13 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Wpf;
 
 namespace Search.Windows;
 
@@ -41,8 +47,9 @@ internal static partial class SmokeTest
         var repeats = new List<Download>();
         app.Fetches.ConfirmRepeatForTest = file =>
         {
+            var answer = CheckDownloadRepeatDialog(second, file, "Cancel");
             repeats.Add(file);
-            return DownloadRepeat.Cancel;
+            return answer;
         };
         try
         {
@@ -82,6 +89,11 @@ internal static partial class SmokeTest
                 "Both profiles save the exact payload and finishing preserves the history deletion.");
             Check(!CopyMenu(first, firstProfile, "Completed"), "The completed row keeps the address hidden.");
 
+            await CheckNativeDownloadDrops(second, secondPage, secondFile, root.FullName, token);
+            Check(CheckDownloadRepeatDialog(second, secondFile, "Show in File Explorer") == DownloadRepeat.Reveal &&
+                CheckDownloadRepeatDialog(second, secondFile, "Download Again") == DownloadRepeat.Again &&
+                CheckDownloadRepeatDialog(second, secondFile, null) == DownloadRepeat.Cancel,
+                "The repeat dialog returns the chosen action and closing it cancels.");
             StartDownload(secondPage, origin, "/shared.bin");
             await Poll(() => repeats.FirstOrDefault(), token, "A kept file in the same profile should prompt.");
             Check(repeats.Single() == secondFile &&
@@ -288,5 +300,179 @@ internal static partial class SmokeTest
                 catch (Exception error) when (error is IOException or SocketException) { }
             }
         }
+    }
+
+    private static DownloadRepeat CheckDownloadRepeatDialog(BrowserWindow owner, Download file, string? action)
+    {
+        Exception? failure = null;
+        var observed = false;
+        var inspect = owner.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+        {
+            var dialog = owner.OwnedWindows.OfType<Window>().SingleOrDefault(window => window.IsVisible);
+            try
+            {
+                Check(dialog is { ShowInTaskbar: false } && dialog.Owner == owner &&
+                    VisualChildren(dialog).OfType<TextBlock>().Any(label => label.Text.Contains(file.Name, StringComparison.Ordinal)),
+                    "The visible repeat dialog belongs to the downloading window and identifies its file.");
+                var buttons = VisualChildren(dialog!).OfType<Button>().ToDictionary(AutomationProperties.GetName);
+                Check(buttons["Cancel"].IsCancel, "The repeat dialog gives Escape the Cancel action.");
+                observed = true;
+                if (action == null) dialog!.Close();
+                else ((IInvokeProvider)new ButtonAutomationPeer(buttons[action]).GetPattern(PatternInterface.Invoke)).Invoke();
+            }
+            catch (Exception error)
+            {
+                failure = error;
+                dialog?.Close();
+            }
+        });
+        var answer = owner.AskDownloadAgain(file);
+        inspect.Abort();
+        if (failure != null) throw new InvalidOperationException("The repeat download dialog fixture failed.", failure);
+        Check(observed, "The repeat download dialog did not enter its modal loop.");
+        return answer;
+    }
+
+    private static async Task CheckNativeDownloadDrops(BrowserWindow browser, TabPage page, Download file,
+        string folder, CancellationToken token)
+    {
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=");
+        var path = Path.Combine(folder, "Capture d’écran (10).png");
+        await File.WriteAllBytesAsync(path, png, token);
+        var screenshot = Screenshots.Record(path);
+        var web = VisualChildren(page.View).OfType<WebView2CompositionControl>().Single();
+        await page.Execute("""
+            document.body.innerHTML = '<div id="drop-zone" style="position:fixed;inset:0 0 50%"></div>' +
+                '<input type="file" id="file-input" style="position:fixed;inset:50% 0 0;width:100%;height:50%">';
+            const read = async file => {
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                return [file.name, bytes.length, bytes[0], bytes[bytes.length - 1]];
+            };
+            const zone = document.querySelector('#drop-zone');
+            window.dragEvents = [];
+            for (const type of ['dragenter', 'dragover', 'drop']) {
+                document.addEventListener(type, event => window.dragEvents.push(type + ':' + event.target.id), true);
+            }
+            zone.addEventListener('dragover', event => event.preventDefault());
+            zone.addEventListener('drop', async event => {
+                event.preventDefault();
+                window.dropped = await read(event.dataTransfer.files[0]);
+            });
+            document.querySelector('#file-input').addEventListener('change', async event => {
+                window.picked = await read(event.target.files[0]);
+            });
+            """).WaitAsync(token);
+        await Idle(browser, token);
+
+        Check(!web.AllowExternalDrop && web.IsVisible && web.ActualWidth > 0 && web.ActualHeight > 0,
+            "The live composition view starts with outside drops disabled.");
+        browser.DragDownload(web, file, data =>
+        {
+            Check(web.AllowExternalDrop, "A Search download drag temporarily enables its page drop targets.");
+            DeliverDownloadDrop(web, new Point(web.ActualWidth / 2, web.ActualHeight / 4), data);
+        });
+        Check(!web.AllowExternalDrop, "Dropping a completed download restores the page's normal drop policy.");
+        await CheckPageDrop("window.dropped", file.Name, SlowDownload);
+
+        browser.DragDownload(web, screenshot, data =>
+            DeliverDownloadDrop(web, new Point(web.ActualWidth / 2, web.ActualHeight * .75), data));
+        await CheckPageDrop("window.picked", screenshot.Name, png);
+
+        var target = new Border { Background = Brushes.Transparent, AllowDrop = true };
+        var receivingWindow = new Window
+        {
+            ShowInTaskbar = false, ShowActivated = false, Width = 260, Height = 160, Content = target,
+            WindowStartupLocation = WindowStartupLocation.Manual, Top = -30000, Left = -30000
+        };
+        string[]? received = null;
+        target.DragOver += (_, args) =>
+        {
+            args.Effects = DragDropEffects.Copy;
+            args.Handled = true;
+        };
+        target.Drop += (_, args) => received = args.Data.GetData(DataFormats.FileDrop) as string[];
+        receivingWindow.Show();
+        try
+        {
+            receivingWindow.UpdateLayout();
+            browser.DragDownload(web, screenshot, data =>
+                DeliverDownloadDrop(target, new Point(target.ActualWidth / 2, target.ActualHeight / 2), data));
+            Check(received is [var original] && original == screenshot.Path && File.ReadAllBytes(original).SequenceEqual(png),
+                "A separate native window receives the screenshot's original path and bytes as a Windows file drop.");
+        }
+        finally { receivingWindow.Close(); }
+
+        async Task CheckPageDrop(string result, string name, byte[] bytes)
+        {
+            for (var attempt = 0; attempt < 100; attempt++)
+            {
+                var json = await page.Execute(result + " ?? null").WaitAsync(token);
+                if (json is not (null or "null"))
+                {
+                    using var response = System.Text.Json.JsonDocument.Parse(json);
+                    var values = response.RootElement;
+                    Check(values[0].GetString() == name && values[1].GetInt32() == bytes.Length &&
+                        values[2].GetInt32() == bytes[0] && values[3].GetInt32() == bytes[^1],
+                        "WebView2 received the name and contents of the dropped local file.");
+                    return;
+                }
+                await Task.Delay(50, token);
+            }
+            throw new InvalidOperationException($"WebView2 did not receive {result}; " +
+                $"AllowDrop={web.AllowDrop}; events={await page.Execute("window.dragEvents").WaitAsync(token)}.");
+        }
+    }
+
+    // Invoke the WPF window's OLE target with the same IDataObject a native drag supplies.
+    // This exercises WPF hit-testing and WebView2 without moving the system pointer.
+    private static void DeliverDownloadDrop(FrameworkElement element, Point position, DataObject data)
+    {
+        var host = (HwndSource)PresentationSource.FromVisual(element);
+        var type = typeof(DragDrop).Assembly.GetType("System.Windows.OleDropTarget", throwOnError: true)!;
+        var target = Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+            binder: null, args: [host.Handle], culture: null)!;
+        var contract = type.GetInterfaces().Single(item => item.Name == "IOleDropTarget");
+        var point = element.PointToScreen(position);
+        var root = (UIElement)host.RootVisual;
+        var hit = root.InputHitTest(root.PointFromScreen(point));
+        Check(hit == element || hit is DependencyObject child && element.IsAncestorOf(child),
+            $"The simulated drop point hits the fixture's target (hit {hit}, wanted {element}).");
+        var screenPosition = (long)(int)point.Y << 32 | (uint)(int)point.X;
+        const int leftButton = 1;
+        const int copy = (int)DragDropEffects.Copy;
+        Call("OleDragEnter", [(System.Runtime.InteropServices.ComTypes.IDataObject)data, leftButton, screenPosition, copy]);
+        try
+        {
+            var ready = new DispatcherFrame();
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+            Exception? failure = null;
+            var accepted = false;
+            var attempts = 0;
+            timer.Tick += (_, _) =>
+            {
+                try
+                {
+                    object[] over = [leftButton, screenPosition, copy];
+                    Call("OleDragOver", over);
+                    accepted = ((int)over[^1] & copy) != 0;
+                }
+                catch (Exception error) { failure = error; }
+                if (accepted || failure != null || ++attempts == 40) ready.Continue = false;
+            };
+            timer.Start();
+            try { Dispatcher.PushFrame(ready); }
+            finally { timer.Stop(); }
+            if (failure != null) throw new InvalidOperationException("The native target could not update the drag.", failure);
+            Check(accepted, "The native target did not accept a file copy.");
+            Call("OleDrop", [(System.Runtime.InteropServices.ComTypes.IDataObject)data, 0, screenPosition, copy]);
+        }
+        catch
+        {
+            Call("OleDragLeave", []);
+            throw;
+        }
+
+        void Call(string method, object[] arguments) => Check((int)contract.GetMethod(method)!.Invoke(target, arguments)! == 0,
+            "The native drop target failed " + method + ".");
     }
 }

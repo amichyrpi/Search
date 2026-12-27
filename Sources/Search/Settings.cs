@@ -483,9 +483,10 @@ internal sealed partial class WpfSettings : UserControl
                         var choices = new StackPanel { Orientation = Orientation.Horizontal };
                         choices.Children.Add(Design.ActionPill("Change…", "Change Screenshots folder", () =>
                         {
-                            using var picker = new Forms.FolderBrowserDialog { Description = "Screenshots folder", SelectedPath = folder };
-                            if (picker.ShowDialog() != Forms.DialogResult.OK) return;
-                            Prefs.ScreenshotFolder = picker.SelectedPath;
+                            if (app.IsTest) return;
+                            var picker = new OpenFolderDialog { Title = "Screenshots folder", InitialDirectory = folder };
+                            if (picker.ShowDialog(browser) != true) return;
+                            Prefs.ScreenshotFolder = picker.FolderName;
                             Changed();
                             Render();
                         }));

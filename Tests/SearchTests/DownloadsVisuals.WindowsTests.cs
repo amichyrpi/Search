@@ -1,4 +1,5 @@
 using System.Windows.Automation;
+using System.Windows.Media.Imaging;
 
 namespace Search.Windows;
 
@@ -75,7 +76,10 @@ internal static partial class SmokeTest
                 VisualChildren(list).OfType<Button>().All(button => !button.Focusable),
                 "The instant floating card uses the page's rounded edge and keeps keyboard focus.");
             if (!SystemParameters.HighContrast)
+            {
                 Check(card.Background is SolidColorBrush { Color.R: 0x19 }, "The floating card inherits the dark palette.");
+                CheckDownloadsShadow(card);
+            }
 
             var missing = Path.Combine(app.DataPath, "windows-downloads-visual-fixture");
             void Keep(int index) => history.Add(index == 0 ? Screenshots.Record(missing) :
@@ -219,6 +223,7 @@ internal static partial class SmokeTest
                     (cardBounds.Top + cardBounds.Height / 2 < area.ActualHeight / 2) == high &&
                     !doorBounds.IntersectsWith(cardBounds),
                     $"At width {width}, the Downloads card must follow the visible button. Button {doorBounds}, card {cardBounds}.");
+                if (!SystemParameters.HighContrast) CheckDownloadsShadow((CardEdge)List().Parent);
                 window.RunShortcut(Key.Escape, ModifierKeys.None);
             }
             prefs.SidebarWidth = 280;
@@ -261,6 +266,25 @@ internal static partial class SmokeTest
             history.Clear();
             window.CloseRequested();
         }
+    }
+
+    private static void CheckDownloadsShadow(CardEdge card)
+    {
+        var layer = (Canvas)card.Parent;
+        var width = (int)Math.Ceiling(layer.ActualWidth);
+        var height = (int)Math.Ceiling(layer.ActualHeight);
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(layer);
+        var pixels = new byte[width * height * 4];
+        bitmap.CopyPixels(pixels, width * 4, 0);
+        byte Alpha(int x, int y) => pixels[(y * width + x) * 4 + 3];
+        var bounds = new Rect(card.TranslatePoint(default, layer), card.RenderSize);
+        var center = (int)(bounds.Left + bounds.Width / 2);
+        var below = (int)Math.Ceiling(bounds.Bottom) + 2;
+        Check(below < height && Alpha(center, below) > 2, "The rendered card has a visible shadow outside its bottom edge.");
+        var maximum = Enumerable.Range(0, width).Max(x => Math.Max(Alpha(x, 0), Alpha(x, height - 1)));
+        maximum = Math.Max(maximum, Enumerable.Range(0, height).Max(y => Math.Max(Alpha(0, y), Alpha(width - 1, y))));
+        Check(maximum <= 2, $"The rendered shadow fades before the window edges (edge alpha {maximum}, card {bounds}).");
     }
 
     private static void CheckDownloadsPlacement()
