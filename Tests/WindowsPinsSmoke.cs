@@ -160,19 +160,30 @@ internal static partial class SmokeTest
               anchor.style.cssText = 'position:fixed;inset:0;z-index:9999;background:linear-gradient(to right,#203080,#80b0ff)';
               anchor.textContent = 'Open article';
               document.body.appendChild(anchor);
+              requestAnimationFrame(() => requestAnimationFrame(() => {
+                anchor.dataset.painted = 'yes';
+              }));
             })()
             """);
         // The DOM can be ready before WebView2 has presented its first frame to WPF.
         Check(window.IsVisible && !window.IsTucked && window.WindowState != WindowState.Minimized,
             "The pinned page has a visible browser window for composition.");
-        for (var n = 0; n < 60; n++)
+        // The script may complete before the new anchor has reached the compositor.
+        // Confirm the link is actually under the test pointer before sampling frames.
+        const string ready = "document.elementFromPoint(25, 25)?.closest('a')?.dataset.painted === 'yes'";
+        for (var n = 0; n < 100 && await page.Execute(ready).WaitAsync(token) != "true"; n++)
+            await Task.Delay(50, token);
+        Check(await page.Execute(ready).WaitAsync(token) == "true",
+            "The pinned link completed two animation frames and accepts pointer input.");
+        for (var n = 0; n < 100; n++)
         {
             page.RememberPreview();
             if (page.PreviewImage is { } preview && HasGradient(preview)) break;
-            await Task.Delay(35, token);
+            await Task.Delay(50, token);
         }
         Check(page.PreviewImage is { } rendered && HasGradient(rendered),
-            "The pinned page presented its gradient before switching tabs.");
+            $"The pinned page presented its gradient before switching tabs. Visible={page.View.IsVisible}, " +
+            $"loading={page.Loading}, active={window.Active == home}, preview={page.PreviewImage?.PixelWidth}x{page.PreviewImage?.PixelHeight}.");
         // A WPF frame can supersede an in-flight browser fallback. Explicitly
         // request another preview before the first capture completes.
         var firstCapture = page.CaptureBrowserPreview();
