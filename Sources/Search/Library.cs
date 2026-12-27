@@ -17,7 +17,30 @@ public record SitePreferences
     public List<string> Hidden { get; set; } = [];
 }
 
-public sealed partial class Library
+public class ExtensionCatalog
+{
+    public Dictionary<string, string> ExtensionFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, ExtensionEntry> ExtensionPages { get; set; } = new(StringComparer.Ordinal);
+    public string[] ExtensionPinOrder { get; set; } = [];
+
+    public string[] PinnedExtensionIds() => ExtensionPins.Ordered(
+        ExtensionPages.Where(pair => pair.Value.Pinned).Select(pair => pair.Key).ToArray(), ExtensionPinOrder);
+
+    public void PinExtension(string id, bool pin)
+    {
+        if (!ExtensionPages.TryGetValue(id, out var entry)) return;
+        ExtensionPinOrder = ExtensionPins.Pinning(id, pin, PinnedExtensionIds());
+        entry.Pinned = pin;
+    }
+
+    public void ForgetExtension(string id)
+    {
+        ExtensionPages.Remove(id);
+        ExtensionPinOrder = PinnedExtensionIds();
+    }
+}
+
+public sealed partial class Library : ExtensionCatalog
 {
     public string? ProfileLabel { get; set; }
     public List<SpacesExport.Pin> SharedPins { get; set; } = [];
@@ -41,24 +64,16 @@ public sealed partial class Library
         if (LearnedSearches.Count > SiteSearch.MaximumLearned)
             LearnedSearches.RemoveRange(0, LearnedSearches.Count - SiteSearch.MaximumLearned);
     }
-    public Dictionary<string, string> ExtensionFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-    public Dictionary<string, ExtensionEntry> ExtensionPages { get; set; } = new(StringComparer.Ordinal);
-    public string[] ExtensionPinOrder { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, ExtensionCatalog>? SeparateExtensionStores { get; set; }
 
-    public string[] PinnedExtensionIds() => ExtensionPins.Ordered(
-        ExtensionPages.Where(pair => pair.Value.Pinned).Select(pair => pair.Key).ToArray(), ExtensionPinOrder);
-
-    public void PinExtension(string id, bool pin)
+    public ExtensionCatalog ExtensionsFor(string profile, string store)
     {
-        if (!ExtensionPages.TryGetValue(id, out var entry)) return;
-        ExtensionPinOrder = ExtensionPins.Pinning(id, pin, PinnedExtensionIds());
-        entry.Pinned = pin;
-    }
-
-    public void ForgetExtension(string id)
-    {
-        ExtensionPages.Remove(id);
-        ExtensionPinOrder = PinnedExtensionIds();
+        if (profile.Equals(store, StringComparison.OrdinalIgnoreCase)) return this;
+        SeparateExtensionStores ??= new(StringComparer.Ordinal);
+        if (!SeparateExtensionStores.TryGetValue(store, out var catalog))
+            SeparateExtensionStores[store] = catalog = new();
+        return catalog;
     }
 
     public SitePreferences Site(Uri uri)

@@ -6,14 +6,16 @@ namespace Search.Windows;
 
 internal sealed partial class App
 {
-    internal void ExtensionsChanged(Library library)
+    internal ExtensionCatalog ExtensionLibrary(string profile, string store) => Library(profile).ExtensionsFor(profile, store);
+
+    internal void ExtensionsChanged(ExtensionCatalog library)
     {
-        foreach (var window in windows.Where(window => !window.IsClosed && window.Library == library).ToArray())
+        foreach (var window in windows.Where(window => !window.IsClosed && window.CurrentExtensions == library).ToArray())
             window.RefreshExtensionViews();
         Dirty();
     }
 
-    internal void RegisterExtension(Library library, CoreWebView2BrowserExtension extension, string folder)
+    internal void RegisterExtension(ExtensionCatalog library, CoreWebView2BrowserExtension extension, string folder)
     {
         var path = Path.Combine(folder, "manifest.json");
         var entry = new ExtensionEntry(Address.Clean(extension.Name), null, null, null);
@@ -35,6 +37,7 @@ internal sealed partial class App
 
 internal sealed partial class BrowserWindow
 {
+    internal ExtensionCatalog CurrentExtensions => app.ExtensionLibrary(CurrentProfile, CurrentSignInStore);
     private bool ExtensionButtonsVisible => !PrivateWindow && !Transient && Active?.Private != true;
     private bool AddressInColumn => !top && !icons && Prefs.AlwaysShowAddress && !Prefs.AddressAbovePage;
     private bool PinnedAtAddress => AddressInColumn && Prefs.ExtensionsAtAddress && ExtensionButtonsVisible;
@@ -55,7 +58,7 @@ internal sealed partial class BrowserWindow
     private IEnumerable<Button> PinnedExtensions()
     {
         if (!ExtensionButtonsVisible) yield break;
-        var library = Library;
+        var library = CurrentExtensions;
         var buttons = new List<(string Id, Button View)>();
         foreach (var id in library.PinnedExtensionIds())
         {
@@ -89,7 +92,7 @@ internal sealed partial class BrowserWindow
                 if (!drag.End()) return;
                 args.Handled = true;
                 button.ReleaseMouseCapture();
-                if (!ExtensionButtonsVisible || library != Library) return;
+                if (!ExtensionButtonsVisible || library != CurrentExtensions) return;
                 var index = buttons.FindIndex(item => new Rect(item.View.RenderSize).Contains(args.GetPosition(item.View)));
                 if (index < 0) return;
                 library.ExtensionPinOrder = ExtensionPins.Moving(id, index, buttons.Select(item => item.Id).ToArray(),
@@ -117,10 +120,11 @@ internal sealed partial class BrowserWindow
 
     private void PinExtension(string id, ExtensionEntry entry, bool pin)
     {
-        if (!ReferenceEquals(Library.ExtensionPages.GetValueOrDefault(id), entry)) return;
-        Library.PinExtension(id, pin);
+        var library = CurrentExtensions;
+        if (!ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry)) return;
+        library.PinExtension(id, pin);
         DismissOverlay();
-        app.ExtensionsChanged(Library);
+        app.ExtensionsChanged(library);
     }
 
     private void OpenExtension(string id, ExtensionEntry entry, FrameworkElement? anchor)
@@ -134,12 +138,12 @@ internal sealed partial class BrowserWindow
     private async void ShowExtensions(FrameworkElement? anchor)
     {
         if (!ExtensionButtonsVisible) { ShowSettingsCategory("Extensions"); return; }
-        var library = Library;
+        var library = CurrentExtensions;
         try
         {
             if (await BrowserProfile() is not { } profile) return;
             var installed = await profile.GetBrowserExtensionsAsync();
-            if (closed || !ExtensionButtonsVisible || library != Library) return;
+            if (closed || !ExtensionButtonsVisible || library != CurrentExtensions) return;
             DismissOverlay();
             var list = new StackPanel();
             list.Children.Add(Design.Text("Extensions", "Ink", 15));

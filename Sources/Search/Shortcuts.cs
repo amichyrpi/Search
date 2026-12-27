@@ -797,6 +797,7 @@ internal sealed partial class BrowserWindow
             (Prefs.ShowBookmarksBar ? "Hide bookmarks bar" : "Show bookmarks bar", () => ExecuteCommand("bookmarks.bar")),
             ("Bookmarks", () => ShowLibrary(LibraryPage.Bookmarks)),
             ("History", () => ShowLibrary(LibraryPage.History)),
+            ("Bring Things Over…", BringThingsOver),
             ("Import History…", ImportHistory),
             ("Export History…", ExportHistory),
             ("Clear History…", ShowClearHistory),

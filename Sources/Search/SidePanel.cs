@@ -40,16 +40,16 @@ internal sealed partial class BrowserWindow
     internal async Task ShowExtension(string id, bool side, FrameworkElement? anchor = null, bool options = false)
     {
         if (closed || PrivateWindow || Active?.Private == true || Transient ||
-            !Library.ExtensionPages.TryGetValue(id, out var entry) || !entry.Enabled) return;
+            !CurrentExtensions.ExtensionPages.TryGetValue(id, out var entry) || !entry.Enabled) return;
         var path = options ? entry.Options : side ? entry.Panel : entry.Popup;
         if (ExtensionEntry.Page(id, path) is not { } address) return;
-        var profile = CurrentProfile;
+        var profile = CurrentSignInStore;
         try
         {
             if (await BrowserProfile() is not { } runtime ||
                 !(await runtime.GetBrowserExtensionsAsync()).Any(item => item.Id == id && item.IsEnabled) ||
-                closed || PrivateWindow || CurrentProfile != profile || Active?.Private == true ||
-                Library.ExtensionPages.GetValueOrDefault(id) != entry) return;
+                closed || PrivateWindow || CurrentSignInStore != profile || Active?.Private == true ||
+                CurrentExtensions.ExtensionPages.GetValueOrDefault(id) != entry) return;
             DismissOverlay();
             if (side && extensionPanel?.Id == id && extensionPanel.Address == address)
             {
@@ -115,8 +115,8 @@ internal sealed partial class BrowserWindow
         internal Uri Address => address;
         internal WebView2CompositionControl Control { get; } = new() { AllowExternalDrop = false };
         internal Action<PopupSize>? OnSize { get; set; }
-        internal bool StillEnabled => !disposed && !owner.closed && owner.CurrentProfile == profile &&
-            owner.Active?.Private != true && entry.Enabled && ReferenceEquals(owner.Library.ExtensionPages.GetValueOrDefault(id), entry);
+        internal bool StillEnabled => !disposed && !owner.closed && owner.CurrentSignInStore == profile &&
+            owner.Active?.Private != true && entry.Enabled && ReferenceEquals(owner.CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry);
 
         internal async Task Start(CoreWebView2Environment environment)
         {

@@ -10,7 +10,7 @@ internal static class ExtensionSiteAccessView
     internal const string Title = "Site access and compatibility";
     internal const string ProfileControl = "WebView2 manages website permissions. Search can enable or disable this extension for the entire profile.";
 
-    internal static ExtensionSiteAccess? Manifest(Library library, string id)
+    internal static ExtensionSiteAccess? Manifest(ExtensionCatalog library, string id)
     {
         if (library.ExtensionPages.GetValueOrDefault(id)?.SiteAccess is { } saved) return saved;
         if (!library.ExtensionFolders.TryGetValue(id, out var folder)) return null;
@@ -110,7 +110,7 @@ internal static class ExtensionSiteAccessView
 
 internal sealed partial class WpfSettings
 {
-    private static void AddExtensionSiteAccess(StackPanel host, Library library, CoreWebView2BrowserExtension extension)
+    private static void AddExtensionSiteAccess(StackPanel host, ExtensionCatalog library, CoreWebView2BrowserExtension extension)
     {
         var id = extension.Id;
         var expander = new Expander
@@ -132,14 +132,14 @@ internal sealed partial class BrowserWindow
     internal async void ShowExtensionSiteAccess(string id, FrameworkElement? anchor = null)
     {
         if (!ExtensionButtonsVisible) return;
-        var library = Library;
+        var library = CurrentExtensions;
         var tab = Active;
         var url = tab?.Url;
         try
         {
             if (await BrowserProfile() is not { } profile) return;
             var installed = await profile.GetBrowserExtensionsAsync();
-            if (closed || !ExtensionButtonsVisible || Library != library || Active != tab || tab?.Url != url) return;
+            if (closed || !ExtensionButtonsVisible || CurrentExtensions != library || Active != tab || tab?.Url != url) return;
             if (installed.FirstOrDefault(extension => extension.Id == id) is not { } extension) return;
 
             Uri.TryCreate(url, UriKind.Absolute, out var page);

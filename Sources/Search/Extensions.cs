@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
@@ -194,31 +195,38 @@ internal sealed partial class BrowserWindow
             page.StillOnStoreListing(id, revision);
 
         if (!IsActive || !StillHere() || page.Core is not { } core) return;
-        var key = (page.RuntimeProfile, id);
-        if (!app.StoreInstalls.Add(key)) return;
+        await AddStoreExtension(core.Profile, app.ExtensionLibrary(page.Profile, page.RuntimeProfile), id, this, StillHere,
+            () => IsActive, Status);
+    }
 
-        var library = app.Library(page.Profile);
+    private async Task<bool> AddStoreExtension(CoreWebView2Profile profile, ExtensionCatalog library, string id, Window owner,
+        Func<bool> stillHere, Func<bool> canConfirm, Action<string> status)
+    {
+        if (profile.IsInPrivateModeEnabled || !stillHere()) return false;
+        var key = (profile.ProfileName, id);
+        if (!app.StoreInstalls.Add(key)) return false;
+
         var directory = Path.Combine(app.DataPath, "Extensions");
         string? install = null;
         try
         {
-            var profile = core.Profile;
             var installed = await profile.GetBrowserExtensionsAsync();
-            if (!StillHere()) return;
+            if (!stillHere()) return false;
             if (installed.Any(extension => extension.Id == id))
             {
-                Status("This extension is already installed in the current profile.");
-                return;
+                status("This extension is already installed in the selected profile.");
+                return false;
             }
 
-            Status("Downloading extension…");
+            status("Downloading extension…");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var package = await ExtensionStore.Fetch(id, app.Runtime.BrowserVersionString, timeout.Token);
-            if (!StillHere()) return;
+            if (!stillHere()) return false;
             install = await Task.Run(() => package.Unpack(directory), timeout.Token);
             var (name, access) = ExtensionStore.Manifest(install);
-            if (!IsActive || !StillHere() || MessageBox.Show(this, $"Add {name}?\n\n{access}", "Search",
-                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes || !StillHere()) return;
+            if (!canConfirm() || !stillHere() || MessageBox.Show(owner, $"Add {name}?\n\n{access}", "Search",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes || !stillHere())
+                return false;
 
             var extension = await profile.AddBrowserExtensionAsync(install);
             if (!string.Equals(extension.Id, id, StringComparison.Ordinal))
@@ -229,12 +237,14 @@ internal sealed partial class BrowserWindow
             library.ExtensionFolders[id] = install;
             app.RegisterExtension(library, extension, install);
             install = null;
-            if (StillHere()) Status(extension.Name + " installed.");
+            if (stillHere()) status(extension.Name + " installed.");
+            return true;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException or
             JsonException or InvalidOperationException or OperationCanceledException or COMException)
         {
-            if (StillHere()) Status(error is OperationCanceledException ? "The extension download timed out." : error.Message);
+            if (stillHere()) status(error is OperationCanceledException ? "The extension download timed out." : error.Message);
+            return false;
         }
         finally
         {

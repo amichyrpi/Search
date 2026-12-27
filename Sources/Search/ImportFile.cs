@@ -170,7 +170,11 @@ public static class ImportFile
             var copy = Path.Combine(folder.FullName, "places.sqlite");
             foreach (var suffix in new[] { "", "-wal", "-shm" })
             {
-                if (suffix.Length != 0 && !File.Exists(path + suffix)) continue;
+                if (suffix.Length != 0)
+                {
+                    try { _ = File.GetAttributes(path + suffix); }
+                    catch (FileNotFoundException) { continue; }
+                }
                 using var input = Open(path + suffix, 2L << 30);
                 using var target = new FileStream(copy + suffix, FileMode.CreateNew, FileAccess.Write);
                 var remaining = input.Length;

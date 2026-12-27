@@ -419,7 +419,13 @@ internal sealed partial class WpfSettings : UserControl
                     "mailto webmail default mail app Gmail Outlook Fastmail Proton Mail");
                 if (Prefs.EmailLinks != Webmail.WindowsDefault)
                     DefaultAction("Make Search open email links", mail: true);
-                Button("Bring things over", "Bring Things Over…", () => { search.Text = "import"; FocusSearch(); });
+                if (MatchRow("Bring things over", "general.import import browser migrate chrome firefox arc zen open tabs extensions export settings"))
+                {
+                    var bring = Design.Button(Design.Text("Bring Things Over…"), "Bring Things Over…",
+                        browser.BringThingsOver, "Tile");
+                    AutomationProperties.SetAutomationId(bring, "general.import");
+                    Row("Bring things over", bring);
+                }
                 if (Found("Page refresh rate Pages at 120 Hz Never On power Always display pages.120"))
                 {
                     var mode = Design.Segmented(FrameRate.Title, ["Never", "On power", "Always"],
@@ -790,7 +796,13 @@ internal sealed partial class WpfSettings : UserControl
                         "Import Arc sidebar", () => browser.ImportSpaces(false)));
                 Section("Spaces and profiles", "rectangle.3.group");
                 Toggle("Spaces", Prefs.UsesSpaces, app.SetSpacesEnabled, "workspaces profiles", rerender: true);
-                if (Found("Profiles new profile space rename delete order history sign-ins bookmarks")) ProfileRows();
+                var profilesFound = Found("Profiles new profile space rename delete order history sign-ins bookmarks");
+                var separationFound = Found("Separate extensions by profile profiles.extensions password manager work personal webview2");
+                var multipleProfiles = app.ManagedProfileSpaces().Select(space => App.ProfileName(space.Profile))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
+                var separationInProfiles = multipleProfiles && (separationFound || terms.Length == 0);
+                if (profilesFound) ProfileRows(separationInProfiles);
+                if (terms.Length > 0 && separationFound && (!profilesFound || !separationInProfiles)) ProfileExtensionsRow();
                 if (Found("Shared sign-ins signins.manage cookies sessions spaces")) SharedSignInsRow();
                 Toggle("Send links to a space", Prefs.SendsLinksToSpaces, on => { Prefs.SendsLinksToSpaces = on; Render(); },
                     "air traffic control open in space routing default space everything else", Prefs.UsesSpaces);
@@ -983,13 +995,14 @@ internal sealed partial class WpfSettings : UserControl
                     Row("Where an extension runs", hint);
                 }
                 Button("Install from the Chrome Web Store", "Add extension…", browser.OpenExtensionStore);
+                Button("Bring extensions from another browser", "Bring Extensions Over…", () => browser.BringThingsOver(true));
                 Button("Install a trusted unpacked Chromium extension", "Load unpacked", () => _ = LoadExtension());
                 if (Found("Installed extensions site access compatibility extensions.sites"))
                 {
                     var host = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
                     Section("Installed", "puzzlepiece.extension");
                     Row("Installed extensions", host, wide: true);
-                    _ = FillExtensions(host, browser.Library);
+                    _ = FillExtensions(host, browser.CurrentExtensions);
                 }
                 break;
             case "About":
@@ -1616,17 +1629,7 @@ internal sealed partial class WpfSettings : UserControl
         try
         {
             var transfer = SettingsTransfer.ReadFile(picker.FileName);
-            var protections = transfer.ProtectionsTurnedOff(Prefs);
-            var notice = "Apply the appearance, tab, privacy and ad blocking choices in this file?";
-            if (transfer.CustomFilters != null) notice += "\n\nCustom rules in the file replace your current rules.";
-            if (protections.Count > 0) notice += "\n\nThis turns off " + string.Join(", ", protections) + ".";
-            if (!Confirm(notice)) return;
-            var subscriptions = transfer.NewSubscriptions(Prefs);
-            var add = subscriptions.Length > 0 && Confirm(
-                $"Also add {subscriptions.Length} filter subscription(s)? Search downloads rules from these providers when custom filters are enabled.\n\n" +
-                string.Join("\n", subscriptions.Take(8)) + (subscriptions.Length > 8 ? "\n…" : ""));
-            transfer.Apply(Prefs, add);
-            Changed();
+            if (!browser.ApplyImportedSettings(transfer, browser, () => !browser.IsClosed)) return;
             Render();
             message.Text = "Settings imported.";
         }
@@ -1638,12 +1641,9 @@ internal sealed partial class WpfSettings : UserControl
 
     private void ExportSettings()
     {
-        var picker = new SaveFileDialog { Filter = "Search settings JSON|*.json", FileName = "Search Settings.json", DefaultExt = ".json" };
-        if (picker.ShowDialog(browser) != true) return;
         try
         {
-            SettingsTransfer.Capture(Prefs).WriteFile(picker.FileName);
-            message.Text = "Settings exported.";
+            if (browser.ExportSettingsFile(browser)) message.Text = "Settings exported.";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -1718,13 +1718,14 @@ internal sealed partial class WpfSettings : UserControl
     private bool Confirm(string question) => MessageBox.Show(browser, question, "Search",
         MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
 
-    private async Task FillExtensions(StackPanel host, Library library)
+    private async Task FillExtensions(StackPanel host, ExtensionCatalog library)
     {
         try
         {
             var profile = await browser.BrowserProfile();
             if (profile is null) { host.Children.Add(Design.Text("Open a regular tab to manage extensions.", "Muted")); return; }
             var installed = await profile.GetBrowserExtensionsAsync();
+            if (browser.IsClosed || browser.CurrentExtensions != library) return;
             host.Children.Clear();
             if (installed.Count == 0) host.Children.Add(Design.Text("No extensions installed in this profile.", "Muted"));
             foreach (var extension in installed)
@@ -1746,13 +1747,14 @@ internal sealed partial class WpfSettings : UserControl
         catch (Exception error) when (error is InvalidOperationException or COMException) { message.Text = error.Message; }
     }
 
-    private async Task ChangeExtension(CoreWebView2BrowserExtension extension, bool remove, StackPanel host, Library library)
+    private async Task ChangeExtension(CoreWebView2BrowserExtension extension, bool remove, StackPanel host, ExtensionCatalog library)
     {
         try
         {
+            if (browser.IsClosed || browser.CurrentExtensions != library) return;
             if (remove)
             {
-                if (!Confirm($"Remove {extension.Name}?")) return;
+                if (!Confirm($"Remove {extension.Name}?") || browser.IsClosed || browser.CurrentExtensions != library) return;
                 var id = extension.Id;
                 await extension.RemoveAsync();
                 library.ForgetExtension(id);
@@ -1785,8 +1787,9 @@ internal sealed partial class WpfSettings : UserControl
         if (!Confirm("Load this extension? Its requested permissions can grant it access to pages and data in this profile.")) return;
         try
         {
+            var library = browser.CurrentExtensions;
             if (await browser.BrowserProfile() is not { } profile) { message.Text = "Open a regular tab to manage extensions."; return; }
-            var library = browser.Library;
+            if (browser.IsClosed || browser.CurrentExtensions != library) return;
             var extension = await profile.AddBrowserExtensionAsync(dialog.SelectedPath);
             app.RegisterExtension(library, extension, dialog.SelectedPath);
             message.Text = extension.Name + " installed.";

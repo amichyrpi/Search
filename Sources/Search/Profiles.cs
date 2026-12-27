@@ -6,13 +6,29 @@ namespace Search.Windows;
 
 internal sealed partial class WpfSettings
 {
-    private void ProfileRows()
+    private const string ProfileExtensionsTitle = "Separate extensions by profile";
+    private const string ProfileExtensionsDetail = "Extensions and their data belong to each WebView2 profile, including spaces with separate sign-ins.";
+
+    private static FrameworkElement ProfileExtensionsStatus()
+    {
+        var state = Design.Text("Always separate", "Muted", 12);
+        AutomationProperties.SetAutomationId(state, "profiles.extensions");
+        AutomationProperties.SetName(state, ProfileExtensionsTitle + ". Always separate.");
+        AutomationProperties.SetHelpText(state, ProfileExtensionsDetail);
+        state.ToolTip = ProfileExtensionsDetail;
+        return state;
+    }
+
+    private void ProfileExtensionsRow() => Row(ProfileExtensionsTitle, ProfileExtensionsStatus(),
+        presentation: ("puzzlepiece.extension", ProfileExtensionsDetail));
+
+    private void ProfileRows(bool showExtensions)
     {
         Row("Profiles", Design.Button(Design.Text("New Profile…"), "New profile space", () =>
         {
             browser.CreateSpace(true);
             Render();
-        }));
+        }), below: showExtensions ? LabeledSettingLine(ProfileExtensionsTitle, ProfileExtensionsStatus()) : null);
         foreach (var removal in app.PendingProfileRemovals)
         {
             var retry = Design.ActionPill("Retry", "Finish deleting " + removal.Name, () =>

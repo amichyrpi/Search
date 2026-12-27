@@ -749,12 +749,12 @@ internal sealed partial class BrowserWindow
             keywords: item => item.Keywords).Select(AddressCommandOffer));
         if (ExtensionButtonsVisible)
         {
-            var library = Library;
+            var library = CurrentExtensions;
             foreach (var (id, entry) in AddressCommands.Extensions(text, library.ExtensionPages))
             {
                 items.Add(new Offer("Open " + entry.Name, "", () =>
                 {
-                    if (!ExtensionButtonsVisible || Library != library || !entry.Enabled ||
+                    if (!ExtensionButtonsVisible || CurrentExtensions != library || !entry.Enabled ||
                         !ReferenceEquals(entry, library.ExtensionPages.GetValueOrDefault(id))) return;
                     launching = false;
                     DismissOverlay();

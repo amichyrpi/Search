@@ -137,6 +137,7 @@ internal sealed partial class BrowserWindow
     }
 
     internal void ImportBookmarks() => ReadBookmarks(replace: false);
+    internal void ReplaceBookmarksFromFile() => ReadBookmarks(replace: true);
 
     private CancellationTokenSource? bookmarkRead;
 

@@ -6,7 +6,7 @@ namespace Search.Core;
 
 public sealed class SettingsTransfer
 {
-    private const string FileFormat = "search-settings";
+    public const string FileFormat = "search-settings";
     private const int VersionNumber = 1;
     public const int Limit = 1024 * 1024;
     private static readonly JsonSerializerOptions Options = new()
