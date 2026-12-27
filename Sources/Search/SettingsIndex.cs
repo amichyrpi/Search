@@ -1418,7 +1418,7 @@ internal sealed partial class WpfSettings
         "Export spaces" => "Choose bookmarks for another browser, or use Search’s own format to move your spaces to another copy of Search.",
         "Export bookmarks" => "Saves the current profile’s bookmarks as an HTML file. Use Bring things over to import the file again.",
         "Preview Markdown files" => "Web previews are read-only. Local edits stay in the tab until you save. Open or reload a file to see a change to this setting.",
-        "Show screenshots in Downloads" => "Search watches your screenshots folder and lists new captures as they arrive. You can choose a different folder here.",
+        "Show screenshots in Downloads" => "Search lists new captures from your Screenshots folder, ready to drag onto a page. The files stay where they were saved. You can choose a different folder here.",
         "Warn before downloading a file again" => "If the file is still downloading, Search shows it in Downloads. The extra warning is skipped in private tabs and when you choose where to save each file.",
         "Open Downloads" => "Open Downloads in its own tab, in a card by the downloads button or in the side panel beside your page.",
         "Home background" => "The background appears on blank tabs. A picture you choose is stored locally so you can keep browsing after moving the original.",

@@ -31,6 +31,7 @@ internal static partial class SmokeTest
         var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
         var releaseShared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseDeletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseReplacement = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var requests = new List<Task>();
         var serving = ServeDownloads();
 
@@ -53,6 +54,7 @@ internal static partial class SmokeTest
         };
         try
         {
+            CheckDownloadMark(root.FullName);
             await WaitFor(firstPage, "/page", token);
             await WaitFor(secondPage, "/page", token);
             StartDownload(firstPage, origin, "/shared.bin");
@@ -88,6 +90,12 @@ internal static partial class SmokeTest
                 File.ReadAllBytes(secondFile.Path).SequenceEqual(SlowDownload),
                 "Both profiles save the exact payload and finishing preserves the history deletion.");
             Check(!CopyMenu(first, firstProfile, "Completed"), "The completed row keeps the address hidden.");
+            var clearedMark = File.ReadAllText(firstFile.Path + ":Zone.Identifier");
+            var savedMark = File.ReadAllText(secondFile.Path + ":Zone.Identifier");
+            Check(clearedMark.Contains("ZoneId=", StringComparison.Ordinal) &&
+                !clearedMark.Contains(origin, StringComparison.Ordinal) &&
+                savedMark.Contains("HostUrl=" + secondFile.Url, StringComparison.Ordinal),
+                "Publishing preserves the zone mark, and only the download whose history remains carries its origin.");
 
             await CheckNativeDownloadDrops(second, secondPage, secondFile, root.FullName, token);
             Check(CheckDownloadRepeatDialog(second, secondFile, "Show in File Explorer") == DownloadRepeat.Reveal &&
@@ -120,6 +128,14 @@ internal static partial class SmokeTest
 
             prefs.AskToSaveDownloads = true;
             var replacement = Path.Combine(Path.GetDirectoryName(secondFile.Path)!, "chosen.bin");
+            var recycled = new List<string>();
+            app.Fetches.RecycleDownloadForTest = path =>
+            {
+                var previousFile = Path.Combine(root.FullName, Guid.NewGuid().ToString("N") + ".bin");
+                // Stand in for the shell with a same-volume move inside the fixture.
+                File.Move(path, previousFile);
+                recycled.Add(previousFile);
+            };
             app.Fetches.ChooseForTest = dialog =>
             {
                 Check(dialog.OverwritePrompt, "The native save dialog asks before replacing an existing file.");
@@ -129,8 +145,8 @@ internal static partial class SmokeTest
             StartDownload(secondPage, origin, "/replace.bin");
             var replaced = await Poll(() => second.Library.Downloads.FirstOrDefault(file => file.Url == origin + "/replace.bin"),
                 token, "The approved replacement did not finish.");
-            Check(replaced.Path == replacement && File.ReadAllText(replacement) == "replacement payload",
-                "An approved replacement keeps the chosen name.");
+            Check(replaced.Path == replacement && File.ReadAllText(replacement) == "replacement payload" &&
+                File.ReadAllText(recycled.Single()) == "old bytes", "An approved replacement keeps the chosen name and the original file.");
             using (var locked = File.Open(replacement, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 StartDownload(secondPage, origin, "/replace.bin");
@@ -138,8 +154,27 @@ internal static partial class SmokeTest
                     file.Url == origin + "/replace.bin" && file.Path != replacement), token,
                     "A file that cannot be replaced should get a free name.");
                 Check(Path.GetFileName(fallback.Path) == "chosen (1).bin" && File.ReadAllText(replacement) == "replacement payload" &&
-                    File.ReadAllText(fallback.Path) == "replacement payload", "A locked original survives the fallback.");
+                    File.ReadAllText(fallback.Path) == "replacement payload" && recycled.Count == 1,
+                    "A locked original survives the fallback.");
             }
+
+            var unused = Path.Combine(root.FullName, "unused.bin");
+            app.Fetches.ChooseForTest = _ => unused;
+            StartDownload(secondPage, origin, "/replace.bin");
+            await Poll(() => second.Library.Downloads.FirstOrDefault(file => file.Path == unused), token,
+                "A download to an empty destination should keep the selected name.");
+            Check(recycled.Count == 1, "A download to an empty destination does not recycle anything.");
+
+            app.Fetches.ChooseForTest = _ => replacement;
+            StartDownload(secondPage, origin, "/replace-late.bin");
+            await Receiving(secondProfile, "/replace-late.bin");
+            File.WriteAllText(replacement, "The destination changed during the download.");
+            releaseReplacement.SetResult();
+            var changed = await Poll(() => second.Library.Downloads.FirstOrDefault(file => file.Url == origin + "/replace-late.bin"),
+                token, "Changing an approved destination should save the transfer under a free name.");
+            Check(changed.Path != replacement && File.ReadAllBytes(changed.Path).SequenceEqual(SlowDownload) &&
+                File.ReadAllText(replacement) == "The destination changed during the download." && recycled.Count == 1,
+                "The file the user did not approve survives a concurrent change.");
             prefs.AskToSaveDownloads = false;
 
             second.ShowDownloads();
@@ -204,6 +239,7 @@ internal static partial class SmokeTest
             limit.Cancel();
             app.Fetches.ChooseForTest = null;
             app.Fetches.ConfirmRepeatForTest = null;
+            app.Fetches.RecycleDownloadForTest = null;
             foreach (var window in new[] { first, second }.Where(window => !window.IsClosed)) window.CloseRequested();
             (prefs.Welcomed, prefs.UsesSpaces, prefs.DownloadsOpening, prefs.AskToSaveDownloads,
                 prefs.WarnDownloadingTwice, prefs.ProfileDownloadFolders) = previous;
@@ -279,9 +315,10 @@ internal static partial class SmokeTest
                     {
                         "/shared.bin" => releaseShared.Task,
                         "/delete.bin" => releaseDeletion.Task,
+                        "/replace-late.bin" => releaseReplacement.Task,
                         _ => null
                     } : null;
-                    var attachment = route is "/shared.bin" or "/delete.bin" or "/replace.bin";
+                    var attachment = route is "/shared.bin" or "/delete.bin" or "/replace.bin" or "/replace-late.bin";
                     var bytes = hold != null ? SlowDownload : Encoding.ASCII.GetBytes(request[0] == "POST" ? "form payload" :
                         attachment ? "replacement payload" : "<!doctype html><title>Downloads fixture</title><body>Fixture</body>");
                     var type = attachment ? $"application/octet-stream\r\nContent-Disposition: attachment; filename={route[1..]}" : "text/html";
@@ -299,6 +336,31 @@ internal static partial class SmokeTest
                 }
                 catch (Exception error) when (error is IOException or SocketException) { }
             }
+        }
+    }
+
+    private static void CheckDownloadMark(string folder)
+    {
+        var path = Path.Combine(folder, "download-mark.pdf");
+        File.WriteAllText(path, "%PDF-1.4");
+        var stream = path + ":Zone.Identifier";
+        DownloadMark.Apply(path);
+        Check(File.ReadAllLines(stream).SequenceEqual(new[] { "[ZoneTransfer]", "ZoneId=3" }),
+            "A newly saved file is marked without an origin address.");
+
+        File.WriteAllLines(stream, ["[ZoneTransfer]", "ZoneId=4", "Fixture=preserved", "ReferrerUrl=https://private.example/"]);
+        DownloadMark.Apply(path, "https://someone:secret@example.com/files/a.pdf?v=2");
+        var marked = File.ReadAllLines(stream);
+        Check(marked.Contains("HostUrl=https://example.com/files/a.pdf?v=2") && marked.Contains("ZoneId=4") &&
+            marked.Contains("Fixture=preserved") && !marked.Any(line => line.StartsWith("ReferrerUrl=", StringComparison.Ordinal)),
+            "A regular download keeps its zone and records the source without credentials or a referrer.");
+
+        foreach (var source in new[] { "blob:https://example.com/fixture", "data:text/plain,hello", null })
+        {
+            File.WriteAllLines(stream, marked);
+            DownloadMark.Apply(path, source);
+            Check(File.ReadAllLines(stream).SequenceEqual(new[] { "[ZoneTransfer]", "ZoneId=4", "Fixture=preserved" }) &&
+                File.ReadAllText(path) == "%PDF-1.4", "A private or page-local download keeps its zone and file contents without a URL.");
         }
     }
 

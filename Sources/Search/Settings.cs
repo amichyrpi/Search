@@ -474,9 +474,12 @@ internal sealed partial class WpfSettings : UserControl
                     Toggle("Always show the downloads button", Prefs.AlwaysShowDownloads, value => Prefs.AlwaysShowDownloads = value);
                     Toggle("Show download speed", Prefs.ShowDownloadSpeed, value => Prefs.ShowDownloadSpeed = value);
                     Toggle("Icons for a download's buttons", Prefs.DownloadIcons, value => Prefs.DownloadIcons = value);
-                    Toggle("Show screenshots in Downloads", Prefs.ScreenshotsInDownloads,
-                        value => Prefs.ScreenshotsInDownloads = value, rerender: true);
-                    if ((Prefs.ScreenshotsInDownloads || query.Length != 0) && Found("Screenshots folder capture directory"))
+                    const string screenshotTitle = "Show screenshots in Downloads";
+                    const string screenshotKeywords = Screenshots.SettingKey + " screen shot capture library drag upload image Snipping Tool";
+                    Toggle(screenshotTitle, Prefs.ScreenshotsInDownloads, value => Prefs.ScreenshotsInDownloads = value,
+                        keywords: screenshotKeywords, rerender: true);
+                    if ((Prefs.ScreenshotsInDownloads || query.Length != 0) &&
+                        (MatchRow(screenshotTitle, screenshotKeywords) || Found("Screenshots folder capture directory")))
                     {
                         var folder = app.ScreenshotDownloadsFolder(Prefs.ScreenshotFolder);
                         var choices = new StackPanel { Orientation = Orientation.Horizontal };
@@ -497,7 +500,18 @@ internal sealed partial class WpfSettings : UserControl
                                 Render();
                             }));
                         if (choices.Children.Count > 1) ((Button)choices.Children[1]).Margin = new Thickness(8, 0, 0, 0);
-                        Row("Screenshots folder", choices, subrow: app.ScreenshotWatchError ?? folder);
+                        var status = Design.Text("", "Muted", 11.5);
+                        status.TextWrapping = TextWrapping.Wrap;
+                        AutomationProperties.SetAutomationId(status, "ScreenshotFolderStatus");
+                        void RefreshStatus()
+                        {
+                            status.Text = app.ScreenshotWatchError ?? "";
+                            status.Visibility = status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                        }
+                        status.Loaded += (_, _) => { app.ScreenshotWatchStatusChanged += RefreshStatus; RefreshStatus(); };
+                        status.Unloaded += (_, _) => app.ScreenshotWatchStatusChanged -= RefreshStatus;
+                        RefreshStatus();
+                        Row("Screenshots folder", choices, subrow: folder, below: status);
                     }
                     Choice("Open Downloads", Prefs.DownloadsOpening, value => Prefs.DownloadsOpening = value);
                     Toggle("Preview Markdown files", Prefs.PreviewMarkdown, value => Prefs.PreviewMarkdown = value);

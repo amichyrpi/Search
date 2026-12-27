@@ -41,6 +41,19 @@ internal static partial class SmokeTest
 
     internal static async Task Run(App app)
     {
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DOWNLOADS") == "1")
+        {
+            using var downloads = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            app.Prefs.Welcomed = true;
+            app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
+            await ExerciseScreenshotWatcher(app, downloads.Token);
+            await ExerciseDownloadParity(app, downloads.Token);
+            await ExerciseDownloadLifecycle(app, downloads.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                "PASS screenshot Settings and watcher, download marking and replacement, native file drops, and WebView2 transfer lifecycle.");
+            app.Shutdown();
+            return;
+        }
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         // Whole-suite budget, independent of per-scenario timeouts. Cold WebView2

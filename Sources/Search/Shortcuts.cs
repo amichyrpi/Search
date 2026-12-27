@@ -988,7 +988,11 @@ internal sealed partial class BrowserWindow
         if (dialog.ShowDialog(this) != true) return;
         try
         {
-            if (await core.PrintToPdfAsync(dialog.FileName)) app.Fetches.Saved(this, profile, isPrivate, dialog.FileName, address);
+            if (await core.PrintToPdfAsync(dialog.FileName))
+            {
+                DownloadMark.Apply(dialog.FileName);
+                app.Fetches.Saved(this, profile, isPrivate, dialog.FileName, address);
+            }
             else Status("The page couldn't be saved as PDF.");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException) { Status(error.Message); }

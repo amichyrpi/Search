@@ -55,6 +55,7 @@ internal sealed class Fetches(App app) : IDisposable
     internal Func<SaveFileDialog, string?>? ChooseForTest { get; set; }
     internal Func<OpenFolderDialog, string?>? FolderForTest { get; set; }
     internal Func<Download, DownloadRepeat>? ConfirmRepeatForTest { get; set; }
+    internal Action<string>? RecycleDownloadForTest { get; set; }
     internal Action<string>? RevealForTest { get; set; }
     internal int ActiveCount => transfers.Count(item => item.IsRunning);
     internal bool JustCompleted(string profile) => completed.GetValueOrDefault(profile) > DateTimeOffset.UtcNow;
@@ -271,16 +272,36 @@ internal sealed class Fetches(App app) : IDisposable
 
     private async Task Publish(Transfer item, CoreWebView2DownloadOperation operation)
     {
-        if (item.File is not { } file) return;
+        if (item.File is not { } file || item.Publishing == operation) return;
+        item.Publishing = operation;
+        try { await PublishFile(item, operation, file); }
+        finally { if (item.Publishing == operation) item.Publishing = null; }
+    }
+
+    private async Task PublishFile(Transfer item, CoreWebView2DownloadOperation operation, DownloadFile file)
+    {
+        bool Current() => item.Operation == operation && item.StateHandler != null && transfers.Contains(item);
         var path = item.Record.Path;
-        for (var attempt = 0; transfers.Contains(item) && item.Operation == operation; attempt++)
+        for (var attempt = 0; Current(); attempt++)
         {
+            var readyToPublish = false;
             try
             {
-                // This rename stays on the same volume and preserves the browser's
-                // security metadata. Only the file approved by the save dialog may be replaced.
-                var replace = item.Replacement is { } approved && approved == DownloadReplacement.At(path);
-                File.Move(file.Partial, path, overwrite: replace);
+                // Wait for WebView2 to release its writer before moving the old file out of the way.
+                using var ready = File.Open(file.Partial, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                readyToPublish = true;
+                if (item.Replacement is { } approved && approved == DownloadReplacement.At(path))
+                {
+                    if (app.IsTest) RecycleDownloadForTest?.Invoke(path);
+                    else DownloadRecycleBin.Recycle(path, item.Owner.TryGetTarget(out var window)
+                        ? new WindowInteropHelper(window).Handle : IntPtr.Zero);
+                    // Shell dialogs can pump the dispatcher while a profile is being closed.
+                    if (!Current()) return;
+                }
+                DownloadMark.Apply(file.Partial, item.Record.Url);
+                // A same-volume rename carries the zone stream with the file. If another
+                // file arrived while the shell was working, the rename fails and we choose a free name.
+                File.Move(file.Partial, path);
                 item.Record = item.Record with { Name = Path.GetFileName(path), Path = path, Status = "Completed" };
                 if (!item.Private) Remember(item.Profile, item.Record);
                 Detach(item, cancel: false);
@@ -290,7 +311,15 @@ internal sealed class Fetches(App app) : IDisposable
             }
             catch (Exception error) when (TransferProblem(error))
             {
-                if (attempt < 20 && (File.Exists(path) || Directory.Exists(path)))
+                if (!Current()) return;
+                var occupied = File.Exists(path) || Directory.Exists(path);
+                // Some runtimes issue Completed just before releasing the file handle.
+                if (attempt < 20 && (!readyToPublish || !occupied) && (error.HResult & 0xffff) is 32 or 33)
+                {
+                    await Task.Delay(50);
+                    continue;
+                }
+                if (attempt < 20 && readyToPublish && occupied)
                 {
                     try
                     {
@@ -298,12 +327,6 @@ internal sealed class Fetches(App app) : IDisposable
                         continue;
                     }
                     catch (IOException) { }
-                }
-                // Some runtimes issue Completed just before releasing the file handle.
-                if (attempt < 20 && (error.HResult & 0xffff) is 32 or 33)
-                {
-                    await Task.Delay(50);
-                    continue;
                 }
                 if (item.Owner.TryGetTarget(out var owner) && !owner.IsClosed)
                     owner.Status("Couldn't move the download. " + error.Message);
@@ -731,6 +754,7 @@ internal sealed class Transfer(CoreWebView2DownloadOperation operation, string p
     internal Guid SourceTab { get; init; }
     internal DownloadFile? File { get; set; }
     internal DownloadReplacement? Replacement { get; set; }
+    internal CoreWebView2DownloadOperation? Publishing { get; set; }
     internal bool MayResume { get; init; }
 
     internal CoreWebView2DownloadOperation Operation { get; set; } = operation;
