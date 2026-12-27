@@ -59,7 +59,7 @@ internal sealed class AtRestLabel : Control
         new Typeface(FontFamily, FontStyle,
             main && Segmented && rest!.PageKind is AtRest.Kind.Secure or AtRest.Kind.NotSecure
                 ? FontWeights.Medium : FontWeight, FontStretch), FontSize, main ? Foreground : Muted,
-        VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        null, TextOptions.GetTextFormattingMode(this), VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
     private double TextWidth(string text, bool main = false) => Format(text, main).WidthIncludingTrailingWhitespace;
     private const string Warning = AtRest.NotSecure + "  ";

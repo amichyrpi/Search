@@ -198,7 +198,7 @@ internal static partial class SmokeTest
             AddressEditor(window).FontSize == 15.5 && field.Background == Card().Background,
             "The focused field keeps the page colour, hairline, release type size and radius.");
         if (!SystemParameters.HighContrast)
-            Check(field.Effect is System.Windows.Media.Effects.DropShadowEffect { BlurRadius: 24, ShadowDepth: 8 } &&
+            Check(HasAddressShadow(field, 24, 8) &&
                 VisualChildren(window).OfType<Border>().Any(item => item.IsVisible &&
                     AutomationProperties.GetAutomationId(item) == "AddressGlow"),
                 "A plain Home field has both the drop shadow and separate ink glow.");

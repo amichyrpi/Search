@@ -79,6 +79,10 @@ public sealed partial class Preferences
     public Look Look { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName("window.glass")]
     public bool Glass { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("tabs.liquid")]
+    public bool LiquidTabs { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("tabs.liquid.pins")]
+    public bool LiquidPins { get; set; } = true;
     [System.Text.Json.Serialization.JsonPropertyName("window.glass.pages")]
     public bool GlassPages { get; set; }
     private double glassClear = .5;

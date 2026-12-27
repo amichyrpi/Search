@@ -34,7 +34,8 @@ internal sealed class PrivacySignal
     private string? script;
     private (bool Top, bool Frame)? scriptSignal;
 
-    internal void Attach(CoreWebView2 core, Func<bool> enabled)
+    internal void Attach(CoreWebView2 core, Func<bool> enabled,
+        Action<CoreWebView2WebResourceRequestedEventArgs, Uri> onDocumentRequest)
     {
         core.NavigationStarting += (_, args) =>
         {
@@ -55,21 +56,24 @@ internal sealed class PrivacySignal
             if (navigation?.Id == args.NavigationId) navigation = null;
             _ = Update(core, enabled);
         };
+        // WebView2 waits on the UI thread for every matching request. Share the
+        // request and parsed URL between the privacy header and content filters.
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+            CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += (_, args) =>
         {
-            if (!Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")) return;
-            var headers = args.Request.Headers;
+            var request = args.Request;
+            if (!Uri.TryCreate(request.Uri, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")) return;
+            var headers = request.Headers;
             if (args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document)
             {
                 PrivacyNavigation.ApplySignal(headers, enabled());
                 return;
             }
-            if (navigation is not { } current || !PrivacyNavigation.IsMainDocument(args, url, current.Address))
-            {
-                PrivacyNavigation.ApplySignal(headers, documentSignal ?? enabled());
-                return;
-            }
-            PrivacyNavigation.ApplySignal(headers, current.Enabled);
+            var signal = navigation is { } current && PrivacyNavigation.IsMainDocument(args, url, current.Address)
+                ? current.Enabled : documentSignal ?? enabled();
+            PrivacyNavigation.ApplySignal(headers, signal);
+            onDocumentRequest(args, url);
         };
     }
 

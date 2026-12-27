@@ -43,7 +43,7 @@ internal sealed partial class BrowserWindow
             if (caret.IsEmpty || caret.X >= field.ActualWidth) return;
             var text = new FormattedText(Suffix, System.Globalization.CultureInfo.CurrentUICulture,
                 FlowDirection.LeftToRight, new Typeface(field.FontFamily, field.FontStyle, field.FontWeight, field.FontStretch),
-                field.FontSize, field.Foreground, VisualTreeHelper.GetDpi(field).PixelsPerDip);
+                field.FontSize, field.Foreground, null, TextOptions.GetTextFormattingMode(field), VisualTreeHelper.GetDpi(field).PixelsPerDip);
             drawing.PushClip(new RectangleGeometry(new Rect(0, 0, field.ActualWidth, field.ActualHeight)));
             drawing.PushOpacity(.48);
             drawing.DrawText(text, new Point(caret.X, caret.Y + (caret.Height - text.Height) / 2));
@@ -192,8 +192,7 @@ internal sealed partial class BrowserWindow
         var entry = new Grid { ClipToBounds = true };
         editor.Children.Add(entry);
         entry.Children.Add(box);
-        addressPrompt = Design.Placeholder(box, "", "Ink");
-        addressPrompt.Opacity = SystemParameters.HighContrast ? 1 : .3;
+        addressPrompt = Design.Placeholder(box, "", "AddressHint");
         entry.Children.Add(addressPrompt);
 
         var suggestions = new StackPanel();

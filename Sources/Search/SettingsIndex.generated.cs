@@ -72,6 +72,8 @@ internal sealed partial class WpfSettings
         new("sidebar.spotify", "Spotify in the sidebar", "music.note", "Appearance", "Window advanced", "sidebar.spotify spotify music now playing song track player pause play audio"),
         new("sidebar.spotify.style", "Spotify row", "rectangle.portrait", "Appearance", "Window advanced", "sidebar.spotify.style spotify row thin compact small thick tall large album album art artwork cover image picture gif two lines artist song"),
         new("note.split", "Split View", "rectangle.split.2x1", "Appearance", "Window", "note.split split side by side splitView"),
+        new("tabs.liquid", "Liquid Glass tab", "drop.halffull", "Appearance", "Tabs advanced", "tabs.liquid liquid glass liquid glass active tab selected tab animation wobble"),
+        new("tabs.liquid.pins", "Glass on pinned squares", "pin", "Appearance", "Tabs advanced", "tabs.liquid.pins liquid glass glass pinned pin square"),
         new("sidebar.roomy", "Roomier tabs", "textformat.size.larger", "Appearance", "Tabs", "sidebar.roomy bigger larger text size accessibility"),
         new("sidebar.roomy.squares", "Bigger pinned squares", "square.grid.2x2", "Appearance", "Tabs", "sidebar.roomy.squares pins pinned squares small smaller favorites arc laptop"),
         new("pins.corner", "Pinned square corners", "square.on.square", "Appearance", "Tabs", "pins.corner radius rounded round boxy square corners pins pinned tiles zen"),

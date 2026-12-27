@@ -5,6 +5,30 @@ namespace Search.Tests;
 
 public sealed class ShieldMediaTests
 {
+    [Fact]
+    public void OrdinaryResourceChecksDoNotAllocatePerTracker()
+    {
+        var page = new Uri("https://example.org/");
+        var image = new Uri("https://cdn.example.org/image.png?v=1");
+        Assert.False(Shield.Blocks(image, page)); // Warm up the rule list and Uri caches.
+
+        const int checks = 1000;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < checks; i++) Shield.Blocks(image, page);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(allocated < 128 * checks, $"Allocated {allocated} bytes for {checks} resource checks.");
+    }
+
+    [Theory]
+    [InlineData("ads.doubleclick.net.", "publisher.example", true)]
+    [InlineData("ads.doubleclick.net", "www.doubleclick.net.", false)]
+    [InlineData("ads.doubleclick.net", "notdoubleclick.net", true)]
+    [InlineData("notdoubleclick.net", "publisher.example", false)]
+    [InlineData("doubleclick.net.example", "publisher.example", false)]
+    [InlineData("a.co", "publisher.example", false)]
+    public void TrackerSuffixesRequireWholeLabelsOnBothHosts(string request, string page, bool blocked) =>
+        Assert.Equal(blocked, Shield.Blocks(new Uri("https://" + request), new Uri("https://" + page)));
+
     [Theory]
     [InlineData("https://www.youtube.com/api/stats/ads?v=test", "https://www.youtube.com/watch", true)]
     [InlineData("https://m.youtube.com:8443/pagead/report", "https://video.example/", true)]

@@ -597,6 +597,7 @@ internal sealed partial class WpfSettings : UserControl
                     AddPageCards(sideLayout);
                 AddGlassSettings(query, Found);
                 Section("Tabs", "textformat.size");
+                AddLiquidTabs(query, Found);
                 const string columnTitles = "Only with titles in the column";
                 Toggle("Roomier tabs", Prefs.RoomyTabs, value => Prefs.RoomyTabs = value,
                     enabled: sideTitles, rerender: true, requirement: columnTitles);

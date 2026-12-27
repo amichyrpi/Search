@@ -86,8 +86,10 @@ public static class Shield
     public static bool Paused(IEnumerable<string> sites, string host)
     {
         host = host.Trim('.');
-        return sites.Any(site => host.Equals(site, StringComparison.OrdinalIgnoreCase) ||
-            site.Contains('.') && HostMatches(host, site));
+        foreach (var site in sites)
+            if (host.Equals(site, StringComparison.OrdinalIgnoreCase) ||
+                site.Contains('.') && HostMatches(host, site)) return true;
+        return false;
     }
 
     public static bool IsYouTubeStatusScript(Uri request) =>
@@ -102,23 +104,27 @@ public static class Shield
             return false;
         var host = request.IdnHost.TrimEnd('.');
         var site = page.IdnHost.TrimEnd('.');
-        var path = request.AbsolutePath;
-        if (host == "api-v2.soundcloud.com" && path.StartsWith("/audio-ads", StringComparison.OrdinalIgnoreCase))
+        if (host == "api-v2.soundcloud.com" && request.AbsolutePath.StartsWith("/audio-ads", StringComparison.OrdinalIgnoreCase))
             return true;
         if (HostMatches(site, "soundcloud.com") && (HostMatches(host, "adswizz.com") || HostMatches(host, "htlbid.com")))
             return true;
-        if (HostMatches(host, "youtube.com") &&
-            (YouTubeAdPaths.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ||
-             path.Equals("/api/stats/qoe", StringComparison.OrdinalIgnoreCase) &&
-             request.Query.Contains("adformat=", StringComparison.OrdinalIgnoreCase)))
-            return true;
+        if (HostMatches(host, "youtube.com"))
+        {
+            var path = request.AbsolutePath;
+            foreach (var prefix in YouTubeAdPaths)
+                if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+            if (path.Equals("/api/stats/qoe", StringComparison.OrdinalIgnoreCase) &&
+                request.Query.Contains("adformat=", StringComparison.OrdinalIgnoreCase)) return true;
+        }
         if (IsYouTubeSite(site) &&
-            (HostMatches(host, "google.com") && path.StartsWith("/pagead/", StringComparison.OrdinalIgnoreCase) ||
+            (HostMatches(host, "google.com") && request.AbsolutePath.StartsWith("/pagead/", StringComparison.OrdinalIgnoreCase) ||
              host == "imasdk.googleapis.com"))
             return true;
-        if (IsYouTubeStatusScript(request) && frame is { Scheme: "http" or "https" } && IsYouTubeSite(frame.IdnHost.TrimEnd('.')))
+        if (frame is { Scheme: "http" or "https" } && IsYouTubeStatusScript(request) && IsYouTubeSite(frame.IdnHost.TrimEnd('.')))
             return false;
-        return Trackers.Any(domain => HostMatches(host, domain) && !HostMatches(site, domain));
+        foreach (var domain in Trackers)
+            if (HostMatches(host, domain) && !HostMatches(site, domain)) return true;
+        return false;
     }
 
     private static bool IsYouTubeSite(string host) => HostMatches(host, "youtube.com") || HostMatches(host, "youtube-nocookie.com");
@@ -162,6 +168,12 @@ public static class Shield
         return clean.Length == fields.Length ? null : clean;
     }
 
-    private static bool HostMatches(string host, string domain) => host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
-        host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
+    // Every ordinary resource checks the entire tracker list. Check the label
+    // boundary in place instead of building a dotted suffix for each rule.
+    private static bool HostMatches(string host, string domain)
+    {
+        var start = host.Length - domain.Length;
+        return (start == 0 || start > 0 && host[start - 1] == '.') &&
+            host.EndsWith(domain, StringComparison.OrdinalIgnoreCase);
+    }
 }

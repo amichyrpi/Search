@@ -79,6 +79,7 @@ internal static class Design
         Set("Ground", 0xff, DarkGround);
         Set("Frame", 0xf4, DarkFrame);
         Set("Ink", 0x17, DarkInk);
+        Set("AddressHint", 0x68, 0xa2);
         Set("Muted", 0x8c, 0x94);
         Set("Faint", 0xd4, 0x52);
         Set("Hairline", 0xe8, 0x31);
@@ -102,6 +103,7 @@ internal static class Design
         scope.Resources["Ground"] = SystemColors.WindowBrush;
         scope.Resources["Frame"] = SystemColors.WindowBrush;
         scope.Resources["Ink"] = SystemColors.WindowTextBrush;
+        scope.Resources["AddressHint"] = SystemColors.WindowTextBrush;
         scope.Resources["Muted"] = SystemColors.WindowTextBrush;
         scope.Resources["Faint"] = SystemColors.WindowTextBrush;
         scope.Resources["Hairline"] = scope.Resources["FieldEdge"] = scope.Resources["PageEdgeInk"] = SystemColors.WindowTextBrush;
@@ -370,7 +372,7 @@ internal static class Design
     internal static bool MotionAllowed => SystemParameters.ClientAreaAnimation &&
         Application.Current is not App { Prefs.InstantMotion: true };
 
-    internal static DoubleAnimationBase? Settle(double from, double destination, bool glide = false, bool? energySaver = null)
+    internal static DoubleAnimationBase? Settle(double from, double destination, bool glide = false, bool? energySaver = null, bool liquid = false)
     {
         if (Math.Abs(destination - from) < .01 || !MotionAllowed) return null;
         // An unplugged laptop can still run at full power. Read the actual
@@ -383,8 +385,9 @@ internal static class Design
             };
         }
         var response = glide ? .34 : .30;
-        var damping = glide ? .82 : .86;
-        var omega = Math.Tau / response;
+        // LiquidTab.swift's LensMotion uses spring stiffness 320 and damping 27.
+        var omega = liquid ? Math.Sqrt(320) : Math.Tau / response;
+        var damping = liquid ? 27 / (2 * omega) : glide ? .82 : .86;
         var frequency = omega * Math.Sqrt(1 - damping * damping);
         var animation = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
         for (var frame = 0; frame <= 60; frame++)

@@ -186,7 +186,7 @@
     ],
     "Sources/Search/SettingsIndex.swift": [
       "Partial",
-      "SettingsIndex.generated.cs caches 280 portable settings with aliases, explanations and preference keys. SettingsFindTimingTests.WindowsTests.cs covers order, initials and speed. Windows-specific controls and descriptions differ."
+      "SettingsIndex.generated.cs caches 282 portable settings with aliases, explanations and preference keys. SettingsFindTimingTests.WindowsTests.cs covers order, initials and speed. Windows-specific controls and descriptions differ."
     ],
     "Sources/Search/Prefs.swift": [
       "Partial",
@@ -409,8 +409,8 @@
       "Glass.cs, GlassSettings.WindowsTests.cs and Glass.WindowsTests.cs cover acrylic blur, live tint, grain and transparent pages. Apple Liquid and the folded-column transition use different materials."
     ],
     "Sources/Search/LiquidTab.swift": [
-      "macOS only",
-      "Apple-specific appearance, account, device or Safari integration."
+      "Partial",
+      "LiquidTab.Windows.cs adapts the release spring, velocity stretch and motion-only displacement to WPF. Apple optical refraction differs. Glass.WindowsTests.cs checks tab, pin and rail selection. TabBar.WindowsTests.cs checks motion and settling."
     ],
     "Sources/Search/ICloudSync.swift": [
       "macOS only",
@@ -2046,7 +2046,7 @@
     ],
     "Tests/SearchTests/SettingsIndexTests.swift": [
       "Partial",
-      "SettingsFindTimingTests.WindowsTests.cs checks 91 release search phrases for 52 settings, renders all 280 Windows entries by label and key, and tests full-screen dependencies. SettingsParity.WindowsTests.cs exercises find-only notes, live prerequisite text, group order, gated controls, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain."
+      "SettingsFindTimingTests.WindowsTests.cs checks 91 release search phrases for 52 settings, renders all 282 Windows entries by label and key, and tests full-screen dependencies. SettingsParity.WindowsTests.cs exercises find-only notes, live prerequisite text, group order, gated controls, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain."
     ],
     "Tests/SearchTests/DefaultsOnTests.swift": [
       "Partial",
@@ -2224,7 +2224,7 @@
     ],
     "window.glass.style": [
       "Partial",
-      "Windows draws desktop acrylic behind the WPF and WebView2 content using DWM. GlassSettings.WindowsTests.cs covers both choices and persistence. Glass.WindowsTests.cs checks composited sidebar and web pixels on an interactive desktop. Liquid uses custom sheen and lighter tint. Apple’s refraction differs."
+      "Frosted and Liquid use separate acrylic tints and edge lighting with DWM desktop acrylic as fallback. Glass.WindowsTests.cs probes live desktop colours, sidebar and page pixels before and after maximizing. GlassSettings.WindowsTests.cs covers both choices and persistence. Windows composition differs from Apple refraction."
     ],
     "window.glass.clear": [
       "Verified",
@@ -2235,12 +2235,12 @@
       "GlassSettings.WindowsTests.cs exercises Advanced and the space picker. Glass.WindowsTests.cs checks the 64-point grain tile and its independent opacity."
     ],
     "tabs.liquid": [
-      "macOS only",
-      "This setting controls an Apple-specific platform exclusion."
+      "Partial",
+      "GlassSettings.WindowsTests.cs checks defaults, search and transfer. Glass.WindowsTests.cs and TabBar.WindowsTests.cs cover selection and reduced motion. The Windows lens moves crossed labels and icons without applying macOS pixel refraction."
     ],
     "tabs.liquid.pins": [
-      "macOS only",
-      "This setting controls an Apple-specific platform exclusion."
+      "Verified",
+      "GlassSettings.WindowsTests.cs checks the nested switch, search and transfer. Glass.WindowsTests.cs checks visible active pin styling with the switch on and off, coloured pins and the icons-only rail."
     ],
     "passwords.apple": [
       "macOS only",
@@ -3394,7 +3394,7 @@
     ],
     "Search settings and shortcut editing": [
       "Partial",
-      "SettingsFindTimingTests.WindowsTests.cs verifies rendered results for all 280 portable settings by label and key. SettingsParity.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gating, Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps."
+      "SettingsFindTimingTests.WindowsTests.cs verifies rendered results for all 282 portable settings by label and key. SettingsParity.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gating, Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps."
     ],
     "Visual layout and layout preferences": [
       "Partial",
@@ -3552,7 +3552,7 @@
       "Partial",
       "WebmailRoutingTests.cs and the WebView2 smoke test exercise provider URLs, external drafts, private windows and profile routing. Live Windows default selection and provider interaction remain unverified."
     ],
-    "Apple-only Liquid Glass, iCloud, and Apple Passwords integration": [
+    "iCloud and Apple Passwords integration": [
       "macOS only",
       "Windows uses its own chrome and profile stores. This row covers Apple-specific integrations, with portable profile and credential work tracked separately."
     ],

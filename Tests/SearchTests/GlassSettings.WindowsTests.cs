@@ -13,7 +13,7 @@ internal static partial class SmokeTest
         const string clear = "window.glass.clear";
         const string grain = "window.glass.grain";
         Check(JsonSerializer.Deserialize<Preferences>("{}") is
-            { Glass: false, GlassPages: false, GlassStyle: GlassStyle.Frosted, GlassClear: .5, GlassGrain: .2 },
+            { LiquidTabs: false, LiquidPins: true, Glass: false, GlassPages: false, GlassStyle: GlassStyle.Frosted, GlassClear: .5, GlassGrain: .2 },
             "Existing preferences open with Glass off and the release defaults.");
         Check(JsonSerializer.Deserialize<Preferences>("""
             { "window.glass.clear": 2, "window.glass.grain": -1, "window.glass.style": "future" }
@@ -21,8 +21,12 @@ internal static partial class SmokeTest
             "Stored amounts stay in range and unfamiliar styles fall back to Frosted.");
 
         var prefs = app.Prefs;
-        var saved = (prefs.Glass, prefs.GlassPages, prefs.GlassStyle, prefs.GlassClear, prefs.GlassGrain, prefs.UsesSpaces);
+        var saved = (prefs.Glass, prefs.GlassPages, prefs.GlassStyle, prefs.GlassClear, prefs.GlassGrain, prefs.UsesSpaces, prefs.LiquidTabs, prefs.LiquidPins, prefs.Layout, prefs.Sidebar);
         prefs.Glass = prefs.GlassPages = prefs.UsesSpaces = false;
+        prefs.Layout = TabLayout.Sidebar;
+        prefs.Sidebar = SidebarState.Full;
+        prefs.LiquidTabs = false;
+        prefs.LiquidPins = true;
         prefs.GlassStyle = GlassStyle.Frosted;
         prefs.GlassClear = .5;
         prefs.GlassGrain = .2;
@@ -56,6 +60,22 @@ internal static partial class SmokeTest
 
             Check(Find<CheckBox>(glass) is { IsChecked: false } && Find<Border>(style) == null &&
                 Find<CheckBox>(pages) == null && Find<Slider>(clear) == null, "Dependent options are hidden with Glass off.");
+            const string lens = "tabs.liquid", pins = "tabs.liquid.pins";
+            Check(Find<CheckBox>(lens) is { IsEnabled: true, IsChecked: false } && Find<CheckBox>(pins) == null,
+                "The tab lens is independent of window glass.");
+            await SearchFor(pins);
+            Check(Find<CheckBox>(pins) is { IsEnabled: false }, "Search explains the pinned lens dependency.");
+            await SearchFor("");
+            Switch(Find<CheckBox>(lens)!, true);
+            await Idle(window, token);
+            Check(Find<CheckBox>(pins) is { IsEnabled: true, IsChecked: true }, "Pinned squares follow the tab lens by default.");
+            Switch(Find<CheckBox>(pins)!, false);
+            await Idle(window, token);
+            var transferred = new Preferences();
+            SettingsTransfer.Read(SettingsTransfer.Capture(prefs).Encode()).Apply(transferred);
+            Check(!prefs.Glass && transferred is { LiquidTabs: true, LiquidPins: false } &&
+                JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(prefs)) is { LiquidTabs: true, LiquidPins: false },
+                "Both tab switches survive preferences and settings transfer independently of Glass.");
             await SearchFor(style);
             Check(Find<Border>(style) is { IsEnabled: false }, "Search explains that Glass style needs Glass on.");
             await SearchFor("");
@@ -118,7 +138,7 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (prefs.Glass, prefs.GlassPages, prefs.GlassStyle, prefs.GlassClear, prefs.GlassGrain, prefs.UsesSpaces) = saved;
+            (prefs.Glass, prefs.GlassPages, prefs.GlassStyle, prefs.GlassClear, prefs.GlassGrain, prefs.UsesSpaces, prefs.LiquidTabs, prefs.LiquidPins, prefs.Layout, prefs.Sidebar) = saved;
             app.PreferencesChanged();
         }
     }

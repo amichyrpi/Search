@@ -1284,7 +1284,7 @@ internal sealed partial class BrowserWindow
         }
         shortcutRows[tab.Id] = button;
         if (live && !top && !openedIcon && tab == Active)
-            MatchSidebarSelection(button, tab.Id);
+            MatchSidebarSelection(button, tab.Id, (!compact || pinTile) && !splitMember && UseLiquidTab(pinTile));
         MarkKeptAwake(button, icon, tab, selected, pinned);
         if (!titleActive && tab.Url != Address.Blank && !Address.IsInternal(tab.Url) && PinLooksAsleep(tab))
         {

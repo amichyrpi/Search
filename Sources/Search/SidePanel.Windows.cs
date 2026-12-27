@@ -412,10 +412,7 @@ internal sealed partial class BrowserWindow
                     if (failures.Another(DateTimeOffset.UtcNow)) Run(current => current.Reload());
                     else Fail("This website stopped responding.");
                 };
-                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
-                    CoreWebView2WebResourceRequestSourceKinds.All);
-                privacySignal.Attach(core, SendsPrivacySignal);
-                core.WebResourceRequested += ResourceRequested;
+                privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested);
                 if (owner.app.IsTest) SmokeTest.AttachMediaShieldFixture(core, owner.app.Runtime);
                 await privacyNavigation.ObserveTLS(core);
                 if (disposed) return;
@@ -515,18 +512,19 @@ internal sealed partial class BrowserWindow
             notice.Visibility = Visibility.Collapsed;
         }
 
-        private void ResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs args)
+        private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri)
         {
-            if (disposed || WebPanelSites.OpenAddress(args.Request.Uri) is not { } url) return;
+            if (disposed || !WebPanelSites.Allowed(uri)) return;
+            var url = Address.WithoutCredentials(uri);
             var prefs = owner.Prefs;
-            if (args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document) return;
             if (privacyNavigation.Redirect(args, url, owner.app.Runtime, prefs)) return;
-            if ((pending ?? Arrived) is not { } firstParty || url == firstParty && args.ResourceContext == CoreWebView2WebResourceContext.Document ||
+            var context = args.ResourceContext;
+            if ((pending ?? Arrived) is not { } firstParty || context == CoreWebView2WebResourceContext.Document && url == firstParty ||
                 !ShieldEnabled(firstParty)) return;
-            var blocked = WebShield.Blocks(args, url, firstParty);
+            var blocked = WebShield.Blocks(args, context, url, firstParty);
             if (!blocked && prefs.UsesCustomFilters)
             {
-                var resource = args.ResourceContext switch
+                var resource = context switch
                 {
                     CoreWebView2WebResourceContext.Document => "subdocument",
                     CoreWebView2WebResourceContext.XmlHttpRequest or CoreWebView2WebResourceContext.Fetch => "xhr",

@@ -37,7 +37,9 @@ internal static partial class SmokeTest
                 "A loaded page has a 50-DIP floating editor with its address already filled.");
             input.Clear();
             await Idle(window, token);
-            Check(Prompt("This tab: enter a web address") != null, "Clearing the field identifies its destination.");
+            Check(Prompt("This tab: enter a web address") is { Opacity: 1 } prompt &&
+                prompt.Foreground == window.FindResource("AddressHint") && field.Effect == null,
+                "Clearing the field shows a solid, unfiltered destination hint.");
             input.Text = query;
             await Idle(window, token);
             var list = Control<Border>("FloatingAddressSuggestions");
@@ -140,6 +142,9 @@ internal static partial class SmokeTest
             await Idle(window, token);
             var inline = Control<Border>("InlineAddressField");
             var inlineList = Control<Border>("InlineAddressSuggestions");
+            Check(TextOptions.GetTextFormattingMode(input) == TextFormattingMode.Display &&
+                (SystemParameters.HighContrast || HasAddressShadow(inlineList, 20, 6)),
+                "The inline editor and its suggestions draw text independently of the shadow.");
             Check(Near(inline.ActualWidth, inlineList.ActualWidth) && Near(
                 inlineList.TranslatePoint(new Point(), window).Y - inline.TranslatePoint(new Point(), window).Y - inline.ActualHeight,
                 AddressLine.SuggestionGap), "Inline suggestions follow their anchor width and spacing.");

@@ -4,12 +4,13 @@ namespace Search.Windows;
 
 internal static class WebShield
 {
-    internal static bool Blocks(CoreWebView2WebResourceRequestedEventArgs args, Uri request, Uri page)
+    internal static bool Blocks(CoreWebView2WebResourceRequestedEventArgs args, CoreWebView2WebResourceContext context,
+        Uri request, Uri page)
     {
         // WebView2 gives us no initiating frame ID here. The top-level page
         // cannot vouch for a script loaded by one of its subframes.
         Uri? frame = null;
-        if (args.ResourceContext == CoreWebView2WebResourceContext.Script && Shield.IsYouTubeStatusScript(request) &&
+        if (context == CoreWebView2WebResourceContext.Script && Shield.IsYouTubeStatusScript(request) &&
             args.Request.Headers.Contains("Referer"))
             Uri.TryCreate(args.Request.Headers.GetHeader("Referer"), UriKind.Absolute, out frame);
         return Shield.Blocks(request, page, frame);

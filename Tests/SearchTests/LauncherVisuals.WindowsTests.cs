@@ -5,6 +5,13 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static bool HasAddressShadow(FrameworkElement field, double blur, double depth) =>
+        field.Effect == null && field.Parent is Grid layers && VisualChildren(layers).OfType<Border>().Any(shadow =>
+            !shadow.IsHitTestVisible && shadow.IsVisible && shadow.Child == null &&
+            shadow.Effect is BlurEffect effect && effect.Radius == blur &&
+            shadow.RenderTransform is TranslateTransform shift && shift.Y == depth &&
+            shadow.RenderSize == field.RenderSize && (shadow.TranslatePoint(new Point(), field) - new Point(0, depth)).Length < .01);
+
     private static async Task ExerciseLauncherVisuals(BrowserWindow window, App app, string origin, CancellationToken token)
     {
         Check(app.IsTest && new Uri(origin).IsLoopback, "Launcher visuals use a disposable profile and a loopback origin.");
@@ -85,6 +92,7 @@ internal static partial class SmokeTest
             var placeholder = VisualChildren(field).OfType<TextBlock>().Single();
             Check(Near(field.ActualHeight, 50) && Near(field.ActualWidth, launcher.ActualWidth - 64) &&
                 field.CornerRadius.TopLeft == 14 && editor.FontSize == 15.5 && placeholder.IsVisible &&
+                placeholder.Opacity == 1 && TextOptions.GetTextFormattingMode(editor) == TextFormattingMode.Display &&
                 FocusManager.GetFocusedElement(launcher) == editor && editor.ContextMenu?.Items.OfType<MenuItem>()
                     .Any(item => Equals(item.Header, "Paste and Go")) == true,
                 "The launcher draws a rounded 50-DIP field with the release type, placeholder, focus, and Paste and Go.");
@@ -104,12 +112,21 @@ internal static partial class SmokeTest
             if (!SystemParameters.HighContrast)
             {
                 var light = field.Background;
+                Check(HintContrast() >= 4.5, "The light address hint stays readable against the field.");
                 prefs.Look = Look.Dark;
                 launcher.RefreshLook();
+                Check(HintContrast() >= 4.5, "The address hint follows a live change to the dark palette.");
                 Check(field.Background is SolidColorBrush { Color.R: 25 } && field.Background != light &&
-                    field.Effect is DropShadowEffect { BlurRadius: 24, ShadowDepth: 8 } &&
-                    list.Effect is DropShadowEffect { BlurRadius: 20, ShadowDepth: 6 },
-                    "Launcher surfaces follow the active theme and draw separate shadows.");
+                    HasAddressShadow(field, 24, 8) && HasAddressShadow(list, 20, 6),
+                    "Launcher surfaces follow the active theme and draw their shadows independently of the text.");
+
+                double HintContrast()
+                {
+                    // Both theme colours are neutral greys. ScR is already linear.
+                    var hint = ((SolidColorBrush)placeholder.Foreground).Color.ScR;
+                    var ground = ((SolidColorBrush)field.Background).Color.ScR;
+                    return (Math.Max(hint, ground) + .05) / (Math.Min(hint, ground) + .05);
+                }
             }
             Check(launcher.Take(Key.Tab) && launcher.Picked == 0 && launcher.Completed != launcher.Draft &&
                 editor.Text == launcher.Completed && editor.SelectionLength > 0 &&

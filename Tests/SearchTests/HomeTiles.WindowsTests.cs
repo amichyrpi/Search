@@ -186,7 +186,11 @@ internal static partial class SmokeTest
 
             restingField = Find("New tab field")!;
             addChip = Find("Add a site")!;
-            var restAt = ((TextBlock)restingField.Content).TranslatePoint(new Point(), window);
+            var restingPrompt = (TextBlock)restingField.Content;
+            var restAt = restingPrompt.TranslatePoint(new Point(), window);
+            Check(restingPrompt.Opacity == 1 && TextOptions.GetTextFormattingMode(restingPrompt) == TextFormattingMode.Display &&
+                (SystemParameters.HighContrast || HasAddressShadow(restingField, 24, 8)),
+                "The resting Home prompt renders at full opacity, independently of its shadow.");
             var addAt = Y(addChip);
             Check(addChip.Background == restingField.Background &&
                 (SystemParameters.HighContrast || ((Border)addChip.Content).Background == Brushes.Transparent),
@@ -198,6 +202,10 @@ internal static partial class SmokeTest
                 AutomationProperties.GetAutomationId(border) == "FloatingAddressField");
             var prompt = VisualChildren(surface).OfType<TextBlock>().Single(label => label.Text == "Enter a web address");
             var activeAt = prompt.TranslatePoint(new Point(), window);
+            Check(prompt.Opacity == 1 && prompt.Foreground == restingPrompt.Foreground &&
+                TextOptions.GetTextFormattingMode(field) == TextFormattingMode.Display &&
+                (SystemParameters.HighContrast || HasAddressShadow(surface, 24, 8)),
+                "Focusing Home preserves the prompt colour and keeps the editor out of the shadow effect.");
             addChip = Find("Add a site")!;
             Check(Math.Abs(activeAt.X - restAt.X) <= 1 && Math.Abs(activeAt.Y - restAt.Y) <= 1 &&
                 Math.Abs(Y(addChip) - addAt) <= 1 && addChip.Background == surface.Background,

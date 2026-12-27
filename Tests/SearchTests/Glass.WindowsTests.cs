@@ -11,7 +11,7 @@ internal static partial class SmokeTest
     {
         var checkPixels = Environment.GetEnvironmentVariable("SEARCH_CHECK_GLASS_PIXELS") == "1";
         var p = app.Prefs;
-        var before = (p.Look, p.Glass, p.GlassPages, p.GlassClear, p.GlassGrain, p.GlassStyle, p.Layout, p.Sidebar,
+        var before = (p.LiquidTabs, p.LiquidPins, p.PinColours, p.Look, p.Glass, p.GlassPages, p.GlassClear, p.GlassGrain, p.GlassStyle, p.Layout, p.Sidebar,
             p.HideSidebarUntilHover, p.SidebarOnRight, p.InstantMotion, p.PageCard, p.DarkenPages, p.DuskSites, p.CardsInFullScreen);
         p.Glass = p.GlassPages = p.DarkenPages = p.HideSidebarUntilHover = p.SidebarOnRight = false;
         p.Look = Look.Dark;
@@ -28,7 +28,8 @@ internal static partial class SmokeTest
         try
         {
             window.Show();
-            var page = window.GetPage(window.OpenTab(origin + "/dusk-light"));
+            var active = window.OpenTab(origin + "/dusk-light");
+            var page = window.GetPage(active);
             await WaitFor(page, "/dusk-light", token);
             await page.Execute("window.keptDocument = true");
             var view = page.FindView;
@@ -61,8 +62,41 @@ internal static partial class SmokeTest
                 return;
             }
             Check(!Rule() && card.HasCard && Sidebar() is [16, 16, 16, 255], "The card rests on the dark frame.");
+            bool HasLens()
+            {
+                static bool Lens(Border? item) => item is { BorderBrush: LinearGradientBrush, Background: LinearGradientBrush };
+                if (p.Layout == TabLayout.AcrossTop)
+                    return VisualChildren(window).OfType<Border>().Any(item =>
+                        AutomationProperties.GetAutomationId(item) == "StripActivePill" && Lens(item));
+                return VisualChildren(window).OfType<Button>().Any(button =>
+                    button.IsVisible && Lens(button.Template?.FindName("Surface", button) as Border));
+            }
+            p.LiquidTabs = true;
+            await Apply();
+            Check(HasLens(), "The active sidebar row gets a lens with desktop glass off and motion reduced.");
+            p.Sidebar = SidebarState.Icons;
+            await Apply();
+            Check(!HasLens(), "The icons-only rail keeps its original selection.");
+            p.Sidebar = SidebarState.Full;
+            p.Layout = TabLayout.AcrossTop;
+            await Apply();
+            Check(HasLens(), "The active top tab uses the lens.");
+            p.Layout = TabLayout.Sidebar;
+            p.LiquidPins = true;
+            p.PinColours = false;
+            active.Pinned = true;
+            await Apply();
+            Check(HasLens(), "A plain pinned square gets a lens.");
+            p.LiquidPins = false;
+            await Apply();
+            Check(!HasLens(), "Pinned squares can opt out independently.");
+            p.LiquidPins = p.PinColours = true;
+            await Apply();
+            Check(!HasLens(), "Coloured pins keep their own material.");
+            active.Pinned = p.LiquidTabs = false;
             p.PageCard = false;
             await Apply();
+            Check(!HasLens(), "Disabling the lens restores the ordinary selection.");
             Check(Rule() && !card.HasCard && Sidebar() is [25, 25, 25, 255],
                 "Edge to edge switches to the page ground and draws one sidebar seam.");
             p.Glass = true;
@@ -77,9 +111,12 @@ internal static partial class SmokeTest
             var source = (HwndSource)PresentationSource.FromVisual(window);
             if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621) &&
                 DwmGetWindowAttribute(source.Handle, 38, out var material, sizeof(int)) == 0)
-                Check(material == 3 &&
-                    WindowChrome.GetWindowChrome(window)?.GlassFrameThickness == WindowChrome.GlassFrameCompleteThickness,
-                    "One acrylic provider paints the extended frame.");
+            {
+                var margins = WindowChrome.GetWindowChrome(window)?.GlassFrameThickness;
+                Check(material is 0 or 1 && margins == new Thickness(1) ||
+                    material == 3 && margins == WindowChrome.GlassFrameCompleteThickness,
+                    "Only the desktop acrylic fallback extends the glass frame.");
+            }
             Check(!Rule() && !window.PagesOnGlass && Sidebar()[3] is > 0 and < 90 &&
                 source.CompositionTarget?.BackgroundColor == Colors.Transparent &&
                 view.DefaultBackgroundColor.A == 255, "Frosted glass clears the frame but leaves the site opaque.");
@@ -107,7 +144,14 @@ internal static partial class SmokeTest
             Check(window.PagesOnGlass && card.HasCard && card.Child?.Clip != null && view.DefaultBackgroundColor.A == 0,
                 "Pages on glass clips the transparent WebView to the rounded card.");
             if (checkPixels)
-                await CheckCompositedGlass(window, content, page, token);
+            {
+                await CheckCompositedGlass(window, content, page, p.GlassStyle, token);
+                p.GlassStyle = GlassStyle.Frosted;
+                await Apply();
+                await CheckCompositedGlass(window, content, page, p.GlassStyle, token);
+                p.GlassStyle = GlassStyle.Liquid;
+                await Apply();
+            }
             p.DarkenPages = true;
             p.DuskSites = new() { [new Uri(origin).Host] = true };
             await page.Execute("document.body.style.backgroundColor = 'white'");
@@ -180,14 +224,14 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (p.Look, p.Glass, p.GlassPages, p.GlassClear, p.GlassGrain, p.GlassStyle, p.Layout, p.Sidebar,
+            (p.LiquidTabs, p.LiquidPins, p.PinColours, p.Look, p.Glass, p.GlassPages, p.GlassClear, p.GlassGrain, p.GlassStyle, p.Layout, p.Sidebar,
                 p.HideSidebarUntilHover, p.SidebarOnRight, p.InstantMotion, p.PageCard, p.DarkenPages, p.DuskSites, p.CardsInFullScreen) = before;
         }
     }
 
     // Opt in on an interactive desktop. RenderTargetBitmap only sees the WPF
     // tree, even when a separate composition target hides the entire client.
-    private static async Task CheckCompositedGlass(BrowserWindow window, Grid root, TabPage page, CancellationToken token)
+    private static async Task CheckCompositedGlass(BrowserWindow window, Grid root, TabPage page, GlassStyle style, CancellationToken token)
     {
         var marker = new Border
         {
@@ -197,9 +241,18 @@ internal static partial class SmokeTest
         };
         Panel.SetZIndex(marker, int.MaxValue);
         root.Children.Add(marker);
+        var behind = new Window
+        {
+            ShowInTaskbar = false, ShowActivated = false, Topmost = true, WindowStyle = WindowStyle.None,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = 25, Top = 25,
+            Width = 260, Height = SystemParameters.PrimaryScreenHeight, Background = Brushes.Blue
+        };
         try
         {
             window.Left = window.Top = 30;
+            await Idle(window, token);
+            behind.Show();
+            behind.Topmost = false;
             window.Topmost = true;
             await Idle(window, token);
             await page.Execute("""
@@ -218,6 +271,20 @@ internal static partial class SmokeTest
                 graphics.CopyFromScreen((int)point.X, (int)point.Y, 0, 0, pixel.Size);
                 return pixel.GetPixel(0, 0);
             }
+            // The marker proves WPF and WebView2 survived the switch. Change
+            // the colour behind the sidebar to catch an opaque fallback too.
+            async Task<int> RedMinusBlue()
+            {
+                await Task.Delay(480, token);
+                var pt = root.PointToScreen(new Point(76, root.ActualHeight * .74));
+                graphics.CopyFromScreen((int)pt.X, (int)pt.Y, 0, 0, pixel.Size);
+                var sample = pixel.GetPixel(0, 0);
+                return sample.R - sample.B;
+            }
+            var blue = await RedMinusBlue();
+            behind.Background = Brushes.Red;
+            var red = await RedMinusBlue();
+            Check(red - blue is > 8 and < 508, $"{style} must transmit and tint the desktop (blue {blue}, red {red}, marker {Sample(marker)}, view {Sample(page.View)}, at {root.PointToScreen(default)}).");
             for (var attempt = 0; attempt < 50; attempt++)
             {
                 await Task.Delay(80, token);
@@ -226,17 +293,24 @@ internal static partial class SmokeTest
                 if (window.WindowState == WindowState.Maximized)
                 {
                     Check(window.GlassActive, "Maximized glass retains the compositor backdrop.");
+                    var maximizedRed = await RedMinusBlue();
+                    behind.Background = Brushes.Blue;
+                    var maximizedBlue = await RedMinusBlue();
+                    Check(maximizedRed - maximizedBlue is > 8 and < 508,
+                        $"{style} must transmit and tint the desktop when maximized (blue {maximizedBlue}, red {maximizedRed}).");
                     return;
                 }
                 window.WindowState = WindowState.Maximized;
                 await Idle(window, token);
             }
-            throw new InvalidOperationException("The glass window did not show both the sidebar and web content on screen.");
+            throw new InvalidOperationException($"{style} {window.WindowState} lost sidebar {Sample(marker)} or web content {Sample(page.View)} (blue {blue}, red {red}).");
         }
         finally
         {
+            behind.Close();
             root.Children.Remove(marker);
             window.WindowState = WindowState.Normal;
+            await Idle(window, token);
             window.Topmost = false;
             window.Left = window.Top = -30000;
             await page.Execute("document.getElementById('glass-probe')?.remove()");

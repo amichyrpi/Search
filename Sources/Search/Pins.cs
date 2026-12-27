@@ -209,6 +209,8 @@ internal sealed partial class BrowserWindow
             Design.Use(button, Control.BackgroundProperty, active ? "PinLive" : "PinRest");
             button.Template = (active ? Design.SidebarSelection : Design.SidebarPin).Value;
         }
+        if (!top && active && UseLiquidTab(square: true))
+            MatchSidebarSelection(button, Active!.Id, liquid: true);
         shortcutRows[pin.Key] = button;
         foreach (var pane in unit.Skip(1)) shortcutRows[pane.SharedPinKey!] = button;
         AttachPreview(button, shown);
