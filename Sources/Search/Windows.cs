@@ -47,6 +47,14 @@ internal sealed partial class App
             ShowOneWindowSpace(window, space);
             return;
         }
+        if (profileLayouts.TryGetValue(profile, out var saved) && saved.Open(Prefs.UsesSpaces) is { } session)
+        {
+            var origin = front;
+            var target = OpenWindow(session, show: false);
+            if (origin != null && CanJoinProfiles(origin)) JoinProfileWindows(origin, target);
+            else ShowFront(target);
+            return;
+        }
         RegularWindow(profile);
     }
 

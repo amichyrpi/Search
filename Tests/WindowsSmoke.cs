@@ -214,6 +214,7 @@ internal static partial class SmokeTest
             await CheckManualScrollRestoration(normalPage);
             await ExerciseTracking(app, window, baseUrl, timeout.Token);
             await ExerciseProfileRemoval(app, baseUrl, timeout.Token);
+            await ExerciseClosedProfiles(app, timeout.Token);
             await ExercisePageInput(window, baseUrl, timeout.Token);
 
             var profile = await window.BrowserProfile().WaitAsync(timeout.Token);

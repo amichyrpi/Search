@@ -45,6 +45,7 @@ internal sealed partial class App
     {
         var space = new Workspace { Name = name };
         space.Profile = "Profile-" + space.Id.ToString("N");
+        Library(space.Profile).ProfileLabel = name;
         var window = OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] }, show: false);
         if (CanJoinProfiles(from))
             JoinProfileWindows(from, window);

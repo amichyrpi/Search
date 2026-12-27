@@ -26,7 +26,7 @@
     <Compile Include="ExtensionPins.cs;Fold.generated.cs" />
     <Compile Include="Fold.constants.cs" />
     <Compile Include="Side.generated.cs;SideIcons.generated.cs" />
-    <Compile Include="Browser.TabActions.cs;ClosedWindows.cs;ProfileRemoval.cs" />
+    <Compile Include="Browser.TabActions.cs;ClosedWindows.cs;ProfileRemoval.cs;Profiles.Stored.cs" />
     <Compile Include="HistoryExport.cs;HistoryPick.cs;History.generated.cs" />
     <Compile Include="Player.cs;Player.generated.cs;Spotify.cs" />
     <Compile Include="ImportFile.cs;ImportGeckoTabs.cs;ImportHistory.cs" />

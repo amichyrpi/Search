@@ -19,17 +19,8 @@ internal sealed partial class WpfSettings
                 FinishProfileRemoval(removal.Profile, removal.Name, retry: true));
             Row(removal.Name, retry, subrow: "Deletion is incomplete.");
         }
-        var profiles = app.LinkSpaces().GroupBy(space => App.ProfileName(space.Profile), StringComparer.OrdinalIgnoreCase).ToArray();
-        var dormant = app.ClosedProfileSpaces().Where(space => ProfileRemoval.CanRemove(space.Profile) &&
-                !profiles.Any(profile => string.Equals(profile.Key, space.Profile, StringComparison.OrdinalIgnoreCase)))
-            .GroupBy(space => space.Profile, StringComparer.OrdinalIgnoreCase);
-        foreach (var profile in dormant)
-        {
-            var label = app.Library(profile.Key).ProfileLabel ?? profile.First().Name;
-            var delete = Design.ActionPill("Delete…", "Delete " + label, () => FinishProfileRemoval(profile.Key, label, retry: false));
-            AutomationProperties.SetAutomationId(delete, "DeleteProfile" + profile.Key);
-            Row(label, delete, subrow: string.Join(", ", profile.DistinctBy(space => space.Id).Select(space => space.Name)));
-        }
+        var profiles = app.ManagedProfileSpaces()
+            .GroupBy(space => App.ProfileName(space.Profile), StringComparer.OrdinalIgnoreCase).ToArray();
         if (profiles.Length < 2 && !profiles.Any(profile => ProfileRemoval.CanRemove(profile.Key))) return;
         for (var index = 0; index < profiles.Length; index++)
         {
@@ -42,7 +33,7 @@ internal sealed partial class WpfSettings
             var position = index;
             Arrow(-1, "chevron.up", "up");
             Arrow(1, "chevron.down", "down");
-            if (!current) Pill("Open", "Open " + name, () => app.ActivateProfile(id));
+            if (!current) Pill("Open", "Open " + name, () => app.ActivateProfile(id), "OpenProfile" + id);
             Pill("Rename…", "Rename " + name, () =>
             {
                 if (browser.AskText("Rename Profile", name)?.Trim() is not { Length: > 0 } label || label == name) return;
@@ -68,7 +59,7 @@ internal sealed partial class WpfSettings
                 var button = Design.Button(Symbols.Draw(icon, "Muted", 11), $"Move {name} {direction}", () =>
                 {
                     if (target < 0 || target >= profiles.Length) return;
-                    // Swap active entries in place. Closed profiles keep their saved positions.
+                    // Keep the chooser and Settings in the same profile order.
                     var order = Prefs.OneWindowProfileOrder.Concat(profiles.Select(p => p.Key))
                         .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     var from = order.IndexOf(id);
@@ -108,6 +99,50 @@ internal sealed partial class App
     internal bool IsRetiredProfile(string profile) => retiredProfiles.Contains(profile);
     internal bool IsRetiredProfileStore(string storeName) => retiredProfileStores.Contains(storeName);
 
+    private readonly Dictionary<string, StoredProfile> profileLayouts = new(StringComparer.OrdinalIgnoreCase);
+
+    internal void LoadProfileLayouts(IEnumerable<WindowSession> sessions)
+    {
+        profileLayouts.Clear();
+        foreach (var layout in store.Read<List<StoredProfile>>("profiles", () => []))
+            if (layout?.Open(true) != null && !IsRetiredProfile(layout.Profile))
+                profileLayouts.TryAdd(layout.Profile, layout);
+
+        // Recover layouts created before profiles had their own file.
+        var previous = sessions.Concat(RecentlyClosedWindows.Entries.OrderByDescending(row => row.At)
+            .Select(row => row.Session)).SelectMany(OneWindow.Members);
+        foreach (var session in previous.Where(item => !item.PrivateWindow))
+            foreach (var layout in StoredProfile.Capture(session.Spaces, session.SpaceId))
+                if (!IsRetiredProfile(layout.Profile)) profileLayouts.TryAdd(layout.Profile, layout);
+    }
+
+    private void RememberProfileLayout(BrowserWindow window)
+    {
+        if (window.PrivateWindow || window.Transient) return;
+        foreach (var layout in StoredProfile.Capture(window.SpaceRows, window.ActiveProfileSpace.Id))
+            if (!IsRetiredProfile(layout.Profile)) profileLayouts[layout.Profile] = layout;
+    }
+
+    internal void SaveProfileLayouts()
+    {
+        foreach (var window in windows.OrderBy(window => window == front))
+            RememberProfileLayout(window);
+        store.Write("profiles", profileLayouts.Values.ToArray(), keepBackup: pendingProfileRemovals.Count == 0);
+    }
+
+    internal IEnumerable<Workspace> ManagedProfileSpaces()
+    {
+        var open = LinkSpaces().ToArray();
+        var ids = open.Select(space => space.Profile).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var closed = ClosedProfileSpaces().Where(space => ProfileRemoval.CanRemove(space.Profile) &&
+            !ids.Contains(space.Profile)).DistinctBy(space => (space.Profile, space.Id));
+        return open.Concat(closed).OrderBy(space =>
+        {
+            var position = Prefs.OneWindowProfileOrder.IndexOf(space.Profile);
+            return position >= 0 ? position : space.Profile == "Default" ? -1 : int.MaxValue;
+        });
+    }
+
     private void RestoreProfileRemovals(List<WindowSession> session)
     {
         pendingProfileRemovals.AddRange(store.Read<List<ProfileRemoval>>(ProfileRemovalsFile, () => [])
@@ -128,7 +163,8 @@ internal sealed partial class App
         history.Entries.SelectMany(entry => OneWindow.Members(entry.Session)).SelectMany(session => session.Spaces);
 
     internal IEnumerable<Workspace> ClosedProfileSpaces() =>
-        closedWindows.SelectMany(OneWindow.Members).SelectMany(session => session.Spaces)
+        profileLayouts.Values.SelectMany(layout => layout.Open(true)?.Spaces ?? [])
+            .Concat(closedWindows.SelectMany(OneWindow.Members).SelectMany(session => session.Spaces))
             .Concat(RememberedProfileSpaces(RecentlyClosedWindows)).Where(space => !IsRetiredProfile(space.Profile));
 
     private IEnumerable<Workspace> ProfileRemovalSpaces() =>
@@ -143,6 +179,7 @@ internal sealed partial class App
 
     private void RetireProfile(ProfileRemoval removal)
     {
+        profileLayouts.Remove(removal.Profile);
         retiredProfiles.Add(removal.Profile);
         retiredProfileStores.UnionWith(removal.Stores());
     }
@@ -192,6 +229,7 @@ internal sealed partial class App
             ForgetProfileArchives(removal);
             SpacesChanged();
 
+            SaveProfileLayouts();
             store.Write("preferences", Prefs, keepBackup: false);
             store.Write("session", Prefs.RestoreSession ? SavedWindows() : [], keepBackup: false);
             store.Write("closed-windows", RecentlyClosedWindows, keepBackup: false);

@@ -144,6 +144,7 @@ internal sealed partial class App : Application
 
             var savedSession = store.Read("session", () => new List<WindowSession>());
             RestoreProfileRemovals(savedSession);
+            LoadProfileLayouts(savedSession);
             StartSessionSignIns(savedSession.Count != 0);
             SeedLegacySpaceHistories(savedSession);
             await Filters.Update(Prefs, cacheOnly: true);
@@ -317,6 +318,7 @@ internal sealed partial class App : Application
     {
         if (exiting)
             return;
+        RememberProfileLayout(window);
         if (TryCloseOneWindow(window)) return;
         if (!window.PrivateWindow && !window.Transient)
         {
@@ -384,6 +386,7 @@ internal sealed partial class App : Application
         if (IsTest) return;
         try
         {
+            SaveProfileLayouts();
             store.Write("preferences", Prefs, keepBackup: pendingProfileRemovals.Count == 0);
             SaveSiteStyles();
             SaveHiddenElements();

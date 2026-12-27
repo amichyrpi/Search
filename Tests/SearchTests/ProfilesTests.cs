@@ -52,6 +52,28 @@ public sealed class ProfilesTests
     }
 
     [Fact]
+    public void LayoutDoesNotRecordTabsAndNeverReplaysTheWrongProfile()
+    {
+        var id = $"Profile-{Guid.NewGuid():N}";
+        var home = new Workspace { Profile = id, IsProfileHome = true, Icon = "house" };
+        var away = new Workspace { Profile = id, SeparateSignIns = true, Tabs = [new Tab { Url = "https://private.example/" }] };
+        var saved = Assert.Single(StoredProfile.Capture([away, new Workspace(), home], away.Id));
+        var json = JsonSerializer.Serialize(saved);
+        Assert.DoesNotContain("private.example", json);
+        var layout = JsonSerializer.Deserialize<StoredProfile>(json)!;
+        var restored = layout.Open(true)!;
+        Assert.All(restored.Spaces, space => Assert.Equal(id, space.Profile));
+        Assert.Equal(away.Id, restored.SpaceId);
+        Assert.True(restored.Spaces[0].SeparateSignIns);
+        Assert.Equal(home.Id, layout.Open(false)!.SpaceId);
+        Assert.Equal(home.Id, (layout with { Selected = Guid.NewGuid() }).Open(true)!.SpaceId);
+        Assert.Null((layout with { Profile = "Default" }).Open(true));
+        Assert.Null((layout with { Profile = "Profile-../bad" }).Open(true));
+        Assert.Null((layout with { Spaces = [] }).Open(true));
+        Assert.Equal(2, (layout with { Spaces = [.. layout.Spaces, layout.Spaces[0]] }).Open(true)!.Spaces.Count);
+    }
+
+    [Fact]
     public void DuplicateMarkersAndRemovalKeepOneHomePerProfileAndPreservePages()
     {
         var first = new Workspace { IsProfileHome = true };

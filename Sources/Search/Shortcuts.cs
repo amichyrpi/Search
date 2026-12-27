@@ -840,7 +840,7 @@ internal sealed partial class BrowserWindow
     {
         if (PrivateWindow) return;
         var choices = new List<(string, Action?)>();
-        foreach (var group in app.LinkSpaces().GroupBy(space => App.ProfileName(space.Profile)))
+        foreach (var group in app.ManagedProfileSpaces().GroupBy(space => App.ProfileName(space.Profile)))
         {
             var profile = group.Key;
             var name = app.Library(profile).ProfileLabel ?? (profile == "Default" ? "Personal" : group.First().Name);

@@ -39,7 +39,8 @@ internal sealed partial class BrowserWindow
 
     internal Workspace? ProfileDestination(string profile)
     {
-        var local = SpaceRows.FirstOrDefault(space => App.ProfileName(space.Profile) == profile);
+        var local = CurrentProfile == profile ? browser.Space :
+            SpaceRows.FirstOrDefault(space => App.ProfileName(space.Profile) == profile);
         return local is null || Prefs.UsesSpaces ? local : browser.Session.HomeSpace(local.Profile);
     }
 

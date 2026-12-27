@@ -231,10 +231,13 @@ internal sealed class SessionCookieArchive(string dataPath)
         versions[name] = versions.GetValueOrDefault(name) + 1;
         written.Remove(name);
         Retries.Succeeded(name);
-        File.Delete(Entry(name));
-        if (Directory.Exists(folder))
+        try
+        {
+            File.Delete(Entry(name));
             foreach (var file in Directory.EnumerateFiles(folder, $".{name}.cookies.*.writing"))
                 File.Delete(file);
+        }
+        catch (DirectoryNotFoundException) { } // No sign-in has been archived yet.
     }
 
     internal void ClearLeftovers()
