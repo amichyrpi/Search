@@ -325,6 +325,7 @@ internal sealed partial class BrowserWindow : Window
         if (!Prefs.EnableLocalAutomation) CancelLocalAutomation();
         RefreshDeveloperLite();
         foreach (var target in web.Values) target.ApplyPreferences();
+        websitePanel?.RefreshPasswordSaving();
         foreach (var document in documents.Values) document.UpdateAppearance();
         foreach (var target in peekStacks.Values.SelectMany(stack => stack)) target.ApplyPreferences();
         if (peek != null) DetachPeek();

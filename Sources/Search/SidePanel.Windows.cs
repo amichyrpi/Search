@@ -338,7 +338,7 @@ internal sealed partial class BrowserWindow
                 if (disposed) return;
                 core.IsMuted = !presented;
                 Tracking.Apply(core.Profile, app.Prefs);
-                core.Profile.IsPasswordAutosaveEnabled = app.Prefs.SavePasswords;
+                app.ApplyPasswordSaving(core.Profile);
                 core.Profile.IsGeneralAutofillEnabled = app.Prefs.NativeAutofill;
                 core.PermissionRequested += (_, args) =>
                 {
@@ -427,6 +427,8 @@ internal sealed partial class BrowserWindow
                 if (!disposed) Fail("Search couldn't open this website in the Side Panel.");
             }
         }
+
+        internal void RefreshPasswordSaving() => Run(core => owner.app.ApplyPasswordSaving(core.Profile));
 
         private bool SendsPrivacySignal() => owner.Prefs.GlobalPrivacyControl;
 

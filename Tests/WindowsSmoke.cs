@@ -104,6 +104,20 @@ internal static partial class SmokeTest
         var addressHistoryAndCard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_ADDRESS_HISTORY_AND_CARD") == "1";
         if (addressHistoryAndCard) app.Prefs.Welcomed = true;
         var server = Serve(listener, timeout.Token, recovery, addressHistoryAndCard);
+        var passwordSaving = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PASSWORD_SAVING");
+        if (passwordSaving is "fresh" or "disabled")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                await ExercisePasswordSaving(app, baseUrl, enabledAtStartup: passwordSaving == "fresh", timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    $"PASS password saving ({passwordSaving}) at startup and after Settings changes, across regular and private WebView2 profiles.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_GLASS") == "1")
         {
             try

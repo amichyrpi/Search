@@ -370,7 +370,7 @@ internal sealed partial class TabPage : IDisposable
         };
         Tracking.Apply(core.Profile, prefs);
         RefreshDusk();
-        core.Profile.IsPasswordAutosaveEnabled = !Tab.Private && prefs.SavePasswords;
+        app.ApplyPasswordSaving(core.Profile);
         core.Profile.IsGeneralAutofillEnabled = !Tab.Private && prefs.NativeAutofill;
         core.Settings.IsZoomControlEnabled = false;
         SetZoom();

@@ -429,7 +429,7 @@ public sealed partial class Preferences
     public bool GlobalPrivacyControl { get; set; } = true;
     [System.Text.Json.Serialization.JsonPropertyName("sites.keep")] public bool KeepsSignIns { get; set; } = true;
     public bool SaveHistory { get; set; } = true;
-    private bool savePasswords;
+    private bool savePasswords = true;
     public bool SavePasswords
     {
         get => savePasswords;

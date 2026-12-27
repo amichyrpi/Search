@@ -7,6 +7,14 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
+internal sealed partial class App
+{
+    internal void ApplyPasswordSaving(CoreWebView2Profile profile)
+    {
+        profile.IsPasswordAutosaveEnabled = !profile.IsInPrivateModeEnabled && Prefs.SavePasswords;
+    }
+}
+
 internal sealed partial class BrowserWindow
 {
     internal void ManageSavedLoginForCurrentTab()
