@@ -31,13 +31,15 @@ internal sealed partial class TabPage
                     return;
                 DismissLoginOffer();
                 if (message.GetProperty("payload").GetString() is not { Length: > 0 and < 256 } payload ||
-                    !app.Prefs.FillsPasswords || fillingSavedLogin || !owner.IsActive ||
+                    fillingSavedLogin || !owner.IsActive ||
                     PasswordDocument() is not { } target) return;
                 var revision = loginOfferRevision;
                 var fillRevision = app.Prefs.PasswordFillRevision;
                 using var json = JsonDocument.Parse(payload);
                 var box = json.RootElement;
                 if (box.GetArrayLength() != 5 || box[0].GetString() is not { Length: > 0 } id) return;
+                var contact = id.StartsWith("contact:", StringComparison.Ordinal);
+                if (contact ? !app.Prefs.FillsContacts : !app.Prefs.FillsPasswords) return;
                 var scale = control.ZoomFactor;
                 var left = box[1].GetDouble() * scale;
                 var top = box[2].GetDouble() * scale;
@@ -47,6 +49,11 @@ internal sealed partial class TabPage
                     return;
                 if (context != await PasswordFillContext(core).WaitAsync(TimeSpan.FromSeconds(2))) return;
                 if (revision != loginOfferRevision || PasswordDocument() != target) return;
+                if (contact)
+                {
+                    await OfferContact(target, context, id, revision, left, top, bottom, width);
+                    return;
+                }
                 if (id == "generate")
                 {
                     var use = await RequestStrongPasswordCommand(core, strongPasswordMenu, mainFrame: true, inline: true);
@@ -75,6 +82,42 @@ internal sealed partial class TabPage
             }
             catch (Exception error) when (SavedLoginUnavailable(error)) { DismissLoginOffer(); }
         };
+    }
+
+    private async Task OfferContact(SavedLoginDocument target, string context, string id, int revision,
+        double left, double top, double bottom, double width)
+    {
+        var cardRevision = MeCard.Revision;
+        bool Current() => app.Prefs.FillsContacts && owner.IsActive && PasswordDocument() == target &&
+            cardRevision == MeCard.Revision;
+        using var response = JsonDocument.Parse(await target.Core.CallDevToolsProtocolMethodAsync(
+            "Runtime.callFunctionOn", JsonSerializer.Serialize(new
+            {
+                uniqueContextId = context,
+                functionDeclaration = "function(id) { return globalThis.searchSavedLogins?.contactKind(id); }",
+                arguments = new[] { new { value = id } }, returnByValue = true, silent = true
+            })).WaitAsync(TimeSpan.FromSeconds(2)));
+        if (!Current() || revision != loginOfferRevision ||
+            !response.RootElement.GetProperty("result").TryGetProperty("value", out var value) ||
+            value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: > 0 } kind) return;
+
+        var values = MeCard.FormValues(MeCard.Read(app.DataPath));
+        var title = values.GetValueOrDefault(kind == "country" ? "country-name" : kind)?.Replace("\n", ", ");
+        if (string.IsNullOrWhiteSpace(title)) return;
+        ShowLoginOffer(target, left, top, bottom, width, [(Address.Clean(title), "Fill contact details", Choose)]);
+        async Task Choose()
+        {
+            if (!Current()) return;
+            var alone = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+            try
+            {
+                if (await PasswordFillContext(target.Core).WaitAsync(TimeSpan.FromSeconds(2)) != context || !Current()) return;
+                await PasswordFillCall(target.Core, context,
+                    "function(...args) { return globalThis.searchSavedLogins?.contact(...args) === true; }",
+                    id, kind, JsonSerializer.Serialize(values), alone ? "1" : "0").WaitAsync(TimeSpan.FromSeconds(2));
+            }
+            catch (Exception error) when (SavedLoginUnavailable(error)) { }
+        }
     }
 
     private void DismissLoginOffer()

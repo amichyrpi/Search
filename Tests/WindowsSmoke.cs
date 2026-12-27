@@ -326,6 +326,7 @@ internal static partial class SmokeTest
             await ExerciseStrongPasswords(app, timeout.Token);
             await ExerciseSignInSettings(app, timeout.Token);
             await ExercisePasswordProof(app, timeout.Token);
+            await ExerciseContactFill(app, timeout.Token);
             await ExerciseSavedPasswords(app, timeout.Token);
             await ExerciseMessageCodes(app, baseUrl, timeout.Token);
             await ExerciseSharedSignIns(app, baseUrl, timeout.Token);

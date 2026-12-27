@@ -475,6 +475,8 @@ public sealed partial class Preferences
             if (!value) PasswordProofDisabled?.Invoke();
         }
     }
+    [System.Text.Json.Serialization.JsonPropertyName("contacts.fill")]
+    public bool FillsContacts { get; set; }
     public bool NativeAutofill { get; set; }
     public bool DarkenPages { get; set; }
     public Dictionary<string, bool> DuskSites { get; set; } = new(StringComparer.OrdinalIgnoreCase);

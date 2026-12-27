@@ -848,6 +848,11 @@ internal sealed partial class WpfSettings : UserControl
                 PasswordProofSetting(Found);
                 Toggle("Offer codes from Messages", Prefs.OffersMessageCodes, value => Prefs.OffersMessageCodes = value,
                     "passwords.messages paste copied verification code SMS Phone Link OTP 2FA");
+                Section("Forms", "\uE77B");
+                Toggle("Fill in your contact details", Prefs.FillsContacts, value => Prefs.FillsContacts = value,
+                    "contacts.fill name email phone address me card", rerender: true);
+                if (Prefs.FillsContacts)
+                    Button("Your contact details", "Edit card…", () => MeCard.Edit(browser, app.DataPath));
                 Toggle("Offer to fill addresses and other form fields", Prefs.NativeAutofill, value => Prefs.NativeAutofill = value);
                 Button("Clear saved passwords in this profile", "Clear passwords", () => _ = ClearPasswords());
                 break;

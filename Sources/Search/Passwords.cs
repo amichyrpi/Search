@@ -304,6 +304,11 @@ internal sealed partial class TabPage
             return { form, name };
           }
 
+          const contacts = (() => {
+        """ + "\n" + ContactForms.Script + "\n" + """
+            return Object.freeze({ contactBox, fillContact, boxId, seen });
+          })();
+
           // Only a trusted click can ask the native view to display account names.
           // Keep the offer tied to the exact controls, including across DOM replacement.
           let offered, serial = 0;
@@ -316,26 +321,46 @@ internal sealed partial class TabPage
             if (!event.isTrusted) return;
             dismiss();
             const focused = document.activeElement;
-            if (event.button !== 0 || event.target !== focused || !(focused instanceof HTMLInputElement) ||
-                !focused.form || !navigator.userActivation.isActive || !globalThis.__searchLoginOffer) return;
+            if (event.button !== 0 || event.target !== focused || !navigator.userActivation.isActive ||
+                !(focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) ||
+                !globalThis.__searchLoginOffer) return;
             const rect = focused.getBoundingClientRect();
             if (focused.type === 'password' && /(?:^|\s)new-password$/i.test(focused.autocomplete)) {
               offered = { id: 'generate', focused };
               globalThis.__searchLoginOffer(JSON.stringify([offered.id, rect.left, rect.top, rect.bottom, rect.width]));
               return;
             }
-            const password = Array.from(formElements.call(focused.form)).find(box =>
+            const password = focused.form && Array.from(formElements.call(focused.form)).find(box =>
               box instanceof HTMLInputElement && box.type === 'password');
-            const fields = signIn(password, focused);
-            if (!fields || !emptyCopy(password) || (fields.name && !emptyCopy(fields.name))) return;
-            const id = String(++serial);
-            offered = { id, focused, password, ...fields };
+            if (password) {
+              const fields = signIn(password, focused);
+              if (!fields || !emptyCopy(password) || (fields.name && !emptyCopy(fields.name))) return;
+              offered = { id: String(++serial), focused, password, ...fields };
+            } else {
+              // Classification is requested by the native view only if the user opted in.
+              if (!['text', 'email', 'tel', 'textarea'].includes(focused.type)) return;
+              offered = { id: 'contact:' + (++serial), focused, form: focused.form, href: location.href };
+            }
+            const id = offered.id;
             globalThis.__searchLoginOffer(JSON.stringify([id, rect.left, rect.top, rect.bottom, rect.width]));
           }, true);
           for (const event of ['focusout', 'input', 'keydown', 'scroll', 'resize', 'pagehide', 'pointerdown'])
             addEventListener(event, dismiss, true);
 
+          function contactKind(id) {
+            if (!id.startsWith('contact:') || offered?.id !== id || offered.href !== location.href ||
+                offered.focused !== document.activeElement || offered.focused.form !== offered.form ||
+                !canFill(offered.focused) || !contacts.seen(offered.focused)) return null;
+            return contacts.contactBox(offered.focused);
+          }
           globalThis.searchSavedLogins = Object.freeze({
+            contactKind,
+            contact(id, kind, data, alone) {
+              if (!kind || contactKind(id) !== kind) return false;
+              const box = contacts.boxId(offered.focused);
+              offered = null;
+              return contacts.fillContact(JSON.parse(data), alone === '1', box, 'rgba(86,156,255,0.28)') > 0;
+            },
             prepare(token, origin, offer) {
               selected = null;
               if (location.origin !== origin) return false;
