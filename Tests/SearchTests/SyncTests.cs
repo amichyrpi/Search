@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Search.Core;
 using Xunit;
 
@@ -107,6 +109,7 @@ public sealed class SyncTests
     [Fact]
     public void SwiftSearchSettingsKeepCustomFieldsWhileUsingABuiltInEngine()
     {
+        const string mac = "918E1B80-2F98-4C48-9366-BAC481FEEAA4";
         // Format 1 and item values follow the release SyncFile, SyncSettings and Keyword Codable shapes.
         const string snapshot = """
             {"device":"918E1B80-2F98-4C48-9366-BAC481FEEAA4","format":1,"items":{
@@ -119,7 +122,14 @@ public sealed class SyncTests
             "set:tabs.close.after":{"d":"918E1B80-2F98-4C48-9366-BAC481FEEAA4","t":1800000000,"v":"168"}},
             "name":"Fixture Mac","scope":"app","written":1800000000}
             """;
-        var fixture = Assert.IsType<SyncFile>(SyncMerge.Decode(Encoding.UTF8.GetBytes(snapshot), SyncFolder.AppScope));
+        using var sandbox = new Sandbox();
+        var directory = Path.Combine(sandbox.Share, SyncFolder.Inside, SyncFolder.AppScope);
+        Directory.CreateDirectory(directory);
+        var macFile = Path.Combine(directory, mac + ".json");
+        File.WriteAllText(macFile, snapshot);
+        var windows = sandbox.Device("windows");
+        var read = windows.Read(SyncFolder.AppScope);
+        var fixture = Assert.Single(read.Peers);
         var agreed = SyncMerge.Live(fixture.Items);
         var prefs = new Preferences { PinsGoHome = false };
         var personal = new Library();
@@ -145,6 +155,22 @@ public sealed class SyncTests
         Assert.Equal("\"icons\"", captured["set:glyph"]);
         Assert.Equal(agreed["set:search.custom"], captured["set:search.custom"]);
         Assert.Equal(agreed["set:search.customSuggest"], captured["set:search.customSuggest"]);
+
+        windows.Publish(read, fixture.Items, Now + 1);
+        Publish(windows, SyncFolder.AppScope, captured, Now + 2);
+        using (var published = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, windows.Device + ".json"))))
+        {
+            var file = published.RootElement;
+            Assert.Equal(1, file.GetProperty("format").GetInt32());
+            Assert.Equal(windows.Device, file.GetProperty("device").GetString());
+            Assert.Equal("app", file.GetProperty("scope").GetString());
+            var items = file.GetProperty("items");
+            Assert.Equal("\"custom\"", items.GetProperty("set:search.engine").GetProperty("v").GetString());
+            Assert.Equal(windows.Device, items.GetProperty("set:search.engine").GetProperty("d").GetString());
+            Assert.Equal(Now + 2, items.GetProperty("set:search.engine").GetProperty("t").GetDouble());
+            Assert.Equal(mac, items.GetProperty("set:search.custom").GetProperty("d").GetString());
+        }
+        Assert.Equal(snapshot, File.ReadAllText(macFile));
 
         Assert.True(SyncSettings.Apply(new Dictionary<string, string> { ["set:search.custom"] = "\"\"" }, prefs, personal));
         Assert.True(prefs.Engine.IsCustom());
@@ -215,7 +241,12 @@ public sealed class SyncTests
         source["future:layout"] = new("{}", Now, mac);
         source["bm:A18E1B80-2F98-4C48-9366-BAC481FEEAA6"] = new(null, Now, mac);
         var macFile = Path.Combine(directory, mac + ".json");
-        File.WriteAllBytes(macFile, SyncMerge.Encode(new(1, mac, "Fixture Mac", scope, Now, source)));
+        File.WriteAllBytes(macFile, JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            device = mac, format = 1, items = source.ToDictionary(pair => pair.Key,
+                pair => new { d = pair.Value.Author, t = pair.Value.Stamp, v = pair.Value.Value }),
+            name = "Fixture Mac", scope, written = Now
+        }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }));
         var device = sandbox.Device("windows");
         var read = device.Read(scope);
         var merged = SyncMerge.Pass(new Dictionary<string, string>(), null, read.Peers.Select(file => file.Items),
@@ -228,7 +259,9 @@ public sealed class SyncTests
         Assert.True(SyncItems.ApplySharedPins(library, live, merged));
         Assert.True(SyncItems.ApplyBookmarks(library, live, merged));
         Assert.Equal(Guid.Parse(folder), Assert.Single(local.Tabs).GroupId);
-        Assert.Equal("Shared", Assert.Single(library.SharedPins).Title);
+        var sharedPin = Assert.Single(library.SharedPins);
+        Assert.Equal("Shared", sharedPin.Title);
+        Assert.Equal("S", sharedPin.Letter);
         Assert.Equal("https://bookmark.test", Assert.Single(library.Bookmarks).Url);
 
         // A pre-upgrade Windows checkpoint may have used the original spelling here.
@@ -244,6 +277,117 @@ public sealed class SyncTests
         var next = Publish(device, scope, current, Now + 2);
         Assert.True(SyncMerge.Same(source, next));
         Assert.Equal(written, File.ReadAllBytes(windowsFile));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReplacingTheLocalTabKeepsItsPublishedPinIdentityAndAllowsClearingItsLetter(bool previousWindowsVersion)
+    {
+        var pin = new Tab
+        {
+            Pinned = true, LivePinId = Guid.NewGuid(), PinHome = "https://pin.test/",
+            Url = "https://current.test/live-page", PinTitle = "Pin at home", PinLetter = "P"
+        };
+        var workspace = new Workspace { Tabs = [pin], ActiveId = pin.Id };
+        var browser = new Browser(new WindowSession { SpaceId = workspace.Id, Spaces = [workspace] }, new Preferences());
+        var library = new Library();
+        var owner = workspace.Id.ToString("D").ToUpperInvariant();
+        var oldId = pin.Id.ToString("D").ToUpperInvariant();
+        var stableId = pin.LivePinId.Value.ToString("D").ToUpperInvariant();
+        var baseline = SyncItems.ProfileItems([workspace], "Default", library, new Dictionary<string, string>());
+        if (previousWindowsVersion)
+        {
+            baseline = baseline.ToDictionary(pair => pair.Key.Replace(stableId, oldId, StringComparison.Ordinal),
+                pair => pair.Value.Replace(stableId, oldId, StringComparison.Ordinal));
+            baseline = SyncItems.ProfileItems([workspace], "Default", library, baseline);
+        }
+        var pinKey = $"pin:{owner}:{(previousWindowsVersion ? oldId : stableId)}";
+        Assert.Contains(pinKey, baseline.Keys);
+        var replacement = Assert.IsType<Tab>(browser.ControlClickPin(pin));
+        Assert.NotEqual(pin.Id, replacement.Id);
+        Assert.False(pin.Pinned);
+        Assert.Equal("https://current.test/live-page", pin.Url);
+        var restored = JsonSerializer.Deserialize<Workspace>(JsonSerializer.Serialize(workspace))!;
+        var unchanged = SyncItems.ProfileItems([restored], "Default", library, baseline);
+        Assert.Equal(baseline.OrderBy(pair => pair.Key), unchanged.OrderBy(pair => pair.Key));
+
+        var restoredPin = Assert.Single(restored.Tabs, tab => tab.Pinned);
+        restoredPin.PinLetter = null;
+        var edited = SyncItems.ProfileItems([restored], "Default", library, baseline);
+        Assert.Contains("\"letter\":\"\"", edited[pinKey], StringComparison.Ordinal);
+        var before = Pass(baseline, null, "mac", Now);
+        var after = Pass(edited, before, "windows", Now + 1);
+        Assert.Equal(pinKey, Assert.Single(after, pair => pair.Value.Author == "windows").Key);
+    }
+
+    [Fact]
+    public void AnAgreedPinCanReturnWhileItsUnpinnedPageIsStillOpen()
+    {
+        var tab = new Tab { Pinned = true, PinHome = "https://pin.test/", Url = "https://current.test/" };
+        var space = new Workspace { Tabs = [tab], ActiveId = tab.Id };
+        var library = new Library();
+        var original = SyncItems.ProfileItems([space], "Default", library, new Dictionary<string, string>());
+        var restored = Pass(original, null, "mac", Now);
+        tab.SetPin(false);
+
+        Assert.True(SyncItems.ApplyPins(space, space.Id, original, restored));
+        var returned = Assert.Single(space.Tabs, candidate => candidate.Pinned);
+        Assert.NotEqual(tab.Id, returned.Id);
+        Assert.Equal(tab.Id, returned.LivePinId);
+        Assert.Equal("https://current.test/", tab.Url);
+        Assert.Equal(tab.Id, space.ActiveId);
+        Assert.Equal(original.OrderBy(pair => pair.Key),
+            SyncItems.ProfileItems([space], "Default", library, original).OrderBy(pair => pair.Key));
+    }
+
+    [Fact]
+    public void ReleaseSharedPinEditsKeepTheExistingWindowsPageAndItsPinIdentity()
+    {
+        var id = Guid.Parse("A18E1B80-2F98-4C48-9366-BAC481FEEAA4");
+        var key = "pin:shared:" + id.ToString("D").ToUpperInvariant();
+        var tab = new Tab { SharedPinUrl = "https://shared.test/", Url = "https://current.test/" };
+        var space = new Workspace { Tabs = [tab], ActiveId = tab.Id };
+        var library = new Library
+        {
+            SharedPins = [new("Shared", tab.SharedPinUrl)],
+            SyncSharedPinIds = new() { [tab.SharedPinUrl] = id }
+        };
+        var live = new Dictionary<string, string>
+        {
+            [key] = """{"home":"https://shared.test/renamed","letter":"S","name":"Shared"}"""
+        };
+        var incoming = Pass(live, null, "mac", Now);
+        var priorShared = library.SyncSharedPinIds;
+        Assert.True(SyncItems.ApplySharedPins(library, live, incoming));
+        Assert.Equal("https://shared.test/renamed", Assert.Single(library.SharedPins).Url);
+        Assert.True(SyncItems.ApplyPins(space, space.Id, live, incoming, priorShared));
+        Assert.Equal("S", tab.PinLetter);
+        Assert.Equal("https://shared.test/renamed", tab.SharedPinUrl);
+        Assert.Equal("https://current.test/", tab.Url);
+        Assert.Equal(live[key], SyncItems.ProfileItems([space], "Default", library, live)[key]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReleaseSpacesUseTheSharedStoreChoiceOnlyWhenFirstCreated(bool share)
+    {
+        var local = new Workspace { SeparateSignIns = share };
+        var key = "space:" + local.Id.ToString("D").ToUpperInvariant();
+        var live = new Dictionary<string, string>
+        {
+            [key] = $$"""{"colour":0,"name":"Research","sharesSignIns":{{(share ? "true" : "false")}}}"""
+        };
+        var created = new Workspace { Id = local.Id };
+        Assert.True(SyncItems.ApplySpace(local, local.Id, live));
+        Assert.True(SyncItems.ApplySpace(created, created.Id, live, newlyAdded: true));
+        Assert.Equal(share, local.SeparateSignIns);
+        Assert.Equal(!share, created.SeparateSignIns);
+        var library = new Library();
+        Assert.Equal(live[key], SyncItems.ProfileItems([local], "Default", library, live)[key]);
+        using var first = JsonDocument.Parse(SyncItems.ProfileItems([local], "Default", library, new Dictionary<string, string>())[key]);
+        Assert.Equal(!share, first.RootElement.GetProperty("sharesSignIns").GetBoolean());
     }
 
     [Fact]

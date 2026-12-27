@@ -81,12 +81,19 @@ internal sealed partial class BrowserWindow
             return;
         }
         var home = address.AbsoluteUri;
-        if (!Library.SharedPins.Any(pin => pin.Key == home))
-            Library.SharedPins.Add(new(tab.Name ?? tab.PinTitle ?? tab.Label, home));
+        var shared = Library.SharedPins.Find(pin => pin.Key == home);
+        if (shared == null)
+        {
+            shared = new(tab.Name ?? tab.PinTitle ?? tab.Label, home) { Letter = tab.PinLetter };
+            Library.SharedPins.Add(shared);
+            if (tab.Pinned)
+                (Library.SyncSharedPinIds ??= new(StringComparer.Ordinal))[home] = tab.SyncPinId ?? tab.LivePinId ?? tab.Id;
+        }
         if (!browser.Space.Tabs.Any(other => other.SharedPinKey == home))
         {
             tab.SetPin(false);
             tab.SharedPinUrl = home;
+            tab.PinLetter = string.IsNullOrEmpty(shared.Letter) ? null : shared.Letter;
         }
         app.SpacesChanged();
     }
@@ -104,6 +111,7 @@ internal sealed partial class BrowserWindow
             foreach (var tab in space.Tabs.Where(tab => tab.SharedPinKey == pin.Key).ToArray())
             {
                 tab.SharedPinUrl = null;
+            tab.PinLetter = null;
                 if (tab.LastUsed == DateTimeOffset.MinValue && space.ActiveId != tab.Id &&
                     !space.Splits.Any(split => split.Contains(tab.Id))) space.Tabs.Remove(tab);
             }
@@ -157,13 +165,18 @@ internal sealed partial class BrowserWindow
         tab.Title = pin.Title;
         tab.SharedPinUrl = pin.Url;
         tab.SharedPinId = pin.Id;
+        tab.PinLetter = string.IsNullOrEmpty(pin.Letter) ? null : pin.Letter;
         return tab;
     }
 
     private Button SharedPinButton(SpacesExport.Pin pin)
     {
         var live = SharedPage(pin);
-        var shown = live ?? new Tab { Title = pin.Title, Url = pin.Url, SharedPinUrl = pin.Url };
+        var shown = live ?? new Tab
+        {
+            Title = pin.Title, Url = pin.Url, SharedPinUrl = pin.Url,
+            PinLetter = string.IsNullOrEmpty(pin.Letter) ? null : pin.Letter
+        };
         var unit = live == null ? [shown] : browser.PinUnit(live);
         var mark = MakeTabBadge(shown, tile: true);
         var active = Active is { } current && unit.Contains(current);
@@ -281,7 +294,8 @@ internal sealed partial class BrowserWindow
     {
         if (AskText("Change pin letter", tab.PinLetter ?? "") is not { } value) return;
         var letter = value.Length == 0 ? null : System.Globalization.StringInfo.GetNextTextElement(value);
-        if (!browser.UpdateSharedPin(tab, pin => pin with { Letter = letter })) tab.PinLetter = letter;
+        tab.PinLetter = letter;
+        browser.UpdateSharedPin(tab, pin => pin with { Letter = letter ?? (pin.Id == null ? "" : null) });
         DrawChrome();
         app.Dirty();
     }

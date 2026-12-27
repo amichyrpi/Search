@@ -18,6 +18,8 @@ public sealed partial class Tab
     public string? PinLetter { get; set; }
     public string? PinTitle { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? SyncPinId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? SharedPinId { get; set; }
     [JsonIgnore] public string? SharedPinKey => SharedPinUrl is null ? null : SharedPinId?.ToString("N") ?? SharedPinUrl;
     [JsonIgnore] public bool IsPin => Pinned || SharedPinUrl is not null;
@@ -61,6 +63,7 @@ public sealed partial class Tab
         {
             PinLetter = null;
             LivePinId = null;
+            SyncPinId = null;
             PutDown = false;
         }
         PinHome = pinned ? PinHome ?? SharedPinUrl ?? Url : null;

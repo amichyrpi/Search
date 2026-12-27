@@ -1367,6 +1367,7 @@ internal sealed partial class WpfSettings : UserControl
     {
         var sync = app.FolderSync;
         var panel = new StackPanel { MaxWidth = 235 };
+        AutomationProperties.SetAutomationId(panel, "sync");
         var detail = Design.Text("", "Muted", 12);
         detail.TextWrapping = TextWrapping.Wrap;
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };

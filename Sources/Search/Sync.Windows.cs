@@ -5,7 +5,6 @@ namespace Search.Windows;
 
 internal sealed class FolderSync
 {
-    private const string EnrollmentFile = "folder-sync-enrollment";
     private readonly App app;
     private readonly Store store;
     private readonly DispatcherTimer poll;
@@ -58,8 +57,7 @@ internal sealed class FolderSync
         if (stopped || sync != null) return;
         try
         {
-            if (store.Read<SyncEnrollment?>(EnrollmentFile, () => null) is not { Folder.Length: > 0 } enrollment ||
-                enrollment.Device == Guid.Empty || !Path.IsPathFullyQualified(enrollment.Folder)) return;
+            if (SyncEnrollment.Read(store) is not { } enrollment) return;
             if (!SyncFolder.IsLocalEnrollment(enrollment, app.DataPath))
             {
                 Problem = "Choose a sync folder for this device.";
@@ -130,7 +128,7 @@ internal sealed class FolderSync
             await Task.Run(target.CheckWritable);
             if (stopped || started != configurationVersion) return false;
             var previous = sync;
-            store.Write(EnrollmentFile, enrollment, keepBackup: false);
+            SyncEnrollment.Save(store, enrollment);
             RestartCancellation();
             StopWatching();
             sync = target;
@@ -176,7 +174,7 @@ internal sealed class FolderSync
             if (stopped) return false;
             if (sync == null) return true;
             var previous = sync;
-            try { store.Write<SyncEnrollment?>(EnrollmentFile, null, keepBackup: false); }
+            try { SyncEnrollment.Save(store, null); }
             catch (Exception error) when (StorageError(error))
             {
                 RestartCancellation();
@@ -369,7 +367,8 @@ internal sealed partial class App
                 return new Workspace
                 {
                     Id = leading.Id, Name = leading.Name, Profile = leading.Profile, Color = leading.Color, Icon = leading.Icon,
-                    Gradient = leading.Gradient, Strength = leading.Strength,
+                    Gradient = leading.Gradient, Strength = leading.Strength, IsProfileHome = leading.IsProfileHome,
+                    SeparateSignIns = leading.SeparateSignIns,
                     Tabs = rows.SelectMany(space => space.Tabs).DistinctBy(tab => tab.Id).ToList(),
                     Groups = rows.SelectMany(space => space.Groups).DistinctBy(group => group.Id).ToList()
                 };
@@ -379,9 +378,8 @@ internal sealed partial class App
     private static void BindFolderSyncHome(string profile, Library library, IReadOnlyList<Workspace> spaces)
     {
         if (spaces.Count == 0 || library.SyncHomeSpace != null) return;
-        library.SyncHomeSpace = profile == "Default"
-            ? spaces.FirstOrDefault(space => space.Id == SyncFolder.PersonalHome)?.Id ?? spaces[0].Id
-            : spaces[0].Id;
+        var home = profile == "Default" ? spaces.FirstOrDefault(space => space.Id == SyncFolder.PersonalHome) : null;
+        library.SyncHomeSpace = (home ?? spaces.FirstOrDefault(space => space.IsProfileHome) ?? spaces[0]).Id;
     }
 
     internal Dictionary<string, string> FolderSyncItems(string? profile, IReadOnlyDictionary<string, string> agreed,
@@ -477,7 +475,7 @@ internal sealed partial class App
             }
             if (live.ContainsKey(key) && library.SyncRetainedSpaces?.Remove(space.Id) == true)
                 changed = true;
-            changed |= SyncItems.ApplySpace(space, id, live);
+            changed |= SyncItems.ApplySpace(space, id, live, newlyAdded: added.Contains(space.Id));
             changed |= SyncItems.ApplyPins(space, id, live, merged, priorShared, visited.Add(space.Id));
         }
         if (library.SyncRetainedSpaces?.Count == 0) library.SyncRetainedSpaces = null;

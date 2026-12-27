@@ -18,7 +18,7 @@ public sealed partial class Tab
 {
     public Tab CopyWindowPin() => new()
     {
-        LivePinId = LivePinId ?? Id, Url = PinHome ?? Url, Name = Name, Title = PinTitle ?? Title,
+        LivePinId = LivePinId ?? Id, SyncPinId = SyncPinId, Url = PinHome ?? Url, Name = Name, Title = PinTitle ?? Title,
         Pinned = true, PinnedAsRow = PinnedAsRow, PinHome = PinHome, PinTitle = PinTitle,
         PinLetter = PinLetter, GroupId = GroupId, Muted = Muted
     };

@@ -5,7 +5,17 @@ using System.Text.Json.Serialization;
 
 namespace Search.Core;
 
-public sealed record SyncEnrollment(string Folder, Guid Device, string? Owner = null);
+public sealed record SyncEnrollment(string Folder, Guid Device, string? Owner = null)
+{
+    private const string FileName = "folder-sync-enrollment";
+
+    public static SyncEnrollment? Read(Store store) =>
+        store.Read<SyncEnrollment?>(FileName, () => null) is { Folder.Length: > 0 } saved &&
+        saved.Device != Guid.Empty && Path.IsPathFullyQualified(saved.Folder) ? saved : null;
+
+    public static void Save(Store store, SyncEnrollment? enrollment) =>
+        store.Write(FileName, enrollment, keepBackup: false);
+}
 
 /// <summary>Reads the agreed state and peer snapshots, and publishes only this enrollment's file.</summary>
 public sealed class SyncFolder(string dataPath, SyncEnrollment enrollment)
@@ -612,7 +622,8 @@ public static class SyncItems
             var owner = SyncMerge.Id(id);
             var spaceKey = Key("space:", id);
             var held = SyncMerge.Value<SpaceItem>(agreed.GetValueOrDefault(spaceKey));
-            result[spaceKey] = SyncMerge.Text(new SpaceItem(space.Name, SpacePalette.Index(space.Color), space.Icon, held?.SharesSignIns));
+            result[spaceKey] = SyncMerge.Text(new SpaceItem(space.Name, SpacePalette.Index(space.Color), space.Icon,
+                held == null ? !space.SeparateSignIns : held.SharesSignIns));
             if (space.Gradient is { Drawn.Length: >= 2 } gradient)
             {
                 var gradientKey = Key("gradient:", id);
@@ -626,18 +637,20 @@ public static class SyncItems
             if (space.Color.Length > 0 && SpacePalette.Index(space.Color) == 0 && OKLab.Parse(space.Color) != null)
                 result[Key("wincolour:", id)] = SyncMerge.Text(space.Color);
             var pinIds = new List<Guid>();
-            foreach (var pin in space.Tabs.Where(tab => tab.Pinned && !tab.Private && tab.SharedPinUrl == null).DistinctBy(tab => tab.Id))
+            foreach (var pin in space.Tabs.Where(tab => tab.Pinned && !tab.Private && tab.SharedPinUrl == null))
             {
                 if (Web(pin.PinHome ?? pin.Url) is not { } address) continue;
-                pinIds.Add(pin.Id);
-                var key = PinKey(owner, pin.Id);
+                var pinId = PinIdentity(pin, owner, agreed);
+                var key = PinKey(owner, pinId);
+                if (result.ContainsKey(key)) continue;
+                pinIds.Add(pinId);
                 var old = SyncMerge.Value<PinItem>(agreed.GetValueOrDefault(key));
                 result[key] = SyncMerge.Text(new PinItem(WireAddress(address, old?.Home)!,
-                    pin.PinLetter ?? old?.Letter ?? "", pin.Name, Listed(pin.PinnedAsRow, old)));
-                var titleKey = Key("title:pin:", pin.Id);
+                    pin.PinLetter ?? "", pin.Name, Listed(pin.PinnedAsRow, old)));
+                var titleKey = Key("title:pin:", pinId);
                 var homeTitle = pin.PinTitle ?? (Web(pin.Url) == address ? pin.Title : null);
                 result[titleKey] = agreed.GetValueOrDefault(titleKey) ?? SyncMerge.Text(homeTitle ?? address);
-                var folderKey = Key("infolder:", pin.Id);
+                var folderKey = Key("infolder:", pinId);
                 if (pin.GroupId is Guid folder && space.Groups.Any(group => group.Id == folder && group.PinFolder))
                     result[folderKey] = SyncMerge.Text(SyncMerge.Id(folder));
                 else if (agreed.TryGetValue(folderKey, out var waiting) && ReadId(waiting) is Guid deferred &&
@@ -683,6 +696,17 @@ public static class SyncItems
     }
 
     private static bool? Listed(bool listed, PinItem? previous) => listed || previous?.Listed != null ? listed : null;
+
+    private static Guid PinIdentity(Tab pin, string owner, IReadOnlyDictionary<string, string> agreed)
+    {
+        var id = pin.LivePinId ?? pin.Id;
+        // Earlier Windows versions published the tab ID, which can change
+        // when this device leaves a fresh copy of the pin at its home.
+        if (pin.SyncPinId == null && id != pin.Id &&
+            agreed.ContainsKey(PinKey(owner, pin.Id)) && !agreed.ContainsKey(PinKey(owner, id)))
+            pin.SyncPinId = pin.Id;
+        return pin.SyncPinId ?? id;
+    }
 
     // Uri normalizes addresses for Windows. Keep the agreed spelling on the wire
     // where it still points at the same address, so it isn't stamped as an edit.
@@ -768,7 +792,7 @@ public static class SyncItems
             live.GetValueOrDefault("order:spaces"), local);
     }
 
-    public static bool ApplySpace(Workspace space, Guid id, IReadOnlyDictionary<string, string> live)
+    public static bool ApplySpace(Workspace space, Guid id, IReadOnlyDictionary<string, string> live, bool newlyAdded = false)
     {
         if (SyncMerge.Value<SpaceItem>(live.GetValueOrDefault(Key("space:", id))) is not { Name: not null } value) return false;
         var name = string.IsNullOrWhiteSpace(value.Name) ? "Space" : value.Name;
@@ -777,12 +801,14 @@ public static class SyncItems
         var strengthKey = Key("strength:", id);
         var gradient = live.TryGetValue(gradientKey, out var gradientText) ? Gradient(gradientText) ?? space.Gradient : null;
         var strength = live.TryGetValue(strengthKey, out var strengthText) ? Strength(strengthText) ?? space.Strength : SpaceStrength.Subtle;
+        var separateSignIns = newlyAdded ? id != SyncFolder.PersonalHome && value.SharesSignIns != true : space.SeparateSignIns;
         var gradientChanged = SyncMerge.Text(space.Gradient) != SyncMerge.Text(gradient);
-        var changed = space.Name != name || space.Color != color || space.Icon != value.Icon ||
+        var changed = space.SeparateSignIns != separateSignIns || space.Name != name || space.Color != color || space.Icon != value.Icon ||
             gradientChanged || space.Strength != strength;
         if (changed)
         {
             (space.Name, space.Color, space.Icon, space.Gradient, space.Strength) = (name, color, value.Icon, gradient, strength);
+            space.SeparateSignIns = separateSignIns;
         }
         return changed;
     }
@@ -830,38 +856,59 @@ public static class SyncItems
             space.Groups = groups;
             changed = true;
         }
-        var localPins = space.Tabs.Where(tab => tab.Pinned && !tab.Private).DistinctBy(tab => tab.Id).ToDictionary(tab => tab.Id);
-        foreach (var (pinId, tab) in localPins)
+        var localPins = space.Tabs.Where(tab => tab.Pinned && !tab.Private).ToLookup(tab => PinIdentity(tab, owner, live));
+        foreach (var group in localPins)
         {
+            var pinId = group.Key;
             if (!Deleted(PinKey(owner, pinId)) && !shared.ContainsKey(pinId)) continue;
-            tab.SetPin(false);
-            if (shared.TryGetValue(pinId, out var promoted)) tab.SharedPinUrl = promoted.Home;
+            foreach (var tab in group)
+            {
+                var promoted = shared.GetValueOrDefault(pinId);
+                tab.SetPin(false);
+                if (promoted != null)
+                {
+                    tab.SharedPinUrl = promoted.Home;
+                    tab.PinLetter = PinLetter(promoted);
+                }
+            }
             changed = true;
         }
         foreach (var tab in space.Tabs.Where(tab => !tab.Private && tab.SharedPinUrl != null && tab.SharedPinId == null))
         {
-            if (priorShared == null || !priorShared.TryGetValue(tab.SharedPinUrl!, out var sharedId) ||
-                !Deleted(PinKey(Shared, sharedId))) continue;
-            tab.SharedPinUrl = null;
-            changed = true;
+            if (priorShared == null || !priorShared.TryGetValue(tab.SharedPinUrl!, out var sharedId)) continue;
+            if (Deleted(PinKey(Shared, sharedId)))
+            {
+                tab.SharedPinUrl = null;
+                tab.PinLetter = null;
+                changed = true;
+            }
+            else if (shared.TryGetValue(sharedId, out var updated) &&
+                (tab.SharedPinUrl, tab.PinLetter) != (updated.Home, PinLetter(updated)))
+            {
+                (tab.SharedPinUrl, tab.PinLetter) = (updated.Home, PinLetter(updated));
+                changed = true;
+            }
         }
-        var pinOrder = SyncMerge.Order(found.Keys.Where(key => addMissing || localPins.ContainsKey(key)),
-            live.GetValueOrDefault("order:pins:" + owner), localPins.Keys);
+        var pinOrder = SyncMerge.Order(found.Keys.Where(key => addMissing || localPins.Contains(key)),
+            live.GetValueOrDefault("order:pins:" + owner), localPins.Select(group => group.Key));
         var nextPins = new List<Tab>();
+        var tabIds = space.Tabs.Select(tab => tab.Id).ToHashSet();
         foreach (var pinId in pinOrder)
         {
             var pin = found[pinId];
-            var existing = localPins.GetValueOrDefault(pinId);
-            if (existing == null && space.Tabs.Any(item => item.Id == pinId)) continue;
+            var existing = localPins[pinId].FirstOrDefault();
             var title = SyncMerge.Value<string>(live.GetValueOrDefault(Key("title:pin:", pinId)));
-            var tab = existing ?? new Tab { Id = pinId, Url = pin.Home, Title = title ?? pin.Home,
-                LastUsed = DateTimeOffset.MinValue };
+            var tab = existing ?? new Tab
+            {
+                Id = tabIds.Contains(pinId) ? Guid.NewGuid() : pinId,
+                LivePinId = pinId, Url = pin.Home, Title = title ?? pin.Home, LastUsed = DateTimeOffset.MinValue
+            };
             var folderKey = Key("infolder:", pinId);
             var folder = ReadId(live.GetValueOrDefault(folderKey));
             if (folder == null && live.ContainsKey(folderKey)) folder = tab.GroupId;
             if (folder is Guid target && !nextFolders.Any(group => group.Id == target && !group.IsLive)) folder = null;
             var pinTitle = tab.PinTitle ?? title ?? tab.Title ?? pin.Home;
-            var letter = string.IsNullOrEmpty(pin.Letter) ? null : pin.Letter;
+            var letter = PinLetter(pin);
             if ((tab.Pinned, tab.PinHome, tab.PinLetter, tab.Name, tab.PinnedAsRow, tab.GroupId, tab.PinTitle) !=
                 (true, pin.Home, letter, pin.Name, pin.Listed == true, folder, pinTitle))
             {
@@ -883,6 +930,8 @@ public static class SyncItems
         return changed;
     }
 
+    private static string? PinLetter(PinItem pin) => string.IsNullOrEmpty(pin.Letter) ? null : pin.Letter;
+
     public static bool ApplySharedPins(Library library, IReadOnlyDictionary<string, string> live,
         IReadOnlyDictionary<string, SyncEntry> merged)
     {
@@ -899,11 +948,12 @@ public static class SyncItems
         {
             var pin = found[id];
             var title = pin.Name ?? SyncMerge.Value<string>(live.GetValueOrDefault(Key("title:pin:", id))) ?? pin.Home;
+            var localId = originals.GetValueOrDefault(id)?.Id ?? (ids.ContainsKey(pin.Home) ? id : (Guid?)null);
             var entry = new SpacesExport.Pin(title, pin.Home, pin.Listed == true)
             {
-                Id = originals.GetValueOrDefault(id)?.Id ?? (ids.ContainsKey(pin.Home) ? id : null)
+                Id = localId,
+                Letter = localId == null ? pin.Letter : PinLetter(pin)
             };
-            if (entry.Id != null && !string.IsNullOrEmpty(pin.Letter)) entry = entry with { Letter = pin.Letter };
             if (ids.TryAdd(entry.Key, id)) next.Add(entry);
         }
         foreach (var pin in library.SharedPins)
@@ -912,7 +962,7 @@ public static class SyncItems
             var id = Identity(pin);
             if (id != Guid.Empty)
             {
-                if (merged.TryGetValue(PinKey(Shared, id), out var entry) && entry.Value == null) continue;
+                if (found.ContainsKey(id) || merged.TryGetValue(PinKey(Shared, id), out var entry) && entry.Value == null) continue;
                 ids[pin.Key] = id;
             }
             next.Add(pin);

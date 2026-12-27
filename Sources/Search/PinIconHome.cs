@@ -127,6 +127,7 @@ public sealed partial class Browser
             Url = home, Name = tab.Name, Title = tab.PinTitle, PinTitle = tab.PinTitle, PinLetter = tab.PinLetter,
             PinHome = tab.PinHome, SharedPinUrl = tab.SharedPinUrl, SharedPinId = tab.SharedPinId, Pinned = tab.Pinned,
             LivePinId = tab.Pinned ? tab.LivePinId ?? tab.Id : tab.LivePinId,
+            SyncPinId = tab.SyncPinId,
             PinnedAsRow = tab.PinnedAsRow, GroupId = tab.GroupId
         };
         Space.Tabs[Space.Tabs.IndexOf(tab)] = replacement;

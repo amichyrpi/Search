@@ -30,7 +30,7 @@ public sealed partial class Browser
         for (var index = 0; index < members.Length; index++)
         {
             var member = members[index];
-            var id = member.LivePinId ?? member.Id;
+            var id = member.SyncPinId ?? member.LivePinId ?? member.Id;
             if (data.SharedPins.Any(pin => pin.Id == id)) id = Guid.NewGuid();
             var pin = new SpacesExport.Pin(member.Name ?? member.PinTitle ?? member.Label,
                 SharedPinAddress(member.PinHome ?? member.Url, splitMember: true)!.AbsoluteUri, member.PinnedAsRow)
@@ -82,8 +82,8 @@ public sealed partial class Browser
 
     public bool UpdateSharedPin(Tab tab, Func<SpacesExport.Pin, SpacesExport.Pin> update)
     {
-        if (tab.SharedPinId == null || !Space.Tabs.Contains(tab) || library?.Invoke(Space.Profile) is not { } data) return false;
-        var index = data.SharedPins.FindIndex(pin => pin.Id == tab.SharedPinId);
+        if (tab.SharedPinKey is not { } key || !Space.Tabs.Contains(tab) || library?.Invoke(Space.Profile) is not { } data) return false;
+        var index = data.SharedPins.FindIndex(pin => pin.Key == key);
         if (index < 0) return false;
         data.SharedPins[index] = update(data.SharedPins[index]);
         NotifySharedPinsChanged();
@@ -131,7 +131,7 @@ public sealed partial class Browser
             var tab = SharedPinIn(space, pin.Key);
             if (tab == null)
             {
-                tab = space.Tabs.Find(item => !item.Private && item.Pinned && (item.LivePinId ?? item.Id) == id);
+                tab = space.Tabs.Find(item => !item.Private && item.Pinned && (item.SyncPinId ?? item.LivePinId ?? item.Id) == id);
                 if (tab == null) space.Tabs.Add(tab = MakeSharedPage(pin));
                 else AdoptSharedPin(tab, pin);
                 changed = true;
