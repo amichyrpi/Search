@@ -255,9 +255,27 @@ internal sealed partial class BrowserWindow
         FocusAddress(icons || Prefs.FloatingAddressOnClick);
     }
 
-    private void RenameFromMenu(Tab tab)
+    internal Button? RenameRow(Tab tab)
     {
-        if (AskText("Rename tab", tab.Name ?? tab.Label) is not { } name) return;
+        if (shortcutRows.GetValueOrDefault(tab.Id) is not Button { IsVisible: true } row) return null;
+        if (top) return row;
+        if (icons || OpeningIcons) return null;
+        if (!tab.IsPin) return row;
+        if (!Prefs.ShowsPinRows || !tab.PinnedAsRow) return null;
+        var folders = Prefs.PinFolders && browser.Space.Groups.Any(group => group.PinFolder);
+        return Prefs.ShowsListedPinTiles && !folders ? null : row;
+    }
+
+    internal void RenameFromMenu(Tab tab)
+    {
+        if (RenameRow(tab) is { } row)
+        {
+            row.BringIntoView();
+            RenameInRow(row, tab);
+            return;
+        }
+        var shown = tab.Label;
+        if (AskText("Rename tab", shown) is not { } name || name == shown.Trim()) return;
         if (browser.UpdateSharedPin(tab, pin => pin with { Title = name }))
         {
             DrawChrome();
@@ -473,7 +491,9 @@ internal sealed partial class BrowserWindow
     {
         tabClickTicket++;
         if (nameEditor != null) return;
-        var field = Design.Entry("Rename tab", tab.Label);
+        var shown = tab.Label;
+        var field = Design.Entry("Rename tab", shown);
+        if (top && tab.IsPin) button.Width = 150;
         nameEditor = field;
         button.Content = field;
         button.Padding = new Thickness(2, 0, 2, 0);
@@ -491,9 +511,9 @@ internal sealed partial class BrowserWindow
         {
             if (nameEditor != field) return;
             nameEditor = null;
-            if (commit && field.Text != tab.Label)
+            var value = field.Text.Trim();
+            if (commit && value != shown.Trim() && !browser.UpdateSharedPin(tab, pin => pin with { Title = value }))
             {
-                var value = field.Text.Trim();
                 tab.Name = value.Length == 0 ? null : value;
                 TidyTitleSaw(tab);
                 app.Dirty();

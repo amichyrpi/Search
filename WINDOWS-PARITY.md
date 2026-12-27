@@ -11,8 +11,8 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Scope | Verified | Partial | Open | macOS only | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
 | Swift application, build, and plugin files | 60 | 175 | 240 | 12 | 49.5% | 12.6% |
-| Swift regression and test support files | 156 | 102 | 265 | 10 | 49.3% | 29.8% |
-| All v1.0.30 Swift files | 216 | 277 | 505 | 22 | 49.4% | 21.6% |
+| Swift regression and test support files | 157 | 102 | 264 | 10 | 49.5% | 30.0% |
+| All v1.0.30 Swift files | 217 | 277 | 504 | 22 | 49.5% | 21.7% |
 | v1.0.30 Settings index | 252 | 30 | 0 | 9 | 100.0% | 89.4% |
 | User-facing features | 19 | 30 | 0 | 1 | 100.0% | 38.8% |
 
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 155 | 100 | 256 | 10 | 49.9% | 30.3% |
+| Tests/SearchTests | 156 | 100 | 255 | 10 | 50.1% | 30.5% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -1381,7 +1381,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/TabLinksTests.swift](Tests/SearchTests/TabLinksTests.swift) | Verified | 100% | TabLinksTests.cs sends Tab and Shift+Tab through WebView2, checks link and field focus and switches the setting on a live document. |
 | [Tests/SearchTests/TabListeningTests.swift](Tests/SearchTests/TabListeningTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/TabNavigationTests.swift](Tests/SearchTests/TabNavigationTests.swift) | Open | 0% | — |
-| [Tests/SearchTests/TabRenameTests.swift](Tests/SearchTests/TabRenameTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/TabRenameTests.swift](Tests/SearchTests/TabRenameTests.swift) | Verified | 100% | TabRenameTests.WindowsTests.cs checks loose and pinned tabs across the top, listed pins, square tiles, and icons-only mode. It exercises Rename, Enter, Escape and clearing a name. |
 | [Tests/SearchTests/TabRunWheelTests.swift](Tests/SearchTests/TabRunWheelTests.swift) | Verified | 100% | TabRunWheelTests.generated.cs binds the three calculation tests. TabRunWheelTests.cs sends wheel input to the WPF strip, checks overflow and clipping, and exercises space switching. |
 | [Tests/SearchTests/TabSelectionTests.swift](Tests/SearchTests/TabSelectionTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/TabShareTests.swift](Tests/SearchTests/TabShareTests.swift) | Verified | 100% | TabShare.WindowsTests.cs checks tab targeting, link safety and single and multiple link packages using Windows DataTransferManager. |

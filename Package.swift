@@ -313,7 +313,7 @@ let package = Package(
                       "MarkdownRoutingTests.cs", "ReaderMarkdownNetwork.WindowsTests.cs", "BookmarksBarFoldTests.cs", "SideBookmarksTests.cs",
                       "MediaKeysKeeperTests.cs",
                       "BookmarksTests.cs", "BookmarkAllTabsTests.cs",
-                      "TabCommandsTests.cs", "CloseKeysTests.cs", "CloseTabsBelowTests.cs", "CopyAddressTabTests.cs", "ClosedWindowsHistoryTests.cs", "ClearRecentlyClosedTests.cs",
+                      "TabCommandsTests.cs", "TabRenameTests.WindowsTests.cs", "CloseKeysTests.cs", "CloseTabsBelowTests.cs", "CopyAddressTabTests.cs", "ClosedWindowsHistoryTests.cs", "ClearRecentlyClosedTests.cs",
                       "VideoKeysTests.cs", "AutoplayChoiceTests.cs",
                       "HistoryClickTests.cs", "HistoryExportTests.cs", "HistoryPickTests.cs", "ClearHistorySpanTests.cs", "HistoryCapTests.cs", "HistoryBatchRemovalTests.cs", "ZenImportTests.cs", "ImportSidebarsTests.cs",
                       "PlayerRowTests.cs", "PlayerTests.cs", "SpotifyTests.cs",

@@ -2059,6 +2059,10 @@
     "Tests/SearchTests/NativePiPTests.swift": [
       "Partial",
       "NativePiPTests.WindowsTests.cs exercises Chromium presentation, paused background playback, holds and return. FloatResizeTests.cs covers persisted preferences. Process loss during PiP and virtual desktop handling remain."
+    ],
+    "Tests/SearchTests/TabRenameTests.swift": [
+      "Verified",
+      "TabRenameTests.WindowsTests.cs checks loose and pinned tabs across the top, listed pins, square tiles, and icons-only mode. It exercises Rename, Enter, Escape and clearing a name."
     ]
   },
   "settings": {
