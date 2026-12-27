@@ -18,6 +18,9 @@ public enum GlassStyle { Frosted, Liquid }
 
 public sealed partial class Preferences
 {
+    [System.Text.Json.Serialization.JsonPropertyName("profiles.extensions")]
+    public bool ProfileExtensions { get; set; }
+
     // The setup is shared by Settings tabs. Undo belongs to this run, never to the saved profile.
     private sealed record ArcSetup(TabLayout Layout, SidebarState Sidebar, bool Right, bool Narrow, bool Turned,
         bool Spaces, bool Rows, bool Home, bool Peek, bool Floating, int Lifetime,

@@ -790,11 +790,10 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Spaces", Prefs.UsesSpaces, app.SetSpacesEnabled, "workspaces profiles", rerender: true);
                 var profilesFound = MatchRow("Profiles", "new space history sign-ins bookmarks");
                 var separationFound = Found("Separate extensions by profile profiles.extensions password manager work personal webview2");
-                var multipleProfiles = app.ManagedProfileSpaces().Select(space => App.ProfileName(space.Profile))
-                    .Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
+                var multipleProfiles = MultipleExtensionProfiles;
                 var separationInProfiles = multipleProfiles && (separationFound || terms.Length == 0);
                 if (profilesFound) ProfileRows(separationInProfiles);
-                if (terms.Length > 0 && separationFound && (!profilesFound || !separationInProfiles)) ProfileExtensionsRow();
+                if (terms.Length > 0 && separationFound && (!profilesFound || !separationInProfiles)) ProfileExtensionsRow(multipleProfiles);
                 if (Found("Shared sign-ins signins.manage cookies sessions spaces")) SharedSignInsRow();
                 Toggle("Send links to a space", Prefs.SendsLinksToSpaces, on => { Prefs.SendsLinksToSpaces = on; Render(); },
                     "air traffic control open in space routing default space everything else", Prefs.UsesSpaces);
@@ -973,9 +972,13 @@ internal sealed partial class WpfSettings : UserControl
                         Row("Extensions paused while using a proxy", Design.Button("Privacy", "Proxy settings", () => SwitchTo("Privacy"), "Tile"));
                     break;
                 }
+                if (terms.Length == 0 && MultipleExtensionProfiles)
+                    ProfileExtensionsRow(true);
                 Button("Install from the Chrome Web Store", "Add extension…", browser.OpenExtensionStore);
                 Button("Bring extensions from another browser", "Bring Extensions Over…", () => browser.BringThingsOver(true));
                 Button("Install a trusted unpacked Chromium extension", "Load unpacked", () => _ = LoadExtension());
+                if (browser.CanInstallFromPersonal && Found("Install from Personal copy extensions profiles"))
+                    AddPersonalExtensions();
                 if (Found("Installed extensions site access compatibility extensions.sites"))
                 {
                     var host = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
@@ -1697,6 +1700,53 @@ internal sealed partial class WpfSettings : UserControl
 
     private bool Confirm(string question) => MessageBox.Show(browser, question, "Search",
         MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+
+    private void AddPersonalExtensions()
+    {
+        var title = "Install from " + app.PersonalProfileName;
+        var choices = new StackPanel();
+        var list = new Expander { Header = title, Content = choices };
+        AutomationProperties.SetAutomationId(list, "InstallExtensionsFromPersonal");
+        var target = browser.CurrentExtensions;
+        bool StillHere() => list.IsVisible && list.IsExpanded && browser.CurrentExtensions == target;
+        list.Expanded += async (_, _) =>
+        {
+            try
+            {
+                if (await browser.BrowserProfile() is not { } profile || !StillHere()) return;
+                var installed = (await profile.GetBrowserExtensionsAsync()).Select(extension => extension.Id).ToHashSet();
+                if (!StillHere()) return;
+                choices.Children.Clear();
+                foreach (var source in browser.PersonalExtensions().Where(item => !installed.Contains(item.Id))
+                    .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var add = Design.ActionPill("Install…", "Install " + source.Name, () => _ = Install(source));
+                    choices.Children.Add(LabeledSettingLine(source.Name, add));
+                }
+                if (choices.Children.Count == 0)
+                    choices.Children.Add(Design.Text($"No new extensions to install from {app.PersonalProfileName}.", "Muted", 12));
+            }
+            catch (Exception error) when (error is InvalidOperationException or COMException)
+            {
+                if (StillHere()) message.Text = error.Message;
+            }
+        };
+        Row(title, list, wide: true, presentation: ("puzzlepiece.extension", "Each copy has its own data and permissions."));
+
+        async Task Install(BrowserWindow.PersonalExtension source)
+        {
+            choices.IsEnabled = false;
+            try
+            {
+                if (await browser.InstallFromPersonal(source, StillHere, Confirm, text => message.Text = text) && StillHere())
+                {
+                    Render();
+                    message.Text = source.Name + " installed.";
+                }
+            }
+            finally { choices.IsEnabled = true; }
+        }
+    }
 
     private async Task FillExtensions(StackPanel host, ExtensionCatalog library)
     {

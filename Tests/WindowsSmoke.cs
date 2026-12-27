@@ -64,6 +64,18 @@ internal static partial class SmokeTest
         var recovery = Environment.GetEnvironmentVariable("SEARCH_SMOKE_BROWSER_RECOVERY") == "1"
             ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         var server = Serve(listener, timeout.Token, recovery);
+        var profileExtensionsPhase = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PROFILE_EXTENSIONS");
+        if (profileExtensionsPhase is "shared" or "separate" or "restored")
+        {
+            try
+            {
+                await ExerciseProfileExtensions(app, baseUrl, timeout.Token, profileExtensionsPhase);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), $"PASS profile extensions ({profileExtensionsPhase}).\n");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
         var tabDragOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG") == "1";
         var tabDragCompleted = false;
         var window = app.OpenWindow(show: !tabDragOnly);
@@ -174,7 +186,7 @@ internal static partial class SmokeTest
             ExerciseBrowserImportFixtures();
             ExerciseChromiumSessionImport();
             await ExerciseBrowserImportSettings(app, timeout.Token);
-            await ExerciseProfileExtensions(app, timeout.Token);
+            await ExerciseProfileExtensions(app, baseUrl, timeout.Token);
             ExerciseCaptionButtons();
             await ExerciseSettingsScroll(app, timeout.Token);
             await ExerciseSettingsParity(app, timeout.Token);

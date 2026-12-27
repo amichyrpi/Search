@@ -30,6 +30,7 @@ internal sealed partial class App
         entry.Pinned = previous?.Pinned ?? false;
         entry.Size = previous?.Size;
         entry.Enabled = extension.IsEnabled;
+        library.ExtensionFolders[extension.Id] = folder;
         library.ExtensionPages[extension.Id] = entry;
         ExtensionsChanged(library);
     }

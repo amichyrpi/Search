@@ -7,20 +7,48 @@ namespace Search.Windows;
 internal sealed partial class WpfSettings
 {
     private const string ProfileExtensionsTitle = "Separate extensions by profile";
-    private const string ProfileExtensionsDetail = "Extensions and their data belong to each WebView2 profile, including spaces with separate sign-ins.";
+    private bool MultipleExtensionProfiles => app.ManagedProfileSpaces().Select(space => App.ProfileName(space.Profile))
+        .Any(profile => profile != "Default");
 
-    private static FrameworkElement ProfileExtensionsStatus()
+    private string ProfileExtensionsDetail(bool available)
     {
-        var state = Design.Text("Always separate", "Muted", 12);
-        AutomationProperties.SetAutomationId(state, "profiles.extensions");
-        AutomationProperties.SetName(state, ProfileExtensionsTitle + ". Always separate.");
-        AutomationProperties.SetHelpText(state, ProfileExtensionsDetail);
-        state.ToolTip = ProfileExtensionsDetail;
-        return state;
+        if (!available) return "Available with more than one profile.";
+        var personal = app.PersonalProfileName;
+        if (Prefs.ProfileExtensions != app.SeparateProfileExtensions)
+            return Prefs.ProfileExtensions ? $"Restart Search to stop offering extensions from {personal} in other profiles."
+                : $"Restart Search to offer extensions from {personal} in other profiles.";
+        return app.SeparateProfileExtensions
+            ? "Install extensions in each profile. Each installation keeps its own data and permissions. Changes take effect after restart."
+            : $"Other profiles can install copies of extensions from {personal} with your approval. Each copy has its own data and permissions. Changes take effect after restart.";
     }
 
-    private void ProfileExtensionsRow() => Row(ProfileExtensionsTitle, ProfileExtensionsStatus(),
-        presentation: ("puzzlepiece.extension", ProfileExtensionsDetail));
+    private FrameworkElement ProfileExtensionsToggle(bool available)
+    {
+        var toggle = Design.Toggle(ProfileExtensionsTitle, Prefs.ProfileExtensions);
+        toggle.IsEnabled = available;
+        AutomationProperties.SetAutomationId(toggle, "profiles.extensions");
+        AutomationProperties.SetHelpText(toggle, ProfileExtensionsDetail(available));
+        toggle.Click += (_, _) =>
+        {
+            Prefs.ProfileExtensions = toggle.IsChecked == true;
+            Changed();
+            Render();
+        };
+        return toggle;
+    }
+
+    private void ProfileExtensionsRow(bool available) => Row(ProfileExtensionsTitle, ProfileExtensionsToggle(available),
+        presentation: ("puzzlepiece.extension", ProfileExtensionsDetail(available)));
+
+    private FrameworkElement ProfileExtensionsLine()
+    {
+        var line = new StackPanel();
+        line.Children.Add(LabeledSettingLine(ProfileExtensionsTitle, ProfileExtensionsToggle(true)));
+        var detail = Design.Text(ProfileExtensionsDetail(true), "Muted", 11.5);
+        detail.TextWrapping = TextWrapping.Wrap;
+        line.Children.Add(detail);
+        return line;
+    }
 
     private void ProfileRows(bool showExtensions)
     {
@@ -28,7 +56,7 @@ internal sealed partial class WpfSettings
         {
             browser.CreateSpace(true);
             Render();
-        }), below: showExtensions ? LabeledSettingLine(ProfileExtensionsTitle, ProfileExtensionsStatus()) : null);
+        }), below: showExtensions ? ProfileExtensionsLine() : null);
         foreach (var removal in app.PendingProfileRemovals)
         {
             var retry = Design.ActionPill("Retry", "Finish deleting " + removal.Name, () =>

@@ -127,9 +127,20 @@ internal static class ExtensionStore
         throw new HttpRequestException("The Chrome Web Store redirected the download too many times.");
     }
 
-    internal static (string Name, string Access) Manifest(string directory)
+    internal static string ReadManifest(string directory)
     {
-        using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "manifest.json")));
+        var manifest = new FileInfo(Path.Combine(directory, "manifest.json"));
+        if (manifest.Length > 1024 * 1024 || manifest.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("Choose a regular extension manifest under 1 MiB.");
+        return File.ReadAllText(manifest.FullName);
+    }
+
+    internal static (string Name, string Access) Manifest(string directory, string manifest)
+    {
+        using var json = JsonDocument.Parse(manifest, new JsonDocumentOptions
+        {
+            AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip
+        });
         var self = json.RootElement;
         var title = self.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String
             ? name.GetString()! : Path.GetFileName(directory);
@@ -150,11 +161,13 @@ internal static class ExtensionStore
         var grants = new List<string>();
         Add(self, "permissions");
         Add(self, "host_permissions");
+        Add(self, "optional_permissions");
+        Add(self, "optional_host_permissions");
         if (self.TryGetProperty("content_scripts", out var scripts) && scripts.ValueKind == JsonValueKind.Array)
             foreach (var script in scripts.EnumerateArray().Where(script => script.ValueKind == JsonValueKind.Object))
                 Add(script, "matches");
         var access = string.Join(", ", grants.Select(Address.Clean).Distinct().Take(14));
-        return (Address.Clean(title), access.Length == 0 ? "No host access listed" : "Requested access  " + access);
+        return (Address.Clean(title), access.Length == 0 ? "No permissions listed" : "Declared access  " + access);
 
         void Add(JsonElement obj, string property)
         {
@@ -177,11 +190,79 @@ internal sealed partial class TabPage
 
 internal sealed partial class App
 {
-    internal HashSet<(string Profile, string Id)> StoreInstalls { get; } = [];
+    internal string PersonalProfileName => Address.Clean(Library("Default").ProfileLabel ?? "Personal");
+    internal HashSet<(string Profile, string Id)> ExtensionInstalls { get; } = [];
 }
 
 internal sealed partial class BrowserWindow
 {
+    internal sealed record PersonalExtension(string Id, string Name, string Folder);
+
+    internal bool CanInstallFromPersonal => !app.SeparateProfileExtensions && !ProxyWindows.Active && !app.IsExiting && !closed &&
+        ExtensionButtonsVisible && CurrentProfile != "Default" && CurrentSignInStore == CurrentProfile &&
+        !app.IsRetiredProfile(CurrentProfile);
+
+    internal IEnumerable<PersonalExtension> PersonalExtensions()
+    {
+        if (!CanInstallFromPersonal) yield break;
+        var personal = app.Library("Default");
+        foreach (var (id, entry) in personal.ExtensionPages)
+            if (entry.Enabled && ChromeExtensionPackage.StoreId(id) == id &&
+                personal.ExtensionFolders.TryGetValue(id, out var folder) && !string.IsNullOrEmpty(folder) && Path.IsPathFullyQualified(folder))
+                yield return new(id, entry.Name, folder);
+    }
+
+    internal async Task<bool> InstallFromPersonal(PersonalExtension source, Func<bool> isCurrent,
+        Func<string, bool> confirm, Action<string> status)
+    {
+        if (!CanInstallFromPersonal) return false;
+        var target = CurrentProfile;
+        var library = CurrentExtensions;
+        bool StillHere() => CanInstallFromPersonal && CurrentProfile == target && isCurrent() && PersonalExtensions().Contains(source);
+        if (!StillHere()) return false;
+
+        var destination = Address.Clean(app.Library(target).ProfileLabel ?? ActiveProfileSpace.Name);
+        bool Approve(string title, string access) => confirm($"Install a copy of {title} in {destination}?\n\n" +
+            $"{access}\n\nThe extension can access pages and data in this profile. Its settings and site permissions start fresh.");
+
+        try
+        {
+            if (await BrowserProfile() is not { IsInPrivateModeEnabled: false } profile ||
+                !profile.ProfileName.Equals(target, StringComparison.OrdinalIgnoreCase) || !StillHere())
+                return false;
+            if (ChromeExtensionPackage.IsManagedInstall(Path.Combine(app.DataPath, "Extensions"), source.Folder))
+                return await AddStoreExtension(profile, library, source.Id, this, StillHere, isCurrent, status, Approve);
+
+            // Unpacked installs use their original folder for stable Chromium IDs. Only the code directory is reused.
+            var key = (profile.ProfileName, source.Id);
+            if (!app.ExtensionInstalls.Add(key)) return false;
+            try
+            {
+                var installed = await profile.GetBrowserExtensionsAsync();
+                if (!StillHere() || AlreadyInstalled(installed, source.Id, status)) return false;
+                var manifest = ExtensionStore.ReadManifest(source.Folder);
+                var (title, access) = ExtensionStore.Manifest(source.Folder, manifest);
+                if (!Approve(title, access + "\n\nTrust the files and future edits in this unpacked folder?\n" + source.Folder) || !StillHere())
+                    return false;
+
+                installed = await profile.GetBrowserExtensionsAsync();
+                if (!StillHere() || AlreadyInstalled(installed, source.Id, status)) return false;
+                if (ExtensionStore.ReadManifest(source.Folder) != manifest)
+                    throw new InvalidDataException("The extension manifest changed during review. Review it again before installing.");
+                var name = await InstallExtensionPackage(profile, library, source.Id, source.Folder);
+                if (StillHere()) status(name + " installed.");
+                return true;
+            }
+            finally { app.ExtensionInstalls.Remove(key); }
+        }
+        catch (Exception error) when (error is JsonException or IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or
+            InvalidOperationException or COMException)
+        {
+            if (StillHere()) status(error.Message);
+            return false;
+        }
+    }
+
     internal void OpenExtensionStore()
     {
         if (!ExtensionButtonsVisible || ProxyWindows.Active) return;
@@ -200,44 +281,36 @@ internal sealed partial class BrowserWindow
     }
 
     private async Task<bool> AddStoreExtension(CoreWebView2Profile profile, ExtensionCatalog library, string id, Window owner,
-        Func<bool> stillHere, Func<bool> canConfirm, Action<string> status)
+        Func<bool> stillHere, Func<bool> canConfirm, Action<string> status, Func<string, string, bool>? approve = null)
     {
         if (profile.IsInPrivateModeEnabled || !stillHere()) return false;
         var key = (profile.ProfileName, id);
-        if (!app.StoreInstalls.Add(key)) return false;
+        if (!app.ExtensionInstalls.Add(key)) return false;
 
         var directory = Path.Combine(app.DataPath, "Extensions");
         string? install = null;
         try
         {
             var installed = await profile.GetBrowserExtensionsAsync();
-            if (!stillHere()) return false;
-            if (installed.Any(extension => extension.Id == id))
-            {
-                status("This extension is already installed in the selected profile.");
-                return false;
-            }
+            if (!stillHere() || AlreadyInstalled(installed, id, status)) return false;
 
             status("Downloading extension…");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var package = await ExtensionStore.Fetch(id, app.Runtime.BrowserVersionString, timeout.Token);
             if (!stillHere()) return false;
             install = await Task.Run(() => package.Unpack(directory), timeout.Token);
-            var (name, access) = ExtensionStore.Manifest(install);
-            if (!canConfirm() || !stillHere() || MessageBox.Show(owner, $"Add {name}?\n\n{access}", "Search",
-                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes || !stillHere())
+            var (name, access) = ExtensionStore.Manifest(install, ExtensionStore.ReadManifest(install));
+            if (!canConfirm() || !stillHere() || !(approve?.Invoke(name, access) ?? ConfirmStoreInstall()) || !stillHere())
                 return false;
 
-            var extension = await profile.AddBrowserExtensionAsync(install);
-            if (!string.Equals(extension.Id, id, StringComparison.Ordinal))
-            {
-                await extension.RemoveAsync();
-                throw new InvalidDataException("WebView2 loaded the extension under a different ID.");
-            }
-            library.ExtensionFolders[id] = install;
-            app.RegisterExtension(library, extension, install);
+            bool ConfirmStoreInstall() => MessageBox.Show(owner, $"Add {name}?\n\n{access}", "Search",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+
+            installed = await profile.GetBrowserExtensionsAsync();
+            if (!stillHere() || AlreadyInstalled(installed, id, status)) return false;
+            var installedName = await InstallExtensionPackage(profile, library, id, install);
             install = null;
-            if (stillHere()) status(extension.Name + " installed.");
+            if (stillHere()) status(installedName + " installed.");
             return true;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException or
@@ -249,7 +322,26 @@ internal sealed partial class BrowserWindow
         finally
         {
             if (install is not null) ChromeExtensionPackage.RemoveInstall(directory, install);
-            app.StoreInstalls.Remove(key);
+            app.ExtensionInstalls.Remove(key);
         }
+    }
+
+    private async Task<string> InstallExtensionPackage(CoreWebView2Profile profile, ExtensionCatalog library, string id, string folder)
+    {
+        var extension = await profile.AddBrowserExtensionAsync(folder);
+        if (extension.Id != id)
+        {
+            await extension.RemoveAsync();
+            throw new InvalidDataException("WebView2 loaded the extension under a different ID.");
+        }
+        app.RegisterExtension(library, extension, folder);
+        return extension.Name;
+    }
+
+    private static bool AlreadyInstalled(IEnumerable<CoreWebView2BrowserExtension> installed, string id, Action<string> status)
+    {
+        if (!installed.Any(extension => extension.Id == id)) return false;
+        status("This extension is already installed in the selected profile.");
+        return true;
     }
 }

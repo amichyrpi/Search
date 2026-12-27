@@ -33,6 +33,7 @@ internal sealed partial class App : Application
     internal string DataPath => store.DirectoryPath;
     internal bool IsExiting => exiting;
     internal bool IsTest { get; }
+    internal bool SeparateProfileExtensions { get; }
     internal bool HasLaunchTarget => initialUrl is not null;
 
     private App(Store store, string? initialUrl, bool test)
@@ -41,6 +42,7 @@ internal sealed partial class App : Application
         this.initialUrl = initialUrl;
         IsTest = test;
         Prefs = store.ReadPreferences();
+        SeparateProfileExtensions = Prefs.ProfileExtensions;
         InitializeWhatsNew();
         RecentlyClosedWindows = Prefs.SaveHistory ? store.Read("closed-windows", () => new ClosedWindows()) : new();
         if (!Prefs.SaveHistory) RecentlyClosedWindows.Clear();
