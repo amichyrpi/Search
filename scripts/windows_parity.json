@@ -1228,6 +1228,14 @@
       "Verified",
       "LinkChooserTests.cs exercises the release model cases. LinkChooserPanelTests.cs tests live external link routing, space persistence and remembered rules."
     ],
+    "Sources/Search/SiteDataReload.swift": [
+      "Partial",
+      "SiteDataReload.cs confirms a reset from the reload menu or custom shortcut, checks the active document, clears scoped cookies and WebView2 storage, prunes the saved sign-in and reloads from origin. Discovery is limited to known origins. HTTP disk cache eviction for just one site remains open."
+    ],
+    "Tests/SearchTests/SiteDataReloadTests.swift": [
+      "Verified",
+      "SiteDataReload.WindowsTests.cs exercises domain grouping, shortcut assignment, repeat cancellation, stale consent, reload after clearing, and live and archived cookie isolation across sites and stores. NavigationReload.WindowsTests.cs checks the reload menu."
+    ],
     "Sources/Search/SessionCookies.swift": [
       "Partial",
       "SessionCookies.cs archives regular-profile session cookies using Windows user data protection and restores them before the first page. Real WebView2 tests exercise clean restart, profile isolation, partition exclusion, clearing, cookie precedence and saving on the last tab close. Browser process restart recovery and write backoff remain."
@@ -3246,7 +3254,7 @@
     ],
     "Session-cookie restoration and sign-in policy": [
       "Partial",
-      "SessionCookiesTests.cs verifies a protected, per-profile archive, clean WebView2 process restart, first-document replay, clearing one profile, private exclusion, partition exclusion, newer overlapping cookies and a save when the last tab closes. The packaged app also replayed a sign-in after Ctrl+Q and cleared it on fresh startup. Recovery after a browser process crash and scoped site sign-out remain."
+      "SessionCookiesTests.cs verifies a protected, per-profile archive, clean WebView2 process restart, first-document replay, clearing one profile, private exclusion, partition exclusion, newer overlapping cookies and a save when the last tab closes. The packaged app replayed a sign-in after Ctrl+Q and window close and cleared it on fresh startup. SiteDataReload.WindowsTests.cs checks scoped sign-out and archive pruning. Browser process crash recovery remains."
     ],
     "Signed Windows update distribution": [
       "Partial",

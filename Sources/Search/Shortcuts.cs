@@ -80,6 +80,7 @@ internal sealed partial class BrowserWindow
         new("preferences", "Settings", Key.OemComma, Ctrl, "Ctrl+,"),
         new("passwords", "Passwords", Key.L, Ctrl | Alt, "Ctrl+Alt+L"),
         new("reload", "Reload Page", Key.R, Ctrl, "Ctrl+R"),
+        new(SiteDataReload.Command, SiteDataReload.Title, Key.None, ModifierKeys.None, ""),
         new("reloadOrigin", "Reload Page From Origin", Key.R, Ctrl | Alt, "Ctrl+Alt+R"),
         new("split", "Split or separate tabs", Key.N, Ctrl | Alt, "Ctrl+Alt+N"),
         new("paneLeft", "Focus previous pane", Key.Left, Ctrl | Alt, "Ctrl+Alt+Left"),
@@ -358,6 +359,7 @@ internal sealed partial class BrowserWindow
             case "help.feedback": WriteFeedback(); break;
             case "passwords": ShowSettingsCategory("Passwords"); break;
             case "reload": ReloadPages(); break;
+            case SiteDataReload.Command: _ = ClearSiteAndReload(); break;
             case "reloadOrigin": ReloadPages(fromOrigin: true); break;
             case "split": ToggleSplit(); break;
             case "paneLeft": MovePane(-1); break;
@@ -426,7 +428,16 @@ internal sealed partial class BrowserWindow
     private IEnumerable<(string Name, Action? Run)> ReloadMenuCommands(bool reload, bool origin, Tab? pane = null)
     {
         if (reload) yield return ("Reload Page", () => ReloadPages(pane: pane));
-        if (origin) yield return ("Reload Page From Origin", () => ReloadPages(fromOrigin: true, pane: pane));
+        if (origin)
+        {
+            yield return ("Reload Page From Origin", () => ReloadPages(fromOrigin: true, pane: pane));
+            var page = pane == null ? peek ?? ActivePage : web.GetValueOrDefault(pane.Id);
+            yield return (SiteDataReload.Title, page?.ResetAddress != null ? () =>
+            {
+                if (pane != null && !FocusReloadPane(pane)) return;
+                if ((peek ?? ActivePage) == page) _ = ClearSiteAndReload();
+            } : null);
+        }
     }
 
     private bool CanReloadPages(bool fromOrigin = false) => peek is { } preview ? ReloadAddress(preview.Tab) != null :

@@ -174,6 +174,26 @@ internal sealed class SessionCookieArchive(string dataPath)
         finally { File.Delete(temp); }
     }
 
+    internal void ForgetSite(string name, string site)
+    {
+        if (!Supported(name)) return;
+        versions[name] = versions.GetValueOrDefault(name) + 1;
+        Snapshot? saved;
+        try { saved = written.GetValueOrDefault(name) ?? Read(name); }
+        catch (Exception error) when (Unavailable(error)) { Forget(name); return; }
+        if (saved == null) return;
+        var kept = saved.Cookies.Where(c => !SiteDataReload.Includes(c.Domain, site)).ToArray();
+        if (kept.Length == saved.Cookies.Length) return;
+        if (kept.Length == 0) { Forget(name); return; }
+        var rest = saved with { Cookies = kept };
+        try
+        {
+            if (Write(name, rest)) { written[name] = rest; return; }
+        }
+        catch (Exception error) when (Unavailable(error)) { Forget(name); return; }
+        Forget(name);
+    }
+
     internal void Forget(string name)
     {
         if (!Supported(name)) return;

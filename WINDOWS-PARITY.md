@@ -10,9 +10,9 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 
 | Scope | Verified | Partial | Open | macOS only | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
-| Swift application, build, and plugin files | 49 | 172 | 254 | 12 | 46.5% | 10.3% |
-| Swift regression and test support files | 130 | 105 | 288 | 10 | 44.9% | 24.9% |
-| All v1.0.30 Swift files | 179 | 277 | 542 | 22 | 45.7% | 17.9% |
+| Swift application, build, and plugin files | 49 | 173 | 253 | 12 | 46.7% | 10.3% |
+| Swift regression and test support files | 131 | 105 | 287 | 10 | 45.1% | 25.0% |
+| All v1.0.30 Swift files | 180 | 278 | 540 | 22 | 45.9% | 18.0% |
 | v1.0.30 Settings index | 234 | 48 | 0 | 9 | 100.0% | 83.0% |
 | User-facing features | 15 | 34 | 0 | 1 | 100.0% | 30.6% |
 
@@ -27,7 +27,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Sources/DevToolsFull | 0 | 0 | 158 | 0 | 0.0% | 0.0% |
 | Sources/DevToolsLite | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Sources/DevToolsShared | 0 | 4 | 5 | 0 | 44.4% | 0.0% |
-| Sources/Search | 49 | 165 | 87 | 12 | 71.1% | 16.3% |
+| Sources/Search | 49 | 166 | 86 | 12 | 71.4% | 16.3% |
 | Sources/SearchPluginAPI | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests | 0 | 0 | 4 | 0 | 0.0% | 0.0% |
 | Tests/AddressRegression | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 129 | 103 | 279 | 10 | 45.4% | 25.2% |
+| Tests/SearchTests | 130 | 103 | 278 | 10 | 45.6% | 25.4% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -85,7 +85,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Network proxy, private proxy routes, and PAC | Partial | 0% | The manual HTTP and SOCKS5 routes apply on restart to WebView2 and managed requests. Loopback tests exercise forwarding and failure. Private-only routes, PAC and credentials remain. |
 | Standalone benches and user-approved automation tools | Partial | 0% | Local test plans and a user-approved stdio MCP bridge run in isolated windows. Tests cover confirmation and Stop. The full command set, multiple agents and remembered trust remain. |
 | Background audio and system media controls | Partial | 0% | PlayerRowTests.cs checks the sidebar with a cross-origin audio frame, background tabs, paused sessions and simulated Windows transport controls. Live Spotify, physical media keys and multi-window sessions need verification. |
-| Session-cookie restoration and sign-in policy | Partial | 0% | SessionCookiesTests.cs verifies a protected, per-profile archive, clean WebView2 process restart, first-document replay, clearing one profile, private exclusion, partition exclusion, newer overlapping cookies and a save when the last tab closes. The packaged app also replayed a sign-in after Ctrl+Q and cleared it on fresh startup. Recovery after a browser process crash and scoped site sign-out remain. |
+| Session-cookie restoration and sign-in policy | Partial | 0% | SessionCookiesTests.cs verifies a protected, per-profile archive, clean WebView2 process restart, first-document replay, clearing one profile, private exclusion, partition exclusion, newer overlapping cookies and a save when the last tab closes. The packaged app replayed a sign-in after Ctrl+Q and window close and cleared it on fresh startup. SiteDataReload.WindowsTests.cs checks scoped sign-out and archive pruning. Browser process crash recovery remains. |
 | Signed Windows update distribution | Partial | 0% | Installed packages can use Microsoft Store or App Installer support. Unit tests use fake providers. Portable ZIPs lack a signed update feed and no live signed upgrade was exercised. |
 | Clipboard, sharing and quick-window workflows | Partial | 0% | Sharing.cs offers web links and multi-link text from tabs, groups and spaces. TabShare.WindowsTests.cs uses a real Windows data package and intercepts the final chooser. Recipient apps remain unverified. |
 | Browser registration for HTTP and HTTPS | Partial | 0% | BrowserRegistrationTests.cs checks per-user capabilities, HTML, HTTP, HTTPS and safe launch arguments. Real default application changes remain untested. |
@@ -824,7 +824,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/SideIcons.swift](Sources/Search/SideIcons.swift) | Partial | 0% | SideIcons.generated.cs and SideIcons.Windows.cs anchor the icon column and its opened tab pills. The desktop suite checks both sides, close and sound hit areas, background selection, page bounds and native caption commands. Combined split tiles remain. |
 | [Sources/Search/SidePanel.swift](Sources/Search/SidePanel.swift) | Partial | 0% | WebSidePanel.cs and SidePanel.Windows.cs open a saved or custom site in a profile-specific WebView2 with independent navigation. SidePanel.WindowsTests.cs checks layout, cookies, privacy, new windows and controls. Live custom filter and site script updates remain. |
 | [Sources/Search/SiteCard.swift](Sources/Search/SiteCard.swift) | Partial | 0% | Page filtering, basic CSS, permissions, a site card, native find and clean links. See `Shield.cs`, `PageScripts.cs`, and `BrowserPanels.cs`. |
-| [Sources/Search/SiteDataReload.swift](Sources/Search/SiteDataReload.swift) | Open | 0% | — |
+| [Sources/Search/SiteDataReload.swift](Sources/Search/SiteDataReload.swift) | Partial | 0% | SiteDataReload.cs confirms a reset from the reload menu or custom shortcut, checks the active document, clears scoped cookies and WebView2 storage, prunes the saved sign-in and reloads from origin. Discovery is limited to known origins. HTTP disk cache eviction for just one site remains open. |
 | [Sources/Search/SiteLocation.swift](Sources/Search/SiteLocation.swift) | Open | 0% | — |
 | [Sources/Search/SiteSearch.swift](Sources/Search/SiteSearch.swift) | Partial | 0% | SiteSearch.cs, SiteSearch.generated.cs and Tab.cs implement 16 localized site searches, aliases, ranking, past searches and same-site OpenSearch discovery with capped storage and history clearing. Per-profile proxy routing remains. |
 | [Sources/Search/SiteStyles.swift](Sources/Search/SiteStyles.swift) | Verified | 100% | SiteStyles.cs and SiteStyles.Windows.cs provide the live editor, storage, enable switch, private editing guard and command. Both SiteStyles test fixtures exercise resizing, inert style text, edits and removal. |
@@ -1317,7 +1317,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/SidebarSplitDragTests.swift](Tests/SearchTests/SidebarSplitDragTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/SignedScrollTests.swift](Tests/SearchTests/SignedScrollTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/SiteCardPlacementTests.swift](Tests/SearchTests/SiteCardPlacementTests.swift) | Open | 0% | — |
-| [Tests/SearchTests/SiteDataReloadTests.swift](Tests/SearchTests/SiteDataReloadTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/SiteDataReloadTests.swift](Tests/SearchTests/SiteDataReloadTests.swift) | Verified | 100% | SiteDataReload.WindowsTests.cs exercises domain grouping, shortcut assignment, repeat cancellation, stale consent, reload after clearing, and live and archived cookie isolation across sites and stores. NavigationReload.WindowsTests.cs checks the reload menu. |
 | [Tests/SearchTests/SiteInteractionTests.swift](Tests/SearchTests/SiteInteractionTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/SitePanelFrameRateTests.swift](Tests/SearchTests/SitePanelFrameRateTests.swift) | Partial | 0% | SitePanelFrameRateTests.cs checks panel animation, visibility, selection and the WebView2 frame divider. Hardware refresh measurements remain unverified. |
 | [Tests/SearchTests/SitePanelPrivacySignalTests.swift](Tests/SearchTests/SitePanelPrivacySignalTests.swift) | Verified | 100% | ConsumerPrivacy.WindowsTests.cs changes the privacy signal on an open website panel and checks subsequent loads. |
