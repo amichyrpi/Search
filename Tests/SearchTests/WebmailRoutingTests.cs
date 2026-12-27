@@ -80,7 +80,9 @@ internal static partial class SmokeTest
         listener.Start();
         var serving = Serve(listener, token);
         var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
-        var profile = "Mail-" + Guid.NewGuid().ToString("N");
+        // App.ProfileName normalizes arbitrary labels to Default. Use a real
+        // profile key so an existing Default window cannot receive this draft.
+        var profile = "Profile-" + Guid.NewGuid().ToString("N");
         var space = new Workspace { Profile = profile };
         var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
         var prefs = app.Prefs;
@@ -155,7 +157,7 @@ internal static partial class SmokeTest
             await ClickMail(privateWindow, privateTab, targetBlank: false);
             var regularDraft = window.Active!;
             Check(space.Tabs.Count == before + 1 && IsCompose(regularDraft) && !regularDraft.Private &&
-                window.GetPage(regularDraft).RuntimeProfile == window.CurrentSignInStore &&
+                window.GetPage(regularDraft).RuntimeProfile == profile && window.CurrentSignInStore == profile &&
                 privateWindow.SpaceRows.Single().Tabs.SequenceEqual([privateTab]) && privateTab.Url == origin + "/regular",
                 "A private window opens the draft in the regular window with its signed-in store.");
 
