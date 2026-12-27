@@ -35,7 +35,7 @@
     <Compile Include="MediaKeys.cs" />
     <Compile Include="HomeGrid.cs;HomeTiles.cs;HomeTheme.cs" />
     <Compile Include="AutoScroll.generated.cs;Dusk.generated.cs;ModernKeys.generated.cs;ModernKeys.cs;WheelGlide.cs" />
-    <Compile Include="CompositionReturn.generated.cs;PDFUnclip.generated.cs" />
+    <Compile Include="CompositionReturn.generated.cs;CutShort.generated.cs;PDFUnclip.generated.cs" />
     <Compile Include="PageFind.cs;PageFind.generated.cs;Webmail.cs;BrowserRegistration.cs" />
     <Compile Include="CaptureGeometry.cs" />
     <Compile Include="LinkChooser.cs" />

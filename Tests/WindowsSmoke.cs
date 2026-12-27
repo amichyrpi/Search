@@ -258,6 +258,7 @@ internal static partial class SmokeTest
             await ExerciseUpdateNotice(app, timeout.Token);
             await ExerciseWebTyping(app, baseUrl, timeout.Token);
             await ExerciseCompositionReturn(app, baseUrl, timeout.Token);
+            await ExerciseCutShort(app, baseUrl, timeout.Token);
             await ExerciseStrongPasswords(app, timeout.Token);
             await ExerciseSignInSettings(app, timeout.Token);
             await ExercisePasswordProof(app, timeout.Token);
@@ -651,6 +652,19 @@ internal static partial class SmokeTest
                         offset = rangeOffset;
                 var route = request.Split(' ', 3)[1];
                 if (route == "/after-process-loss") recovery?.TrySetResult(hasRecoveryCookie);
+                if (route is "/cut-text" or "/cut-blank" or "/cut-media")
+                {
+                    var partial = route switch
+                    {
+                        "/cut-text" => "<html><body><h1>Here already</h1>" + string.Concat(Enumerable.Repeat("<p>more</p>", 2000)),
+                        "/cut-media" => "<html><body><canvas></canvas>" + new string(' ', 24000),
+                        _ => "<html><head><style>" + string.Concat(Enumerable.Repeat("p{}", 8000))
+                    };
+                    var reply = $"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {partial.Length * 4}\r\nConnection: close\r\n\r\n";
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(reply + partial), token).ConfigureAwait(false);
+                    await Task.Delay(500, token).ConfigureAwait(false);
+                    return;
+                }
                 if (route == "/image-backdrop.gif")
                 {
                     var image = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==");

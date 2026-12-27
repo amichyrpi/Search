@@ -215,6 +215,7 @@ internal sealed partial class TabPage : IDisposable
                     // Each new document starts with the registered script. The previous
                     // document may have received a different live site override.
                     currentMedia = installedMedia;
+                    committedDocument = args.IsErrorPage ? null : args.NavigationId;
                     readingNavigation = args.NavigationId;
                     SetReadingProgress(0);
                 }
@@ -525,6 +526,7 @@ internal sealed partial class TabPage : IDisposable
         browserCapture = null;
         navigationSite = url;
         siteDiscovery?.Cancel();
+        PartialContentCheck = null;
         currentNavigationId = args.NavigationId;
         Loading = true;
         // A redirect belongs to the same load. A new navigation replaces any
@@ -568,9 +570,18 @@ internal sealed partial class TabPage : IDisposable
                 await Execute($"window.scrollTo({JsonSerializer.Serialize(Tab.ScrollX)}, {JsonSerializer.Serialize(Tab.ScrollY)})");
             }
         }
-        else if (args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+        else if (args.NavigationId == currentNavigationId && args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
         {
-            if (args.WebErrorStatus is CoreWebView2WebErrorStatus.ConnectionAborted or CoreWebView2WebErrorStatus.HostNameNotResolved)
+            if (committedDocument == args.NavigationId && Core is { } view &&
+                Source is { Scheme: "https" or "http" } && args.HttpStatusCode is >= 200 and < 300)
+            {
+                var id = args.NavigationId;
+                PartialContentCheck = HasPartialContent(view);
+                var keep = await PartialContentCheck;
+                if (disposed || id != currentNavigationId || Core != view) return;
+                if (!keep) { Fail(InterruptedNotice); return; }
+            }
+            else if (args.WebErrorStatus is CoreWebView2WebErrorStatus.ConnectionAborted or CoreWebView2WebErrorStatus.HostNameNotResolved)
                 owner.Status("This page couldn't be reached.");
         }
         owner.PageChanged(this);
