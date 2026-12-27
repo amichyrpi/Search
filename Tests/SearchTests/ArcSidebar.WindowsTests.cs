@@ -167,9 +167,11 @@ internal static partial class SmokeTest
             var toggle = Part<CheckBox>("sidebar.arc");
             Check(toggle.IsEnabled && toggle.IsChecked == true && AutomationProperties.GetHelpText(toggle).Length is > 0 and <= 90 &&
                 Find("Open Appearance at The column").IsVisible, "Settings finds the Arc switch under The column with its release detail.");
+            var fullAddress = prefs.ShowFullAddress;
             toggle.IsChecked = false;
             toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(!prefs.ArcSidebar, "The Appearance toggle changes the persisted Arc preference.");
+            Check(!prefs.ArcSidebar && prefs.ShowFullAddress == fullAddress,
+                "The Appearance toggle changes the Arc preference and preserves the full-address setting.");
         }
         finally
         {

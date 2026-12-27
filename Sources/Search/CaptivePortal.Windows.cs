@@ -337,7 +337,7 @@ internal sealed partial class TabPage
         };
     }
 
-    private bool CompleteNetworkNavigation(CoreWebView2NavigationCompletedEventArgs args)
+    private bool CompleteNetworkNavigation(CoreWebView2NavigationCompletedEventArgs args, TypedAddressNavigation.Submission? typedAddress)
     {
         if (args.NavigationId != currentNavigationId) return false;
         var failure = args.IsSuccess ? NavigationFailure.Other : WindowsCaptivePortal.WebFailure(args.WebErrorStatus);
@@ -353,6 +353,7 @@ internal sealed partial class TabPage
 
         // The retry bypasses Go so the original HTTP URL cannot be upgraded again.
         pending = fallback;
+        typedNavigation.Issue(fallback, typedAddress);
         core.Navigate(Address.ForCopy(pending));
         return true;
     }

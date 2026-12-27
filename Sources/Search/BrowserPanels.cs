@@ -286,7 +286,39 @@ internal sealed partial class BrowserWindow
     private string? BookmarkProfileLabel() => app.ManagedProfileSpaces().Any(space => App.ProfileName(space.Profile) != CurrentProfile)
         ? AddressProfileName(CurrentProfile, browser.Space.Name) : null;
 
-    private void ShowSiteCard() => ShowSiteCard(PaneAddressAnchor ?? addressAnchor, top || Prefs.Toolbar);
+    private void ShowSiteCard() => ShowSiteCard(PaneAddressAnchor ?? addressAnchor);
+
+    private void ShowSiteCard(FrameworkElement? anchor) =>
+        ShowSiteCard(anchor, anchor is RestingAddressButton { CardAtEnd: true });
+
+    internal static Rect SiteCardPlacement(Size size, Rect anchor, Rect work, bool trailing)
+    {
+        const double inset = 8, gap = 12;
+        var left = work.Left + inset;
+        var right = work.Right - inset;
+        var top = work.Top + inset;
+        var bottom = work.Bottom - inset;
+        var width = Math.Min(size.Width, right - left);
+        var x = trailing ? anchor.Right - width : anchor.Left - gap;
+        var below = Math.Clamp(anchor.Bottom + gap, top, bottom);
+        var above = Math.Clamp(anchor.Top - gap, top, bottom);
+        var belowRoom = bottom - below;
+        var aboveRoom = above - top;
+        var flip = size.Height > belowRoom && aboveRoom > belowRoom;
+        var height = Math.Min(size.Height, flip ? aboveRoom : belowRoom);
+        return new Rect(Math.Clamp(x, left, right - width), flip ? above - height : below, width, height);
+    }
+
+    private Rect SiteCardWorkArea(FrameworkElement anchor)
+    {
+        var point = anchor.PointToScreen(new Point(anchor.ActualWidth / 2, anchor.ActualHeight / 2));
+        var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)point.X, (int)point.Y));
+        var work = screen.WorkingArea;
+        var room = new Rect(root.PointFromScreen(new Point(work.Left, work.Top)),
+            root.PointFromScreen(new Point(work.Right, work.Bottom)));
+        room.Intersect(new Rect(root.RenderSize));
+        return room;
+    }
 
     private void ShowSiteCard(FrameworkElement? anchor, bool trailing)
     {

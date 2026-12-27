@@ -68,7 +68,7 @@ public static partial class History
         return counts;
     }
 
-    private static string Stripped(string text)
+    internal static string Stripped(string text)
     {
         text = text.Trim().ToLowerInvariant();
         if (text.StartsWith("https://", StringComparison.Ordinal)) text = text[8..];
@@ -356,16 +356,24 @@ public sealed partial class Library
         HistoryChanged?.Invoke();
     }
 
-    public void Record(Tab tab, DateTimeOffset? at = null)
+    public void Record(Tab tab, DateTimeOffset? at = null, Uri? typedAddress = null)
     {
         if (tab.Private || PlacesHistory.Kept(tab.Url) is not { } page) return;
         var now = at ?? DateTimeOffset.UtcNow;
-        if (page.AbsolutePath != "/") Add(page.GetLeftPart(UriPartial.Authority) + "/", "", true);
         var title = tab.Title ?? "";
         if (title == tab.Url) title = page.AbsoluteUri;
-        Add(page.AbsoluteUri, title, false);
+        AddPage(page, title);
+        if (typedAddress != null && PlacesHistory.Kept(typedAddress.AbsoluteUri) is { } source &&
+            PlacesHistory.Stripped(source.IdnHost) != PlacesHistory.Stripped(page.IdnHost))
+            AddPage(source, title);
         PlacesHistory.Prune(History);
         PublishHistory();
+
+        void AddPage(Uri address, string name)
+        {
+            if (address.AbsolutePath != "/") Add(address.GetLeftPart(UriPartial.Authority) + "/", "", true);
+            Add(address.AbsoluteUri, name, false);
+        }
 
         void Add(string url, string name, bool credit)
         {

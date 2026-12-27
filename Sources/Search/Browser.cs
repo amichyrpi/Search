@@ -369,10 +369,11 @@ internal sealed partial class BrowserWindow : Window
         statusTimer.Start();
     }
 
-    internal Tab OpenTab(string url = Address.Blank, bool isPrivate = false, bool focus = false, bool foreground = true, Uri? guess = null, Guid? privateStoreId = null)
+    internal Tab OpenTab(string url = Address.Blank, bool isPrivate = false, bool focus = false, bool foreground = true,
+        Uri? guess = null, Guid? privateStoreId = null, bool typed = false)
     {
         if (WebsitePopup)
-            return app.RegularWindow(CurrentProfile).OpenTab(url, isPrivate || PrivateWindow, focus, foreground, guess, privateStoreId);
+            return app.RegularWindow(CurrentProfile).OpenTab(url, isPrivate || PrivateWindow, focus, foreground, guess, privateStoreId, typed);
         if (url == Address.Settings) return OpenSettingsTab();
         if (url == Address.Downloads) return OpenDownloadsTab();
         if (url == Address.History) return OpenHistoryTab();
@@ -386,6 +387,7 @@ internal sealed partial class BrowserWindow : Window
         var tab = focus && foreground ? browser.LaunchTab(url, isPrivate) : browser.Open(url, isPrivate, foreground);
         if (tab.Private && privateStoreId.HasValue) tab.PrivateStoreId = privateStoreId;
         if (guess != null) MarkHTTPSGuess(tab, guess);
+        SetTypedAddress(tab, url, typed);
         if (previous != null && !browser.Space.Tabs.Contains(previous) && web.Remove(previous.Id, out var idle)) idle.Dispose();
         if (carry.Length > 0 && tab.Url == Address.Blank) tab.Draft = carry;
         if (MarkdownFileName(url) is { } name) tab.Title = name;
@@ -594,14 +596,14 @@ internal sealed partial class BrowserWindow : Window
         app.Dirty();
     }
 
-    internal void Navigate(string url, Uri? guess = null)
+    internal void Navigate(string url, Uri? guess = null, bool typed = false)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var target) || !Address.IsPage(target)) return;
         if (target.AbsoluteUri == Address.Settings) { OpenSettings(); return; }
         if (target.AbsoluteUri == Address.Downloads) { OpenDownloadsTab(); return; }
         if (target.AbsoluteUri == Address.History) { ShowLibrary(LibraryPage.History); return; }
         if (target.AbsoluteUri == Address.Passwords) { OpenPasswords(); return; }
-        if (Address.IsInternal(Active?.Url)) { OpenTab(Address.ForCopy(target), guess: guess); return; }
+        if (Address.IsInternal(Active?.Url)) { OpenTab(Address.ForCopy(target), guess: guess, typed: typed); return; }
         if (Active is { } current && NavigateMarkdown(current, target)) return;
         DismissOverlay();
         var tab = Active ?? browser.Open();
@@ -610,8 +612,9 @@ internal sealed partial class BrowserWindow : Window
         tab.Draft = "";
         tab.Url = Address.ForCopy(target);
         tab.Title = MarkdownFileName(tab.Url);
+        SetTypedAddress(tab, tab.Url, typed);
         Draw();
-        if (ActivePage is { } engine) engine.Navigate(Address.WithoutCredentials(target));
+        if (ActivePage is { } engine) engine.Navigate(Address.WithoutCredentials(target), typed);
         app.Dirty();
     }
 
@@ -660,11 +663,32 @@ internal sealed partial class BrowserWindow : Window
         app.Dirty();
     }
 
-    internal void RecordVisit(TabPage target)
+    // A background tab may get its WebView2 controller only when selected.
+    private static readonly ConditionalWeakTable<Tab, TypedAddressNavigation.Submission> typedAddresses = new();
+
+    private void SetTypedAddress(Tab tab, string url, bool typed)
+    {
+        if (typed && Prefs.SaveHistory && !Transient && !tab.Private && History.Kept(url) is { } address)
+            typedAddresses.AddOrUpdate(tab, new(address, DateTimeOffset.UtcNow));
+        else
+            typedAddresses.Remove(tab);
+    }
+
+    internal static TypedAddressNavigation.Submission? TakeTypedAddress(Tab tab, Uri target, bool typed = true)
+    {
+        typedAddresses.TryGetValue(tab, out var submission);
+        typedAddresses.Remove(tab);
+        return typed && submission?.Address == target ? submission : null;
+    }
+
+    internal void RecordVisit(TabPage target, Uri? typedAddress)
     {
         if (Prefs.SaveHistory && !target.IsPeek && !target.Tab.Private &&
             browser.Session.Spaces.Find(space => space.Tabs.Contains(target.Tab)) is { } space)
-            app.VisitLibrary(space).Record(target.Tab);
+        {
+            if (typedAddress != null && Prefs.StripTracking) typedAddress = Shield.RemoveClickIdentifiers(typedAddress);
+            app.VisitLibrary(space).Record(target.Tab, typedAddress: typedAddress);
+        }
         if (findTerm is not null && target == (peek ?? ActivePage)) _ = FindText();
         app.Dirty();
     }

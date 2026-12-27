@@ -27,6 +27,8 @@ internal sealed partial class TabPage : IDisposable
     private string? currentScript;
     private readonly SemaphoreSlim documentScriptUpdate = new(1, 1);
     private Uri? pending;
+    private TypedAddressNavigation.Submission? pendingTypedAddress;
+    private readonly TypedAddressNavigation typedNavigation = new();
     private long issuedNavigation;
     private Uri? navigationSite;
     private ulong currentNavigationId;
@@ -324,7 +326,7 @@ internal sealed partial class TabPage : IDisposable
             if (disposed) return;
             ApplyPreferences(refreshScript: false);
             if (navigateWhenReady && Uri.TryCreate(Tab.Url, UriKind.Absolute, out var uri))
-                Go(pending ?? uri);
+                Go(pending ?? uri, pending == null ? BrowserWindow.TakeTypedAddress(Tab, uri) : pendingTypedAddress);
             if (!visible) control.Visibility = Visibility.Hidden;
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or COMException)
@@ -460,16 +462,18 @@ internal sealed partial class TabPage : IDisposable
             });
     }
 
-    internal void Navigate(Uri url)
+    internal void Navigate(Uri url, bool typed = false)
     {
         pending = url;
+        pendingTypedAddress = BrowserWindow.TakeTypedAddress(Tab, url, typed);
         navigateWhenReady = true;
         if (AwaitingReload) _ = StartAsync();
-        else if (Core is not null && initialization?.IsCompletedSuccessfully == true) Go(url);
+        else if (Core is not null && initialization?.IsCompletedSuccessfully == true) Go(url, pendingTypedAddress);
     }
 
-    private async void Go(Uri url)
+    private async void Go(Uri url, TypedAddressNavigation.Submission? typedAddress)
     {
+        pendingTypedAddress = null;
         if (Core is not { } core) return;
         var navigation = ++issuedNavigation;
         await privacySignal.Update(core, SendsPrivacySignal, preparingNavigation: true);
@@ -481,19 +485,23 @@ internal sealed partial class TabPage : IDisposable
             await UpdateDocumentScript();
             if (Core != core || navigation != issuedNavigation || pending == null) return;
         }
+        typedNavigation.Issue(pending, typedAddress);
         core.Navigate(Address.ForCopy(pending));
     }
 
     private void NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
     {
         ClearLinkDestination();
+        Uri.TryCreate(args.Uri, UriKind.Absolute, out var url);
+        typedNavigation.Starting(url, args.NavigationId, args.IsRedirected,
+            args.IsUserInitiated && args.NavigationKind == CoreWebView2NavigationKind.NewDocument);
         if (MailDraft.IsMailto(args.Uri))
         {
             args.Cancel = true;
             FollowEmailLink(args.Uri, args.IsUserInitiated);
             return;
         }
-        if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var url) || !Address.IsWebContent(url))
+        if (url == null || !Address.IsWebContent(url))
         {
             if (url?.Scheme == "blob") return;
             args.Cancel = true;
@@ -548,11 +556,12 @@ internal sealed partial class TabPage : IDisposable
     private async void NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
     {
         if (disposed) return;
+        var typedAddress = typedNavigation.Complete(args.NavigationId, DateTimeOffset.UtcNow);
         if (pinLinkNavigation?.Id == args.NavigationId) pinLinkNavigation = null;
         if (args.NavigationId == currentNavigationId) Loading = false;
         if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad(null);
         if (!args.IsSuccess) CompletePullRequestNavigation(args.NavigationId, false);
-        if (CompleteNetworkNavigation(args)) return;
+        if (CompleteNetworkNavigation(args, typedAddress)) return;
         if (args.IsSuccess)
         {
             owner.LittleNavigationCommitted(this);
@@ -566,7 +575,7 @@ internal sealed partial class TabPage : IDisposable
                 await RemoteMarkdown.Display(this, source, Design.IsDark(app.Prefs.Look), args.HttpStatusCode);
             if (disposed || args.NavigationId != currentNavigationId) return;
             SetZoom();
-            owner.RecordVisit(this);
+            owner.RecordVisit(this, typedAddress?.Address);
             if (CanLearnSiteSearch() && Source is { Scheme: "https" } home)
                 _ = LearnSiteSearch(home, args.NavigationId);
             if (pendingRestore)

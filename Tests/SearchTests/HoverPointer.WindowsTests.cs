@@ -44,12 +44,13 @@ internal static partial class SmokeTest
         var square = new Tab { Pinned = true, Title = "Pointer pin square", Url = origin + "/square", PlayingAudio = true };
         var pin = new Tab { Pinned = true, PinnedAsRow = true, Title = "Pointer pin row", Url = origin + "/row" };
         var loose = new Tab { Title = "Pointer loose tab", Url = origin + "/loose" };
+        var replacement = new Tab { Title = "Pointer replacement tab", Url = origin + "/replacement" };
         var folderPage = new Tab { Pinned = true, PinnedAsRow = true, GroupId = firstFolder.Id,
             Title = "Pointer folder page", Url = origin + "/folder" };
         var nextPage = new Tab { Pinned = true, PinnedAsRow = true, GroupId = secondFolder.Id,
             Title = "Pointer next folder page", Url = origin + "/next" };
         var groupPage = new Tab { GroupId = group.Id, Title = "Pointer group page", Url = origin + "/group" };
-        var space = new Workspace { Tabs = [active, square, pin, loose, folderPage, nextPage, groupPage],
+        var space = new Workspace { Tabs = [active, square, pin, loose, replacement, folderPage, nextPage, groupPage],
             Groups = [firstFolder, secondFolder, group], ActiveId = active.Id };
         BrowserWindow? window = null;
         try
@@ -93,6 +94,36 @@ internal static partial class SmokeTest
             await Hover(Row(active.Label));
             await Task.Delay(700, token);
             Check(Card(active.Label) is null, "The visible tab has no hover card.");
+
+            var oldRow = Row(loose.Label);
+            var slot = oldRow.TranslatePoint(new Point(), window);
+            await Hover(oldRow);
+            await Until(() => Card(loose.Title) is not null, "The initial row anchors its own preview.");
+            await Away();
+            var firstIndex = space.Tabs.IndexOf(loose);
+            var nextIndex = space.Tabs.IndexOf(replacement);
+            (space.Tabs[firstIndex], space.Tabs[nextIndex]) = (replacement, loose);
+            window.RefreshPreferences();
+            await Idle(window, token);
+            var newRow = Row(replacement.Label);
+            Check(!oldRow.IsLoaded && newRow.TranslatePoint(new Point(), window) == slot &&
+                Row(loose.Label).TranslatePoint(new Point(), window) != slot,
+                "The old preview row unloads and a different tab takes its position.");
+            await Hover(newRow);
+            await Until(() => Card(replacement.Title) is not null, "The same row position now previews the replacement tab.");
+            Check(Card(loose.Title) is null, "The old tab has no preview at its previous position.");
+            prefs.TabPreviews = false;
+            window.RefreshPreferences();
+            await Away();
+            await Hover(Row(replacement.Label));
+            await Task.Delay(700, token);
+            Check(Card(replacement.Title) is null, "Disabling tab previews removes the rebuilt row's hover card.");
+            prefs.TabPreviews = true;
+            window.RefreshPreferences();
+            await Away();
+            await Hover(Row(loose.Label));
+            await Until(() => Card(loose.Title) is not null, "Re-enabling previews anchors the original tab at its new row.");
+            await Away();
 
             await Hover(Row(firstFolder.Name));
             Tap(Key.F8);

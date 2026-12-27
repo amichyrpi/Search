@@ -101,7 +101,9 @@ internal static partial class SmokeTest
         var baseUrl = $"http://127.0.0.1:{port}";
         var recovery = Environment.GetEnvironmentVariable("SEARCH_SMOKE_BROWSER_RECOVERY") == "1"
             ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
-        var server = Serve(listener, timeout.Token, recovery);
+        var addressHistoryAndCard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_ADDRESS_HISTORY_AND_CARD") == "1";
+        if (addressHistoryAndCard) app.Prefs.Welcomed = true;
+        var server = Serve(listener, timeout.Token, recovery, addressHistoryAndCard);
         var findCaptureOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FIND_CAPTURE") == "1";
         var pageFindOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PAGE_FIND") == "1";
         if (findCaptureOnly || pageFindOnly)
@@ -191,6 +193,16 @@ internal static partial class SmokeTest
         var styleOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SITE_STYLES") == "1";
         try
         {
+            if (addressHistoryAndCard)
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                ExerciseArcAddressPillLabel();
+                await ExerciseTypedAddressHistory(window, baseUrl, timeout.Token);
+                await ExerciseSiteCardPlacement(window, app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS Arc address truncation, live WebView2 typed history, and site card placement in the top strip, page toolbar and sidebar.");
+                return;
+            }
             if (pageFindOnly)
             {
                 timeout.CancelAfter(TimeSpan.FromMinutes(2));
@@ -610,7 +622,7 @@ internal static partial class SmokeTest
             try { await server; }
             catch (OperationCanceledException) { }
             window.CloseRequested();
-            if (hoverOnly || styleOnly || tabDragCompleted || splitOnly || findSmokeCompleted) app.Shutdown();
+            if (hoverOnly || styleOnly || tabDragCompleted || splitOnly || findSmokeCompleted || addressHistoryAndCard) app.Shutdown();
         }
         app.Shutdown();
     }
@@ -775,7 +787,8 @@ internal static partial class SmokeTest
         }
     }
 
-    private static async Task Serve(TcpListener listener, CancellationToken token, TaskCompletionSource<bool>? recovery = null)
+    private static async Task Serve(TcpListener listener, CancellationToken token, TaskCompletionSource<bool>? recovery = null,
+        bool addressHistoryAndCard = false)
     {
         var clients = new List<Task>();
         try
@@ -784,13 +797,14 @@ internal static partial class SmokeTest
             {
                 var client = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
                 clients.RemoveAll(task => task.IsCompletedSuccessfully);
-                clients.Add(ServeClient(client, token, recovery));
+                clients.Add(ServeClient(client, token, recovery, addressHistoryAndCard));
             }
         }
         finally { await Task.WhenAll(clients).ConfigureAwait(false); }
     }
 
-    private static async Task ServeClient(TcpClient client, CancellationToken token, TaskCompletionSource<bool>? recovery = null)
+    private static async Task ServeClient(TcpClient client, CancellationToken token, TaskCompletionSource<bool>? recovery = null,
+        bool addressHistoryAndCard = false)
     {
         const string html = """
             <!doctype html><meta charset="utf-8"><title>Search Windows test</title>
@@ -822,6 +836,15 @@ internal static partial class SmokeTest
                         rangeOffset >= 0 && rangeOffset < SlowDownload.Length)
                         offset = rangeOffset;
                 var route = request.Split(' ', 3)[1];
+                if (addressHistoryAndCard && route == "/typed-failure") return;
+                if (addressHistoryAndCard && route is "/" or "/typed-redirect")
+                {
+                    var port = ((IPEndPoint)client.Client.LocalEndPoint!).Port;
+                    var redirect = $"HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/typed-final\r\n" +
+                        "Cache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(redirect), token).ConfigureAwait(false);
+                    return;
+                }
                 if (route == "/after-process-loss") recovery?.TrySetResult(hasRecoveryCookie);
                 if (route == "/find-pdf")
                 {

@@ -176,7 +176,7 @@ internal sealed partial class BrowserWindow
         AddressFieldMenu.Attach(box, () => address == box && IsActive, target =>
         {
             if (switchMode && Active?.Url != Address.Blank) launching = true;
-            CommitAddress(Address.ForCopy(target));
+            CommitAddress(Address.ForCopy(target), typed: true);
         }, () => AddressClipboard());
         var stack = new StackPanel();
         addressStack = stack;
@@ -364,7 +364,7 @@ internal sealed partial class BrowserWindow
             return true;
         else if (offers.SelectedItem is ListBoxItem { Tag: Offer item }) item.Choose();
         else if (completion != null && box.SelectionLength == 0 && box.CaretIndex == box.Text.Length)
-            CommitAddress(completion.Url);
+            CommitAddress(completion.Url, typed: true);
         else if (!switchMode) SubmitAddress(addressDraft, forceSearch: false);
         else if (string.IsNullOrWhiteSpace(addressDraft)) { DismissOverlay(); (peek ?? ActivePage)?.FocusPage(); }
         else SubmitSwitcherFallback(addressDraft);
@@ -403,7 +403,8 @@ internal sealed partial class BrowserWindow
         var destination = forceSearch ? Address.Resolve(value, Prefs.Engine, true) :
             Address.Destination(value, Prefs.Engine, Library.SiteSearches);
         CommitAddress(Address.ForCopy(destination), aside,
-            !forceSearch && HTTPSGuess.WasGuessed(value, destination) ? destination : null, front);
+            !forceSearch && HTTPSGuess.WasGuessed(value, destination) ? destination : null, front,
+            typed: !forceSearch && Address.TryNavigate(value.Trim(), out _));
         (peek ?? ActivePage)?.FocusPage();
     }
 
@@ -418,7 +419,7 @@ internal sealed partial class BrowserWindow
         DismissOverlay();
     }
 
-    private void CommitAddress(string url, bool aside = false, Uri? guess = null, bool front = false)
+    private void CommitAddress(string url, bool aside = false, Uri? guess = null, bool front = false, bool typed = false)
     {
         if (Address.IsInternal(url))
         {
@@ -437,7 +438,7 @@ internal sealed partial class BrowserWindow
             peek.FocusPage();
             return;
         }
-        if (!launching && !aside) { Navigate(url, guess); return; }
+        if (!launching && !aside) { Navigate(url, guess, typed); return; }
         var newTab = launching;
         launching = false;
         launchDraft = "";
@@ -445,11 +446,12 @@ internal sealed partial class BrowserWindow
         DismissOverlay();
         if (aside && !newTab)
         {
-            OpenTab(url, isPrivate, foreground: front, guess: guess);
+            OpenTab(url, isPrivate, foreground: front, guess: guess, typed: typed);
             return;
         }
         var tab = browser.LaunchTab(url, isPrivate);
         if (guess != null) MarkHTTPSGuess(tab, guess);
+        SetTypedAddress(tab, url, typed);
         tab.Title = MarkdownFileName(url);
         Draw();
         app.Dirty();
@@ -863,7 +865,7 @@ internal sealed partial class BrowserWindow
     }
 
     private void ShowCard(FrameworkElement content, FrameworkElement? anchor = null, double width = 400, bool dim = false,
-        bool trailing = false, double padding = 7)
+        bool? trailing = null, double padding = 7)
     {
         bookmarkRead?.Cancel();
         bookmarkRead = null;
@@ -884,15 +886,29 @@ internal sealed partial class BrowserWindow
         };
         Design.Use(card, Border.BackgroundProperty, "Ground");
         Design.Use(card, Border.BorderBrushProperty, "Hairline");
+        if (trailing != null) AutomationProperties.SetAutomationId(card, "SiteCard");
+        overlay.Children.Add(card);
         if (anchor?.IsLoaded == true && anchor.IsDescendantOf(root))
         {
-            var origin = anchor.TranslatePoint(new Point(trailing ? anchor.ActualWidth - card.Width : 0,
-                anchor.ActualHeight + 3), root);
+            if (trailing is { } alignAtEnd)
+            {
+                var room = SiteCardWorkArea(anchor);
+                if (room.Width <= 16 || room.Height <= 16) return;
+                card.Width = Math.Min(card.Width, room.Width - 16);
+                card.Margin = new Thickness();
+                card.Measure(new Size(card.Width, room.Height - 16));
+                var spot = new Rect(anchor.TranslatePoint(new Point(), root), anchor.RenderSize);
+                var frame = SiteCardPlacement(card.DesiredSize, spot, room, alignAtEnd);
+                card.HorizontalAlignment = HorizontalAlignment.Left;
+                card.MaxHeight = frame.Height;
+                card.Margin = new Thickness(frame.Left, frame.Top, 0, 0);
+                return;
+            }
+            var origin = anchor.TranslatePoint(new Point(0, anchor.ActualHeight + 3), root);
             card.HorizontalAlignment = HorizontalAlignment.Left;
             card.Margin = new Thickness(Math.Clamp(origin.X, 5, Math.Max(5, ActualWidth - card.Width - 8)),
                 Math.Clamp(origin.Y, 5, Math.Max(5, ActualHeight - 185)), 0, 0);
         }
-        overlay.Children.Add(card);
     }
 
     private void OutsideCard(object sender, MouseButtonEventArgs args)

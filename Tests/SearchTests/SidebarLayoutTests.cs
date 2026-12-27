@@ -91,7 +91,9 @@ public sealed class SidebarLayoutTests
         Assert.Equal(AddressLine.Style.Centred, AddressLine.Look(siteOnly: true, arc: true, inColumn: false));
         Assert.Equal(AddressLine.Style.Centred, AddressLine.Look(siteOnly: true, arc: false, inColumn: true));
         Assert.Equal(AddressLine.Style.Full, AddressLine.Look(siteOnly: false, arc: true, inColumn: true));
+        Assert.Equal(AddressLine.Style.Full, AddressLine.Look(siteOnly: false, arc: false, inColumn: true));
         const string host = "paypal.com.secure-account-login.evil.example";
+        Assert.Equal(host, Address.Displayed(new Uri($"https://{host}/signin"), siteOnly: true));
         Assert.Equal("\u2026evil.example", AddressLine.Truncate(host, preserveEnd: true, 13, text => text.Length));
 
         var prefs = new Preferences { ShowFullAddress = true };

@@ -171,6 +171,7 @@ internal sealed partial class BrowserWindow
         private string address = "";
         private Point? dragFrom;
         private Tab? Target => pane ?? owner.peek?.Tab ?? owner.Active;
+        internal bool CardAtEnd => !inColumn;
 
         internal RestingAddressButton(BrowserWindow owner, bool inColumn, double height, Tab? pane)
         {
@@ -199,7 +200,7 @@ internal sealed partial class BrowserWindow
             settings = IconButton("sliders", "Site Settings", () =>
             {
                 if (pane != null) owner.FocusPane(pane);
-                owner.ShowSiteCard(pane == null ? this : owner.PaneAddressAnchor ?? this, !inColumn);
+                owner.ShowSiteCard(pane == null ? this : owner.PaneAddressAnchor ?? this);
             });
             settings.Margin = new Thickness(6, 0, 0, 0);
             DockPanel.SetDock(settings, Dock.Right);
@@ -233,7 +234,7 @@ internal sealed partial class BrowserWindow
             label.FontSize = siteOnly ? 13 : 12;
             Design.Use(label, Control.ForegroundProperty, shown.Length == 0 ? "Faint" :
                 siteOnly || rest?.Warns == true || owner.Prefs.HighContrastTabs ? "Ink" : "Muted");
-            label.SetText(shown.Length == 0 ? "Search or enter address" : shown, rest);
+            label.SetText(shown.Length == 0 ? "Search or enter address" : shown, rest, preserveEnd: siteOnly);
             AutomationProperties.SetHelpText(this, AutomationProperties.GetName(label));
             settings.Visibility = web ? Visibility.Visible : Visibility.Collapsed;
             ((DockPanel)labelRoom.Parent).Margin = new Thickness(10, 0, web ? 4 : 10, 0);
