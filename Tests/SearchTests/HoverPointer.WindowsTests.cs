@@ -14,6 +14,20 @@ internal static partial class SmokeTest
     [DllImport("user32.dll", EntryPoint = "keybd_event")]
     private static extern void HoverKeyEvent(byte key, byte scan, uint flags, nint extraInfo);
 
+    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+    private static extern nint HoverForeground();
+
+    [DllImport("user32.dll", EntryPoint = "WindowFromPoint")]
+    private static extern nint HoverWindowAt(System.Drawing.Point point);
+
+    private static void VerifyInputOwner(bool pointer)
+    {
+        GetWindowThreadProcessId(HoverForeground(), out var foreground);
+        GetWindowThreadProcessId(HoverWindowAt(Forms.Cursor.Position), out var target);
+        Check(foreground == Environment.ProcessId && (!pointer || target == Environment.ProcessId),
+            "Stop native input if another application has focus or covers the pointer target.");
+    }
+
     // Run in an exclusive interactive desktop. Win32 input exercises WPF hit testing,
     // input staging and pointer transitions between the browser and the owned HWNDs.
     private static async Task ExerciseHoverPointer(App app, string origin, CancellationToken token)
@@ -68,6 +82,7 @@ internal static partial class SmokeTest
             await Until(() => Card(pin.Title) is not null, "The next pin takes over before a fresh dwell could finish.", 375);
             Check(Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 55 && Card(square.Title) is null,
                 "The warm handoff uses the shorter delay and replaces the first card.");
+            VerifyInputOwner(true);
             HoverMouseEvent(0x0800, 0, 0, -120, 0);
             await Until(() => Card(pin.Title) is null, "Wheel input dismisses the card.");
 
@@ -214,12 +229,14 @@ internal static partial class SmokeTest
 
         static void Click()
         {
+            VerifyInputOwner(true);
             HoverMouseEvent(0x0002, 0, 0, 0, 0);
             HoverMouseEvent(0x0004, 0, 0, 0, 0);
         }
 
         static void Tap(Key key)
         {
+            VerifyInputOwner(false);
             var virtualKey = (byte)KeyInterop.VirtualKeyFromKey(key);
             HoverKeyEvent(virtualKey, 0, 0, 0);
             HoverKeyEvent(virtualKey, 0, 2, 0);

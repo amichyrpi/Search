@@ -248,7 +248,7 @@ let package = Package(
                       "ColumnMenu.WindowsTests.cs", "SpacesToggle.WindowsTests.cs", "ArcImport.WindowsTests.cs", "ZenImport.WindowsTests.cs",
                       "BookmarksVisuals.WindowsTests.cs", "BookmarksVisualsTests.cs", "DownloadsVisuals.WindowsTests.cs",
                       "FindBar.WindowsTests.cs", "LauncherVisuals.WindowsTests.cs", "LittleWindow.WindowsTests.cs",
-                      "PeekCards.WindowsTests.cs", "PreviewCard.WindowsTests.cs", "ReaderControls.WindowsTests.cs",
+                      "PeekCards.WindowsTests.cs", "PreviewCard.WindowsTests.cs", "HoverPointer.WindowsTests.cs", "ReaderControls.WindowsTests.cs",
                       "ReaderControlsTests.cs", "SwitcherVisuals.WindowsTests.cs",
                       "LikeArcTests.cs",
                       "FloatControls.WindowsTests.cs", "HistoryVisuals.WindowsTests.cs", "RoutingVisuals.WindowsTests.cs",
