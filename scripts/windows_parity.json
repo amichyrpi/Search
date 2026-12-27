@@ -1238,11 +1238,11 @@
     ],
     "Sources/Search/SessionCookies.swift": [
       "Partial",
-      "SessionCookies.cs archives regular-profile session cookies using Windows user data protection and restores them before the first page. Real WebView2 tests exercise clean restart, profile isolation, partition exclusion, clearing, cookie precedence and saving on the last tab close. Browser process restart recovery and write backoff remain."
+      "SessionCookies.cs archives regular-profile session cookies using Windows user data protection and restores them before the first page. Real WebView2 tests exercise clean restart, profile isolation, partition exclusion, clearing, cookie precedence and saving on the last tab close. SessionCookiesTests.cs also exercises file locks, bounded backoff and unchanged-jar retry. Browser-process failure recovery remains."
     ],
     "Tests/SearchTests/SessionCookiesTests.swift": [
       "Partial",
-      "SessionCookiesTests.cs covers real WebView2 process restarts, document-start cookie replay, partition exclusion, newer overlapping cookies, private profile exclusion and separate-profile clearing. Browser-process failure recovery and file-write retries remain."
+      "SessionCookiesTests.cs covers real WebView2 process restarts, document-start cookie replay, partition exclusion, newer overlapping cookies, private profile exclusion and separate-profile clearing. The file-lock fixture checks preservation of the old archive, temporary file cleanup and independent retry schedules. Browser-process failure recovery remains."
     ],
     "Sources/Search/TabJumps.swift": [
       "Verified",
@@ -3210,7 +3210,7 @@
     ],
     "Extension installation and management": [
       "Partial",
-      "ExtensionStore.WindowsTests.cs verifies Add to Search on a WebView2 Store fixture, including a re-rendered title, same-document navigation in both directions and search field focus. The fixture checks hidden headings, stale listing consent and origin validation. A live test opened the Store from Settings, focused the search box and reached results after startup. Typing before startup completed was cleared in both Search and an unmodified WebView2 control. Live installation, updates and per-site enforcement remain unverified."
+      "ExtensionStore.WindowsTests.cs verifies Add to Search on a WebView2 Store fixture, including a re-rendered title, same-document navigation in both directions and search field focus. The fixture checks hidden headings, stale listing consent and origin validation. A live test opened the Store from Settings, focused the search box and reached results after startup. Typing before startup completed was cleared in both Search and an unmodified WebView2 control. A live uBlock Origin Lite listing accepted Add to Search, presented consent and installed the signed package under the expected extension ID in a disposable profile. Removal passed. Updates and per-site enforcement remain unverified."
     ],
     "Extension toolbar, popup and side panel": [
       "Partial",

@@ -13,6 +13,7 @@ internal static partial class SmokeTest
         Check(app.IsTest && new Uri(origin).IsLoopback &&
             Path.GetFullPath(app.Runtime.UserDataFolder).Equals(Path.Combine(app.DataPath, "WebView2"), StringComparison.OrdinalIgnoreCase),
             "Cookie checks require the dedicated test environment and loopback server.");
+        CheckCookiePolicies();
         var prefs = app.Prefs;
         var saved = prefs.KeepsSignIns;
         Check(Preferences.FreshInstall().KeepsSignIns, "The release starts with the tracker switch off for regular tabs.");
@@ -34,6 +35,7 @@ internal static partial class SmokeTest
             await WaitFor(first, "/profile-a", token);
             Check(first.Core!.Profile.PreferredTrackingPreventionLevel == Prevention.Balanced, "Regular tabs retain Windows' normal protection.");
             await first.Execute("document.cookie='onlyA=1; Path=/'");
+            await ExerciseCookieWriteFailure(app, first, token);
             test.ChangeSpace(b);
             var second = test.GetPage(b.Tabs[0]);
             await WaitFor(second, "/profile-b", token);
@@ -93,6 +95,62 @@ internal static partial class SmokeTest
 
         await ExerciseLastPageCookieSave(app, origin, token);
         await ProbeSessionRestart(app, window, new Uri(origin + "/native-session"), token);
+    }
+
+    private static void CheckCookiePolicies()
+    {
+        var retries = new CookieWriteRetries();
+        var now = DateTimeOffset.UtcNow;
+        foreach (var seconds in new[] { 5, 10, 20, 40, 80, 160, 300, 300, 300, 300 })
+        {
+            retries.Failed("one", now);
+            Check(retries.Due("one") == now.AddSeconds(seconds), "Cookie write retries back off up to five minutes.");
+        }
+        retries.Failed("two", now);
+        retries.Succeeded("one");
+        Check(retries.Due("one") == null && retries.Due("two") == now.AddSeconds(5) &&
+            CookieWriteRetries.Delay(10_000) == TimeSpan.FromMinutes(5) && CookieWriteRetries.Delay(0) == TimeSpan.Zero,
+            "Each profile retries independently, without overflow.");
+        retries.Failed("one", now);
+        Check(retries.Due("one") == now.AddSeconds(5), "A successful write resets the retry interval.");
+        static bool Together(string domain, string path, string host, string other) =>
+            SessionCookieArchive.Overlaps(new("name", "value", domain, path, false, false, null), host, other);
+        Check(Together(".ACCOUNTS.test", "/signin", "accounts.test", "/") &&
+            Together("a.b.test", "/app", ".test", "/app/inbox") && Together("a.test", "", "a.test", "/x") &&
+            !Together("a.test", "/one", "a.test", "/two") && !Together("a.test", "/app", "a.test", "/application") &&
+            !Together("a.test", "/app//", "a.test", "/app/inbox") && !Together(".video.test", "/", "othervideo.test", "/"),
+            "A stale session cookie must never accompany a newer cookie in an overlapping host and path scope.");
+    }
+
+    private static async Task ExerciseCookieWriteFailure(App app, TabPage page, CancellationToken token)
+    {
+        var root = Path.Combine(app.DataPath, "write-probe-" + Guid.NewGuid().ToString("N"));
+        var archive = new SessionCookieArchive(root);
+        var name = page.RuntimeProfile;
+        var folder = Path.Combine(root, "SessionCookies");
+        var path = Path.Combine(folder, name + ".cookies");
+        await archive.Save(page.Core!, token);
+        var before = File.ReadAllBytes(path);
+        await archive.Save(page.Core!, token);
+        Check(before.SequenceEqual(File.ReadAllBytes(path)), "An unchanged cookie jar keeps its encrypted file.");
+        await page.Execute("document.cookie='writeProbe=2; Path=/'");
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            bool reported = false;
+            try { await archive.Save(page.Core!, token); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { reported = true; }
+            Check(reported && archive.Retries.Due(name) != null && before.SequenceEqual(File.ReadAllBytes(path)) &&
+                Directory.GetFiles(folder).Length == 1, "A locked archive preserves the old value and leaves no partial file.");
+        }
+        await archive.Save(page.Core!, token);
+        Check(archive.Retries.Due(name) == null && !before.SequenceEqual(File.ReadAllBytes(path)),
+            "A failed replacement is written again even without another cookie change.");
+        var leftover = Path.Combine(folder, $".{name}.cookies.{Guid.NewGuid():N}.writing");
+        File.WriteAllBytes(leftover, before);
+        archive.ClearLeftovers();
+        Check(!File.Exists(leftover) && File.Exists(path), "Startup removes interrupted writes and preserves the archive.");
+        archive.Forget(name);
+        await page.Execute("document.cookie='writeProbe=; Max-Age=0; Path=/'");
     }
 
     private static async Task ExerciseLastPageCookieSave(App app, string origin, CancellationToken token)

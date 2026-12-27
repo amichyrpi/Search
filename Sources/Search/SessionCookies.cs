@@ -7,9 +7,26 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
+internal sealed class CookieWriteRetries
+{
+    private readonly Dictionary<string, (int Count, DateTimeOffset Due)> pending = new(StringComparer.OrdinalIgnoreCase);
+    internal static TimeSpan Delay(int failures) => TimeSpan.FromSeconds(failures <= 0 ? 0 :
+        Math.Min(300, 5 << Math.Min(failures - 1, 6)));
+
+    internal void Failed(string name, DateTimeOffset now)
+    {
+        int count = Math.Min(7, pending.GetValueOrDefault(name).Count + 1);
+        pending[name] = (count, now + Delay(count));
+    }
+
+    internal DateTimeOffset? Due(string name) => pending.TryGetValue(name, out var item) ? item.Due : null;
+    internal void Succeeded(string name) => pending.Remove(name);
+}
+
 internal sealed class SessionCookieArchive(string dataPath)
 {
     internal static readonly TimeSpan KeepFor = TimeSpan.FromDays(14);
+    internal CookieWriteRetries Retries { get; } = new();
     private const int MaxCookieCount = 10000;
     private const int MaxBytes = 8 * 1024 * 1024;
     private readonly string folder = Path.Combine(dataPath, "SessionCookies");
@@ -77,9 +94,23 @@ internal sealed class SessionCookieArchive(string dataPath)
         var snapshot = found.Values.OrderBy(cookie => cookie.Domain, StringComparer.Ordinal)
             .ThenBy(cookie => cookie.Path, StringComparer.Ordinal).ThenBy(cookie => cookie.Name, StringComparer.Ordinal).ToArray();
         var saved = new Snapshot(DateTimeOffset.UtcNow, snapshot);
-        if (written.TryGetValue(name, out var previous) && previous.Cookies.SequenceEqual(snapshot)) return;
-        if (snapshot.Length == 0 || !Write(name, saved)) Forget(name);
-        written[name] = saved;
+        if (written.TryGetValue(name, out var previous) && previous.Cookies.SequenceEqual(snapshot))
+        {
+            Retries.Succeeded(name);
+            return;
+        }
+        try
+        {
+            if (snapshot.Length == 0) Forget(name);
+            else if (!Write(name, saved)) throw new IOException("Session cookie archive exceeds its size limit.");
+            written[name] = saved;
+            Retries.Succeeded(name);
+        }
+        catch (Exception error) when (Unavailable(error))
+        {
+            Retries.Failed(name, DateTimeOffset.UtcNow);
+            throw;
+        }
     }
 
     internal async Task Restore(CoreWebView2 core, CancellationToken token)
@@ -122,14 +153,14 @@ internal sealed class SessionCookieArchive(string dataPath)
         return new UriBuilder(secure ? "https" : "http", host) { Path = path }.Uri;
     }
 
-    private static bool Overlaps(Cookie saved, string domain, string path)
+    internal static bool Overlaps(Cookie saved, string domain, string path)
     {
         var one = saved.Domain.TrimStart('.');
         var two = domain.TrimStart('.');
         var domains = one.Equals(two, StringComparison.OrdinalIgnoreCase) ||
             one.EndsWith("." + two, StringComparison.OrdinalIgnoreCase) || two.EndsWith("." + one, StringComparison.OrdinalIgnoreCase);
-        var a = saved.Path.TrimEnd('/') + "/";
-        var b = path.TrimEnd('/') + "/";
+        var a = saved.Path.EndsWith('/') ? saved.Path : saved.Path + "/";
+        var b = path.EndsWith('/') ? path : path + "/";
         return domains && (a.StartsWith(b, StringComparison.Ordinal) || b.StartsWith(a, StringComparison.Ordinal));
     }
 
@@ -160,7 +191,7 @@ internal sealed class SessionCookieArchive(string dataPath)
         finally { CryptographicOperations.ZeroMemory(clear); }
         if (encrypted.Length > MaxBytes) return false;
         Directory.CreateDirectory(folder);
-        var temp = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
+        var temp = Path.Combine(folder, $".{name}.cookies.{Guid.NewGuid():N}.writing");
         try
         {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -199,7 +230,22 @@ internal sealed class SessionCookieArchive(string dataPath)
         if (!Supported(name)) return;
         versions[name] = versions.GetValueOrDefault(name) + 1;
         written.Remove(name);
+        Retries.Succeeded(name);
         File.Delete(Entry(name));
+        if (Directory.Exists(folder))
+            foreach (var file in Directory.EnumerateFiles(folder, $".{name}.cookies.*.writing"))
+                File.Delete(file);
+    }
+
+    internal void ClearLeftovers()
+    {
+        if (!Directory.Exists(folder)) return;
+        foreach (var file in Directory.EnumerateFiles(folder, ".*.cookies.*.writing"))
+        {
+            var parts = Path.GetFileName(file).Split('.');
+            if (parts.Length == 5 && Supported(parts[1]) && Guid.TryParseExact(parts[3], "N", out _))
+                File.Delete(file);
+        }
     }
 
     internal void ForgetAll()
@@ -231,6 +277,8 @@ internal sealed partial class App
     internal void StartSessionSignIns(bool restoringWindows)
     {
         replaysSessionCookies = restoringWindows && KeepsSessionCookies;
+        try { CookieArchive.ClearLeftovers(); }
+        catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
         if (KeepsSessionCookies) return;
         try { CookieArchive.ForgetAll(); }
         catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
@@ -266,9 +314,14 @@ internal sealed partial class App
             {
                 var cutoff = DateTimeOffset.UtcNow;
                 foreach (var key in sessionCookieActivity.Where(item => item.Value <= cutoff).Select(item => item.Key).ToArray())
+                {
+                    if (KeepsSessionCookies && CookieArchive.Retries.Due(key) != null &&
+                        windows.Any(window => !window.IsClosed && window.SessionCookiePages().Any(page => page.RuntimeProfile == key)))
+                        continue;
                     sessionCookieActivity.Remove(key);
+                }
                 if (sessionCookieActivity.Count == 0) sessionCookieTimer.Stop();
-                await SaveSessionSignIns(all: false);
+                else await SaveSessionSignIns(all: false);
             };
         }
         sessionCookieTimer.Start();
@@ -332,7 +385,8 @@ internal sealed partial class App
             var views = windows.Where(window => (only == null || window == only || merge != null && window.ProfileMergeId == merge) &&
                     !window.IsClosed && !window.PrivateWindow && !window.Transient)
                 .SelectMany(window => window.SessionCookiePages()).DistinctBy(page => page.RuntimeProfile)
-                .Where(page => (all || sessionCookieActivity.ContainsKey(page.RuntimeProfile)) &&
+                .Where(page => (all || sessionCookieActivity.ContainsKey(page.RuntimeProfile) &&
+                    !(CookieArchive.Retries.Due(page.RuntimeProfile) > DateTimeOffset.UtcNow)) &&
                     (!sessionCookieRestores.TryGetValue(page.RuntimeProfile, out var restore) || restore.IsCompleted))
                 .ToArray();
             await Task.WhenAll(views.Select(page => SaveSessionSignInPage(page.Core, page.RuntimeProfile, limit.Token)));
