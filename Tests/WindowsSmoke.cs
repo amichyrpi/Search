@@ -314,6 +314,9 @@ internal static partial class SmokeTest
             await ExerciseShortcutHints(app, timeout.Token);
             await ExerciseBookmarkBar(app, baseUrl, timeout.Token);
             await ExerciseBookmarksVisuals(app, baseUrl, timeout.Token);
+            await ExerciseBookmarkIconArrival(app, timeout.Token);
+            await ExerciseBookmarksBarUnderStrip(app, timeout.Token);
+            await ExerciseSideBookmarks(app, timeout.Token);
             await ExerciseHomeTiles(app, baseUrl, timeout.Token);
             await ExerciseFaviconMemory(app, baseUrl, timeout.Token);
             await ExerciseSidebarVisuals(app, timeout.Token);

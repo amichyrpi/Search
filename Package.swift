@@ -314,7 +314,7 @@ let package = Package(
                       "ImportFileTests.cs",
                       "ManualBookmarkTests.cs", "BookmarkFolderMemoryTests.cs", "BookmarkOutlineNamesTests.cs", "BookmarkMenuEverywhereTests.cs",
                       "BookmarksExportTests.cs", "MarkdownDocumentTests.cs",
-                      "BookmarksBarMenuTests.cs",
+                      "BookmarksBarMenuTests.cs", "BookmarkIconArrival.WindowsTests.cs", "BookmarksBarUnderStrip.WindowsTests.cs", "SideBookmarks.WindowsTests.cs",
                       "MarkdownRoutingTests.cs", "ReaderMarkdownNetwork.WindowsTests.cs", "BookmarksBarFoldTests.cs", "SideBookmarksTests.cs",
                       "MediaKeysKeeperTests.cs",
                       "BookmarksTests.cs", "BookmarkAllTabsTests.cs",
