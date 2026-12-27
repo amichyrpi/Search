@@ -253,19 +253,16 @@ internal sealed class PrivacyNavigation
         if (documentRequest is not { } document || !IsMainDocument(args, url, document.Address)) return false;
         var request = args.Request;
         documentRequest = null;
-        if (request.Method != "GET" || request.Content != null)
-        {
-            if (loadingHTTPS?.Id == document.Id) loadingHTTPS = null;
-            return false;
-        }
+        var canUpgrade = request.Method == "GET" && request.Content == null;
+        if (!canUpgrade && loadingHTTPS?.Id == document.Id) loadingHTTPS = null;
 
         var clean = Clean(document.Address, prefs, privateBrowsing);
-        var upgraded = document.TryHTTPS ? Upgrade(clean, prefs) : null;
+        var upgraded = canUpgrade && document.TryHTTPS ? Upgrade(clean, prefs) : null;
         var target = upgraded ?? clean;
         if (SameRequest(document.Address, target)) return false;
 
-        // A redirect retains WebView2's own navigation, including its referrer and history entry.
-        // Only a matching top-level GET can be redirected. POSTs and subframes keep their request.
+        // A 307 keeps WebView2's navigation, referrer, method and body. For POSTs,
+        // the cleaned target differs only in its query, so the body stays on the same origin.
         args.Response = runtime.CreateWebResourceResponse(null, TemporaryRedirect, "Temporary Redirect",
             $"Location: {Address.ForCopy(target)}\r\nCache-Control: no-store");
         if (upgraded != null) redirectToHTTPS = (document.Id, new(upgraded, clean, SyntheticRedirect: true));

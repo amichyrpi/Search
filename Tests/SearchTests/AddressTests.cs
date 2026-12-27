@@ -173,10 +173,20 @@ public sealed class AddressFieldTests
             Address.ForCopy(Shield.CleanLink(address)));
         var signed = Address.Pasted(start + "gclid=click&%73ignature=abc#section")!;
         Assert.Same(signed, Shield.CleanLink(signed));
-        Assert.Same(signed, Shield.RemoveClickIdentifiers(signed));
+        Assert.Equal("https://xn--r8jz45g.jp:8443/a%2Fb?%73ignature=abc#section",
+            Address.ForCopy(Shield.RemoveClickIdentifiers(signed)));
         Assert.Equal("https://xn--r8jz45g.jp:8443/a%2Fb?#section",
             Address.ForCopy(Shield.RemoveClickIdentifiers(Address.Pasted(start + "gclid=click&#section")!)));
     }
+
+    [Theory]
+    [InlineData("?__hsfp=x&__hssc=x&__hstc=x&__s=x&_hsenc=x&_openstat=x&hsCtaTracking=x&mkt_tok=x&s_cid=x", "")]
+    [InlineData("?%6Dc_eid=x&ml_subscriber=x&ml_subscriber_hash=x&oly_anon_id=x&oly_enc_id=x&rb_clickid=x&vero_conv=x&vero_id=x&wickedid=x", "")]
+    [InlineData("?gclid=255&gclid=042&fbclid=256&%64clid=123&msclkid=%31%32%33", "?gclid=255")]
+    [InlineData("?gclid=abc&UTM_Source=campaign&si=shared&igsh=share&_hsmi=mail&other=gclid", "?UTM_Source=campaign&si=shared&igsh=share&_hsmi=mail&other=gclid")]
+    public void NavigationCleanupUsesWebPrivacyRules(string query, string expected) =>
+        Assert.Equal("https://example.com/p" + expected + "#section",
+            Address.ForCopy(Shield.RemoveClickIdentifiers(new Uri("https://example.com/p" + query + "#section"))));
 
     [Theory]
     [InlineData("https://example.com/article?id=42&utm_source=newsletter#details", "https://example.com/article?id=42#details")]

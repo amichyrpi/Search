@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -9,6 +10,8 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private const string PrivacyDecoratedQuery = "?fbclid=before&mc_eid=recipient&_hsenc=contact&keep=1&utm_source=campaign&si=share";
+
     private static async Task ExerciseConsumerPrivacy(App app, CancellationToken token)
     {
         if (!app.IsTest) throw new InvalidOperationException("Privacy tests require the test profile.");
@@ -24,8 +27,9 @@ internal static partial class SmokeTest
         var redirectRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseRedirect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var aliases = Environment.GetEnvironmentVariable("SEARCH_PRIVACY_LOOPBACK_ALIASES") == "1";
+        var received = new ConcurrentQueue<string>();
         var serving = ServePrivacyRequests(listener, () => Volatile.Read(ref retryReady),
-            aliases ? () => Interlocked.Increment(ref tlsAttempts) : null, HoldRedirect, token);
+            aliases ? () => Interlocked.Increment(ref tlsAttempts) : null, HoldRedirect, received, token);
         var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
         var prefs = app.Prefs;
         var saved = (prefs.GlobalPrivacyControl, prefs.StripTracking, prefs.TriesHTTPSFirst, prefs.PrivateTabsInSeparateWindow,
@@ -39,9 +43,8 @@ internal static partial class SmokeTest
         var window = app.OpenWindow(new WindowSession { Width = 1040, Height = 730, Spaces = [space], SpaceId = space.Id }, show: false);
         window.ShowActivated = false;
         window.Show();
-        const string query = "?fbclid=before&amp;keep=1&amp;utm_source=campaign";
-        const string cleaned = "?keep=1&utm_source=campaign";
-        const string decorated = "?fbclid=before&keep=1&utm_source=campaign";
+        const string cleaned = "?keep=1&utm_source=campaign&si=share";
+        const string decorated = PrivacyDecoratedQuery;
         try
         {
             var tab = window.OpenTab(origin + "/privacy-start" + decorated + "#section");
@@ -52,7 +55,8 @@ internal static partial class SmokeTest
                 throw new InvalidOperationException($"Privacy fixture timed out opening {page.Core?.Source} (loading: {page.Loading}).", error);
             }
             var firstRequest = await page.Execute("window.privacyRequest?.target ?? document.title");
-            Check(JsonSerializer.Deserialize<string>(firstRequest ?? "null") == "/privacy-start" + cleaned,
+            Check(JsonSerializer.Deserialize<string>(firstRequest ?? "null") == "/privacy-start" + cleaned &&
+                !received.Contains("/privacy-start" + decorated),
                 $"The first browser-issued request should strip click IDs and keep campaign fields. Received {firstRequest}.");
             await Signal(page, enabled: true);
             await FrameSignal(enabled: true);
@@ -60,13 +64,14 @@ internal static partial class SmokeTest
             await DownloadSignal(page, "on", enabled: true);
 
             await page.Execute($$"""
-                document.body.innerHTML = '<a href="/privacy-link{{query}}#section" style="position:fixed;inset:0">Follow link</a>';
+                document.body.innerHTML = '<a href="/privacy-link{{WebUtility.HtmlEncode(decorated)}}#section" style="position:fixed;inset:0">Follow link</a>';
                 """);
             await CheckCleanLinkMenu(page);
             await ClickPrivacyLink(page);
             await WaitFor(page, "/privacy-link" + cleaned + "#section", token);
             Check(await page.Execute("privacyRequest.target === " + JsonSerializer.Serialize("/privacy-link" + cleaned)) == "true" &&
-                await page.Execute("new URL(document.referrer).pathname") == "\"/privacy-start\"",
+                await page.Execute("new URL(document.referrer).pathname") == "\"/privacy-start\"" &&
+                !received.Contains("/privacy-link" + decorated),
                 "A clicked link arrives at the cleaned URL with its native referrer.");
             page.Back();
             await WaitFor(page, "/privacy-start" + cleaned + "#section", token);
@@ -82,13 +87,17 @@ internal static partial class SmokeTest
                 document.body.append(form);
                 form.submit();
                 """);
-            await WaitFor(page, "/privacy-post" + decorated, token);
-            Check(await page.Execute("privacyRequest.method === 'POST' && privacyRequest.body === 'message=hello'") == "true",
-                "A page's POST keeps its method, body, and address.");
+            await WaitFor(page, "/privacy-post" + cleaned, token);
+            Check(await page.Execute("privacyRequest.method === 'POST' && privacyRequest.body === 'message=hello' && " +
+                "privacyRequest.contentType === 'application/x-www-form-urlencoded' && " +
+                "new URL(document.referrer).pathname === '/privacy-start'") == "true" &&
+                received.Contains("/privacy-post" + cleaned) && !received.Contains("/privacy-post" + decorated),
+                "Cleaning a POST action preserves its method, body, content type and referrer.");
 
             page.Navigate(new Uri(origin + "/privacy-redirect"));
             await WaitFor(page, "/privacy-redirected" + cleaned, token);
-            Check(await page.Execute("privacyRequest.target === " + JsonSerializer.Serialize("/privacy-redirected" + cleaned)) == "true",
+            Check(await page.Execute("privacyRequest.target === " + JsonSerializer.Serialize("/privacy-redirected" + cleaned)) == "true" &&
+                !received.Contains("/privacy-redirected" + decorated),
                 "An HTTP redirect reaches its destination without the ad-click identifier.");
 
             const string escaped = "/privacy-escapes?keep=%41&mark=%7e&utm_source=campaign";
@@ -97,8 +106,8 @@ internal static partial class SmokeTest
                 "The HTTP request keeps the spelling of escaped values when a click ID is stripped.", token);
             const string signed = "/privacy-signed?gclid=click&%73ignature=abc&keep=%41";
             page.Navigate(new Uri(origin + signed));
-            await WaitForDocumentCheck(page, "window.privacyRequest?.target === " + JsonSerializer.Serialize(signed),
-                "Tracking cleanup leaves a signed request's query intact.", token);
+            await WaitForDocumentCheck(page, "window.privacyRequest?.target === '/privacy-signed?%73ignature=abc&keep=%41'",
+                "Navigation strips the click ID from a signed URL and preserves surviving query bytes.", token);
 
             prefs.GlobalPrivacyControl = prefs.StripTracking = prefs.TriesHTTPSFirst = false;
             window.RefreshPreferences();
@@ -169,6 +178,11 @@ internal static partial class SmokeTest
                 "With click removal off, a redirect to another origin keeps its click ID and fragment.");
             await Signal(page, enabled: false);
             prefs.GlobalPrivacyControl = prefs.StripTracking = true;
+            window.RefreshPreferences();
+            page.Reload();
+            await WaitFor(page, "/privacy-cross-origin-destination" + cleaned + "#section", token);
+            Check(received.Count(target => target == "/privacy-cross-origin-destination" + decorated) == 1,
+                "Reloading an open tab applies the enabled click-ID preference before the request.");
             page.Navigate(new Uri(origin + "/privacy-cross-origin-redirect"));
             await WaitFor(page, "/privacy-cross-origin-destination" + cleaned + "#section", token);
             Check(page.Core!.Source == crossOrigin + "/privacy-cross-origin-destination" + cleaned + "#section" &&
@@ -472,7 +486,7 @@ internal static partial class SmokeTest
     }
 
     private static async Task ServePrivacyRequests(TcpListener listener, Func<bool> retryReady, Action? observeTls,
-        Func<CancellationToken, Task> holdRedirect, CancellationToken token)
+        Func<CancellationToken, Task> holdRedirect, ConcurrentQueue<string> received, CancellationToken token)
     {
         var requests = new List<Task>();
         try
@@ -481,14 +495,14 @@ internal static partial class SmokeTest
             {
                 var client = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
                 requests.RemoveAll(task => task.IsCompletedSuccessfully);
-                requests.Add(ServePrivacyRequest(client, retryReady, observeTls, holdRedirect, token));
+                requests.Add(ServePrivacyRequest(client, retryReady, observeTls, holdRedirect, received, token));
             }
         }
         finally { await Task.WhenAll(requests).ConfigureAwait(false); }
     }
 
     private static async Task ServePrivacyRequest(TcpClient client, Func<bool> retryReady, Action? observeTls,
-        Func<CancellationToken, Task> holdRedirect, CancellationToken token)
+        Func<CancellationToken, Task> holdRedirect, ConcurrentQueue<string> received, CancellationToken token)
     {
         using (client)
         {
@@ -518,10 +532,12 @@ internal static partial class SmokeTest
                 var signals = new List<string>();
                 var length = 0;
                 var host = "";
+                var contentType = "";
                 while (await reader.ReadLineAsync(token).ConfigureAwait(false) is { Length: > 0 } header)
                 {
                     if (header.StartsWith("Sec-GPC:", StringComparison.OrdinalIgnoreCase)) signals.Add(header[8..].Trim());
                     if (header.StartsWith("Host:", StringComparison.OrdinalIgnoreCase)) host = header[5..].Trim();
+                    if (header.StartsWith("Content-Type:", StringComparison.OrdinalIgnoreCase)) contentType = header[13..].Trim();
                     if (header.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
                         int.TryParse(header["Content-Length:".Length..], out length);
                 }
@@ -529,7 +545,8 @@ internal static partial class SmokeTest
                 if (length > 0) await reader.ReadBlockAsync(body, token).ConfigureAwait(false);
                 var gpc = string.Join(",", signals);
                 var target = fields[1];
-                var info = JsonSerializer.Serialize(new { target, method = fields[0], body = new string(body), gpc });
+                received.Enqueue(target);
+                var info = JsonSerializer.Serialize(new { target, method = fields[0], body = new string(body), contentType, gpc });
                 var route = target.Split('?', 2)[0];
                 if (route is "/privacy-redirect" or "/privacy-cross-origin-redirect" or "/privacy-held-redirect")
                 {
@@ -542,7 +559,7 @@ internal static partial class SmokeTest
                     };
                     var fragment = route == "/privacy-cross-origin-redirect" ? "#section" : "";
                     var redirect = "HTTP/1.1 302 Found\r\n" +
-                        $"Location: {destination}?fbclid=before&keep=1&utm_source=campaign{fragment}\r\n" +
+                        $"Location: {destination}{PrivacyDecoratedQuery}{fragment}\r\n" +
                         "Content-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(redirect), token)
                         .ConfigureAwait(false);

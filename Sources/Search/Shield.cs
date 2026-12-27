@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Search.Core;
@@ -18,19 +19,31 @@ public static class Shield
         "x-amz-signature", "x-goog-signature", "signature", "sig"
     };
 
-    // Click identifiers used by ad networks. Campaign and sharing tags are kept on navigation.
+    // WebPrivacy supplies the Mac rules at runtime. On Windows, use the Safari 27.2
+    // private browsing measurements at https://privacytests.org/private and the
+    // existing ad-click rules. Campaign and sharing tags stay on navigation.
     private static readonly HashSet<string> NavigationClickIds = new(StringComparer.OrdinalIgnoreCase)
     {
-        "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "ttclid", "twclid", "yclid"
+        "__hsfp", "__hssc", "__hstc", "__s", "_hsenc", "_openstat", "dclid", "fbclid", "gbraid", "gclid",
+        "hsCtaTracking", "mc_eid", "mkt_tok", "ml_subscriber", "ml_subscriber_hash", "msclkid", "oly_anon_id",
+        "oly_enc_id", "rb_clickid", "s_cid", "ttclid", "twclid", "vero_conv", "vero_id", "wbraid", "wickedid", "yclid"
     };
 
     public static Uri RemoveClickIdentifiers(Uri address)
     {
         if (address.Scheme is not ("http" or "https") || address.Query.Length < 2) return address;
         var fields = Address.EscapedQuery(address)[1..].Split('&');
-        var names = fields.Select(QueryName).ToArray();
-        if (names.Any(Signatures.Contains)) return address;
-        var kept = fields.Where((_, index) => !NavigationClickIds.Contains(names[index])).ToArray();
+        // WebKit's default filtering allows one literal three-digit byte value per key.
+        var lowEntropy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var kept = fields.Where(field =>
+        {
+            var name = QueryName(field);
+            if (!NavigationClickIds.Contains(name)) return true;
+            return field.Length == name.Length + 4 && field[name.Length] == '=' &&
+                field.StartsWith(name, StringComparison.Ordinal) &&
+                byte.TryParse(field.AsSpan(name.Length + 1), NumberStyles.None, CultureInfo.InvariantCulture, out _) &&
+                lowEntropy.Add(name);
+        }).ToArray();
         return kept.Length == fields.Length ? address : WithQuery(address, kept);
     }
 

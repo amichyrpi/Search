@@ -41,6 +41,15 @@ internal static partial class SmokeTest
 
     internal static async Task Run(App app)
     {
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_CONSUMER_PRIVACY") == "1")
+        {
+            app.Prefs.Welcomed = true;
+            await ExerciseConsumerPrivacy(app, CancellationToken.None);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                $"PASS consumer privacy in WebView2 {app.Runtime.BrowserVersionString}.");
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DOWNLOADS") == "1")
         {
             using var downloads = new CancellationTokenSource(TimeSpan.FromMinutes(3));
