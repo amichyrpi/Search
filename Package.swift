@@ -6,7 +6,7 @@ import Foundation
 // the WPF projects and assets to the Swift package's macOS target.
 let windowsSourceFiles = [
     "ImportBrowsers.cs", "ImportSession.cs", "BrowserImport.Windows.cs",
-    "CustomFilters.cs", "FilterRules.cs", "FilterResponses.cs", "ShieldSettings.cs", "Windows.cs",
+    "CustomFilters.cs", "FilterRules.cs", "FilterResponses.cs", "ShieldSettings.cs", "WebShield.cs", "YouTubeShield.js", "Windows.cs",
     "SpaceRoutes.cs", "SpaceRouteSettings.cs", "Fold.cs",
     "Omnibox.Layout.cs",
     "History.cs", "ImportArc.generated.cs", "InternationalDomain.cs",
@@ -333,7 +333,7 @@ let package = Package(
                       "SnappySpacesTests.generated.cs",
                       "LauncherTests.cs",
                       "LittleWindowFrameTests.cs", "LittleLinksDefaultTests.cs",
-                      "CustomFiltersTests.cs", "FilterRulesTests.cs", "FilterResponsesTests.cs",
+                      "CustomFiltersTests.cs", "FilterListHttpsTests.cs", "ShieldMedia.WindowsTests.cs", "ShieldMediaTests.cs", "FilterRulesTests.cs", "FilterResponsesTests.cs",
                       "PinSpeakerTests.cs", "PinSpeakerClickTests.cs", "TabSpeakerClickTests.cs", "MutedTabRestoreTests.cs",
                       "TabKeysPinsTests.cs", "PinRowCrossTests.cs",
                       "ChromeScrollbars.WindowsTests.cs", "ColumnDrag.WindowsTests.cs", "Design.WindowsTests.cs",
