@@ -266,14 +266,29 @@ internal static partial class SmokeTest
 
             async Task ClickLink(int index)
             {
-                using var bounds = JsonDocument.Parse(await preview.ExecuteScriptAsync($$"""
+                // Off-screen WebViews can suspend animation frames. Wait for the
+                // link to settle at a hit-testable position across dispatcher turns.
+                var expression = $$"""
                     (() => {
                       const link = document.querySelectorAll('main a')[{{index}}];
-                      link.scrollIntoView({block: 'center'});
+                      if (!link || document.readyState !== 'complete' || document.fonts.status !== 'loaded') return null;
+                      link.scrollIntoView({block: 'center', behavior: 'instant'});
                       const bounds = link.getBoundingClientRect();
-                      return [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2];
+                      const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+                      return link.contains(document.elementFromPoint(x,y)) ? [x,y] : null;
                     })()
-                    """));
+                    """;
+                var until = DateTime.UtcNow.AddSeconds(5);
+                var position = await preview.ExecuteScriptAsync(expression);
+                while (true)
+                {
+                    await Task.Delay(50, token);
+                    var next = await preview.ExecuteScriptAsync(expression);
+                    if (next != "null" && position == next) break;
+                    Check(DateTime.UtcNow < until, "The preview link must be visible and hit-testable.");
+                    position = next;
+                }
+                using var bounds = JsonDocument.Parse(position);
                 var x = bounds.RootElement[0].GetDouble();
                 var y = bounds.RootElement[1].GetDouble();
                 foreach (var (type, buttons) in new[] { ("mousePressed", 1), ("mouseReleased", 0) })
