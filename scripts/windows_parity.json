@@ -1977,8 +1977,8 @@
       "DownloadParity.WindowsTests.cs verifies original bytes and paths in a separate WPF drop target, a WebView2 drop zone and a file input, plus the missing-file case."
     ],
     "Tests/SearchTests/DownloadReplaceTests.swift": [
-      "Partial",
-      "DownloadParity.WindowsTests.cs checks the approved name and recovery to a free name for a locked original. Windows uses a same-volume rename and does not yet retain the previous file in the Recycle Bin."
+      "Verified",
+      "DownloadParity.WindowsTests.cs checks an empty destination, approved replacement via a test recycle destination and fallback to a free name for a locked or changed original."
     ],
     "Tests/SearchTests/FetchEntryTests.swift": [
       "Partial",
@@ -2063,6 +2063,26 @@
     "Tests/SearchTests/TabRenameTests.swift": [
       "Verified",
       "TabRenameTests.WindowsTests.cs checks loose and pinned tabs across the top, listed pins, square tiles, and icons-only mode. It exercises Rename, Enter, Escape and clearing a name."
+    ],
+    "Sources/Search/CompositionReturn.swift": [
+      "Verified",
+      "Typing.Windows.cs installs the release script in an isolated WebView2 world for tabs and side panels. CompositionReturnTests.WindowsTests.cs exercises main and child documents."
+    ],
+    "Tests/SearchTests/CompositionReturnTests.swift": [
+      "Verified",
+      "CompositionReturnTests.WindowsTests.cs dispatches Enter with keyCode 229 and isComposing, checks default handling, both key events, letters and a subsequent ordinary Return in WebView2."
+    ],
+    "Tests/SearchTests/MarkDownloadedTests.swift": [
+      "Partial",
+      "DownloadParity.WindowsTests.cs checks real Zone.Identifier streams with retained zones, sanitized source URLs and no referrer. macOS quarantine agent metadata has no direct mapping."
+    ],
+    "Tests/SearchTests/PasswordOfferShapesTests.swift": [
+      "Partial",
+      "StrongPasswords.WindowsTests.cs checks generation with hidden, ambiguous, constrained and changed fields, a native menu command and paired fields. The release also covers saving and speech."
+    ],
+    "Sources/Search/PDFUnclip.swift": [
+      "Verified",
+      "PDFUnclipTests.WindowsTests.cs exports a fixed-position scrolling report to multiple PDF sheets. It checks ordinary pages and exact style and scroll restoration after successful and failed exports."
     ]
   },
   "settings": {
@@ -2160,7 +2180,7 @@
     ],
     "downloads.screenshots": [
       "Partial",
-      "Screenshots.WindowsTests.cs checks switching watched folders and listing new files only. DownloadParity.WindowsTests.cs delivers screenshots to a WebView2 file input and a separate WPF window. Live Snipping Tool remains unverified."
+      "Screenshots.WindowsTests.cs checks real file arrivals, missing-folder warnings and recovery, switch and path changes. DownloadParity.WindowsTests.cs checks file drops into WebView2 and WPF. Live Snipping Tool output remains unverified."
     ],
     "downloads.icons": [
       "Verified",
@@ -2416,7 +2436,7 @@
     ],
     "profiles.extensions": [
       "Partial",
-      "ProfileExtensions.WindowsTests.cs checks isolation of WebView2 extensions and their metadata. Sharing extensions across profiles remains."
+      "ProfileExtensions.WindowsTests.cs covers search, permission review, isolated extensions, state across restarts and removal. WebView2 copies an extension with consent rather than sharing a controller between profiles."
     ],
     "spaces.links": [
       "Verified",
@@ -3204,7 +3224,7 @@
     ],
     "passwords.generate": [
       "Partial",
-      "Opt-in generation for eligible new password fields. WebView2 tests exercise the fill and origin checks. Native menu interaction and broader form variants remain."
+      "StrongPasswords.WindowsTests.cs selects the native WebView2 edit-menu command, verifies paired fields and checks disabled, private, origin, pattern, hidden and replaced-field cases. Inline offers and provider-specific gating differ."
     ],
     "autocorrect": [
       "Partial",
@@ -3310,7 +3330,7 @@
     ],
     "Downloads and progress controls": [
       "Partial",
-      "Desktop fixtures cover concurrent transfers, pause, cancellation, retry, replacement, duplicate prompts, floating cards and native file drops. Recycle Bin recovery, shell dialogs and interrupted network transfers remain."
+      "Desktop fixtures cover concurrent transfers, pause, cancellation, retry, replacement, duplicate prompts, floating cards and native file drops. Recycle Bin calls use a test destination. Shell dialogs and interrupted transfers still need verification."
     ],
     "Local Markdown editing and preview": [
       "Verified",

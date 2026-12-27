@@ -10,9 +10,9 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 
 | Scope | Verified | Partial | Open | macOS only | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
-| Swift application, build, and plugin files | 60 | 175 | 240 | 12 | 49.5% | 12.6% |
-| Swift regression and test support files | 157 | 102 | 264 | 10 | 49.5% | 30.0% |
-| All v1.0.30 Swift files | 217 | 277 | 504 | 22 | 49.5% | 21.7% |
+| Swift application, build, and plugin files | 62 | 175 | 238 | 12 | 49.9% | 13.1% |
+| Swift regression and test support files | 159 | 103 | 261 | 10 | 50.1% | 30.4% |
+| All v1.0.30 Swift files | 221 | 278 | 499 | 22 | 50.0% | 22.1% |
 | v1.0.30 Settings index | 252 | 30 | 0 | 9 | 100.0% | 89.4% |
 | User-facing features | 19 | 30 | 0 | 1 | 100.0% | 38.8% |
 
@@ -27,7 +27,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Sources/DevToolsFull | 0 | 10 | 148 | 0 | 6.3% | 0.0% |
 | Sources/DevToolsLite | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Sources/DevToolsShared | 0 | 5 | 4 | 0 | 55.6% | 0.0% |
-| Sources/Search | 60 | 157 | 84 | 12 | 72.1% | 19.9% |
+| Sources/Search | 62 | 157 | 82 | 12 | 72.8% | 20.6% |
 | Sources/SearchPluginAPI | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests | 0 | 0 | 4 | 0 | 0.0% | 0.0% |
 | Tests/AddressRegression | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 156 | 100 | 255 | 10 | 50.1% | 30.5% |
+| Tests/SearchTests | 158 | 101 | 252 | 10 | 50.7% | 30.9% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -63,7 +63,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Search engines, suggestions and site keywords | Verified | 100% | EngineSuggestTests.cs, SiteSearchTests.cs and KeywordAddressTests.cs cover the release tables, provider selection, templates, private exclusions and discovery. SearchRequests.WindowsTests.cs verified profile-specific proxy routing, cancellation and cookie isolation. Search menus, address field and suggested places passed in WPF. |
 | Address commands | Partial | 0% | AddressCommandTests.cs and TabHistory.WindowsTests.cs cover named spaces, profiles, split and pin commands, duplicate history URLs and exact entry IDs. Physical long-press and third-party command variants remain. |
 | International URL display, paste, and tracking cleanup | Partial | 0% | AddressTests.cs ports the release clean-link cases. Native menus offer the clean-link command for links and trackable pages. Copy Address keeps the original query. Navigation-time tracker removal still uses a Windows list. |
-| Downloads and progress controls | Partial | 0% | Desktop fixtures cover concurrent transfers, pause, cancellation, retry, replacement, duplicate prompts, floating cards and native file drops. Recycle Bin recovery, shell dialogs and interrupted network transfers remain. |
+| Downloads and progress controls | Partial | 0% | Desktop fixtures cover concurrent transfers, pause, cancellation, retry, replacement, duplicate prompts, floating cards and native file drops. Recycle Bin calls use a test destination. Shell dialogs and interrupted transfers still need verification. |
 | Local Markdown editing and preview | Verified | 100% | LocalMarkdownPreviewTests.cs, MarkdownDocumentTests.cs and MarkdownRoutingTests.cs cover the parsing budget, local images, navigation, scroll, draft retention and conflicts. When transactional overwrite is unavailable, Save As preserves the draft. |
 | Remote Markdown preview | Verified | 100% | MarkdownRoutingTests.cs checks a single response, status and MIME guards, both Markdown types, plain-text URLs, explicit downloads, original source, links and navigation. ReaderMarkdownNetwork.WindowsTests.cs verifies the original response under restrictive page policies. |
 | Reading mode | Verified | 100% | ReaderGuessTests.cs and ReaderControls.WindowsTests.cs exercise real article extraction, images, tables, media, links, citations, pointer navigation, styles and scroll restoration, including constructed stylesheets. |
@@ -132,7 +132,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Downloads and local files | general | `downloads.extras` | Verified | 100% | SettingsParity.WindowsTests.cs expands General and checks the download speed, screenshot and Markdown choices. WindowsDownloadSmoke.cs and Screenshots.WindowsTests.cs exercise the download list and folder watcher. |
 | Preview Markdown files | general | `markdown.local` | Verified | 100% | LocalMarkdownPreviewTests.cs, MarkdownDocumentTests.cs and MarkdownRoutingTests.cs cover file limits, editing, scroll, retained drafts, save conflicts, Save As, local images and navigation. |
 | Always show the downloads button | general | `downloads.button` | Verified | 100% | WindowsDownloadSmoke.cs checks the enabled button is visible while idle. |
-| Show screenshots in Downloads | general | `downloads.screenshots` | Partial | 0% | Screenshots.WindowsTests.cs checks switching watched folders and listing new files only. DownloadParity.WindowsTests.cs delivers screenshots to a WebView2 file input and a separate WPF window. Live Snipping Tool remains unverified. |
+| Show screenshots in Downloads | general | `downloads.screenshots` | Partial | 0% | Screenshots.WindowsTests.cs checks real file arrivals, missing-folder warnings and recovery, switch and path changes. DownloadParity.WindowsTests.cs checks file drops into WebView2 and WPF. Live Snipping Tool output remains unverified. |
 | Icons for a download's buttons | general | `downloads.icons` | Verified | 100% | WindowsDownloadSmoke.cs checks the active-row button switches to a glyph with an accessible label. |
 | Show download speed | general | `downloads.speed` | Verified | 100% | WindowsDownloadSmoke.cs checks the active row displays a measured transfer speed. |
 | Warn before downloading a file again | general | `downloads.twice` | Verified | 100% | WindowsDownloadSmoke.cs checks a pending download is reused and a completed download prompts. Refusing preserves the original and accepting saves a separate copy. The C# unit suite checks the default and address matching. |
@@ -303,7 +303,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Every space side by side | spaces | `spaces.spread` | Verified | 100% | SpacesSpreadTests.cs and SpacesSpread.WindowsTests.cs exercise the release preference keys, enabling the overview, all five native page targets, layout and fallback behavior. |
 | Search's own pages beside the spaces | spaces | `spaces.spreadPages` | Verified | 100% | SpacesSpreadTests.cs and SpacesSpread.WindowsTests.cs exercise the release preference keys, enabling the overview, all five native page targets, layout and fallback behavior. |
 | Profiles | spaces | `profiles` | Verified | 100% | RoutingVisuals.WindowsTests.cs checks order and routing. Profiles.WindowsTests.cs reopens a named, closed profile through Settings with history disabled, preserves selection and the moved home, and deletes it. ProfileRemoval.WindowsTests.cs covers locked files, pending deletion, both WebView2 stores and isolation. |
-| Separate extensions by profile | spaces | `profiles.extensions` | Partial | 0% | ProfileExtensions.WindowsTests.cs checks isolation of WebView2 extensions and their metadata. Sharing extensions across profiles remains. |
+| Separate extensions by profile | spaces | `profiles.extensions` | Partial | 0% | ProfileExtensions.WindowsTests.cs covers search, permission review, isolated extensions, state across restarts and removal. WebView2 copies an extension with consent rather than sharing a controller between profiles. |
 | Profiles in one window | spaces | `profiles.oneWindow` | Verified | 100% | OneWindowTests.cs and OneWindow.WindowsTests.cs confirm the opt-in switch, separate WebView2 profiles, live page retention and re-opening a group. |
 | Send links to a space | spaces | `spaces.links` | Verified | 100% | Site rules precede other choices. WindowsRoutingSmoke.cs and RoutingVisuals.WindowsTests.cs verify inline entry, removal, missing destinations, subdomains and external fallback. |
 | Ask which space for links from other apps | spaces | `links.ask` | Verified | 100% | The native chooser supports saved ordering, keyboard navigation, remembered choices, stale spaces and cancellation. The desktop suite checks interactions with page reuse and small windows. |
@@ -339,7 +339,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Offer codes from Messages | passwords | `passwords.messages` | Partial | 0% | Offer codes from Messages enables Paste copied verification code for eligible HTTPS fields. MessageCodeTarget.WindowsTests.cs uses a synthetic clipboard. Copying from Phone Link is manual and direct OS suggestions remain. |
 | Offer passkeys | passwords | `passkeys` | Partial | 0% | Engine password saving, general autofill and browser-provided WebAuthn behavior are available. Search's custom UI and tests remain. |
 | Passwords from Apple's Passwords app | passwords | `passwords.apple` | macOS only | — | This setting controls an Apple-specific platform exclusion. |
-| Suggest strong passwords | passwords | `passwords.generate` | Partial | 0% | Opt-in generation for eligible new password fields. WebView2 tests exercise the fill and origin checks. Native menu interaction and broader form variants remain. |
+| Suggest strong passwords | passwords | `passwords.generate` | Partial | 0% | StrongPasswords.WindowsTests.cs selects the native WebView2 edit-menu command, verifies paired fields and checks disabled, private, origin, pattern, hidden and replaced-field cases. Inline offers and provider-specific gating differ. |
 | Stay connected after Search quits | passwords | `passwords.apple.keep` | macOS only | — | This setting controls an Apple-specific platform exclusion. |
 | Save passwords to Apple Passwords | passwords | `passwords.apple.save` | macOS only | — | This setting controls an Apple-specific platform exclusion. |
 | Fill in your contact details | passwords | `contacts.fill` | Partial | 0% | Engine password saving, general autofill and browser-provided WebAuthn behavior are available. Search's custom UI and tests remain. |
@@ -630,7 +630,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/Closing.swift](Sources/Search/Closing.swift) | Partial | 0% | Closing.cs and Closing.Windows.cs evaluate tab age and exemptions, track unpin and rename times and retire split units to the archive. Full multi-window timing and external media behavior remain unverified. |
 | [Sources/Search/ColumnCarry.swift](Sources/Search/ColumnCarry.swift) | Open | 0% | — |
 | [Sources/Search/ColumnMenu.swift](Sources/Search/ColumnMenu.swift) | Verified | 100% | ColumnMenu.cs attaches the empty-area menu to both layouts and leaves tab and folder menus with their controls. ColumnMenu.WindowsTests.cs checks menu actions, the reopen shortcut, clipboard address validation, opening a URL and space conversion. |
-| [Sources/Search/CompositionReturn.swift](Sources/Search/CompositionReturn.swift) | Open | 0% | — |
+| [Sources/Search/CompositionReturn.swift](Sources/Search/CompositionReturn.swift) | Verified | 100% | Typing.Windows.cs installs the release script in an isolated WebView2 world for tabs and side panels. CompositionReturnTests.WindowsTests.cs exercises main and child documents. |
 | [Sources/Search/Crx.swift](Sources/Search/Crx.swift) | Partial | 0% | Verified CRX3 installation and WebView2 extension management. `ExtensionPackageTests.cs` verifies a signed fixture, and the smoke suite loads an unpacked extension. |
 | [Sources/Search/Curtain.swift](Sources/Search/Curtain.swift) | Verified | 100% | windows_curtain.py binds the release picker. CurtainTests.cs and HidePatternTests.cs cover matching, guarded selections, drag, resize, storage, undo, restrictive style policies and inline !important rollback. |
 | [Sources/Search/CustomFilters.swift](Sources/Search/CustomFilters.swift) | Partial | 0% | `CustomFilters.cs` validates, downloads, caches and refreshes lists with cancellation and offline fallback. It recompiles cached inputs on launch. Persisted compiled list reuse is pending. |
@@ -762,7 +762,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/OneWindow.swift](Sources/Search/OneWindow.swift) | Partial | 0% | Native profile windows share bounds, switch as a group, keep live isolated pages and restore together. OneWindow.WindowsTests.cs checks shortcuts, routing, playback and full screen. Virtual desktops and profile transition animation remain. |
 | [Sources/Search/OptIn.swift](Sources/Search/OptIn.swift) | Partial | 0% | News and iPhone beta sign-ups in About use explicit submission and store only flags. The welcome and release card forms remain. |
 | [Sources/Search/OtherBrowsers.swift](Sources/Search/OtherBrowsers.swift) | Partial | 0% | OtherBrowsers.cs reads registered Windows browsers. BookmarksBarMenuTests.cs and BookmarkNativeMenu.WindowsTests.cs verify offers, exclusions and intercepted handoff. Live external browser delivery remains. |
-| [Sources/Search/PDFUnclip.swift](Sources/Search/PDFUnclip.swift) | Open | 0% | — |
+| [Sources/Search/PDFUnclip.swift](Sources/Search/PDFUnclip.swift) | Verified | 100% | PDFUnclipTests.WindowsTests.cs exports a fixed-position scrolling report to multiple PDF sheets. It checks ordinary pages and exact style and scroll restoration after successful and failed exports. |
 | [Sources/Search/PaceFrames.swift](Sources/Search/PaceFrames.swift) | Open | 0% | — |
 | [Sources/Search/PageDrafts.swift](Sources/Search/PageDrafts.swift) | Partial | 0% | PageDrafts.generated.cs extracts the release script. SleepFrontTests.cs verifies textarea edits, edited child frames and detached frame cleanup. Cross-origin embedded editors need further testing. |
 | [Sources/Search/PageFind.swift](Sources/Search/PageFind.swift) | Partial | 0% | PageFind.generated.cs reuses the full release script in an isolated WebView2 world. PageFindTests.cs and FindStageTests.cs check coalescing, Unicode, mutation, forms, frames, shadow roots and 1,000-match paging. Sealed frames and PDF fallback remain unverified. |
@@ -977,7 +977,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/ColumnDragTests.swift](Tests/SearchTests/ColumnDragTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/ColumnMenuReopenTests.swift](Tests/SearchTests/ColumnMenuReopenTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/ColumnWindowTests.swift](Tests/SearchTests/ColumnWindowTests.swift) | Verified | 100% | ColumnWindowTests.generated.cs runs all four release geometry cases. |
-| [Tests/SearchTests/CompositionReturnTests.swift](Tests/SearchTests/CompositionReturnTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/CompositionReturnTests.swift](Tests/SearchTests/CompositionReturnTests.swift) | Verified | 100% | CompositionReturnTests.WindowsTests.cs dispatches Enter with keyCode 229 and isComposing, checks default handling, both key events, letters and a subsequent ordinary Return in WebView2. |
 | [Tests/SearchTests/ContactFillTests.swift](Tests/SearchTests/ContactFillTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/CopyAddressTabTests.swift](Tests/SearchTests/CopyAddressTabTests.swift) | Verified | 100% | CopyAddressTabTests.cs and TabCommandsTests.cs verify front, background, selected and peek address ownership without changing selection. |
 | [Tests/SearchTests/CrashCountTests.swift](Tests/SearchTests/CrashCountTests.swift) | Verified | 100% | CrashCountTests.generated.cs translates every test in this release fixture and exercises the compiled Windows implementation in xUnit. |
@@ -1001,7 +1001,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/DownloadFlightTests.swift](Tests/SearchTests/DownloadFlightTests.swift) | Verified | 100% | DownloadFlightTests.cs covers the release geometry and timing cases, with real folded download and completion checks in WindowsDownloadSmoke.cs. |
 | [Tests/SearchTests/DownloadFoldersTests.swift](Tests/SearchTests/DownloadFoldersTests.swift) | Verified | 100% | DownloadFoldersTests.cs checks nested destinations, invalid and rooted paths, device names, file conflicts, creation and cleanup of a write probe, and per-space folder scope. |
 | [Tests/SearchTests/DownloadLifecycleTests.swift](Tests/SearchTests/DownloadLifecycleTests.swift) | Partial | 0% | DownloadLifecycleTests.cs and DownloadParity.WindowsTests.cs check pause, retry after closing the source tab, byte integrity, profile isolation, late writes after deletion, progress, history clearing and cancellation. Recovery from interrupted network transfers still differs from WebKit. |
-| [Tests/SearchTests/DownloadReplaceTests.swift](Tests/SearchTests/DownloadReplaceTests.swift) | Partial | 0% | DownloadParity.WindowsTests.cs checks the approved name and recovery to a free name for a locked original. Windows uses a same-volume rename and does not yet retain the previous file in the Recycle Bin. |
+| [Tests/SearchTests/DownloadReplaceTests.swift](Tests/SearchTests/DownloadReplaceTests.swift) | Verified | 100% | DownloadParity.WindowsTests.cs checks an empty destination, approved replacement via a test recycle destination and fallback to a free name for a locked or changed original. |
 | [Tests/SearchTests/DownloadTwiceTests.swift](Tests/SearchTests/DownloadTwiceTests.swift) | Verified | 100% | DownloadTwiceTests.cs and DownloadParity.WindowsTests.cs exercise running and completed duplicates, concurrent transfers of the same URL in separate profiles, POST, missing files, stripped credentials, history clearing and warning defaults. |
 | [Tests/SearchTests/DownloadsAnchorTests.swift](Tests/SearchTests/DownloadsAnchorTests.swift) | Verified | 100% | DownloadsVisuals.WindowsTests.cs keeps Buttons at the top enabled through 250, 420 and 250 pixel sidebar widths. The live card follows the visible bottom or top button without covering it. |
 | [Tests/SearchTests/DownloadsOpeningTests.swift](Tests/SearchTests/DownloadsOpeningTests.swift) | Verified | 100% | DownloadsVisuals.WindowsTests.cs and WindowsDownloadSmoke.cs exercise presentation choices, shortcuts, anchoring, list growth, shrinkage, scrolling and resizing. Pixel checks cover all four shadow edges. |
@@ -1162,7 +1162,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/LocalServersTests.swift](Tests/SearchTests/LocalServersTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/LooseRowTests.swift](Tests/SearchTests/LooseRowTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/ManualBookmarkTests.swift](Tests/SearchTests/ManualBookmarkTests.swift) | Verified | 100% | ManualBookmarkTests.cs checks all three release cases, including invalid addresses, naming, normalization and keeping existing locations. |
-| [Tests/SearchTests/MarkDownloadedTests.swift](Tests/SearchTests/MarkDownloadedTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/MarkDownloadedTests.swift](Tests/SearchTests/MarkDownloadedTests.swift) | Partial | 0% | DownloadParity.WindowsTests.cs checks real Zone.Identifier streams with retained zones, sanitized source URLs and no referrer. macOS quarantine agent metadata has no direct mapping. |
 | [Tests/SearchTests/MarkdownDocumentTests.swift](Tests/SearchTests/MarkdownDocumentTests.swift) | Verified | 100% | LocalMarkdownPreviewTests.cs, MarkdownDocumentTests.cs and MarkdownRoutingTests.cs exercise budget guards, file revisions, draft lifetime, remote responses and explicit attachments. |
 | [Tests/SearchTests/MarkdownRoutingTests.swift](Tests/SearchTests/MarkdownRoutingTests.swift) | Verified | 100% | MarkdownRoutingTests.cs and ReaderMarkdownNetwork.WindowsTests.cs cover file delivery, disabled preview, deleted source with a dirty draft, superseded editing, response eligibility, redirect and attachment handling, history, scroll and Save As. |
 | [Tests/SearchTests/MarkdownTests.swift](Tests/SearchTests/MarkdownTests.swift) | Verified | 100% | All 34 pinned XCTest cases run as generated xUnit tests in MarkdownTests.generated.cs. |
@@ -1214,7 +1214,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/PasskeyDelegationTests.swift](Tests/SearchTests/PasskeyDelegationTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/PasskeyPageOriginTests.swift](Tests/SearchTests/PasskeyPageOriginTests.swift) | Verified | 100% | PasskeyPageOriginTests.generated.cs translates every test in this release fixture and exercises the compiled Windows implementation in xUnit. |
 | [Tests/SearchTests/PasskeysOfferedTests.swift](Tests/SearchTests/PasskeysOfferedTests.swift) | Open | 0% | — |
-| [Tests/SearchTests/PasswordOfferShapesTests.swift](Tests/SearchTests/PasswordOfferShapesTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/PasswordOfferShapesTests.swift](Tests/SearchTests/PasswordOfferShapesTests.swift) | Partial | 0% | StrongPasswords.WindowsTests.cs checks generation with hidden, ambiguous, constrained and changed fields, a native menu command and paired fields. The release also covers saving and speech. |
 | [Tests/SearchTests/PasteAndGoTests.swift](Tests/SearchTests/PasteAndGoTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/PeekAddressTests.swift](Tests/SearchTests/PeekAddressTests.swift) | Partial | 0% | PeekStackTests.cs checks Ctrl+L inline and floating, Ctrl+K, repeated focus, Return, Escape and field ownership on tab switches. More layout variants remain. |
 | [Tests/SearchTests/PeekBeyondTests.swift](Tests/SearchTests/PeekBeyondTests.swift) | Open | 0% | — |
