@@ -231,20 +231,6 @@ internal sealed partial class App
         Dirty();
         return true;
     }
-
-    internal bool DeleteOneWindowProfile(BrowserWindow window)
-    {
-        var next = ProfileSiblings(window).FirstOrDefault();
-        if (next == null || !window.ConfirmDocuments()) return false;
-        if (!window.IsTucked) JoinProfileWindows(window, next);
-        closingProfileWindows.Add(window);
-        window.CloseRequested();
-        foreach (var space in window.SpaceRows) Fetches.ForgetFolder(space.Id);
-        if (!ProfileSiblings(next).Any()) next.SetProfileMerge(null, tucked: false);
-        next.RefreshPlayers();
-        Dirty();
-        return true;
-    }
 }
 
 internal sealed partial class BrowserWindow

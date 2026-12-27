@@ -46,5 +46,28 @@ public sealed class ClosedWindows
         Dirty = PurgeBackup = true;
     }
 
+    public void RemoveProfile(ProfileRemoval removal)
+    {
+        if (!ProfileRemoval.CanRemove(removal.Profile)) return;
+        for (var index = Entries.Count - 1; index >= 0; index--)
+        {
+            var entry = Entries[index];
+            List<WindowSession> sessions = [entry.Session];
+            var changed = removal.PruneWindows(sessions);
+            if (!changed && !removal.Owns(entry.Profile)) continue;
+            var tabCount = sessions.SelectMany(OneWindow.Members).SelectMany(member => member.Spaces).Sum(space => space.Tabs.Count);
+            if (tabCount == 0) Entries.RemoveAt(index);
+            else
+            {
+                var session = sessions[0];
+                var selected = session.Spaces.Find(space => space.Id == session.SpaceId) ??
+                    sessions.SelectMany(OneWindow.Members).SelectMany(member => member.Spaces).First();
+                var profile = ProfileRemoval.CanRemove(selected.Profile) ? selected.Profile : "Default";
+                Entries[index] = entry with { Session = session, Profile = profile, TabCount = tabCount };
+            }
+        }
+        Dirty = PurgeBackup = true;
+    }
+
     public void Saved() => Dirty = PurgeBackup = false;
 }

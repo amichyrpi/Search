@@ -883,8 +883,10 @@ internal sealed partial class BrowserWindow
         choices.Add(("Import Search spaces…", ImportSearchSpaces));
         choices.Add(("Export spaces…", ExportSpaces));
         if (OffersSpaceFolder) choices.Add(($"Convert “{browser.Space.Name}” to Folder…", AskFolderFromSpace));
-        if (browser.Session.Spaces.Count > 1 || ProfileMergeId != null)
+        if (SpaceRows.Count > 1)
             choices.Add(("Delete this space…", DeleteSpace));
+        else if (ProfileMergeId != null && ProfileRemoval.CanRemove(CurrentProfile))
+            choices.Add(("Delete this profile…", DeleteSpace));
         Design.ShowMenu(anchor, Design.Menu(choices));
     }
 
@@ -903,6 +905,11 @@ internal sealed partial class BrowserWindow
     internal void ChangeSpace(Workspace space, bool precise = false, Tab? taking = null)
     {
         if (app.TryJoinProfileSpace(this, space, precise)) return;
+        ChangeLocalSpace(space, precise, taking);
+    }
+
+    private void ChangeLocalSpace(Workspace space, bool precise = false, Tab? taking = null)
+    {
         var direction = Math.Sign(browser.Session.Spaces.IndexOf(space) - browser.Session.Spaces.IndexOf(browser.Space));
         DismissOverlay();
         CloseAllPeeks();
@@ -930,12 +937,16 @@ internal sealed partial class BrowserWindow
 
     private async void DeleteSpace()
     {
-        if (browser.Session.Spaces.Count < 2 && ProfileMergeId == null) return;
         var space = browser.Space;
+        if (SpaceRows.Count == 1)
+        {
+            if (ProfileMergeId != null && ProfileRemoval.CanRemove(CurrentProfile))
+                await RequestProfileRemoval(CurrentProfile, Library.ProfileLabel ?? space.Name);
+            return;
+        }
         if (MessageBox.Show(this, $"Close the tabs in {space.Name} and delete the space?" + SeparateStoreNotice(space), "Delete space",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes ||
             closed || browser.Space != space) return;
-        if (browser.Session.Spaces.Count < 2) { app.DeleteOneWindowProfile(this); return; }
         if (!space.Tabs.ToArray().All(CanCloseDocument) || closed || browser.Space != space ||
             browser.Session.Spaces.FirstOrDefault(row => row != space) is not { } next) return;
         if (!await RemoveSpaceFromWindow(space, next) && !closed)

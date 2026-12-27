@@ -245,7 +245,7 @@ internal sealed partial class BrowserWindow
         SizeChanged += (_, _) => RememberLittleFrame();
         Closing += (_, args) =>
         {
-            if (args.Cancel) return;
+            if (args.Cancel || discardingProfile) return;
             RememberLittleFrame();
             if (!app.IsExiting && !LittleTransferred)
             {

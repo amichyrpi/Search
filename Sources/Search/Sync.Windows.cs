@@ -86,6 +86,18 @@ internal sealed class FolderSync
         pending.Start();
     }
 
+    internal async Task ForgetLocalProfileAsync(string profile)
+    {
+        if (sync == null || !ProfileRemoval.CanRemove(profile)) return;
+        var id = Guid.ParseExact(profile[8..], "N");
+        await operation.WaitAsync();
+        try
+        {
+            if (sync is { } target) await Task.Run(() => target.ForgetLocalProfile(id));
+        }
+        finally { operation.Release(); }
+    }
+
     internal void Stop()
     {
         stopped = true;

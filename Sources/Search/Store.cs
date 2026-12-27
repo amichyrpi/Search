@@ -38,6 +38,19 @@ public sealed class Store(string directory)
         return fallback();
     }
 
+    public T ReadBackup<T>(string name, Func<T> fallback)
+    {
+        try
+        {
+            using var stream = File.OpenRead(Path.Combine(DirectoryPath, name + ".json.bak"));
+            return JsonSerializer.Deserialize<T>(stream, Options) ?? fallback();
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or JsonException)
+        {
+            return fallback();
+        }
+    }
+
     public void Write<T>(string name, T value, bool keepBackup = true)
     {
         Directory.CreateDirectory(DirectoryPath);

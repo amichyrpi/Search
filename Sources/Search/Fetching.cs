@@ -116,6 +116,16 @@ internal sealed class Fetches(App app) : IDisposable
         foreach (var item in transfers.Where(item => item.Space == space).ToArray()) Dismiss(item);
     }
 
+    internal void ForgetProfile(ProfileRemoval removal, IReadOnlySet<Guid> spaces)
+    {
+        foreach (var space in spaces) folders.Forget(space);
+        completed.Remove(removal.Profile);
+        foreach (var item in transfers.Where(item => removal.Owns(item.Profile)).ToArray()) Dismiss(item);
+        var queued = refused.Where(item => !removal.Owns(item.Profile)).ToArray();
+        refused.Clear();
+        foreach (var item in queued) refused.Enqueue(item);
+    }
+
     internal void Start(BrowserWindow owner, TabPage source, Guid space, CoreWebView2DownloadStartingEventArgs args)
     {
         var deferral = args.GetDeferral();
@@ -155,6 +165,11 @@ internal sealed class Fetches(App app) : IDisposable
     {
         var operation = args.DownloadOperation;
         var profile = App.ProfileName(source.Profile);
+        if (app.IsRetiredProfile(profile) || source.IsDisposed)
+        {
+            args.Cancel = true;
+            return;
+        }
         var isPrivate = source.Tab.Private;
         var ask = app.Prefs.AskToSaveDownloads;
         var address = isPrivate ? "" : Loot.AddressOf(operation.Uri);
@@ -177,7 +192,7 @@ internal sealed class Fetches(App app) : IDisposable
 
             var answer = app.IsTest ? ConfirmRepeatForTest?.Invoke(duplicate) ?? DownloadRepeat.Cancel :
                 owner.AskDownloadAgain(duplicate);
-            if (answer != DownloadRepeat.Again || owner.IsClosed)
+            if (answer != DownloadRepeat.Again || owner.IsClosed || app.IsRetiredProfile(profile))
             {
                 args.Cancel = true;
                 if (answer == DownloadRepeat.Reveal && File.Exists(duplicate.Path))
@@ -198,7 +213,7 @@ internal sealed class Fetches(App app) : IDisposable
         {
             var initial = folders.Initial(scope, isPrivate, remember, destination);
             path = Pick(owner, name, initial);
-            if (path == null || owner.IsClosed || disposed)
+            if (path == null || owner.IsClosed || disposed || app.IsRetiredProfile(profile))
             {
                 args.Cancel = true;
                 return;
@@ -390,7 +405,7 @@ internal sealed class Fetches(App app) : IDisposable
 
     private void KeepFolder(DownloadScope scope, string refusedFolder, string path)
     {
-        if (Path.GetDirectoryName(path) is not { } folder || !Loot.CanWriteTo(folder)) return;
+        if (app.IsRetiredProfile(scope.Profile) || Path.GetDirectoryName(path) is not { } folder || !Loot.CanWriteTo(folder)) return;
         if (scope.ReplaceRefused(app.Prefs, WindowsFolders.Downloads, refusedFolder, folder)) app.Dirty();
     }
 

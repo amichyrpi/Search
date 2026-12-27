@@ -143,6 +143,7 @@ internal sealed partial class App : Application
             }
 
             var savedSession = store.Read("session", () => new List<WindowSession>());
+            RestoreProfileRemovals(savedSession);
             StartSessionSignIns(savedSession.Count != 0);
             SeedLegacySpaceHistories(savedSession);
             await Filters.Update(Prefs, cacheOnly: true);
@@ -189,6 +190,7 @@ internal sealed partial class App : Application
     internal Library Library(string profile)
     {
         profile = ProfileName(profile);
+        if (retiredProfiles.Contains(profile)) return new Library();
         if (!libraries.TryGetValue(profile, out var library))
         {
             libraries[profile] = library = store.Read("library-" + ProfileName(profile), () => new Library());
@@ -382,7 +384,7 @@ internal sealed partial class App : Application
         if (IsTest) return;
         try
         {
-            store.Write("preferences", Prefs);
+            store.Write("preferences", Prefs, keepBackup: pendingProfileRemovals.Count == 0);
             SaveSiteStyles();
             SaveHiddenElements();
             if (RecentlyClosedWindows.Dirty)

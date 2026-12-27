@@ -339,6 +339,7 @@ internal sealed partial class BrowserWindow
 
     private async Task<CoreWebView2Profile> StoreProfileAsync(string profile)
     {
+        if (app.IsRetiredProfileStore(profile)) throw new InvalidOperationException("This profile is being deleted.");
         var existing = web.Values.FirstOrDefault(target => !target.Tab.Private && target.RuntimeProfile == profile && target.Core is not null);
         if (existing?.Core is { } core)
         {

@@ -38,6 +38,7 @@ internal sealed partial class App
 
     internal void ActivateProfile(string profile)
     {
+        if (retiredProfiles.Contains(profile)) return;
         if (front is { } current && TryJoinProfile(current, profile)) return;
         foreach (var window in windows.Where(window => !window.PrivateWindow && !window.Transient && !window.IsClosed))
         {

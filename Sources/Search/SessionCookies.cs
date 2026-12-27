@@ -238,7 +238,8 @@ internal sealed partial class App
 
     internal Task RestoreSessionSignIn(CoreWebView2 core, string profile)
     {
-        if (!replaysSessionCookies || !KeepsSessionCookies || core.Profile.IsInPrivateModeEnabled || core.Profile.ProfileName != profile)
+        if (!replaysSessionCookies || !KeepsSessionCookies || IsRetiredProfileStore(profile) ||
+            core.Profile.IsInPrivateModeEnabled || core.Profile.ProfileName != profile)
             return Task.CompletedTask;
         if (!sessionCookieRestores.TryGetValue(profile, out var restore))
             sessionCookieRestores[profile] = restore = Restore();
@@ -254,7 +255,7 @@ internal sealed partial class App
 
     internal void QueueSessionCookieSave(string profile)
     {
-        if (!KeepsSessionCookies || IsExiting || quitting) return;
+        if (!KeepsSessionCookies || IsExiting || quitting || IsRetiredProfileStore(profile)) return;
         var now = DateTimeOffset.UtcNow;
         if (sessionCookieActivity.GetValueOrDefault(profile) > now.AddSeconds(59)) return;
         sessionCookieActivity[profile] = now.AddMinutes(1);
@@ -276,7 +277,7 @@ internal sealed partial class App
     internal bool SavesSignInBeforeDisposing(BrowserWindow owner, TabPage page)
     {
         if (!KeepsSessionCookies || quitting || IsExiting || owner.PrivateWindow || owner.Transient ||
-            page.Tab.Private || page.Core is not { } core || windows.Any(window => !window.IsClosed &&
+            page.Tab.Private || IsRetiredProfileStore(page.RuntimeProfile) || page.Core is not { } core || windows.Any(window => !window.IsClosed &&
                 window.SessionCookiePages().Any(other => other.RuntimeProfile == page.RuntimeProfile))) return false;
 
         var profile = page.RuntimeProfile;
@@ -308,7 +309,7 @@ internal sealed partial class App
     {
         try
         {
-            if (core != null && core.Profile.ProfileName == profile)
+            if (!IsRetiredProfileStore(profile) && core != null && core.Profile.ProfileName == profile)
                 await CookieArchive.Save(core, token);
         }
         catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
@@ -358,6 +359,18 @@ internal sealed partial class App
     {
         try { CookieArchive.Forget(profile); }
         catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
+    }
+
+    private void ForgetProfileArchives(ProfileRemoval removal)
+    {
+        foreach (var name in removal.Stores())
+        {
+            sessionCookieActivity.Remove(name);
+            sessionCookieRestores.Remove(name);
+            // Forget invalidates cookie operations already in flight. Let I/O failures reach the deletion retry.
+            CookieArchive.Forget(name);
+        }
+        if (sessionCookieActivity.Count == 0) sessionCookieTimer?.Stop();
     }
 }
 

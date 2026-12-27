@@ -149,7 +149,8 @@ internal static partial class SmokeTest
                 opened.Add(tucked);
                 Check(last.CurrentProfile == work.Profile && !last.IsTucked && tucked.IsTucked &&
                     last.ProfileMergeId == tucked.ProfileMergeId, "New Window restores the last whole group and its front profile.");
-                Check(app.DeleteOneWindowProfile(last) && last.IsClosed && tucked.IsVisible && tucked.ProfileMergeId == null,
+                app.CloseProfileWindows(new ProfileRemoval(last.CurrentProfile, "Work", []));
+                Check(last.IsClosed && tucked.IsVisible && tucked.ProfileMergeId == null,
                     "Removing the visible profile promotes the remaining member.");
             }
         }

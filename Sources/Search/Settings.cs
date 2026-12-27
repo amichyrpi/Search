@@ -776,7 +776,7 @@ internal sealed partial class WpfSettings : UserControl
                         "Import Arc sidebar", () => browser.ImportSpaces(false)));
                 Section("Spaces and profiles", "rectangle.3.group");
                 Toggle("Spaces", Prefs.UsesSpaces, app.SetSpacesEnabled, "workspaces profiles", rerender: true);
-                if (Found("Profiles new profile space rename order history sign-ins bookmarks")) ProfileRows();
+                if (Found("Profiles new profile space rename delete order history sign-ins bookmarks")) ProfileRows();
                 if (Found("Shared sign-ins signins.manage cookies sessions spaces")) SharedSignInsRow();
                 Toggle("Send links to a space", Prefs.SendsLinksToSpaces, on => { Prefs.SendsLinksToSpaces = on; Render(); },
                     "air traffic control open in space routing default space everything else", Prefs.UsesSpaces);

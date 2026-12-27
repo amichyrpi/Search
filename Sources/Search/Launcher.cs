@@ -48,6 +48,7 @@ internal sealed partial class App
 
     internal void FromLauncher(string profile, string url)
     {
+        if (IsRetiredProfile(profile)) return;
         if (!Address.IsInternal(url) && Prefs.LauncherLittle)
         {
             OpenLittle(url, profile);
@@ -74,6 +75,7 @@ internal sealed class Launcher : Window
     private const double ScreenInset = .18;
     private readonly App app;
     private readonly string profile;
+    internal string Profile => profile;
     private readonly Library? visitLibrary;
     private readonly nint previous;
     private readonly uint previousProcess;
@@ -522,7 +524,7 @@ internal sealed class Launcher : Window
     private void Run(string command)
     {
         Finish();
-        app.RegularWindow(profile).ExecuteCommand(command);
+        if (!app.IsRetiredProfile(profile)) app.RegularWindow(profile).ExecuteCommand(command);
     }
 
     private void Go(string url)

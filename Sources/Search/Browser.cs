@@ -222,7 +222,7 @@ internal sealed partial class BrowserWindow : Window
 
     private void OnClosing(object? sender, CancelEventArgs args)
     {
-        if (savingSignInsOnClose && !app.IsExiting)
+        if (savingSignInsOnClose && !app.IsExiting && !discardingProfile)
         {
             args.Cancel = true;
             return;
@@ -242,7 +242,7 @@ internal sealed partial class BrowserWindow : Window
             forceClose = false;
             args.Cancel = true;
         }
-        if (args.Cancel) return;
+        if (args.Cancel || discardingProfile) return;
         if (!finishingSignInClose && app.SavesSessionSignInsOnClose(this))
         {
             args.Cancel = true;

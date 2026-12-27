@@ -407,6 +407,7 @@ internal sealed partial class BrowserWindow
 
     private async Task ClearBrowsingStoresAsync(string profile, CoreWebView2BrowsingDataKinds kinds)
     {
+        if (closed || app.IsRetiredProfile(profile)) return;
         if (PrivateWindow || Transient)
         {
             await app.RegularWindow(profile).ClearBrowsingStoresAsync(profile, kinds);

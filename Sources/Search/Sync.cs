@@ -169,6 +169,15 @@ public sealed class SyncFolder(string dataPath, SyncEnrollment enrollment)
         finally { File.Delete(temporary); }
     }
 
+    public void ForgetLocalProfile(Guid profile)
+    {
+        if (profile == Personal || !DirectoryAt(Path.Combine(dataPath, "folder-sync")) || !DirectoryAt(PrivateRoot)) return;
+        var path = Path.Combine(PrivateRoot, ProfileScope(profile) + ".json");
+        // Keep the publication revisions so Disconnect can still identify this device's file.
+        if (ReadState(path) is { } state && state.Items.Count != 0)
+            AtomicWrite(path, JsonSerializer.SerializeToUtf8Bytes(state with { Items = [] }, SyncMerge.Json));
+    }
+
     public void Leave()
     {
         var failed = false;
