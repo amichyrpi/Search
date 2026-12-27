@@ -374,6 +374,7 @@ def settings_keywords(_):
         aliases = {
             "downloads.folder": ["Download folder", "Space download folder", "Profile download folder"],
             "clear.history": ["Clear browsing history"],
+            "tabs.numberStays": ["Number shortcuts always stay on the tab"],
             "tabs.shortcuts": ["Show tab numbers while Ctrl+Alt is held"]
         }.get(key, [])
         for alias in (key, label, *aliases):

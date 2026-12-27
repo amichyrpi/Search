@@ -136,6 +136,7 @@ internal sealed partial class WpfSettings : UserControl
         AddressMotion.HoverField(searchFrame, "Hairline");
         DockPanel.SetDock(searchFrame, Dock.Top);
         nav.Children.Add(searchFrame);
+        selection.IsHitTestVisible = false;
         selection.RenderTransform = selectionOffset;
         AutomationProperties.SetAutomationId(selection, "SettingsSelection");
         Design.Use(selection, Border.BackgroundProperty, "Ground");
@@ -361,6 +362,12 @@ internal sealed partial class WpfSettings : UserControl
         icon.Resources["PageInk"] = label.Foreground = brush;
     }
 
+    private static DoubleAnimation QuickFade(double from, double to) => new(from, to, TimeSpan.FromMilliseconds(140))
+    {
+        FillBehavior = FillBehavior.Stop,
+        EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+    };
+
     private void Render()
     {
         searchSettle.Stop();
@@ -398,8 +405,15 @@ internal sealed partial class WpfSettings : UserControl
             AddPageContent(current, "");
             destination = null;
         }
-        var wasVisible = selection.IsVisible;
-        selection.Visibility = searching ? Visibility.Hidden : Visibility.Visible;
+        var wasVisible = selection.IsVisible && selection.GetAnimationBaseValue(OpacityProperty) is 1d;
+        var opacity = searching ? 0d : 1d;
+        if (selection.GetAnimationBaseValue(OpacityProperty) is double goal && goal != opacity)
+        {
+            var from = selection.Opacity;
+            selection.Opacity = opacity;
+            selection.BeginAnimation(OpacityProperty, selection.IsVisible && Design.MotionAllowed
+                ? QuickFade(from, opacity) : null);
+        }
         var y = 0d;
         foreach (FrameworkElement entry in pages.Children)
         {
@@ -895,6 +909,22 @@ internal sealed partial class WpfSettings : UserControl
                 PasswordProofSetting(Found);
                 Toggle("Offer codes from Messages", Prefs.OffersMessageCodes, value => Prefs.OffersMessageCodes = value,
                     "passwords.messages paste copied verification code SMS Phone Link OTP 2FA");
+                if (MatchRow("Offer passkeys"))
+                {
+                    var manage = Design.Button(Design.Text("Manage…"), "Manage Windows passkeys", () =>
+                    {
+                        try { App.OpenSystem("ms-settings:savedpasskeys"); }
+                        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+                        {
+                            message.Text = "Open Accounts in Windows Settings to manage passkeys.";
+                        }
+                    });
+                    // Windows 11 added saved passkey management with the 22H2 Moment 4 update.
+                    manage.IsEnabled = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22631) ||
+                        (Environment.OSVersion.Version.Build == 22621 && Environment.OSVersion.Version.Revision >= 2361);
+                    Row("Offer passkeys", manage, presentation: manage.IsEnabled ? null :
+                        ("person.badge.key", "Windows handles sign-in. Managing saved passkeys requires a newer version of Windows."));
+                }
                 Toggle("Suggest strong passwords", Prefs.GeneratesPasswords, value => Prefs.GeneratesPasswords = value,
                     "passwords.generate generate new password sign up", Prefs.FillsPasswords && Prefs.SavePasswords);
                 Section("Filling in forms", "character.cursor.ibeam");
@@ -1473,17 +1503,28 @@ internal sealed partial class WpfSettings : UserControl
         {
             var show = expandedHelp.Add(title);
             if (!show) expandedHelp.Remove(title);
-            ShowHelp(show);
-            if (show && AddressMotion.Animates(Prefs))
-                explanation.BeginAnimation(OpacityProperty, AddressMotion.Tween(0, 1));
+            ShowHelp(show, animate: Design.MotionAllowed && info.IsVisible);
         }
 
-        void ShowHelp(bool show)
+        void ShowHelp(bool show, bool animate = false)
         {
             info.Content = Symbols.Draw(show ? "info.circle.fill" : "info.circle", "Muted", 10.5);
             AutomationProperties.SetItemStatus(info, show ? "Expanded" : "Collapsed");
-            if (show) labels.Children.Add(explanation);
-            else labels.Children.Remove(explanation);
+            var attached = explanation.Parent == labels;
+            var from = attached ? explanation.Opacity : 0;
+            explanation.BeginAnimation(OpacityProperty, null);
+            if (show && !attached) labels.Children.Add(explanation);
+            if (!animate)
+            {
+                if (!show && attached) labels.Children.Remove(explanation);
+                return;
+            }
+            var fade = QuickFade(from, show ? 1 : 0);
+            if (!show) fade.Completed += (_, _) =>
+            {
+                if (!expandedHelp.Contains(title)) labels.Children.Remove(explanation);
+            };
+            explanation.BeginAnimation(OpacityProperty, fade);
         }
     }
 
@@ -1544,6 +1585,11 @@ internal sealed partial class WpfSettings : UserControl
         {
             var summary = Design.Text(detail, "Muted", 11.5);
             summary.TextWrapping = TextWrapping.Wrap;
+            // Keep the compact two-line summary. The full text remains available at narrow widths.
+            summary.LineHeight = Math.Ceiling(summary.FontFamily.LineSpacing * summary.FontSize);
+            summary.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            summary.MaxHeight = 2 * summary.LineHeight;
+            summary.ToolTip = detail;
             summary.Margin = new Thickness(0, 2, 0, 0);
             labels.Children.Add(summary);
         }

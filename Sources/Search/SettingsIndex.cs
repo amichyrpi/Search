@@ -459,7 +459,7 @@ internal sealed partial class WpfSettings
 
     private void Reveal(Grid? row, FrameworkElement block, Border card)
     {
-        if (row != null) Design.Use(row, Panel.BackgroundProperty, "Wash");
+        if (row != null) Design.Use(row, Panel.BackgroundProperty, "Hover");
         FrameworkElement target = row ?? block;
         _ = Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
         {
@@ -473,7 +473,20 @@ internal sealed partial class WpfSettings
         var clip = (FrameworkElement)card.Child;
         clip.SizeChanged += (_, e) => clip.Clip = new RectangleGeometry(new Rect(e.NewSize), 10, 10);
         var glow = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(1.4) };
-        glow.Tick += (_, _) => { glow.Stop(); row.ClearValue(Panel.BackgroundProperty); };
+        glow.Tick += (_, _) =>
+        {
+            glow.Stop();
+            if (row.IsVisible && Design.MotionAllowed && row.Background is Brush ink)
+            {
+                // Animate a private copy so other hovered rows keep their colour.
+                var highlight = ink.CloneCurrentValue();
+                row.Background = highlight;
+                var fade = QuickFade(highlight.Opacity, 0);
+                fade.Completed += (_, _) => row.ClearValue(Panel.BackgroundProperty);
+                highlight.BeginAnimation(Brush.OpacityProperty, fade);
+            }
+            else row.ClearValue(Panel.BackgroundProperty);
+        };
         glow.Start();
     }
 
@@ -1594,6 +1607,7 @@ internal sealed partial class WpfSettings
         "Address bar commands" => "Type part of a command name in the address field. Select a command to run it from the list.",
         "Shared sign-ins" => "Choose the sites whose sign-ins can follow you across spaces in the same profile.",
         "Fill in sign-ins" => "Click an empty sign-in field on a secure page to choose an account for the site, or choose Fill saved login from the browser menu. WebView2 and extensions manage their own autofill.",
+        "Offer passkeys" => "On supported sites, Windows handles the sign-in prompt. Manage passkeys saved on this device in Windows Settings. Security keys and phones keep their own passkeys.",
         "Offer codes from Messages" => "Copy a verification code, then right-click the code field on a secure page to paste it. Search doesn’t read your messages.",
         "Suggest strong passwords" => "On a sign-up form, you can use the generated password or type your own.",
         "Block ads and trackers" => "You can pause blocking for a particular site if a page stops working.",
@@ -1696,6 +1710,7 @@ internal sealed partial class WpfSettings
         "Correct spelling as you type" => ("\uE8C1", "Allow corrections where both Windows and the site support them"),
         "Show inline predictions" => ("\uE765", "Windows manages suggestions above the cursor on supported keyboards"),
         "Fill in sign-ins" => ("key", "Fill a saved Search account on a secure sign-in page"),
+        "Offer passkeys" => ("person.badge.key", "Sign in with Windows Hello on sites that offer passkeys"),
         "Offer codes from Messages" => ("key", "Right-click a verification field on an HTTPS page to paste a code copied from Phone Link or Messages"),
         "Let coding agents use Search" => ("terminal", "For this session only. Review each site and choose what text to share in an isolated window"),
         "Suggest strong passwords" => ("\uE192", "Right-click an empty new-password field on a secure sign-up form"),

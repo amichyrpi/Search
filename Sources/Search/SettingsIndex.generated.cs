@@ -125,7 +125,7 @@ internal sealed partial class WpfSettings
         new("tabs.switcherBehindFirst", "Ctrl+Tab goes to a link opened behind", "rectangle.stack", "Tabs", "Closing and switching advanced", "tabs.switcherBehindFirst ctrl tab switcher background recent new tab"),
         new("tabs.switcherLeavesOutPins", "The Ctrl+Tab switcher leaves out pinned tabs", "pin.slash", "Tabs", "Closing and switching advanced", "tabs.switcherLeavesOutPins ctrl tab switcher pins pinned exclude"),
         new("tabs.keysLeaveOutPins", "Pins counted by Next Tab, Previous Tab and number shortcuts", "pin.slash", "Tabs", "Closing and switching advanced", "tabs.keysLeaveOutPins next tab previous tab cmd 1 numbers pins pinned rows squares exclude skip tabs.keysPins"),
-        new("tabs.numberStays", "Ctrl+1–9 always stay on the tab", "number", "Tabs", "Closing and switching advanced", "tabs.numberStays cmd 1 numbers toggle go back press again pins"),
+        new("tabs.numberStays", "Ctrl+1–9 always stay on the tab", "number", "Tabs", "Closing and switching advanced", "tabs.numberStays cmd 1 numbers toggle go back press again pins", "Number shortcuts always stay on the tab"),
         new("tabs.sleep", "Sleep tabs you aren't using", "moon.zzz", "Tabs", "Memory", "tabs.sleep memory discard suspend ram tabs.sleep.pace"),
         new("tabs.sleep.selfSaving", "Sleep pages that save by themselves, like Google Docs", "doc.text", "Tabs", "Memory", "tabs.sleep.selfSaving google docs sheets slides autosave typed sleep awake"),
         new("tabs.sleep.dim", "Dim sleeping tabs", "moon", "Tabs", "Memory advanced", "tabs.sleep.dim sleep dim fade inactive suspend"),

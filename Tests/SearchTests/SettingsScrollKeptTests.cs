@@ -91,7 +91,8 @@ internal static partial class SmokeTest
                 Search().Text = query;
                 await WaitForSettingsSearch(window, view, query, token);
                 await ExpectOffset(0, "Search results start at the top without changing the saved section offset.");
-                Check(!selection.IsVisible && VisualChildren(rail).OfType<Button>().Any(item =>
+                for (var i = 0; i < 30 && selection.Opacity > 0; i++) await Task.Delay(15, token);
+                Check(selection.Opacity == 0 && !selection.IsHitTestVisible && VisualChildren(rail).OfType<Button>().Any(item =>
                     AutomationProperties.GetName(item) == "Keyboard & Mouse" &&
                     char.IsDigit(AutomationProperties.GetItemStatus(item).FirstOrDefault())),
                     "Filtering replaces the selected row background with per-section match counts.");

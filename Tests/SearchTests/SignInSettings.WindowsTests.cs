@@ -37,6 +37,9 @@ internal static partial class SmokeTest
                 await Idle(window, token);
             }
             await Show("Passwords");
+            var passkeys = Control<Button>("Manage Windows passkeys");
+            Check(passkeys.IsVisible && (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22631) || passkeys.IsEnabled),
+                "Passwords exposes Windows passkey management independently of saved password filling.");
             await Toggle("Require Windows Hello to fill Search logins", true);
             await Toggle("Fill in sign-ins", false);
             Check(!prefs.FillsPasswords && !Control<CheckBox>("Require Windows Hello to fill Search logins").IsEnabled &&

@@ -144,7 +144,14 @@ internal static partial class SmokeTest
                 WithId<TextBlock>("SettingExplanation").ActualHeight > 0 && prefs.Layout == TabLayout.Sidebar,
                 "The info button explains the layout in place without selecting a different layout.");
             aboutTabs.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(Status(aboutTabs) == "Collapsed" && !Shows(help), "The second press closes the explanation.");
+            aboutTabs.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(180, token);
+            Check(Status(aboutTabs) == "Expanded" && WithId<TextBlock>("SettingExplanation").Opacity == 1,
+                "Reopening an explanation interrupts its dismissal without adding a second copy.");
+            aboutTabs.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(180, token);
+            await Idle(window, token);
+            Check(Status(aboutTabs) == "Collapsed" && !Shows(help), "Closing removes the explanation after the transition.");
             Check(!Shows("Keep the Web Inspector dark") && VisualChildren(WithId<StackPanel>("tabs.layout"))
                 .OfType<CheckBox>().Count() == (prefs.NarrowsToIcons ? 2 : 0),
                 "Icon-only close options live below the four layouts and the inspector starts under Advanced.");
@@ -182,6 +189,8 @@ internal static partial class SmokeTest
             }
             foreach (var (query, label) in new[]
             {
+                ("tabs.numberStays", "Number shortcuts always stay on the tab"),
+                ("WebAuthn", "Offer passkeys"), ("passkeys Windows Hello", "Offer passkeys"),
                 ("Ctrl+Shift+D", "Darken pages that stay light"),
                 ("sync.folder", "Sync devices through a folder"),
                 ("reorder", "Spaces"), ("arrange", "Spaces"), ("order", "Spaces"),
