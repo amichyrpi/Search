@@ -27,9 +27,9 @@ internal sealed partial class App
 
     private void SelectHomeWhenSpacesAreOff(WindowSession session)
     {
-        if (Prefs.UsesSpaces || session.PrivateWindow ||
-            session.Spaces.Find(space => space.Id == session.SpaceId) is not { } selected) return;
-        session.SpaceId = session.Spaces.First(space => space.Profile == selected.Profile).Id;
+        if (Prefs.UsesSpaces || session.PrivateWindow || session.Spaces.Count == 0) return;
+        var selected = session.Spaces.Find(space => space.Id == session.SpaceId) ?? session.Spaces[0];
+        session.SpaceId = session.HomeSpace(selected.Profile).Id;
     }
 }
 
@@ -37,9 +37,15 @@ internal sealed partial class BrowserWindow
 {
     internal IReadOnlyList<Workspace> SpaceRows => browser.Session.Spaces;
 
+    internal Workspace? ProfileDestination(string profile)
+    {
+        var local = SpaceRows.FirstOrDefault(space => App.ProfileName(space.Profile) == profile);
+        return local is null || Prefs.UsesSpaces ? local : browser.Session.HomeSpace(local.Profile);
+    }
+
     internal void ReturnToHomeSpace()
     {
-        var home = SpaceRows.First(space => space.Profile == browser.Space.Profile);
+        var home = browser.Session.HomeSpace(browser.Space.Profile);
         if (home != browser.Space) ChangeSpace(home);
     }
     internal void RefreshSpaceChrome()
@@ -73,7 +79,7 @@ internal sealed partial class BrowserWindow
     private FrameworkElement SpaceSymbol(Workspace space, bool dot, int size = 14, bool tinted = true, string ink = "Muted")
     {
         var glyph = SpaceIcons.FirstOrDefault(icon => icon.Symbol == space.Icon).Glyph ??
-            (space == SpaceRows[0] ? "\uE80F" : "\uE821");
+            (space.IsProfileHome ? "\uE80F" : "\uE821");
         if (dot)
         {
             var mark = new Ellipse { Width = 4, Height = 4 };
@@ -418,6 +424,7 @@ internal sealed partial class BrowserWindow
                 at >= 0 && spaces.Contains(moved);
             End(animate: !reorder);
             if (!reorder) return;
+            browser.Session.EnsureProfileHomes();
             spaces.Remove(moved);
             spaces.Insert(at, moved);
             app.SpacesChanged();

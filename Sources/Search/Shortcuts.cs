@@ -844,7 +844,7 @@ internal sealed partial class BrowserWindow
         {
             var profile = group.Key;
             var name = app.Library(profile).ProfileLabel ?? (profile == "Default" ? "Personal" : group.First().Name);
-            var local = SpaceRows.FirstOrDefault(space => App.ProfileName(space.Profile) == profile);
+            var local = ProfileDestination(profile);
             choices.Add(((profile == CurrentProfile ? "✓  " : "") + name, () =>
             {
                 if (profile == CurrentProfile || app.TryJoinProfile(this, profile)) return;
@@ -963,6 +963,7 @@ internal sealed partial class BrowserWindow
         foreach (var tab in space.Tabs) ReleasePage(tab);
         if (browser.Space == space) ChangeSpace(next);
         browser.Session.Spaces.Remove(space);
+        browser.Session.EnsureProfileHomes();
         app.Fetches.ForgetFolder(space.Id);
         app.SpacesChanged();
         if (!space.SeparateSignIns) return true;

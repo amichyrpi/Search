@@ -71,7 +71,7 @@ internal sealed partial class App
         if (owner == null) return false;
         if (owner.CurrentProfile != profile)
         {
-            var space = owner.SpaceRows.First(item => ProfileName(item.Profile) == profile);
+            var space = owner.ProfileDestination(profile)!;
             return TryJoinProfileSpace(from, space);
         }
         JoinOrShowProfile(from, owner);

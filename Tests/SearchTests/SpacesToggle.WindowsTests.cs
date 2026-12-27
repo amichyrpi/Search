@@ -13,9 +13,9 @@ internal static partial class SmokeTest
         var profile = "Profile-" + Guid.NewGuid().ToString("N");
         var homeTab = new Tab { Name = "Home document", Url = origin + "/space-toggle-home" };
         var awayTab = new Tab { Name = "Parked document", Url = origin + "/space-toggle-away" };
-        var home = new Workspace { Name = "First space", Profile = profile, Tabs = [homeTab], ActiveId = homeTab.Id };
+        var home = new Workspace { IsProfileHome = true, Name = "First space", Profile = profile, Tabs = [homeTab], ActiveId = homeTab.Id };
         var away = new Workspace { Name = "Second space", Profile = profile, Tabs = [awayTab], ActiveId = awayTab.Id };
-        var window = app.OpenWindow(new WindowSession { SpaceId = away.Id, Spaces = [home, away] });
+        var window = app.OpenWindow(new WindowSession { SpaceId = away.Id, Spaces = [away, home] });
         BrowserWindow? reopened = null;
         try
         {
@@ -24,14 +24,14 @@ internal static partial class SmokeTest
             await Toggle(window, false);
             Check(!prefs.UsesSpaces && window.ActiveProfileSpace == home && window.Active == homeTab &&
                 away.Tabs.Contains(awayTab) && window.SpaceRows.Contains(away),
-                "Turning off Spaces returns to the profile's first page and retains the parked tab row.");
+                "Turning off Spaces returns to the profile's moved home and retains the parked tab row.");
 
             await CheckSwitcher(expectAway: false);
 
             var session = window.Capture();
             session.SpaceId = away.Id;
             reopened = app.RestoreOneWindowSessions([session], show: false);
-            Check(reopened?.ActiveProfileSpace.Id == home.Id && reopened.SpaceRows.Any(space => space.Id == away.Id),
+            Check(reopened?.ActiveProfileSpace.Id == home.Id && reopened.SpaceRows[0].Id == away.Id && reopened.ActiveProfileSpace.IsProfileHome,
                 "A session reopened with Spaces off starts in the home space and still retains its other spaces.");
             reopened!.CloseRequested();
             reopened = null;

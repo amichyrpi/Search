@@ -146,7 +146,7 @@
     ],
     "Sources/Search/Profiles.swift": [
       "Partial",
-      "Profiles.cs and RoutingVisuals.WindowsTests.cs support creating, opening, renaming and reordering open profiles. Complete lifecycle management, including deletion and offline profile discovery, remains."
+      "Profiles.cs supports create, open, rename, reordering and deletion. ProfileRemoval.WindowsTests.cs verifies WebView2 store removal and retry. Closed profiles still need durable discovery."
     ],
     "Sources/Search/TabSwitcher.swift": [
       "Partial",
@@ -218,11 +218,11 @@
     ],
     "Sources/Search/BookmarksFile.swift": [
       "Partial",
-      "BookmarksFile.cs adds folder management, scoped search, address editing, folder memory and all-tabs snapshots. Outline drag and complete file workflows remain."
+      "BookmarksFile.cs adds scoped search, address editing, folder memory, all-tab snapshots, F2 and drag destinations. BookmarksTests.cs checks before, after, inside and root moves. Physical dragging remains."
     ],
     "Sources/Search/BookmarksExport.swift": [
-      "Partial",
-      "BookmarksExport.cs provides atomic HTML output and profile-specific recovery with five copies. ZIP and folder discovery require additional Windows checks."
+      "Verified",
+      "BookmarksExportTests.cs verifies atomic export, localized ZIP and directory import, UTF-8 escaping, Chromium and Firefox round trips, replacement and Undo, five backup copies, and a 5,000-entry tree."
     ],
     "Sources/Search/History.swift": [
       "Partial",
@@ -670,11 +670,11 @@
     ],
     "Sources/Search/FolderPeek.swift": [
       "Partial",
-      "PreviewCard.WindowsTests.cs covers image crops, inactive windows, folder recency, scrolling and click-through. Physical pointer dwell across displays remains."
+      "PreviewCard.WindowsTests.cs and HoverPointer.WindowsTests.cs cover dwell, handoff, inactive windows, folder recency, nested rows, scrolling and click-through. Physical crossing between mixed-DPI displays remains."
     ],
     "Sources/Search/PinPreview.swift": [
       "Partial",
-      "PreviewCard.WindowsTests.cs covers image crops, inactive windows, folder recency, scrolling and click-through. Physical pointer dwell across displays remains."
+      "PreviewCard.WindowsTests.cs and HoverPointer.WindowsTests.cs cover dwell, handoff, inactive windows, folder recency, nested rows, scrolling and click-through. Physical crossing between mixed-DPI displays remains."
     ],
     "Tests/SearchTests/UnreadTests.swift": [
       "Verified",
@@ -682,11 +682,11 @@
     ],
     "Tests/SearchTests/PinPreviewTests.swift": [
       "Partial",
-      "`PinPreviewTests.cs` and `WindowsPinsSmoke.cs` cover mailbox parsing, defaults, live and suspended pages, private tabs and settings lookup. Pointer dismissal scenarios remain."
+      "`PinPreviewTests.cs` and `WindowsPinsSmoke.cs` cover mailbox parsing, defaults, live and suspended pages, private tabs and settings lookup. HoverPointer.WindowsTests.cs exercises speaker, keyboard and wheel events. Explicit foreign anchor checks remain."
     ],
     "Tests/SearchTests/GroupPeekTests.swift": [
-      "Partial",
-      "`GroupPeekTests.cs` checks enabled, collapsed, removed, nested, top layout, recency and ties. Renaming and foreground window scenarios remain."
+      "Verified",
+      "GroupPeekTests.cs covers recency, ties, removed and nested groups. HoverPointer.WindowsTests.cs exercises rename refusal, foreground changes, and folded selection in sidebar and top layouts."
     ],
     "Tests/SearchTests/PinSpeakerTests.swift": [
       "Partial",
@@ -1774,7 +1774,7 @@
     ],
     "Tests/SearchTests/ProfilesTests.swift": [
       "Partial",
-      "The desktop routing fixture moves a profile down and back, verifies chooser order and keeps the current profile. Deletion, legacy files and home-space migration still need equivalence."
+      "ProfilesTests.cs checks older personal sessions, profile-specific home, reorder, duplicate markers and fallback after removal. SpacesToggle.WindowsTests.cs checks moved home on restart. RoutingVisuals.WindowsTests.cs and ProfileRemoval.WindowsTests.cs cover reordering and deletion. Additional profile lifecycle cases remain."
     ],
     "Tests/SearchTests/SplitKeyTests.swift": [
       "Verified",
@@ -1919,6 +1919,50 @@
     "Tests/SearchTests/MenuBarOverPageTests.swift": [
       "Verified",
       "MenuBarOverPageTests.cs checks the v1.0.30 preference key, default and inset. MenuBarOverPage.WindowsTests.cs checks Settings search, the native reveal and both viewport effects in a live window."
+    ],
+    "Sources/DevToolsFull/DeveloperConsoleLogic.swift": [
+      "Partial",
+      "DeveloperConsoleLogic.cs and DevToolsFullTests.cs cover part of the panel. Bounded command history, consecutive deduplication and separate private histories."
+    ],
+    "Sources/DevToolsFull/DeveloperConsoleObjects.swift": [
+      "Partial",
+      "DeveloperConsoleObjects.cs and DevToolsFullTests.cs cover part of the panel. JavaScript special numbers, object previews, exceptions and text formatting."
+    ],
+    "Sources/DevToolsFull/DeveloperConsoleView.swift": [
+      "Partial",
+      "DeveloperConsoleView.cs and DevToolsFullTests.cs cover part of the panel. Command recall, edits and draft restoration with the arrow keys."
+    ],
+    "Sources/DevToolsFull/DeveloperToolsSessionTypes.swift": [
+      "Partial",
+      "DeveloperToolsSessionTypes.cs and DevToolsFullTests.cs cover part of the panel. Request records track status, cache, failure, transfer size and duration."
+    ],
+    "Sources/DevToolsFull/DeveloperNetworkColumns.swift": [
+      "Partial",
+      "DeveloperNetworkColumns.cs and DevToolsFullTests.cs cover part of the panel. Stable numeric sorting and dynamic request and response header columns."
+    ],
+    "Sources/DevToolsFull/DeveloperNetworkCookies.swift": [
+      "Partial",
+      "DeveloperNetworkCookies.cs and DevToolsFullTests.cs cover part of the panel. Sent and received cookie filters including folded Set-Cookie with Expires."
+    ],
+    "Sources/DevToolsFull/DeveloperNetworkDetails.swift": [
+      "Partial",
+      "DeveloperNetworkDetails.cs and DevToolsFullTests.cs cover part of the panel. Selected request headers, response headers and referrer policy."
+    ],
+    "Sources/DevToolsFull/DeveloperNetworkFilter.swift": [
+      "Partial",
+      "DeveloperNetworkFilter.cs and DevToolsFullTests.cs cover part of the panel. URL text, regular expressions, keyed filters, negation and inversion."
+    ],
+    "Sources/DevToolsFull/DeveloperNetworkTools.swift": [
+      "Partial",
+      "DeveloperNetworkTools.cs and DevToolsFullTests.cs cover part of the panel. Redirect hops, early and late header events, 304 responses, failures and clear during redirect."
+    ],
+    "Sources/DevToolsFull/DeveloperNetworkView.swift": [
+      "Partial",
+      "DeveloperNetworkView.Windows.cs and DevToolsFullTests.cs cover part of the panel. Windows Web Inspector request list with filtering, details and column choices."
+    ],
+    "Tests/SearchTests/DevTools/DevToolsFullTests.swift": [
+      "Partial",
+      "DevToolsFullTests.cs checks console objects and history, network events, redirects, header merging, filters and sorting. Other panels and HAR remain."
     ]
   },
   "settings": {
@@ -2264,11 +2308,11 @@
     ],
     "spaces": [
       "Verified",
-      "SpacesToggle.WindowsTests.cs exercises the setting, switches windows to the first space in their profile and retains parked tabs across disable, enable and session restore. Ctrl+K excludes parked spaces with Spaces off. WindowsSpacesSmoke.cs covers the enabled controls and shortcuts."
+      "SpacesToggle.WindowsTests.cs exercises the setting, switches windows to the recorded home even after reordering and retains parked tabs across disable, enable and session restore. Ctrl+K excludes parked spaces with Spaces off. WindowsSpacesSmoke.cs covers the enabled controls and shortcuts."
     ],
     "profiles": [
       "Partial",
-      "Profiles can be created, opened, renamed and reordered. The routing fixture checks reordering and profile isolation. Deleting a profile with all its local data remains open."
+      "Creation, switching, renaming and reordering are implemented. ProfileRemoval.WindowsTests.cs exercises deletion of both regular and isolated sign-in stores, archive locks and retained profiles. Discovery after clearing history remains."
     ],
     "profiles.extensions": [
       "Partial",
@@ -2491,16 +2535,16 @@
       "`UnreadTests.cs` checks parsing. `WindowsPinsSmoke.cs` looks up the control and checks a background WebView2 title updates the badge."
     ],
     "pins.preview": [
-      "Partial",
-      "PreviewCard.WindowsTests.cs checks enablement, cropping, preserved focus and click-through in native windows. Physical pointer timing remains."
+      "Verified",
+      "PreviewCard.WindowsTests.cs and HoverPointer.WindowsTests.cs passed on the Windows desktop. Default pin cards, saved opt-out, 600 ms dwell, quick handoff, speaker click and wheel dismissal."
     ],
     "tabs.preview": [
-      "Partial",
-      "The setting extends previews to loose tabs and folded lists. PreviewCard.WindowsTests.cs checks the gates. Mixed-monitor pointer transitions remain."
+      "Verified",
+      "PreviewCard.WindowsTests.cs and HoverPointer.WindowsTests.cs passed on the Windows desktop. Settings persistence, active and split pane exclusions, loose rows, right sidebar tiles and nested previews in the top layout."
     ],
     "pins.folderPeek": [
-      "Partial",
-      "GroupPeekTests.cs and PreviewCard.WindowsTests.cs check direct child recency, scrolling and folded selection. Live folder pointer transitions remain."
+      "Verified",
+      "PreviewCard.WindowsTests.cs and HoverPointer.WindowsTests.cs passed on the Windows desktop. Folded folders and groups, dwell, crossing grace, successive headings, unload, rename, deactivation and click without unfolding."
     ],
     "tabs.groupCommandLinks": [
       "Verified",
@@ -3126,7 +3170,7 @@
     ],
     "Pins, folders, and tab groups": [
       "Partial",
-      "WindowsPinsSmoke.cs covers links, script openers, redirects and close policy. IconBackdrop.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover replacement icons, group undo and folder moves. Further pointer and preview checks remain. ColumnMenu.WindowsTests.cs checks the empty-area menu and space-to-folder conversion; SplitControlsTests.cs checks pinned split rows and tiles."
+      "WindowsPinsSmoke.cs covers links, script openers, redirects and close policy. IconBackdrop.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover replacement icons, group undo and folder moves. HoverPointer.WindowsTests.cs checks native dwell, nested previews and speaker clicks. Mixed-monitor pointer transitions remain. ColumnMenu.WindowsTests.cs checks the empty-area menu and space-to-folder conversion; SplitControlsTests.cs checks pinned split rows and tiles."
     ],
     "Split View with up to four pages": [
       "Partial",
@@ -3138,7 +3182,7 @@
     ],
     "Spaces, profiles and routing": [
       "Partial",
-      "WindowsSpacesSmoke.cs covers live reuse, space controls, dragging, independent sign-ins, external link prompts, parked pins and history. ColumnMenu.WindowsTests.cs exercises bookmarks conversion in both directions and checks that WebView2 deletes an unused separate sign-in store. Sharing an entire split across spaces and deleting a whole profile remain incomplete."
+      "WindowsSpacesSmoke.cs covers live reuse, space controls, dragging, independent sign-ins, external link prompts, parked pins and history. ColumnMenu.WindowsTests.cs exercises bookmarks conversion in both directions and checks that WebView2 deletes an unused separate sign-in store. ProfileRemoval.WindowsTests.cs verifies whole-profile deletion. Sharing a whole split across spaces remains incomplete."
     ],
     "Arc sidebar and Zen current session imports": [
       "Verified",
@@ -3146,7 +3190,7 @@
     ],
     "Bookmarks and bookmark HTML export/import": [
       "Partial",
-      "HTML round trips, replacement and recovery, welcome import, native page commands, sidebar folders, toolbar overflow and keyboard focus are tested. The dropdown, toolbar and manager share bookmark actions. External browser workflows remain."
+      "BookmarksExportTests.cs verifies Chromium, Firefox, localized Safari ZIP, replacement, recovery and large trees. BookmarksVisuals.WindowsTests.cs and BookmarkBar tests check menus, folders, toolbar overflow and focus. Physical manager drags and live third-party dialogs remain."
     ],
     "History and recently closed": [
       "Verified",

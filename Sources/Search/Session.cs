@@ -88,6 +88,8 @@ public sealed partial class Workspace
     [JsonConverter(typeof(SpaceStrengthConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public SpaceStrength Strength { get; set; }
     public string Profile { get; set; } = "Default";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsProfileHome { get; set; }
     public List<string> LandHere { get; set; } = [];
     public List<Tab> Tabs { get; set; } = [];
     public List<TabGroup> Groups { get; set; } = [];
@@ -104,7 +106,7 @@ public sealed partial class Workspace
         var ids = visible.Select(tab => tab.Id).ToHashSet();
         return new Workspace
         {
-            Id = Id, Name = Name, Profile = Profile, Color = Color, Icon = Icon, Gradient = Gradient, Strength = Strength,
+            Id = Id, Name = Name, Profile = Profile, IsProfileHome = IsProfileHome, Color = Color, Icon = Icon, Gradient = Gradient, Strength = Strength,
             LandHere = LandHere, Tabs = visible, Groups = Groups,
             DefaultTwinSpace = DefaultTwinSpace, SeparateSignIns = SeparateSignIns,
             ActiveId = ActiveId is Guid selected && ids.Contains(selected) ? selected : visible.FirstOrDefault()?.Id,
@@ -192,6 +194,28 @@ public sealed partial class WindowSession
     public double Height { get; set; } = 790;
     public bool Maximized { get; set; }
 
+    private static readonly Guid PersonalHome = new("00000000-0000-0000-0000-000000000001");
+
+    // Earlier Windows sessions had no home marker. Profile creation used the
+    // first space's ID for the profile key. Preserve the order the user chose.
+    private static Workspace ResolveHome(IEnumerable<Workspace> members) =>
+        members.FirstOrDefault(space => space.IsProfileHome) ??
+        members.FirstOrDefault(space => space.Profile == "Default" ? space.Id == PersonalHome :
+            string.Equals(space.Profile, $"Profile-{space.Id:N}", StringComparison.OrdinalIgnoreCase)) ??
+        members.First();
+
+    public Workspace HomeSpace(string profile) =>
+        ResolveHome(Spaces.Where(space => space.Profile == profile));
+
+    public void EnsureProfileHomes()
+    {
+        foreach (var members in Spaces.GroupBy(space => space.Profile))
+        {
+            var home = ResolveHome(members);
+            foreach (var space in members) space.IsProfileHome = space == home;
+        }
+    }
+
     public static IEnumerable<WindowSession> AtLaunch(IEnumerable<WindowSession> saved, Preferences prefs)
     {
         if (!prefs.RestoreSession) yield break;
@@ -262,6 +286,7 @@ public sealed partial class Browser(WindowSession session, Preferences prefs)
     {
         if (Session.Spaces.Count == 0)
             Session.Spaces.Add(new Workspace());
+        Session.EnsureProfileHomes();
         if (!Session.Spaces.Exists(space => space.Id == Session.SpaceId))
             Session.SpaceId = Session.Spaces[0].Id;
         foreach (var space in Session.Spaces)
@@ -656,6 +681,7 @@ public sealed partial class Browser(WindowSession session, Preferences prefs)
         if (separateProfile)
             space.Profile = "Profile-" + space.Id.ToString("N");
         Session.Spaces.Add(space);
+        Session.EnsureProfileHomes();
         SwitchSpace(space);
         return space;
     }

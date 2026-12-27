@@ -221,7 +221,11 @@ internal static partial class SmokeTest
 
         async Task Away()
         {
+            var previous = Mouse.DirectlyOver;
             Move(window!.PointToScreen(new Point(window.ActualWidth / 2, window.ActualHeight * .8)));
+            if (previous is DependencyObject visual && Window.GetWindow(visual) == window &&
+                VisualChildren(window).OfType<Button>().Any(button => button.IsMouseOver))
+                await Until(() => Mouse.DirectlyOver != previous, "The pointer leaves the previous heading.");
             await Idle(window, token);
         }
 

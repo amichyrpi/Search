@@ -149,7 +149,11 @@ let package = Package(
             name: "DevToolsFull",
             dependencies: ["SearchPluginAPI"],
             path: "Sources/DevToolsFull",
-            exclude: ["package.json"] + sharedWindows + windowsCandidates(in: "Sources/DevToolsFull"),
+            exclude: ["package.json", "DeveloperConsoleLogic.cs", "DeveloperConsoleObjects.cs",
+                      "DeveloperConsoleView.cs", "DeveloperNetworkColumns.cs", "DeveloperNetworkCookies.cs",
+                      "DeveloperNetworkDetails.cs", "DeveloperNetworkFilter.cs", "DeveloperNetworkTools.cs",
+                      "DeveloperNetworkView.Windows.cs", "DeveloperToolsSessionTypes.cs"]
+                + sharedWindows + windowsCandidates(in: "Sources/DevToolsFull"),
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
@@ -285,7 +289,7 @@ let package = Package(
                       "FrameZoomTests.cs",
                       "OwnPageZoomTests.cs", "PageZoomTests.cs",
                       "InWindowFullScreenTests.cs", "FullScreenEscapeTests.cs",
-                      "ProfileRemovalTests.cs", "ProfileRemoval.WindowsTests.cs", "SessionCookiesTests.cs", "SiteDataReload.WindowsTests.cs",
+                      "DevTools/DevToolsFullTests.cs", "ProfilesTests.cs", "ProfileRemovalTests.cs", "ProfileRemoval.WindowsTests.cs", "SessionCookiesTests.cs", "SiteDataReload.WindowsTests.cs",
                       "LinkChooserPanelTests.cs", "LinkChooserTests.cs",
                       "CapturePageTests.cs", "CaptureGeometryTests.cs",
                       "WebmailRoutingTests.cs", "WebmailTests.cs", "BrowserRegistrationTests.cs",

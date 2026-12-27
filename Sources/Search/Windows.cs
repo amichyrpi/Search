@@ -27,7 +27,7 @@ internal sealed partial class App
             closedWindows.Remove(kept);
             kept.FreshOnReopen = Prefs.StartsFresh;
             if (!kept.Spaces.Any(space => space.Profile == profile && space.Id == kept.SpaceId))
-                kept.SpaceId = kept.Spaces.First(space => space.Profile == profile).Id;
+                kept.SpaceId = kept.HomeSpace(profile).Id;
         }
         if (kept != null) SelectHomeWhenSpacesAreOff(kept);
         return OpenWindow(kept ?? new WindowSession { Spaces = [new Workspace { Profile = profile }] });
@@ -42,7 +42,7 @@ internal sealed partial class App
         if (front is { } current && TryJoinProfile(current, profile)) return;
         foreach (var window in windows.Where(window => !window.PrivateWindow && !window.Transient && !window.IsClosed))
         {
-            var space = window.SpaceRows.FirstOrDefault(space => ProfileName(space.Profile) == profile);
+            var space = window.ProfileDestination(profile);
             if (space == null) continue;
             ShowOneWindowSpace(window, space);
             return;
