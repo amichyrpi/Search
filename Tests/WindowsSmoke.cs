@@ -208,6 +208,7 @@ internal static partial class SmokeTest
             await ExerciseFind(window, baseUrl, timeout.Token);
             await ExerciseFindBar(window, baseUrl, timeout.Token);
             await ExercisePageCapture(app, baseUrl, timeout.Token);
+            await ExercisePdfExport(app, baseUrl, timeout.Token);
             await ExerciseFullScreen(app, baseUrl, timeout.Token);
             await ExerciseFullScreenHelm(app, timeout.Token);
             await ExerciseMenuBarOverPage(app, baseUrl, timeout.Token);
@@ -256,6 +257,7 @@ internal static partial class SmokeTest
             await ExerciseUpdater();
             await ExerciseUpdateNotice(app, timeout.Token);
             await ExerciseWebTyping(app, baseUrl, timeout.Token);
+            await ExerciseCompositionReturn(app, baseUrl, timeout.Token);
             await ExerciseStrongPasswords(app, timeout.Token);
             await ExerciseSignInSettings(app, timeout.Token);
             await ExercisePasswordProof(app, timeout.Token);

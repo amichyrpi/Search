@@ -30,7 +30,7 @@
     <Compile Include="Browser.TabCommands.cs;Browser.TabHistory.Windows.cs;Sharing.cs" />
     <Compile Include="Tab.Markdown.cs" />
     <Compile Include="AutoScroll.cs;ModernKeys.Windows.cs;WheelGlide.Windows.cs" />
-    <Compile Include="PageFind.Windows.cs;Find.cs;FindIndicator.cs;Webmail.Views.cs" />
+    <Compile Include="PDFUnclip.Windows.cs;PageFind.Windows.cs;Find.cs;FindIndicator.cs;Webmail.Views.cs" />
     <Compile Include="CapturePage.cs;CaptureSelection.cs" />
     <Compile Include="LinkChooserPanel.cs;Tracking.Windows.cs" />
     <Compile Include="InWindowFullScreen.cs;FullScreenReturn.cs;FullScreenLights.cs;Tab.Zoom.Windows.cs;TabShortcutHint.cs" />

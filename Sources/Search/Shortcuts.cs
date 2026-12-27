@@ -986,16 +986,21 @@ internal sealed partial class BrowserWindow
         var address = target?.Source?.AbsoluteUri;
         var dialog = new SaveFileDialog { FileName = "Search.pdf", Filter = "PDF document|*.pdf", DefaultExt = ".pdf" };
         if (dialog.ShowDialog(this) != true) return;
+        if ((target?.Core ?? CurrentMarkdown?.PreviewCore) != core || target?.Source?.AbsoluteUri != address)
+        {
+            Status("The page changed. Choose Save as PDF again.");
+            return;
+        }
         try
         {
-            if (await core.PrintToPdfAsync(dialog.FileName))
+            if (await PdfExport.Save(core, dialog.FileName))
             {
                 DownloadMark.Apply(dialog.FileName);
                 app.Fetches.Saved(this, profile, isPrivate, dialog.FileName, address);
             }
             else Status("The page couldn't be saved as PDF.");
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException) { Status(error.Message); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException or InvalidOperationException or OperationCanceledException or ArgumentException) { Status(error.Message); }
     }
 }
 
