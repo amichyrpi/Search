@@ -11,10 +11,8 @@ internal sealed partial class BrowserWindow
     // unless the user also opts in to showing glass through transparent sites.
     internal bool GlassActive { get; private set; }
     internal bool PagesOnGlass { get; private set; }
-    internal bool UsesSdkAcrylic => sdkAcrylic != null;
     private Grid? glassSurface;
     private (bool requested, bool dark, GlassStyle style)? backdrop;
-    private DesktopAcrylic? sdkAcrylic;
     private bool systemBackdrop;
     private bool glassRefreshPending;
 
@@ -22,11 +20,8 @@ internal sealed partial class BrowserWindow
     {
         if (PresentationSource.FromVisual(this) is not HwndSource source) return;
         source.AddHook(GlassSettingsChanged);
-        Activated += (_, _) => sdkAcrylic?.UpdateActivation(true);
-        Deactivated += (_, _) => sdkAcrylic?.UpdateActivation(false);
         Closed += (_, _) =>
         {
-            RemoveSdkAcrylic();
             if (!source.IsDisposed) source.RemoveHook(GlassSettingsChanged);
         };
     }
@@ -100,22 +95,20 @@ internal sealed partial class BrowserWindow
         const int SystemBackdropType = 38;
         const int NoBackdrop = 1;
         const int DwmDesktopAcrylic = 3;
-        var wasAccent = GlassActive && !systemBackdrop && sdkAcrylic == null;
-        if (!enabled) RemoveSdkAcrylic();
+        var wasAccent = GlassActive && !systemBackdrop;
         if (!enabled && systemBackdrop) Set(SystemBackdropType, NoBackdrop);
         if (enabled && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
         {
             // Extend the WPF frame so its transparent client can show the material.
             SetGlassFrame(WindowChrome.GlassFrameCompleteThickness);
             Set(ImmersiveDarkMode, dark ? 1 : 0);
-            if (sdkAcrylic is { } acrylic) acrylic.UpdateTheme(dark);
-            else sdkAcrylic = DesktopAcrylic.TryAttach(source.Handle, dark, IsActive);
-            if (sdkAcrylic != null && systemBackdrop) Set(SystemBackdropType, NoBackdrop);
-            systemBackdrop = sdkAcrylic == null && Set(SystemBackdropType, DwmDesktopAcrylic);
+            // DWM composites this behind WPF. A DesktopWindowTarget on the
+            // same HWND can cover the entire client, including the WebView.
+            systemBackdrop = Set(SystemBackdropType, DwmDesktopAcrylic);
         }
         else systemBackdrop = false;
 
-        GlassActive = sdkAcrylic != null || systemBackdrop;
+        GlassActive = systemBackdrop;
         if (wasAccent && (!enabled || GlassActive)) SetBlur(source.Handle, false, dark, style);
         if (enabled && !GlassActive)
         {
@@ -134,12 +127,6 @@ internal sealed partial class BrowserWindow
 
         bool Set(int attribute, int option) =>
             SetBackdropAttribute(source.Handle, attribute, ref option, sizeof(int)) >= 0;
-    }
-
-    private void RemoveSdkAcrylic()
-    {
-        sdkAcrylic?.Dispose();
-        sdkAcrylic = null;
     }
 
     private void SetGlassFrame(Thickness margins)

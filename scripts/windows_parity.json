@@ -2224,7 +2224,7 @@
     ],
     "window.glass.style": [
       "Partial",
-      "Windows App SDK desktop acrylic with a DWM fallback. GlassSettings.WindowsTests.cs covers both choices and persistence. Liquid uses custom sheen and lighter tint. Apple’s refraction differs."
+      "Windows draws desktop acrylic behind the WPF and WebView2 content using DWM. GlassSettings.WindowsTests.cs covers both choices and persistence. Glass.WindowsTests.cs checks composited sidebar and web pixels on an interactive desktop. Liquid uses custom sheen and lighter tint. Apple’s refraction differs."
     ],
     "window.glass.clear": [
       "Verified",

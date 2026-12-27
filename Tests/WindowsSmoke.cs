@@ -137,10 +137,8 @@ internal static partial class SmokeTest
                 await ExerciseGlassSettings(app, timeout.Token);
                 await ExerciseGlass(app, baseUrl, timeout.Token);
                 await ExerciseWindowCorners(app, timeout.Token);
-                var requiredSdk = Environment.GetEnvironmentVariable("SEARCH_REQUIRE_WINUI_GLASS") == "1";
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                    "PASS glass, WebView2 transparency, custom caption hit testing and window frame restoration." +
-                    (requiredSdk ? "\nPASS Windows App SDK desktop acrylic, theme change and full-screen reattachment." : ""));
+                    "PASS glass, theme changes, WebView2 transparency, custom caption hit testing and window frame restoration.");
             }
             finally
             {
