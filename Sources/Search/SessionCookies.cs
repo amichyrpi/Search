@@ -136,9 +136,7 @@ internal sealed class SessionCookieArchive(string dataPath)
             var cookies = reply.RootElement.GetProperty("cookies");
             foreach (var item in cookies.EnumerateArray())
             {
-                if (item.GetProperty("session").ValueKind != JsonValueKind.True ||
-                    item.TryGetProperty("partitionKey", out _) ||
-                    item.TryGetProperty("partitionKeyOpaque", out var opaque) && opaque.ValueKind == JsonValueKind.True) continue;
+                if (item.GetProperty("session").ValueKind != JsonValueKind.True || Partitioned(item)) continue;
                 var cookie = new Cookie(item.GetProperty("name").GetString() ?? "", item.GetProperty("value").GetString() ?? "",
                     item.GetProperty("domain").GetString() ?? "", item.GetProperty("path").GetString() ?? "/",
                     item.GetProperty("secure").GetBoolean(), item.GetProperty("httpOnly").GetBoolean(),
@@ -183,10 +181,14 @@ internal sealed class SessionCookieArchive(string dataPath)
         var age = DateTimeOffset.UtcNow - snapshot.Saved;
         if (!Fresh(age)) { Forget(name); return; }
         written[name] = snapshot;
-        var existing = await profile.CookieManager.GetCookiesAsync(null).WaitAsync(token);
-        var present = existing.ToLookup(cookie => cookie.Name, StringComparer.Ordinal);
+        // A partitioned cookie can have the same name and scope as a saved
+        // unpartitioned cookie. Only an unpartitioned cookie can supersede it.
+        using var existing = await ReadStoreCookies(core, token);
+        var present = existing.RootElement.GetProperty("cookies").EnumerateArray().Where(item => !Partitioned(item))
+            .ToLookup(item => item.GetProperty("name").GetString(), StringComparer.Ordinal);
         var cookies = snapshot.Cookies.Where(cookie => cookie.Address != null &&
-            !present[cookie.Name].Any(current => Overlaps(cookie, current.Domain, current.Path)))
+            !present[cookie.Name].Any(current =>
+                Overlaps(cookie, current.GetProperty("domain").GetString()!, current.GetProperty("path").GetString()!)))
             .Select(cookie => cookie.ToRequest()).ToArray();
         if (cookies.Length == 0 || version != versions.GetValueOrDefault(name)) return;
         foreach (var batch in cookies.Chunk(128))
@@ -197,6 +199,13 @@ internal sealed class SessionCookieArchive(string dataPath)
                 .WaitAsync(token);
         }
     }
+
+    internal static async Task<JsonDocument> ReadStoreCookies(CoreWebView2 core, CancellationToken token = default) =>
+        JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Network.getAllCookies", "{}").WaitAsync(token));
+
+    internal static bool Partitioned(JsonElement item) =>
+        item.TryGetProperty("partitionKey", out _) ||
+        item.TryGetProperty("partitionKeyOpaque", out var opaque) && opaque.ValueKind == JsonValueKind.True;
 
     private static bool Accepts(CoreWebView2Profile profile) =>
         !profile.IsInPrivateModeEnabled && Supported(profile.ProfileName);
@@ -458,6 +467,30 @@ internal sealed partial class App
     {
         try { CookieArchive.Forget(profile); }
         catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
+    }
+
+    internal void ForgetSharedSignInCookieCopy(string store, string site)
+    {
+        if (!IsRetiredProfileStore(store)) CookieArchive.ForgetSite(store, site);
+    }
+
+    internal async Task SaveSharedSignInCookieCopy(CoreWebView2 core, string site)
+    {
+        var profile = core.Profile;
+        if (profile.IsInPrivateModeEnabled || IsRetiredProfileStore(profile.ProfileName)) return;
+        var store = profile.ProfileName;
+        // An inactive store has no page for the regular save timer to poll.
+        // Invalidate captures that may have started before this copy finished.
+        ForgetSharedSignInCookieCopy(store, site);
+        if (!KeepsSessionCookies || IsExiting || quitting) return;
+        using var limit = new CancellationTokenSource(CookieRestoreSessions.CloseLimit);
+        try
+        {
+            await sessionCookieSaves.WaitAsync(limit.Token);
+            try { await SaveSessionSignInPage(core, store, limit.Token); }
+            finally { sessionCookieSaves.Release(); }
+        }
+        catch (OperationCanceledException) { }
     }
 
     private void ForgetProfileArchives(ProfileRemoval removal)

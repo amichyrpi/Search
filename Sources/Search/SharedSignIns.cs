@@ -35,17 +35,21 @@ public static class SharedSignIns
         return Registrable.Domain(host, Registrable.PublicSuffix);
     }
 
-    // On first enable prefer the chosen space. On later visits a transition
-    // to an empty jar is a sign-out, not a reason to resurrect an older login.
-    public static string Source(IReadOnlyDictionary<string, string> snapshots, string primary, string preferred,
-        string? last, bool enabling)
+    // On first enable prefer the chosen space. On later visits only confirmed
+    // replicas can publish changes. The profile breaks ties within one poll.
+    public static string? Source(IReadOnlyDictionary<string, string> snapshots, string primary, string preferred,
+        string? last, bool enabling, IReadOnlySet<string>? confirmed = null)
     {
         if (enabling)
         {
             if (snapshots.TryGetValue(preferred, out var here) && here.Length > 0) return preferred;
+            if (snapshots[primary].Length > 0) return primary;
             return snapshots.FirstOrDefault(pair => pair.Value.Length > 0).Key ?? primary;
         }
-        if (last == null || snapshots[primary] != last) return primary;
-        return snapshots.FirstOrDefault(pair => pair.Value != last).Key ?? primary;
+        if (last == null || CanPublish(primary) && snapshots[primary] != last) return primary;
+        return snapshots.FirstOrDefault(pair => CanPublish(pair.Key) && pair.Value != last).Key
+            ?? snapshots.FirstOrDefault(pair => pair.Value == last).Key;
+
+        bool CanPublish(string store) => confirmed == null || confirmed.Contains(store);
     }
 }

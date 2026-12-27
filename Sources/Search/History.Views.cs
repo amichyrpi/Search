@@ -74,12 +74,13 @@ internal sealed partial class App
         Save();
     }
 
-    private IEnumerable<Workspace> ProfileSpaces(string profile) => windows
+    internal IEnumerable<Workspace> ProfileSpaces(string profile) => windows
         .Where(window => !window.PrivateWindow && !window.Transient && !window.IsClosed)
         .SelectMany(window => window.SpaceRows)
         .Concat(closedWindows.Concat(RecentlyClosedWindows.Entries.Select(entry => entry.Session))
             .SelectMany(OneWindow.Members).SelectMany(window => window.Spaces))
-        .Where(space => ProfileName(space.Profile) == profile);
+        .Where(space => ProfileName(space.Profile) == profile)
+        .DistinctBy(space => space.Id);
 
     internal string[] BrowsingDataStores(string profile) => ProfileSpaces(profile)
         .Select(space => space.SignInStore(profile)).Prepend(profile).Distinct(StringComparer.Ordinal).ToArray();

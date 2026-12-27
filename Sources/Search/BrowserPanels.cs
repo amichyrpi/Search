@@ -373,18 +373,21 @@ internal sealed partial class BrowserWindow
         bool Allowed() => !IsClosed && !app.IsExiting && !app.IsRetiredProfileStore(profile) && isCurrent();
     }
 
-    private async Task<CoreWebView2Profile> StoreProfileAsync(string profile)
+    private async Task<CoreWebView2Profile> StoreProfileAsync(string profile) =>
+        (await StoreCoreAsync(profile)).Profile;
+
+    private async Task<CoreWebView2> StoreCoreAsync(string profile)
     {
         if (app.IsRetiredProfileStore(profile)) throw new InvalidOperationException("This profile is being deleted.");
         var existing = web.Values.FirstOrDefault(target => !target.Tab.Private && target.RuntimeProfile == profile && target.Core is not null);
         if (existing?.Core is { } core)
         {
             await app.RestoreSessionSignIn(core, profile);
-            return core.Profile;
+            return core;
         }
         if (!settingsProfiles.TryGetValue(profile, out var initializer))
             settingsProfiles[profile] = initializer = CreateSettingsProfile(profile);
-        try { return (await initializer).CoreWebView2.Profile; }
+        try { return (await initializer).CoreWebView2; }
         catch
         {
             if (settingsProfiles.GetValueOrDefault(profile) == initializer) settingsProfiles.Remove(profile);
