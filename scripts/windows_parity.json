@@ -33,8 +33,8 @@
       "Native WPF windows and tray in `App.cs`, `Browser.cs`, and `Lights.cs`. Window policy and restoration variants remain."
     ],
     "Sources/Search/Lights.swift": [
-      "Partial",
-      "Windows caption glyphs sit in the Search header and stack in the narrow sidebar. WindowCorners.WindowsTests.cs checks the native maximize hit code, maximize, restore and F11."
+      "Verified",
+      "Lights.cs keeps Segoe caption glyphs in the movable WPF header. WindowCorners.WindowsTests.cs exercises Windows hit testing, capture cancellation and system commands in both orientations. Windows owns the commands and Search draws their buttons."
     ],
     "Sources/Search/Side.swift": [
       "Partial",
@@ -565,12 +565,12 @@
       "DownloadLifecycleTests.cs and DownloadParity.WindowsTests.cs check pause, retry after closing the source tab, byte integrity, profile isolation, late writes after deletion, progress, history clearing and cancellation. Recovery from interrupted network transfers still differs from WebKit."
     ],
     "Tests/SearchTests/DownloadsOpeningTests.swift": [
-      "Partial",
-      "DownloadsVisuals.WindowsTests.cs and WindowsDownloadSmoke.cs exercise all presentations, shortcut rebinding, room on each side, visible button anchoring, list growth, shrinkage, scrolling and resizing. The outer shadow still needs a pixel check."
+      "Verified",
+      "DownloadsVisuals.WindowsTests.cs and WindowsDownloadSmoke.cs exercise presentation choices, shortcuts, anchoring, list growth, shrinkage, scrolling and resizing. Pixel checks cover all four shadow edges."
     ],
     "Tests/SearchTests/ScreenshotsTests.swift": [
-      "Partial",
-      "WindowsDownloadSmoke.cs exercises enabling the setting and adding newly saved images. Alternative location and screenshot attribution cases remain."
+      "Verified",
+      "Screenshots.WindowsTests.cs checks screenshot names and file types, alternate folders, creation, renames, filtering pre-existing files, watcher changes and original file paths."
     ],
     "Sources/Search/KeptScroll.swift": [
       "Verified",
@@ -1258,7 +1258,7 @@
     ],
     "Sources/Search/FullScreenLights.swift": [
       "Verified",
-      "InWindowFullScreenTests.cs verifies both orientations, suppressed controls, disabled minimize and the green exit command in browser full screen."
+      "InWindowFullScreenTests.cs verifies hidden and visible caption groups, disabled minimize, and the restore action that exits browser full screen."
     ],
     "Sources/Search/InWindowFullScreen.swift": [
       "Verified",
@@ -1290,7 +1290,7 @@
     ],
     "Tests/SearchTests/FullScreenLightsTests.swift": [
       "Partial",
-      "InWindowFullScreenTests.cs covers positions, suppression, minimize state, exit and returning video to its pane. Native Mac event routing differs."
+      "InWindowFullScreenTests.cs checks placement, suppression, minimize state, exit and returning video to its pane. Full-screen pointer hover still needs separate verification."
     ],
     "Tests/SearchTests/FullScreenReturnTests.swift": [
       "Partial",
@@ -1766,7 +1766,7 @@
     ],
     "Tests/SearchTests/RestingLightsTests.swift": [
       "Verified",
-      "RestingLights.WindowsTests.cs checks thin caption geometry, title-band dimensions, accessible labels and command dispatch in both orientations."
+      "RestingLights.WindowsTests.cs checks system glyph availability, hit roles, size, accessible labels and commands in both orientations."
     ],
     "Tests/SearchTests/LikeArcTests.swift": [
       "Verified",
@@ -1801,12 +1801,12 @@
       "AgentBanner.cs shows the destination, exact text preview and Stop in a dedicated WPF window. Per-tab dots and an embedded sidebar banner remain."
     ],
     "Sources/Search/SharedSignIns.swift": [
-      "Partial",
-      "SharedSignIns.cs and SharedSignIns.Windows.cs synchronize cookies for explicitly selected sites across independent stores within one logical profile. WebView2 changes are sampled. Conflict resolution, partitioned cookies and inactive stores need further validation."
+      "Verified",
+      "SharedSignIns.Windows.cs periodically reconciles opted-in WebView2 stores within one profile. Live checks cover active and inactive stores, sign-out, session replay and exclusion of partitioned cookies."
     ],
     "Sources/Search/SharedSignInsSettings.swift": [
-      "Partial",
-      "SharedSignInsSettings.cs lists sites, cookie counts and spaces with search, confirmation and error recovery. Stopping leaves existing local sign-ins in place. Source selection and sign-out choices remain."
+      "Verified",
+      "SharedSignInsSettings.WindowsTests.cs covers search, counts, sorting, cancellation and separate-store choices. SharedSignIns.WindowsTests.cs exercises the live manager and site card."
     ],
     "Sources/Search/MessageCodeTarget.swift": [
       "Partial",
@@ -1817,8 +1817,8 @@
       "AgentControlTests.cs, AgentBridge.WindowsTests.cs and AgentBanner.WindowsTests.cs cover protocol handling, approval, isolation, redaction and cancellation. The broader Swift tool set remains."
     ],
     "Tests/SearchTests/SharedSignInsTests.swift": [
-      "Partial",
-      "SharedSignInsTests.cs and SharedSignIns.WindowsTests.cs exercise site boundaries, separate WebView2 stores, sign-out, private tabs and profile isolation. SharedSignInsSettings.WindowsTests.cs exercises the picker. More conflict cases remain."
+      "Verified",
+      "SharedSignInsTests.cs and SharedSignIns.WindowsTests.cs check per-profile choices, cookie boundaries, replacement, startup, conflict resolution, new and closed spaces, sign-out and separation."
     ],
     "Tests/SearchTests/MessageCodeTargetTests.swift": [
       "Partial",
@@ -1973,8 +1973,8 @@
       "DownloadLifecycleTests.cs and DownloadParity.WindowsTests.cs provide loopback origins with range requests, controlled truncation, cookie checks, concurrent streams, byte comparison and cancellation."
     ],
     "Tests/SearchTests/DownloadDragOutTests.swift": [
-      "Partial",
-      "DownloadParity.WindowsTests.cs checks the completed-file drop payload and absent-file case. Native drops into browser file inputs and external targets remain unverified."
+      "Verified",
+      "DownloadParity.WindowsTests.cs verifies original bytes and paths in a separate WPF drop target, a WebView2 drop zone and a file input, plus the missing-file case."
     ],
     "Tests/SearchTests/DownloadReplaceTests.swift": [
       "Partial",
@@ -2019,6 +2019,22 @@
     "Sources/DevToolsShared/Recorder.swift": [
       "Partial",
       "WindowsRecorderSmoke.cs and Inspector.WindowsTests.cs exercise the inspector and recording workflows. Shortcut and complex selector coverage remains incomplete."
+    ],
+    "Tests/SearchTests/DockMenuTests.swift": [
+      "Verified",
+      "DockMenuTests.WindowsTests.cs invokes the Windows tray commands for a new window and private tabs, checking separate and inline destinations and the original selection."
+    ],
+    "Tests/SearchTests/WindowRoomTests.swift": [
+      "Verified",
+      "WindowRoomTests.cs exercises the half-point threshold in both directions on both axes. Spaces.cs applies the last published dimensions to the window gradient."
+    ],
+    "Tests/SearchTests/SwipeVerticalScrollTests.swift": [
+      "Verified",
+      "SwipeVerticalScrollTests.WindowsTests.cs replays the release vertical, drifting, tilted, and delayed-response sequences against a WebView2 tab."
+    ],
+    "Tests/SearchTests/SharedPinSplitTests.swift": [
+      "Verified",
+      "SharedPinSplitTests.cs and SharedPinSplit.WindowsTests.cs exercise both initiating panes, order, local selection, parked spaces, synchronized dividers, separate stores, unpinning, removing panes and restoring split geometry."
     ]
   },
   "settings": {
@@ -2116,7 +2132,7 @@
     ],
     "downloads.screenshots": [
       "Partial",
-      "Screenshots.WindowsTests.cs exercises new and renamed screenshots, folder creation, filtering, original file paths and drag data. The real Snipping Tool and external drop targets still need testing."
+      "Screenshots.WindowsTests.cs checks switching watched folders and listing new files only. DownloadParity.WindowsTests.cs delivers screenshots to a WebView2 file input and a separate WPF window. Live Snipping Tool remains unverified."
     ],
     "downloads.icons": [
       "Verified",
@@ -2391,8 +2407,8 @@
       "`WindowsSpacesSmoke.cs` opens the picker through Spaces & Pins and verifies preset, direction, strength, grain and rollback."
     ],
     "passwords.open": [
-      "Partial",
-      "Manage saved login for this site supports one Search login per profile and HTTPS origin. SignInSettings.WindowsTests.cs exercises real Windows-protected storage with synthetic data. An all-sites manager remains."
+      "Verified",
+      "SavedPasswords.WindowsTests.cs opens the all-sites manager, searches synthetic entries and exercises protected actions. SignInSettings.WindowsTests.cs checks Windows-protected storage. Live Hello is tracked separately."
     ],
     "passwords.save": [
       "Partial",
@@ -2420,11 +2436,11 @@
     ],
     "privacy.clickIDs": [
       "Partial",
-      "ConsumerPrivacy.WindowsTests.cs verifies cross-origin redirects, private and regular tabs, campaign tags, fragments and POST preservation. Apple’s managed list is unavailable on Windows."
+      "ConsumerPrivacy.WindowsTests.cs checks redirects, private tabs, campaign tags, POST and fragments. AddressTests.cs checks escapes and signed links for Copy Clean Link. Windows uses a fixed list."
     ],
     "privacy.gpc": [
       "Partial",
-      "ConsumerPrivacy.WindowsTests.cs exercises toggles during redirects and headers on frames, workers, downloads and retries. Worker JavaScript and new cross-origin frames after a mid-document toggle remain incomplete."
+      "ConsumerPrivacy.WindowsTests.cs checks redirects, workers' HTTP headers and the first script in a new cross-origin frame after a preference change, including panel reload. Worker JavaScript remains unverified."
     ],
     "privacy.forget": [
       "Verified",
@@ -2783,8 +2799,8 @@
       "PlayerRowTests.cs checks simulated Spotify sessions and a cross-origin HTML audio player. Live Spotify remains unverified."
     ],
     "media.click": [
-      "Partial",
-      "AutoplayChoiceTests.cs checks defaults, migration and site exceptions. HTML playback remains subject to WebView2 policy."
+      "Verified",
+      "AutoplayChoiceTests.cs and VideoKeysTests.cs check migration, playback choices, muted playback, private scope, site exceptions and revocation when reusing a tab across hosts."
     ],
     "media.keepKeys": [
       "Partial",
@@ -2839,8 +2855,8 @@
       "WheelGlideTests.cs checks line scaling, the spring response and reduced motion. TabLinksTests.cs checks WebView2 movement, stopping and disposal."
     ],
     "mouse.habits": [
-      "Partial",
-      "Live keyboard preferences, Tab focus, middle-button scrolling, wheel smoothing and thumb buttons are implemented. Physical multi-device and gesture coverage remains."
+      "Verified",
+      "GestureSettings.WindowsTests.cs checks the live group order, member switches, bookmark controls, and search routing."
     ],
     "links.optionSplit": [
       "Verified",
@@ -3011,8 +3027,8 @@
       "MeetPiPTests.cs checks origin and setting isolation. Search uses the existing live page for a call. A real meeting remains untested."
     ],
     "note.flick": [
-      "Partial",
-      "Floating video supports a corner gesture. Geometry is tested, physical touchpad input remains."
+      "Verified",
+      "GestureSettings.WindowsTests.cs checks the discoverable note and retained off value. FloatControls.WindowsTests.cs checks a gesture burst moves the floating window once."
     ],
     "spaces.spread": [
       "Verified",
@@ -3063,8 +3079,8 @@
       "SwipeBackClosesTests.cs and Swipe.WindowsTests.cs exercise the release preference, pin exemptions, recently viewed selection and live WebView2 history."
     ],
     "swipe.history": [
-      "Partial",
-      "Swipe.WindowsTests.cs exercises the native history chooser and real WebView2 navigation. Physical hold recognition still needs a precision touchpad."
+      "Verified",
+      "GestureSettings.WindowsTests.cs checks search-only guidance and earlier choices. Swipe.WindowsTests.cs exercises both directions and the live WebView2 history picker with simulated gestures."
     ],
     "swipe.taps": [
       "Partial",
@@ -3171,8 +3187,8 @@
       "Browsing opens Windows typing settings. Per-browser prediction and hardware keyboard behavior remain unverified."
     ],
     "signins.manage": [
-      "Partial",
-      "Choose sites in Shared sign-ins. SharedSignIns.WindowsTests.cs and SharedSignInsSettings.WindowsTests.cs cover separate stores, propagation, sign-out, unsharing and profile isolation. Inactive stores and conflict handling remain."
+      "Verified",
+      "The manager and Share This Sign-In switch use the same profile choices. SharedSignIns.WindowsTests.cs and SharedSignInsSettings.WindowsTests.cs check active and inactive spaces, conflicts, private exclusion, sign-out, stopping and separation."
     ],
     "passwords.fill.prove": [
       "Partial",
@@ -3190,7 +3206,7 @@
   "features": {
     "Native Windows caption commands and compact orientation": [
       "Verified",
-      "Search uses Windows caption glyphs and system commands in its custom header. Tests cover both orientations, both top bar heights, the native Snap hit target, maximize, restore and full-screen exit."
+      "WindowCorners.WindowsTests.cs and RestingLights.WindowsTests.cs exercise the custom WPF host, Windows caption symbols, native hit roles, hover, cancellation, minimize, maximize, restore and close. Full screen has its own exit action."
     ],
     "Navigate an HTTP page in WebView2": [
       "Verified",
@@ -3266,7 +3282,7 @@
     ],
     "Downloads and progress controls": [
       "Partial",
-      "WebView2 fixtures cover cross-profile concurrency, pause, cancellation, retry, deletion, replacement, floating views and screenshots. OS dialogs, Recycle Bin recovery and external drops remain."
+      "Desktop fixtures cover concurrent transfers, pause, cancellation, retry, replacement, duplicate prompts, floating cards and native file drops. Recycle Bin recovery, shell dialogs and interrupted network transfers remain."
     ],
     "Local Markdown editing and preview": [
       "Verified",
