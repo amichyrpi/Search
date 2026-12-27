@@ -241,17 +241,17 @@ internal sealed partial class BrowserWindow
         Loaded += (_, _) => lastLittleBounds ??= CurrentLittleFrame();
         LocationChanged += (_, _) => RememberLittleFrame();
         SizeChanged += (_, _) => RememberLittleFrame();
-        Closing += (_, args) =>
+    }
+
+    private void FinishLittleClose()
+    {
+        RememberLittleFrame();
+        if (!app.IsExiting && !LittleTransferred)
         {
-            if (args.Cancel || discardingProfile) return;
-            RememberLittleFrame();
-            if (!app.IsExiting && !LittleTransferred)
-            {
-                HandBackLittleForeground();
-                RememberClosedLiftedLittle();
-            }
-            if (!app.IsExiting && LiftedSpace.HasValue && Active is { } tab) app.ForgetParkedLittleTab(tab.Id);
-        };
+            HandBackLittleForeground();
+            RememberClosedLiftedLittle();
+        }
+        if (!app.IsExiting && LiftedSpace.HasValue && Active is { } tab) app.ForgetParkedLittleTab(tab.Id);
     }
 
     internal void RememberLittleFrame()

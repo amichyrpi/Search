@@ -198,7 +198,6 @@ internal sealed partial class BrowserWindow : Window
                 AcceptSwitcher();
         };
         System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage += SettingsSwitcherMessage;
-        Closing += OnClosing;
         Closed += OnClosed;
         SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
         SystemParameters.StaticPropertyChanged += OnContrastChanged;
@@ -229,8 +228,16 @@ internal sealed partial class BrowserWindow : Window
         return session;
     }
 
-    private void OnClosing(object? sender, CancelEventArgs args)
+    protected override void OnClosing(CancelEventArgs args)
     {
+        // WPF owns the Closing subscribers for the lifetime of the window.
+        // Honor their veto before prompting for drafts or handing pages off.
+        base.OnClosing(args);
+        if (args.Cancel)
+        {
+            forceClose = false;
+            return;
+        }
         if (savingSignInsOnClose && !app.IsExiting && !discardingProfile)
         {
             args.Cancel = true;
@@ -274,6 +281,7 @@ internal sealed partial class BrowserWindow : Window
             return;
         }
         HandOffLiveTwins();
+        if (LittlePreview) FinishLittleClose();
     }
 
     private void OnClosed(object? sender, EventArgs args)

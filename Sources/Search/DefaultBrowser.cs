@@ -23,7 +23,7 @@ internal static class DefaultBrowser
 
     private static bool Test => Application.Current is App { IsTest: true };
 
-    private static string? Handler(string protocol, AssociationString kind)
+    internal static string? Handler(string protocol, AssociationString kind)
     {
         if (Application.Current is App { IsTest: true } test) return test.DefaultAssociationForTest?.Invoke(protocol, kind);
         var value = new StringBuilder(32768);

@@ -18,7 +18,7 @@ internal static class AddressFieldMenu
         field.SelectedText = "";
     }
 
-    private const string InternetShortcut = "UniformResourceLocatorW";
+    internal const string InternetShortcut = "UniformResourceLocatorW";
 
     internal static void Attach(TextBox field, Func<bool> isCurrent, Action<Uri> go, Func<IDataObject?>? read = null)
     {

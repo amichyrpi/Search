@@ -163,6 +163,18 @@ internal static partial class SmokeTest
             list.SelectedIndex = 0;
             Check(details.Text.Contains("X-Hop: final") && details.Text.Contains("X-Request-Fixture: bravo") &&
                 !details.Text.Contains("X-Hop: redirect"), "The final hop shows the actual request and response headers.");
+            mode.SelectedItem = "Cookies";
+            var cookies = Element<DataGrid>(inspector, "WebInspectorNetworkCookies");
+            Check(cookies.Items.Cast<DeveloperNetworkCookie>().Any(cookie => cookie is
+                { Received: true, Name: "devtools", Value: "fixture-cookie", Path: "/", HttpOnly: true }),
+                "The cookie table shows attributes received in a Set-Cookie header.");
+            Check(cookies.Columns.All(column => column.CanUserSort), "Every cookie column supports sorting.");
+            mode.SelectedItem = "Raw headers";
+            Check(details.Text.Contains("GET /developer-final HTTP/1.1") && details.Text.Contains("HTTP/1.1 200 OK"),
+                "Raw headers include the request and response lines.");
+            mode.SelectedItem = "Timing";
+            Check(details.Text.Contains("Queued at") && details.Text.Contains("Started at"), "Timing shows offsets from the shared ruler.");
+            mode.SelectedItem = "Details";
 
             query.Text = "developer-post method:POST status-code:201 cookie-name:devtools cookie-value:fixture-cookie";
             await Until(() => list.Items.Count == 1, "The POST did not show the cookie sent by WebView2.");
@@ -176,6 +188,51 @@ internal static partial class SmokeTest
                 DeveloperRequestCopy.PowerShell(post).Contains("fixture-post-body") &&
                 DeveloperRequestCopy.Fetch(post).Contains("fixture-post-body"),
                 "Only an explicit request copy retrieves the live POST payload.");
+            mode.SelectedItem = "Cookies";
+            Check(cookies.Items.Cast<DeveloperNetworkCookie>().Count(cookie => !cookie.Received && cookie.Name == "devtools") == 1,
+                "The table avoids duplicating sent cookies from extra protocol events.");
+            mode.SelectedItem = "Payload";
+            await Until(() => PayloadText() == "fixture-post-body", "The request body did not load when Payload was selected.");
+            mode.SelectedItem = "Details";
+            Check(PayloadText() == null && !details.Text.Contains("fixture-post-body"), "Leaving Payload releases the transient POST text.");
+            Check(await page.Execute("postExamples(); true") == "true", "The page script did not start the form examples.");
+            query.Text = "developer-urlencoded -is:running";
+            await Until(() => list.Items.Count == 1, "The form request did not complete.");
+            list.SelectedIndex = 0;
+            mode.SelectedItem = "Initiator";
+            Check(details.Text.Contains("postExamples @ ") && details.Text.Contains("Request call stack"),
+                "The initiator includes the JavaScript function which called fetch.");
+            mode.SelectedItem = "Payload";
+            await Until(() => PayloadText()?.Contains("word: first last") == true, "Form fields did not decode.");
+            Check(Element<TextBox>(inspector, "WebInspectorPayloadQuery").Text.Contains("key: one two") &&
+                PayloadText()!.Contains("word: +"), "The query and form fields distinguish plus signs and encoded spaces.");
+            Element<ComboBox>(inspector, "WebInspectorPayloadQueryFormat").SelectedItem = "URL-encoded";
+            Check(Element<TextBox>(inspector, "WebInspectorPayloadQuery").Text.Contains("key: %26"),
+                "Query parameters can be displayed URL-encoded.");
+            Element<ComboBox>(inspector, "WebInspectorPayloadBodyFormat").SelectedItem = "Source";
+            Check(PayloadText() == "word=first+last&word=%2B", "The form source preserves the wire encoding.");
+            query.Text = "developer-multipart -is:running";
+            await Until(() => list.Items.Count == 1, "The multipart request did not complete.");
+            list.SelectedIndex = 0;
+            await Until(() => PayloadText()?.Contains("alpha: before") == true && PayloadText()?.Contains("alpha: after") == true,
+                "The inspector did not parse repeated fields in the browser's multipart form.");
+            query.Text = "developer-upload -is:running";
+            await Until(() => list.Items.Count == 1, "The upload did not complete.");
+            list.SelectedIndex = 0;
+            Check(await inspector.SelectedRequestForCopy() == null, "A partial multipart upload never becomes a copied command.");
+            await Until(() => VisualChildren(inspector).OfType<TextBlock>().Any(label => label.Text.Contains("WebView2 omits uploaded")),
+                "The payload panel did not explain omitted upload data.");
+            query.Text = "developer-request-json -is:running";
+            await Until(() => list.Items.Count == 1, "The JSON POST did not complete.");
+            list.SelectedIndex = 0;
+            await Until(() => VisualChildren(inspector).OfType<TreeView>().Any(view =>
+                AutomationProperties.GetAutomationId(view) == "WebInspectorPayloadJson" && view.Items.Count == 1),
+                "The JSON request did not render as a tree.");
+            Element<ComboBox>(inspector, "WebInspectorPayloadBodyFormat").SelectedItem = "Source";
+            Check(PayloadText() == """{"data":{"hello":1}}""", "The JSON request source remains available.");
+            mode.SelectedItem = "Details";
+            string? PayloadText() => VisualChildren(inspector).OfType<TextBox>().FirstOrDefault(box =>
+                AutomationProperties.GetAutomationId(box) == "WebInspectorPayloadBody")?.Text;
             query.Text = "developer-cache status-code:304 has-response-header:x-revalidated";
             await Until(() => list.Items.Count == 1, "The revalidated request did not show its 304 status and wire headers.");
             list.SelectedIndex = 0;
@@ -401,7 +458,7 @@ internal static partial class SmokeTest
                         if (colon > 0) headers[line[..colon]] = line[(colon + 1)..].Trim();
                     }
                     var payload = "";
-                    if (headers.TryGetValue("Content-Length", out var length) && int.TryParse(length, out var bytes) && bytes is > 0 and <= 256)
+                    if (headers.TryGetValue("Content-Length", out var length) && int.TryParse(length, out var bytes) && bytes is > 0 and <= 4096)
                     {
                         var buffer = new char[bytes];
                         var count = await reader.ReadBlockAsync(buffer, token).ConfigureAwait(false);
@@ -451,6 +508,21 @@ internal static partial class SmokeTest
                         _ => ("200 OK", "")
                     };
                     var body = status.StartsWith("304", StringComparison.Ordinal) ? "" : "<!doctype html><title>Developer Tools fixture</title>";
+                    if (path == "/developer-start") body += """
+                        <script>
+                        async function postExamples() {
+                            const post = async (path, body) => (await fetch(path, {method: 'POST', body})).text();
+                            await post('/developer-urlencoded?key=one+two&key=%26',
+                                new URLSearchParams([['word','first last'], ['word','+']]));
+                            const form = new FormData();
+                            form.append('alpha', 'before'); form.append('alpha', 'after');
+                            await post('/developer-multipart', form);
+                            form.append('upload', new Blob(['fixture-file-data'], {type:'text/plain'}), 'sample.txt');
+                            await post('/developer-upload', form);
+                            await post('/developer-request-json', JSON.stringify({data: {hello: 1}}));
+                        }
+                        </script>
+                        """;
                     if (path == "/developer-json") body = System.Text.Json.JsonSerializer.Serialize(new
                     {
                         data = new object[] { true, 42 },

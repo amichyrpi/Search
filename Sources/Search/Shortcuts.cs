@@ -1096,6 +1096,24 @@ internal sealed partial class BrowserWindow
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException or InvalidOperationException or OperationCanceledException or ArgumentException) { Status(error.Message); }
     }
+
+    // WebView2 can share a process between tabs. Replace the unresponsive
+    // controller alone, keeping the tab's profile, split position and URL.
+    internal bool ReplaceHungPage(TabPage stale)
+    {
+        var tab = stale.Tab;
+        if (closed || app.IsExiting || web.GetValueOrDefault(tab.Id) != stale ||
+            !browser.Session.Spaces.Any(space => space.Tabs.Contains(tab))) return false;
+        if (movie?.Page == stale) LandVideo();
+        web.Remove(tab.Id);
+        stale.Dispose();
+        tab.Suspended = false;
+        var replacement = new TabPage(this, app, tab, stale.Profile, inheritedProfile: stale.RuntimeProfile);
+        web.Add(tab.Id, replacement);
+        Draw();
+        _ = replacement.StartAsync();
+        return true;
+    }
 }
 
 internal sealed partial class TabPage

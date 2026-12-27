@@ -765,6 +765,126 @@ public sealed class DevToolsFullTests
         Assert.Equal("?", frame.Preview());
     }
 
+    [Fact]
+    public void NetworkPayloadKeepsRepeatedEmptyAndMalformedQueryFields()
+    {
+        const string query = "a=one+two&a=%2B&bare&&b=x=y&bad=%ff&escaped=%ZZ&unicode=%F0%9F%8C%8D&";
+        Assert.Null(DeveloperNetworkPayload.Query("https://example.test/x#fragment?ignored"));
+        Assert.Null(DeveloperNetworkPayload.Query("https://example.test/x?#empty"));
+        Assert.Equal(query, DeveloperNetworkPayload.Query("https://example.test/?" + query + "#fragment"));
+        var parsed = DeveloperNetworkPayload.Parameters(query, true);
+        Assert.Equal(new[] { "a", "a", "bare", "", "b", "bad", "escaped", "unicode", "" }, parsed.Select(f => f.Name));
+        Assert.Equal(new[] { "one two", "+", "", "", "x=y", "(unable to decode value)", "(unable to decode value)", "🌍", "" },
+            parsed.Select(f => f.Value));
+        Assert.Equal("%2B", DeveloperNetworkPayload.Parameters(query, false)[1].Value);
+        Assert.Empty(DeveloperNetworkPayload.Parameters("", true));
+    }
+
+    [Fact]
+    public void NetworkMultipartRecognizesOnlyBoundaryLinesAndOmitsFileBytes()
+    {
+        const string mime = "multipart/form-data; boundary=\"a-b\"";
+        const string body = "preamble\r\n--a-b\r\nContent-Disposition: form-data; name=\"user\"\r\n\r\n" +
+            "value --a-b\r\n--a-b-suffix\r\n--a-b\r\nContent-Disposition: form-data; name=\"user\"\r\n\r\n\r\n" +
+            "--a-b\r\nContent-Disposition: form-data; name=\"upload\"; filename=\"notes;1.txt\"\r\n" +
+            "Content-Type: text/plain\r\n\r\nprivate file\r\n--a-b--\r\nepilogue";
+        var fields = DeveloperNetworkPayload.Multipart(mime, body)!;
+        Assert.Equal(3, fields.Count);
+        Assert.Equal(new DeveloperFormField("user", "value --a-b\r\n--a-b-suffix"), fields[0]);
+        Assert.Equal(new DeveloperFormField("user", ""), fields[1]);
+        Assert.Equal(new DeveloperFormField("upload", "", "notes;1.txt", "text/plain"), fields[2]);
+        Assert.DoesNotContain("private file", fields[2].Display);
+        Assert.Equal("notes;1.txt", DeveloperNetworkPayload.Multipart(mime, body.Replace("\r\n", "\n"))![2].FileName);
+        Assert.Null(DeveloperNetworkPayload.Multipart("multipart/form-data", body));
+        Assert.Null(DeveloperNetworkPayload.Multipart(mime, body[..body.IndexOf("--a-b--", StringComparison.Ordinal)]));
+        Assert.Null(DeveloperNetworkPayload.Multipart("application/json", body));
+    }
+
+    [Fact]
+    public void NetworkImportedPayloadSupportsHarParametersWithoutRawPostData()
+    {
+        var row = Assert.Single(DeveloperHar.Import("""
+            {"log":{"entries":[{"request":{"url":"https://example.test/upload","method":"POST",
+             "postData":{"mimeType":"multipart/form-data","params":[{"name":"field","value":"hello"},
+             {"name":"upload","fileName":"test.txt","contentType":"text/plain","value":"omitted"}]}}}]}}
+            """u8.ToArray()));
+        Assert.True(row.Multipart);
+        Assert.Null(row.ImportedPostData);
+        Assert.Equal(new DeveloperFormField("field", "hello"), row.ImportedFields[0]);
+        Assert.Equal(new DeveloperFormField("upload", "", "test.txt", "text/plain"), row.ImportedFields[1]);
+        Assert.Empty(Assert.Single(DeveloperHar.Import(DeveloperHar.Export([row]))).ImportedFields);
+    }
+
+    [Fact]
+    public void NetworkCookieRowsPreserveWireSizeExpiryFlagsAndDuplicateNames()
+    {
+        var log = new DeveloperNetworkLog();
+        Event(log, "requestWillBeSent", """
+            {"requestId":"one","request":{"method":"GET","url":"https://example.test/",
+             "headers":{"Cookie":"id=1; id=2; flag; text=😀"}}}
+            """);
+        Event(log, "responseReceived", """
+            {"requestId":"one","response":{"status":200,"headers":{"Set-Cookie":"id=3; Path=/p; Domain=.test; HttpOnly; Secure; Partitioned; SameSite=sTrIcT; Priority=HIGH; Max-Age=3600, d=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT\nsession=1; SameSite=LAX\nnone=1; SameSite=none; Expires=not-a-date"}}}
+            """);
+        var rows = DeveloperNetworkCookie.ForDisplay(Assert.Single(log.Requests));
+        Assert.Equal(8, rows.Count);
+        Assert.Equal(new[] { "1", "2", "", "😀" }, rows.Take(4).Select(row => row.Value));
+        Assert.Equal(4, rows[2].Size);
+        Assert.Equal(7, rows[3].Size);
+        Assert.Equal("N/A", rows[0].ExpiresText);
+        Assert.True(rows[4].Received && rows[4].Secure && rows[4].HttpOnly && rows[4].Partitioned);
+        Assert.Equal(".test", rows[4].Domain);
+        Assert.Equal("/p", rows[4].Path);
+        Assert.Equal("Strict", rows[4].SameSite);
+        Assert.Equal("High", rows[4].Priority);
+        Assert.Equal("1.0 hrs", rows[4].ExpiresText);
+        Assert.Equal("2015-10-21T07:28:00.000Z", rows[5].ExpiresText);
+        Assert.Equal("Session", rows[6].ExpiresText);
+        Assert.Equal("Medium", rows[6].Priority);
+        Assert.Equal("Lax", rows[6].SameSite);
+        Assert.Equal("None", rows[7].SameSite);
+        Assert.Equal("not-a-date", rows[7].ExpiresText);
+    }
+
+    [Theory]
+    [InlineData(0, "0")]
+    [InlineData(125, "125 ms")]
+    [InlineData(1230, "1.23 s")]
+    [InlineData(150000, "2.5 min")]
+    [InlineData(3600000, "1.0 hrs")]
+    [InlineData(259200000, "3.0 days")]
+    public void NetworkLifetimeAndTimingUnits(double ms, string expected) =>
+        Assert.Equal(expected, DeveloperNetworkCookie.Duration(ms));
+
+    [Fact]
+    public void NetworkInitiatorSkipsNativeFramesAndMapsProtocolCoordinates()
+    {
+        var log = new DeveloperNetworkLog();
+        Event(log, "requestWillBeSent", """
+            {"requestId":"script","timestamp":2,"request":{"url":"https://example.test/api","method":"GET"},
+             "initiator":{"type":"script","stack":{"callFrames":[{"functionName":"fetch","url":"[native code]"},
+             {"url":"https://example.test/a.js","functionName":"send","lineNumber":3,"columnNumber":0}],
+             "parent":{"callFrames":[{"url":"https://example.test/b.js","lineNumber":1}]}}}}
+            """);
+        Event(log, "responseReceived", """
+            {"requestId":"script","response":{"remoteIPAddress":"127.0.0.1","headers":{"Referrer-Policy":"origin"},
+            "timing":{"requestTime":2.25,"sendStart":50,"receiveHeadersEnd":100}}}
+            """);
+        var request = Assert.Single(log.Requests);
+        Assert.Equal("https://example.test/a.js", request.InitiatorUrl);
+        Assert.Equal(2, request.CallStack.Count);
+        Assert.Equal(1, request.CallStack[0].Column);
+        Assert.Equal("send @ https://example.test/a.js:4", request.CallStack[0].Text);
+        Assert.Equal("(anonymous) @ https://example.test/b.js:2", request.CallStack[1].Text);
+        var details = DeveloperNetworkDetails.Describe(request, log.Requests);
+        Assert.Contains("Request call stack", details);
+        Assert.Contains("Remote address: 127.0.0.1", details);
+        Assert.Contains("Referrer policy: origin", details);
+        var timing = DeveloperNetworkDetails.Timing(request, 1);
+        Assert.Contains("Queued at 1.00 s", timing);
+        Assert.Contains("Started at 1.25 s", timing);
+    }
+
     private static void Start(DeveloperNetworkLog log, string id, string url) =>
         Assert.True(Event(log, "requestWillBeSent", JsonSerializer.Serialize(new
         {

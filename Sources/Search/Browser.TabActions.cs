@@ -178,6 +178,30 @@ public sealed partial class Browser
                 Space.Groups.RemoveAll(group => group.Id == id && !group.PinFolder);
     }
 
+    public bool MoveTabGroup(TabGroup group, int index)
+    {
+        var groups = Space.Groups.Where(item => !item.PinFolder).ToList();
+        var from = groups.IndexOf(group);
+        if (from < 0 || index < 0 || index >= groups.Count || from == index) return false;
+        var before = MoveScene.Capture(Space);
+        groups.RemoveAt(from);
+        groups.Insert(index, group);
+        var rank = new Dictionary<Guid, int>();
+        for (int i = 0, slot = 0; i < Space.Groups.Count; i++)
+        {
+            if (Space.Groups[i].PinFolder) continue;
+            Space.Groups[i] = groups[slot];
+            rank[groups[slot].Id] = slot;
+            slot++;
+        }
+        // Keep pins first and loose rows last. Stable sorting preserves the
+        // order of each group's tabs, including the panes of a split.
+        Space.Tabs = Space.Tabs.OrderBy(tab => tab.IsPin ? -1 : tab.GroupId is Guid id
+            ? rank.GetValueOrDefault(id, groups.Count) : groups.Count).ToList();
+        RememberTabMove(before);
+        return true;
+    }
+
     public bool GroupTabs(Tab tab, string name, bool pinned = false)
     {
         bool Eligible(Tab item) => !item.Private && item.SharedPinUrl == null && !Address.IsInternal(item.Url) &&

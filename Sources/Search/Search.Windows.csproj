@@ -14,7 +14,7 @@
     <Compile Include="AgentBanner.cs;AgentControl.Windows.cs;PasswordProof.Windows.cs;SavedPasswords.Windows.cs;TypedPassword.cs;Passwords.cs;LoginOffer.Windows.cs;Cards.cs;CardsUI.cs;MessageCodeTarget.Windows.cs" />
     <Compile Include="SharedSignIns.Windows.cs;SharedSignInsSettings.cs;SessionCookies.cs;SiteDataReload.cs" />
     <Compile Include="Spaces.cs;Pins.cs;FolderPeek.cs;PinPreview.cs;SideIcons.cs;PinFolderViews.cs" />
-    <Compile Include="App.cs;Browser.cs;BrowserPanels.cs;DefaultBrowser.cs;Design.cs;Glass.cs;DesktopGlass.Windows.cs;LiquidTab.Windows.cs;Dusk.cs;DownloadsFloat.cs;DownloadsPanel.cs;Extensions.cs;Fetching.cs;GlobalUsings.cs;ImportPanel.cs;KeptScroll.cs;Launcher.cs;Lights.cs;WindowCorners.cs;LocalMarkdownView.cs;Omnibox.cs;PageScripts.cs;RemoteMarkdown.cs;DataPages.Windows.cs;Screenshots.cs;Settings.cs;Shortcuts.cs;Side.cs;TabBar.cs;TabDrag.Windows.cs;Tab.cs" />
+    <Compile Include="App.cs;Browser.cs;BrowserPanels.cs;DefaultBrowser.cs;AppSites.Windows.cs;Design.cs;Glass.cs;DesktopGlass.Windows.cs;LiquidTab.Windows.cs;Dusk.cs;DownloadsFloat.cs;DownloadsPanel.cs;Extensions.cs;Fetching.cs;GlobalUsings.cs;ImportPanel.cs;KeptScroll.cs;Launcher.cs;Lights.cs;WindowCorners.cs;LocalMarkdownView.cs;Omnibox.cs;PageScripts.cs;RemoteMarkdown.cs;DataPages.Windows.cs;Screenshots.cs;Settings.cs;Shortcuts.cs;Side.cs;TabBar.cs;TabDrag.Windows.cs;Tab.cs" />
     <Compile Include="../../Icon/IconSource.cs" Link="IconSource.cs" />
     <Compile Include="../../Tests/WindowsRecorderSmoke.cs" Link="WindowsRecorderSmoke.cs" />
     <Compile Include="../../Tests/WindowsSmoke.cs" Link="WindowsSmoke.cs" />
@@ -48,6 +48,7 @@
     <Compile Include="Pinless.Windows.cs;Inspector.Windows.cs;Inspector.Protocol.Windows.cs;Inspector.Sources.Windows.cs;FrameRate.Windows.cs;CaptivePortal.Windows.cs;CaptivePortalBar.cs;Sync.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperNetworkView.Windows.cs;../DevToolsFull/DeveloperNetworkOverview.Windows.cs;../DevToolsFull/DeveloperNetworkResponse.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperNetworkMessages.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperNetworkPayload.Windows.cs" />
     <Compile Include="SettingsIndex.cs;SettingsIndex.generated.cs;Profiles.cs" />
     <Compile Include="Twins.Windows.cs;LivePages.cs;Proxy.Windows.cs;ExtensionSiteAccess.Windows.cs;SearchRequests.Windows.cs" />
     <Compile Include="DeveloperLite.Windows.cs;../DevToolsShared/LighthouseScripts.cs;../DevToolsShared/Recorder.Windows.cs;../DevToolsShared/RecorderScripts.Windows.cs;BrowserImport.Windows.cs" />

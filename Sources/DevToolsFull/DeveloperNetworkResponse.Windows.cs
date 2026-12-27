@@ -24,7 +24,8 @@ internal sealed partial class InspectorView
     {
         var pane = new DockPanel();
         var controls = new StackPanel { Orientation = Orientation.Horizontal };
-        responseSelector.ItemsSource = new[] { "Details", "Response", "JSON tree", "Pretty JSON", "Base64", "Hex viewer", "UTF-8", "Messages" };
+        responseSelector.ItemsSource = new[] { "Details", "Response", "JSON tree", "Pretty JSON", "Base64", "Hex viewer", "UTF-8",
+            "Messages", "Payload", "Raw headers", "Initiator", "Timing", "Cookies" };
         responseSelector.SelectedIndex = 0;
         StyleList(responseSelector, "WebInspectorResponseMode", "Request details or response format");
         SetEntry(responseSearch, "WebInspectorResponseFind", "Find in response");
@@ -39,7 +40,7 @@ internal sealed partial class InspectorView
         {
             var body = responseBody;
             ResetResponse();
-            if (responseSelector.SelectedIndex > 0) responseBody = body;
+            if (responseSelector.SelectedIndex is >= 1 and <= 6) responseBody = body;
             ShowNetworkDetails();
         };
         responseMore.Content = "Show more";
@@ -66,6 +67,7 @@ internal sealed partial class InspectorView
         content.Children.Add(networkDetails);
         content.Children.Add(responseTree);
         BuildMessages(controls, content);
+        BuildRequestPanels(controls, content);
         controls.Children.Add(responseStatus);
         pane.Children.Add(content);
         networkDetails.SelectionChanged += (_, _) =>
@@ -120,6 +122,7 @@ internal sealed partial class InspectorView
         responseBody = null;
         responseRequest = null;
         ResetMessages();
+        ResetRequestPanels();
         responsePending = false;
         responseLimit = DeveloperNetworkBody.RenderLimit;
         responseTree.Items.Clear();
@@ -135,6 +138,7 @@ internal sealed partial class InspectorView
     {
         if (responseRequest != request && responseRequest != null) ResetResponse();
         if (request == null || responseSelector.SelectedIndex <= 0) return false;
+        if (ShowRequestPanel(request)) return true;
         if (responseSelector.SelectedItem is "Messages")
         {
             responseRequest = request;
@@ -289,19 +293,24 @@ internal sealed partial class InspectorView
     {
         if (networkList.SelectedItem is not NetworkRow { Group: null } selected) return null;
         var request = selected.Request;
+        if (request.ImportedFields.Count > 0 && request.ImportedPostData == null) return null;
         if (!request.HasPostData || request.ImportedPostData != null) return request;
         // The protocol omits files from multipart uploads. Don't generate a
         // replay command with a partial upload or a different redirect's body.
-        if (request.ResponseId is not string requestId || inspectedCore is not { } core ||
-            request.RequestHeaders.Any(h => h.Name.Equals("content-type", StringComparison.OrdinalIgnoreCase) &&
-                h.Value.TrimStart().StartsWith("multipart/", StringComparison.OrdinalIgnoreCase))) return null;
+        if (request.Multipart) return null;
+        return await ReadNetworkPostData(request) is string body ? request.ForCopy(body) : null;
+    }
+
+    private async Task<string?> ReadNetworkPostData(DeveloperNetworkRequest request)
+    {
+        if (request.ResponseId is not string requestId || inspectedCore is not { } core) return null;
         var document = Target.InspectorDocument;
         try
         {
             var result = await InspectorProtocol.Call(core, "Network.getRequestPostData", new { requestId });
             return !dead && CurrentDocument(document) && networkList.SelectedItem is NetworkRow row &&
                 row.Request == request && result.GetProperty("postData").GetString() is string body
-                ? request.ForCopy(body) : null;
+                ? body : null;
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error)) { return null; }
     }
@@ -315,6 +324,8 @@ internal sealed partial class InspectorView
         Add("Copy URL", () => request.Url);
         Add("Copy request headers", () => DeveloperRequestCopy.Headers(request, false));
         Add("Copy response headers", () => DeveloperRequestCopy.Headers(request, true));
+        if (request.CallStack.Count != 0)
+            Add("Copy stack trace", () => string.Join(Environment.NewLine, request.CallStack.Select(frame => frame.Text)));
         void Command(string name, Func<DeveloperNetworkRequest, string> format) => MenuAction(menu, name, async () =>
         {
             if (networkList.SelectedItem is not NetworkRow current || current.Request != request) return;

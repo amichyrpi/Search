@@ -996,6 +996,17 @@ internal sealed partial class WpfSettings : UserControl
                         Changed();
                         Render();
                     });
+                foreach (var pair in Prefs.AppSites.OrderBy(pair => pair.Site).ThenBy(pair => pair.Name).ToArray())
+                {
+                    if (!MatchRow(pair.Site, $"Open {pair.Name} without asking privacy.appSites")) continue;
+                    var remove = Design.Button("Remove", $"Remove {pair.Site} permission to open {pair.Name}", () =>
+                    {
+                        Prefs.AppSites.Remove(pair);
+                        Changed();
+                        Render();
+                    }, "Tile");
+                    Row(pair.Site, remove, presentation: ("link", $"Opens {pair.Name} without asking"));
+                }
                 Section("Network", "\uE774");
                 if (Found("Proxy HTTP SOCKS5 network.proxy server port")) AddProxySettings();
                 Section("Privacy and history", "\uEA18");

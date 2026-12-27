@@ -308,7 +308,7 @@ internal sealed partial class BrowserWindow
         UpdateName();
         UpdateInk();
         AttachFolderPeek(heading, group);
-        if (folder) FolderDrag(heading, group);
+        SectionDrag(heading, group);
         if (toggled && restoreSectionFocus)
             heading.Loaded += (_, _) => { if (IsActive) heading.Focus(); };
         if (ReferenceEquals(namingSection, group))
@@ -656,7 +656,7 @@ internal sealed partial class BrowserWindow
         FolderChanged();
     }
 
-    private void FolderDrag(Button heading, TabGroup folder)
+    private void SectionDrag(Button heading, TabGroup folder)
     {
         var start = new Point();
         heading.PreviewMouseLeftButtonDown += (_, args) => start = args.GetPosition(heading);
@@ -667,12 +667,18 @@ internal sealed partial class BrowserWindow
             if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
                 Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
             HideHoverCards();
-            try { DragDrop.DoDragDrop(heading, new DataObject(PinFolderFormat, folder.Id.ToString()), DragDropEffects.Move); }
+            try
+            {
+                if (folder.PinFolder)
+                    DragDrop.DoDragDrop(heading, new DataObject(PinFolderFormat, folder.Id.ToString()), DragDropEffects.Move);
+                else DragGroup(heading, folder, DragDrop.DoDragDrop);
+            }
             finally
             {
                 if (heading.IsMouseCaptured) heading.ReleaseMouseCapture();
             }
         };
+        if (!folder.PinFolder) return;
         heading.PreviewDrop += (_, args) =>
         {
             if (DraggedFolder(args) is not { } carry) return;

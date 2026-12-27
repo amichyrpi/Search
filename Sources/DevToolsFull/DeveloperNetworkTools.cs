@@ -86,10 +86,11 @@ public sealed class DeveloperNetworkLog
                 if (message.Text("url") is not { Length: > 0 } socketUrl) return false;
                 chain ??= AddChain(id);
                 var source = message.Field("initiator");
-                var sourceUrl = InitiatorUrl(source);
+                var socketStack = DeveloperInitiatorFrame.Read(source);
+                var sourceUrl = InitiatorUrl(source, socketStack);
                 chain.Current = new RequestHop(new DeveloperNetworkRequest(++nextNumber, socketUrl, "GET", message.Number("timestamp"))
                 {
-                    Type = "WebSocket", InitiatorUrl = sourceUrl, Initiator = sourceUrl ?? source.Text("type")
+                    Type = "WebSocket", InitiatorUrl = sourceUrl, Initiator = sourceUrl ?? source.Text("type"), CallStack = socketStack
                 });
                 requests.AddLast(chain.Current);
                 if (requests.Count > capacity) Remove(requests.First!);
@@ -110,7 +111,8 @@ public sealed class DeveloperNetworkLog
                     if (message.Flag("redirectHasExtraInfo")) ExpectExtras(chain, previous);
                 }
                 var initiator = message.Field("initiator");
-                var initiatorUrl = InitiatorUrl(initiator);
+                var callStack = DeveloperInitiatorFrame.Read(initiator);
+                var initiatorUrl = InitiatorUrl(initiator, callStack);
                 chain.Current = new RequestHop(new DeveloperNetworkRequest(++nextNumber, url, method, timestamp)
                 {
                     WallTime = message.Number("wallTime"),
@@ -120,6 +122,7 @@ public sealed class DeveloperNetworkLog
                     ReferrerPolicy = request.Text("referrerPolicy"),
                     FrameId = message.Text("frameId"),
                     InitiatorUrl = initiatorUrl,
+                    CallStack = callStack,
                     Initiator = initiatorUrl ?? initiator.Text("type"),
                     Priority = request.Text("initialPriority"),
                     HasPostData = request.Flag("hasPostData"),
@@ -224,15 +227,8 @@ public sealed class DeveloperNetworkLog
         return chain;
     }
 
-    private static string? InitiatorUrl(JsonElement initiator)
-    {
-        if (initiator.Text("url") is { Length: > 0 } url) return url;
-        for (var stack = initiator.Field("stack"); stack.ValueKind == JsonValueKind.Object; stack = stack.Field("parent"))
-            if (stack.Field("callFrames") is { ValueKind: JsonValueKind.Array } frames)
-                foreach (var frame in frames.EnumerateArray())
-                    if (frame.Text("url") is { Length: > 0 } source) return source;
-        return null;
-    }
+    private static string? InitiatorUrl(JsonElement initiator, IReadOnlyList<DeveloperInitiatorFrame> stack) =>
+        initiator.Text("url") is { Length: > 0 } url ? url : stack.FirstOrDefault()?.Url;
 
     private static void ReadResponse(DeveloperNetworkRequest request, JsonElement response)
     {

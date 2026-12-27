@@ -208,10 +208,7 @@ internal sealed partial class TabPage : IDisposable
                 // Only a gesture can ask for a draft from an embedded page.
                 if (args.IsUserInitiated) FollowEmailLink(args.Uri, userInitiated: true);
             };
-            core.LaunchingExternalUriScheme += (_, args) =>
-            {
-                if (MailDraft.IsMailto(args.Uri)) args.Cancel = true;
-            };
+            core.LaunchingExternalUriScheme += LaunchingApp;
             core.NavigationCompleted += NavigationCompleted;
             core.FrameCreated += WatchDuskFrame;
             core.ContentLoading += (_, args) =>
@@ -501,7 +498,8 @@ internal sealed partial class TabPage : IDisposable
         }
         if (url == null || !Address.IsWebContent(url))
         {
-            if (url?.Scheme == "blob") return;
+            // LaunchingExternalUriScheme makes the decision with WebView2's initiating origin.
+            if (url?.Scheme == "blob" || AppSites.Target(args.Uri) != null) return;
             args.Cancel = true;
             return;
         }
@@ -699,6 +697,11 @@ internal sealed partial class TabPage : IDisposable
         if (MailDraft.IsMailto(args.Uri))
         {
             FollowEmailLink(args.Uri, args.IsUserInitiated);
+            return;
+        }
+        if (AppSites.Target(args.Uri) is { } appLink)
+        {
+            RequestApp(appLink, PopupSource(args), args.IsUserInitiated, allowGrant: false);
             return;
         }
         if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var link) || link.Scheme is not ("http" or "https") &&

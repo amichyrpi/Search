@@ -147,8 +147,10 @@ internal sealed partial class App
         if (!target.IsVisible) target.Show();
         if (!IsTest) target.Activate();
         front = target;
-        from.Hide();
+        // Visibility observers must never see a tucked browser still
+        // claiming the full-screen frame or its command strip.
         from.LeaveProfileFullScreen();
+        from.Hide();
         from.ShowInTaskbar = false;
         target.RefreshPlayers();
         Dirty();
@@ -348,8 +350,7 @@ internal sealed partial class BrowserWindow
             // the front HWND occupies for the initial full-screen placement.
             var screen = System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(old).Handle);
             _ = new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
-            EnterWindowFullScreen();
-            CoverMonitor(this, screen);
+            EnterWindowFullScreen(screen);
         }
         if (IsLoaded) DrawChrome();
     }

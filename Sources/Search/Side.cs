@@ -971,6 +971,7 @@ internal sealed partial class BrowserWindow
             SetSidebarBrushes(scroller);
             FitTabBar(scroller, list, addressAnchor);
         }
+        AttachTabListDrop(scroller, horizontal);
         AttachTabGestures(scroller, horizontal);
         System.Windows.Automation.AutomationProperties.SetName(scroller, "Tab list");
         tabScroller = scroller;

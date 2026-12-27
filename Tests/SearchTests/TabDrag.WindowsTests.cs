@@ -37,6 +37,7 @@ internal static partial class SmokeTest
                     await RowDrop(enabled: true, SplitSide.Left, settle: true);
                     await RowDrop(enabled: true, SplitSide.Right, settle: false);
                 }
+                await GroupHeadingDrop();
                 await StageSplit();
                 await StageAcrossWindows();
                 await PickedAcrossWindows();
@@ -48,6 +49,52 @@ internal static partial class SmokeTest
         {
             (prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.HideSidebarUntilHover,
                 prefs.MirrorsTabs, prefs.SplitsOnDrop, prefs.TabsOutPinless, prefs.Welcomed) = saved;
+        }
+
+        async Task GroupHeadingDrop()
+        {
+            var a = new TabGroup { Name = "First" };
+            var b = new TabGroup { Name = "Second" };
+            var one = new Tab { Name = "First page", Url = origin + "/group-first", GroupId = a.Id };
+            var two = new Tab { Name = "Second page", Url = origin + "/group-second", GroupId = b.Id };
+            var space = new Workspace { Tabs = [one, two], ActiveId = one.Id, Groups = [a, b] };
+            var window = Present(space, width: 1300);
+            Button Heading(TabGroup group) => VisualChildren(window).OfType<Button>().Single(button =>
+                AutomationProperties.GetAutomationId(button) == "SectionHeading-" + group.Id);
+            try
+            {
+                await WaitFor(window.GetPage(one), "/group-first", token);
+                await Idle(window, token);
+                var first = Heading(a);
+                var target = DragPoint(Heading(b), .5, .5);
+                window.DragTestGroup(first, a, data =>
+                {
+                    var drag = new RoutedOleDrag(DragPoint(first, .5, .5));
+                    drag.Begin(first, data);
+                    Check(drag.Over(window, target) == DragDropEffects.Move, "A heading accepts another group's move.");
+                    drag.Release();
+                    return drag.Effect;
+                });
+                await Idle(window, token);
+                Check(space.Groups.SequenceEqual([b, a]) && space.Tabs.SequenceEqual([two, one]) && space.Active == one,
+                    "Dropping a heading on a heading reorders the groups and their pages without navigating.");
+                void DropText(string value)
+                {
+                    var source = Heading(b);
+                    var point = DragPoint(Heading(a), .5, .5);
+                    var drag = new RoutedOleDrag(point, DragDropEffects.Copy);
+                    drag.Begin(source, new DataObject(DataFormats.UnicodeText, value));
+                    drag.Over(window, point);
+                    drag.Release();
+                }
+                DropText("search-group:" + b.Id);
+                Check(space.Tabs.Count == 2 && space.Active == one, "A pasted drag identifier cannot open a page.");
+                DropText(origin + "/group-link");
+                Check(space.Tabs.Count == 3 && space.Active?.Url == origin + "/group-link",
+                    "An external link dropped on the tab list opens a foreground page.");
+                await WaitFor(window.GetPage(space.Active!), "/group-link", token);
+            }
+            finally { if (!window.IsClosed) window.CloseRequested(); }
         }
 
         async Task RowDrop(bool enabled, SplitSide side, bool settle)
@@ -405,9 +452,9 @@ internal static partial class SmokeTest
 
     // Call the WPF OLE adapters that perform the actual hit test and raise the
     // preview, bubble and source events. The coordinates belong to this drag.
-    private sealed class RoutedOleDrag(ScreenPoint start)
+    private sealed class RoutedOleDrag(ScreenPoint start, DragDropEffects allowed = DragDropEffects.Move)
     {
-        private const int Move = (int)DragDropEffects.Move, LeftDown = (int)DragDropKeyStates.LeftMouseButton;
+        private const int LeftDown = (int)DragDropKeyStates.LeftMouseButton;
         private const int Drop = 0x40100, Cancel = 0x40101;
         private static readonly Type Source = typeof(DragDrop).Assembly.GetType("System.Windows.OleDragSource", true)!;
         private static readonly Type Target = typeof(DragDrop).Assembly.GetType("System.Windows.OleDropTarget", true)!;
@@ -441,12 +488,12 @@ internal static partial class SmokeTest
                 if (oleTarget != null) Leave.Invoke(oleTarget, null);
                 targetWindow = window;
                 oleTarget = window == null ? null : Create(Target, new WindowInteropHelper(window).Handle);
-                if (oleTarget != null) Enter.Invoke(oleTarget, [data, LeftDown, Position, Move]);
+                if (oleTarget != null) Enter.Invoke(oleTarget, [data, LeftDown, Position, (int)allowed]);
             }
             overEffect = 0;
             if (oleTarget != null)
             {
-                object?[] args = [LeftDown, Position, Move];
+                object?[] args = [LeftDown, Position, (int)allowed];
                 OverTarget.Invoke(oleTarget, args);
                 overEffect = (int)args[2]!;
             }
@@ -460,7 +507,7 @@ internal static partial class SmokeTest
         {
             Check((int)Query.Invoke(oleSource, [0, 0])! == Drop, "The drag source accepts the left-button release.");
             if (oleTarget == null) return;
-            object?[] args = [data, 0, Position, Move];
+            object?[] args = [data, 0, Position, (int)allowed];
             DropTarget.Invoke(oleTarget, args);
             Effect = (DragDropEffects)(int)args[3]!;
         }
@@ -553,6 +600,9 @@ internal static partial class SmokeTest
 
 internal sealed partial class BrowserWindow
 {
+    internal void DragTestGroup(Button heading, TabGroup group, Func<DataObject, DragDropEffects> send) =>
+        DragGroup(heading, group, (_, data, _) => send((DataObject)data));
+
     internal void ExtendDragSelection(Tab tab)
     {
         browser.ExtendSelection(tab, range: false);

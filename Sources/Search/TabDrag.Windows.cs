@@ -8,6 +8,72 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
+    private const string GroupDragFormat = "Search.Windows.Group";
+    private (TabGroup Group, string Token)? activeGroupDrag;
+
+    private void DragGroup(Button heading, TabGroup group, Func<DependencyObject, object, DragDropEffects, DragDropEffects> drag)
+    {
+        if (activeGroupDrag != null || group.PinFolder || !browser.Space.Groups.Contains(group)) return;
+        var token = Guid.NewGuid().ToString("N");
+        activeGroupDrag = (group, token);
+        try { drag(heading, new DataObject(GroupDragFormat, token), DragDropEffects.Move); }
+        finally { activeGroupDrag = null; }
+    }
+
+    private void AttachTabListDrop(ScrollViewer list, bool horizontal)
+    {
+        list.AllowDrop = true;
+        list.PreviewDragOver += (_, args) => Receive(args, commit: false);
+        list.PreviewDrop += (_, args) => Receive(args, commit: true);
+
+        void Receive(DragEventArgs args, bool commit)
+        {
+            if (args.Data.GetDataPresent(GroupDragFormat, false))
+            {
+                args.Handled = true;
+                args.Effects = DragDropEffects.None;
+                if (activeGroupDrag is not { } drag || args.Data.GetData(GroupDragFormat, false) as string != drag.Token ||
+                    !browser.Space.Groups.Contains(drag.Group) || !args.AllowedEffects.HasFlag(DragDropEffects.Move)) return;
+                args.Effects = DragDropEffects.Move;
+                if (!commit) return;
+                var slot = 0;
+                foreach (var group in browser.Space.Groups)
+                {
+                    if (group.PinFolder || !shortcutRows.TryGetValue(group.Id, out var row) || !row.IsVisible) continue;
+                    var point = args.GetPosition(row);
+                    if (new Rect(row.RenderSize).Contains(point))
+                    {
+                        slot = browser.Space.Groups.Where(item => !item.PinFolder).TakeWhile(item => item != group).Count();
+                        break;
+                    }
+                    if (group != drag.Group && (horizontal ? point.X >= row.ActualWidth / 2 : point.Y >= row.ActualHeight / 2))
+                        slot++;
+                }
+                if (browser.MoveTabGroup(drag.Group, slot))
+                {
+                    DrawChrome();
+                    app.Dirty();
+                }
+                return;
+            }
+
+            // Do not turn internal row moves into searches. Defer text retrieval
+            // until release, and leave editable fields to WPF.
+            if (args.Data.GetDataPresent(TabDragFormat, false) || args.Data.GetDataPresent(PinFolderFormat, false) ||
+                args.Data.GetDataPresent(DataFormats.FileDrop) || args.OriginalSource is TextBox) return;
+            var link = args.Data.GetDataPresent(AddressFieldMenu.InternetShortcut, false);
+            if (!link && !args.Data.GetDataPresent(DataFormats.UnicodeText)) return;
+            args.Handled = true;
+            args.Effects = args.AllowedEffects.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy :
+                args.AllowedEffects & DragDropEffects.Link;
+            if (!commit || args.Effects == DragDropEffects.None) return;
+            var text = AddressFieldMenu.Read(() => args.Data, preferLink: true);
+            var target = link ? Address.Pasted(text) : Address.DroppedText(text, Prefs.Engine);
+            if (target is not { Scheme: "https" or "http" }) { args.Effects = DragDropEffects.None; return; }
+            OpenTab(target.AbsoluteUri, isPrivate: PrivateWindow || Active?.Private == true);
+        }
+    }
+
     private const string TabDragFormat = "Search.Windows.Tab";
     private (Tab Tab, string Token)? activeTabDrag;
 

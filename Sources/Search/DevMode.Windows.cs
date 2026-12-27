@@ -102,6 +102,20 @@ internal sealed partial class TabPage
         {
             var navigation = currentNavigationId;
             var source = core.Source;
+            var issued = issuedNavigation;
+            // A blocked renderer can stall both script installation and Reload.
+            // Check only on an explicit reload. A debugger pause isn't a hang.
+            if (CanCheckResponsiveness())
+            {
+                var response = Execute("0");
+                try { await response.WaitAsync(TimeSpan.FromSeconds(2)); }
+                catch (TimeoutException)
+                {
+                    if (Core != core || currentNavigationId != navigation || core.Source != source || issued != issuedNavigation) return;
+                    if (!response.IsCompleted && CanCheckResponsiveness() && owner.ReplaceHungPage(this)) return;
+                }
+                if (Core != core || currentNavigationId != navigation || core.Source != source || issued != issuedNavigation) return;
+            }
             await UpdateDocumentScript();
             if (Core != core || currentNavigationId != navigation || core.Source != source) return;
             if (fromOrigin || app.DeveloperMode.SkipsCache(Source))
@@ -111,6 +125,10 @@ internal sealed partial class TabPage
         }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
     }
+
+    private bool CanCheckResponsiveness() =>
+        !IsPeek && !WebInspectorOpen && !PermissionPending && !Tab.Suspended &&
+        Core is { IsSuspended: false } && Source is { Scheme: "https" or "http" } && pending == null;
 
     private sealed class DeveloperModeBar : Border
     {

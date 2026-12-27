@@ -145,6 +145,38 @@ internal static partial class SmokeTest
         var addressHistoryAndCard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_ADDRESS_HISTORY_AND_CARD") == "1";
         if (addressHistoryAndCard) app.Prefs.Welcomed = true;
         var server = Serve(listener, timeout.Token, recovery, addressHistoryAndCard);
+        var checkTransition = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FULLSCREEN_TRANSITION") == "1";
+        var checkReload = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HUNG_RELOAD") == "1";
+        var checkApps = Environment.GetEnvironmentVariable("SEARCH_SMOKE_APP_SITES") == "1";
+        if (checkTransition || checkReload || checkApps)
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                app.Prefs.Welcomed = true;
+                app.OpenWindow(show: false);
+                var checks = new List<string>();
+                if (checkTransition)
+                {
+                    await ExerciseFullScreenTransition(app, baseUrl, timeout.Token);
+                    checks.Add("fullscreen transitions");
+                }
+                if (checkReload)
+                {
+                    await ExerciseHungPageReload(app, baseUrl, timeout.Token);
+                    checks.Add("responsive and stuck page reloads");
+                }
+                if (checkApps)
+                {
+                    await ExerciseAppSites(app, timeout.Token);
+                    checks.Add("app site permissions");
+                }
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS " + string.Join(", ", checks) + ".");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_COMMANDS") == "1")
         {
             try
@@ -520,7 +552,9 @@ internal static partial class SmokeTest
             await ExerciseArcSidebar(app, timeout.Token);
             await ExerciseNavigationReload(app, baseUrl, timeout.Token);
             await ExerciseSiteDataReload(app, baseUrl, timeout.Token);
+            await ExerciseAppSites(app, timeout.Token);
             await ExerciseBrowserProcess(app, baseUrl, timeout.Token);
+            await ExerciseHungPageReload(app, baseUrl, timeout.Token);
             await ExerciseLoadingLine(app, baseUrl, timeout.Token);
             await ExercisePinSleepAppearance(app, baseUrl, timeout.Token);
             await ExerciseTabCloseParity(app, baseUrl, timeout.Token);
@@ -564,6 +598,7 @@ internal static partial class SmokeTest
             await ExercisePageCapture(app, baseUrl, timeout.Token);
             await ExercisePdfExport(app, baseUrl, timeout.Token);
             await ExerciseFullScreen(app, baseUrl, timeout.Token);
+            await ExerciseFullScreenTransition(app, baseUrl, timeout.Token);
             await ExerciseFullScreenHelm(app, timeout.Token);
             await ExerciseMenuBarOverPage(app, baseUrl, timeout.Token);
             await ExerciseSplitControls(app, baseUrl, timeout.Token);

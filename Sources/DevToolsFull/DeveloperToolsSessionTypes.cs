@@ -18,6 +18,11 @@ public sealed class DeveloperNetworkRequest
     public DeveloperNetworkBody? ImportedBody { get; internal set; }
     public string? ImportedPostData { get; internal set; }
     public bool HasPostData { get; internal set; }
+    internal string? ImportedContentType { get; set; }
+    public string? RequestContentType => RequestHeaders.FirstOrDefault(h =>
+        h.Name.Equals("content-type", StringComparison.OrdinalIgnoreCase))?.Value ?? ImportedContentType;
+    public bool Multipart => RequestContentType?.TrimStart().StartsWith("multipart/", StringComparison.OrdinalIgnoreCase) == true;
+    public IReadOnlyList<DeveloperFormField> ImportedFields { get; internal set; } = [];
 
     // Only the explicit copy operation gets the payload. Keep request history
     // and HAR export independent of the lifetime of the user's clipboard.
@@ -35,6 +40,7 @@ public sealed class DeveloperNetworkRequest
     public string? ReferrerPolicy { get; internal set; }
     public string? Initiator { get; internal set; }
     public string? InitiatorUrl { get; internal set; }
+    public IReadOnlyList<DeveloperInitiatorFrame> CallStack { get; internal set; } = [];
     public string? FrameId { get; internal set; }
     public double? Started { get; internal set; }
     public DeveloperNetworkMessages Messages { get; } = new();

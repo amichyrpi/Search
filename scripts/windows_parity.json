@@ -102,7 +102,7 @@
     ],
     "Sources/Search/Tab.swift": [
       "Partial",
-      "Session.cs and Tab.cs manage WebView2 tabs, splits and renderer recovery. WindowsSmoke.cs verifies two reloads followed by a manual retry on repeated simulated renderer exits."
+      "Tab.cs handles renderer exit and crash loops. DevMode.Windows.cs and Shortcuts.cs replace only a stalled controller on reload. BrowserProcess.WindowsTests.cs checks a live blocked loop, responsive reload and neighboring document retention."
     ],
     "Sources/Search/BrowserPinFolders.swift": [
       "Partial",
@@ -126,7 +126,7 @@
     ],
     "Sources/Search/TabGroups.swift": [
       "Partial",
-      "C# tab, workspace and split model in `Session.cs`. Sidebar and WebView2 integration in `Browser.cs`, `Side.cs`, and `Tab.cs`."
+      "Browser.TabActions.cs, TabDrag.Windows.cs and PinFolderViews.cs implement group order, collapse, rename, menu and heading drag. TabDrag.WindowsTests.cs checks both layouts. Group bands and additional layout behavior remain."
     ],
     "Sources/Search/Spaces.swift": [
       "Partial",
@@ -1594,7 +1594,7 @@
     ],
     "Tests/SearchTests/OneWindowFullScreenTests.swift": [
       "Partial",
-      "OneWindow.WindowsTests.cs verifies window visibility and geometry, controller retention and switches in full screen. Intermediate transitions and mixed displays remain."
+      "FullScreenTransition.WindowsTests.cs verifies fullscreen release before hiding the outgoing profile and placement of replacement controls. OneWindow.WindowsTests.cs covers geometry. Mixed displays and interrupted asynchronous transitions remain."
     ],
     "Tests/SearchTests/OneWindowRehostTests.swift": [
       "Partial",
@@ -1949,12 +1949,12 @@
       "DeveloperNetworkColumns.cs and DevToolsFullTests.cs cover part of the panel. Stable numeric sorting and dynamic request and response header columns."
     ],
     "Sources/DevToolsFull/DeveloperNetworkCookies.swift": [
-      "Partial",
-      "DeveloperNetworkCookies.cs and DevToolsFullTests.cs cover part of the panel. Sent and received cookie filters including folded Set-Cookie with Expires."
+      "Verified",
+      "DeveloperNetworkCookies.cs and DeveloperNetworkPayload.Windows.cs show sent and received cookies. DevToolsFullTests.cs and DeveloperNetwork.WindowsTests.cs cover duplicate names, expiry, flags, combined headers and docked cookie rows."
     ],
     "Sources/DevToolsFull/DeveloperNetworkDetails.swift": [
       "Partial",
-      "DeveloperNetworkDetails.cs and DevToolsFullTests.cs cover part of the panel. Selected request headers, response headers and referrer policy."
+      "DeveloperNetworkPayload.Windows.cs and DeveloperNetworkDetails.cs cover form and JSON payloads, query fields, raw headers, call stacks and timing. DeveloperNetwork.WindowsTests.cs exercises loopback forms and omitted file bodies. Overrides, source maps and media previews remain."
     ],
     "Sources/DevToolsFull/DeveloperNetworkFilter.swift": [
       "Partial",
@@ -2511,6 +2511,38 @@
     "Tests/SearchTests/SidePanelPrivacyTests.swift": [
       "Partial",
       "ExtensionPopupSizingTests.cs exercises a real WebView2 extension panel held behind a private tab and restored with its live state when the tab closes. Windows keeps extensions out of private tabs. Per-extension private exceptions remain unavailable."
+    ],
+    "Sources/Search/FullScreenTransition.swift": [
+      "Verified",
+      "FullScreenTransition.WindowsTests.cs verifies repeat F11, one native bounds restore, retained documents and controllers, close veto before draft review, and command-strip insets across profile switches in Browser.cs, FullScreenReturn.cs and OneWindow.Windows.cs."
+    ],
+    "Tests/SearchTests/FullScreenTransitionTests.swift": [
+      "Verified",
+      "FullScreenTransition.WindowsTests.cs verifies repeat F11, one native bounds restore, retained documents and controllers, close veto before draft review, and command-strip insets across profile switches in Browser.cs, FullScreenReturn.cs and OneWindow.Windows.cs."
+    ],
+    "Tests/SearchTests/FullScreenRevealRebindTests.swift": [
+      "Verified",
+      "FullScreenTransition.WindowsTests.cs verifies repeat F11, one native bounds restore, retained documents and controllers, close veto before draft review, and command-strip insets across profile switches in Browser.cs, FullScreenReturn.cs and OneWindow.Windows.cs."
+    ],
+    "Tests/SearchTests/AppSitesTests.swift": [
+      "Verified",
+      "AppSitesTests.cs checks site and Windows app identity, HTTPS frame scope, malformed storage and private lifetimes. AppSites.WindowsTests.cs exercises WebView2 links, cancellation, one-time and remembered consent, replacement and removal with intercepted delivery."
+    ],
+    "Sources/Search/AppSites.swift": [
+      "Verified",
+      "AppSites.cs and AppSites.Windows.cs bind permissions to a site, ProgID and executable path. AppSites.WindowsTests.cs checks Privacy removal and private grants. Uncertain origins receive no persistent grant. Windows protocol availability differs."
+    ],
+    "Tests/SearchTests/HungPageReloadTests.swift": [
+      "Verified",
+      "BrowserProcess.WindowsTests.cs checks responsive reload in place, new WebView2 controller after a blocked script, same profile and browser, and neighboring tab retention. NavigationReload.WindowsTests.cs covers empty tabs. Chromium controls renderer allocation."
+    ],
+    "Tests/SearchTests/DropTextTests.swift": [
+      "Verified",
+      "TabCloseParityTests.cs covers default engine, whitespace, web and local server addresses, rejected internal IDs, scripts as text and file path exclusion in Address.DroppedText."
+    ],
+    "Tests/SearchTests/GroupHeadingDropTests.swift": [
+      "Verified",
+      "TabDrag.WindowsTests.cs routes live WPF OLE drops through sidebar and top strip. The window-scoped group token reorders headings, pasted drag IDs open nothing, and external web links open a new tab. TabCloseParityTests.cs covers undo and split retention."
     ]
   },
   "settings": {
@@ -3718,7 +3750,7 @@
     ],
     "Pins, folders, and tab groups": [
       "Partial",
-      "WindowsPinsSmoke.cs covers links, script openers, redirects and close policy. IconBackdrop.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover replacement icons, group undo and folder moves. HoverPointer.WindowsTests.cs checks native dwell, nested previews and speaker clicks. Mixed-monitor pointer transitions remain. ColumnMenu.WindowsTests.cs checks the empty-area menu and space-to-folder conversion; SplitControlsTests.cs checks pinned split rows and tiles."
+      "WindowsPinsSmoke.cs covers links, script openers, redirects and close policy. IconBackdrop.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover replacement icons, group undo and folder moves. HoverPointer.WindowsTests.cs checks native dwell, nested previews and speaker clicks. Mixed-monitor pointer transitions remain. ColumnMenu.WindowsTests.cs checks the empty-area menu and space-to-folder conversion; SplitControlsTests.cs checks pinned split rows and tiles. TabDrag.WindowsTests.cs verifies moving whole group headings in both layouts and link drops. Group band visuals remain."
     ],
     "Split View with up to four pages": [
       "Verified",

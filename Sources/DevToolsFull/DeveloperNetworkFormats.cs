@@ -226,6 +226,7 @@ public static class DeveloperHar
         {
             var request = entry.Field("request");
             if (request.Text("url") is not { Length: > 0 } url) continue;
+            var postData = request.Field("postData");
             var response = entry.Field("response");
             var content = response.Field("content");
             var mime = content.Text("mimeType")?.Split(';')[0];
@@ -237,7 +238,12 @@ public static class DeveloperHar
             {
                 WallTime = started, Ended = started + Math.Max(0, entry.Number("time") ?? 0) / 1000,
                 RequestHeaders = Headers(request), ResponseHeaders = Headers(response),
-                ImportedPostData = request.Field("postData").Text("text"), ResponseStatus = status > 0 ? status : null,
+                ImportedPostData = postData.Text("text"), ImportedContentType = postData.Text("mimeType"),
+                ImportedFields = postData.Field("params") is { ValueKind: JsonValueKind.Array } fields ?
+                    fields.EnumerateArray().Where(field => field.Text("name") != null).Select(field =>
+                        new DeveloperFormField(field.Text("name")!, field.Text("fileName") == null ? field.Text("value") ?? "" : "",
+                            field.Text("fileName"), field.Text("contentType"))).ToArray() : [],
+                ResponseStatus = status > 0 ? status : null,
                 ResponseStatusText = response.Text("statusText"), MimeType = mime,
                 Failure = response.Text("_error") is { Length: > 0 } failure ? failure : status is null or 0 ? "Failed" : null,
                 Cached = entry.Text("_fetchType")?.Contains("cache", StringComparison.OrdinalIgnoreCase) == true,
