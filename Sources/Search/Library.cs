@@ -1,10 +1,23 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Search.Core;
 
-public sealed record Visit(string Title, string Url, DateTimeOffset At, int Count = 1)
+public sealed record Visit(string Title, string Url, DateTimeOffset At,
+    [property: JsonConverter(typeof(Visit.CountConverter))] int Count = 1)
 {
     [JsonIgnore] public string Key { get; } = History.Identity(Url);
+
+    // Older histories can contain 64-bit counts. A single oversized counter
+    // must not make the entire profile unreadable.
+    internal sealed class CountConverter : JsonConverter<int>
+    {
+        public override int Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            (int)Math.Clamp(reader.GetInt64(), 0, History.MostVisits);
+
+        public override void Write(Utf8JsonWriter writer, int value, JsonSerializerOptions options) =>
+            writer.WriteNumberValue(Math.Clamp(value, 0, History.MostVisits));
+    }
 }
 public record SitePreferences
 {

@@ -8,6 +8,9 @@ public sealed partial class Preferences
     [JsonPropertyName(DevMode.LocalKey)]
     public bool DeveloperLocal { get; set; } = true;
 
+    [JsonPropertyName(DevMode.ReachKey), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HashSet<string>? DeveloperReach { get; set; }
+
     private Dictionary<string, bool>? developerSites;
 
     [JsonPropertyName(DevMode.SitesKey), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -27,9 +30,11 @@ public sealed class DevMode(Func<Preferences> preferences)
 {
     public const string LocalKey = "developer.local";
     public const string SitesKey = "developer.sites";
+    public const string ReachKey = "developer.reach";
 
     private readonly Dictionary<string, bool> privateSites = new(StringComparer.Ordinal);
     private readonly HashSet<string> cacheOff = new(StringComparer.Ordinal);
+    private readonly HashSet<string> privateReach = new(StringComparer.Ordinal);
 
     public static string? Host(Uri? url) =>
         url is { IsAbsoluteUri: true, Scheme: "http" or "https" } && url.IdnHost.Length != 0
@@ -59,6 +64,7 @@ public sealed class DevMode(Func<Preferences> preferences)
     public void Set(bool on, Uri? url, bool isPrivate)
     {
         if (Host(url) is not { } host) return;
+        if (!on) SetReachesLocal(false, url, isPrivate);
         if (isPrivate)
         {
             privateSites[host] = on;
@@ -76,6 +82,33 @@ public sealed class DevMode(Func<Preferences> preferences)
             if (prefs.DeveloperSites is null) prefs.DeveloperSites = new() { [host] = on };
             else prefs.DeveloperSites[host] = on;
         }
+    }
+
+    public bool OffersReach(Uri? page, bool isPrivate) =>
+        page is { IsAbsoluteUri: true, Scheme: "https" } && IsOn(page, isPrivate);
+
+    public bool ReachesLocal(Uri? page, bool isPrivate) =>
+        OffersReach(page, isPrivate) && Host(page) is { } host &&
+        (isPrivate ? privateReach : preferences().DeveloperReach)?.Contains(host) == true;
+
+    public bool AllowsLoopback(Uri? page, string? requester, bool isPrivate) =>
+        ReachesLocal(page, isPrivate) && Uri.TryCreate(requester, UriKind.Absolute, out var origin) &&
+        origin.Scheme == "https" && origin.UserInfo.Length == 0 &&
+        Host(origin) == Host(page) && origin.Port == page!.Port;
+
+    public void SetReachesLocal(bool on, Uri? page, bool isPrivate)
+    {
+        if (Host(page) is not { } host) return;
+        if (isPrivate)
+        {
+            if (on) privateReach.Add(host);
+            else privateReach.Remove(host);
+            return;
+        }
+        var saved = preferences();
+        if (on) (saved.DeveloperReach ??= []).Add(host);
+        else if (saved.DeveloperReach is { } sites && sites.Remove(host) && sites.Count == 0)
+            saved.DeveloperReach = null;
     }
 
     public bool SkipsCache(Uri? url) => Host(url) is { } host && cacheOff.Contains(host);

@@ -39,32 +39,32 @@ internal static partial class SmokeTest
             var bytes = ReadFormat(source, "FileContents", 0, size);
             return (name, Encoding.ASCII.GetString(bytes));
         }
+    }
 
-        static byte[] ReadFormat(ComData source, string format, int index, int size)
+    private static byte[] ReadFormat(ComData source, string format, int index, int size)
+    {
+        var request = new FORMATETC
         {
-            var request = new FORMATETC
-            {
-                cfFormat = unchecked((short)DataFormats.GetDataFormat(format).Id),
-                dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = index, tymed = TYMED.TYMED_HGLOBAL
-            };
-            Check(source.QueryGetData(ref request) == 0, "Shell can request " + format);
-            source.GetData(ref request, out var medium);
+            cfFormat = unchecked((short)DataFormats.GetDataFormat(format).Id),
+            dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = index, tymed = TYMED.TYMED_HGLOBAL
+        };
+        Check(source.QueryGetData(ref request) == 0, "Shell can request " + format);
+        source.GetData(ref request, out var medium);
+        try
+        {
+            Check(medium.tymed == TYMED.TYMED_HGLOBAL && GlobalSize(medium.unionmember) >= (nuint)size,
+                "Shell receives enough data for " + format);
+            var pointer = GlobalLock(medium.unionmember);
+            Check(pointer != 0, "Shell can read " + format);
             try
             {
-                Check(medium.tymed == TYMED.TYMED_HGLOBAL && GlobalSize(medium.unionmember) >= (nuint)size,
-                    "Shell receives enough data for " + format);
-                var pointer = GlobalLock(medium.unionmember);
-                Check(pointer != 0, "Shell can read " + format);
-                try
-                {
-                    var bytes = new byte[size];
-                    Marshal.Copy(pointer, bytes, 0, size);
-                    return bytes;
-                }
-                finally { GlobalUnlock(medium.unionmember); }
+                var bytes = new byte[size];
+                Marshal.Copy(pointer, bytes, 0, size);
+                return bytes;
             }
-            finally { ReleaseStgMedium(ref medium); }
+            finally { GlobalUnlock(medium.unionmember); }
         }
+        finally { ReleaseStgMedium(ref medium); }
     }
 
     [DllImport("kernel32.dll")] private static extern nuint GlobalSize(nint memory);

@@ -88,6 +88,23 @@ internal sealed partial class BrowserWindow
         ("heart", "Personal", "\uEB51")
     ];
 
+    private static ContextMenu SpaceIconMenu(Workspace space, Action<string> select)
+    {
+        IEnumerable<(string, Action?)> Choices()
+        {
+            foreach (var choice in SpaceIcons) yield return (choice.Name, () => select(choice.Symbol));
+        }
+        var menu = Design.Menu(Choices());
+        for (var index = 0; index < SpaceIcons.Length; index++)
+        {
+            var choice = SpaceIcons[index];
+            var item = (MenuItem)menu.Items[index];
+            item.Icon = Design.Icon(choice.Glyph, "Ink", 14);
+            item.IsChecked = space.Icon == choice.Symbol;
+        }
+        return menu;
+    }
+
     private static Color Rgb(OKLab lab)
     {
         var (r, g, b) = lab.Srgb();
@@ -239,12 +256,11 @@ internal sealed partial class BrowserWindow
         SizeSpaceButton(icon, horizontal ? 28 : 44, horizontal ? 28 : 40);
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         icon.Margin = horizontal ? new Thickness(0, 0, 6, 0) : new Thickness(0, 0, 0, 10);
-        icon.Click += (_, _) => Design.ShowMenu(icon, Design.Menu(SpaceIcons.Select<(string Symbol, string Name, string Glyph), (string, Action?)>(choice =>
-            (choice.Name, () =>
-            {
-                draft.Icon = choice.Symbol;
-                icon.Content = SpaceSymbol(draft, false, size, false, "Ink");
-            }))));
+        icon.Click += (_, _) => Design.ShowMenu(icon, SpaceIconMenu(draft, symbol =>
+        {
+            draft.Icon = symbol;
+            icon.Content = SpaceSymbol(draft, false, size, false, "Ink");
+        }));
         card.Children.Add(icon);
 
         if (!horizontal)

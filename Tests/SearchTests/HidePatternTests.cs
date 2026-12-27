@@ -231,6 +231,8 @@ internal static partial class SmokeTest
     private static async Task ExerciseHidePolicy(App app, BrowserWindow window, TabPage page, string origin, string host,
         CancellationToken token)
     {
+        string? lastMessage = null;
+        window.StatusAnnounced += message => lastMessage = message;
         const string hidden = "getComputedStyle(document.getElementById('policy-banner')).display === 'none'";
         const string shown = "!(" + hidden + ")";
         foreach (var policy in new[] { "plain", "self", "nonce", "strong", "inline" })
@@ -252,6 +254,8 @@ internal static partial class SmokeTest
                 continue;
             }
             await WaitForDocumentCheck(page, hidden, policy + ": a picked banner disappears live.", token);
+            Check(window.Announcement == null && !VisualChildren(window).OfType<TextBlock>().Any(item =>
+                item.IsVisible && item.Text.Contains("Ctrl+Z puts it back")), "A successful hide leaves the page free of action banners.");
             page.Core.Navigate(origin + path + "?again");
             await WaitFor(page, path + "?again", token);
             await WaitForDocumentCheck(page, hidden, policy + ": a fresh document starts with the banner hidden.", token);
@@ -267,7 +271,7 @@ internal static partial class SmokeTest
             Check(await page.Execute(shown) == "true", policy + ": restoration survives another load.");
         }
 
-        bool Rejected() => window.Announcement?.StartsWith("The page keeps that on screen", StringComparison.Ordinal) == true;
+        bool Rejected() => lastMessage?.StartsWith("The page keeps that on screen", StringComparison.Ordinal) == true;
     }
 
     private static async Task VeilMouse(TabPage page, int x, int y, int? toX = null, int? toY = null, bool alt = false)

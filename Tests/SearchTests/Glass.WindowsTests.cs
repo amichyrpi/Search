@@ -79,7 +79,24 @@ internal static partial class SmokeTest
             CheckLensProfile(lens);
             p.Sidebar = SidebarState.Icons;
             await Apply();
-            Check(!HasLens(), "The icons-only rail keeps its original selection.");
+            Check(HasLens(), "The icons-only rail gives the active tab the same liquid selection.");
+            var iconLens = VisualChildren(window).OfType<LensBorder>().Single(item => item.IsVisible && item.Background is LinearGradientBrush);
+            Check(iconLens.ActualWidth > 0 && iconLens.ActualWidth <= Metrics.iconColumn &&
+                iconLens.ActualHeight > 0, "The lens fits the visible icon tile.");
+            p.LiquidPins = false;
+            await Apply();
+            Check(HasLens(), "Turning off liquid pins does not turn off ordinary icon tabs.");
+            active.Pinned = true;
+            await Apply();
+            Check(!HasLens(), "The pin switch applies to pinned icons.");
+            p.LiquidPins = true;
+            await Apply();
+            Check(HasLens(), "The selected pinned icon receives a lens.");
+            active.Pinned = false;
+            p.LiquidTabs = false;
+            await Apply();
+            Check(!HasLens(), "The icon rail removes the lens when disabled.");
+            p.LiquidTabs = true;
             p.Sidebar = SidebarState.Full;
             p.Layout = TabLayout.AcrossTop;
             await Apply();

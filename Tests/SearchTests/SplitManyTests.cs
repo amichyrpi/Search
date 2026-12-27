@@ -199,6 +199,47 @@ public sealed class SplitManyTests
     }
 
     [Fact]
+    public void ReopeningOneClosedHalfRejoinsItsOriginalPartner()
+    {
+        var browser = Open(out var tabs);
+        Assert.True(browser.PairTabs(tabs[1], tabs[2]));
+        browser.CloseOne(tabs[2]);
+        Assert.Empty(browser.Space.Splits);
+        Assert.Same(tabs[2], browser.Reopen());
+        Assert.Equal([tabs[1].Id, tabs[2].Id], browser.Space.Panes);
+        Assert.Equal(tabs, browser.Space.Tabs);
+        Assert.Empty(browser.RecentlyClosed);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void CloseBothRestoresOnePairItsDividerAndThePaneWithKeyboardFocus(int focused)
+    {
+        var browser = Open(out var tabs);
+        Assert.True(browser.PairTabs(tabs[1], tabs[2]));
+        Assert.True(browser.ResizeSplit([.35, .65]));
+        browser.Select(tabs[focused]);
+        browser.CloseTogether(() =>
+        {
+            browser.CloseOne(tabs[3 - focused]);
+            browser.CloseOne(tabs[focused]);
+        }, TabCloseAction.Selected);
+
+        Assert.Equal([tabs[0], tabs[3], tabs[4]], browser.Space.Tabs);
+        var entry = Assert.Single(browser.RecentlyClosed);
+        Assert.Equal("2 Closed Tabs", entry.Title);
+        Assert.Equal(2, entry.Count);
+        Assert.NotNull(browser.Reopen());
+        Assert.Equal(tabs, browser.Space.Tabs);
+        Assert.Equal([tabs[1].Id, tabs[2].Id], browser.Space.Panes);
+        Assert.Equal(.35, browser.Space.PaneShare(tabs[1].Id), 6);
+        Assert.Same(tabs[focused], browser.Active);
+        Assert.Empty(browser.RecentlyClosed);
+        Assert.Null(browser.Reopen());
+    }
+
+    [Fact]
     public void ClosingAllPagesCreatesOneEntryThatReopensInOrder()
     {
         var browser = Open(out var t);

@@ -4,6 +4,7 @@ internal static partial class SmokeTest
 {
     private static async Task ExerciseSplitZones(App app, string origin, CancellationToken token)
     {
+        await ExerciseEmptySplitSuggestions(app, origin, token);
         Check(SplitLayout.SideBand(1000) == 400 && SplitLayout.SideBand(600) == 240 &&
             SplitLayout.SideBand(250) == 120 && SplitLayout.SideBand(200) == 100 &&
             SplitLayout.SideBand(1400) >= 1400d / 3, "The outer two fifths stop at half on narrow pages.");
@@ -86,10 +87,89 @@ internal static partial class SmokeTest
         }
         finally { window.CloseRequested(); }
     }
+
+    private static async Task ExerciseEmptySplitSuggestions(App app, string origin, CancellationToken token)
+    {
+        var prefs = app.Prefs;
+        var saved = (prefs.ReturnTakesTop, prefs.SearchSuggestions, prefs.FindOpenTabsOnLaunch);
+        prefs.ReturnTakesTop = prefs.SearchSuggestions = prefs.FindOpenTabsOnLaunch = false;
+        var tabs = Enumerable.Range(1, 9).Select(i => new Tab
+        {
+            Url = origin + "/split-suggestion-" + i, Name = i == 9 ? "Notes" : "Page " + i,
+            LastUsed = DateTimeOffset.UtcNow.AddMinutes(-i)
+        }).ToArray();
+        var notes = tabs[^1];
+        var space = new Workspace { Tabs = [.. tabs], ActiveId = tabs[0].Id, Profile = "Profile-" + Guid.NewGuid().ToString("N") };
+        var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space], Width = 1200, Height = 800 },
+            show: false);
+        window.ShowActivated = window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
+        try
+        {
+            await WaitFor(window.GetPage(tabs[0]), "/split-suggestion-1", token);
+            window.VisitLibrary.Record(new Tab { Title = "Notes", Url = notes.Url });
+            foreach (var keyboard in new[] { true, false })
+            {
+                window.Select(tabs[0]);
+                window.ExecuteCommand("split");
+                await Idle(window, token);
+                var blank = window.Active!;
+                Check(blank.Url == Address.Blank && !VisualChildren(window).OfType<Button>().Any(item => item.IsVisible &&
+                    System.Windows.Automation.AutomationProperties.GetName(item) == "Bring Notes into Split View"),
+                    "The oldest open page is outside the initial six.");
+                var editor = AddressEditor(window);
+                editor.Text = "page 1";
+                await Idle(window, token);
+                Check(!Suggestions(window).Items.OfType<ListBoxItem>().Any(BrowserWindow.IsSplitOpenSuggestion),
+                    "The pane already beside the field cannot be offered as an open tab.");
+                editor.Text = "notes";
+                await Idle(window, token);
+                var rows = Suggestions(window);
+                var first = (ListBoxItem)rows.Items[0];
+                Check(BrowserWindow.IsSplitOpenSuggestion(first) && rows.SelectedIndex == -1 &&
+                    rows.Items.OfType<ListBoxItem>().Count(item =>
+                        System.Windows.Automation.AutomationProperties.GetHelpText(item) == Address.Pretty(notes.Url)) == 1,
+                    "An older open tab leads the list, without duplicating its history entry or taking Return.");
+                if (keyboard)
+                    Check(window.AddressKey(Key.Down) && first.IsSelected && window.AddressKey(Key.Enter),
+                        "Down and Enter take the matching open page.");
+                else
+                {
+                    var release = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent, Source = first };
+                    rows.RaiseEvent(release);
+                    Check(release.Handled, "The address suggestion accepts a pointer release.");
+                }
+                await Idle(window, token);
+                Check(window.Active == notes && space.Panes.SequenceEqual([tabs[0].Id, notes.Id]) &&
+                    !space.Tabs.Contains(blank) && space.Tabs.Count == tabs.Length,
+                    "The existing page replaces the blank, with no second copy.");
+                window.ExecuteCommand("split");
+                await Idle(window, token);
+                notes.LastUsed = DateTimeOffset.UtcNow.AddHours(-1);
+            }
+
+            window.OpenTab();
+            window.FocusAddress(true);
+            await Idle(window, token);
+            AddressEditor(window).Text = "notes";
+            await Idle(window, token);
+            Check(!Suggestions(window).Items.OfType<ListBoxItem>().Any(BrowserWindow.IsSplitOpenSuggestion),
+                "A standalone blank tab continues to offer places without open-tab rows.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            (prefs.ReturnTakesTop, prefs.SearchSuggestions, prefs.FindOpenTabsOnLaunch) = saved;
+        }
+    }
 }
 
 internal sealed partial class BrowserWindow
 {
+    internal static bool IsSplitOpenSuggestion(ListBoxItem row) => row.Tag is Offer { Kind: OfferKind.Open };
     internal (bool Hints, SplitEdge? Edge) ZonePreview => (stageDropOverlay?.Children.Count > 0, shownStageDrop?.Edge);
     internal void ProbeSplitDrag(Tab tab, double fraction, RoutedEvent route) =>
         ProbeTabDrag(stage, tab, new Point(stage.ActualWidth * fraction, stage.ActualHeight / 2), route);

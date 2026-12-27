@@ -49,7 +49,11 @@ internal static class RemoteMarkdown
         core.NavigationCompleted += (_, args) =>
         {
             if (observation.Current is { } response && response.Id == args.NavigationId)
+            {
                 response.Ready = args.IsSuccess;
+                if (response.Ready && !response.Attachment)
+                    _ = DataPages.Display(page, core, response.Id, response.Address, response.Mime);
+            }
         };
         core.WebResourceResponseReceived += (_, args) =>
         {

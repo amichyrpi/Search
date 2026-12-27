@@ -1,0 +1,153 @@
+using Search.Core;
+using Xunit;
+
+namespace Search.Tests;
+
+public sealed class HistoryLoadingTests : IDisposable
+{
+    private const string Profile = "library-Default";
+    private readonly string directory = Directory.CreateTempSubdirectory("search-history-").FullName;
+    private string FileName => Path.Combine(directory, Profile + ".json");
+
+    public void Dispose() => Directory.Delete(directory, recursive: true);
+
+    private static Library Open(Store store)
+    {
+        var library = store.Read(Profile, () => new Library());
+        library.LoadHistory();
+        return library;
+    }
+
+    [Fact]
+    public void FirstEditsToAFullProfileSurviveSavingAndReindexing()
+    {
+        var now = DateTimeOffset.UtcNow;
+        static string Page(int index) => $"https://site{index}.example/article/{index}";
+        var seed = new Library();
+        seed.ImportHistory(Enumerable.Range(0, 2000).Select(index =>
+            new Visit($"Page {index} " + new string('x', 350), Page(index), now.AddDays(-1))));
+        var store = new Store(directory);
+        store.Write(Profile, seed);
+        var library = Open(store);
+        Assert.Contains(library.Offers("site1999.example"), row => row.Url == Page(1999));
+        library.Record(new Tab { Url = Page(0), Title = "Again" }, now);
+        library.ImportHistory([new Visit("Imported", Page(1), now, 30)]);
+        library.Retitle(Page(2), "Renamed");
+        library.ForgetHistory([History.Identity(Page(3))]);
+        const string early = "https://early.example/";
+        library.Record(new Tab { Url = early, Title = "Early" }, now);
+        store.Write(Profile, library, keepBackup: false);
+
+        var reopened = Open(new Store(directory));
+        Assert.Equal(2, reopened.History.Single(row => row.Url == Page(0)).Count);
+        Assert.Equal(30, reopened.History.Single(row => row.Url == Page(1)).Count);
+        Assert.Equal("Renamed", reopened.History.Single(row => row.Url == Page(2)).Title);
+        Assert.DoesNotContain(reopened.History, row => row.Url == Page(3));
+        Assert.Contains(reopened.Offers("early.example"), row => row.Url == early);
+    }
+
+    [Fact]
+    public void ClearingAtOpenKeepsOnlyTheNextVisitAndPurgesRecoveryData()
+    {
+        var store = new Store(directory);
+        var seed = new Library();
+        seed.Record(new Tab { Url = "https://before-clear.example/", Title = "Before" });
+        seed.HistoryFor(Guid.NewGuid()).Record(new Tab { Url = "https://independent.example/", Title = "Independent" });
+        store.Write(Profile, seed);
+        store.Write(Profile, seed);
+        var library = Open(store);
+        library.ForgetHistorySince(null);
+        library.Record(new Tab { Url = "https://after-clear.example/", Title = "After clear" });
+        store.Write(Profile, library, keepBackup: false);
+
+        Assert.Equal("After clear", Assert.Single(Open(new Store(directory)).HistoryAcrossSpaces()).Title);
+        Assert.False(File.Exists(FileName + ".bak"));
+    }
+
+    [Fact]
+    public void RemovingTheLastPageClearsItsCompletionButKeepsTheImportedSiteIconOnDisk()
+    {
+        var store = new Store(directory);
+        var library = new Library();
+        var home = new Uri("https://glacier-notes.example/");
+        var page = new Uri(home, "walk?day=1#map");
+        var pixels = new byte[Library.TileIconBytes];
+        pixels[0] = 45;
+        library.RememberImportedFavicon(home, pixels);
+        library.Record(new Tab { Url = page.AbsoluteUri, Title = "Walking notes" });
+        store.Write(Profile, library);
+        library = Open(store);
+        const string typed = "glacier-not";
+        History.Ending? Completion() =>
+            History.Completion(typed, library.Offers(typed).Select(row => (row.Url, false)));
+
+        Assert.NotNull(Completion());
+        var key = Assert.Single(History.Everything(library.History)).Key;
+        library.ForgetHistory([key]);
+        Assert.Empty(library.Offers(typed));
+        Assert.Null(Completion());
+        Assert.Equal(pixels, library.ImportedFavicon(home));
+        store.Write(Profile, library, keepBackup: false);
+        library = Open(new Store(directory));
+        Assert.Empty(library.History);
+        Assert.Null(Completion());
+        Assert.Equal(pixels, library.ImportedFavicon(home));
+    }
+
+    [Fact]
+    public void FirstSaveAfterCorruptionPreservesUnreadableBytesWhenThereIsNoBackup()
+    {
+        File.WriteAllText(FileName, "not json");
+        var store = new Store(directory);
+        var library = Open(store);
+        Assert.Contains(Profile, store.ReadWarning);
+        library.Record(new Tab { Url = "https://early.example/", Title = "Early" });
+        store.Write(Profile, library);
+        Assert.Equal("not json", File.ReadAllText(FileName + ".bak"));
+        Assert.Equal("Early", Assert.Single(Open(new Store(directory)).History).Title);
+    }
+
+    [Fact]
+    public void ARecoveredProfileRetainsItsReadableBackupUntilTheNextSuccessfulRotation()
+    {
+        var store = new Store(directory);
+        var seed = new Library();
+        seed.Record(new Tab { Url = "https://saved.example/", Title = "Saved" });
+        store.Write(Profile, seed);
+        store.Write(Profile, seed);
+        File.WriteAllText(FileName, "{");
+
+        var recovered = Open(store);
+        recovered.Record(new Tab { Url = "https://early.example/", Title = "Early" });
+        store.Write(Profile, recovered);
+        Assert.Equal("Saved", Assert.Single(store.ReadBackup(Profile, () => new Library()).History).Title);
+        store.Write(Profile, recovered);
+        Assert.Equal(2, store.ReadBackup(Profile, () => new Library()).History.Count);
+        File.WriteAllText(FileName, "{");
+        var again = Open(store);
+        Assert.Equal(2, again.History.Count);
+        again.ForgetHistorySince(null);
+        store.Write(Profile, again, keepBackup: false);
+        Assert.False(File.Exists(FileName + ".bak"));
+        Assert.Empty(Open(new Store(directory)).History);
+    }
+
+    [Fact]
+    public void LegacyCountersCannotOverflowOrInvalidateOtherProfileData()
+    {
+        File.WriteAllText(FileName, """
+            {"ProfileLabel":"Personal","History":[
+               {"Url":"https://big.example/","Title":"Big","Count":9223372036854775807},
+               {"Url":"https://big.example/#again","Title":"Big","Count":9223372036854775807},
+               {"Url":"https://negative.example/","Title":"Negative","Count":-9}
+            ]}
+            """);
+        var store = new Store(directory);
+        var library = Open(store);
+        Assert.Null(store.ReadWarning);
+        Assert.Equal("Personal", library.ProfileLabel);
+        library.Record(new Tab { Url = "https://big.example/", Title = "Big" });
+        Assert.Equal(History.MostVisits, library.History.Single(row => row.Title == "Big").Count);
+        Assert.Equal(0, library.History.Single(row => row.Title == "Negative").Count);
+    }
+}

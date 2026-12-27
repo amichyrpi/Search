@@ -9,6 +9,11 @@ public sealed class AtRestTests
     [InlineData("https://www.news.bbc.co.uk:443/a", "news.", "bbc.co.uk", "")]
     [InlineData("https://www.build.user.github.io:8443/a", "build.", "user.github.io", ":8443")]
     [InlineData("https://www.com/", "", "www.com", "")]
+    [InlineData("https://WWW.Apple.COM./mac", "", "apple.com", "")]
+    [InlineData("https://apple.com@evil.example/", "", "evil.example", "")]
+    [InlineData("https://accounts.google.com.evil.example/login", "accounts.google.com.", "evil.example", "")]
+    [InlineData("https://news.corp.internal/", "news.", "corp.internal", "")]
+    [InlineData("https://8.8.8.8/", "", "8.8.8.8", "")]
     [InlineData("https://user:pass@news.example.com./page", "news.", "example.com", "")]
     [InlineData("https://[2001:db8::1]:8080/", "", "[2001:db8::1]", ":8080")]
     public void SeparatesTheRegistrableDomainFromTheSubdomainAndPort(string url, string lead, string name, string tail)
@@ -47,6 +52,42 @@ public sealed class AtRestTests
             Assert.Null(AtRest.Said(safe, always: false));
         }
         else Assert.Equal("xn--r8jz45g.jp", AtRest.Said(safe, always: false)?.Name);
+    }
+
+    [Theory]
+    [InlineData("аррӏе.com")]
+    [InlineData("аpple.com")]
+    [InlineData("gοοgle.com")]
+    [InlineData("ạpple.com")]
+    [InlineData("аррӏе.github.io")]
+    [InlineData("gıthub.com")]
+    [InlineData("þaypal.com")]
+    [InlineData("ĸoogle.com")]
+    [InlineData("app丨e.com")]
+    [InlineData("goo一gle.com")]
+    [InlineData("faceノbook.com")]
+    [InlineData("appᅵe.com")]
+    public void EncodedLookalikesWarnEvenWithTheRestingLabelOff(string host)
+    {
+        var url = new Uri($"https://{host}/");
+        var warning = Assert.IsType<AtRest>(AtRest.Said(url, always: false));
+        Assert.Equal(url.IdnHost, warning.Text);
+        Assert.Same(warning, AtRest.Of(url));
+    }
+
+    [Theory]
+    [InlineData("münchen.de", "xn--mnchen-3ya.de")]
+    [InlineData("bücher.example", "xn--bcher-kva.example")]
+    [InlineData("例え.jp", "xn--r8jz45g.jp")]
+    [InlineData("한국.kr", "xn--3e0b707e.kr")]
+    [InlineData("一番.jp", "xn--4gqu47g.jp")]
+    public void SafeNamesRoundTripWithoutAWarningWhenChecksAreAvailable(string display, string encoded)
+    {
+        var url = new Uri($"https://{display}/");
+        Assert.Equal(encoded, url.IdnHost);
+        var rest = Assert.IsType<AtRest>(AtRest.Of(new Uri($"https://{encoded}/")));
+        Assert.Equal(InternationalDomain.CanCheckDisplay ? display : encoded, rest.Text);
+        Assert.Equal(!InternationalDomain.CanCheckDisplay, rest.Warns);
     }
 
     [Theory]

@@ -68,21 +68,22 @@ internal sealed class Screenshots : IDisposable
         parentWatch = source;
         bool AffectsFolder(string path) => Folder.Equals(path, StringComparison.OrdinalIgnoreCase) ||
             Folder.StartsWith(Path.TrimEndingDirectorySeparator(path) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-        void ParentChanged(bool foundDirectory, bool moved = false) => _ = dispatcher.BeginInvoke(() =>
+        void ParentChanged(bool moved = false, bool error = false) => _ = dispatcher.BeginInvoke(() =>
         {
             if (disposed || parentWatch != source) return;
-            var missing = watch is null;
             StartWatching();
-            if (missing && foundDirectory && watch is { } ready) CatchFirstFiles(ready, moved);
+            // A replacement may already be in place when the dispatcher handles the
+            // old folder leaving. Its Created notification belongs to the retired
+            // parent watcher, so collect the first files on this callback too.
+            if (!error && watch is { } ready) CatchFirstFiles(ready, moved);
         });
-        source.Created += (_, args) => { if (AffectsFolder(args.FullPath)) ParentChanged(true); };
-        source.Deleted += (_, args) => { if (AffectsFolder(args.FullPath)) ParentChanged(false); };
+        source.Created += (_, args) => { if (AffectsFolder(args.FullPath)) ParentChanged(); };
+        source.Deleted += (_, args) => { if (AffectsFolder(args.FullPath)) ParentChanged(moved: true); };
         source.Renamed += (_, args) =>
         {
-            if (AffectsFolder(args.FullPath)) ParentChanged(true, moved: true);
-            else if (AffectsFolder(args.OldFullPath)) ParentChanged(false);
+            if (AffectsFolder(args.FullPath) || AffectsFolder(args.OldFullPath)) ParentChanged(moved: true);
         };
-        source.Error += (_, _) => ParentChanged(false);
+        source.Error += (_, _) => ParentChanged(error: true);
         try { source.EnableRaisingEvents = true; }
         catch
         {

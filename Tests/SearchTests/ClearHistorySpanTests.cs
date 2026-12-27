@@ -61,12 +61,19 @@ public sealed class ClearHistorySpanTests
     {
         var library = new Library();
         var dates = new[] { Now.AddMinutes(-30), Now.AddHours(-3), Now.AddDays(-1), Now.AddDays(-3) };
-        library.ImportHistory(dates.Select((date, index) => new Visit("Page", $"https://range.example/{index}", date)));
+        foreach (var date in dates.Reverse())
+        {
+            var tab = new Tab { Title = "Page", Url = $"https://range-{date.Ticks}.example/" };
+            library.Record(tab, date);
+            library.ArchiveTab(tab, date);
+        }
         foreach (var span in new[] { HistorySpan.LastHour, HistorySpan.Today, HistorySpan.TodayAndYesterday, HistorySpan.All })
         {
             var cutoff = History.Cutoff(span, Now, TimeZoneInfo.Utc);
             Assert.Equal(1, library.ForgetHistorySince(cutoff));
             Assert.Equal(dates.Where(date => date < cutoff), library.History.Select(item => item.At));
+            Assert.Equal(library.History.Select(item => item.Url),
+                Archive.Listed(library.ArchivedTabs, "", Now).Select(item => item.Url));
         }
     }
 

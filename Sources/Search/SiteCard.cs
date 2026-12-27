@@ -14,6 +14,13 @@ internal sealed record SiteConnection(string Title, string Detail, byte[]? Certi
     internal static readonly SiteConnection Unknown = new("Connection details unavailable",
         "Search couldn’t confirm the security of this page. Wait for it to finish loading or reload it before sharing personal information.");
 
+    internal void DisplayCertificate(Window owner)
+    {
+        if (Certificate == null) return;
+        using var certificate = new X509Certificate2(Certificate);
+        X509Certificate2UI.DisplayCertificate(certificate, new WindowInteropHelper(owner).Handle);
+    }
+
     // Read the browser's own security verdict. A second connection to the
     // same host could use a different server, certificate or proxy.
     internal static SiteConnection Read(Uri site, JsonElement state)
@@ -108,11 +115,7 @@ internal sealed partial class BrowserWindow
                 DismissOverlay();
                 if (target.IsDisposed || target != (peek ?? ActivePage) || target.Connection(uri).Certificate is not { } current ||
                     !bytes.AsSpan().SequenceEqual(current)) return;
-                try
-                {
-                    using var certificate = new X509Certificate2(bytes);
-                    X509Certificate2UI.DisplayCertificate(certificate, new WindowInteropHelper(this).Handle);
-                }
+                try { info.DisplayCertificate(this); }
                 catch (CryptographicException) { Status("Windows couldn't open this certificate."); }
             }));
         }

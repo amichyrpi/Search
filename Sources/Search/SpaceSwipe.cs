@@ -64,12 +64,12 @@ internal sealed partial class BrowserWindow
 
     private Workspace? AdjacentProfileSpace(int step)
     {
-        if (!Prefs.ProfilesInOneWindow) return browser.AdjacentSpace(step);
+        if (!Prefs.ProfilesInOneWindow) return browser.AdjacentSpace(step, spaceCreation != null);
         var spaces = app.OneWindowSpaces(this);
         var current = spaces.ToList().IndexOf(browser.Space);
         if (current < 0 || spaces.Count < 2) return null;
         var next = current + step;
-        if (Prefs.WrapSpaces) next = (next % spaces.Count + spaces.Count) % spaces.Count;
+        if (Prefs.WrapSpaces && spaceCreation == null) next = (next % spaces.Count + spaces.Count) % spaces.Count;
         return spaces.ElementAtOrDefault(next);
     }
 
@@ -79,6 +79,13 @@ internal sealed partial class BrowserWindow
         if (AdjacentProfileSpace(step) is { } next)
         {
             if (!app.TryJoinProfileSpace(this, next, precise, step)) ChangeSpace(next, precise);
+        }
+        else if (step > 0 && precise && spaceCreation == null && !WebsitePopup &&
+                 (Prefs.ProfilesInOneWindow ? app.OneWindowSpaces(this).LastOrDefault() : SpaceRows.LastOrDefault()) == browser.Space)
+        {
+            // A deliberate swipe past the last space reaches the creation card.
+            // Thumb buttons and ordinary wheel notches only navigate existing spaces.
+            CreateSpace(false);
         }
         else if (tabScroller?.Content is FrameworkElement list && !Prefs.InstantMotion && SystemParameters.ClientAreaAnimation)
         {

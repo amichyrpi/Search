@@ -374,12 +374,12 @@ internal sealed class Fetches(App app) : IDisposable
         item.Operation = operation;
         item.State = TransferState.Downloading;
         item.Failure = null;
-        item.ResetMeter();
         item.StateHandler = (_, _) =>
         {
             if (item.Operation == operation && item.StateHandler != null && transfers.Contains(item))
                 StateChanged(item);
         };
+        item.ResetMeter();
         operation.StateChanged += item.StateHandler;
         operation.BytesReceivedChanged += item.Progress;
     }
@@ -793,7 +793,7 @@ internal sealed class Transfer(CoreWebView2DownloadOperation operation, string p
     internal void Progress(object? sender, object args)
     {
         if (sender == Operation && State == TransferState.Downloading && StateHandler != null)
-            meter.Update(Received, time.Elapsed.TotalSeconds);
+            meter.Update(Received, time.Elapsed.TotalSeconds, Total);
     }
 
     internal static string Reason(Interrupt reason) => reason switch
@@ -817,7 +817,9 @@ internal sealed class Transfer(CoreWebView2DownloadOperation operation, string p
     internal string Label(bool speed)
     {
         var now = time.Elapsed.TotalSeconds;
-        if (State == TransferState.Downloading) meter.Update(Received, now);
+        var received = Received;
+        var size = Total;
+        if (State == TransferState.Downloading) meter.Update(received, now, size);
         var status = State switch
         {
             TransferState.Paused => "Paused",
@@ -826,8 +828,8 @@ internal sealed class Transfer(CoreWebView2DownloadOperation operation, string p
             TransferState.Failed => "Failed",
             _ => meter.Stalled(now) ? "Stalled" : "Downloading"
         };
-        var length = Loot.Size(Received);
-        if (Total is > 0 and var total) length += " of " + Loot.Size(total);
+        var length = Loot.Size(received);
+        if (size is > 0 and var total) length += " of " + Loot.Size(total);
         if (State == TransferState.Downloading && speed && meter.Speed(now) is { } rate) length += " · " + rate;
         return status + " · " + length;
     }

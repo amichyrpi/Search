@@ -72,12 +72,11 @@ internal sealed partial class BrowserWindow
         icon.Width = 44;
         icon.Height = 40;
         icon.HorizontalAlignment = HorizontalAlignment.Center;
-        icon.Click += (_, _) => Design.ShowMenu(icon, Design.Menu(SpaceIcons.Select<(string Symbol, string Name, string Glyph), (string, Action?)>(choice =>
-            (choice.Name, () =>
-            {
-                draft.Icon = choice.Symbol;
-                icon.Content = SpaceSymbol(draft, false, 20, false, "Ink");
-            }))));
+        icon.Click += (_, _) => Design.ShowMenu(icon, SpaceIconMenu(draft, symbol =>
+        {
+            draft.Icon = symbol;
+            icon.Content = SpaceSymbol(draft, false, 20, false, "Ink");
+        }));
         card.Children.Add(icon);
         var headline = Design.Text("New space", "Ink", 13);
         headline.FontWeight = FontWeights.SemiBold;

@@ -604,7 +604,7 @@ public sealed partial class Browser
         ? split.Select(id => Space.Tabs.Find(item => item.Id == id)).OfType<Tab>().ToArray() : [tab];
 
     private bool CanSplitTab(Tab tab) => Space.Tabs.Contains(tab) &&
-        (tab.Url == Address.Settings || !Address.IsInternal(tab.Url));
+        Address.InternalRoot(tab.Url) is null or Address.Settings;
 
     public bool CanAddSplitPane(Tab tab) => CanSplitTab(tab) && (SplitOf(tab)?.Count ?? 1) < SplitLayout.Limit;
 

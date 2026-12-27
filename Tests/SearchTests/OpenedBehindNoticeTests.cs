@@ -94,6 +94,8 @@ internal static partial class SmokeTest
             Check(window.AnnouncedTab == announced.Id && !window.HasLivePage(announced),
                 "Ctrl-click behind a folded column keeps the target asleep.");
             window.Status("Another action");
+            Check(window.Announcement == null && !VisualChildren(window).OfType<TextBlock>().Any(item =>
+                item.IsVisible && item.Text == "Another action"), "An action never paints an overlay on the page.");
             window.GoToAnnouncedTab();
             Check(window.Active == first && window.AnnouncedTab == null, "Another message forgets the earlier link.");
             var front = await Click("/front", "left", 10);

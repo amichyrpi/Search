@@ -8,7 +8,7 @@ internal sealed partial class BrowserWindow
     // Keep the text, badges and reading-progress child out of the optical layer.
     private bool UseLiquidTab(bool square) =>
         Prefs.LiquidTabs && !SystemParameters.HighContrast && browser.Space.Panes.Count <= 1 &&
-        (top || !icons && !OpeningIcons) && (!square || Prefs.LiquidPins && !PinSquareColours);
+        (!square || Prefs.LiquidPins && !PinSquareColours);
 
     private static readonly (Brush Fill, Brush Edge) DarkLens = LensBrushes(true);
     private static readonly (Brush Fill, Brush Edge) LightLens = LensBrushes(false);

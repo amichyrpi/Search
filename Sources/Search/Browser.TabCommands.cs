@@ -90,12 +90,14 @@ internal sealed partial class BrowserWindow
         return Address.Clean(url);
     }
 
+    internal Action<DataObject> WriteAddressClipboard { get; set; } = data => Clipboard.SetDataObject(data, true);
+
     private void CopyTabAddresses(Tab? explicitTab = null, bool clean = false)
     {
         if (CopyText(explicitTab, clean) is not { } text) return;
         try
         {
-            Clipboard.SetText(text);
+            WriteAddressClipboard(new DataObject(DataFormats.UnicodeText, text));
             var count = text.Count(c => c == '\n') + 1;
             Status(count == 1 ? "Address copied." : $"{count} addresses copied.");
         }
@@ -255,9 +257,12 @@ internal sealed partial class BrowserWindow
         FocusAddress(icons || Prefs.FloatingAddressOnClick);
     }
 
+    internal Button? VisibleTabButton(Tab tab) =>
+        shortcutRows.GetValueOrDefault(tab.Id) is Button { IsVisible: true } row ? row : null;
+
     internal Button? RenameRow(Tab tab)
     {
-        if (shortcutRows.GetValueOrDefault(tab.Id) is not Button { IsVisible: true } row) return null;
+        if (VisibleTabButton(tab) is not { } row) return null;
         if (top) return row;
         if (icons || OpeningIcons) return null;
         if (!tab.IsPin) return row;
@@ -318,7 +323,7 @@ internal sealed partial class BrowserWindow
             var title = id switch
             {
                 "address" or "switch" or "nextTab" or "previousTab" or "edit.findNext" or "edit.findPrevious" or
-                    "toggleDownloadsPanel" or "developer" => null,
+                    "toggleDownloadsPanel" or "developer" or "tabs.pin" or "tabs.pinRow" => null,
                 "tabs.closeAbove" => browser.Closing(TabCloseAction.Above).Length == 0 ? null : top ? "Close Tabs to the Left" : shortcut.Title,
                 "tabs.closeBelow" => browser.Closing(TabCloseAction.Below).Length == 0 ? null : top ? "Close Tabs to the Right" : shortcut.Title,
                 "tabs.closeOthers" => browser.Closing(TabCloseAction.Others).Length == 0 ? null : shortcut.Title,
@@ -466,13 +471,11 @@ internal sealed partial class BrowserWindow
         if (tab.Private || !Address.IsBookmark(tab.Url)) yield break;
         if (tab.Pinned)
         {
-            yield return new("tabs.pin", "Unpin Tab", () => SetAddressPins([tab], pinned: false));
-            if (Prefs.ShowsPinRows)
+            yield return new("tabs.pin", "Unpin Tab", () => SetPins([tab], pinned: false));
+            if (browser.CanChangePinDisplay(tab))
                 yield return new("tabs.pinDisplay", tab.PinnedAsRow ? "Show Pin as Square" : "Show Pin as Row", () =>
                 {
-                    tab.PinnedAsRow = !tab.PinnedAsRow;
-                    Draw();
-                    app.Dirty();
+                    if (browser.ChangePinDisplay(tab, !tab.PinnedAsRow)) FolderChanged();
                 });
             yield break;
         }
@@ -482,17 +485,10 @@ internal sealed partial class BrowserWindow
                 Address.IsBookmark(item.Url)).ToArray()
             : [tab];
         var name = targets.Length > 1 ? $"Pin {targets.Length} Tabs" : "Pin Tab";
-        yield return new("tabs.pin", name, () => SetAddressPins(targets, pinned: true));
+        yield return new("tabs.pin", name, () => SetPins(targets, pinned: true));
         if (Prefs.ShowsPinRows)
             yield return new("tabs.pinRow", name + (targets.Length > 1 ? " as Rows" : " as Row"),
-                () => SetAddressPins(targets, pinned: true, row: true));
-    }
-
-    private void SetAddressPins(Tab[] tabs, bool pinned, bool row = false)
-    {
-        foreach (var tab in tabs.Where(browser.Space.Tabs.Contains)) tab.SetPin(pinned, row);
-        Draw();
-        app.Dirty();
+                () => SetPins(targets, pinned: true, listed: true));
     }
 
     private void RenameInRow(Button button, Tab tab)

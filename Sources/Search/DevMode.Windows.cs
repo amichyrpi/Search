@@ -36,6 +36,15 @@ internal sealed partial class BrowserWindow
             toggle => page.SetDeveloperMode(toggle.IsChecked == true, source),
             SiteCardMenu.Shortcut(SiteCardShortcut("view.developerMode")),
             "The page's whole address and quick tools for inspecting and reloading it.");
+        if (app.DeveloperMode.OffersReach(source, page.Tab.Private))
+            SiteCardMenu.AddSwitch(panel, "Allow access to servers on this PC",
+                app.DeveloperMode.ReachesLocal(source, page.Tab.Private), toggle =>
+                {
+                    if (page.IsDisposed || page.Source != source || !app.DeveloperMode.OffersReach(source, page.Tab.Private)) return;
+                    app.DeveloperMode.SetReachesLocal(toggle.IsChecked == true, source, page.Tab.Private);
+                    if (!page.Tab.Private) app.Dirty();
+                    page.Reload();
+                }, help: "Allow this HTTPS site to connect to local development servers. Reloads the page.");
     }
 }
 
@@ -88,6 +97,7 @@ internal sealed partial class TabPage
     internal async Task ReloadWithDeveloperMode(bool fromOrigin = false)
     {
         if (Core is not { } core) return;
+        ResetLookup();
         try
         {
             var navigation = currentNavigationId;

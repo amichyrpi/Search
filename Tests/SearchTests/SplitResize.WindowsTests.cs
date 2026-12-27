@@ -11,6 +11,7 @@ internal static partial class SmokeTest
     {
         await ExerciseRememberedSplitFocus(app, origin, token);
         await ExerciseSplitCommands(app, origin, token);
+        await ExerciseColumnSplitClicks(app, origin, token);
         var snapped = false;
         var widths = new[] { 400d, 600d, 350d };
         var next = SplitLayout.ResizeNeighbours(widths, 0, 86, snap: true, ref snapped);
@@ -227,6 +228,23 @@ internal static partial class SmokeTest
             WithPinSelectionModifiers(ModifierKeys.Alt, () => TabRow(window, doc).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
             Check(space.Splits.Count == 0 && window.Active == reference && space.Tabs.Contains(doc),
                 "Alt-click on a visible pane takes it out and focuses its neighbour.");
+            await Idle(window, token);
+
+            ClickTabCommand(doc, "Open in Split View");
+            await Idle(window, token);
+            window.Select(reference);
+            await Idle(window, token);
+            var before = space.Tabs.ToArray();
+            ClickTabCommand(doc, "Close Both Pages");
+            Check(space.Splits.Count == 0 && !space.Tabs.Contains(reference) && !space.Tabs.Contains(doc),
+                "Close Both Pages removes both halves from the tab strip.");
+            window.ExecuteCommand("reopen");
+            await Idle(window, token);
+            Check(space.Tabs.SequenceEqual(before) && space.Panes.SequenceEqual([reference.Id, doc.Id]) &&
+                window.Active == reference, "One Reopen restores the original pair, tab order and keyboard focus.");
+            window.ExecuteCommand("split");
+            window.Select(reference);
+            await Idle(window, token);
 
             var third = window.OpenTab(origin + "/split-third", foreground: false);
             await Idle(window, token);
@@ -252,9 +270,92 @@ internal static partial class SmokeTest
 
         void ClickTabCommand(Tab tab, string title)
         {
-            var menu = BrowserWindow.PrepareTabMenu(TabRow(window, tab))!;
+            // Navigation can retitle the page between the row render and the click.
+            var row = window.VisibleTabButton(tab) ?? throw new InvalidOperationException($"Missing strip row for {title} on {tab.Label}.");
+            var menu = BrowserWindow.PrepareTabMenu(row)!;
             menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, title))
                 .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
+    }
+
+    private static async Task ExerciseColumnSplitClicks(App app, string origin, CancellationToken token)
+    {
+        var prefs = app.Prefs;
+        var saved = (prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover, prefs.NarrowsToIcons,
+            prefs.PrivateTabsInSeparateWindow, prefs.ListPins);
+        prefs.Layout = TabLayout.Sidebar;
+        prefs.Sidebar = SidebarState.Full;
+        prefs.HideSidebarUntilHover = prefs.NarrowsToIcons = prefs.PrivateTabsInSeparateWindow = prefs.ListPins = false;
+        var pin = new Tab { Name = "Split pin", Url = origin + "/split-pin" };
+        pin.SetPin(true);
+        var first = new Tab { Name = "Split first", Url = origin + "/split-first" };
+        var second = new Tab { Name = "Split second", Url = origin + "/split-second" };
+        var third = new Tab { Name = "Split third", Url = origin + "/split-third" };
+        var space = new Workspace { Tabs = [pin, first, second, third], ActiveId = first.Id,
+            Profile = "Profile-" + Guid.NewGuid().ToString("N") };
+        var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space], Width = 1200, Height = 800 },
+            show: false);
+        window.ShowActivated = window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
+        async Task Click(Tab tab, bool alt = true)
+        {
+            await Idle(window, token);
+            var button = window.VisibleTabButton(tab) ?? throw new InvalidOperationException(
+                $"Missing column button for {tab.Url} from {window.Active?.Url}. Found " +
+                string.Join(", ", VisualChildren(window).OfType<Button>().Where(b => b.IsVisible).Select(AutomationProperties.GetName)));
+            WithPinSelectionModifiers(alt ? ModifierKeys.Alt : ModifierKeys.None, () =>
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+            await Idle(window, token);
+        }
+        try
+        {
+            await WaitFor(window.GetPage(first), "/split-first", token);
+            await Idle(window, token);
+            await Click(second, alt: false);
+            Check(window.Active == second && space.Splits.Count == 0, "A plain column click selects only the clicked tab.");
+            await Click(third);
+            Check(space.Panes.SequenceEqual([second.Id, third.Id]) && window.Active == third,
+                "Alt-click in the column puts the selected page on the right and focuses it.");
+            var other = window.GetPage(second);
+            await WaitFor(other, "/split-second", token);
+            await other.Execute("window.recoverySentinel = 1");
+            other.RendererExited(DateTimeOffset.UtcNow);
+            for (var n = 0; n < 200 && await other.Execute("window.recoverySentinel") == "1"; n++)
+                await Task.Delay(25, token);
+            await WaitFor(other, "/split-second", token);
+            Check(await other.Execute("window.recoverySentinel") != "1" && window.Active == third &&
+                space.Panes.SequenceEqual([second.Id, third.Id]), "The unfocused pane reloads after renderer loss without taking focus.");
+            await Click(first, alt: false);
+            await Click(third);
+            Check(space.Splits.Count == 1 && space.Panes.SequenceEqual([first.Id, third.Id]),
+                "Alt-click takes just the chosen half out of another pair.");
+            await Click(third);
+            Check(space.Splits.Count == 0 && window.Active == first && space.Tabs.Contains(third),
+                "Alt-click on the visible half takes it out and leaves its neighbour in front.");
+            var shy = window.OpenTab(origin + "/split-private", isPrivate: true);
+            shy.Name = "Private split candidate";
+            window.Select(first);
+            await Idle(window, token);
+            await Click(shy);
+            Check(space.Splits.Count == 0 && window.Active == shy, "Alt-click across the privacy boundary only selects the tab.");
+            await Click(first, alt: false);
+            await Click(first);
+            Check(window.Active?.Url == Address.Blank && space.Panes.Count == 2 && space.Panes[0] == first.Id,
+                "Alt-click on the page in front adds a focused empty pane.");
+            window.ExecuteCommand("split");
+            window.Select(pin);
+            await Idle(window, token);
+            await Click(pin);
+            Check(window.Active?.Url == Address.Blank && space.Panes.Count == 2 && space.Panes[0] == pin.Id,
+                "Alt-click on the active square pin also adds an empty pane beside its live page.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            (prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover, prefs.NarrowsToIcons,
+                prefs.PrivateTabsInSeparateWindow, prefs.ListPins) = saved;
         }
     }
 

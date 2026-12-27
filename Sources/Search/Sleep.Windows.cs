@@ -318,6 +318,13 @@ internal sealed partial class TabPage
                 WakeIfNeeded(keepRunning: true);
                 return false;
             }
+            // A displaced pin can be parked in the middle of navigation.
+            // Its loading indicators must not wait for a suspended renderer.
+            if (Tab.Waiting && Loading)
+            {
+                Loading = false;
+                SetDocumentLoad(null);
+            }
             if (!IsPeek)
             {
                 PutAwayPlayer();
@@ -405,6 +412,8 @@ internal sealed partial class BrowserWindow
     private Task? inactiveCheck;
     private int visibilityVersion;
     internal Func<bool>? ConfirmDraftSleepForTest { get; set; }
+    internal Action<Tab>? HiddenSleepStartedForTest { get; set; }
+    internal TimeSpan? SleepAfterForTest { get; set; }
 
     private void SetupSleep()
     {
@@ -461,7 +470,8 @@ internal sealed partial class BrowserWindow
 
     internal Task CheckInactive(DateTimeOffset now, bool energySaver, MemoryPressure pressure)
     {
-        if (closed || inactiveCheck is { IsCompleted: false } || Transient || app.IsExiting) return Task.CompletedTask;
+        if (closed || Transient || app.IsExiting) return Task.CompletedTask;
+        if (inactiveCheck is { IsCompleted: false } current) return current;
         return inactiveCheck = CheckInactiveCore(now, energySaver, pressure);
     }
 
@@ -471,7 +481,8 @@ internal sealed partial class BrowserWindow
         {
             if (Prefs.SleepTabs)
             {
-                var delay = Sleep.Wait(Prefs, energySaver, pressure);
+                var delay = app.IsTest && pressure == MemoryPressure.Normal && SleepAfterForTest is { } interval
+                    ? interval : Sleep.Wait(Prefs, energySaver, pressure);
                 var urgent = pressure != MemoryPressure.Normal;
                 var hidden = !IsVisible && !IsTucked;
                 var version = visibilityVersion;
@@ -483,6 +494,7 @@ internal sealed partial class BrowserWindow
                 {
                     if (!Continue()) break;
                     if (!hidden && !page.LeftLongEnough(now, delay, urgent)) continue;
+                    if (hidden && app.IsTest) HiddenSleepStartedForTest?.Invoke(page.Tab);
                     var timedOut = false;
                     try
                     {

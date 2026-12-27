@@ -135,10 +135,23 @@ internal sealed partial class BrowserWindow
         }
     }
 
+    private IEnumerable<Tab> SplitCandidates(Tab blank, string words) =>
+        browser.Space.Tabs.Where(tab => !browser.Hides(tab) && browser.CanFillSplitPane(blank, tab) &&
+            MatchesSwitcher(tab, words)).OrderByDescending(tab => tab.LastUsed).Take(words.Length == 0 ? 6 : 3);
+
+    private void BringIntoSplit(Tab blank, Tab tab)
+    {
+        if (browser.Hides(tab) || !browser.FillSplitPane(blank, tab)) return;
+        DismissOverlay();
+        ReleasePage(blank);
+        Draw();
+        ActivePage?.FocusPage();
+        app.Dirty();
+    }
+
     private ScrollViewer? SplitOpenTabs(Tab blank)
     {
-        var candidates = browser.Space.Tabs.Where(tab => browser.CanFillSplitPane(blank, tab))
-            .OrderByDescending(tab => tab.LastUsed).Take(6).ToArray();
+        var candidates = SplitCandidates(blank, "").ToArray();
         if (candidates.Length == 0) return null;
         var list = new StackPanel();
         var label = Design.Text("Or bring in an open tab", "Muted", 11.5);
@@ -151,15 +164,7 @@ internal sealed partial class BrowserWindow
             var name = Design.Text(tab.Label, "Ink", 12.5);
             name.Margin = new Thickness(8, 0, 0, 0);
             row.Children.Add(name);
-            var item = Design.Button(row, "Bring " + tab.Label + " into Split View", () =>
-            {
-                if (!browser.FillSplitPane(blank, tab)) return;
-                DismissOverlay();
-                ReleasePage(blank);
-                Draw();
-                ActivePage?.FocusPage();
-                app.Dirty();
-            });
+            var item = Design.Button(row, "Bring " + tab.Label + " into Split View", () => BringIntoSplit(blank, tab));
             item.HorizontalContentAlignment = HorizontalAlignment.Left;
             item.MinHeight = 28;
             item.Padding = new Thickness(10, 0, 10, 0);

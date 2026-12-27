@@ -71,12 +71,15 @@ internal static partial class SmokeTest
             Check((await Open(first + "#heading")).Success, "An approved fragment can open in its existing document.");
             Check((await Open(redirect)).Success && requests.Contains(redirect) && requests.Contains(second),
                 "An approved open can follow a same-origin HTTPS redirect.");
-            Check((await banner.HandleAsync(new("back"), token)).Success, "Back revisits an approved page.");
+            var beforeDecline = requests.Count;
+            Check(!(await Step("back", first + "#heading", accept: false)).Success && requests.Count == beforeDecline,
+                "Declining a revisit preserves the current page and makes no network request.");
+            Check((await Step("back", first + "#heading", accept: true)).Success, "Back revisits an approved page.");
             var backRead = await Review();
             Check(backRead.Preview.Contains("First approved fixture"), "Back displays the first approved page.");
             Click(decline);
             await backRead.Reply;
-            Check((await banner.HandleAsync(new("forward"), token)).Success, "Forward revisits an approved page.");
+            Check((await Step("forward", redirect, accept: true)).Success, "Forward revisits an approved page.");
             var forwardRead = await Review();
             Check(forwardRead.Preview.Contains("Second approved fixture"), "Forward displays the second approved page.");
             Click(decline);
@@ -119,6 +122,15 @@ internal static partial class SmokeTest
             Check(!pending.IsCompleted && Part<TextBlock>("AgentApprovalPreview").Text == url,
                 "Each open requires approval of the full destination.");
             Click(Part<Button>("AgentApprove"));
+            return await pending;
+        }
+
+        async Task<AgentReply> Step(string direction, string destination, bool accept)
+        {
+            var pending = banner.HandleAsync(new(direction), token);
+            Check(!pending.IsCompleted && Part<TextBlock>("AgentApprovalPreview").Text == destination,
+                "Revisiting a page requires approval of its exact address.");
+            Click(Part<Button>(accept ? "AgentApprove" : "AgentDecline"));
             return await pending;
         }
 

@@ -552,13 +552,12 @@ internal sealed partial class BrowserWindow
 
     private void PickSpreadIcon(Workspace space, Button anchor)
     {
-        var icons = SpaceIcons.Select<(string Symbol, string Name, string Glyph), (string, Action?)>(icon => (icon.Name, () =>
+        Design.ShowMenu(anchor, SpaceIconMenu(space, symbol =>
         {
             if (!IsSpreadSpace(space)) return;
-            space.Icon = icon.Symbol;
+            space.Icon = symbol;
             SpreadChanged();
         }));
-        Design.ShowMenu(anchor, Design.Menu(icons));
     }
 
     private void PinFromSpread(Workspace space, Tab tab, bool listed)

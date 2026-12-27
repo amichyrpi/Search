@@ -125,6 +125,20 @@ public sealed class AddressCommandTests
     }
 
     [Fact]
+    public void ComposedAndDecomposedActionNamesAndLabelsMatchTheSameWords()
+    {
+        var entries = new Dictionary<string, ExtensionEntry>
+        {
+            [new string('a', 32)] = new("A Café", "action.html", null, null),
+            [new string('b', 32)] = new("Cafe\u0301 Reader", "popup.html", null, null) { ActionTitle = "Résumé" }
+        };
+        Assert.Equal("Cafe\u0301 Reader", AddressCommands.Extensions("café", entries).First().Value.Name);
+        Assert.Single(AddressCommands.Extensions("re\u0301su café", entries));
+        Assert.Empty(AddressCommands.Extensions("e\u0301", entries));
+        Assert.True(AddressCommands.MatchesMenuTitle("cafe\u0301", "Café Space"));
+    }
+
+    [Fact]
     public void StartsWordDistinguishesComponentsFromEmbeddedStrings()
     {
         Assert.True(Fuzzy.StartsWord("api", "team/api"));

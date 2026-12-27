@@ -40,7 +40,13 @@ internal static partial class SmokeTest
             var otherPage = window.GetPage(otherPort);
             await WaitFor(otherPage, "/pin-other-port", token);
             window.ChangeSpace(here);
-            var now = DateTimeOffset.UtcNow;
+            otherPort.PlayingAudio = true;
+            Check(await window.PutToSleep(otherPort) == "playing sound" && !otherPage.Core!.IsSuspended,
+                "A parked pin playing sound stays awake even without notification permission.");
+            otherPort.PlayingAudio = false;
+            // Stopping playback starts the paused-track grace period. Advance
+            // the fixture clock past it before checking notification exemptions.
+            var now = DateTimeOffset.UtcNow.AddHours(3);
             foreach (var tab in parked.Tabs)
             {
                 tab.LastUsed = now.AddHours(-3);
@@ -246,11 +252,19 @@ internal static partial class SmokeTest
                 await WaitFor(window.GetPage(tab), "/sleep-hide-" + suffix, token);
                 tabs.Add(tab);
             }
+            var starts = new List<(Tab Tab, int AlreadyAsleep)>();
+            window.HiddenSleepStartedForTest = tab =>
+            {
+                if (tabs.Contains(tab)) starts.Add((tab, tabs.Count(item => item.Suspended)));
+            };
             window.Hide();
+            var interrupted = window.CheckInactive(DateTimeOffset.UtcNow, false, MemoryPressure.Normal);
+            Check(!interrupted.IsCompleted && starts.Count == 1 && starts[0].AlreadyAsleep == 0,
+                "The first hide starts just one live page before returning to the dispatcher.");
             window.Show();
+            await interrupted.WaitAsync(token);
             await Idle(window, token);
-            await Task.Delay(150, token);
-            Check(tabs.All(tab => !window.GetPage(tab).Core!.IsSuspended),
+            Check(starts.Count == 1 && tabs.All(tab => !window.GetPage(tab).Core!.IsSuspended),
                 "Returning while the hidden-window pass starts cancels the rest of the pass.");
 
             var page = window.GetPage(tabs[2]);
@@ -291,9 +305,16 @@ internal static partial class SmokeTest
             tabs[2].PlayingAudio = false;
             window.Show();
             prefs.SleepTabs = true;
+            starts.Clear();
             window.Hide();
-            await Poll(() => tabs.All(tab => window.GetPage(tab).Core!.IsSuspended) ? window : null,
-                token, "A second hide suspends each quiet page in the window.");
+            var pass = window.CheckInactive(DateTimeOffset.UtcNow, false, MemoryPressure.Normal);
+            Check(!pass.IsCompleted && ReferenceEquals(pass, window.CheckInactive(DateTimeOffset.UtcNow, false, MemoryPressure.Normal)),
+                "Overlapping requests join the hidden-window pass.");
+            await pass.WaitAsync(token);
+            Check(starts.Select(item => item.AlreadyAsleep).SequenceEqual([0, 1, 2]) &&
+                starts.Select(item => item.Tab).Distinct().Count() == tabs.Count &&
+                tabs.All(tab => window.GetPage(tab).Core!.IsSuspended),
+                "Each hidden page starts once, only after the previous one suspended.");
             window.Show();
             Check(!page.Core!.IsSuspended && tabs.Take(2).All(tab => window.GetPage(tab).Core!.IsSuspended),
                 "Only the page on screen wakes on return from the tray.");
