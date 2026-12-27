@@ -26,7 +26,7 @@ internal sealed class TypedPassword : UserControl
         Design.Use(hidden, BackgroundProperty, "Ground");
         Design.Use(hidden, BorderBrushProperty, "Hairline");
         Design.Use(hidden, PasswordBox.CaretBrushProperty, "Ink");
-        hidden.FontFamily = plain.FontFamily = new FontFamily("Consolas");
+        hidden.FontFamily = plain.FontFamily = ChromeFonts.Text;
         hidden.FontSize = plain.FontSize = 12.5;
         plain.MaxLength = hidden.MaxLength;
         plain.IsUndoEnabled = false;

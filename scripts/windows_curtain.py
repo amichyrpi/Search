@@ -86,7 +86,7 @@ def generate(source):
     picker = replace(picker, "  var frame = null", EVENTS + "  var frame = null")
     picker = replace(picker, "live = true;", "pending = [];\n      live = true;")
     picker = replace(picker, "⌥", "Alt", 2)
-    picker = replace(picker, "-apple-system,", '"SF Pro Text","SF Pro","Segoe UI",system-ui,')
+    picker = replace(picker, "-apple-system,", '"Segoe UI",system-ui,')
     picker = replace(picker, "BlinkMacSystemFont,", "")
     picker = replace(picker, "    if (!live || !target || e.metaKey",
                      "    if (live && e.key === 'Escape') { swallow(e); off(); return; }\n"
