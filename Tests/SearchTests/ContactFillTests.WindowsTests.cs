@@ -16,7 +16,8 @@ internal static partial class SmokeTest
         var file = Path.Combine(app.DataPath, "Contact.dat");
         Check(app.IsTest && !File.Exists(file), "Contact checks require a fresh disposable profile.");
         var prefs = app.Prefs;
-        var before = (prefs.FillsContacts, prefs.FillsPasswords);
+        var savedAddress = new SavedAddress { Name = "Fixture Person", Email = "fixture@example.test", Street = "10 Example Lane" };
+        var before = (prefs.FillsContacts, prefs.FillsPasswords, prefs.FillsSavedAddresses);
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 900, Height = 680, SpaceId = space.Id, Spaces = [space] }, show: false);
         window.ShowInTaskbar = false;
@@ -25,7 +26,7 @@ internal static partial class SmokeTest
         window.Show();
         try
         {
-            prefs.FillsContacts = prefs.FillsPasswords = false;
+            prefs.FillsContacts = prefs.FillsPasswords = prefs.FillsSavedAddresses = false;
             var tab = window.Active!;
             var page = window.GetPage(tab);
             await page.StartAsync().WaitAsync(token);
@@ -147,6 +148,26 @@ internal static partial class SmokeTest
             Check(!File.Exists(file) && await page.Execute("document.getElementById('billing').value === ''") == "true",
                 "Deleting a card also invalidates an open offer.");
 
+            prefs.FillsContacts = false;
+            prefs.FillsSavedAddresses = true;
+            Check(SavedAddresses.Keep(app.DataPath, savedAddress), "Saved a synthetic billing address.");
+            await Click("billing");
+            var firstOffer = await Poll(Offer, token, "A saved address is available without a contact card.");
+            prefs.FillsSavedAddresses = false;
+            prefs.FillsSavedAddresses = true;
+            firstOffer.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(100, token);
+            Check(await page.Execute("document.getElementById('billing').value === ''") == "true",
+                "Re-enabling the address book never revives a stale offer.");
+            await Click("billing");
+            (await Poll(Offer, token, "A new click offers the saved billing address."))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitForDocumentCheck(page, """
+                document.getElementById('billing').value === 'Fixture Person' &&
+                document.getElementById('full').value === 'Ada Lovelace' &&
+                document.getElementById('mail').value === 'ada@engines.test'
+                """, "Saved billing details do not overwrite existing shipping details.", token);
+
             Button? Offer() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
                 AutomationProperties.GetName(item) == "Fill contact details");
             async Task Click(string field)
@@ -163,8 +184,9 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (prefs.FillsContacts, prefs.FillsPasswords) = before;
+            (prefs.FillsContacts, prefs.FillsPasswords, prefs.FillsSavedAddresses) = before;
             MeCard.Save(app.DataPath, []);
+            SavedAddresses.Remove(app.DataPath, savedAddress.Id);
         }
     }
 }

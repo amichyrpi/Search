@@ -853,7 +853,12 @@ internal sealed partial class WpfSettings : UserControl
                     "contacts.fill name email phone address me card", rerender: true);
                 if (Prefs.FillsContacts)
                     Button("Your contact details", "Edit card…", () => MeCard.Edit(browser, app.DataPath));
-                Toggle("Offer to fill addresses and other form fields", Prefs.NativeAutofill, value => Prefs.NativeAutofill = value);
+                Toggle("Addresses saved in Search", Prefs.FillsSavedAddresses, value => Prefs.FillsSavedAddresses = value,
+                    "cards.fill checkout shipping billing address", rerender: true);
+                if (Prefs.FillsSavedAddresses)
+                    Button("Saved addresses", "Manage addresses…", () => SavedAddresses.Edit(browser, app.DataPath));
+                Toggle("Use WebView2 form autofill", Prefs.NativeAutofill, value => Prefs.NativeAutofill = value,
+                    "Offer to fill addresses and other form fields");
                 Button("Clear saved passwords in this profile", "Clear passwords", () => _ = ClearPasswords());
                 break;
             case "Privacy":

@@ -116,7 +116,7 @@ internal static partial class SavedAddresses
         }
     }
 
-    private static void Remove(string directory, Guid id)
+    internal static void Remove(string directory, Guid id)
     {
         lock (Gate)
         {
