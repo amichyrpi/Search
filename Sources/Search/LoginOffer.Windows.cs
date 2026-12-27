@@ -1,0 +1,165 @@
+using System.Text.Json;
+using System.Windows.Automation;
+using Microsoft.Web.WebView2.Core;
+
+namespace Search.Windows;
+
+internal sealed partial class TabPage
+{
+    private Border? loginOffer;
+    private Window? loginOfferOwner;
+    private int loginOfferRevision;
+    internal WindowsSavedLoginStore? TestOfferStore { get; set; }
+
+    private async Task InstallLoginOffers(CoreWebView2 core)
+    {
+        const string binding = "__searchLoginOffer";
+        await core.CallDevToolsProtocolMethodAsync("Runtime.addBinding", JsonSerializer.Serialize(new
+        {
+            name = binding, executionContextName = PasswordFillWorld
+        }));
+        if (disposed) return;
+        core.GetDevToolsProtocolEventReceiver("Runtime.bindingCalled").DevToolsProtocolEventReceived += async (_, args) =>
+        {
+            if (disposed) return;
+            try
+            {
+                using var notification = JsonDocument.Parse(args.ParameterObjectAsJson);
+                var message = notification.RootElement;
+                if (message.GetProperty("name").GetString() != binding ||
+                    !passwordFillContexts.TryGetValue(message.GetProperty("executionContextId").GetInt32(), out var context))
+                    return;
+                DismissLoginOffer();
+                if (message.GetProperty("payload").GetString() is not { Length: > 0 and < 256 } payload ||
+                    !app.Prefs.FillsPasswords || fillingSavedLogin || !owner.IsActive ||
+                    PasswordDocument() is not { } target) return;
+                var revision = loginOfferRevision;
+                var fillRevision = app.Prefs.PasswordFillRevision;
+                using var json = JsonDocument.Parse(payload);
+                var box = json.RootElement;
+                if (box.GetArrayLength() != 5 || box[0].GetString() is not { Length: > 0 } id) return;
+                var scale = control.ZoomFactor;
+                var left = box[1].GetDouble() * scale;
+                var top = box[2].GetDouble() * scale;
+                var bottom = box[3].GetDouble() * scale;
+                var width = box[4].GetDouble() * scale;
+                if (!(bottom > 0 && top < container.ActualHeight && left < container.ActualWidth && left + width > 0))
+                    return;
+                if (context != await PasswordFillContext(core).WaitAsync(TimeSpan.FromSeconds(2))) return;
+                var store = app.IsTest ? TestOfferStore : new WindowsSavedLoginStore(app.DataPath);
+                if (store == null || revision != loginOfferRevision || PasswordDocument() != target) return;
+                var accounts = await Task.Run(() => store.List(target.Site).OrderBy(entry => entry.UserName,
+                    StringComparer.OrdinalIgnoreCase).ToArray());
+                if (accounts.Length == 0 || !owner.IsActive || revision != loginOfferRevision ||
+                    !app.Prefs.FillsPasswords || fillRevision != app.Prefs.PasswordFillRevision ||
+                    PasswordDocument() != target) return;
+                ShowLoginOffer(target, store, accounts, id, left, top, bottom, width);
+            }
+            catch (Exception error) when (SavedLoginUnavailable(error)) { DismissLoginOffer(); }
+        };
+    }
+
+    private void DismissLoginOffer()
+    {
+        loginOfferRevision++;
+        if (loginOffer == null) return;
+        if (loginOfferOwner != null)
+        {
+            loginOfferOwner.Deactivated -= LoginOfferDeactivated;
+            loginOfferOwner.PreviewMouseDown -= LoginOfferOutsideClick;
+            loginOfferOwner.PreviewKeyDown -= LoginOfferKey;
+        }
+        loginOfferOwner = null;
+        container.Children.Remove(loginOffer);
+        loginOffer = null;
+    }
+
+    private void LoginOfferDeactivated(object? sender, EventArgs args) => DismissLoginOffer();
+
+    private void LoginOfferOutsideClick(object sender, MouseButtonEventArgs args)
+    {
+        if (loginOffer is not { IsMouseOver: true }) DismissLoginOffer();
+    }
+
+    private void LoginOfferKey(object sender, KeyEventArgs args)
+    {
+        DismissLoginOffer();
+        if (args.Key == Key.Escape) args.Handled = true;
+    }
+
+    private void ShowLoginOffer(SavedLoginDocument target, WindowsSavedLoginStore store,
+        SavedPasswordEntry[] accounts, string id, double left, double top, double bottom, double width)
+    {
+        // Keep the entire picker, including account labels, outside the renderer.
+        const double gap = 4;
+        var below = container.ActualHeight - bottom - gap;
+        var above = top - gap;
+        var available = Math.Max(above, below);
+        if (available < 64 || container.ActualWidth < 150) return;
+        var rows = new StackPanel();
+        var header = Design.Text(target.Site.Origin, "Muted", 11);
+        header.Margin = new Thickness(8, 4, 8, 5);
+        header.TextTrimming = TextTrimming.CharacterEllipsis;
+        rows.Children.Add(header);
+        var menu = new Border
+        {
+            CornerRadius = new CornerRadius(10), Padding = new Thickness(4), BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left,
+            Width = Math.Min(container.ActualWidth, Math.Clamp(width, 232, 384)),
+            MaxHeight = Math.Min(260, available),
+            Child = new ScrollViewer
+            {
+                Content = rows, Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            }
+        };
+        AutomationProperties.SetAutomationId(menu, "SavedLoginOffers");
+        Design.Use(menu, Border.BackgroundProperty, "Ground");
+        Design.Use(menu, Border.BorderBrushProperty, "Hairline");
+        var fillRevision = app.Prefs.PasswordFillRevision;
+        foreach (var account in accounts)
+        {
+            var label = Design.Text(string.IsNullOrEmpty(account.UserName) ? account.AccountLabel :
+                Address.Clean(account.UserName), "Ink", 13);
+            label.TextTrimming = TextTrimming.CharacterEllipsis;
+            var button = Design.Button(label, "Fill " + label.Text, () =>
+            {
+                if (loginOffer != menu) return;
+                DismissLoginOffer();
+                if (fillRevision == app.Prefs.PasswordFillRevision)
+                    _ = ChooseOfferedLogin(target, store, account, id);
+            });
+            button.HorizontalContentAlignment = HorizontalAlignment.Left;
+            button.Focusable = false;
+            rows.Children.Add(button);
+        }
+        loginOffer = menu;
+        loginOfferOwner = owner;
+        owner.Deactivated += LoginOfferDeactivated;
+        owner.PreviewMouseDown += LoginOfferOutsideClick;
+        owner.PreviewKeyDown += LoginOfferKey;
+        container.Children.Add(menu);
+        Panel.SetZIndex(menu, 10);
+        menu.Measure(new Size(menu.Width, menu.MaxHeight));
+        var y = below >= menu.DesiredSize.Height ? bottom + gap : above - menu.DesiredSize.Height;
+        menu.Margin = new Thickness(Math.Clamp(left, 0, container.ActualWidth - menu.Width), Math.Max(0, y), 0, 0);
+    }
+
+    private async Task ChooseOfferedLogin(SavedLoginDocument target, WindowsSavedLoginStore store,
+        SavedPasswordEntry account, string id)
+    {
+        if (fillingSavedLogin || !owner.IsActive || PasswordDocument() != target) return;
+        fillingSavedLogin = true;
+        try
+        {
+            var result = await FillSavedLogin(target, PasswordProofWindows.Shared.Proof, store,
+                (_, choices) => choices.Contains(account) ? account : null,
+                current => app.IsTest ? Task.FromResult(false) :
+                    PasswordProofWindows.Verify(target.Window, target.Site.Origin, current), id);
+            if (result == SavedLoginFillResult.VerificationFailed && PasswordDocument() == target)
+                owner.Status("Windows Hello didn’t verify this fill.");
+        }
+        catch (Exception error) when (SavedLoginUnavailable(error)) { }
+        finally { fillingSavedLogin = false; }
+    }
+}

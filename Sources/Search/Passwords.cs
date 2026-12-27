@@ -82,11 +82,14 @@ internal sealed partial class TabPage
             if (disposed) return;
             core.NavigationStarting += (_, args) =>
             {
+                DismissLoginOffer();
                 if (!args.IsRedirected) passwordCertificateError = false;
                 passwordDocumentRevision++;
             };
-            core.SourceChanged += (_, _) => passwordDocumentRevision++;
-            control.IsVisibleChanged += (_, _) => passwordDocumentRevision++;
+            core.SourceChanged += (_, _) => { DismissLoginOffer(); passwordDocumentRevision++; };
+            control.IsVisibleChanged += (_, _) => { DismissLoginOffer(); passwordDocumentRevision++; };
+            control.SizeChanged += (_, _) => DismissLoginOffer();
+            control.ZoomFactorChanged += (_, _) => DismissLoginOffer();
             core.ServerCertificateErrorDetected += (_, _) =>
             {
                 passwordCertificateError = true;
@@ -98,6 +101,7 @@ internal sealed partial class TabPage
                 if (args.NavigationId == currentNavigationId)
                     passwordLoadedNavigation = args.IsSuccess && !passwordCertificateError ? args.NavigationId : null;
             };
+            await InstallLoginOffers(core);
         }
         catch (Exception error) when (SavedLoginUnavailable(error)) { }
     }
@@ -171,7 +175,7 @@ internal sealed partial class TabPage
 
     private async Task<SavedLoginFillResult> FillSavedLogin(SavedLoginDocument target, PasswordProof proof,
         WindowsSavedLoginStore store, Func<SavedLoginSite, IReadOnlyList<SavedPasswordEntry>, SavedPasswordEntry?> choose,
-        Func<Func<bool>, Task<bool>> verify)
+        Func<Func<bool>, Task<bool>> verify, string offer = "")
     {
         if (!app.Prefs.FillsPasswords) return SavedLoginFillResult.Unavailable;
         var revision = app.Prefs.PasswordFillRevision;
@@ -185,8 +189,8 @@ internal sealed partial class TabPage
         var context = await PasswordFillContext(core).WaitAsync(TimeSpan.FromSeconds(2));
         if (!StillHere()) return SavedLoginFillResult.SiteChanged;
         if (context is null || !await PasswordFillCall(core, context,
-            "function (token, origin) { return globalThis.searchSavedLogins?.prepare(token, origin) === true; }",
-            token, origin).WaitAsync(TimeSpan.FromSeconds(2))) return SavedLoginFillResult.FieldsChanged;
+            "function (token, origin, offer) { return globalThis.searchSavedLogins?.prepare(token, origin, offer) === true; }",
+            token, origin, offer).WaitAsync(TimeSpan.FromSeconds(2))) return SavedLoginFillResult.FieldsChanged;
 
         if (!StillHere()) return SavedLoginFillResult.SiteChanged;
         if (choose(target.Site, choices) is not { } selected) return SavedLoginFillResult.Cancelled;
@@ -274,8 +278,8 @@ internal sealed partial class TabPage
             return probe.validity.valid;
           }
 
-          function signIn(password) {
-            if (!(password instanceof HTMLInputElement) || password !== document.activeElement ||
+          function signIn(password, focused) {
+            if (!(password instanceof HTMLInputElement) || focused !== document.activeElement ||
                 password.type !== 'password' || !['', 'on', 'off', 'current-password'].includes(autocomplete(password)) ||
                 !canFill(password) || !password.form) return null;
             const form = password.form;
@@ -295,17 +299,49 @@ internal sealed partial class TabPage
             const explicitNames = textFields.filter(box => autocomplete(box) === 'username');
             const names = explicitNames.length ? explicitNames : textFields.filter(box =>
               ['', 'on', 'off', 'email'].includes(autocomplete(box)));
-            return { form, name: names.length === 1 ? names[0] : null };
+            const name = names.length === 1 ? names[0] : null;
+            if (focused !== password && focused !== name) return null;
+            return { form, name };
           }
 
+          // Only a trusted click can ask the native view to display account names.
+          // Keep the offer tied to the exact controls, including across DOM replacement.
+          let offered, serial = 0;
+          function dismiss() {
+            if (!offered) return;
+            offered = null;
+            globalThis.__searchLoginOffer?.('');
+          }
+          addEventListener('click', event => {
+            if (!event.isTrusted) return;
+            dismiss();
+            const focused = document.activeElement;
+            if (event.button !== 0 || event.target !== focused || !(focused instanceof HTMLInputElement) ||
+                !focused.form || !navigator.userActivation.isActive || !globalThis.__searchLoginOffer) return;
+            const password = Array.from(formElements.call(focused.form)).find(box =>
+              box instanceof HTMLInputElement && box.type === 'password');
+            const fields = signIn(password, focused);
+            if (!fields || !emptyCopy(password) || (fields.name && !emptyCopy(fields.name))) return;
+            const rect = focused.getBoundingClientRect();
+            const id = String(++serial);
+            offered = { id, focused, password, ...fields };
+            globalThis.__searchLoginOffer(JSON.stringify([id, rect.left, rect.top, rect.bottom, rect.width]));
+          }, true);
+          for (const event of ['focusout', 'input', 'keydown', 'scroll', 'resize', 'pagehide', 'pointerdown'])
+            addEventListener(event, dismiss, true);
+
           globalThis.searchSavedLogins = Object.freeze({
-            prepare(token, origin) {
+            prepare(token, origin, offer) {
               selected = null;
               if (location.origin !== origin) return false;
-              const password = document.activeElement;
-              const fields = signIn(password);
+              const focused = document.activeElement;
+              const password = offer ? offered?.password : focused;
+              const fields = signIn(password, focused);
               if (!fields || !emptyCopy(password)) return false;
-              selected = { token, href: location.href, password: new WeakRef(password),
+              if (offer && (offered?.id !== offer || offered.focused !== focused ||
+                  fields.name !== offered.name || fields.form !== offered.form)) return false;
+              offered = null;
+              selected = { token, href: location.href, focused: new WeakRef(focused), password: new WeakRef(password),
                 form: new WeakRef(fields.form), name: fields.name ? new WeakRef(fields.name) : null };
               return true;
             },
@@ -317,7 +353,7 @@ internal sealed partial class TabPage
                   picked.token !== token || picked.href !== location.href || location.origin !== origin)
                 return false;
               const box = picked.password.deref();
-              const fields = signIn(box);
+              const fields = signIn(box, picked.focused.deref());
               if (!fields || fields.form !== picked.form.deref() || !accepts(box, password)) return false;
               const nameBox = fields.name;
               if (name && (!nameBox || nameBox !== picked.name?.deref() || !accepts(nameBox, name))) return false;

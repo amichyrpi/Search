@@ -86,6 +86,9 @@ internal static partial class SmokeTest
         field.Text = "tubefin";
         field.CaretIndex = field.Text.Length;
         Check(Suggestions(window).SelectedIndex == -1, "A grey suffix has priority over automatic row selection.");
+        ExerciseAddressDeleteLine(window, field);
+        field.Text = "tubefin";
+        field.CaretIndex = field.Text.Length;
         window.AddressKey(Key.Tab);
         Check(field.Text == "tubefinish.example", "Tab accepts the suggested suffix.");
         window.RunShortcut(Key.Escape, ModifierKeys.None);

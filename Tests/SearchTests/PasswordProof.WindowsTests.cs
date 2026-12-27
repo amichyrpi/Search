@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Windows.Automation;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
@@ -146,6 +147,69 @@ internal static partial class SmokeTest
             await Open(page, origin, "/proof-off");
             Check(await Fill(page) == SavedLoginFillResult.Filled && prompts == 2 && await page.Execute(filled) == "true",
                 "The explicit fill uses no verification prompt when proof is off.");
+
+            page.TestOfferStore = store;
+            window.Activate();
+            await Open(page, origin, "/inline");
+            Check(await page.Execute("typeof __searchLoginOffer === 'undefined'") == "true" && Offers() == null,
+                "Focusing a field by script never displays native account names.");
+            reads = protection.SecretReads;
+            await ClickField("name");
+            var menu = await Poll(Offers, token, "A click on a sign-in name offers saved accounts.");
+            Check(VisualChildren(menu).OfType<Button>().Count() == 2 && protection.SecretReads == reads &&
+                await page.Execute(clear) == "true", "The login menu offers two matching accounts without opening a password.");
+            await page.Execute("document.querySelector('#password').replaceWith(document.querySelector('#password').cloneNode())");
+            Pick(menu);
+            await Task.Delay(150, token);
+            Check(protection.SecretReads == reads && await page.Execute(clear) == "true",
+                "Replacing a field before a native choice invalidates the inline offer.");
+            await ClickField("password");
+            Pick(await Poll(Offers, token, "A password click reopens the picker."));
+            for (var n = 0; n < 100 && await page.Execute(filled) != "true"; n++) await Task.Delay(20, token);
+            Check(await page.Execute(filled) == "true" && Offers() == null, "A native account choice fills once without submitting.");
+            await Open(page, origin, "/inline-proof");
+            app.Prefs.ProvePasswordFill = true;
+            reads = protection.SecretReads;
+            await ClickField("password");
+            Pick(await Poll(Offers, token, "A protected password field offers the picker."));
+            await Poll(() => window.Announcement?.Contains("Windows Hello") == true ? window : null,
+                token, "The fixture rejects a protected inline choice without a real Windows Hello prompt.");
+            Check(protection.SecretReads == reads && await page.Execute(clear) == "true",
+                "Rejected Windows Hello verification cannot open an inline password.");
+            app.Prefs.ProvePasswordFill = false;
+            await Open(page, origin, "/inline-dismiss");
+            await ClickField("password");
+            await Poll(Offers, token, "A fresh field receives offers.");
+            await page.Execute("document.querySelector('#password').blur()");
+            await Poll(() => Offers() == null ? page : null, token, "Blur dismisses the account menu.");
+            app.Prefs.FillsPasswords = false;
+            await ClickField("password");
+            await Task.Delay(120, token);
+            Check(Offers() == null && await page.Execute(clear) == "true", "The fill switch suppresses the native picker.");
+            app.Prefs.FillsPasswords = true;
+
+            foreach (var path in new[] { "/get", "/foreign-action", "/occupied", "/submit-override" })
+            {
+                await Open(page, origin, path);
+                await ClickField("password");
+                await Task.Delay(100, token);
+                Check(Offers() == null, "Account names stay hidden on " + path);
+            }
+
+            Border? Offers() => VisualChildren(page.View).OfType<Border>().SingleOrDefault(item =>
+                AutomationProperties.GetAutomationId(item) == "SavedLoginOffers");
+            static void Pick(Border menu) => VisualChildren(menu).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == "Fill synthetic-login").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            async Task ClickField(string field)
+            {
+                var rect = await page.Execute($"document.getElementById('{field}').getBoundingClientRect().toJSON()");
+                using var bounds = JsonDocument.Parse(rect!);
+                var x = bounds.RootElement.GetProperty("left").GetDouble() + 6;
+                var y = bounds.RootElement.GetProperty("top").GetDouble() + 6;
+                foreach (var (type, buttons) in new[] { ("mousePressed", 1), ("mouseReleased", 0) })
+                    await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                        JsonSerializer.Serialize(new { type, button = "left", buttons, x, y, clickCount = 1 })).WaitAsync(token);
+            }
 
             app.Prefs.PrivateTabsInSeparateWindow = false;
             var privateTab = window.OpenTab(Address.Blank, isPrivate: true);

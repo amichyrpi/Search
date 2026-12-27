@@ -60,6 +60,9 @@ internal static partial class SmokeTest
         field.Type("launcherfin");
         Check(field.Completed == "launcherfinish.example" && field.FinishedPlace == "https://www.launcherfinish.example/",
             "The launcher keeps the original www destination behind the suggested suffix.");
+        Check(field.Take(Key.Back, ModifierKeys.Control | ModifierKeys.Shift) &&
+            field.Completed == "" && field.Draft == "" && field.FinishedPlace == null,
+            "Delete to the beginning removes the launcher's selected completion and its draft together.");
         field.Type("citron exercise");
         Check(field.Picked == 0 && field.Completed == "citron exercise", "The launcher can pick a matching top place.");
         field.Take(Key.Up);

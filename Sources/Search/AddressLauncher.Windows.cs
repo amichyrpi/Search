@@ -10,6 +10,14 @@ namespace Search.Windows;
 
 internal static class AddressFieldMenu
 {
+    internal static void DeleteToStart(TextBox field)
+    {
+        var end = field.SelectionStart + field.SelectionLength;
+        if (end == 0) return;
+        field.Select(0, end);
+        field.SelectedText = "";
+    }
+
     private const string InternetShortcut = "UniformResourceLocatorW";
 
     internal static void Attach(TextBox field, Func<bool> isCurrent, Action<Uri> go, Func<IDataObject?>? read = null)

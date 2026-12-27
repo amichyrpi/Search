@@ -73,6 +73,7 @@ These are the Windows defaults. To change a command or assign one that starts wi
 | New window · Close window · Full screen | `Ctrl+N` · `Ctrl+Shift+W` · `F11` |
 | New tab · New private tab · Close tab · Reopen closed tab | `Ctrl+T` · `Ctrl+Shift+N` · `Ctrl+W` · `Ctrl+Shift+T` |
 | Focus the address · Switch tab by name · Duplicate tab | `Ctrl+L` · `Ctrl+K` · `Ctrl+D` |
+| Delete the previous word · Delete to the start of the address | `Ctrl+Backspace` · `Ctrl+Shift+Backspace` |
 | Next or previous tab in the switcher | `Ctrl+Tab` · `Ctrl+Shift+Tab` |
 | Previous or next tab by position | `Ctrl+Shift+[` · `Ctrl+Shift+]` |
 | Select a tab · Select a space when Spaces is on | `Ctrl+1` through `Ctrl+9` · `Ctrl+Alt+1` through `Ctrl+Alt+9` |

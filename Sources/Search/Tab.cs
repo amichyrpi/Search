@@ -339,6 +339,7 @@ internal sealed partial class TabPage : IDisposable
 
     internal void ApplyPreferences(bool refreshScript = true)
     {
+        DismissLoginOffer();
         if (!app.Prefs.ShowsReading) SetReadingProgress(0);
         RefreshWebMIDI();
         if (!app.Prefs.SiteNotifications && notificationPrompt) CancelPermission();
@@ -1051,6 +1052,7 @@ internal sealed partial class TabPage : IDisposable
     private void Dispose(bool retainController)
     {
         if (disposed) return;
+        DismissLoginOffer();
         owner.ForgetFullScreen(this);
         ResetReader();
         DiscardTranslation();

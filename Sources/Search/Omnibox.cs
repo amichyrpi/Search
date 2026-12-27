@@ -330,6 +330,14 @@ internal sealed partial class BrowserWindow
                 return true;
             }
         }
+        // Preserve Windows Ctrl+Backspace for a word. The shifted gesture
+        // removes the prefix, including any preview that we just rolled back.
+        if (key == Key.Back && modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            SetCompletion(null);
+            AddressFieldMenu.DeleteToStart(box);
+            return true;
+        }
         if (completion is { } ending && box.SelectionLength == 0 && box.CaretIndex == box.Text.Length)
         {
             if (key is Key.Tab or Key.Right && modifiers == ModifierKeys.None)

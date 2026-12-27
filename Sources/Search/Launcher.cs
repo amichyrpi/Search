@@ -460,6 +460,11 @@ internal sealed class Launcher : Window
             Type(typed);
             deleting = true;
         }
+        if (key == Key.Back && modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            AddressFieldMenu.DeleteToStart(input);
+            return true;
+        }
         if (key != Key.Enter) return false;
         if (string.IsNullOrWhiteSpace(typed)) return true;
         if (modifiers == ModifierKeys.Shift && app.Prefs.AlternateSearchEngine is { } shift)
