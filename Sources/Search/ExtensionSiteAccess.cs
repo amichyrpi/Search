@@ -14,9 +14,48 @@ public sealed record ExtensionSiteAccess
 {
     public IReadOnlyList<string> RequiredHosts { get; init; } = [];
     public IReadOnlyList<string> OptionalHosts { get; init; } = [];
+    public IReadOnlyList<string> ExternalSites { get; init; } = [];
     public IReadOnlyList<ExtensionSiteScript> ContentScripts { get; init; } = [];
     public IReadOnlyList<string> RequiredApis { get; init; } = [];
     public IReadOnlyList<string> OptionalApis { get; init; } = [];
+
+    public string InstallSummary()
+    {
+        var lines = new List<string>();
+        if (RequiredApis.Contains("nativeMessaging", StringComparer.Ordinal))
+            lines.Add("Can communicate with compatible desktop apps.");
+        else if (OptionalApis.Contains("nativeMessaging", StringComparer.Ordinal))
+            lines.Add("May request permission to communicate with compatible desktop apps.");
+
+        Add("Required APIs", RequiredApis);
+        Add("Requested sites", RequiredHosts);
+        Add("Content scripts", ContentScripts.SelectMany(script => script.Matches));
+        Add("Sites that can message this extension", ExternalSites);
+        Add("Optional APIs", OptionalApis);
+        Add("Optional sites", OptionalHosts);
+        return lines.Count == 0 ? "No permissions listed" : string.Join("\n", lines);
+
+        // Keep the native confirmation readable even for large filter extensions.
+        // Report omitted entries in each group and surface broad access first.
+        void Add(string heading, IEnumerable<string> values)
+        {
+            var items = values.Select(Address.Clean).Where(value => !string.IsNullOrWhiteSpace(value))
+                .Distinct(StringComparer.Ordinal)
+                .OrderByDescending(value => value is "<all_urls>" or "*://*/*" or "http://*/*" or "https://*/*" or "nativeMessaging")
+                .ToArray();
+            if (items.Length == 0) return;
+            var shown = new List<string>();
+            var remaining = 180;
+            foreach (var item in items)
+            {
+                if (shown.Count > 0 && item.Length > remaining) break;
+                shown.Add(item.Length > remaining ? item[..remaining] + "…" : item);
+                remaining -= item.Length + 2;
+            }
+            var more = items.Length - shown.Count;
+            lines.Add(heading + "  " + string.Join(", ", shown) + (more == 0 ? "" : $" (and {more} more)"));
+        }
+    }
 
     public static ExtensionSiteAccess? Read(JsonElement manifest)
     {
@@ -41,6 +80,8 @@ public sealed record ExtensionSiteAccess
         {
             RequiredHosts = Values(manifest, "host_permissions").Concat(permissions.Where(IsPattern)).Distinct(StringComparer.Ordinal).ToArray(),
             OptionalHosts = Values(manifest, "optional_host_permissions").Concat(optional.Where(IsPattern)).Distinct(StringComparer.Ordinal).ToArray(),
+            ExternalSites = manifest.TryGetProperty("externally_connectable", out var external) &&
+                external.ValueKind == JsonValueKind.Object ? Values(external, "matches") : [],
             ContentScripts = scripts,
             RequiredApis = permissions.Where(value => !IsPattern(value)).ToArray(),
             OptionalApis = optional.Where(value => !IsPattern(value)).ToArray()
@@ -59,6 +100,8 @@ public sealed record ExtensionSiteAccess
             result |= ExtensionSiteRequests.OptionalHost;
         if (ContentScripts.Any(script => script.MatchesPage(page)))
             result |= ExtensionSiteRequests.ContentScript;
+        if (ExternalSites.Any(pattern => ExtensionSitePatterns.MatchesExternal(pattern, page)))
+            result |= ExtensionSiteRequests.ExternalMessaging;
         return result;
     }
 
@@ -92,5 +135,6 @@ public enum ExtensionSiteRequests
     None = 0,
     RequiredHost = 1,
     OptionalHost = 2,
-    ContentScript = 4
+    ContentScript = 4,
+    ExternalMessaging = 8
 }

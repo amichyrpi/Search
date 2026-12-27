@@ -49,16 +49,18 @@ internal static class ExtensionSiteAccessView
             if (requests.HasFlag(ExtensionSiteRequests.RequiredHost)) matches.Add("requested host access");
             if (requests.HasFlag(ExtensionSiteRequests.OptionalHost)) matches.Add("optional host access");
             if (requests.HasFlag(ExtensionSiteRequests.ContentScript)) matches.Add("a content script declaration");
+            if (requests.HasFlag(ExtensionSiteRequests.ExternalMessaging)) matches.Add("external messaging");
             AddText(matches.Count == 0 ? "No listed website pattern matches this page."
                 : "This page matches " + string.Join(", ", matches) + ".", "Ink");
         }
 
-        if (manifest.RequiredHosts.Count + manifest.OptionalHosts.Count + manifest.ContentScripts.Count == 0)
+        if (manifest.RequiredHosts.Count + manifest.OptionalHosts.Count + manifest.ContentScripts.Count + manifest.ExternalSites.Count == 0)
             AddText("No website patterns are declared in the manifest.");
         else
         {
             AddList("Requested host access", manifest.RequiredHosts);
             AddList("Optional host access", manifest.OptionalHosts);
+            AddList("Sites that can message this extension", manifest.ExternalSites);
             if (manifest.RequiredHosts.Count + manifest.OptionalHosts.Count > 0)
                 AddText("Host permissions apply to matching origins regardless of the path in the pattern.");
             if (manifest.ContentScripts.Count > 0)

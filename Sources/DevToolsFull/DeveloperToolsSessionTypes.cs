@@ -12,6 +12,21 @@ public sealed class DeveloperNetworkRequest
     }
 
     public long Number { get; }
+    public string? ResponseId { get; internal set; }
+    public double? WallTime { get; internal set; }
+    public string? RemoteAddress { get; internal set; }
+    public DeveloperNetworkBody? ImportedBody { get; internal set; }
+    public string? ImportedPostData { get; internal set; }
+    public bool HasPostData { get; internal set; }
+
+    // Only the explicit copy operation gets the payload. Keep request history
+    // and HAR export independent of the lifetime of the user's clipboard.
+    public DeveloperNetworkRequest ForCopy(string body)
+    {
+        var copy = (DeveloperNetworkRequest)MemberwiseClone();
+        copy.ImportedPostData = body;
+        return copy;
+    }
     public string Url { get; }
     internal Uri? Address { get; }
     public string Method { get; }
@@ -19,7 +34,11 @@ public sealed class DeveloperNetworkRequest
     public string? DocumentUrl { get; internal set; }
     public string? ReferrerPolicy { get; internal set; }
     public string? Initiator { get; internal set; }
+    public string? InitiatorUrl { get; internal set; }
+    public string? FrameId { get; internal set; }
     public double? Started { get; }
+    public double? Received { get; internal set; }
+    public DeveloperResourceTiming? Timing { get; internal set; }
     public double? Ended { get; internal set; }
     public double? Duration => Started is { } start && Ended is { } end ? Math.Max(0, (end - start) * 1000) : null;
     public double? Bytes { get; internal set; }

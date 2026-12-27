@@ -1,10 +1,27 @@
 using Search.Core;
+using System.Text.Json;
 using Xunit;
 
 namespace Search.Tests;
 
 public sealed class ExtensionsAtAddressTests
 {
+    [Fact]
+    public void MovingThePuzzleToTheTopIsOptInAndSurvivesRestartIndependentlyOfPins()
+    {
+        Assert.False(Preferences.FreshInstall().ExtensionsAtTop);
+        var prefs = JsonSerializer.Deserialize<Preferences>("{}")!;
+        Assert.False(prefs.ExtensionsAtTop);
+        foreach (var on in new[] { true, false })
+        {
+            prefs.ExtensionsAtTop = on;
+            prefs.ExtensionsAtAddress = !on;
+            prefs = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(prefs))!;
+            Assert.Equal(on, prefs.ExtensionsAtTop);
+            Assert.Equal(!on, prefs.ExtensionsAtAddress);
+        }
+    }
+
     [Theory]
     [InlineData(156, 0)]
     [InlineData(220, 2)]

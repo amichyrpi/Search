@@ -651,6 +651,18 @@ internal static partial class SmokeTest
             await Layout();
             Check(Find<StackPanel>("NewSpaceCard") == null && window.SpaceRows.Count == 11,
                 "Cancel closes the sidebar card without adding a space.");
+            var initial = window.ActiveProfileSpace;
+            foreach (var destination in new[] { initial, spaces.First(item => item != initial) })
+            {
+                Find<Button>("NewSpaceButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Layout();
+                Find<TextBox>("NewSpaceName")!.Text = "Unfinished";
+                window.ChangeSpace(destination);
+                await Layout();
+                Check(window.ActiveProfileSpace == destination && Find<StackPanel>("NewSpaceCard") == null &&
+                    window.SpaceRows.Count == 11, "Selecting a space discards the unfinished creation card, even on reselection.");
+            }
+            window.ChangeSpace(initial);
             window.CloseSettings();
             await Layout();
 

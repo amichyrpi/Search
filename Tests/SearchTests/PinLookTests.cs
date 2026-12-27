@@ -25,6 +25,20 @@ public sealed class PinLookTests
         Assert.True(large.Count(cell => cell.Y == 0) < compact.Count(cell => cell.Y == 0));
     }
 
+    [Theory]
+    [InlineData(false, false, 34)]
+    [InlineData(false, true, 34)]
+    [InlineData(true, false, 34)]
+    [InlineData(true, true, 44)]
+    public void RoomierSquaresFollowBothSavedSwitches(bool roomy, bool squares, int side)
+    {
+        Assert.True(new Preferences().RoomySquares);
+        var prefs = new Preferences { RoomyTabs = roomy, RoomySquares = squares };
+        var json = System.Text.Json.JsonSerializer.Serialize(prefs);
+        var restored = System.Text.Json.JsonSerializer.Deserialize<Preferences>(json)!;
+        Assert.Equal(side, PinDrop.Square(restored, listed: false));
+    }
+
     [Fact]
     public void RoomierAndArcSquaresUseTheReleaseDimensions()
     {

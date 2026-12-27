@@ -64,6 +64,13 @@ internal sealed partial class BrowserWindow
         selection.RenderTransform is TransformGroup group
             ? (TranslateTransform)group.Children[^1] : (TranslateTransform)selection.RenderTransform;
 
+    private static bool StripInMotion(Border selection)
+    {
+        var offset = StripOffset(selection);
+        return Math.Abs(offset.X - (double)offset.GetAnimationBaseValue(TranslateTransform.XProperty)) > .01 ||
+            Math.Abs(selection.Width - (double)selection.GetAnimationBaseValue(FrameworkElement.WidthProperty)) > .01;
+    }
+
     private void RefractTabs(FrameworkElement run, Border surface, Point start, Point end, bool horizontal)
     {
         if (!Design.MotionAllowed || Prefs.SavePower && SleepResources.Saving) return;
@@ -71,10 +78,17 @@ internal sealed partial class BrowserWindow
         if (distance < 1) return;
         var stretch = new ScaleTransform(1, 1, (surface.Width > 0 ? surface.Width : surface.ActualWidth) / 2,
             (surface.Height > 0 ? surface.Height : surface.ActualHeight) / 2);
-        var group = surface.RenderTransform as TransformGroup ??
-            new TransformGroup { Children = { surface.RenderTransform } };
-        group.Children.Insert(0, stretch);
-        surface.RenderTransform = group;
+        if (horizontal && surface == stripSelection)
+        {
+            // Replace the previous pulse on every resize. Stacking them would
+            // multiply the deformation and retain clocks for the entire drag.
+            surface.RenderTransform = new TransformGroup { Children = { stretch, StripOffset(surface) } };
+        }
+        else
+        {
+            var group = (TransformGroup)surface.RenderTransform;
+            group.Children.Insert(0, stretch);
+        }
         var pulse = new LensPulse(distance);
         stretch.BeginAnimation(ScaleTransform.ScaleXProperty, Pulse(horizontal ? 1 : -.6));
         stretch.BeginAnimation(ScaleTransform.ScaleYProperty, Pulse(horizontal ? -.6 : 1));

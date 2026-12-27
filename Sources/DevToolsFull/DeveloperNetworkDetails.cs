@@ -15,7 +15,7 @@ public sealed record DeveloperNetworkHeader(string Name, string Value)
 
 public static class DeveloperNetworkDetails
 {
-    public static string Describe(DeveloperNetworkRequest request)
+    public static string Describe(DeveloperNetworkRequest request, IEnumerable<DeveloperNetworkRequest>? recording = null)
     {
         var text = new StringBuilder();
         text.AppendLine(request.Url);
@@ -30,6 +30,21 @@ public static class DeveloperNetworkDetails
         if (request.FromServiceWorker) text.AppendLine("Served by a service worker");
         AppendHeaders("Response headers", request.ResponseHeaders);
         AppendHeaders("Request headers", request.RequestHeaders);
+        foreach (var section in DeveloperNetworkTiming.Phases(request).GroupBy(p => p.Section))
+        {
+            text.AppendLine().AppendLine(section.Key);
+            foreach (var phase in section)
+                text.AppendLine($"{phase.Label}: {phase.End - phase.Start:0.##} ms (+{phase.Start:0.##} ms)");
+        }
+        foreach (var metric in DeveloperNetworkTiming.ServerTiming(request.ResponseHeaders))
+            text.AppendLine($"Server timing: {metric.Name}" + (metric.Duration is double ms ? $" {ms:0.##} ms" : "") +
+                (metric.Description.Length > 0 ? $" ({metric.Description})" : ""));
+        if (recording != null)
+        {
+            text.AppendLine().AppendLine("Request initiator chain");
+            foreach (var step in new DeveloperNetworkInitiators(recording).Chain(request))
+                text.Append(' ', step.Depth * 2).Append(step.Current ? "> " : "  ").AppendLine(step.Url);
+        }
         return text.ToString().TrimEnd('\r', '\n');
 
         void AppendHeaders(string label, IReadOnlyList<DeveloperNetworkHeader> headers)

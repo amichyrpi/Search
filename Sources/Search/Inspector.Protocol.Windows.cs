@@ -186,12 +186,25 @@ internal sealed partial class InspectorView
             {
                 if (networkLog.Apply(name, message)) RefreshNetworkSoon();
             });
+        Subscribe("Page.domContentEventFired", message =>
+        {
+            domMark = message.GetProperty("timestamp").GetDouble();
+            RefreshNetworkSoon();
+        });
+        Subscribe("Page.loadEventFired", message =>
+        {
+            loadMark = message.GetProperty("timestamp").GetDouble();
+            RefreshNetworkSoon();
+        });
+        Subscribe("Page.frameDetached", _ => RefreshNetworkFrames());
         Subscribe("Page.frameNavigated", message =>
         {
+            RefreshNetworkFrames();
             if (!message.TryGetProperty("frame", out var frame) || frame.TryGetProperty("parentId", out _) ||
                 !frame.TryGetProperty("loaderId", out var id) || id.GetString() is not { Length: > 0 } loader) return;
             // The new document request can arrive before this commit event.
             networkLog.KeepDocument(loader);
+            ResetNetworkRange();
             RenderNetwork();
         });
         Subscribe("Overlay.inspectNodeRequested", message =>

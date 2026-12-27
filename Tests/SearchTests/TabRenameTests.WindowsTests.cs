@@ -56,6 +56,12 @@ internal static partial class SmokeTest
             Check(editor.IsVisible && editor.ActualWidth >= 40 && editor.Text == tab.Label,
                 "Rename starts with the displayed name and room to type.");
             editor.Text = value;
+            editor.CaretIndex = value.Length;
+            editor.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount,
+                editor, null) { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+            await Idle(window, token);
+            Check(window.TabNameEditor == editor && editor.Text == value && editor.CaretIndex == value.Length,
+                "A transient focus loss neither saves the name nor resets the draft caret.");
             editor.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
                 Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
             await Idle(window, token);

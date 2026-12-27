@@ -17,7 +17,11 @@ internal static partial class SmokeTest
             {"manifest_version":3,"name":"Search smoke fixture","version":"1",
              "action":{"default_popup":"popup.html","default_title":"Violet Toggle",
                        "default_icon":{"16":"action-16.png","32":"action-32.png"}},
-             "icons":{"32":"package.png"},"permissions":["sidePanel"],
+             "icons":{"32":"package.png"},"permissions":["sidePanel","nativeMessaging"],
+             "background":{"service_worker":"worker.js"},
+             "sandbox":{"pages":["sandbox.html"]},
+             "externally_connectable":{"matches":["http://127.0.0.1/extension-ports"],"ids":["*"]},
+             "content_scripts":[{"matches":["http://127.0.0.1/extension-ports"],"js":["ports.js"]}],
              "side_panel":{"default_path":"side.html"},"options_ui":{"page":"options.html","open_in_tab":true}}
             """);
         WriteIcon("action-16.png", 16, 80);
@@ -40,10 +44,64 @@ internal static partial class SmokeTest
             bitmap.CopyPixels(new Int32Rect(0, 0, 1, 1), pixel, 4, 0);
             return pixel[0];
         }
+        File.WriteAllText(Path.Combine(folder, "worker.js"), """
+            const echo = port => {
+                let count = 0;
+                port.onMessage.addListener(message => port.postMessage({
+                    name: port.name, from: port.sender.url, count: ++count, message
+                }));
+            };
+            chrome.runtime.onConnect.addListener(echo);
+            chrome.runtime.onConnectExternal.addListener(echo);
+            chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
+                reply({message, url: sender.url, origin: sender.origin});
+            });
+            """);
+        File.WriteAllText(Path.Combine(folder, "ports.js"), """
+            (async () => {
+                const exchange = (name, port) => new Promise((resolve, reject) => {
+                    let count = 0;
+                    port.onDisconnect.addListener(() => reject(chrome.runtime.lastError?.message || 'disconnected'));
+                    port.onMessage.addListener(reply => {
+                        if (reply.name !== name || reply.count !== ++count || reply.from !== location.href ||
+                            reply.message.question !== name || reply.message.index !== count)
+                            return reject(JSON.stringify(reply));
+                        if (count === 2) { port.disconnect(); resolve(); }
+                    });
+                    port.postMessage({ question: name, index: 1 });
+                    port.postMessage({ question: name, index: 2 });
+                });
+                await Promise.all([
+                    exchange('first', chrome.runtime.connect({name:'first'})),
+                    exchange('second', chrome.runtime.connect('', {name:'second'}))
+                ]);
+                document.documentElement.dataset.ports = 'passed';
+            })().catch(error => document.documentElement.dataset.ports = String(error));
+            """);
         File.WriteAllText(Path.Combine(folder, "popup.html"),
-            "<!doctype html><style>body{margin:0}html{width:326px;height:176px}</style><b>Popup</b>");
+            "<!doctype html><style>body{margin:0}html{width:326px;height:176px}</style><b>Popup</b><script src='ports.js'></script>");
+        File.WriteAllText(Path.Combine(folder, "quirks.html"), "<style>body{margin:0}</style><p>Vault</p>");
         File.WriteAllText(Path.Combine(folder, "side.html"), "<!doctype html><b>Panel</b>");
-        File.WriteAllText(Path.Combine(folder, "options.html"), "<!doctype html><b>Options</b>");
+        File.WriteAllText(Path.Combine(folder, "options.html"), """
+            <!doctype html><b>Options</b>
+            <script>window.inlineRan = true;</script>
+            <script src="policy.js"></script>
+            <iframe src="sandbox.html"></iframe>
+            """);
+        File.WriteAllText(Path.Combine(folder, "policy.js"), """
+            let evalBlocked = false;
+            try { eval('1'); } catch (error) { evalBlocked = error instanceof EvalError; }
+            addEventListener('message', event => {
+                if (event.source !== document.querySelector('iframe').contentWindow) return;
+                window.policy = { inlineBlocked: !window.inlineRan, evalBlocked, opaque: event.origin === 'null',
+                                  unprivileged: event.data === 'sandbox' };
+            });
+            """);
+        File.WriteAllText(Path.Combine(folder, "sandbox.html"), """
+            <!doctype html><script>
+                parent.postMessage(window.chrome?.runtime?.id ? 'privileged' : 'sandbox', '*');
+            </script>
+            """);
         var extension = await profile.AddBrowserExtensionAsync(folder).WaitAsync(token);
         var id = extension.Id;
         var library = window.Library;
@@ -119,6 +177,7 @@ internal static partial class SmokeTest
             Check(Math.Abs(Y(pin) - Y(field)) < 9 && Y(puzzle) < Y(pin), "Pinned extension and puzzle follow the address and header preferences.");
             Check(VisualChildren(window).OfType<Button>().Count(button => button.IsVisible && AutomationProperties.GetName(button) == puzzleTitle) == 1,
                 "Only the visible header puzzle supplies a menu anchor.");
+            await ExerciseExtensionAnchors(app, window, id, name, puzzleTitle, token);
             prefs.ButtonsAtTop = prefs.AlwaysShowDownloads = true;
             window.RefreshPreferences();
             await Idle(window, token);
@@ -150,6 +209,8 @@ internal static partial class SmokeTest
             await Until(() => library.ExtensionPages[id].Size is { Width: 326, Height: 176 },
                 "The translated script measures the popup's explicit dimensions.");
             Check(await core.ExecuteScriptAsync("chrome.runtime.id") == "\"" + id + "\"", "The popup is in its own extension context.");
+            await CheckExtensionPorts(core, token);
+            await CheckNativePermission(core, "required", token);
             await core.ExecuteScriptAsync("document.documentElement.style.width='460px'");
             await Until(() => library.ExtensionPages[id].Size?.Width == 460, "The popup reacts to content growth.");
             await core.ExecuteScriptAsync("document.documentElement.style.width='265px'");
@@ -188,6 +249,32 @@ internal static partial class SmokeTest
             await Task.Delay(100, token);
             Check(await core.ExecuteScriptAsync("document.documentElement.scrollWidth <= document.documentElement.clientWidth") == "true",
                 "The vertical scrollbar does not cause sideways overflow.");
+            // Force both reserved and zero-width gutters independently of the desktop preference.
+            foreach (var quirks in new[] { false, true })
+            {
+                if (quirks)
+                {
+                    core.Navigate($"chrome-extension://{id}/quirks.html");
+                    await Until(() => core.Source.EndsWith("/quirks.html"), "The popup can navigate within its own extension.");
+                    while (await core.ExecuteScriptAsync("document.compatMode === 'BackCompat' && document.readyState === 'complete'") != "true")
+                        await Task.Delay(20, token);
+                }
+                foreach (var bar in new[] { 0, 15 })
+                {
+                    await core.ExecuteScriptAsync($$"""
+                        document.documentElement.removeAttribute('style');
+                        delete window.__searchSizing;
+                        document.querySelector('style').textContent =
+                            'body{margin:0}html{overflow-y:scroll}::-webkit-scrollbar{width:{{bar}}px}';
+                        document.body.innerHTML='<p>Vault</p>';
+                        """);
+                    var viewport = quirks ? "document.body" : "document.documentElement";
+                    Check(await core.ExecuteScriptAsync($"innerWidth - {viewport}.clientWidth === {bar}") == "true",
+                        $"Expected a {bar}px gutter in {(quirks ? "quirks" : "standards")} mode.");
+                    foreach (var width in new[] { 360, 280, 480, 280 })
+                        await Resize($"document.documentElement.style.width='{width}px'", width + bar);
+                }
+            }
             Invoke(window, "Open " + name);
             await Until(() => window.OpenExtensionPopup == null, "Pressing the same action dismisses its popup.");
             prefs.SidePanelWidth = 360;
@@ -268,6 +355,16 @@ internal static partial class SmokeTest
             await window.ShowExtension(id, true, options: true).WaitAsync(token);
             await Until(() => window.OpenExtensionPanel?.Control.CoreWebView2?.Source?.EndsWith("/options.html") == true,
                 "The extension options open in the current profile.");
+            var optionsCore = window.OpenExtensionPanel!.Control.CoreWebView2!;
+            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                limit.CancelAfter(TimeSpan.FromSeconds(8));
+                while (await optionsCore.ExecuteScriptAsync("!!window.policy").WaitAsync(limit.Token) != "true")
+                    await Task.Delay(20, limit.Token);
+                Check(await optionsCore.ExecuteScriptAsync("Object.values(window.policy).every(Boolean)") == "true",
+                    "MV3 blocks inline and evaluated script on options, and sandbox frames have opaque origins and no runtime. " +
+                    await optionsCore.ExecuteScriptAsync("window.policy"));
+            }
             await extension.EnableAsync(false).WaitAsync(token);
             library.ExtensionPages[id].Enabled = false;
             app.ExtensionsChanged(library);
@@ -281,13 +378,24 @@ internal static partial class SmokeTest
             for (var index = 2; index <= 4; index++)
             {
                 var extra = Directory.CreateDirectory(Path.Combine(fixture, "pin-" + index)).FullName;
+                var permission = index == 2 ? "\"optional_permissions\":[\"nativeMessaging\"]," : "";
                 File.WriteAllText(Path.Combine(extra, "manifest.json"), $$"""
-                    {"manifest_version":3,"name":"Search smoke pin {{index}}","version":"1"}
+                    {"manifest_version":3,"name":"Search smoke pin {{index}}","version":"1",
+                     {{permission}}"action":{"default_popup":"popup.html"} }
                     """);
+                File.WriteAllText(Path.Combine(extra, "popup.html"), "<!doctype html><title>Permissions</title>");
                 var installed = await profile.AddBrowserExtensionAsync(extra).WaitAsync(token);
                 extraPins.Add(installed);
                 app.RegisterExtension(library, installed, extra);
                 library.PinExtension(installed.Id, true);
+                if (index <= 3)
+                {
+                    await window.ShowExtension(installed.Id, false).WaitAsync(token);
+                    await Until(() => window.OpenExtensionPopup?.Control.CoreWebView2?.Source?.EndsWith("/popup.html") == true,
+                        "A second extension opens its own popup.");
+                    await CheckNativePermission(window.OpenExtensionPopup!.Control.CoreWebView2!, index == 2 ? "optional" : "absent", token);
+                    window.RunShortcut(Key.Escape, ModifierKeys.None);
+                }
             }
             prefs.SidebarWidth = 178;
             window.RefreshPreferences();
@@ -333,5 +441,149 @@ internal static partial class SmokeTest
         }
         Check(window.OpenExtensionPanel == null && !library.ExtensionPages.ContainsKey(id) &&
             !library.ExtensionPinOrder.Contains(id), "Removal closes the panel and forgets the saved size and pin.");
+    }
+
+    private static async Task ExerciseExtensionAnchors(App app, BrowserWindow window, string id, string name,
+        string puzzleTitle, CancellationToken token)
+    {
+        var savedPage = app.Prefs.SettingsPage;
+        var second = app.OpenWindow();
+        try
+        {
+            var origin = new Uri(window.Active!.Url);
+            Check(origin.IsLoopback && origin.Host == "127.0.0.1", "Only use the loopback smoke server.");
+            var page = second.GetPage(second.OpenTab(new Uri(origin, "/extension-ports").AbsoluteUri));
+            await WaitFor(page, "/extension-ports", token);
+            await CheckExtensionPorts(page.Core!, token);
+            await CheckExternalMessages(page.Core!, id, token);
+            await Idle(second, token);
+            Check(ReferenceEquals(window.CurrentExtensions, second.CurrentExtensions),
+                "Both windows show the same profile's extension.");
+            foreach (var owner in new[] { window, second })
+            {
+                Check(owner.ExtensionAnchor(id) == ButtonIn(owner, "Open " + name),
+                    "The extension's pin belongs to its own window.");
+                Check(owner.ExtensionAnchor("unpinned") == ButtonIn(owner, puzzleTitle),
+                    "An unpinned action uses that window's puzzle.");
+            }
+            var puzzle = ButtonIn(second, puzzleTitle);
+            // AutomationPeer.Invoke queues a click and can reverse the order of the two gestures.
+            puzzle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            puzzle.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = Control.PreviewMouseDoubleClickEvent });
+            await Idle(second, token);
+            Check(app.Prefs.SettingsPage == "Extensions" && Address.InternalRoot(second.Active!.Url) == Address.Settings,
+                $"Double-click opens Extensions settings. Saw {app.Prefs.SettingsPage} on {second.Active?.Url}.");
+            Check(!VisualChildren(second).OfType<Button>().Any(button =>
+                button.IsVisible && AutomationProperties.GetName(button) == "Run " + name),
+                "Double-click cancels the outstanding dropdown.");
+            second.ShowSettingsCategory("General");
+            await Idle(second, token);
+            puzzle = ButtonIn(second, puzzleTitle);
+            puzzle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            bool MenuVisible() => VisualChildren(second).OfType<Button>().Any(button =>
+                button.IsVisible && AutomationProperties.GetName(button) == "Run " + name);
+            while (!MenuVisible()) await Task.Delay(20, timeout.Token);
+            puzzle.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right)
+                { RoutedEvent = UIElement.PreviewMouseRightButtonUpEvent });
+            await Idle(second, token);
+            Check(app.Prefs.SettingsPage == "Extensions" && !MenuVisible(),
+                "Right-click closes the open extension menu and switches Settings from General to Extensions.");
+        }
+        finally
+        {
+            second.CloseRequested();
+            app.Prefs.SettingsPage = savedPage;
+        }
+        await Idle(window, token);
+        Check(second.ExtensionAnchor(id) == null && window.ExtensionAnchor(id) == ButtonIn(window, "Open " + name),
+            "Closing the second window detaches only its anchors.");
+        app.Prefs.ExtensionsAtTop = false;
+        window.RefreshPreferences();
+        await Idle(window, token);
+        var foot = ButtonIn(window, puzzleTitle);
+        Check(window.ExtensionAnchor("unpinned") == foot && foot.TranslatePoint(new Point(), window).Y > window.ActualHeight / 2,
+            "Moving the puzzle back to the footer replaces the header anchor.");
+        app.Prefs.ExtensionsAtTop = true;
+        window.RefreshPreferences();
+        await Idle(window, token);
+
+        static Button ButtonIn(BrowserWindow owner, string title) => VisualChildren(owner).OfType<Button>()
+            .Single(button => button.IsVisible && AutomationProperties.GetName(button) == title);
+    }
+
+    private static async Task CheckExtensionPorts(CoreWebView2 core, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(8));
+        string result;
+        while ((result = await core.ExecuteScriptAsync("document.documentElement?.dataset.ports").WaitAsync(limit.Token)) == "null")
+            await Task.Delay(20, limit.Token);
+        Check(result == "\"passed\"", $"Concurrent worker ports keep their own ordered replies on {core.Source}. Got {result}.");
+    }
+
+    private static async Task CheckExternalMessages(CoreWebView2 core, string id, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(8));
+        await core.ExecuteScriptAsync($$"""
+            (async () => {
+                const id = '{{id}}';
+                const promised = await chrome.runtime.sendMessage(id, 'promise');
+                const called = await new Promise(resolve => chrome.runtime.sendMessage(id, 'callback', resolve));
+                if (promised.message !== 'promise' || called.message !== 'callback' ||
+                    [promised, called].some(r => r.url !== location.href || r.origin !== location.origin))
+                    throw Error('incorrect external sender');
+                const echoed = await new Promise((resolve, reject) => {
+                    const port = chrome.runtime.connect(id, {name:'external'});
+                    port.onDisconnect.addListener(() => reject(chrome.runtime.lastError?.message || 'disconnected'));
+                    port.onMessage.addListener(reply => { port.disconnect(); resolve(reply); });
+                    port.postMessage({external:true});
+                });
+                if (echoed.from !== location.href || echoed.name !== 'external' || !echoed.message.external)
+                    throw Error('incorrect external port reply');
+                window.externalReply = 'passed';
+            })().catch(error => window.externalReply = String(error));
+            """).WaitAsync(limit.Token);
+        string result;
+        while ((result = await core.ExecuteScriptAsync("window.externalReply").WaitAsync(limit.Token)) == "null")
+            await Task.Delay(20, limit.Token);
+        Check(result == "\"passed\"", $"Listed website can message the extension via callback, promise and port. Got {result}.");
+    }
+
+    private static async Task CheckNativePermission(CoreWebView2 core, string expected, CancellationToken token)
+    {
+        const string probe = """
+            (async () => {
+                const runtime = chrome.runtime;
+                const manifest = runtime.getManifest();
+                const asks = key => manifest[key]?.includes('nativeMessaging');
+                const kind = asks('permissions') ? 'required' : asks('optional_permissions') ? 'optional' : 'absent';
+                const granted = await chrome.permissions.contains({permissions:['nativeMessaging']});
+                if (granted !== (kind === 'required')) throw Error('unexpected grant: ' + granted);
+                if (granted) {
+                    if (!runtime.sendNativeMessage || !runtime.connectNative) throw Error('native API unavailable');
+                    const host = 'org.searchtest.missing_' + crypto.randomUUID().replaceAll('-', '');
+                    const sent = await runtime.sendNativeMessage(host, {fixture:true}).then(() => false, e => !!e.message);
+                    const closed = await new Promise(resolve => {
+                        const port = runtime.connectNative(host);
+                        port.onDisconnect.addListener(() => resolve(!!runtime.lastError?.message));
+                    });
+                    if (!sent || !closed) throw Error('missing host did not report both errors');
+                }
+                window.nativeResult = kind;
+            })().catch(e => window.nativeResult = String(e));
+            """;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(8));
+        while (await core.ExecuteScriptAsync("!!window.chrome?.runtime?.id && document.readyState === 'complete'").WaitAsync(limit.Token) != "true")
+            await Task.Delay(20, limit.Token);
+        await core.ExecuteScriptAsync(probe).WaitAsync(limit.Token);
+        string result;
+        while ((result = await core.ExecuteScriptAsync("window.nativeResult").WaitAsync(limit.Token)) == "null")
+            await Task.Delay(20, limit.Token);
+        Check(result == "\"" + expected + "\"", $"Native messaging permission should be {expected}. Got {result}.");
     }
 }

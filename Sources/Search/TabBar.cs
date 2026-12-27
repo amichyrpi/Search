@@ -77,6 +77,7 @@ internal sealed partial class BrowserWindow
         var previousWidth = sameSpace ? stripSelection!.Width : 0;
         var previousX = sameSpace ? StripOffset(stripSelection!).X : 0;
         var changed = fittedStripTab != active;
+        var continuing = sameSpace && StripInMotion(stripSelection!);
         var selection = new LensBorder
         {
             Height = 28, Width = 0, CornerRadius = new CornerRadius(9), HorizontalAlignment = HorizontalAlignment.Left,
@@ -218,11 +219,15 @@ internal sealed partial class BrowserWindow
                 selection.Width = previousWidth;
                 offset.X = previousX;
             }
-            var animate = first && changed && previousWidth > 0 && AddressMotion.Animates(Prefs);
             var liquid = UseLiquidTab(live.Width == StripPinWidth);
+            // Retarget a travelling lens from the position currently on screen.
+            // A plain resize at rest must still track its tab immediately.
+            var animate = (first ? previousWidth > 0 && (changed || liquid && continuing)
+                : liquid && StripInMotion(selection)) && AddressMotion.Animates(Prefs);
             var before = selection.Width;
-            if (Math.Abs(before - live.ActualWidth) > .01)
+            if (Math.Abs((double)selection.GetAnimationBaseValue(FrameworkElement.WidthProperty) - live.ActualWidth) > .01)
             {
+                selection.BeginAnimation(FrameworkElement.WidthProperty, null);
                 selection.Width = live.ActualWidth;
                 if (animate) selection.BeginAnimation(FrameworkElement.WidthProperty,
                     liquid ? LensMotion(before, live.ActualWidth) : AddressMotion.Tween(before, live.ActualWidth));
@@ -232,6 +237,7 @@ internal sealed partial class BrowserWindow
                 if (animate && liquid)
                 {
                     var from = offset.X;
+                    offset.BeginAnimation(TranslateTransform.XProperty, null);
                     offset.X = goal;
                     offset.BeginAnimation(TranslateTransform.XProperty, LensMotion(from, goal));
                     RefractTabs(run, selection, new Point(from + before / 2, 14),

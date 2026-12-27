@@ -845,12 +845,12 @@ internal sealed partial class BrowserWindow
         {
             if (!browser.HidesPins)
             {
-                if (Prefs.SideBookmarks) bookmarksDivider = AddSideBookmarks(list);
                 var pins = SharedPinEntries.Where(pin => !ShowsSharedPinAsRow(pin)).Select(SharedPinButton)
                     .Concat(pinned.Select(tab => MakeTabRow(tab, true, true))).ToList();
                 if (pins.Count > 0) AddSquares(pins, false);
             }
             if (Prefs.ShowsSpaceHeading && !icons && !OpeningIcons) list.Children.Add(SpaceHeading());
+            if (!browser.HidesPins && Prefs.SideBookmarks) bookmarksDivider = AddSideBookmarks(list);
             if (listed.Length > 0) AddSquares(listed.Select(tab => MakeTabRow(tab, true, true, listedTile: true)).ToList(), true);
         }
 

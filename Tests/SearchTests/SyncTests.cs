@@ -11,6 +11,67 @@ public sealed class SyncTests
     private const double Now = 1_800_000_000;
 
     [Fact]
+    public void MissingCatalogRowsFromAnOlderCheckpointDoNotBecomeDeletions()
+    {
+        var profile = "Profile-" + Guid.NewGuid().ToString("N");
+        var home = new Workspace { Profile = profile, IsProfileHome = true };
+        var unseen = new Workspace { Profile = profile, Name = "Unopened", Tabs =
+            [new Tab { Pinned = true, Url = "https://example.test/" }] };
+        var library = new Library();
+        var agreed = SyncItems.ProfileItems([unseen, home], profile, library, new Dictionary<string, string>());
+        var baseline = Pass(agreed, null, "peer", Now);
+        var catalog = SyncItems.ProfileItems([home], profile, library, agreed, catalogOnly: true);
+        Assert.True(SyncMerge.Same(baseline, Pass(catalog, baseline, "local", Now + 1)));
+        var open = SyncItems.ProfileItems([home], profile, library, agreed);
+        var removed = Pass(open, baseline, "local", Now + 1);
+        Assert.Null(removed["space:" + unseen.Id.ToString("D").ToUpperInvariant()].Value);
+    }
+
+    [Fact]
+    public void DormantProfilePinsSurviveDiskWithoutSavingOpenPagesOrPrivateTabs()
+    {
+        using var sandbox = new Sandbox();
+        var store = new Store(sandbox.Data("dormant"));
+        var profile = "Profile-" + Guid.NewGuid().ToString("N");
+        var folder = new TabGroup { PinFolder = true, Name = "Reference" };
+        var pin = new Tab
+        {
+            Pinned = true, PinHome = "https://pin.test/", Url = "https://away.test/",
+            PinTitle = "Saved", Title = "Current document", GroupId = folder.Id
+        };
+        var home = new Workspace { Profile = profile, IsProfileHome = true };
+        var away = new Workspace
+        {
+            Profile = profile, SeparateSignIns = true, Groups = [folder],
+            Tabs = [pin, new Tab { Private = true, Pinned = true, Url = "https://private.test/" },
+                new Tab { Url = "https://unsaved.test/" }]
+        };
+        var saved = StoredProfile.Capture([home, away], away.Id).Single();
+        var library = new Library();
+        var live = SyncItems.ProfileItems([home, away], profile, library, new Dictionary<string, string>());
+        live["future:key"] = "opaque";
+        live["pin:" + Guid.NewGuid() + ":" + Guid.NewGuid()] = """{"home":"file:///invalid"}""";
+        Assert.True(SyncItems.KeepProfilePins(library, live));
+        Assert.False(SyncItems.KeepProfilePins(library, live));
+        store.Write("library-" + profile, library);
+        var restored = store.Read("library-" + profile, () => new Library());
+        var records = Assert.IsType<Dictionary<string, string>>(restored.SyncProfilePins);
+        var json = JsonSerializer.Serialize(records);
+        foreach (var excluded in new[] { "away.test", "Current document", "private.test", "unsaved.test", "invalid", "opaque" })
+            Assert.DoesNotContain(excluded, json);
+        var session = Assert.IsType<WindowSession>(saved.Open(true));
+        SyncItems.RestoreProfilePins(session, records);
+        SyncItems.RestoreProfilePins(session, records);
+        Assert.Empty(session.Spaces[0].Tabs);
+        var reopened = Assert.Single(session.Spaces[1].Tabs);
+        Assert.Equal("https://pin.test/", reopened.Url);
+        Assert.Equal("Saved", reopened.PinTitle);
+        Assert.Equal(folder.Id, reopened.GroupId);
+        Assert.True(SyncItems.KeepProfilePins(restored, new Dictionary<string, string>()));
+        Assert.Null(restored.SyncProfilePins);
+    }
+
+    [Fact]
     public void ConcurrentItemsMergeAndAnEditAfterSeeingTheWinnerBeatsAClockAhead()
     {
         var first = Pass(new() { ["a"] = "original" }, null, "first", Now);

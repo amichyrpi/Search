@@ -231,6 +231,59 @@ internal static partial class SmokeTest
             finally { timeout.Cancel(); }
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_FOLDER_SYNC") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                app.Prefs.Welcomed = true;
+                app.OpenWindow(show: false);
+                await ExerciseFolderSync(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS profile folder sync.");
+            }
+            finally { timeout.Cancel(); app.Shutdown(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_IMPORT") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                app.Prefs.Welcomed = true;
+                app.OpenWindow(show: false);
+                ExerciseWelcomeImportFixtures();
+                ExerciseBrowserImportFixtures();
+                ExerciseChromiumSessionImport();
+                await ExerciseBrowserImportSettings(app, timeout.Token);
+                await ExerciseArcImport(app, timeout.Token);
+                await ExerciseZenImport(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS Welcome and Settings imports.");
+            }
+            finally { timeout.Cancel(); app.Shutdown(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_LAYOUT_PARITY") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                app.Prefs.Welcomed = true;
+                await ExerciseBlankReturn(app, baseUrl, timeout.Token);
+                await ExerciseTabRename(app, baseUrl, timeout.Token);
+                await ExerciseSpaceButtons(app, timeout.Token);
+                await ExerciseSidebarVisuals(app, timeout.Token);
+                await ExerciseColumnDrag(app, timeout.Token);
+                await ExerciseTabBarCross(app, timeout.Token);
+                await ExerciseFolderHeadings(app, timeout.Token);
+                await ExerciseSideDividers(app, timeout.Token);
+                await ExerciseBookmarksVisuals(app, baseUrl, timeout.Token);
+                await ExerciseFoldedColumn(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS Home Escape, space creation, sidebar, drag, close buttons, folders and folded column.");
+            }
+            finally { timeout.Cancel(); app.Shutdown(); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SPACE_MOVES") == "1")
         {
             try
@@ -471,7 +524,9 @@ internal static partial class SmokeTest
             await ExercisePinSleepAppearance(app, baseUrl, timeout.Token);
             await ExerciseTabCloseParity(app, baseUrl, timeout.Token);
             await ExerciseWindowCorners(app, timeout.Token);
+            await ExerciseBlankReturn(app, baseUrl, timeout.Token);
             await ExerciseFolderHeadings(app, timeout.Token);
+            await ExerciseSideDividers(app, timeout.Token);
             ExerciseCardEdge();
             ExerciseSymbols();
             ExerciseSiteCardControls();

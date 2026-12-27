@@ -29,6 +29,7 @@ internal static partial class SmokeTest
         var aliases = Environment.GetEnvironmentVariable("SEARCH_PRIVACY_LOOPBACK_ALIASES") == "1";
         var received = new ConcurrentQueue<string>();
         var workerObservations = new List<string>();
+        var delayedStarts = new List<string>();
         var serving = ServePrivacyRequests(listener, () => Volatile.Read(ref retryReady),
             aliases ? () => Interlocked.Increment(ref tlsAttempts) : null, HoldRedirect, received, token);
         var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
@@ -100,6 +101,20 @@ internal static partial class SmokeTest
                 !received.Contains("/privacy-redirected" + decorated),
                 "An HTTP redirect reaches its destination without the ad-click identifier.");
 
+            // Exercise the full navigation list through a page-initiated load.
+            // A key can retain one literal byte, but not another occurrence, an
+            // encoded spelling or a value outside that range.
+            const string retained = "?gclid=255&hsctatracking=keep&UTM_Source=campaign&si=shared&keep=%41&keep=a%2Bb";
+            const string identifiers = "&__hsfp=x&__hssc=x&__hstc=x&__s=x&_hsenc=x&_openstat=x&hs%43taTracking=x&mkt_tok=x&s_cid=x" +
+                "&%6Dc_eid=x&ml_subscriber=x&ml_subscriber_hash=x&oly_anon_id=x&oly_enc_id=x&rb_clickid=x&vero_conv=x&vero_id=x&wickedid=x" +
+                "&dclid&fbclid=256&gbraid=x&gclid=123&msclkid=%31%32%33&ttclid=x&twclid=x&wbraid=x&yclid=";
+            const string corpus = "/privacy-rules" + retained + identifiers;
+            await page.Execute("location.href = " + JsonSerializer.Serialize(corpus + "#section"));
+            await WaitForDocumentCheck(page, "window.privacyRequest?.target === " + JsonSerializer.Serialize("/privacy-rules" + retained) +
+                " && location.hash === '#section'", "All navigation rules apply before the first network request.", token);
+            Check(received.Where(path => path.StartsWith("/privacy-rules?", StringComparison.Ordinal))
+                .SequenceEqual(new[] { "/privacy-rules" + retained }), "The complete decorated query never reached the server.");
+
             const string escaped = "/privacy-escapes?keep=%41&mark=%7e&utm_source=campaign";
             page.Navigate(new Uri(origin + escaped + "&gclid=click#section"));
             await WaitForDocumentCheck(page, "window.privacyRequest?.target === " + JsonSerializer.Serialize(escaped),
@@ -118,6 +133,9 @@ internal static partial class SmokeTest
             page.Reload();
             await WaitForDocumentCheck(page, "navigator.globalPrivacyControl === false && privacyRequest.gpc === ''",
                 "Reloading an open tab adopts the new GPC preference.", token);
+            await page.Execute("location.href = " + JsonSerializer.Serialize(corpus));
+            await WaitForDocumentCheck(page, "window.privacyRequest?.target === " + JsonSerializer.Serialize(corpus),
+                "Turning off click removal preserves the entire query on the next script navigation.", token);
             page.Navigate(new Uri(origin + "/privacy-off" + decorated));
             await WaitFor(page, "/privacy-off" + decorated, token);
             await Signal(page, enabled: false);
@@ -256,6 +274,9 @@ internal static partial class SmokeTest
             }
 
             await File.WriteAllLinesAsync(Path.Combine(app.DataPath, "privacy-workers.txt"), workerObservations, token);
+            // Finish every phase before reporting a late shared worker so a
+            // failed run still identifies each affected script and preference.
+            Check(delayedStarts.Count == 0, "Shared workers ran before GPC installation: " + string.Join(", ", delayedStarts));
 
             async Task WorkerSignals(TabPage checkedPage, string phase, bool documentEnabled, bool profileEnabled,
                 bool reuseDedicated = false)
@@ -270,15 +291,21 @@ internal static partial class SmokeTest
                         worker.onerror = event => privacyWorkers.dedicated = {error: event.message || 'Worker load failed'};
                         worker.postMessage('/privacy-resource?dedicated-{{phase}}');
                     })().catch(error => privacyWorkers.dedicated = {error: String(error)});
-                    (async () => {
-                        const worker = new SharedWorker('/privacy-shared-worker?{{phase}}');
-                        worker.onerror = event => privacyWorkers.shared = {error: event.message || 'Shared worker load failed'};
-                        worker.port.onmessage = event => {
-                            privacyWorkers.shared = event.data;
-                            worker.port.close();
-                        };
-                        worker.port.postMessage('/privacy-resource?shared-{{phase}}');
-                    })().catch(error => privacyWorkers.shared = {error: String(error)});
+                    // Two names, one URL. Both workers must receive the getter
+                    // before running their respective classic and module scripts.
+                    for (const [name, type] of [['shared', 'classic'], ['sharedModule', 'module']]) {
+                        try {
+                            const worker = new SharedWorker('/privacy-shared-worker?{{phase}}', { name: name + '-{{phase}}', type });
+                            worker.onerror = event => privacyWorkers[name] = {error: event.message || 'Shared worker load failed'};
+                            worker.port.onmessage = event => {
+                                privacyWorkers[name] = event.data;
+                                worker.port.close();
+                            };
+                            worker.port.postMessage('/privacy-resource?' + name + '-{{phase}}');
+                        } catch (error) {
+                            privacyWorkers[name] = {error: String(error)};
+                        }
+                    }
                     (async () => {
                         const registration = await navigator.serviceWorker.register('/privacy-service-worker?{{phase}}',
                             { scope: '/privacy-worker-scope/{{phase}}/' });
@@ -307,8 +334,8 @@ internal static partial class SmokeTest
                     """);
                 try
                 {
-                    await WaitForDocumentCheck(checkedPage, "Object.keys(window.privacyWorkers ?? {}).length === 3",
-                        $"All three workers report their GPC observations ({phase}).", token);
+                    await WaitForDocumentCheck(checkedPage, "Object.keys(window.privacyWorkers ?? {}).length === 4",
+                        $"All four workers report their GPC observations ({phase}).", token);
                 }
                 catch (InvalidOperationException failure)
                 {
@@ -319,6 +346,7 @@ internal static partial class SmokeTest
                 // WebView2 routes the shared worker's entry script through the document.
                 // Fetches from shared and service workers can reach any view in the profile.
                 CheckWorker("shared", documentEnabled, profileEnabled);
+                CheckWorker("sharedModule", documentEnabled, profileEnabled);
                 CheckWorker("service", profileEnabled, profileEnabled);
 
                 void CheckWorker(string kind, bool scriptEnabled, bool fetchEnabled)
@@ -330,18 +358,12 @@ internal static partial class SmokeTest
                         $"{kind} worker script and fetch have the expected Sec-GPC headers ({phase}). Got {result}.");
                     var first = result.GetProperty("firstSignal");
                     var live = result.GetProperty("liveSignal");
-                    // This runtime doesn't attach shared workers to their creator's
-                    // DevTools session. Validate the signal when it becomes available.
-                    if (kind == "shared" && first.ValueKind == JsonValueKind.String && first.GetString() == "absent" &&
-                        live.ValueKind == JsonValueKind.String && live.GetString() == "absent")
-                        workerObservations.Add($"{phase} {kind}: WorkerNavigator.globalPrivacyControl unavailable. {result}");
-                    else
-                    {
-                        Check(first.ValueKind == (scriptEnabled ? JsonValueKind.True : JsonValueKind.False) &&
-                            live.ValueKind == first.ValueKind,
-                            $"{kind} worker exposes its original GPC value at script startup and during fetch ({phase}). Got {result}.");
-                        workerObservations.Add($"{phase} {kind}: {result}");
-                    }
+                    var expected = scriptEnabled ? JsonValueKind.True : JsonValueKind.False;
+                    Check(live.ValueKind == expected, $"{kind} worker keeps the GPC value during fetch ({phase}). Got {result}.");
+                    if (kind is "shared" or "sharedModule" && first.ValueKind == JsonValueKind.String && first.GetString() == "absent")
+                        delayedStarts.Add($"{phase} {kind}");
+                    else Check(first.ValueKind == expected, $"{kind} worker exposes GPC at startup ({phase}). Got {result}.");
+                    workerObservations.Add($"{phase} {kind}: {result}");
                 }
             }
 

@@ -74,6 +74,7 @@ internal static partial class SmokeTest
             Check(await sync.DisableAsync() && !sync.Enabled && !File.Exists(file) &&
                 File.Exists(Path.Combine(scope, peer.Device + ".json")) && app.Prefs.Look == remoteLook,
                 "Turning sync off removes this app's copy, keeps the peer's copy, and keeps the local setting.");
+            await ExerciseDormantFolderSync(app, root, origin, token);
         }
         finally
         {
@@ -89,6 +90,100 @@ internal static partial class SmokeTest
             library.SyncRetainedSpaces = beforeLocalSpaces;
             app.PreferencesChanged();
             Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static async Task ExerciseDormantFolderSync(App app, string root, string origin, CancellationToken token)
+    {
+        var sync = app.FolderSync;
+        var shared = Directory.CreateDirectory(Path.Combine(root, "pairing")).FullName;
+        var id = Guid.NewGuid();
+        var profile = "Profile-" + id.ToString("N");
+        var scope = SyncFolder.ProfileScope(id);
+        var personal = app.Library("Default");
+        var settings = (app.Prefs.UsesSpaces, app.Prefs.ProfilesInOneWindow, app.Prefs.SaveHistory);
+        app.Prefs.UsesSpaces = true;
+        app.Prefs.ProfilesInOneWindow = app.Prefs.SaveHistory = false;
+        var home = new Workspace { Id = id, Profile = profile, Name = "Work", IsProfileHome = true };
+        var away = new Workspace { Profile = profile, Name = "Separate", SeparateSignIns = true };
+        var loose = new Tab { Name = "Unsaved local draft" };
+        away.Tabs.Add(loose);
+        away.ActiveId = loose.Id;
+        var work = app.OpenWindow(new WindowSession { Spaces = [home, away], SpaceId = away.Id });
+        var disk = new Store(app.DataPath);
+        try
+        {
+            await Idle(work, token);
+            work.CloseRequested();
+            app.SaveProfileLayouts();
+            app.LoadProfileLayouts([]);
+            Check(app.NextRegularWindow(profile) == null && await sync.EnableAsync(shared) && sync.Others.Count == 0,
+                "The first device publishes while the work profile has no windows.");
+            var remote = Path.Combine(root, "late-peer");
+            var peer = new SyncFolder(remote, SyncFolder.Join(shared, remote));
+            var snapshot = peer.Read(scope);
+            var first = snapshot.Peers.Single();
+            var awayId = Key(away.Id);
+            var added = Guid.NewGuid();
+            var pin = Guid.NewGuid();
+            var folder = Guid.NewGuid();
+            var address = origin + "/work-pin";
+            var bookmark = origin + "/work-bookmark";
+            Check(first.Device != peer.Device && first.Items.ContainsKey("space:" + awayId) &&
+                first.Items.Values.All(item => item.Value?.Contains(loose.Name!) != true),
+                "A later device reads the unopened profile's layout without the closed document.");
+            var stamp = first.Written + 5;
+            var items = new Dictionary<string, SyncEntry>(first.Items)
+            {
+                ["space:" + awayId] = Value(new { name = "Renamed", colour = 2, sharesSignIns = true }),
+                ["space:" + Key(added)] = Value(new { name = "Incoming", colour = 3, sharesSignIns = false }),
+                ["order:spaces"] = Value(new[] { Key(added), awayId, Key(home.Id) }),
+                ["pin:" + awayId + ":" + Key(pin)] = Value(new { home = address, name = "Reference", letter = "R" }),
+                ["pinfolder:" + awayId + ":" + Key(folder)] = Value(new { name = "Reading" }),
+                ["infolder:" + Key(pin)] = Value(Key(folder)),
+                ["bm:" + Key(Guid.NewGuid())] = Value(new { title = "Work only", url = bookmark })
+            };
+            peer.Publish(snapshot, items, stamp, token);
+            // No manual pass. This must arrive through the live folder watcher before the 30s poll.
+            await Until(() => sync.Others.Count == 1 && app.Library(profile).Bookmarks.Any(site => site.Url == bookmark));
+            Check(sync.Problem == null && app.NextRegularWindow(profile) == null &&
+                personal.Bookmarks.All(site => site.Url != bookmark) && !app.LinkSpaces().Any(space => space.Profile == profile),
+                "Peer discovery and bookmark updates neither open a window nor leak into Personal or routing.");
+            app.SaveProfileLayouts();
+            app.LoadProfileLayouts([]);
+            var saved = disk.Read<List<StoredProfile>>("profiles", () => []).Single(layout => layout.Profile == profile);
+            Check(saved.Selected == away.Id && saved.Spaces.Select(space => space.Name).SequenceEqual(["Incoming", "Renamed", "Work"]) &&
+                saved.Spaces[0].SeparateSignIns && saved.Spaces[1].SeparateSignIns,
+                "Reordered and renamed dormant spaces persist, preserving the selected space and existing sign-in choice.");
+            Check(await sync.SyncNowAsync() && peer.Read(scope).Peers.Single().Items["pin:" + awayId + ":" + Key(pin)].Value != null,
+                "A second pass cannot interpret a closed profile's empty tab list as deletion of its pins.");
+            app.ActivateProfile(profile);
+            work = app.NextRegularWindow(profile) ?? throw new InvalidOperationException("The dormant profile did not open.");
+            await Idle(work, token);
+            var selected = work.ActiveProfileSpace;
+            Check(selected.Id == away.Id && selected.Name == "Renamed" && selected.SeparateSignIns &&
+                selected.Tabs.Any(tab => tab.Pinned && tab.PinHome == address && tab.GroupId == folder) &&
+                selected.Groups.Any(group => group.Id == folder && group.Name == "Reading") &&
+                work.SpaceRows.SelectMany(space => space.Tabs).All(tab => tab.Id != loose.Id),
+                "Opening the profile restores the peer's pin and folder without reviving closed documents.");
+            selected.Name = "Edited here";
+            Check(await sync.SyncNowAsync() && peer.Read(scope).Peers.Single().Items["space:" + awayId].Value!.Contains("Edited here"),
+                "A local edit after opening makes the return trip to the paired device.");
+
+            SyncEntry Value<T>(T value) => new(SyncMerge.Text(value), stamp, peer.Device);
+            static string Key(Guid value) => value.ToString("D").ToUpperInvariant();
+            async Task Until(Func<bool> ready)
+            {
+                var start = Environment.TickCount64;
+                while (!ready() && Environment.TickCount64 - start < 12000) await Task.Delay(50, token);
+                Check(ready(), "Live folder updates did not arrive. " + sync.Summary);
+            }
+        }
+        finally
+        {
+            if (sync.Enabled) await sync.DisableAsync();
+            if (!work.IsClosed) work.CloseRequested();
+            (app.Prefs.UsesSpaces, app.Prefs.ProfilesInOneWindow, app.Prefs.SaveHistory) = settings;
         }
     }
 }

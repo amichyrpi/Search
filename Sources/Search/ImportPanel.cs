@@ -414,8 +414,8 @@ internal sealed partial class BrowserWindow
         var owner = Library;
         var picker = new OpenFileDialog
         {
-            Title = "Choose Chromium's Bookmarks file or Firefox or Zen's places.sqlite",
-            Filter = "Browser bookmarks|Bookmarks;Bookmarks.bak;*.json;places.sqlite|All files|*.*"
+            Title = "Choose browser bookmarks",
+            Filter = "Browser bookmarks|Bookmarks;Bookmarks.bak;*.json;places.sqlite;*.plist|All files|*.*"
         };
         if (picker.ShowDialog(this) != true) return;
         var path = picker.FileName;

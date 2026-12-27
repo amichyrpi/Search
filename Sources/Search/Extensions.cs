@@ -194,6 +194,7 @@ internal static class ExtensionStore
             AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip
         });
         var self = json.RootElement;
+        var access = ExtensionSiteAccess.Read(self) ?? throw new InvalidDataException("Expected an extension manifest object.");
         var title = self.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String
             ? name.GetString()! : Path.GetFileName(directory);
         if (title.StartsWith("__MSG_", StringComparison.Ordinal) && title.EndsWith("__", StringComparison.Ordinal) &&
@@ -210,23 +211,7 @@ internal static class ExtensionStore
                     title = translated.GetString()!;
             }
         }
-        var grants = new List<string>();
-        Add(self, "permissions");
-        Add(self, "host_permissions");
-        Add(self, "optional_permissions");
-        Add(self, "optional_host_permissions");
-        if (self.TryGetProperty("content_scripts", out var scripts) && scripts.ValueKind == JsonValueKind.Array)
-            foreach (var script in scripts.EnumerateArray().Where(script => script.ValueKind == JsonValueKind.Object))
-                Add(script, "matches");
-        var access = string.Join(", ", grants.Select(Address.Clean).Distinct().Take(14));
-        return (Address.Clean(title), access.Length == 0 ? "No permissions listed" : "Declared access  " + access);
-
-        void Add(JsonElement obj, string property)
-        {
-            if (obj.TryGetProperty(property, out var array) && array.ValueKind == JsonValueKind.Array)
-                grants.AddRange(array.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String)
-                    .Select(item => item.GetString()!).Where(value => value.Length < 250));
-        }
+        return (Address.Clean(title), access.InstallSummary());
     }
 }
 

@@ -12,7 +12,7 @@
     <Compile Include="Twins.cs;Proxy.cs;ExtensionSiteAccess.cs;ExtensionSitePatterns.cs" />
     <Compile Include="../DevToolsShared/DeviceToolbar.cs;../DevToolsShared/Lighthouse.cs;../DevToolsShared/Recorder.cs;ImportBrowsers.cs;ImportSession.cs" />
     <Compile Include="../DevToolsFull/DeveloperConsoleLogic.cs;../DevToolsFull/DeveloperConsoleObjects.cs;../DevToolsFull/DeveloperConsoleView.cs" />
-    <Compile Include="../DevToolsFull/DeveloperToolsSessionTypes.cs;../DevToolsFull/DeveloperNetworkTools.cs;../DevToolsFull/DeveloperNetworkDetails.cs;../DevToolsFull/DeveloperNetworkCookies.cs;../DevToolsFull/DeveloperNetworkFilter.cs;../DevToolsFull/DeveloperNetworkColumns.cs" />
+    <Compile Include="../DevToolsFull/DeveloperToolsSessionTypes.cs;../DevToolsFull/DeveloperNetworkTools.cs;../DevToolsFull/DeveloperNetworkDetails.cs;../DevToolsFull/DeveloperNetworkCookies.cs;../DevToolsFull/DeveloperNetworkFilter.cs;../DevToolsFull/DeveloperNetworkColumns.cs;../DevToolsFull/DeveloperNetworkTiming.cs;../DevToolsFull/DeveloperNetworkList.cs;../DevToolsFull/DeveloperNetworkResponse.cs;../DevToolsFull/DeveloperNetworkFormats.cs" />
     <Compile Include="MenuBarOverPage.cs;Typing.cs;StrongPasswords.cs;Updater.cs;LocalAutomation.cs" />
     <Compile Include="WebMIDI.cs" />
     <Compile Include="OptIn.cs;WhatsNew.cs" />
@@ -29,7 +29,7 @@
     <Compile Include="Browser.TabActions.cs;ClosedWindows.cs;ProfileRemoval.cs;Profiles.Stored.cs" />
     <Compile Include="HistoryExport.cs;HistoryPick.cs;History.generated.cs" />
     <Compile Include="Player.cs;Player.generated.cs;Spotify.cs" />
-    <Compile Include="ImportFile.cs;ImportGeckoTabs.cs;ImportHistory.cs" />
+    <Compile Include="ImportFile.cs;ImportWebKit.cs;ImportGeckoTabs.cs;ImportHistory.cs" />
     <Compile Include="Autoplay.cs;VideoKeys.generated.cs" />
     <Compile Include="BookmarksBar.generated.cs;Bookmarks.cs;BookmarksExport.cs;SpaceFolders.cs" />
     <Compile Include="MediaKeys.cs" />

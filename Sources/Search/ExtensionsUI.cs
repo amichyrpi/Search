@@ -73,13 +73,35 @@ internal sealed partial class BrowserWindow
         door.PreviewMouseRightButtonUp += (_, args) =>
         {
             args.Handled = true;
-            ShowSettingsCategory("Extensions");
+            ManageExtensions();
+        };
+        door.PreviewMouseDoubleClick += (_, args) =>
+        {
+            if (args.ChangedButton != MouseButton.Left) return;
+            args.Handled = true;
+            ManageExtensions();
         };
         extensionDoor = door;
         return door;
     }
 
     private FrameworkElement? LiveExtensionDoor => extensionDoor is { IsVisible: true } door && door.IsDescendantOf(root) ? door : null;
+
+    internal FrameworkElement? ExtensionAnchor(string id)
+    {
+        if (!ExtensionButtonsVisible) return null;
+        if (extensionPinAnchors.TryGetValue(id, out var button) && button.IsVisible && button.IsDescendantOf(root))
+            return button;
+        return LiveExtensionDoor;
+    }
+
+    private void ManageExtensions()
+    {
+        // A second click can arrive while the first is still enumerating extensions.
+        extensionRequest++;
+        DismissOverlay();
+        ShowSettingsCategory("Extensions");
+    }
 
     private FrameworkElement ExtensionMark(ExtensionCatalog library, string id, ExtensionEntry entry)
     {
@@ -162,7 +184,7 @@ internal sealed partial class BrowserWindow
             button.Padding = new Thickness(0);
             button.ContextMenu = Design.Menu([("Unpin " + entry.Name, () => PinExtension(id, entry, false)),
                 ("Site access and compatibility", () => ShowExtensionSiteAccess(id, button)),
-                ("Manage extensions", () => ShowSettingsCategory("Extensions"))]);
+                ("Manage extensions", ManageExtensions)]);
             var drag = new ExtensionPinDrag();
             var start = new Point();
             button.PreviewMouseLeftButtonDown += (_, args) =>
@@ -351,7 +373,7 @@ internal sealed partial class BrowserWindow
                 DismissOverlay();
                 OpenExtensionStore();
             }));
-            list.Children.Add(Design.Button("Manage extensions", "Manage extensions", () => ShowSettingsCategory("Extensions")));
+            list.Children.Add(Design.Button("Manage extensions", "Manage extensions", ManageExtensions));
             extensionMenu = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 420 };
             ShowExtensionCard(extensionMenu, anchor, 322);
         }
@@ -366,7 +388,6 @@ internal sealed partial class BrowserWindow
     {
         ShowCard(content, width: width);
         var card = (Border)overlay.Children[0];
-        var pinnedId = id != null && anchor != null && AutomationProperties.GetAutomationId(anchor) == "ExtensionPin:" + id ? id : null;
         card.HorizontalAlignment = HorizontalAlignment.Left;
         card.Unloaded += (_, _) => root.LayoutUpdated -= Place;
         root.LayoutUpdated += Place;
@@ -388,10 +409,10 @@ internal sealed partial class BrowserWindow
             var height = size == null ? Math.Min(card.ActualHeight, card.MaxHeight) : content.Height + frame;
             ExtensionCell? cell = null;
             var edge = ExtensionCardEdge.Below;
-            // Rebuilding the chrome can replace the button while its popup is still open.
-            var live = anchor;
-            if (live?.IsDescendantOf(root) != true)
-                live = (pinnedId == null ? null : extensionPinAnchors.GetValueOrDefault(pinnedId)) ?? LiveExtensionDoor;
+            // Address commands have no clicked button. Resolve pins in this window
+            // on each layout so reordering or unpinning also moves the open card.
+            var live = id != null ? ExtensionAnchor(id) :
+                anchor?.IsVisible == true && anchor.IsDescendantOf(root) ? anchor : LiveExtensionDoor;
             if (live?.IsDescendantOf(root) == true)
             {
                 var at = live.TranslatePoint(new Point(), root);

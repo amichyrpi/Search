@@ -491,6 +491,38 @@ internal sealed partial class BrowserWindow
                 () => SetPins(targets, pinned: true, listed: true));
     }
 
+    // Losing the window's keyboard focus is not a request to save a draft.
+    // Wait for activation if the OS takes focus, but commit a move to another
+    // control. Restore the caret rather than selecting the edited text again.
+    private void KeepRenameFocus(TextBox field, Action? commit)
+    {
+        field.Loaded += (_, _) =>
+        {
+            Activated += Reactivated;
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (field != nameEditor || !field.IsVisible) return;
+                if (field.Focus()) field.SelectAll();
+            });
+        };
+        field.Unloaded += (_, _) => Activated -= Reactivated;
+        if (commit != null) field.LostKeyboardFocus += (_, args) =>
+        {
+            if (field != nameEditor) return;
+            if (args.NewFocus != null || Mouse.LeftButton == MouseButtonState.Pressed ||
+                Mouse.RightButton == MouseButtonState.Pressed || Mouse.MiddleButton == MouseButtonState.Pressed)
+                commit();
+            else Restore();
+        };
+
+        void Reactivated(object? sender, EventArgs args) => Restore();
+        void Restore() => Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (IsActive && field == nameEditor && field.IsVisible && Keyboard.FocusedElement is not TextBox)
+                field.Focus();
+        });
+    }
+
     private void RenameInRow(Button button, Tab tab)
     {
         tabClickTicket++;
@@ -507,9 +539,8 @@ internal sealed partial class BrowserWindow
             args.Handled = true;
             Finish(args.Key == Key.Enter);
         };
-        field.LostKeyboardFocus += (_, _) => Finish(true);
+        KeepRenameFocus(field, () => Finish(true));
         field.Unloaded += (_, _) => { if (nameEditor == field) nameEditor = null; };
-        field.Loaded += (_, _) => { field.Focus(); field.SelectAll(); };
 
         void Finish(bool commit)
         {

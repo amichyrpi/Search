@@ -5,9 +5,11 @@ namespace Search.Core;
 
 internal static class ExtensionSitePatterns
 {
-    internal static bool Matches(string pattern, Uri page, bool usePath)
+    internal static bool MatchesExternal(string pattern, Uri page) => Matches(pattern, page, usePath: true, external: true);
+
+    internal static bool Matches(string pattern, Uri page, bool usePath, bool external = false)
     {
-        if (pattern == "<all_urls>") return true;
+        if (pattern == "<all_urls>") return !external;
 
         var schemeEnd = pattern.IndexOf("://", StringComparison.Ordinal);
         if (schemeEnd < 0) return false;
@@ -18,10 +20,14 @@ internal static class ExtensionSitePatterns
         var pathStart = pattern.IndexOf('/', hostStart);
         if (pathStart <= hostStart) return false;
         var authority = pattern[hostStart..pathStart];
-        if (!MatchesAuthority(authority, page)) return false;
+        if (!MatchesAuthority(authority, page, external)) return false;
         if (!usePath) return true;
 
         var path = pattern[pathStart..];
+        // Externally connectable pages are matched against location.pathname +
+        // location.search, including escapes and excluding an empty query.
+        if (external)
+            return Glob(path, page.AbsolutePath + (page.Query == "?" ? "" : page.Query), questionWildcard: false);
         var request = page.GetComponents(UriComponents.PathAndQuery, UriFormat.SafeUnescaped);
         return MatchesPath(path, request) || (request != page.PathAndQuery && MatchesPath(path, page.PathAndQuery));
     }
@@ -30,20 +36,22 @@ internal static class ExtensionSitePatterns
         (pattern.EndsWith("/*", StringComparison.Ordinal) && pattern.AsSpan(0, pattern.Length - 2).SequenceEqual(path)) ||
         Glob(pattern, path, questionWildcard: false);
 
-    private static bool MatchesAuthority(string authority, Uri page)
+    private static bool MatchesAuthority(string authority, Uri page, bool external)
     {
         var portStart = authority.IndexOf(':', authority.StartsWith('[') ? authority.IndexOf(']') + 1 : 0);
         var host = portStart < 0 ? authority : authority[..portStart];
         if (portStart >= 0)
         {
             var port = authority[(portStart + 1)..];
-            if (port != "*" && (!int.TryParse(port, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number != page.Port))
+            if (port != "*" && (external && page.IsDefaultPort ||
+                !int.TryParse(port, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number != page.Port))
                 return false;
         }
 
-        if (host == "*") return true;
+        if (host == "*") return !external;
         var subdomains = host.StartsWith("*.", StringComparison.Ordinal);
         if (subdomains) host = host[2..];
+        if (external && subdomains && !host.TrimEnd('.').Contains('.')) return false;
         if (Uri.CheckHostName(host) == UriHostNameType.Unknown || !Uri.TryCreate("http://" + host, UriKind.Absolute, out var origin))
             return false;
 

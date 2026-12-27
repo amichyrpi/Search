@@ -184,6 +184,8 @@ internal sealed partial class BrowserWindow : Window
             }
             if (args.IsRepeat && args.Key is not (Key.Tab or Key.F3)) return;
             var key = args.Key == Key.System ? args.SystemKey : args.Key;
+            // A rename editor can receive its first key before deferred focus settles.
+            if (key is Key.Escape or Key.Enter && args.OriginalSource is TextBox editor && editor == nameEditor) return;
             if (WebInspectorKeepsKey(key, Keyboard.Modifiers)) return;
             if (RunShortcut(key, Keyboard.Modifiers)) args.Handled = true;
         };

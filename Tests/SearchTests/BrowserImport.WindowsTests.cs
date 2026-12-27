@@ -256,7 +256,20 @@ internal static partial class SmokeTest
         File.WriteAllText(Path.Combine(scratch.Browser, "Local State"), """
             {"profile":{"last_used":"Default","info_cache":{"Default":{"name":"Fixture"},"Profile 1":{"name":"Fixture"}}}}
             """);
-        window.TestBrowserImportSources = () => [ImportBrowsers.InFolder("Fixture Chrome", scratch.Browser)!];
+        var safari = Directory.CreateDirectory(Path.Combine(scratch.Root, "Safari")).FullName;
+        var plist = Path.Combine(safari, "Bookmarks.plist");
+        File.WriteAllText(plist, """
+            <plist><dict><key>Children</key><array><dict>
+              <key>WebBookmarkType</key><string>WebBookmarkTypeLeaf</string>
+              <key>Title</key><string>Saved in Safari</string>
+              <key>URLString</key><string>https://user:secret@safari-mark.example/</string>
+            </dict></array></dict></plist>
+            """);
+        Check(WelcomeImport.ReadFile(plist, WelcomeImport.FileKind.BrowserData).Bookmarks?.Single().Site?.Url ==
+            "https://safari-mark.example/" && WelcomeImport.Profiles(scratch.Root, scratch.Root).Single().Label == "Safari",
+            "The combined file picker reads a Safari property list and Welcome offers the copied profile.");
+        window.TestBrowserImportSources = () => [ImportBrowsers.InFolder("Fixture Chrome", scratch.Browser)!,
+            .. ImportWebKit.Discover(scratch.Root, scratch.Root)];
         Window? dialog = null;
         try
         {
@@ -311,6 +324,16 @@ internal static partial class SmokeTest
             await BringAndWait("1 earlier bookmark removed");
             Check(window.Library.Bookmarks.Select(item => item.Url).SequenceEqual(["https://second-profile.example/", "https://manual.example/"]) &&
                 !replace.IsEnabled, "Replacing a readable empty profile preserves unrelated and manual bookmarks.");
+
+            var browsers = VisualChildren(dialog).OfType<ComboBox>().Single(item => AutomationProperties.GetName(item) == "Source browser");
+            browsers.SelectedIndex = 1;
+            Check(browsers.SelectedItem is ImportBrowsers.Source { Name: "Safari" } &&
+                profiles.Items.Count == 1 && !tabs.IsEnabled && !replace.IsEnabled && import.IsEnabled,
+                "A copied Safari profile offers only its own data and cannot replace another browser's bookmarks.");
+            await BringAndWait("1 bookmark added");
+            Check(window.Library.Bookmarks.Single(item => item.Title == "Saved in Safari").Url == "https://safari-mark.example/" &&
+                window.Library.Bookmarks.Count == 3 && replace.IsEnabled,
+                "A Safari tree imported through General omits credentials and keeps unrelated bookmarks.");
 
             async Task BringAndWait(string message)
             {

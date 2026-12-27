@@ -353,7 +353,15 @@ internal sealed partial class App
     private BrowserWindow[] FolderSyncWindows() =>
         windows.Where(window => !window.PrivateWindow && !window.Transient && !window.IsClosed).ToArray();
 
-    private IReadOnlyList<WindowSession> FolderSyncClosed() => FolderSyncWindows().Length == 0 ? closedWindows : [];
+    private IReadOnlyList<WindowSession> FolderSyncClosed() => FolderSyncWindows().Length == 0
+        ? closedWindows.SelectMany(OneWindow.Members).Where(session => !session.PrivateWindow).ToArray() : [];
+
+    private WindowSession? OpenSyncedProfile(StoredProfile saved)
+    {
+        var session = saved.Open(Prefs.UsesSpaces);
+        if (session != null) SyncItems.RestoreProfilePins(session, Library(saved.Profile).SyncProfilePins);
+        return session;
+    }
 
     private Workspace[] FolderSyncSpaces(string profile)
     {
@@ -389,9 +397,15 @@ internal sealed partial class App
         if (profile == null) return SyncSettings.Items(Prefs, Library("Default"), agreed);
         var library = Library(profile);
         var spaces = FolderSyncSpaces(profile);
+        var catalogOnly = spaces.Length == 0;
+        if (catalogOnly && profileLayouts.TryGetValue(profile, out var saved) && saved.Open(true) is { } dormant)
+        {
+            SyncItems.RestoreProfilePins(dormant, library.SyncProfilePins);
+            spaces = dormant.Spaces.ToArray();
+        }
         includesSpaces = spaces.Length > 0;
         BindFolderSyncHome(profile, library, spaces);
-        return SyncItems.ProfileItems(spaces, profile, library, agreed);
+        return SyncItems.ProfileItems(spaces, profile, library, agreed, catalogOnly);
     }
 
     internal void RestoreFolderSyncSpaces(string profile, IReadOnlyDictionary<string, string> live,
@@ -421,6 +435,7 @@ internal sealed partial class App
         var changed = SyncItems.ApplySharedPins(library, live, merged);
         changed |= SyncItems.ApplyBookmarks(library, live, merged);
         changed |= ApplyFolderSyncProfileSpaces(profile, library, live, merged, sharedBefore);
+        if (ProfileRemoval.CanRemove(profile)) changed |= SyncItems.KeepProfilePins(library, live);
         if (changed)
             foreach (var window in FolderSyncWindows().Where(window => window.SpaceRows.Any(space => ProfileName(space.Profile) == profile)))
                 window.RefreshFolderSync();
@@ -433,6 +448,12 @@ internal sealed partial class App
         var open = FolderSyncWindows().Where(window => window.SpaceRows.Any(space => ProfileName(space.Profile) == profile)).ToArray();
         var closed = FolderSyncClosed().Where(session => session.Spaces.Any(space => ProfileName(space.Profile) == profile)).ToArray();
         var existing = FolderSyncSpaces(profile);
+        if (existing.Length == 0 && profileLayouts.TryGetValue(profile, out var saved) && saved.Open(true) is { } dormant)
+        {
+            SyncItems.RestoreProfilePins(dormant, library.SyncProfilePins);
+            closed = [dormant];
+            existing = dormant.Spaces.ToArray();
+        }
         if (existing.Length == 0) return false;
         var order = SyncItems.SpaceOrder(live, existing.Select(space => SyncItems.WireSpace(space, profile, library)));
         var newSpaces = order.Except(existing.Select(space => SyncItems.WireSpace(space, profile, library))).ToArray();
@@ -444,6 +465,13 @@ internal sealed partial class App
         for (var index = 0; index < closed.Length; index++)
             changed |= ApplyFolderSyncSpaces(closed[index], profile, library, live, merged, order,
                 index == 0 ? newSpaces : [], priorShared, visited);
+        if (changed && closed.Length > 0 && ProfileRemoval.CanRemove(profile))
+        {
+            var spaces = closed.SelectMany(session => session.Spaces).Where(space => space.Profile == profile);
+            var selected = profileLayouts.GetValueOrDefault(profile)?.Selected ?? closed[0].SpaceId;
+            if (StoredProfile.Capture(spaces, selected).FirstOrDefault() is { } updated)
+                profileLayouts[profile] = updated;
+        }
         return changed;
     }
 

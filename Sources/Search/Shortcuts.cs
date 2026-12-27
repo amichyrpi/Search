@@ -202,6 +202,20 @@ internal sealed partial class BrowserWindow
             if ((peek ?? ActivePage)?.CancelPermission() == true) return true;
             if (siteChip != null) { ClearSiteSearch(); return true; }
             if (HasFloatingDownloads) { CloseDownloadsPopup(); return true; }
+            if (mods == ModifierKeys.None && !switchMode && !launching && peek == null && findTerm == null &&
+                extensionPanel == null && websitePanel == null && spreadSurface == null &&
+                !hiddenRevealed && browser.Selection.Count == 0 && !LittlePreview && !WebsitePopup &&
+                nameEditor == null && bookmarkRowEditor == null &&
+                (overlay.Visibility != Visibility.Visible || address != null && addressDraft.Length == 0) &&
+                Active is { Url: Address.Blank } blank && browser.EscapeDestination() is { } previous)
+            {
+                DismissOverlay(restorePageFocus: false);
+                browser.Select(previous);
+                CloseTab(blank, single: true, remember: false);
+                if (previous.Url == Address.Blank) FocusAddress(true);
+                else ActivePage?.FocusPage();
+                return true;
+            }
             if (overlay.Visibility == Visibility.Visible) { cancelSpaceLook?.Invoke(); DismissOverlay(); }
             else if ((peek ?? ActivePage)?.CancelPicker() == true) { }
             else if (findTerm is not null) CloseFind();

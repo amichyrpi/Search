@@ -11,7 +11,7 @@ public static class ImportFile
 {
     internal const int SessionLimit = 64 * 1024 * 1024;
 
-    private static FileStream Open(string path, long limit)
+    internal static FileStream Open(string path, long limit)
     {
         path = Path.GetFullPath(path);
         if (!Regular(path)) throw new InvalidDataException("This import requires a local file without symbolic links.");
@@ -74,6 +74,7 @@ public static class ImportFile
     internal static (IReadOnlyList<BookmarkNode> Nodes, bool Complete) ReadBrowserBookmarks(string path)
     {
         var extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension == ".plist") return ImportWebKit.Bookmarks(path);
         if (extension is ".sqlite" or ".db") return WithDatabase(path, GeckoBookmarks);
         using var document = JsonDocument.Parse(Read(path, SessionLimit), new JsonDocumentOptions { MaxDepth = 150 });
         var roots = ImportArc.Get(document.RootElement, "roots");
@@ -119,7 +120,7 @@ public static class ImportFile
         return (root.Children, recognized && complete);
     }
 
-    private static BookmarkNode BrowserFolder(BookmarkNode parent, string? name, Library.FolderKeys keys)
+    internal static BookmarkNode BrowserFolder(BookmarkNode parent, string? name, Library.FolderKeys keys)
     {
         var label = Library.FolderName(name ?? "");
         if (label.Length == 0) label = "Folder";
@@ -128,7 +129,7 @@ public static class ImportFile
         return folder;
     }
 
-    private static Uri? BrowserBookmarkPage(string? address, ref bool complete)
+    internal static Uri? BrowserBookmarkPage(string? address, ref bool complete)
     {
         var page = ImportArc.Page(address);
         // A valid non-web bookmark is deliberately outside this import. A malformed

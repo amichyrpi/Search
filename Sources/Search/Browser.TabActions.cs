@@ -50,6 +50,16 @@ public sealed partial class Browser
         (!tab.Waiting || Space.Panes.Contains(tab.Id) || tab.Url == Address.Blank ||
             !tab.IsPin && tab.GroupId == null && lastLeft.GetValueOrDefault(Space.Id)?.Contains(tab.Id) == true);
 
+    // Resolve the destination before removing Home. Closing first can load
+    // an adjacent sleeping pin even when we immediately switch away.
+    public Tab? EscapeDestination()
+    {
+        if (Active is not { Url: Address.Blank, Draft.Length: 0, IsPin: false } blank ||
+            Space.Panes.Count > 1) return null;
+        return DrawnTabs.Where(tab => tab != blank && (!tab.IsPin || IsAwakeTab(tab)))
+            .MaxBy(tab => tab.LastUsed);
+    }
+
     private Tab? PreviousForClose(Tab tab) => PreviouslyLeft(tab, item =>
         !Hides(item) && (!item.IsPin || IsAwakeTab(item)));
 

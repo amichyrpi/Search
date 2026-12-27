@@ -19,6 +19,7 @@ public static class ImportBrowsers
             }
         }
         internal bool IsGecko { get; init; }
+        internal string? WebKitBookmarks { get; init; }
         public ImportSession.Snapshot ReadSession(int limit = ImportSession.Limit) => IsGecko
             ? ImportGeckoTabs.ReadFirefox(Folder, Math.Clamp(limit, 0, ImportSession.Limit))
             : ImportSession.ReadProfile(Folder, Math.Clamp(limit, 0, ImportSession.Limit));
@@ -29,8 +30,8 @@ public static class ImportBrowsers
             {
                 if (!ImportFile.Regular(Folder, directory: true))
                     throw new InvalidDataException("This profile is missing or redirected.");
-                var path = Path.Combine(Folder, IsGecko ? "places.sqlite" : "Bookmarks");
-                var encrypted = !IsGecko && Exists(Path.Combine(Folder, "EncryptedBookmarks2"));
+                var path = Path.Combine(Folder, WebKitBookmarks ?? (IsGecko ? "places.sqlite" : "Bookmarks"));
+                var encrypted = WebKitBookmarks == null && !IsGecko && Exists(Path.Combine(Folder, "EncryptedBookmarks2"));
                 if (Bookmarks == null && !Exists(path))
                     return new(this, null, encrypted ? "This profile has encrypted bookmarks." : null);
                 var (nodes, complete) = ImportFile.ReadBrowserBookmarks(path);
@@ -85,6 +86,7 @@ public static class ImportBrowsers
             .Select(profile => new Profile(profile.Name, profile.Folder, profile.Places, profile.Places, false, false)
                 { IsGecko = true }).ToArray();
         if (profiles.Length > 0) sources.Add(new("Zen", profiles, profiles[0]));
+        sources.AddRange(ImportWebKit.Discover(local, roaming));
         return sources;
     }
 

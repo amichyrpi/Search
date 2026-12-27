@@ -225,7 +225,7 @@ internal static class WelcomeImport
 {
     internal enum FileKind { BrowserData = 1, Bookmarks, History }
 
-    private const string BookmarksFiles = "*.html;*.htm;Bookmarks;Bookmarks.bak";
+    private const string BookmarksFiles = "*.html;*.htm;Bookmarks;Bookmarks.bak;*.plist";
     private const string HistoryFiles = "History;History.db";
     private const string SharedFiles = "*.json;*.zip;places.sqlite";
     internal const string FileFilter =
@@ -248,6 +248,10 @@ internal static class WelcomeImport
         Add("Firefox", roaming, @"Mozilla\Firefox\Profiles", gecko: true);
         foreach (var zen in ImportZen.Discover(roaming).Profiles.OrderBy(profile => profile.Folder, StringComparer.OrdinalIgnoreCase))
             if (zen.Places is { } places) found.Add(new Profile($"Zen · {Path.GetFileName(zen.Folder)}", places, places));
+        foreach (var source in ImportWebKit.Discover(local, roaming))
+            foreach (var profile in source.Profiles)
+                found.Add(new Profile(source.Name == profile.Name ? source.Name : $"{source.Name} · {profile.Name}",
+                    profile.Bookmarks, profile.History));
         return found;
 
         void Add(string name, string home, string path, bool gecko = false)
@@ -286,7 +290,7 @@ internal static class WelcomeImport
         var name = Path.GetFileName(path).ToLowerInvariant();
         return Path.GetExtension(name) switch
         {
-            ".html" or ".htm" => Read(path, null),
+            ".html" or ".htm" or ".plist" => Read(path, null),
             ".json" or ".zip" => Read(path, path, probeExport: true),
             _ when name == "places.sqlite" => Read(path, path),
             _ when name is "bookmarks" or "bookmarks.bak" => Read(path, null),
@@ -308,9 +312,9 @@ internal static class WelcomeImport
                 if (Path.GetExtension(bookmarksPath).ToLowerInvariant() is ".html" or ".htm" or ".zip")
                     export = BookmarksExport.Read(bookmarksPath);
                 else if (Path.GetFileName(bookmarksPath).ToLowerInvariant() is "bookmarks" or "bookmarks.bak" or "places.sqlite" ||
-                    Path.GetExtension(bookmarksPath).Equals(".json", StringComparison.OrdinalIgnoreCase))
+                    Path.GetExtension(bookmarksPath).ToLowerInvariant() is ".json" or ".plist")
                     bookmarks = ImportFile.BrowserBookmarkTree(bookmarksPath);
-                else throw new InvalidDataException("Choose a bookmarks export, Chromium Bookmarks file, or places.sqlite.");
+                else throw new InvalidDataException("Choose a bookmarks export, Chromium Bookmarks, places.sqlite or a Safari or Orion property list.");
             }
             catch (Exception error) when (Unreadable(error))
             {

@@ -273,6 +273,368 @@ public sealed class DevToolsFullTests
         Assert.Equal("server, worker", responseColumn.Value(intercepted));
     }
 
+    [Fact]
+    public void NetworkTimingUsesProtocolOffsetsAndParsesQuotedServerMetrics()
+    {
+        var log = new DeveloperNetworkLog();
+        Start(log, "one", "https://example.test/a");
+        Event(log, "responseReceived", """
+            {"requestId":"one","timestamp":1.5,"response":{"status":200,"timing":{
+             "requestTime":1.01,"dnsStart":10,"dnsEnd":20,"connectStart":21,"connectEnd":60,
+             "sslStart":25,"sslEnd":58,"sendStart":61,"sendEnd":62,"receiveHeadersEnd":90},
+             "headers":{"server-Timing":"db;dur=12.3;desc=\"sql, cache; hit\", cdn\nedge;DuR=bad"}}}
+            """);
+        Event(log, "loadingFinished", """{"requestId":"one","timestamp":1.2}""");
+        var request = Assert.Single(log.Requests);
+        var phases = DeveloperNetworkTiming.Phases(request);
+        Assert.Equal(new[] { "Queueing", "Stalled", "DNS lookup", "Initial connection", "SSL", "Request sent",
+            "Waiting for server response", "Content download" }, phases.Select(p => p.Label));
+        Assert.Equal(10, phases[0].End, 5);
+        Assert.Equal(35, phases[4].Start, 5);
+        Assert.Equal(68, phases[4].End, 5);
+        Assert.Equal(72, phases[6].Start, 5);
+        Assert.Equal(100, phases[7].Start, 5);
+        Assert.Equal(200, phases[7].End, 5);
+        Assert.Equal(new[] { NetworkPhase.BeforeSend, NetworkPhase.Waiting, NetworkPhase.Receiving },
+            DeveloperNetworkTiming.Segments(request).Select(s => s.Phase));
+        Assert.Equal(new NetworkServerMetric[] { new("db", "sql, cache; hit", 12.3), new("cdn", "", null),
+            new("edge", "", null) }, DeveloperNetworkTiming.ServerTiming(request.ResponseHeaders));
+        var details = DeveloperNetworkDetails.Describe(request);
+        Assert.Contains("Server timing: db", details);
+        Assert.Contains("Content download: 100 ms", details);
+    }
+
+    [Fact]
+    public void NetworkTimingFallsBackOnCachedAndIncompleteRequestsAndKeepsOneScale()
+    {
+        var log = new DeveloperNetworkLog();
+        Start(log, "a", "https://example.test/a");
+        Event(log, "responseReceived", """
+            {"requestId":"a","timestamp":1.2,"response":{"fromDiskCache":true,"timing":{"requestTime":1,"sendStart":-1}}}
+            """);
+        Event(log, "loadingFinished", """{"requestId":"a","timestamp":2}""");
+        Start(log, "b", "https://example.test/b");
+        var rows = log.Requests.ToArray();
+        Assert.Equal(new[] { "Waiting for server response", "Content download" },
+            DeveloperNetworkTiming.Phases(rows[0]).Select(p => p.Label));
+        Assert.Equal(NetworkPhase.Total, Assert.Single(DeveloperNetworkTiming.Segments(rows[1])).Phase);
+        Assert.Empty(DeveloperNetworkTiming.Phases(rows[1]));
+        var scale = new DeveloperNetworkTiming(rows, double.NaN, 0, 3, 601);
+        Assert.Equal(1, scale.Origin);
+        Assert.Equal(2, scale.Span);
+        Assert.Equal(1, scale.Time(-1));
+        Assert.Equal(3, scale.Time(2));
+        Assert.Equal(.5, scale.Fraction(2));
+        Assert.Equal(0, scale.Fraction(double.NaN));
+        Assert.Equal(new double[] { 0, .5, 1, 1.5, 2 }, scale.Ticks(268).Select(t => t.Offset));
+        Assert.Equal(.1, new DeveloperNetworkTiming(Array.Empty<DeveloperNetworkRequest>()).Span);
+        Assert.True(new DeveloperNetworkTiming(2, .5).Overlaps(rows[0]));
+        Assert.False(new DeveloperNetworkTiming(2.1, .5).Overlaps(rows[0]));
+        Assert.True(new DeveloperNetworkTiming(2.1, .5).Overlaps(rows[1]));
+    }
+
+    [Fact]
+    public void NetworkWaterfallSortsByEachTimestampAndPutsMissingValuesLast()
+    {
+        var log = new DeveloperNetworkLog();
+        Start(log, "one", "https://example.test/one");
+        Event(log, "requestWillBeSent", """
+            {"requestId":"two","timestamp":2,"request":{"url":"https://example.test/two","method":"GET"}}
+            """);
+        Event(log, "requestWillBeSent", """
+            {"requestId":"three","request":{"url":"https://example.test/three","method":"GET"}}
+            """);
+        Event(log, "responseReceived", """{"requestId":"one","timestamp":2.5,"response":{}}""");
+        Event(log, "responseReceived", """{"requestId":"two","timestamp":3,"response":{}}""");
+        Event(log, "loadingFinished", """{"requestId":"one","timestamp":5}""");
+        Event(log, "loadingFinished", """{"requestId":"two","timestamp":4}""");
+        IEnumerable<long> Order(DeveloperNetworkColumn column) =>
+            DeveloperNetworkColumns.Sort(log.Requests, column, true).Select(request => request.Number);
+        Assert.Equal(new long[] { 1, 2, 3 }, Order(DeveloperNetworkColumn.StartTime));
+        Assert.Equal(new long[] { 1, 2, 3 }, Order(DeveloperNetworkColumn.ResponseTime));
+        Assert.Equal(new long[] { 2, 1, 3 }, Order(DeveloperNetworkColumn.EndTime));
+        Assert.Equal(new long[] { 2, 1, 3 }, Order(DeveloperNetworkColumn.TotalDuration));
+        Assert.Equal(new long[] { 2, 1, 3 }, Order(DeveloperNetworkColumn.Latency));
+    }
+
+    [Fact]
+    public void NetworkOverviewSelectsSlidesAndResizesAcrossEitherEdge()
+    {
+        var scale = new DeveloperNetworkTiming(10, 10);
+        var range = new DeveloperNetworkTiming(12, 4);
+        NetworkOverviewDrag Drag(double x) => new(scale, range, 100, x);
+        Assert.Null(new NetworkOverviewDrag(scale, null, 100, 5).Move(7));
+        Assert.Equal(range, new NetworkOverviewDrag(scale, null, 100, 60).Move(20));
+        Assert.Equal(NetworkDrag.Lower, Drag(25).Mode);
+        Assert.Equal(NetworkDrag.Upper, Drag(55).Mode);
+        Assert.Equal(NetworkDrag.Slide, Drag(40).Mode);
+        Assert.Equal(NetworkDrag.Choose, Drag(10).Mode);
+        Assert.Equal(new DeveloperNetworkTiming(16, 2), Drag(20).Move(80));
+        Assert.Equal(new DeveloperNetworkTiming(11, 1), Drag(60).Move(10));
+        Assert.Equal(new DeveloperNetworkTiming(10, 4), Drag(40).Move(-30));
+        Assert.Equal(new DeveloperNetworkTiming(16, 4), Drag(40).Move(150));
+        Assert.Equal(.1, Drag(20).Move(60)!.Value.Span);
+        Assert.Equal(NetworkDrag.Upper, new NetworkOverviewDrag(scale, new(12, .5), 100, 24).Mode);
+    }
+
+    [Theory]
+    [InlineData("Document", "", "a", 0x99c4ff)]
+    [InlineData("Stylesheet", "", "a", 0xceabed)]
+    [InlineData("Script", "", "a", 0xffce99)]
+    [InlineData("XHR", "", "a", 0xfff399)]
+    [InlineData("Fetch", "", "a", 0xfff399)]
+    [InlineData("Media", "", "a", 0xcce6b3)]
+    [InlineData("Image", "", "a", 0xcce6b3)]
+    [InlineData("Font", "", "a", 0xffa799)]
+    [InlineData("Fetch", "application/WASM", "a", 0x8cd9d2)]
+    [InlineData("Fetch", "application/manifest+json", "a", 0xb3b3b3)]
+    [InlineData("Fetch", "", "a.webmanifest?q=1", 0xb3b3b3)]
+    [InlineData("WebSocket", "", "a", 0xb3b3b3)]
+    public void NetworkResourcePaletteHonorsMimeOverrides(string type, string mimeType, string path, int expected)
+    {
+        var log = new DeveloperNetworkLog();
+        Start(log, "a", "https://example.test/" + path);
+        Event(log, "responseReceived", JsonSerializer.Serialize(new { requestId = "a", type, response = new { mimeType } }));
+        Assert.Equal(expected, DeveloperNetworkTiming.ResourceColor(Assert.Single(log.Requests)));
+    }
+
+    [Fact]
+    public void NetworkFrameRowsRespectCaptureOrderCollapseAndFrameTitleFallbacks()
+    {
+        var log = new DeveloperNetworkLog();
+        void Add(string id, string frameId, string type) =>
+            Event(log, "requestWillBeSent", JsonSerializer.Serialize(new
+            {
+                requestId = id, type, frameId, request = new { url = "https://example.test/" + id, method = "GET" }
+            }));
+        Add("one", "child", "Fetch");
+        Add("two", "top", "Document");
+        Add("three", "nested", "Document");
+        Add("four", "child", "Script");
+        Add("five", "unknown", "Document");
+        var requests = log.Requests.ToArray();
+        using var tree = JsonDocument.Parse("""
+            {"frame":{"id":"top"},"childFrames":[{"frame":{"id":"child","name":"video","url":"https://other.test"},
+             "childFrames":[{"frame":{"id":"nested","url":"https://nested.test"}}]}]}
+            """);
+        var frames = DeveloperNetworkFrameGroups.Read(tree.RootElement);
+        Assert.Equal("child", frames[2].Parent);
+        Assert.Equal("top", DeveloperNetworkFrameGroups.Main([], requests));
+        Assert.Equal("top", DeveloperNetworkFrameGroups.Main(frames, requests.Reverse()));
+        var entries = DeveloperNetworkFrameGroups.Entries(requests, frames, "top", new HashSet<string> { "child" }).ToList();
+        Assert.Equal(new NetworkGroup("child", "video", 2, true), entries[0].Group);
+        Assert.Equal(new long[] { 1, 4, 2 }, entries.Where(e => e.Group == null).Select(e => e.Request.Number));
+        Assert.Equal(new NetworkGroup("nested", "https://nested.test", 1, false), entries[4].Group);
+        Assert.Equal("https://example.test/five", entries[5].Group?.Title);
+    }
+
+    [Fact]
+    public void NetworkInitiatorChainReadsScriptStacksAndStopsAtCyclesAndDepthLimits()
+    {
+        var log = new DeveloperNetworkLog();
+        void Add(int id, int parent) => Event(log, "requestWillBeSent", JsonSerializer.Serialize(new
+        {
+            requestId = id.ToString(), request = new { url = "https://example.test/" + id, method = "GET" },
+            initiator = new { type = "script", stack = new { callFrames = new[] { new { url = "https://example.test/" + parent } } } }
+        }));
+        Add(1, 3);
+        for (var i = 2; i < 16; i++) Add(i, i - 1);
+        var rows = log.Requests.ToArray();
+        var initiators = new DeveloperNetworkInitiators(rows);
+        Assert.Equal(new[] { rows[0].Url, rows[1].Url, rows[2].Url, rows[0].Url, rows[3].Url },
+            initiators.Chain(rows[2]).Select(step => step.Url));
+        Assert.Equal(10, Assert.Single(initiators.Chain(rows[^1]), step => step.Current).Depth);
+        var graph = initiators.Graph(rows[2]);
+        Assert.Contains(rows[0], graph.Ancestors);
+        Assert.DoesNotContain(rows[0], graph.Descendants);
+        Assert.Contains(rows[5], graph.Descendants);
+        Assert.DoesNotContain(rows[^1], graph.Descendants);
+        Assert.Contains("> https://example.test/3", DeveloperNetworkDetails.Describe(rows[2], rows));
+    }
+
+    [Theory]
+    [InlineData(NetworkMove.Up, -1, 9)]
+    [InlineData(NetworkMove.Down, -1, 0)]
+    [InlineData(NetworkMove.PageUp, -1, 9)]
+    [InlineData(NetworkMove.PageDown, -1, 0)]
+    [InlineData(NetworkMove.PageUp, 2, 0)]
+    [InlineData(NetworkMove.PageDown, 6, 9)]
+    [InlineData(NetworkMove.PageUp, 7, 3)]
+    [InlineData(NetworkMove.PageDown, 1, 5)]
+    [InlineData(NetworkMove.End, 4, 9)]
+    [InlineData(NetworkMove.Home, 4, 0)]
+    [InlineData(NetworkMove.Up, 0, 0)]
+    [InlineData(NetworkMove.Down, 9, 9)]
+    public void NetworkKeyboardClampsAndStartsFromTheIndicatedEnd(NetworkMove move, int current, int expected)
+    {
+        Assert.Equal(expected, DeveloperNetworkKeyboard.Index(move, current, 10, 4));
+        Assert.Equal(-1, DeveloperNetworkKeyboard.Index(move, current, 0, 4));
+    }
+
+    [Fact]
+    public void NetworkBinaryModesKeepOffsetsPaddingPrefixesAndMalformedUtf8()
+    {
+        var body = new DeveloperNetworkBody("0123456789ABCDEFz", false);
+        var lines = body.Format(DeveloperBinaryMode.Hex).Split('\n');
+        Assert.Equal("00000000  30 31 32 33 34 35 36 37  38 39 41 42 43 44 45 46  0123456789ABCDEF", lines[0]);
+        Assert.Equal("00000010  7a".PadRight(60) + "z", lines[1]);
+        Assert.Equal("MDEy", body.Format(DeveloperBinaryMode.Base64, 3));
+        Assert.Equal("", body.Format(DeveloperBinaryMode.Hex, -1));
+        var binary = new DeveloperNetworkBody("AP9B", true);
+        Assert.Equal("\0\uFFFDA", binary.Format(DeveloperBinaryMode.Utf8));
+        Assert.EndsWith("..A", binary.Format(DeveloperBinaryMode.Hex));
+        var large = new DeveloperNetworkBody(new string('x', 1_048_579), false);
+        Assert.Equal(1_048_576, large.Format(DeveloperBinaryMode.Utf8, DeveloperNetworkBody.RenderLimit).Length);
+        Assert.Equal(1_048_579, large.Format(DeveloperBinaryMode.Utf8, 2 * DeveloperNetworkBody.RenderLimit).Length);
+        Assert.Throws<FormatException>(() => new DeveloperNetworkBody("not-encoded", true));
+    }
+
+    [Theory]
+    [InlineData("application/javascript", "Script")]
+    [InlineData("text/ECMAScript", "Script")]
+    [InlineData("text/css", "Stylesheet")]
+    [InlineData("image/svg+xml", "Document")]
+    [InlineData("text/html", "Document")]
+    [InlineData("application/json", "")]
+    public void NetworkResponseTypesMatchSourceLanguages(string mime, string expected) =>
+        Assert.Equal(expected, DeveloperNetworkBody.ResourceType(mime));
+
+    [Fact]
+    public void NetworkResponseIdsBelongToCompletedFinalHopsOnly()
+    {
+        var log = new DeveloperNetworkLog();
+        Start(log, "one", "https://example.test/one");
+        Event(log, "requestWillBeSent", """
+            {"requestId":"one","timestamp":2,"redirectResponse":{"status":302},
+             "request":{"url":"https://example.test/two","method":"GET"}}
+            """);
+        Assert.All(log.Requests, row => Assert.Null(row.ResponseId));
+        Event(log, "loadingFinished", """{"requestId":"one","timestamp":3}""");
+        Assert.Null(log.Requests.First().ResponseId);
+        Assert.Equal("one", log.Requests.Last().ResponseId);
+        Start(log, "failure", "https://example.test/failure");
+        Event(log, "loadingFailed", """{"requestId":"failure","timestamp":4}""");
+        Assert.Null(log.Requests.Last().ResponseId);
+    }
+
+    [Fact]
+    public void NetworkJsonUsesJavaScriptOrderingAndPathsAndCopiesTheActualString()
+    {
+        var root = DeveloperJsonRow.Parse("\uFEFF" + """
+            {"data":[{"odd.key":{"a-b":"first","a-b":"a\nb"}}],"01":0,"4294967295":1,"7":1,"2":3,
+             "numbers":[1.0,1e3,-0,1e-7],"":{" key ":true}}
+            """, null)!;
+        var rows = root.Children().ToList();
+        Assert.Equal(new[] { "2", "7", "data", "01", "4294967295", "numbers", "" }, rows.Select(r => r.Name));
+        Assert.Equal("[2]", rows[0].Path);
+        Assert.Equal("[\"01\"]", rows[3].Path);
+        var leaf = rows[2].Children().Single().Children().Single().Children().Single();
+        Assert.Equal("data[0][\"odd.key\"][\"a-b\"]", leaf.Path);
+        Assert.Equal("a\nb", leaf.CopyValue());
+        Assert.Equal("a-b: \"a↵b\"", leaf.Label);
+        Assert.Equal("[\n  1,\n  1000,\n  0,\n  1e-7\n]", rows[5].Pretty());
+        Assert.Equal("\" key \": true", rows[6].Children().Single().Label);
+        Assert.Null(DeveloperJsonRow.Parse("1", "text/plain"));
+        Assert.Equal("1", DeveloperJsonRow.Parse("1", "application/problem+json")?.CopyValue());
+        Assert.Null(DeveloperJsonRow.Parse("[] trailing", null));
+        Assert.Null(DeveloperJsonRow.Parse("[\"\\ud800\"]", null));
+    }
+
+    [Fact]
+    public void NetworkJsonBucketsNestedArrayRangesAndBoundsItsSummary()
+    {
+        var root = DeveloperJsonRow.Parse(JsonSerializer.Serialize(Enumerable.Range(0, 10_001)), null)!;
+        var ranges = root.Children().ToList();
+        Assert.Equal(2, ranges.Count);
+        Assert.Equal("[0 … 9999]", ranges[0].Label);
+        Assert.Equal("[10000 … 10000]", ranges[1].Label);
+        var last = ranges[0].Children().Last();
+        Assert.Equal("[9900 … 9999]", last.Label);
+        Assert.Equal("[9999]", last.Children().Last().Path);
+        Assert.Equal("[10000]", ranges[1].Children().Single().Path);
+        Assert.EndsWith(",…]", root.Label);
+    }
+
+    [Fact]
+    public void NetworkRequestCopiesQuoteShellMetacharactersAndFilterFetchHeaders()
+    {
+        var log = new DeveloperNetworkLog();
+        Event(log, "requestWillBeSent", """
+            {"requestId":"copy","request":{"method":"POST","url":"https://example.test/data?q=1","headers":{
+             "Cookie":"test=ok","Referer":"https://example.test/","Sec-Fetch-Site":"same-origin",
+             "X-Test":"alpha\nbeta","X-Quote":"$dollar ' !","X-HTTP-Method-Override":"GET, TRACE"}}}
+            """);
+        var request = Assert.Single(log.Requests);
+        Assert.StartsWith("POST /data?q=1 HTTP/1.1\r\n", DeveloperRequestCopy.Headers(request, false));
+        var curl = DeveloperRequestCopy.Curl(request);
+        Assert.Contains("-b 'test=ok'", curl);
+        Assert.Contains("\\' \\u0021", curl);
+        var powershell = DeveloperRequestCopy.PowerShell(request);
+        Assert.Contains("$session.Cookies.Add", powershell);
+        Assert.Contains("\x60$dollar", powershell);
+        var fetch = DeveloperRequestCopy.Fetch(request);
+        Assert.Contains("\"credentials\": \"include\"", fetch);
+        Assert.Contains("\"x-test\": \"alpha, beta\"", fetch);
+        Assert.DoesNotContain("sec-fetch-site", fetch);
+        Assert.DoesNotContain("method-override", fetch);
+        Assert.DoesNotContain("test=ok", fetch);
+        Assert.Contains("test=ok", DeveloperRequestCopy.Fetch(request, true));
+    }
+
+    [Fact]
+    public void LivePostDataIsTransientEvenWhenTheNetworkLogIsExported()
+    {
+        var log = new DeveloperNetworkLog();
+        Event(log, "requestWillBeSent", """
+            {"requestId":"body","request":{"method":"POST","url":"https://example.test/",
+             "hasPostData":true,"postData":"omitted"}}
+            """);
+        var request = Assert.Single(log.Requests);
+        Assert.True(request.HasPostData);
+        var copy = request.ForCopy("body-on-demand");
+        Assert.Null(request.ImportedPostData);
+        Assert.Contains("body-on-demand", DeveloperRequestCopy.Fetch(copy));
+        Assert.DoesNotContain("body-on-demand", System.Text.Encoding.UTF8.GetString(DeveloperHar.Export([copy])));
+        Assert.Null(Assert.Single(DeveloperHar.Import(DeveloperHar.Export(log.Requests, sensitive: true))).ImportedPostData);
+    }
+
+    [Fact]
+    public void NetworkHarImportsTimingAndContentAndSanitizesDefaultExports()
+    {
+        var bytes = """
+            {"log":{"entries":[{},{"startedDateTime":"2026-01-03T15:22:05.123Z","time":200,"_fetchType":"memoryCache",
+            "timings":{"dns":10,"connect":12,"send":3,"wait":25},"request":{"method":"POST","url":"https://example.test/x?q=1",
+            "headers":[{"name":"cookie","value":"session=hidden"},{"name":"AUTHORIZATION","value":"hidden"},
+             {"name":"Proxy-Authorization","value":"hidden"}],"postData":{"text":"hidden"}},
+            "response":{"status":200,"statusText":"OK","headers":[{"name":"set-cookie","value":"a=hidden"},
+             {"name":"x-check","value":"keep"}],"bodySize":12,"headersSize":5,
+             "content":{"text":"AP9B","encoding":"base64","mimeType":"image/png; a=b"}}}]}}
+            """u8.ToArray();
+        var rows = DeveloperHar.Import(bytes);
+        var row = Assert.Single(rows);
+        Assert.Equal(17, row.Bytes);
+        Assert.Equal("Image", row.Type);
+        Assert.Equal("image/png", row.MimeType);
+        Assert.True(row.Cached);
+        Assert.Equal(50, (row.Received!.Value - row.Started!.Value) * 1000, 2);
+        Assert.Equal("AP9B", row.ImportedBody?.Format(DeveloperBinaryMode.Base64));
+        Assert.Contains("HTTP/1.1 200 OK\r\n", DeveloperRequestCopy.Headers(row, true));
+        Assert.Contains("--data-raw 'hidden'", DeveloperRequestCopy.Curl(row));
+        var exported = DeveloperHar.Export(rows);
+        var text = System.Text.Encoding.UTF8.GetString(exported);
+        Assert.DoesNotContain("hidden", text);
+        Assert.DoesNotContain("AP9B", text);
+        Assert.Contains("keep", text);
+        var restored = Assert.Single(DeveloperHar.Import(exported));
+        Assert.Equal(row.WallTime, restored.WallTime);
+        Assert.Equal(row.Bytes, restored.Bytes);
+        Assert.Equal(row.Type, restored.Type);
+        var full = Assert.Single(DeveloperHar.Import(DeveloperHar.Export(rows, sensitive: true)));
+        Assert.Equal("AP9B", full.ImportedBody?.Format(DeveloperBinaryMode.Base64));
+        Assert.Equal("hidden", full.ImportedPostData);
+        Assert.Throws<InvalidDataException>(() => DeveloperHar.Import("{}"u8.ToArray()));
+    }
+
     private static void Start(DeveloperNetworkLog log, string id, string url) =>
         Assert.True(Event(log, "requestWillBeSent", JsonSerializer.Serialize(new
         {

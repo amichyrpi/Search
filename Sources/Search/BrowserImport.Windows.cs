@@ -350,7 +350,8 @@ internal sealed partial class BrowserWindow
             SetBusy(true);
             try
             {
-                var source = await Task.Run(() => ImportBrowsers.InFolder(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), path) ??
+                var source = await Task.Run(() => ImportWebKit.InFolder(path) ??
+                    ImportBrowsers.InFolder(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), path) ??
                     ImportBrowsers.InFolder(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), path, gecko: true));
                 if (dismissed) return;
                 if (source == null) status.Text = "This folder contains no readable browser profiles.";

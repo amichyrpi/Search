@@ -388,15 +388,7 @@ internal sealed partial class BrowserWindow
             args.Handled = true;
             Finish(args.Key == Key.Enter, focusHeading: true);
         };
-        field.Loaded += (_, _) =>
-        {
-            _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
-            {
-                if (field != nameEditor || !field.IsLoaded) return;
-                field.Focus();
-                field.SelectAll();
-            });
-        };
+        KeepRenameFocus(field, compact ? null : () => Finish(true));
         heading.Unloaded += OnHeadingUnloaded;
 
         if (compact)
@@ -418,7 +410,6 @@ internal sealed partial class BrowserWindow
             if (horizontal) field.MinWidth = Math.Max(60, title.ActualWidth);
             label.Visibility = Visibility.Collapsed;
             title.Children.Add(field);
-            field.LostKeyboardFocus += (_, _) => Finish(true);
         }
         updateInk();
 

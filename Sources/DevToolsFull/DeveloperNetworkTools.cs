@@ -92,14 +92,19 @@ public sealed class DeveloperNetworkLog
                     if (message.Flag("redirectHasExtraInfo")) ExpectExtras(chain, previous);
                 }
                 var initiator = message.Field("initiator");
+                var initiatorUrl = InitiatorUrl(initiator);
                 chain.Current = new RequestHop(new DeveloperNetworkRequest(++nextNumber, url, method, timestamp)
                 {
+                    WallTime = message.Number("wallTime"),
                     Type = message.Text("type") ?? "Other",
                     LoaderId = message.Text("loaderId"),
                     DocumentUrl = message.Text("documentURL"),
                     ReferrerPolicy = request.Text("referrerPolicy"),
-                    Initiator = initiator.Text("url") ?? initiator.Text("type"),
+                    FrameId = message.Text("frameId"),
+                    InitiatorUrl = initiatorUrl,
+                    Initiator = initiatorUrl ?? initiator.Text("type"),
                     Priority = request.Text("initialPriority"),
+                    HasPostData = request.Flag("hasPostData"),
                     RequestHeaders = DeveloperNetworkHeader.Read(request.Field("headers"))
                 });
                 requests.AddLast(chain.Current);
@@ -127,6 +132,7 @@ public sealed class DeveloperNetworkLog
             {
                 requestWithResponse.Type = message.Text("type") ?? requestWithResponse.Type;
                 ReadResponse(requestWithResponse, message.Field("response"));
+                requestWithResponse.Received ??= message.Number("timestamp");
             }
             if (message.Flag("hasExtraInfo")) ExpectExtras(chain, hop);
             return hop.Request is not null;
@@ -142,6 +148,7 @@ public sealed class DeveloperNetworkLog
                 current.Priority = message.Text("newPriority") ?? current.Priority;
                 break;
             case "Network.loadingFinished":
+                current.ResponseId = id;
                 current.Ended = message.Number("timestamp");
                 current.Bytes = message.Number("encodedDataLength") ?? current.Bytes;
                 break;
@@ -165,8 +172,21 @@ public sealed class DeveloperNetworkLog
         return chain;
     }
 
+    private static string? InitiatorUrl(JsonElement initiator)
+    {
+        if (initiator.Text("url") is { Length: > 0 } url) return url;
+        for (var stack = initiator.Field("stack"); stack.ValueKind == JsonValueKind.Object; stack = stack.Field("parent"))
+            if (stack.Field("callFrames") is { ValueKind: JsonValueKind.Array } frames)
+                foreach (var frame in frames.EnumerateArray())
+                    if (frame.Text("url") is { Length: > 0 } source) return source;
+        return null;
+    }
+
     private static void ReadResponse(DeveloperNetworkRequest request, JsonElement response)
     {
+        request.RemoteAddress = response.Text("remoteIPAddress");
+        request.Timing = DeveloperResourceTiming.Read(response.Field("timing"));
+        request.Received = request.Timing?.Received;
         request.ResponseStatus = response.Integer("status");
         request.ResponseStatusText = response.Text("statusText");
         request.MimeType = response.Text("mimeType");

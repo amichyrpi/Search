@@ -6,6 +6,41 @@ namespace Search.Tests;
 
 public sealed class ExtensionSiteAccessTests
 {
+    [Theory]
+    [InlineData("""{"permissions":["nativeMessaging"]}""", "Can communicate", "Required APIs")]
+    [InlineData("""{"optional_permissions":["nativeMessaging"]}""", "May request permission", "Optional APIs")]
+    [InlineData("""{"permissions":["nativeMessaging"],"optional_permissions":["nativeMessaging"]}""", "Can communicate", "Required APIs")]
+    public void NativeMessagingReviewDistinguishesRequiredAndOptional(string manifest, string explanation, string group)
+    {
+        var summary = Parse(manifest).InstallSummary();
+        Assert.StartsWith(explanation, summary);
+        Assert.Contains(group + "  nativeMessaging", summary);
+        Assert.DoesNotContain("desktop apps", Parse("""{"permissions":["storage"],"optional_permissions":["tabs"]}""").InstallSummary());
+        Assert.Equal("No permissions listed", Parse("{}").InstallSummary());
+    }
+
+    [Fact]
+    public void LargeManifestsKeepEveryPermissionGroupAndDiscloseOmissions()
+    {
+        var manifest = JsonSerializer.Serialize(new
+        {
+            permissions = Enumerable.Range(1, 200).Select(index => "permission" + index),
+            host_permissions = Enumerable.Range(1, 200).Select(index => $"https://{index}.example.org/*").Append("<all_urls>"),
+            optional_permissions = new[] { "nativeMessaging" },
+            optional_host_permissions = new[] { "https://optional.example.org/*" },
+            content_scripts = new[] { new { matches = new[] { "https://example.org/" + new string('a', 500) } } }
+        });
+        var summary = Parse(manifest).InstallSummary();
+        Assert.Contains("Required APIs  permission1", summary);
+        Assert.Contains("Requested sites  <all_urls>", summary);
+        Assert.Contains("more)", summary);
+        Assert.Contains("Content scripts  https://example.org/", summary);
+        Assert.Contains("…", summary);
+        Assert.Contains("Optional APIs  nativeMessaging", summary);
+        Assert.Contains("Optional sites  https://optional.example.org/*", summary);
+        Assert.True(summary.Length < 1200);
+    }
+
     [Fact]
     public void SeparatesHostDeclarationsFromRequestedAndOptionalApis()
     {

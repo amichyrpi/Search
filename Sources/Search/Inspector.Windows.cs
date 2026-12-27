@@ -625,6 +625,7 @@ internal sealed partial class InspectorView : Border
 
     internal void Find(InspectorFind find, bool fromStart = false)
     {
+        if (tool == InspectorTool.Network && FindInNetworkResponse(find)) return;
         if (tool == InspectorTool.Sources)
         {
             FindSource(find);

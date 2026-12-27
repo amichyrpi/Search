@@ -195,6 +195,19 @@ internal static partial class SmokeTest
                         "Liquid Glass stretches in transit.");
                     await Task.Delay(580, token);
                     Check(Bounds(LivePill()) == Bounds(Find(blank)), "The glass settles exactly on the next tab.");
+                    win.Select(current, focus: false);
+                    await Layout(false);
+                    win.Width = 1080;
+                    await Layout(false);
+                    win.Width = 1040;
+                    await Layout(false);
+                    Check(LivePill().RenderTransform is TransformGroup retargeted &&
+                        retargeted.Children.OfType<ScaleTransform>().Count() == 1,
+                        "Resizing during a glide retargets a single travelling lens.");
+                    win.Select(blank, focus: false);
+                    await Layout(false);
+                    await Task.Delay(580, token);
+                    Check(Bounds(LivePill()) == Bounds(Find(blank)), "Retargeting during a resize finishes on the latest tab.");
                     p.InstantMotion = true;
                     win.Select(current, focus: false);
                     await Layout(false);
