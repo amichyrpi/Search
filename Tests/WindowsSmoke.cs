@@ -404,6 +404,8 @@ internal static partial class SmokeTest
             await ExerciseFloatingAddress(window, app, timeout.Token);
             await ExerciseAddressLineLaunch(window, app, baseUrl, timeout.Token);
             ExerciseAddressPasteMenu();
+            ExerciseAddressDragOut();
+            await ExerciseStartTabPaste(app, baseUrl, timeout.Token);
             await ExerciseAddressFieldVisuals(window, app, baseUrl, timeout.Token);
             await ExerciseSuggestedPlaces(window, app, baseUrl, timeout.Token);
             await ExerciseLittleWindows(window, app, baseUrl, timeout.Token);

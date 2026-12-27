@@ -241,7 +241,7 @@ let package = Package(
                       "DeveloperLite.WindowsTests.cs", "DeveloperLiteTests.cs", "ExtensionSiteAccess.WindowsTests.cs",
                       "ExtensionSiteAccessTests.cs", "ExtensionSiteGrantTests.cs", "ExtensionSitePatternsTests.cs",
                       "Proxy.WindowsTests.cs", "ProxyTests.cs", "SideBar.WindowsTests.cs",
-                      "PasteAndGo.WindowsTests.cs", "AddressField.WindowsTests.cs", "AtRest.WindowsTests.cs", "AtRestTests.cs",
+                      "AddressDragOutTests.WindowsTests.cs", "PasteAndGo.WindowsTests.cs", "AddressField.WindowsTests.cs", "AtRest.WindowsTests.cs", "AtRestTests.cs",
                       "BookmarkNativeMenu.WindowsTests.cs", "ConsumerPrivacy.WindowsTests.cs", "ShieldSettings.WindowsTests.cs",
                       "HistoryCache.WindowsTests.cs", "Screenshots.WindowsTests.cs",
                       "SettingsParity.WindowsTests.cs", "SuggestionRowWordsTests.cs", "TabBar.WindowsTests.cs",

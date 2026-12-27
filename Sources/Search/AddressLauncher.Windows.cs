@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
@@ -55,6 +56,58 @@ internal static class AddressFieldMenu
             Encoding.Unicode.GetString(bytes.ToArray()).TrimEnd('\0'),
         _ => null
     };
+
+    internal static DataObject? DraggedLink(Uri? address, string? title)
+    {
+        if (address is not { IsAbsoluteUri: true, Scheme: "https" or "http" } || address.Host.Length == 0) return null;
+        var url = Address.ForCopy(address);
+        var data = LinkData(address);
+        // Supply Explorer a virtual Internet Shortcut. Cancelling leaves no file
+        // or browsing record on disk, including when dragging from a private tab.
+        var contents = Encoding.ASCII.GetBytes("[InternetShortcut]\r\nURL=" + url + "\r\n");
+        var name = ShortcutName(title, address.IdnHost);
+        var descriptor = new MemoryStream();
+        using (var writer = new BinaryWriter(descriptor, Encoding.Unicode, leaveOpen: true))
+        {
+            writer.Write(1);                    // FILEGROUPDESCRIPTORW.cItems
+            writer.Write(0x04 | 0x40);          // FD_ATTRIBUTES | FD_FILESIZE
+            writer.Write(new byte[32]);         // clsid, sizel, pointl
+            writer.Write((int)FileAttributes.Normal);
+            writer.Write(new byte[24]);         // creation, access and write times
+            writer.Write(0);                    // nFileSizeHigh
+            writer.Write(contents.Length);
+            writer.Write(Encoding.Unicode.GetBytes(name.PadRight(260, '\0')));
+        }
+        descriptor.Position = 0;
+        data.SetData("FileGroupDescriptorW", descriptor, autoConvert: false);
+        data.SetData("FileContents", new MemoryStream(contents, writable: false), autoConvert: false);
+        return data;
+    }
+
+    private static string ShortcutName(string? title, string host)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var text = Address.Clean(title ?? "").Trim().TrimEnd('.', ' ');
+        if (text.Length == 0) text = host;
+        var name = new StringBuilder();
+        var bytes = 0;
+        var elements = StringInfo.GetTextElementEnumerator(text);
+        while (elements.MoveNext())
+        {
+            var part = elements.GetTextElement();
+            if (part.IndexOfAny(invalid) >= 0) part = "-";
+            bytes += Encoding.UTF8.GetByteCount(part);
+            if (bytes > 255 || name.Length + part.Length > 193) break;
+            name.Append(part);
+        }
+        var stem = name.ToString().TrimEnd('.', ' ');
+        if (stem.Length == 0) stem = "Website";
+        var first = stem.Split('.')[0].TrimEnd().ToUpperInvariant();
+        if (first is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
+            first.Length == 4 && first[..3] is "COM" or "LPT" && "0123456789¹²³".Contains(first[3]))
+            stem = "_" + stem;
+        return stem + ".url";
+    }
 
     internal static DataObject LinkData(Uri address)
     {
@@ -163,7 +216,7 @@ internal sealed partial class BrowserWindow
         internal void Refresh()
         {
             var url = owner.RestAddress(Target);
-            address = url == null ? Address.Blank : Address.WithoutCredentials(url).AbsoluteUri;
+            address = url == null ? Address.Blank : Address.ForCopy(url);
             web = url?.Scheme is "http" or "https";
             siteOnly = web && !owner.Prefs.ShowFullAddress;
             var usePill = AddressLine.Look(siteOnly, owner.ArcColumn, inColumn) == AddressLine.Style.Pill;
@@ -263,8 +316,8 @@ internal sealed partial class BrowserWindow
                 Math.Abs(at.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
             dragFrom = null;
             ReleaseMouseCapture();
-            var data = AddressFieldMenu.LinkData(new Uri(address));
-            DragDrop.DoDragDrop(this, data, DragDropEffects.Copy | DragDropEffects.Link);
+            if (AddressFieldMenu.DraggedLink(new Uri(address), Target?.OwnTitle) is { } data)
+                DragDrop.DoDragDrop(this, data, DragDropEffects.Copy | DragDropEffects.Link);
         }
 
         private static Button IconButton(string glyph, string title, Action run)

@@ -9,6 +9,8 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
+    internal Func<IDataObject?> AddressClipboard { get; set; } = Clipboard.GetDataObject;
+
     private CancellationTokenSource? addressLookup;
     private ListBox? addressOffers;
     private bool switchMode;
@@ -172,7 +174,7 @@ internal sealed partial class BrowserWindow
         {
             if (switchMode && Active?.Url != Address.Blank) launching = true;
             CommitAddress(Address.ForCopy(target));
-        });
+        }, () => AddressClipboard());
         var stack = new StackPanel();
         addressStack = stack;
         var editor = new DockPanel { LastChildFill = true };

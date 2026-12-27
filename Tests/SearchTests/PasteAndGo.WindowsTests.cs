@@ -2,6 +2,41 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseStartTabPaste(App app, string origin, CancellationToken token)
+    {
+        var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
+        var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
+        var url = origin + "/address-paste?from=menu#place";
+        try
+        {
+            window.ShowInTaskbar = false;
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.Left = window.Top = -30000;
+            window.Show();
+            var blank = window.Active!;
+            var count = space.Tabs.Count;
+            window.AddressClipboard = () => new DataObject(DataFormats.UnicodeText, url);
+            window.Activate();
+            window.FocusAddress(true);
+            await Idle(window, token);
+            var editor = AddressEditor(window);
+            editor.Text = "q";
+            var menu = editor.ContextMenu;
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            var item = menu.Items.OfType<MenuItem>().Single(entry => Equals(entry.Header, "Paste and Go"));
+            Check(item.Visibility == Visibility.Visible && editor.Text == "q" && blank.Url == Address.Blank,
+                $"Opening the start tab menu leaves the draft in place (active={window.IsActive}, focus={editor.IsKeyboardFocused}).");
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(window.Active == blank && blank.Url == url && blank.Draft == "" && space.Tabs.Count == count,
+                "Paste and Go replaces the draft in the same start tab.");
+            await WaitFor(window.GetPage(blank), url, token);
+        }
+        finally
+        {
+            window.CloseRequested();
+        }
+    }
+
     private static void ExerciseAddressPasteMenu()
     {
         var editor = new TextBox { Text = "q" };
