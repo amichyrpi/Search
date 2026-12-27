@@ -2111,6 +2111,10 @@
     "Tests/SearchTests/PasteAndGoTests.swift": [
       "Verified",
       "PasteAndGo.WindowsTests.cs verifies menu visibility, keyboard focus, a replaced clipboard, native URL data, normal Paste and navigation in the same live start tab. AddressTests.cs checks invalid clipboard destinations."
+    ],
+    "Tests/SearchTests/AddressDeleteLineTests.swift": [
+      "Verified",
+      "AddressDeleteLineTests.WindowsTests.cs checks deletion up to the caret in the live address editor. LauncherTests.cs and ReturnTakesTopTests.cs check the shortcut and retained suffix."
     ]
   },
   "settings": {
@@ -2491,8 +2495,8 @@
       "Engine password saving, general autofill and browser-provided WebAuthn behavior are available. Search's custom UI and tests remain."
     ],
     "passwords.fill": [
-      "Partial",
-      "SignInSettings.WindowsTests.cs and PasswordProof.WindowsTests.cs check the persisted switch, dependent controls, revoked pending fills, multiple accounts and same-origin HTTPS checks. Inline suggestions remain."
+      "Verified",
+      "SignInSettings.WindowsTests.cs and PasswordProof.WindowsTests.cs verify persisted settings, real field clicks, multiple same-origin accounts in a native picker, a single fill without submission, proof denial and revocation when fields or preferences change."
     ],
     "contacts.fill": [
       "Partial",
@@ -2512,7 +2516,7 @@
     ],
     "privacy.clickIDs": [
       "Partial",
-      "ConsumerPrivacy.WindowsTests.cs checks redirects, private tabs, campaign tags, POST and fragments. AddressTests.cs checks escapes and signed links for Copy Clean Link. Windows uses a fixed list."
+      "ConsumerPrivacy.WindowsTests.cs checks link, POST and redirect targets at a loopback server and preserves POST body and referrer. AddressTests.cs checks signed links, escapes, campaign tags and fragments. The 27 local rules cannot track live WebPrivacy updates."
     ],
     "privacy.gpc": [
       "Partial",
@@ -3252,7 +3256,7 @@
     ],
     "passwords.generate": [
       "Partial",
-      "StrongPasswords.WindowsTests.cs selects the native WebView2 edit-menu command, verifies paired fields and checks disabled, private, origin, pattern, hidden and replaced-field cases. Inline offers and provider-specific gating differ."
+      "StrongPasswords.WindowsTests.cs exercises inline and WebView2 edit-menu suggestions, paired signup and password changes, saving and filling gates, stale offers, private tabs and unsafe forms. The Windows generator uses WebView2 save offers. Live acceptance by the password provider remains unverified."
     ],
     "autocorrect": [
       "Partial",

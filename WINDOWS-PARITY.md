@@ -11,9 +11,9 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Scope | Verified | Partial | Open | macOS only | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
 | Swift application, build, and plugin files | 64 | 174 | 237 | 12 | 50.1% | 13.5% |
-| Swift regression and test support files | 168 | 100 | 255 | 10 | 51.2% | 32.1% |
-| All v1.0.30 Swift files | 232 | 274 | 492 | 22 | 50.7% | 23.2% |
-| v1.0.30 Settings index | 252 | 30 | 0 | 9 | 100.0% | 89.4% |
+| Swift regression and test support files | 169 | 100 | 254 | 10 | 51.4% | 32.3% |
+| All v1.0.30 Swift files | 233 | 274 | 491 | 22 | 50.8% | 23.3% |
+| v1.0.30 Settings index | 253 | 29 | 0 | 9 | 100.0% | 89.7% |
 | User-facing features | 19 | 30 | 0 | 1 | 100.0% | 38.8% |
 
 ## Swift file coverage by target
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 166 | 99 | 246 | 10 | 51.9% | 32.5% |
+| Tests/SearchTests | 167 | 99 | 245 | 10 | 52.1% | 32.7% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -105,7 +105,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | extensions | 0 | 1 | 0 | 1 | 100.0% | 0.0% |
 | general | 14 | 5 | 0 | 3 | 100.0% | 73.7% |
 | keyboard | 23 | 2 | 0 | 0 | 100.0% | 92.0% |
-| passwords | 1 | 8 | 0 | 3 | 100.0% | 11.1% |
+| passwords | 2 | 7 | 0 | 3 | 100.0% | 22.2% |
 | privacy | 8 | 3 | 0 | 0 | 100.0% | 72.7% |
 | spaces | 44 | 1 | 0 | 0 | 100.0% | 97.8% |
 | tabs | 50 | 0 | 0 | 0 | 100.0% | 100.0% |
@@ -334,19 +334,19 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Shared sign-ins | spaces | `signins.manage` | Verified | 100% | The manager and Share This Sign-In switch use the same profile choices. SharedSignIns.WindowsTests.cs and SharedSignInsSettings.WindowsTests.cs check active and inactive spaces, conflicts, private exclusion, sign-out, stopping and separation. |
 | Your passwords | passwords | `passwords.open` | Verified | 100% | SavedPasswords.WindowsTests.cs opens the all-sites manager, searches synthetic entries and exercises protected actions. SignInSettings.WindowsTests.cs checks Windows-protected storage. Live Hello is tracked separately. |
 | Offer to save passwords | passwords | `passwords.save` | Partial | 0% | Engine password saving, general autofill and browser-provided WebAuthn behavior are available. Search's custom UI and tests remain. |
-| Fill in sign-ins | passwords | `passwords.fill` | Partial | 0% | SignInSettings.WindowsTests.cs and PasswordProof.WindowsTests.cs check the persisted switch, dependent controls, revoked pending fills, multiple accounts and same-origin HTTPS checks. Inline suggestions remain. |
+| Fill in sign-ins | passwords | `passwords.fill` | Verified | 100% | SignInSettings.WindowsTests.cs and PasswordProof.WindowsTests.cs verify persisted settings, real field clicks, multiple same-origin accounts in a native picker, a single fill without submission, proof denial and revocation when fields or preferences change. |
 | Ask for Touch ID before filling | passwords | `passwords.fill.prove` | Partial | 0% | Require Windows Hello to fill Search logins gates Search's manual fill on Windows 11. PasswordProofTests.cs and PasswordProof.WindowsTests.cs check denials, reuse and invalidation with injected proof. Live Hello validation remains. |
 | Offer codes from Messages | passwords | `passwords.messages` | Partial | 0% | Offer codes from Messages enables Paste copied verification code for eligible HTTPS fields. MessageCodeTarget.WindowsTests.cs uses a synthetic clipboard. Copying from Phone Link is manual and direct OS suggestions remain. |
 | Offer passkeys | passwords | `passkeys` | Partial | 0% | Engine password saving, general autofill and browser-provided WebAuthn behavior are available. Search's custom UI and tests remain. |
 | Passwords from Apple's Passwords app | passwords | `passwords.apple` | macOS only | — | This setting controls an Apple-specific platform exclusion. |
-| Suggest strong passwords | passwords | `passwords.generate` | Partial | 0% | StrongPasswords.WindowsTests.cs selects the native WebView2 edit-menu command, verifies paired fields and checks disabled, private, origin, pattern, hidden and replaced-field cases. Inline offers and provider-specific gating differ. |
+| Suggest strong passwords | passwords | `passwords.generate` | Partial | 0% | StrongPasswords.WindowsTests.cs exercises inline and WebView2 edit-menu suggestions, paired signup and password changes, saving and filling gates, stale offers, private tabs and unsafe forms. The Windows generator uses WebView2 save offers. Live acceptance by the password provider remains unverified. |
 | Stay connected after Search quits | passwords | `passwords.apple.keep` | macOS only | — | This setting controls an Apple-specific platform exclusion. |
 | Save passwords to Apple Passwords | passwords | `passwords.apple.save` | macOS only | — | This setting controls an Apple-specific platform exclusion. |
 | Fill in your contact details | passwords | `contacts.fill` | Partial | 0% | Engine password saving, general autofill and browser-provided WebAuthn behavior are available. Search's custom UI and tests remain. |
 | Cards and addresses saved in Search | passwords | `cards.fill` | Partial | 0% | Engine password saving, general autofill and browser-provided WebAuthn behavior are available. Search's custom UI and tests remain. |
 | Block ads and trackers | privacy | `shield` | Partial | 0% | Live site panel changes, built-in and custom rules, paused sites and list status are covered by ShieldSettings.WindowsTests.cs and the filter suite. Media-specific policies and live HTTPS list redirects need coverage. |
 | Stop trackers following you between sites | privacy | `sites.keep` | Verified | 100% | Tracking.Windows.cs requests Balanced protection by default, Strict when enabled and Strict for private tabs. SessionCookiesTests.cs verifies WebView2 profile levels and live changes. |
-| Remove click trackers from links | privacy | `privacy.clickIDs` | Partial | 0% | ConsumerPrivacy.WindowsTests.cs checks redirects, private tabs, campaign tags, POST and fragments. AddressTests.cs checks escapes and signed links for Copy Clean Link. Windows uses a fixed list. |
+| Remove click trackers from links | privacy | `privacy.clickIDs` | Partial | 0% | ConsumerPrivacy.WindowsTests.cs checks link, POST and redirect targets at a loopback server and preserves POST body and referrer. AddressTests.cs checks signed links, escapes, campaign tags and fragments. The 27 local rules cannot track live WebPrivacy updates. |
 | Tell sites not to sell or share your data | privacy | `privacy.gpc` | Partial | 0% | ConsumerPrivacy.WindowsTests.cs checks redirects, workers' HTTP headers and the first script in a new cross-origin frame after a preference change, including panel reload. Worker JavaScript remains unverified. |
 | Try HTTPS first, and notice Wi-Fi sign-ins | privacy | `privacy.httpsFirst` | Verified | 100% | ConsumerPrivacy.WindowsTests.cs covers local and explicit schemes. The optional alias fixture exercised a real HTTPS upgrade and HTTP fallback, plus preservation of explicit HTTPS errors. |
 | Let sites ask to send notifications | privacy | `notifications.ask` | Verified | 100% | WebsitePopupTests.cs checks the enabled default, cancels the notification card and switches it off through Privacy. Further questions are denied without saving a site grant. |
@@ -913,7 +913,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/ActiveMarkDarkTests.swift](Tests/SearchTests/ActiveMarkDarkTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/AdWallsTests.swift](Tests/SearchTests/AdWallsTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/AddressCommandTests.swift](Tests/SearchTests/AddressCommandTests.swift) | Partial | 0% | AddressCommandTests.cs and the generated fuzzy tests cover exact, partial, alias and extension ranking. ReturnTakesTopTests.cs checks menu execution. ExtensionPopupSizingTests.cs launches a real action by name and label. Additional menu gates remain. |
-| [Tests/SearchTests/AddressDeleteLineTests.swift](Tests/SearchTests/AddressDeleteLineTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/AddressDeleteLineTests.swift](Tests/SearchTests/AddressDeleteLineTests.swift) | Verified | 100% | AddressDeleteLineTests.WindowsTests.cs checks deletion up to the caret in the live address editor. LauncherTests.cs and ReturnTakesTopTests.cs check the shortcut and retained suffix. |
 | [Tests/SearchTests/AddressDragOutTests.swift](Tests/SearchTests/AddressDragOutTests.swift) | Verified | 100% | AddressDragOutTests.WindowsTests.cs reads URL text and an Explorer Internet Shortcut through OLE, checking the suggested name, full destination, grapheme and byte limits, credential removal and non-web exclusions. |
 | [Tests/SearchTests/AddressLineLaunchTests.swift](Tests/SearchTests/AddressLineLaunchTests.swift) | Verified | 100% | AddressLineLaunchTests.cs covers command and click behavior, hidden and folded layouts, float and draft transitions and Unicode copy. ReturnTakesTopTests.cs checks that Ctrl+Enter bypasses an open tab suggestion. |
 | [Tests/SearchTests/AddressTests.swift](Tests/SearchTests/AddressTests.swift) | Partial | 0% | AddressTests.cs, WindowsSmoke.cs and ReturnTakesTopTests.cs check typed files, rejection rules, chip priority, protocol filtering, Unicode display and copying. A real symlink needs Windows link privileges. Handler selection uses test doubles. |
