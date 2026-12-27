@@ -267,7 +267,7 @@ internal sealed class PrivacyNavigation
         // A redirect retains WebView2's own navigation, including its referrer and history entry.
         // Only a matching top-level GET can be redirected. POSTs and subframes keep their request.
         args.Response = runtime.CreateWebResourceResponse(null, TemporaryRedirect, "Temporary Redirect",
-            $"Location: {target.AbsoluteUri}\r\nCache-Control: no-store");
+            $"Location: {Address.ForCopy(target)}\r\nCache-Control: no-store");
         if (upgraded != null) redirectToHTTPS = (document.Id, new(upgraded, clean, SyntheticRedirect: true));
         return true;
     }
@@ -356,7 +356,7 @@ internal sealed partial class TabPage
 
         // The retry bypasses Go so the original HTTP URL cannot be upgraded again.
         pending = fallback;
-        core.Navigate(pending.AbsoluteUri);
+        core.Navigate(Address.ForCopy(pending));
         return true;
     }
 }

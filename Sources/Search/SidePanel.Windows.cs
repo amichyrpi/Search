@@ -394,7 +394,7 @@ internal sealed partial class BrowserWindow
                     var failure = args.IsSuccess ? NavigationFailure.Other : WindowsCaptivePortal.WebFailure(args.WebErrorStatus);
                     if (privacyNavigation.Complete(args.NavigationId, pending, args.HttpStatusCode, failure) is { } fallback)
                     {
-                        Run(current => current.Navigate(fallback.AbsoluteUri));
+                        Run(current => current.Navigate(Address.ForCopy(fallback)));
                         return;
                     }
                     if (args.IsSuccess)
@@ -430,7 +430,7 @@ internal sealed partial class BrowserWindow
         private bool SendsPrivacySignal() => owner.Prefs.GlobalPrivacyControl;
 
         private void Navigate(Uri target) => RunNavigation(core =>
-            core.Navigate(privacyNavigation.Prepare(Address.Reachable(target), owner.Prefs).AbsoluteUri));
+            core.Navigate(Address.ForCopy(privacyNavigation.Prepare(Address.Reachable(target), owner.Prefs))));
 
         private async void RunNavigation(Action<CoreWebView2> navigate)
         {

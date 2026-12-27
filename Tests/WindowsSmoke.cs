@@ -403,6 +403,7 @@ internal static partial class SmokeTest
             await ExerciseRoutingVisuals(window, app, baseUrl, timeout.Token);
             await ExerciseFloatingAddress(window, app, timeout.Token);
             await ExerciseAddressLineLaunch(window, app, baseUrl, timeout.Token);
+            ExerciseAddressPasteMenu();
             await ExerciseAddressFieldVisuals(window, app, baseUrl, timeout.Token);
             await ExerciseSuggestedPlaces(window, app, baseUrl, timeout.Token);
             await ExerciseLittleWindows(window, app, baseUrl, timeout.Token);

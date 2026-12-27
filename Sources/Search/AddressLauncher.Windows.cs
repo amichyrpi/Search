@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
 using System.Windows.Data;
@@ -5,6 +6,64 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 
 namespace Search.Windows;
+
+internal static class AddressFieldMenu
+{
+    private const string InternetShortcut = "UniformResourceLocatorW";
+
+    internal static void Attach(TextBox field, Func<bool> isCurrent, Action<Uri> go, Func<IDataObject?>? read = null)
+    {
+        var menu = SearchMenu.Create();
+        var pasteAndGo = new MenuItem { Header = "Paste and Go", Visibility = Visibility.Collapsed };
+        menu.Opened += (_, _) => pasteAndGo.Visibility =
+            Target() != null ? Visibility.Visible : Visibility.Collapsed;
+        pasteAndGo.Click += (_, _) =>
+        {
+            if (Target() is { } target) go(target);
+        };
+        foreach (var command in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
+            menu.Items.Add(new MenuItem { Command = command, CommandTarget = field });
+        menu.Items.Add(pasteAndGo);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem { Command = ApplicationCommands.SelectAll, CommandTarget = field });
+        field.ContextMenu = menu;
+
+        Uri? Target()
+        {
+            if (!isCurrent() || FocusManager.GetFocusedElement(FocusManager.GetFocusScope(field)) != field)
+                return null;
+            return Address.Pasted(Read(read ?? Clipboard.GetDataObject, preferLink: true));
+        }
+    }
+
+    internal static string? Read(Func<IDataObject?> read, bool preferLink)
+    {
+        try
+        {
+            var data = read();
+            if (data == null) return null;
+            if (preferLink && ReadLink(data) is { } link) return link;
+            return data.GetData(DataFormats.UnicodeText) as string ?? ReadLink(data);
+        }
+        catch (ExternalException) { return null; }
+    }
+
+    private static string? ReadLink(IDataObject data) => data.GetData(InternetShortcut, autoConvert: false) switch
+    {
+        string address => address.TrimEnd('\0'),
+        MemoryStream bytes when bytes.Length is > 0 and <= 8192 && bytes.Length % 2 == 0 =>
+            Encoding.Unicode.GetString(bytes.ToArray()).TrimEnd('\0'),
+        _ => null
+    };
+
+    internal static DataObject LinkData(Uri address)
+    {
+        var url = Address.ForCopy(address);
+        var data = new DataObject(DataFormats.UnicodeText, url);
+        data.SetData(InternetShortcut, new MemoryStream(Encoding.Unicode.GetBytes(url + "\0"), writable: false));
+        return data;
+    }
+}
 
 internal sealed partial class BrowserWindow
 {
@@ -204,10 +263,7 @@ internal sealed partial class BrowserWindow
                 Math.Abs(at.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
             dragFrom = null;
             ReleaseMouseCapture();
-            var url = Address.WithoutCredentials(new Uri(address)).AbsoluteUri;
-            var data = new DataObject(DataFormats.UnicodeText, url);
-            using var internetShortcut = new MemoryStream(Encoding.Unicode.GetBytes(url + "\0"), writable: false);
-            data.SetData("UniformResourceLocatorW", internetShortcut);
+            var data = AddressFieldMenu.LinkData(new Uri(address));
             DragDrop.DoDragDrop(this, data, DragDropEffects.Copy | DragDropEffects.Link);
         }
 

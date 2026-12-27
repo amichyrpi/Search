@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Search.Core;
@@ -80,22 +81,25 @@ public static partial class Address
     }
 
     public static Uri WithoutCredentials(Uri url) =>
-        url.UserInfo.Length == 0 ? url : new UriBuilder(url) { UserName = "", Password = "" }.Uri;
+        url.UserInfo.Length == 0 ? url : new UriBuilder(url)
+        {
+            UserName = "", Password = "", Query = EscapedQuery(url)
+        }.Uri;
 
-    public static Uri? Pasted(string value)
+    public static Uri? Pasted(string? value)
     {
-        var text = value.Trim();
-        return !DirectionAndControl().IsMatch(text) && TryNavigate(text, out var address) &&
+        var text = value?.Trim();
+        return text != null && !DirectionAndControl().IsMatch(text) && TryNavigate(text, out var address) &&
             address.Scheme is "http" or "https" ? address : null;
     }
 
     public static Uri Reachable(Uri url)
     {
         if (url.Scheme is not ("http" or "https")) return url;
-        if (url.Host == "0.0.0.0") return new UriBuilder(url) { Host = "localhost" }.Uri;
+        if (url.Host == "0.0.0.0") return new UriBuilder(url) { Host = "localhost", Query = EscapedQuery(url) }.Uri;
         if (url.Host == "youtube.com" && url.IsDefaultPort &&
             !url.OriginalString.Split(new[] { "://" }, 2, StringSplitOptions.None)[^1].Split('/', '?', '#')[0].Contains(':'))
-            return new UriBuilder(url) { Scheme = "https", Host = "www.youtube.com", Port = -1 }.Uri;
+            return new UriBuilder(url) { Scheme = "https", Host = "www.youtube.com", Port = -1, Query = EscapedQuery(url) }.Uri;
         return url;
     }
 
@@ -123,17 +127,21 @@ public static partial class Address
             return Canonical(exact, out url);
         }
 
-        if (text.Contains("://") || text.Any(char.IsWhiteSpace) || text.Contains('@') ||
-            !Uri.TryCreate(text.StartsWith("//", StringComparison.Ordinal) ? "https:" + text : "https://" + text,
-                UriKind.Absolute, out var guessed) || guessed.UserInfo.Length > 0)
+        var hostAndPath = text.StartsWith("//", StringComparison.Ordinal) ? text[2..] : text;
+        var authority = hostAndPath.Split('/', '?', '#')[0];
+        if (text.Contains("://") || text.Any(char.IsWhiteSpace) || authority.Contains('@') ||
+            !Uri.TryCreate("https://" + hostAndPath, UriKind.Absolute, out var guessed) || guessed.UserInfo.Length > 0)
             return false;
 
         string host;
         try { host = guessed.IdnHost.TrimEnd('.'); }
         catch (UriFormatException) { return false; }
+        // System.Uri expands shorthand IPv4, including numeric words such as "1.2.3".
+        if (guessed.HostNameType == UriHostNameType.IPv4 &&
+            !authority.Split(':')[0].Equals(guessed.Host, StringComparison.Ordinal))
+            return false;
         if (IsLocal(host))
-            return Canonical(new UriBuilder(guessed) { Scheme = "http", Port = guessed.IsDefaultPort ? -1 : guessed.Port }.Uri,
-                out url);
+            return Uri.TryCreate("http://" + hostAndPath, UriKind.Absolute, out var local) && Canonical(local, out url);
         if (IPAddress.TryParse(host.Trim('[', ']'), out _))
         {
             url = guessed;
@@ -162,7 +170,7 @@ public static partial class Address
             try { host = new IdnMapping { UseStd3AsciiRules = true }.GetAscii(input.Host); }
             catch (ArgumentException) { return false; }
         }
-        url = new UriBuilder(input) { Host = host }.Uri;
+        url = new UriBuilder(input) { Host = host, Query = EscapedQuery(input) }.Uri;
         return true;
     }
 
@@ -177,7 +185,7 @@ public static partial class Address
         var start = link.Scheme.Length + 3;
         if (!full.AsSpan(start).StartsWith(ascii, StringComparison.OrdinalIgnoreCase)) return Clean(full);
         var shown = full[..start] + host + full[(start + ascii.Length)..];
-        return Clean(TryNavigate(shown, out var back) && back.AbsoluteUri == full ? shown : full);
+        return Clean(TryNavigate(shown, out var back) && ForCopy(back) == full ? shown : full);
     }
 
     public static string Editable(Uri page)
@@ -187,7 +195,7 @@ public static partial class Address
         var shorter = shown[(page.Scheme.Length + 3)..];
         if (page.PathAndQuery == "/" && page.Fragment.Length == 0) shorter = shorter.TrimEnd('/');
         if (!TryNavigate(shorter, out var destination)) return shown;
-        return destination.AbsoluteUri == ForCopy(page) ? shorter : shown;
+        return ForCopy(destination) == ForCopy(page) ? shorter : shown;
     }
 
     public static string Pretty(string url)
@@ -208,7 +216,29 @@ public static partial class Address
     public static string ForCopy(Uri address)
     {
         var safe = WithoutCredentials(address);
-        return safe.Scheme is "http" or "https" ? new UriBuilder(safe) { Host = safe.IdnHost }.Uri.AbsoluteUri : safe.AbsoluteUri;
+        if (safe.Scheme is not ("http" or "https")) return safe.AbsoluteUri;
+        var link = new UriBuilder(safe) { Host = safe.IdnHost }.Uri;
+        return link.GetLeftPart(UriPartial.Path) + EscapedQuery(address) + link.Fragment;
+    }
+
+    internal static string EscapedQuery(Uri address)
+    {
+        if (address.Query.Length == 0 || !address.IsWellFormedOriginalString()) return address.Query;
+        // Preserve valid escapes such as %41 in already encoded query text.
+        var original = address.OriginalString.AsSpan();
+        var begin = original.IndexOfAny('?', '#');
+        if (begin < 0 || original[begin] != '?') return address.Query;
+        var query = original[begin..];
+        var end = query.IndexOf('#');
+        if (end >= 0) query = query[..end];
+        if (!query.ContainsAnyExceptInRange('!', '~')) return query.ToString();
+        var escaped = new StringBuilder(query.Length);
+        foreach (var rune in query.EnumerateRunes())
+        {
+            if (rune.IsAscii) escaped.Append((char)rune.Value);
+            else escaped.Append(Uri.EscapeDataString(rune.ToString()));
+        }
+        return escaped.ToString();
     }
 
     private static bool IsLocal(string host)

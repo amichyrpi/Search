@@ -600,14 +600,14 @@ internal sealed partial class BrowserWindow : Window
         if (target.AbsoluteUri == Address.Downloads) { OpenDownloadsTab(); return; }
         if (target.AbsoluteUri == Address.History) { ShowLibrary(LibraryPage.History); return; }
         if (target.AbsoluteUri == Address.Passwords) { OpenPasswords(); return; }
-        if (Address.IsInternal(Active?.Url)) { OpenTab(target.AbsoluteUri, guess: guess); return; }
+        if (Address.IsInternal(Active?.Url)) { OpenTab(Address.ForCopy(target), guess: guess); return; }
         if (Active is { } current && NavigateMarkdown(current, target)) return;
         DismissOverlay();
         var tab = Active ?? browser.Open();
         TakeLiveTwin(tab);
         if (guess != null) MarkHTTPSGuess(tab, guess);
         tab.Draft = "";
-        tab.Url = Address.WithoutCredentials(target).AbsoluteUri;
+        tab.Url = Address.ForCopy(target);
         tab.Title = MarkdownFileName(tab.Url);
         Draw();
         if (ActivePage is { } engine) engine.Navigate(Address.WithoutCredentials(target));

@@ -354,7 +354,7 @@ internal sealed partial class BrowserWindow
             case "copy": CopyTabAddresses(); break;
             case "tabs.copyMarkdown": CopyMarkdownLink(target?.Tab); break;
             case "edit.copyCleanLink": CopyTabAddresses(target?.Tab, true); break;
-            case "paste": if (Clipboard.ContainsText()) SubmitAddress(Clipboard.GetText(), false); break;
+            case "paste": PasteAddressOrText(); break;
             case "preferences": OpenSettings(); break;
             case "help.feedback": WriteFeedback(); break;
             case "passwords": OpenPasswordsTab(); break;
@@ -380,6 +380,20 @@ internal sealed partial class BrowserWindow
             case "print": (target?.Core ?? CurrentMarkdown?.PreviewCore)?.ShowPrintUI(CoreWebView2PrintDialogKind.System); break;
             case "zoomIn": case "zoomOut": case "zoomReset": ZoomCommand(id); break;
         }
+    }
+
+    private void PasteAddressOrText()
+    {
+        if (Keyboard.FocusedElement is UIElement editor &&
+            editor is System.Windows.Controls.Primitives.TextBoxBase or PasswordBox)
+        {
+            ApplicationCommands.Paste.Execute(null, editor);
+            return;
+        }
+        var text = AddressFieldMenu.Read(Clipboard.GetDataObject, preferLink: false);
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var destination = Address.Destination(text, Prefs.Engine, Library.SiteSearches);
+        CommitAddress(Address.ForCopy(destination), guess: HTTPSGuess.WasGuessed(text, destination) ? destination : null);
     }
 
     private readonly record struct NavigationState(bool Back, bool Forward, bool Loading, bool ReloadEnabled, bool FromOrigin);

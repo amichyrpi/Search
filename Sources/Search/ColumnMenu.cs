@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows.Automation;
 using System.Windows.Controls.Primitives;
 
@@ -24,39 +22,22 @@ internal sealed partial class BrowserWindow
             }
             args.Handled = true;
             if (!interactive)
-                Design.ShowMenu(region, MakeColumnMenu(strip, ReadColumnClipboard()), PlacementMode.MousePoint);
+                Design.ShowMenu(region, MakeColumnMenu(strip,
+                    () => AddressFieldMenu.Read(Clipboard.GetDataObject, preferLink: true)), PlacementMode.MousePoint);
         };
-    }
-
-    private static string? ReadColumnClipboard()
-    {
-        try
-        {
-            if (Clipboard.GetText() is { Length: > 0 } text) return text;
-            return Clipboard.GetData("UniformResourceLocatorW") switch
-            {
-                string address => address.TrimEnd('\0'),
-                MemoryStream bytes when bytes.Length <= 8192 => Encoding.Unicode.GetString(bytes.ToArray()).TrimEnd('\0'),
-                _ => null
-            };
-        }
-        catch (ExternalException) { return null; }
     }
 
     internal static Uri? ColumnPasteTarget(string? text)
     {
         text = text?.Trim();
-        if (string.IsNullOrEmpty(text) || text.Length >= 4096 ||
-            text.Any(char.IsWhiteSpace) || text.Any(char.IsControl)) return null;
-        if (Uri.TryCreate(text, UriKind.Absolute, out var exact) && exact.Scheme is "http" or "https" &&
-            exact.Host.Length > 0 && exact.UserInfo.Length == 0) return exact;
-        if (!text.Contains('.') || text.StartsWith('.') || text.EndsWith('.')) return null;
-        if (!Address.TryNavigate(text, out var address) ||
-            address.Scheme is not ("http" or "https") || !address.Host.Contains('.')) return null;
-        return address;
+        if (text is not { Length: > 0 and < 4096 }) return null;
+        var target = Address.Pasted(text);
+        if (target == null || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return target;
+        return target.IdnHost.Contains('.') && !text.StartsWith('.') && !text.EndsWith('.') ? target : null;
     }
 
-    internal ContextMenu MakeColumnMenu(bool strip, string? copied)
+    internal ContextMenu MakeColumnMenu(bool strip, Func<string?> readClipboard)
     {
         var reopen = Shortcuts.First(key => key.Id == "reopen");
         var commands = new List<(string, Action?)>
@@ -69,10 +50,14 @@ internal sealed partial class BrowserWindow
             commands.Add(("New Folder", () => CreatePinFolder()));
             commands.Add(("New Live Folder…", () => AskForFeed()));
         }
-        if (ColumnPasteTarget(copied) is { } address)
+        if (ColumnPasteTarget(readClipboard()) != null)
         {
             commands.Add(("", null));
-            commands.Add(("Paste and Go", () => OpenTab(address.AbsoluteUri)));
+            commands.Add(("Paste and Go", () =>
+            {
+                if (!closed && ColumnPasteTarget(readClipboard()) is { } address)
+                    OpenTab(Address.ForCopy(address));
+            }));
         }
         commands.Add(("", null));
         if (!strip)

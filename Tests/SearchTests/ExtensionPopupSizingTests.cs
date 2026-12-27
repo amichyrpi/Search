@@ -49,7 +49,9 @@ internal static partial class SmokeTest
             var offered = offers.Items.Cast<ListBoxItem>().Single(row => AutomationProperties.GetName(row) == "Open " + name);
             Check(offers.Items.IndexOf(offered) > 0 && !offered.IsSelected,
                 "The action title and extension name match together below the web search.");
-            offers.SelectedItem = offered;
+            AddressEditor(window).Text = "> viol fixt";
+            var command = offers.Items.Cast<ListBoxItem>().Single(row => AutomationProperties.GetName(row) == "Open " + name);
+            Check(command.IsSelected, "The explicit address command palette selects the installed extension action.");
             window.AddressKey(Key.Enter);
             await Until(() => window.OpenExtensionPopup?.Control.CoreWebView2?.Source?.EndsWith("/popup.html") == true,
                 "The selected command runs the extension before its button is pinned.");

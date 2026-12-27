@@ -8,7 +8,8 @@ internal static partial class SmokeTest
     private static async Task ExerciseColumnMenu(App app, string origin, CancellationToken token)
     {
         Check(BrowserWindow.ColumnPasteTarget(" example.test/docs ")?.AbsoluteUri == "https://example.test/docs" &&
-            BrowserWindow.ColumnPasteTarget(origin)?.AbsoluteUri.TrimEnd('/') == origin,
+            BrowserWindow.ColumnPasteTarget(origin)?.AbsoluteUri.TrimEnd('/') == origin &&
+            BrowserWindow.ColumnPasteTarget("https://example.test/file.")?.AbsoluteUri == "https://example.test/file.",
             "The empty-area menu pastes complete URLs and bare domains.");
         foreach (var value in new[] { "", "text with a dot.example", "localhost", ".example.test", "file:///C:/test", "javascript:alert(1)", "https://user:pass@example.test/" })
             Check(BrowserWindow.ColumnPasteTarget(value) == null, "The column menu does not offer a search or local-file paste.");
@@ -30,8 +31,9 @@ internal static partial class SmokeTest
         try
         {
             await Idle(window, token);
-            var menu = window.MakeColumnMenu(strip: false, copied: origin + "/column-menu");
-            var strip = window.MakeColumnMenu(strip: true, copied: "words to search");
+            var copied = origin + "/column-menu";
+            var menu = window.MakeColumnMenu(strip: false, () => copied);
+            var strip = window.MakeColumnMenu(strip: true, () => "words to search");
             string[] Labels(ContextMenu value) => value.Items.OfType<MenuItem>().Select(item => (string)item.Header).ToArray();
             Check(Labels(menu).Contains("New Folder") && Labels(menu).Contains("New Live Folder…") &&
                 Labels(menu).Contains("Sidebar Settings…") && Labels(menu).Contains("Convert “Research” to Folder…"),
@@ -45,6 +47,11 @@ internal static partial class SmokeTest
                     AutomationProperties.GetAutomationId(anchor) == "EmptySidebarMenu"),
                 "The rendered sidebar retains a context menu entry point.");
             var paste = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Paste and Go"));
+            var before = window.Active;
+            copied = "words to search";
+            paste.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(window.Active == before, "A stale clipboard offer leaves the current tab in place.");
+            copied = origin + "/column-menu";
             paste.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var tab = window.Active!;
             Check(tab.Url == origin + "/column-menu", "Paste and Go opens the address in a new foreground tab.");

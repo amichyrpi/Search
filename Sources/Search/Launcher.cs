@@ -88,7 +88,6 @@ internal sealed class Launcher : Window
     private readonly TextBlock placeholder;
     private readonly Border field;
     private readonly Border list;
-    private readonly MenuItem pasteAndGo;
     private readonly TranslateTransform shake = new();
     private readonly record struct Offer(string Preview, Action Choose);
     private static readonly Lazy<ControlTemplate> RowFace = new(MakeRowFace);
@@ -191,19 +190,7 @@ internal sealed class Launcher : Window
         AutomationProperties.SetAutomationId(list, "LauncherSuggestions");
         panel.Children.Add(list);
 
-        pasteAndGo = new MenuItem { Header = "Paste and Go" };
-        pasteAndGo.Click += (_, _) =>
-        {
-            if (ClipboardTarget() is { } target) Go(target.AbsoluteUri);
-        };
-        var menu = SearchMenu.Create();
-        foreach (var command in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
-            menu.Items.Add(new MenuItem { Command = command, CommandTarget = input });
-        menu.Items.Add(pasteAndGo);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(new MenuItem { Command = ApplicationCommands.SelectAll, CommandTarget = input });
-        input.ContextMenu = menu;
-        input.ContextMenuOpening += (_, _) => pasteAndGo.IsEnabled = ClipboardTarget() != null;
+        AddressFieldMenu.Attach(input, () => !closing && IsActive, target => Go(Address.ForCopy(target)));
         input.TextChanged += (_, _) =>
         {
             if (syncing) return;
@@ -241,19 +228,13 @@ internal sealed class Launcher : Window
         };
         Deactivated += (_, _) =>
         {
-            if (!closing && !menu.IsOpen) Dismiss(false);
+            if (!closing && input.ContextMenu.IsOpen == false) Dismiss(false);
         };
         Closing += (_, _) => closing = true;
         Type(draft);
     }
 
     internal void RefreshLook() => Design.Apply(this, app.Prefs.Look);
-
-    private static Uri? ClipboardTarget()
-    {
-        try { return Address.TryNavigate(Clipboard.GetText(), out var target) ? target : null; }
-        catch (COMException) { return null; }
-    }
 
     internal void Type(string text)
     {

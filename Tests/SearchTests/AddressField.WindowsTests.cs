@@ -101,6 +101,12 @@ internal static partial class SmokeTest
             input.Text = "show bookmarks bar";
             Check(Labels().Contains("Hide Bookmarks Bar") && !Labels().Contains("Show Bookmarks Bar"),
                 "The live title follows the menu and the previous wording still finds it.");
+            input.Text = "privacy";
+            Check(Array.IndexOf(Labels(), "Privacy Settings") > 0 && rows.SelectedIndex == -1,
+                "A Settings page suggestion follows search results and waits for selection.");
+            input.Text = "> privacy settings";
+            Check(Labels().FirstOrDefault() == "Privacy Settings" && rows.SelectedIndex == 0,
+                "The explicit address command palette can select the same Settings page.");
             input.Text = ">";
             await Idle(window, token);
             var viewport = VisualChildren(rows).OfType<ScrollViewer>().Single();

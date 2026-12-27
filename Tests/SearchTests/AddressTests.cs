@@ -138,6 +138,29 @@ public sealed class AddressFieldTests
         Assert.Null(Address.Pasted(credentials.OriginalString));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("words to look up")]
+    [InlineData("todo")]
+    [InlineData("1.2.3")]
+    [InlineData("name@example.test")]
+    [InlineData("search://settings")]
+    [InlineData("file:///W:/temp/file")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("about:blank")]
+    [InlineData("https:///path")]
+    [InlineData("https://example.test\nhttps://other.test")]
+    [InlineData("https://example.test and words")]
+    public void PasteAndGoRequiresOneWebAddress(string? text) => Assert.Null(Address.Pasted(text));
+
+    [Theory]
+    [InlineData(" \r\nexample.test/path?q=go#here\n", "https://example.test/path?q=go#here")]
+    [InlineData("example.test/@user?to=mail@example.test", "https://example.test/@user?to=mail@example.test")]
+    [InlineData("münchen.local:443/p?q=%41#here", "http://xn--mnchen-3ya.local:443/p?q=%41#here")]
+    [InlineData("https://日本語.jp/p?q=%41&name=光#here", "https://xn--wgv71a119e.jp/p?q=%41&name=%E5%85%89#here")]
+    public void PasteAndGoKeepsTheWholeWebDestination(string text, string expected) =>
+        Assert.Equal(expected, Address.ForCopy(Assert.IsType<Uri>(Address.Pasted(text))));
+
     [Fact]
     public void InternationalLinkCleanupKeepsTheOriginalPathAndRemainingQuerySpelling()
     {
@@ -150,6 +173,7 @@ public sealed class AddressFieldTests
             Address.ForCopy(Shield.CleanLink(address)));
         var signed = Address.Pasted(start + "gclid=click&%73ignature=abc#section")!;
         Assert.Same(signed, Shield.CleanLink(signed));
+        Assert.Same(signed, Shield.RemoveClickIdentifiers(signed));
         Assert.Equal("https://xn--r8jz45g.jp:8443/a%2Fb?#section",
             Address.ForCopy(Shield.RemoveClickIdentifiers(Address.Pasted(start + "gclid=click&#section")!)));
     }
@@ -162,6 +186,7 @@ public sealed class AddressFieldTests
     [InlineData("https://youtu.be/abc?si=XyZ&t=30", "https://youtu.be/abc?t=30")]
     [InlineData("https://www.youtube.com/watch?v=abc&si=XyZ", "https://www.youtube.com/watch?v=abc")]
     [InlineData("https://open.spotify.com/track/1?si=abc", "https://open.spotify.com/track/1")]
+    [InlineData("https://open.spotify.com./track/1?si=abc", "https://open.spotify.com./track/1")]
     public void CleanLinkOnlyRemovesTheReleaseTrackingFields(string raw, string expected) =>
         Assert.Equal(expected, Address.ForCopy(Shield.CleanLink(new Uri(raw))));
 
@@ -174,6 +199,20 @@ public sealed class AddressFieldTests
         "https://xn--r8jz45g.jp:8443/p?value=%41")]
     public void CleanClipboardTextKeepsTheOriginalQueryEscapes(string raw, string expected) =>
         Assert.Equal(expected, Shield.CleanLinkForCopy(new Uri(raw)));
+
+    [Fact]
+    public void PlainCopyAndNavigationKeepOriginalQueryEscapesOnInternationalLinks()
+    {
+        const string query = "gclid=click&value=%41&other=a+b&mark=%7e&utm_medium=share";
+        const string host = "xn--r8jz45g.jp";
+        var url = Assert.IsType<Uri>(Address.Pasted("http://例え.jp/doc?" + query + "#section"));
+        Assert.Equal("http://" + host + "/doc?" + query + "#section", Address.ForCopy(url));
+        Assert.Equal("http://例え.jp/doc?" + query + "#section", Address.Editable(url));
+        var clean = Shield.RemoveClickIdentifiers(url);
+        var upgraded = Assert.IsType<Uri>(HTTPSFirst.Upgrade(clean, enabled: true));
+        Assert.Equal("https://" + host + "/doc?value=%41&other=a+b&mark=%7e&utm_medium=share#section",
+            Address.ForCopy(upgraded));
+    }
 
     [Theory]
     [InlineData("https://example.com/")]

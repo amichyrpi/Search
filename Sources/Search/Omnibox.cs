@@ -168,7 +168,11 @@ internal sealed partial class BrowserWindow
                 args.DataObject.SetData(DataFormats.Text, original);
             }
         });
-        AddAddressContextMenu(box);
+        AddressFieldMenu.Attach(box, () => address == box && IsActive, target =>
+        {
+            if (switchMode && Active?.Url != Address.Blank) launching = true;
+            CommitAddress(Address.ForCopy(target));
+        });
         var stack = new StackPanel();
         addressStack = stack;
         var editor = new DockPanel { LastChildFill = true };
@@ -297,35 +301,6 @@ internal sealed partial class BrowserWindow
         AutomationProperties.SetItemStatus(address, addressPrompt.Text);
     }
 
-    private void AddAddressContextMenu(TextBox box)
-    {
-        var menu = SearchMenu.Create();
-        var pasteAndGo = new MenuItem { Header = "Paste and Go" };
-        menu.Opened += (_, _) => pasteAndGo.Visibility =
-            address == box && ClipboardAddress() != null ? Visibility.Visible : Visibility.Collapsed;
-        pasteAndGo.Click += (_, _) =>
-        {
-            if (address != box || ClipboardAddress() is not { } target) return;
-            if (switchMode && Active?.Url != Address.Blank) launching = true;
-            CommitAddress(target.AbsoluteUri);
-        };
-        foreach (var command in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
-            menu.Items.Add(new MenuItem { Command = command, CommandTarget = box });
-        menu.Items.Add(pasteAndGo);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(new MenuItem { Command = ApplicationCommands.SelectAll, CommandTarget = box });
-        box.ContextMenu = menu;
-
-        static Uri? ClipboardAddress()
-        {
-            try
-            {
-                return Address.Pasted(Clipboard.GetText());
-            }
-            catch (System.Runtime.InteropServices.COMException) { return null; }
-        }
-    }
-
     internal bool AddressKey(Key key, ModifierKeys modifiers = ModifierKeys.None)
     {
         if (address is not { } box || addressOffers is not { } offers) return false;
@@ -414,7 +389,7 @@ internal sealed partial class BrowserWindow
         }
         var destination = forceSearch ? Address.Resolve(value, Prefs.Engine, true) :
             Address.Destination(value, Prefs.Engine, Library.SiteSearches);
-        CommitAddress(destination.AbsoluteUri, aside,
+        CommitAddress(Address.ForCopy(destination), aside,
             !forceSearch && HTTPSGuess.WasGuessed(value, destination) ? destination : null, front);
         (peek ?? ActivePage)?.FocusPage();
     }
@@ -516,12 +491,13 @@ internal sealed partial class BrowserWindow
             }
             if (!switchMode && Prefs.AddressBarCommands && text.TrimStart().StartsWith('>'))
             {
-                var terms = Fuzzy.Words(text.TrimStart()[1..].Trim());
-                var commands = AddressMenuEntries().Select(command => (Command: command,
+                var query = text.TrimStart()[1..].Trim();
+                var terms = Fuzzy.Words(query);
+                var commands = AddressMenuEntries().Concat(AddressSettingsEntries()).Select(command => (Command: command,
                         Rank: AddressCommands.MenuRank(terms, command.Title, command.Id, command.Keywords)))
-                    .Where(item => item.Rank >= 0).OrderByDescending(item => item.Rank).Take(12)
+                    .Where(item => item.Rank >= 0).OrderByDescending(item => item.Rank)
                     .Select(item => AddressCommandOffer(item.Command));
-                SetOffers(commands, selectFirst: true);
+                SetOffers(commands.Concat(ExtensionAddressOffers(query)).Take(12), selectFirst: true);
                 return;
             }
             if (switchMode)
@@ -746,25 +722,27 @@ internal sealed partial class BrowserWindow
             if (exact is not null) items.Insert(0, offer); else items.Add(offer);
         }
         var commands = AddressMenuEntries().Where(command => !AddressCommands.RepresentsAlias(command.Id, known?.Id));
-        var pages = WpfSettings.PageNames.Select(page => new AddressMenuEntry("", page + " Settings", () => ShowSettingsCategory(page)));
-        items.AddRange(AddressCommands.Listed(text, commands.Concat(pages), item => item.Title, item => item.Id,
+        items.AddRange(AddressCommands.Listed(text, commands.Concat(AddressSettingsEntries()), item => item.Title, item => item.Id,
             keywords: item => item.Keywords).Select(AddressCommandOffer));
-        if (ExtensionButtonsVisible)
-        {
-            var library = CurrentExtensions;
-            foreach (var (id, entry) in AddressCommands.Extensions(text, library.ExtensionPages))
-            {
-                items.Add(new Offer("Open " + entry.Name, "", () =>
-                {
-                    if (!ExtensionButtonsVisible || CurrentExtensions != library || !entry.Enabled ||
-                        !ReferenceEquals(entry, library.ExtensionPages.GetValueOrDefault(id))) return;
-                    launching = false;
-                    DismissOverlay();
-                    OpenExtension(id, entry, null);
-                }, OfferKind.Extension));
-            }
-        }
+        items.AddRange(ExtensionAddressOffers(text));
+    }
 
+    private IEnumerable<AddressMenuEntry> AddressSettingsEntries() =>
+        WpfSettings.PageNames.Select(page => new AddressMenuEntry("", page + " Settings", () => ShowSettingsCategory(page)));
+
+    private IEnumerable<Offer> ExtensionAddressOffers(string text)
+    {
+        if (!ExtensionButtonsVisible) yield break;
+        var library = CurrentExtensions;
+        foreach (var (id, entry) in AddressCommands.Extensions(text, library.ExtensionPages))
+        {
+            yield return new Offer("Open " + entry.Name, "", () =>
+            {
+                if (!ExtensionButtonsVisible || CurrentExtensions != library || !entry.Enabled ||
+                    !ReferenceEquals(entry, library.ExtensionPages.GetValueOrDefault(id))) return;
+                RunAddressCommand(() => OpenExtension(id, entry, null));
+            }, OfferKind.Extension);
+        }
     }
 
     private Offer AddressCommandOffer(AddressMenuEntry command) => new(command.Title, command.Shortcut,

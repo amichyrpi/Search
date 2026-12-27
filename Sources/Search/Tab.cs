@@ -476,7 +476,7 @@ internal sealed partial class TabPage : IDisposable
             await UpdateDocumentScript();
             if (Core != core || navigation != issuedNavigation || pending == null) return;
         }
-        core.Navigate(pending.AbsoluteUri);
+        core.Navigate(Address.ForCopy(pending));
     }
 
     private void NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
@@ -598,7 +598,7 @@ internal sealed partial class TabPage : IDisposable
     {
         if (Source is { } url && Address.IsWebContent(url))
         {
-            Tab.Url = Address.WithoutCredentials(url).AbsoluteUri;
+            Tab.Url = Address.ForCopy(url);
             owner.PageChanged(this);
         }
     }

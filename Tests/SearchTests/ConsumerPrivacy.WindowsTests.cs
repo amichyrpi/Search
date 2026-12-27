@@ -91,6 +91,15 @@ internal static partial class SmokeTest
             Check(await page.Execute("privacyRequest.target === " + JsonSerializer.Serialize("/privacy-redirected" + cleaned)) == "true",
                 "An HTTP redirect reaches its destination without the ad-click identifier.");
 
+            const string escaped = "/privacy-escapes?keep=%41&mark=%7e&utm_source=campaign";
+            page.Navigate(new Uri(origin + escaped + "&gclid=click#section"));
+            await WaitForDocumentCheck(page, "window.privacyRequest?.target === " + JsonSerializer.Serialize(escaped),
+                "The HTTP request keeps the spelling of escaped values when a click ID is stripped.", token);
+            const string signed = "/privacy-signed?gclid=click&%73ignature=abc&keep=%41";
+            page.Navigate(new Uri(origin + signed));
+            await WaitForDocumentCheck(page, "window.privacyRequest?.target === " + JsonSerializer.Serialize(signed),
+                "Tracking cleanup leaves a signed request's query intact.", token);
+
             prefs.GlobalPrivacyControl = prefs.StripTracking = prefs.TriesHTTPSFirst = false;
             window.RefreshPreferences();
             await Signal(page, enabled: true);
