@@ -464,11 +464,11 @@ public sealed partial class Workspace
 public sealed partial class Browser
 {
     private sealed record SplitTabState(Tab Tab, Guid? Group, bool Pinned, bool Listed, string? SharedHome, Guid? SharedId,
-        string? Home, string? PinTitle, string? Letter, string? Name, bool PutDown, DateTimeOffset? LetGo,
+        Guid? LivePinId, string? Home, string? PinTitle, string? Letter, string? Name, bool PutDown, DateTimeOffset? LetGo,
         DateTimeOffset LastUsed)
     {
         internal static SplitTabState Of(Tab tab) => new(tab, tab.GroupId, tab.Pinned, tab.PinnedAsRow,
-            tab.SharedPinUrl, tab.SharedPinId, tab.PinHome, tab.PinTitle, tab.PinLetter, tab.Name, tab.PutDown, tab.LetGo,
+            tab.SharedPinUrl, tab.SharedPinId, tab.LivePinId, tab.PinHome, tab.PinTitle, tab.PinLetter, tab.Name, tab.PutDown, tab.LetGo,
             tab.LastUsed);
 
         internal void Restore()
@@ -478,6 +478,7 @@ public sealed partial class Browser
             Tab.PinnedAsRow = Listed;
             Tab.SharedPinUrl = SharedHome;
             Tab.SharedPinId = SharedId;
+            Tab.LivePinId = LivePinId;
             Tab.PinHome = Home;
             Tab.PinTitle = PinTitle;
             Tab.PinLetter = Letter;

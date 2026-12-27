@@ -13,6 +13,8 @@ public static class PinIconHome
         asleep && (!pinned || !restored || dimWaitingPins);
 
     public static bool ShowsClose(bool pinned, bool asleep, bool deletes) => !pinned || !asleep || deletes;
+
+    public static string CloseGlyph(bool pinned, bool deletes) => pinned && !deletes ? "minus" : "xmark";
 }
 
 public sealed partial class Browser
@@ -124,10 +126,12 @@ public sealed partial class Browser
         {
             Url = home, Name = tab.Name, Title = tab.PinTitle, PinTitle = tab.PinTitle, PinLetter = tab.PinLetter,
             PinHome = tab.PinHome, SharedPinUrl = tab.SharedPinUrl, SharedPinId = tab.SharedPinId, Pinned = tab.Pinned,
+            LivePinId = tab.Pinned ? tab.LivePinId ?? tab.Id : tab.LivePinId,
             PinnedAsRow = tab.PinnedAsRow, GroupId = tab.GroupId
         };
         Space.Tabs[Space.Tabs.IndexOf(tab)] = replacement;
         tab.SetPin(false);
+        tab.SharedPinId = null;
         tab.Name = null;
         Space.Tabs.Insert(Space.Tabs.FindLastIndex(item => item.IsPin) + 1, tab);
         return replacement;

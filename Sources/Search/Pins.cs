@@ -463,7 +463,8 @@ internal sealed partial class BrowserWindow
 
         void Locate(DragEventArgs args, bool drop)
         {
-            if (DraggedTab(args) is not { } moved || moved.Private || moved.SharedPinUrl != null || Address.IsInternal(moved.Url))
+            if (DraggedTab(args) is not { } moved || moved.Private || moved.SharedPinUrl != null ||
+                !moved.Pinned && Address.IsInternal(moved.Url))
             {
                 Clear();
                 return;

@@ -269,6 +269,15 @@ internal sealed partial class App : Application
             PageZoom.Migrate(session, Prefs, Library);
         }
         session ??= NewTwinWindowSession();
+        if (session == null && NextRegularWindow()?.ActiveProfileSpace is { } source &&
+            source.Tabs.Any(tab => tab.Pinned && !tab.Private))
+        {
+            var space = source.CopyWindowPins();
+            var blank = new Tab();
+            space.Tabs.Add(blank);
+            space.ActiveId = blank.Id;
+            session = new WindowSession { SpaceId = space.Id, Spaces = [space] };
+        }
         var window = new BrowserWindow(this, session ?? new WindowSession());
         windows.Add(window);
         if (Prefs.MirrorsTabs) Dispatcher.BeginInvoke(window.JoinTwins);

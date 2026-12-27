@@ -24,6 +24,41 @@ public sealed partial class Tab
     };
 }
 
+public sealed partial class Workspace
+{
+    public Workspace CopyWindowPins(Tab? except = null)
+    {
+        var row = new Workspace
+        {
+            Id = Id, Name = Name, Profile = Profile, Color = Color, SeparateSignIns = SeparateSignIns,
+            Icon = Icon, Gradient = Gradient, Strength = Strength, DefaultTwinSpace = DefaultTwinSpace,
+            LandHere = [.. LandHere],
+            Groups = Groups.Where(group => group.PinFolder).Select(group => new TabGroup
+            {
+                Id = group.Id, ParentId = group.ParentId, Name = group.Name, PinFolder = true,
+                Collapsed = group.Collapsed, FolderColour = group.FolderColour, FeedUrl = group.FeedUrl,
+                Items = group.Items?.ToList()
+            }).ToList()
+        };
+        var copiedIds = new Dictionary<Guid, Guid>();
+        foreach (var tab in Tabs.Where(tab => tab != except && tab.Pinned && !tab.Private))
+        {
+            var copy = tab.CopyWindowPin();
+            row.Tabs.Add(copy);
+            copiedIds.Add(tab.Id, copy.Id);
+        }
+        foreach (var split in Splits)
+        {
+            var kept = split.Where(copiedIds.ContainsKey).ToArray();
+            if (kept.Length < 2) continue;
+            var ids = kept.Select(id => copiedIds[id]).ToArray();
+            row.Splits.Add(ids.ToList());
+            row.SetSplitShape(ShapeFor(kept) with { Tabs = ids });
+        }
+        return row;
+    }
+}
+
 public sealed partial class Browser
 {
     public bool HidesPins => !Session.PrivateWindow && Session.Pinless;
@@ -62,35 +97,13 @@ public sealed partial class Browser
     public WindowSession NewWindowRecord(Tab moving, bool regular)
     {
         var keepsPins = regular && !Session.PrivateWindow;
-        var row = new Workspace
+        var row = keepsPins ? Space.CopyWindowPins(moving) : new Workspace
         {
             Id = Space.Id, Name = Space.Name, Profile = Space.Profile, Color = Space.Color, SeparateSignIns = Space.SeparateSignIns,
-            Icon = Space.Icon, Gradient = Space.Gradient, Strength = Space.Strength, DefaultTwinSpace = Space.DefaultTwinSpace,
-            Tabs = [moving], ActiveId = moving.Id
+            Icon = Space.Icon, Gradient = Space.Gradient, Strength = Space.Strength, DefaultTwinSpace = Space.DefaultTwinSpace
         };
-        if (keepsPins)
-        {
-            // Keep the space's pins available even when the new window hides them.
-            // Each window owns its tab rows and any live page attached to them.
-            var pins = Space.Tabs.Where(tab => tab != moving && tab.Pinned && !tab.Private)
-                .Select(tab => (Original: tab.Id, Copy: tab.CopyWindowPin())).ToArray();
-            row.Tabs.InsertRange(0, pins.Select(pin => pin.Copy));
-            row.Groups = Space.Groups.Where(group => group.PinFolder).Select(group => new TabGroup
-            {
-                Id = group.Id, ParentId = group.ParentId, Name = group.Name, PinFolder = true,
-                Collapsed = group.Collapsed, FolderColour = group.FolderColour, FeedUrl = group.FeedUrl,
-                Items = group.Items?.ToList()
-            }).ToList();
-            var copiedIds = pins.ToDictionary(pin => pin.Original, pin => pin.Copy.Id);
-            foreach (var split in Space.Splits)
-            {
-                var kept = split.Where(copiedIds.ContainsKey).ToArray();
-                if (kept.Length < 2) continue;
-                var ids = kept.Select(id => copiedIds[id]).ToArray();
-                row.Splits.Add(ids.ToList());
-                row.SetSplitShape(Space.ShapeFor(kept) with { Tabs = ids });
-            }
-        }
+        row.Tabs.Add(moving);
+        row.ActiveId = moving.Id;
         return new WindowSession
         {
             MovingTab = true, PrivateWindow = Session.PrivateWindow,

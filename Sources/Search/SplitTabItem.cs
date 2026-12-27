@@ -235,7 +235,7 @@ internal sealed partial class BrowserWindow
             return false;
         var members = ids.Select(id => browser.Space.Tabs.Find(item => item.Id == id)).OfType<Tab>().ToArray();
         if (members.Length != ids.Count || members.Any(item => item.IsPin != tab.IsPin || item.GroupId != tab.GroupId ||
-            item.Private != tab.Private || item.PutDown || listedPin && (!item.IsPin || !item.PinnedAsRow))) return false;
+            item.Private != tab.Private || !listedPin && item.PutDown || listedPin && !item.PinnedAsRow)) return false;
         if (members[0] != tab) return true;
         var across = top || !icons && Prefs.SplitsInOneLine;
         var run = new UniformGrid { Rows = across ? 1 : members.Length, Columns = across ? members.Length : 1 };

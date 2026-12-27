@@ -53,9 +53,14 @@ public sealed partial class Tab
     public void SetPin(bool pinned, bool row = false, Guid? group = null)
     {
         PinTitle = pinned ? PinTitle ?? Title : null;
-        if (!pinned)
+        if (pinned)
+        {
+            if (!Pinned) LivePinId ??= SharedPinId ?? Guid.NewGuid();
+        }
+        else
         {
             PinLetter = null;
+            LivePinId = null;
             PutDown = false;
         }
         PinHome = pinned ? PinHome ?? SharedPinUrl ?? Url : null;

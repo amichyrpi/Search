@@ -38,6 +38,8 @@ public sealed class PinRowCrossTests
         Assert.Equal(loose.Id, restored.Active!.Id);
         var row = restored.Space.Tabs.Single(tab => tab.Id == left.Id);
         Assert.Equal([left.Id, right.Id], restored.PinUnit(row).Select(member => member.Id));
+        Assert.Equal("minus", PinIconHome.CloseGlyph(row.IsPin, deletes: false));
+        Assert.Equal("xmark", PinIconHome.CloseGlyph(row.IsPin, deletes: true));
         restored.Select(row);
         Assert.Equal([left.Id, right.Id], restored.Space.Panes);
         restored.DeletePin(row);

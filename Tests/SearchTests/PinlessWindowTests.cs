@@ -93,16 +93,14 @@ public sealed class PinlessWindowTests
         prefs.TabsOutPinless = pinless;
         var second = browser.Space.Tabs.Single(tab => tab.PinnedAsRow);
         Assert.True(browser.Split(first, second));
-        var sourceSplit = Assert.Single(browser.Space.Splits);
         var record = browser.NewWindowRecord(loose, regular: true);
         var reopened = new Browser(record, prefs);
         reopened.Restore();
         var pins = reopened.Space.Tabs.Where(tab => tab.Pinned).ToArray();
         Assert.Equal(pinless, reopened.HidesPins);
-        Assert.Equal([first.Id, second.Id], pins.Select(pin => pin.LivePinId));
+        Assert.Equal([first.LivePinId ?? first.Id, second.LivePinId ?? second.Id], pins.Select(pin => pin.LivePinId));
         Assert.All(pins, pin => Assert.DoesNotContain(pin, browser.Space.Tabs));
-        Assert.Equal(sourceSplit, Assert.Single(reopened.Space.Splits)
-            .Select(id => pins.Single(pin => pin.Id == id).LivePinId!.Value));
+        Assert.Equal(pins.Select(pin => pin.Id), Assert.Single(reopened.Space.Splits));
         Assert.Same(loose, reopened.Active);
         Assert.DoesNotContain(browser.NewWindowRecord(loose, regular: false).Spaces[0].Tabs, tab => tab.IsPin);
     }

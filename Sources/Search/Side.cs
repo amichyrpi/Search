@@ -1051,7 +1051,7 @@ internal sealed partial class BrowserWindow
         if (!compact && !openedIcon)
         {
             var delete = tab.Pinned && Prefs.PinCrossDeletes;
-            var glyph = tab.IsPin && !delete ? "minus" : "xmark";
+            var glyph = PinIconHome.CloseGlyph(tab.IsPin, delete);
             var closeName = (delete ? "Delete pin " : "Close ") + tab.Label;
             var canClose = PinIconHome.ShowsClose(tab.IsPin, !CanCloseTab(tab), delete);
             void Close() => CloseTab(tab, single: delete, deletePin: delete);
@@ -1079,6 +1079,7 @@ internal sealed partial class BrowserWindow
             else
             {
                 var close = Design.Button(Symbols.Draw(glyph, "Muted", 8), closeName, Close);
+                if (tab.IsPin && !delete) close.ToolTip = "Put down pin";
                 close.Visibility = canClose ? Visibility.Visible : Visibility.Collapsed;
                 close.Width = 20;
                 close.MinHeight = 19;

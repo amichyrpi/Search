@@ -63,18 +63,7 @@ internal sealed partial class App
         var from = source ?? (front is { CanMirrorTabs: true } current ? current : TwinWindows.LastOrDefault());
         if (from == null) return null;
         FlushTwins();
-        var spaces = from.SpaceRows.Select(space => new Workspace
-        {
-            Id = space.Id, Name = space.Name, Profile = space.Profile, Color = space.Color, Icon = space.Icon,
-            Gradient = space.Gradient, Strength = space.Strength, LandHere = [.. space.LandHere],
-            DefaultTwinSpace = space.DefaultTwinSpace, SeparateSignIns = space.SeparateSignIns,
-            Tabs = space.Tabs.Where(tab => tab.Pinned && !tab.Private).Select(tab => tab.CopyWindowPin()).ToList(),
-            Groups = space.Groups.Where(group => group.PinFolder).Select(group => new TabGroup
-            {
-                Id = group.Id, ParentId = group.ParentId, Name = group.Name, PinFolder = true,
-                FolderColour = group.FolderColour, FeedUrl = group.FeedUrl, Items = group.Items?.ToList()
-            }).ToList()
-        }).ToList();
+        var spaces = from.SpaceRows.Select(space => space.CopyWindowPins()).ToList();
         var active = spaces.Find(space => space.Id == from.TwinSpace.Id) ?? spaces[0];
         var blank = new Tab();
         active.Tabs.Add(blank);
