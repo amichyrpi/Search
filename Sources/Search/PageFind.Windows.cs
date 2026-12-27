@@ -128,6 +128,9 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
             options.SuppressDefaultFindDialog = true;
             options.ShouldHighlightAllMatches = true;
 
+            // The first native search after an iframe is removed can still
+            // see the previous frame tree. Retry a miss once after layout.
+            var retryDocument = !result.IsPdf;
             while (Current(request))
             {
                 native = search;
@@ -139,7 +142,8 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
                     pdfStartupDeadline = 0;
                     break;
                 }
-                if (pdfStartupDeadline is not { } deadline || Environment.TickCount64 >= deadline) break;
+                if (!retryDocument && (pdfStartupDeadline is not { } deadline || Environment.TickCount64 >= deadline)) break;
+                retryDocument = false;
 
                 // PDF navigation can finish before the viewer is ready for its first Find.
                 // Starting while it loads can leave the search at zero until restarted.
