@@ -581,9 +581,12 @@ internal sealed partial class BrowserWindow
         Set("RowText", arc ? Tint(.76, ink) : muted, "Muted");
         Set("QuietText", arc ? Tint(.68, ink) : faint, "Faint");
         Set("RowHoverText", Tint(arc ? .92 : .70, ink), "Ink");
+        Set("SpaceRestText", Tint(.55, ink), "Muted");
+        Set("SpaceHoverText", Tint(.88, ink), "Ink");
         Set("PinRest", arc ? Tint(dark ? .08 : .45, 255) : tile, "Tile");
         Set("PinLive", arc ? Tint(dark ? .18 : .92, 255) : live, "Wash");
         Set("PinHover", arc ? Tint(dark ? .14 : .72, 255) : wash, "Hover");
+        Set("PinHoverText", Tint(.70, ink), "Ink");
 
         Brush Shade(double light, double dim, double lightFrame, double darkFrame, double lightBold, double darkBold) =>
             Tint(bold ? dark ? darkBold : lightBold : frame ? dark ? darkFrame : lightFrame : dark ? dim : light);
@@ -717,7 +720,9 @@ internal sealed partial class BrowserWindow
                 arrow.Margin = new Thickness(0, 0, 3, 0);
                 label.Children.Add(arrow);
             }
-            label.Children.Add(Design.Text("Clear", "Muted", 11));
+            var title = Design.Text("Clear", "Muted", 11);
+            if (ArcColumn) title.FontWeight = FontWeights.Medium;
+            label.Children.Add(title);
             var clear = Design.Button(label, "Clear loose tabs", ClearLooseTabs, ArcColumn ? "Tile" : null);
             clear.Tag = new CornerRadius(5);
             clear.MinHeight = 0;
@@ -743,10 +748,10 @@ internal sealed partial class BrowserWindow
         return separator;
     }
 
-    private static void ApplyHoverInk(Button button, string key)
+    private static void ApplyHoverInk(Button button, string key, string hover = "RowHoverText")
     {
         // Only the quiet text changes. A close button inside the row keeps its own ink.
-        button.MouseEnter += (_, _) => button.Resources[key] = button.FindResource("RowHoverText");
+        button.MouseEnter += (_, _) => button.Resources[key] = button.FindResource(hover);
         button.MouseLeave += (_, _) => button.Resources.Remove(key);
     }
 
@@ -930,7 +935,10 @@ internal sealed partial class BrowserWindow
                 {
                     foreach (var member in rows.Where(row => browser.ShowInFoldedFolder(row, group, item =>
                                  web.GetValueOrDefault(item.Id)?.Core is { IsSuspended: false })))
-                        list.Children.Add(MakeTabRow(member, compact: icons, pinned: false, inGroup: true));
+                    {
+                        var row = MakeTabRow(member, compact: icons, pinned: false, inGroup: true);
+                        list.Children.Add(ArcColumn ? ArcFolderRow(row, depth + 1) : row);
+                    }
                 }
                 return;
             }
@@ -946,7 +954,7 @@ internal sealed partial class BrowserWindow
                     row.BorderBrush = new SolidColorBrush(accent);
                     row.BorderThickness = new Thickness(3, 0, 0, 0);
                 }
-                list.Children.Add(row);
+                list.Children.Add(ArcColumn && group.PinFolder ? ArcFolderRow(row, depth + 1) : row);
             }
             if (!horizontal && !icons && !group.PinFolder && Prefs.ShowGroupColourBelowTabs &&
                 group.FolderColour is > 0 && tabsByGroup[group.Id].Any() &&
@@ -1208,11 +1216,12 @@ internal sealed partial class BrowserWindow
                 button.MouseLeave += (_, _) => Dim(true);
             }
         }
-        if (pinned && !selected && !Prefs.HighContrastTabs && icon.Child is TextBlock)
+        if (pinned && !ArcColumn && !selected && !Prefs.HighContrastTabs && icon.Child is TextBlock)
             ApplyHoverInk(button, "Muted");
         if (pinned && live && PinSquareColours) ColourPin(button, icon);
-        if (titleActive && !listedTile && !top && !icons && !openedIcon && !SystemParameters.HighContrast &&
-            (ArcColumn || !pinned && browser.Space.Strength == SpaceStrength.Bold &&
+        if (ArcColumn && pinned) StyleArcPin(button, icon, live, picked, listedTile);
+        if (titleActive && !pinned && !top && !icons && !openedIcon && !SystemParameters.HighContrast &&
+            (ArcColumn || browser.Space.Strength == SpaceStrength.Bold &&
                 (browser.Space.Gradient is { Drawn.Length: >= 2 } || Paint(browser.Space.Color) != null)))
         {
             var dark = Design.IsDark(Prefs.Look);
@@ -1223,13 +1232,13 @@ internal sealed partial class BrowserWindow
                     fillLayer.Effect = new System.Windows.Media.Effects.DropShadowEffect
                     {
                         BlurRadius = arc ? 4 : 2, ShadowDepth = 1, Direction = 270,
-                        Opacity = !arc ? .12 : pinned ? dark ? .25 : .08 : dark ? .22 : .07
+                        Opacity = !arc ? .12 : dark ? .22 : .07
                     };
+                if (arc && !picked && button.Template.FindName("Edge", button) is Border edge)
+                    edge.BorderThickness = new Thickness(.5);
             };
-            if (arc && (!sidebarRow || !picked) && (!pinned || !Prefs.PinColours))
-                button.BorderBrush = new SolidColorBrush(pinned ?
-                    Color.FromArgb(dark ? (byte)41 : (byte)20, 255, 255, 255) :
-                    dark ? Color.FromArgb(31, 255, 255, 255) : Color.FromArgb(15, 0, 0, 0));
+            if (arc && !picked)
+                button.BorderBrush = new SolidColorBrush(dark ? Color.FromArgb(31, 255, 255, 255) : Color.FromArgb(15, 0, 0, 0));
         }
         button.HorizontalContentAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         button.Padding = compact ? new Thickness(4) : top || openedIcon ? new Thickness(inGroup ? 14 : 8, 1, 2, 1) :
@@ -1439,7 +1448,7 @@ internal sealed partial class BrowserWindow
     {
         var square = tile && !top && !icons && !OpeningIcons;
         var scale = square ? PinDrop.Square(Prefs, listed) : 34;
-        var size = tile ? ArcColumn && !listed ? Math.Min(21, scale * 19 / 34) : scale * 16 / 34 :
+        var size = tile ? ArcColumn ? Math.Min(21, scale * 19 / 34) : scale * 16 / 34 :
             top ? 15 : icons || OpeningIcons ? 16 : (Prefs.RoomyTabs ? 17 : 15) + (ArcColumn ? 1 : 0);
         var radius = size * .22;
         var badge = new Border

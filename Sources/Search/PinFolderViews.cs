@@ -115,7 +115,7 @@ internal sealed partial class BrowserWindow
     private Button MakeSectionHeading(TabGroup group, int depth, bool horizontal, bool compact, Tab? member)
     {
         var folder = group.PinFolder;
-        var arc = folder && !horizontal && Prefs.ArcSidebar;
+        var arc = folder && !horizontal && !compact && ArcColumn;
         var mark = Prefs.RoomyTabs ? 17 : 15;
         var titleSize = compact ? 9.5 : folder && Prefs.RoomyTabs ? 14 : 12.5;
         var title = new Grid();
@@ -171,7 +171,7 @@ internal sealed partial class BrowserWindow
         FrameworkElement? markIcon = null;
         if (folder && !compact)
         {
-            markIcon = DrawFolderMark(group, mark * (group.Collapsed && !group.IsLive ? 1 : arc ? .85 : .8));
+            markIcon = DrawFolderMark(group, mark * (arc ? .85 : group.Collapsed && !group.IsLive ? 1 : .8));
             var cell = new Grid { Width = mark, Margin = new Thickness(0, 0, arc ? 10 : 8, 0) };
             cell.Children.Add(markIcon);
             line.Children.Add(cell);
@@ -379,7 +379,7 @@ internal sealed partial class BrowserWindow
     {
         var tint = group.FolderColour is > 0 && !SystemParameters.HighContrast ?
             ParseColor(SpacePalette.Colour(group.FolderColour.Value)) : null;
-        var brush = tint.HasValue ? "SectionMark" : Prefs.HighContrastTabs || Prefs.ArcSidebar ? "Ink" : "Muted";
+        var brush = tint.HasValue ? "SectionMark" : Prefs.HighContrastTabs || ArcColumn ? "Ink" : "Muted";
 
         FrameworkElement icon;
         if (group.IsLive || !group.Collapsed)
@@ -399,15 +399,24 @@ internal sealed partial class BrowserWindow
         return icon;
     }
 
-    private static void AddFolderGuides(Grid surface, int depth, double mark)
+    private static void AddFolderGuides(Grid surface, int depth, double mark, double leading = 0)
     {
         for (var level = 0; level < depth; level++)
         {
-            var guide = new Border { Width = 1, Margin = new Thickness(mark / 2 + level * PinFolderIndent, 0, 0, 0),
+            var guide = new Border { Width = 1, Margin = new Thickness(leading + mark / 2 + level * PinFolderIndent, 0, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Left, Opacity = .7, IsHitTestVisible = false };
+            AutomationProperties.SetAutomationId(guide, "PinFolderGuide");
             Design.Use(guide, Border.BackgroundProperty, "Hairline");
             surface.Children.Insert(0, guide);
         }
+    }
+
+    private Grid ArcFolderRow(FrameworkElement row, int depth)
+    {
+        var wrap = new Grid { Margin = new Thickness(0, 0, 0, row.Margin.Bottom), Children = { row } };
+        row.Margin = new Thickness(depth * PinFolderIndent, 0, 0, 0);
+        AddFolderGuides(wrap, depth, Prefs.RoomyTabs ? 18 : 16, leading: 10);
+        return wrap;
     }
 
     private Button MakeFeedFolderRow(FeedItem post, Uri link, int depth, bool horizontal, bool compact)
@@ -417,15 +426,15 @@ internal sealed partial class BrowserWindow
         if (!compact)
         {
             var line = new DockPanel { Margin = new Thickness(horizontal ? 0 : depth * PinFolderIndent, 0, 0, 0) };
-            line.Children.Add(new Grid { Width = 15, Margin = new Thickness(0, 0, 8, 0), Children = { icon } });
+            line.Children.Add(new Grid { Width = 15, Margin = new Thickness(0, 0, ArcColumn ? 10 : 8, 0), Children = { icon } });
             line.Children.Add(Design.Text(post.Title, "Ink", Prefs.RoomyTabs ? 14 : 12.5));
             var surface = new Grid { Children = { line } };
-            if (!horizontal && Prefs.ArcSidebar) AddFolderGuides(surface, depth, Prefs.RoomyTabs ? 17 : 15);
+            if (!horizontal && ArcColumn) AddFolderGuides(surface, depth, Prefs.RoomyTabs ? 17 : 15);
             content = surface;
         }
         var row = Design.Button(content, post.Title, () => OpenTab(link.AbsoluteUri));
         row.ToolTip = compact ? post.Title : link.AbsoluteUri;
-        row.Tag = new CornerRadius(9);
+        row.Tag = new CornerRadius(ArcColumn ? 10 : 9);
         row.MinHeight = 0;
         row.Height = compact ? Metrics.iconTile : horizontal ? 28 : Prefs.RoomyTabs ? 36 : 28;
         row.Margin = horizontal ? new Thickness(0, 0, SectionRowGap, 0) : new Thickness(0, 0, 0, SectionRowGap);

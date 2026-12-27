@@ -1,7 +1,62 @@
+using System.Windows.Automation;
+
 namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
+    private static readonly Lazy<ControlTemplate> ArcPinTile = new(() =>
+        Design.ButtonTemplate(false, "PinHover", sidebar: true, hoverWash: false));
+
+    private void StyleArcPin(Button button, Border mark, bool live, bool picked, bool listed)
+    {
+        var coloured = live && PinSquareColours;
+        if (!live && !Prefs.HighContrastTabs && mark.Child is TextBlock)
+            ApplyHoverInk(button, "Muted", "PinHoverText");
+        if (!coloured)
+        {
+            button.Template = ArcPinTile.Value;
+            if (live) Design.Use(button, Control.BackgroundProperty, "PinLive");
+            else if (picked) Design.Use(button, Control.BackgroundProperty, "Wash");
+            else
+            {
+                void Rest()
+                {
+                    if (listed) button.Background = Brushes.Transparent;
+                    else Design.Use(button, Control.BackgroundProperty, "PinRest");
+                }
+                Rest();
+                button.MouseEnter += (_, _) => Design.Use(button, Control.BackgroundProperty, "PinHover");
+                button.MouseLeave += (_, _) => Rest();
+            }
+        }
+        if (picked)
+        {
+            AutomationProperties.SetItemStatus(button, "Selected");
+            var ink = ((Brush)FindResource("Ink")).Clone();
+            if (!SystemParameters.HighContrast) ink.Opacity = .35;
+            button.BorderBrush = ink;
+        }
+        if (SystemParameters.HighContrast) return;
+        var dark = Design.IsDark(Prefs.Look);
+        if (!picked && !coloured && (live || !listed))
+        {
+            button.BorderBrush = new SolidColorBrush(dark
+                ? Color.FromArgb(live ? (byte)41 : (byte)20, 255, 255, 255)
+                : Color.FromArgb(live ? (byte)20 : (byte)15, 0, 0, 0));
+            button.Loaded += (_, _) =>
+            {
+                if (button.Template.FindName("Edge", button) is Border edge) edge.BorderThickness = new Thickness(.5);
+            };
+        }
+        if (live)
+            button.Loaded += (_, _) =>
+            {
+                if (button.Template.FindName("Surface", button) is Border surface)
+                    surface.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                    { BlurRadius = 4, ShadowDepth = 1, Direction = 270, Opacity = dark ? .25 : .08 };
+            };
+    }
+
     private async void SleepDisplacedSharedPin(Tab tab)
     {
         // A space exchange finishes before any controller is hidden.
@@ -110,6 +165,8 @@ internal sealed partial class BrowserWindow
         if (!Prefs.ArcSidebar || top || icons) button.Width = icons ? 32 : Prefs.RoomyTabs ? 42 : 34;
         MarkKeptAwake(button, mark, shown, selected, square: true);
         if (live != null && live == Active && PinSquareColours) ColourPin(button, mark);
+        if (ArcColumn)
+            StyleArcPin(button, mark, live != null && live == Active, live != null && browser.Selection.Contains(live.Id), listed: false);
         if (top) SizeStripPin(button);
         if (OpeningIcons) ConfigureOpenedIconRow(button, shown, icon, live != null && live == Active, true);
         button.PreviewMouseLeftButtonDown += (_, args) =>
@@ -283,7 +340,9 @@ internal sealed partial class BrowserWindow
             Margin = new Thickness(0, 0, 0, listed ? Metrics.tabGap : ArcColumn ? 12 : 10), HorizontalAlignment = HorizontalAlignment.Stretch,
             AllowDrop = true, Background = Brushes.Transparent
         };
+        AutomationProperties.SetAutomationId(grid, listed ? "ListedPinGrid" : "PinGrid");
         var ghost = new Border { IsHitTestVisible = false, Opacity = .65, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(ghost, "PinDropSlot");
         Design.Use(ghost, Border.BackgroundProperty, "Hover");
         Design.Use(ghost, Border.BorderBrushProperty, "Muted");
         ghost.BorderThickness = new Thickness(1);
@@ -294,18 +353,36 @@ internal sealed partial class BrowserWindow
             grid.Children.Add(button);
         }
         grid.Children.Add(ghost);
+        Button? carried = null;
+        int? opening = null;
+
+        CornerRadius Corners(PinCell cell) => new(ArcColumn ? 12 : PinDrop.Radius(Prefs.PinCorner, Math.Min(cell.Width, cell.Height)));
+
+        static void Place(FrameworkElement tile, PinCell cell)
+        {
+            Canvas.SetLeft(tile, cell.X);
+            Canvas.SetTop(tile, cell.Y);
+            tile.Width = cell.Width;
+            tile.Height = cell.Height;
+        }
+
         void Arrange(double width)
         {
-            var cells = PinDrop.Cells(buttons.Count, Math.Max(20, width), Prefs, listed);
-            for (var i = 0; i < buttons.Count; i++)
+            var cells = PinDrop.Cells(buttons.Count + (opening.HasValue && carried == null ? 1 : 0), Math.Max(20, width), Prefs, listed);
+            var index = 0;
+            foreach (var button in buttons)
             {
-                var button = buttons[i];
-                var cell = cells[i];
-                Canvas.SetLeft(button, cell.X);
-                Canvas.SetTop(button, cell.Y);
-                button.Width = cell.Width;
-                button.Height = cell.Height;
-                button.Tag = new CornerRadius(ArcColumn && !listed ? 12 : PinDrop.Radius(Prefs.PinCorner, Math.Min(cell.Width, cell.Height)));
+                if (button == carried) continue;
+                if (index == opening) index++;
+                var cell = cells[index++];
+                Place(button, cell);
+                button.Tag = Corners(cell);
+            }
+            if (opening is int slot)
+            {
+                var cell = cells[slot];
+                Place(ghost, cell);
+                ghost.CornerRadius = Corners(cell);
             }
             grid.Height = cells[^1].Y + cells[^1].Height;
         }
@@ -313,15 +390,35 @@ internal sealed partial class BrowserWindow
         grid.SizeChanged += (_, args) => { if (args.WidthChanged) Arrange(args.NewSize.Width); };
         grid.PreviewDragOver += (_, args) => Locate(args, drop: false);
         grid.PreviewDrop += (_, args) => Locate(args, drop: true);
-        grid.DragLeave += (_, _) => ghost.Visibility = Visibility.Collapsed;
+        grid.PreviewDragLeave += (_, args) =>
+        {
+            if (!new Rect(grid.RenderSize).Contains(args.GetPosition(grid))) Clear();
+        };
+        grid.Unloaded += (_, _) => Clear();
         return grid;
+
+        void Clear()
+        {
+            if (clearSidebarDrop == Clear) clearSidebarDrop = null;
+            if (!opening.HasValue) return;
+            if (carried != null) carried.Visibility = Visibility.Visible;
+            carried = null;
+            opening = null;
+            ghost.Child = null;
+            ghost.Visibility = Visibility.Collapsed;
+            Arrange(grid.ActualWidth);
+        }
 
         void Locate(DragEventArgs args, bool drop)
         {
-            if (DraggedTab(args) is not { } moved || moved.Private || Address.IsInternal(moved.Url)) return;
-            var here = moved.Pinned && (listed ? moved.PinnedAsRow && moved.GroupId is null :
-                !Prefs.ShowsPinRows || !moved.PinnedAsRow);
-            var cells = PinDrop.Cells(buttons.Count + (here ? 0 : 1), grid.ActualWidth, Prefs, listed);
+            if (DraggedTab(args) is not { } moved || moved.Private || moved.SharedPinUrl != null || Address.IsInternal(moved.Url))
+            {
+                Clear();
+                return;
+            }
+            var icon = shortcutRows.GetValueOrDefault(browser.PinUnit(moved)[0].Id);
+            var source = icon is Button tile && buttons.Contains(tile) ? tile : null;
+            var cells = PinDrop.Cells(buttons.Count + (source == null ? 1 : 0), Math.Max(20, grid.ActualWidth), Prefs, listed);
             var point = args.GetPosition(grid);
             var sharedCount = listed ? 0 : Library.SharedPins.Count;
             var slot = PinDrop.LocalSlot(PinDrop.GridSlot(point.X, point.Y, cells), cells.Length, sharedCount);
@@ -330,7 +427,7 @@ internal sealed partial class BrowserWindow
             args.Effects = DragDropEffects.Move;
             if (drop)
             {
-                ghost.Visibility = Visibility.Collapsed;
+                Clear();
                 if (browser.DropTab(moved, listed ? DropZone.Listed : DropZone.Squares, slot - sharedCount))
                 {
                     Draw();
@@ -338,14 +435,18 @@ internal sealed partial class BrowserWindow
                 }
                 return;
             }
-            var cell = cells[slot];
-            Canvas.SetLeft(ghost, cell.X);
-            Canvas.SetTop(ghost, cell.Y);
-            ghost.Width = cell.Width;
-            ghost.Height = cell.Height;
-            ghost.CornerRadius = new CornerRadius(ArcColumn && !listed ? 12 : PinDrop.Radius(Prefs.PinCorner, Math.Min(cell.Width, cell.Height)));
-            if (ghost.Visibility != Visibility.Visible) ghost.Child = MakeTabBadge(moved);
-            ghost.Visibility = Visibility.Visible;
+            if (opening == slot && carried == source) return;
+            if (!opening.HasValue)
+            {
+                clearSidebarDrop?.Invoke();
+                clearSidebarDrop = Clear;
+                ghost.Child = MakeTabBadge(moved, tile: true, listed: listed);
+                ghost.Visibility = Visibility.Visible;
+                carried = source;
+                if (carried != null) carried.Visibility = Visibility.Hidden;
+            }
+            opening = slot;
+            Arrange(grid.ActualWidth);
         }
     }
 

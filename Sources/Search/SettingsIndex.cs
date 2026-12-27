@@ -1114,7 +1114,8 @@ internal sealed partial class WpfSettings
             new("sidebar.still", "Move the window by its top only", Prefs.ColumnStill, value => Prefs.ColumnStill = value,
                 "sidebar drag background title bar"),
             new("sidebar.arc", "Arc-style sidebar", Prefs.ArcSidebar, value => Prefs.ArcSidebar = value,
-                "arc sidebar layout favorites pins folders look cards", titles),
+                "arc sidebar layout favorites pins folders look cards",
+                sideLayout && !Prefs.IconColumn ? null : "Only with titles in the column"),
             new("extensions.atAddress", "Extensions at the address", Prefs.ExtensionsAtAddress, value => Prefs.ExtensionsAtAddress = value,
                 "pinned extension rows grid toolbar", sideLayout && !Prefs.IconColumn && Prefs.AlwaysShowAddress && !Prefs.Toolbar
                     ? null : "Only with the address bar in the column"),
@@ -1494,6 +1495,7 @@ internal sealed partial class WpfSettings
         "Hide the column until the pointer reaches the edge" => ("sidebar.left", "The page takes the whole window. Ctrl+S keeps the tabs out"),
         "Show how far you've read" => ("text.line.first.and.arrowtriangle.forward", "The tab you're on fills with grey as you scroll down"),
         "Loading line along the page's top" => ("slider.horizontal.below.rectangle", "A thin line shows how far a page has loaded"),
+        "Arc-style sidebar" => ("sidebar.left", "Airier pinned squares, the tab you're on as a raised card, guides in pin folders"),
         "Set Up Like Arc" => ("wand.and.stars", "Tabs on the left, spaces, pinned rows, and Arc's habits, like closing tabs after 12 hours"),
         "Bring Arc's spaces and pins over" => ("square.and.arrow.down", "Import your spaces, pinned tabs and folders from Arc"),
         "More for spaces" => ("rectangle.3.group", "Ctrl+1–9, a button per space, asking where links go, and the same tab across spaces"),

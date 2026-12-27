@@ -290,6 +290,7 @@ internal sealed partial class BrowserWindow
         var timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = StripCloseDelay };
         var narrow = false;
         var dwelled = false;
+        var hovering = false;
         var glyph = (UIElement)cross.Content;
         cross.Content = null;
         var drawnCross = new Border
@@ -302,6 +303,16 @@ internal sealed partial class BrowserWindow
         var trailingRing = loading ? SidebarLoadingRing() : null;
         var compactRing = loading ? SidebarLoadingRing() : null;
         if (compactRing != null) row.Children.Insert(0, compactRing);
+        // The narrow close target can sit next to a centred mark without
+        // changing its layout. A titled tab still reserves the same end slot.
+        var end = new Border { Width = 30 };
+        DockPanel.SetDock(end, Dock.Right);
+        var closeIndex = row.Children.IndexOf(cross);
+        row.Children.RemoveAt(closeIndex);
+        row.Children.Insert(closeIndex, end);
+        button.Content = null;
+        button.Content = new Grid { Children = { row, cross } };
+        cross.HorizontalAlignment = HorizontalAlignment.Right;
         var slot = new Grid();
         slot.Children.Add(drawnCross);
         if (trailingRing != null) slot.Children.Add(trailingRing);
@@ -317,18 +328,18 @@ internal sealed partial class BrowserWindow
         button.Template = Design.SidebarSelection.Value;
         if (browser.Selection.Contains(tab.Id)) StripSelectionEdge(button);
         button.Margin = new Thickness(0, 0, Metrics.tabGap, 0);
-        button.Loaded += (_, _) => { if (button.IsMouseOver) StartDwell(); };
+        button.Loaded += (_, _) => Hover(button.IsMouseOver);
         button.SizeChanged += (_, args) => { if (args.WidthChanged) Layout(); };
-        button.MouseEnter += (_, _) => { StartDwell(); Display(); };
-        button.MouseLeave += (_, _) => { timer.Stop(); dwelled = false; Display(); };
-        button.Unloaded += (_, _) => { timer.Stop(); dwelled = false; };
+        button.MouseEnter += (_, _) => Hover(true);
+        button.MouseLeave += (_, _) => Hover(false);
+        button.Unloaded += (_, _) => { timer.Stop(); dwelled = hovering = false; };
         cross.IsKeyboardFocusedChanged += (_, _) => Display();
         cross.Click += (_, _) => HoldWidth();
         button.PreviewMouseDown += (_, args) => { if (args.ChangedButton == MouseButton.Middle) HoldWidth(); };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            dwelled = button.IsMouseOver && narrow && live;
+            dwelled = hovering && narrow && live;
             Display();
         };
         Layout();
@@ -346,15 +357,24 @@ internal sealed partial class BrowserWindow
             if (narrow && live && canClose && !dwelled) timer.Start();
         }
 
+        void Hover(bool over)
+        {
+            hovering = over;
+            if (over) StartDwell();
+            else { timer.Stop(); dwelled = false; }
+            Display();
+        }
+
         void Layout()
         {
             var room = button.Width - StripFixed - signsWidth + (blank ? StripMark + StripGap : 0);
             narrow = room < StripTitleRoom;
             if (!narrow) { timer.Stop(); dwelled = false; }
-            else if (button.IsMouseOver) StartDwell();
+            else if (hovering) StartDwell();
             button.Padding = narrow ? new Thickness(0) : new Thickness(11, 0, 0, 0);
             row.LastChildFill = !narrow;
             title.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+            end.Visibility = !narrow && (canClose || trailingRing != null) ? Visibility.Visible : Visibility.Collapsed;
             foreach (var sign in other) sign.Visibility = title.Visibility;
             button.ToolTip = narrow ? tab.Label : null;
             button.SetValue(StripLiveFillProperty, narrow && Design.IsDark(Prefs.Look) ? "PinLive" : "Wash");
@@ -363,7 +383,6 @@ internal sealed partial class BrowserWindow
 
         void Display()
         {
-            var hovering = button.IsMouseOver;
             Design.Use(text, TextBlock.ForegroundProperty, live || Prefs.HighContrastTabs ? "Ink" :
                 hovering ? "RowHoverText" : "Muted");
             if (live) button.Background = Brushes.Transparent;
@@ -384,10 +403,11 @@ internal sealed partial class BrowserWindow
             if (trailingRing != null)
                 trailingRing.Visibility = !narrow && !showCross ? Visibility.Visible : Visibility.Collapsed;
             cross.Width = narrow ? beside ? 20 : 22 : 30;
-            cross.Margin = new Thickness(0, 0, narrow ? replace ? (button.Width - cross.Width) / 2 : 5 : 0, 0);
-            cross.Visibility = narrow && !showCross ? Visibility.Collapsed : Visibility.Visible;
+            cross.Margin = new Thickness(0, 0, narrow ? beside ? 5 : (button.Width - cross.Width) / 2 : 0, 0);
+            cross.Visibility = (!narrow && trailingRing != null || canClose && (!narrow || live))
+                ? Visibility.Visible : Visibility.Collapsed;
             cross.IsHitTestVisible = showCross;
-            cross.IsTabStop = canClose;
+            cross.IsTabStop = canClose && (!narrow || live);
             AddressMotion.Fade(drawnCross, showCross ? 1 : 0, Prefs);
         }
     }

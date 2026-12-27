@@ -40,7 +40,7 @@ internal sealed partial class App : Application
         this.store = store;
         this.initialUrl = initialUrl;
         IsTest = test;
-        Prefs = store.Read("preferences", Preferences.FreshInstall);
+        Prefs = store.ReadPreferences();
         InitializeWhatsNew();
         RecentlyClosedWindows = Prefs.SaveHistory ? store.Read("closed-windows", () => new ClosedWindows()) : new();
         if (!Prefs.SaveHistory) RecentlyClosedWindows.Clear();

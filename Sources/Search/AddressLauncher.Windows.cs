@@ -107,7 +107,7 @@ internal sealed partial class BrowserWindow
             address = url == null ? Address.Blank : Address.WithoutCredentials(url).AbsoluteUri;
             web = url?.Scheme is "http" or "https";
             siteOnly = web && !owner.Prefs.ShowFullAddress;
-            var usePill = AddressLine.Look(siteOnly, owner.Prefs.ArcSidebar, inColumn) == AddressLine.Style.Pill;
+            var usePill = AddressLine.Look(siteOnly, owner.ArcColumn, inColumn) == AddressLine.Style.Pill;
             var rest = AtRest.Of(url);
             var shown = url != null && address != Address.Blank ? Address.Displayed(url, siteOnly) : "";
             label.FontSize = siteOnly ? 13 : 12;

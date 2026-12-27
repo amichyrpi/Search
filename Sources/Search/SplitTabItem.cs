@@ -334,7 +334,7 @@ internal sealed partial class BrowserWindow
             run.Children.Add(part);
         }
         UpdateJoins();
-        list.Children.Add(shell);
+        list.Children.Add(ArcColumn && group?.PinFolder == true ? ArcFolderRow(shell, depth + 1) : shell);
         return true;
     }
 

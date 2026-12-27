@@ -539,13 +539,13 @@ internal sealed partial class BrowserWindow
             app.PreferencesChanged();
             return;
         }
-        Prefs.Sidebar = Prefs.Sidebar switch
+        if (!top && Prefs.FoldToIcons && Prefs.Sidebar != SidebarState.Hidden)
+            Prefs.TurnSidebarIcons();
+        else
         {
-            SidebarState.Full when !top && Prefs.FoldToIcons => SidebarState.Icons,
-            SidebarState.Icons when !top && Prefs.FoldToIcons => SidebarState.Full,
-            SidebarState.Full or SidebarState.Icons => SidebarState.Hidden,
-            _ => SidebarState.Full
-        };
+            Prefs.Sidebar = Prefs.Sidebar == SidebarState.Hidden ? SidebarState.Full : SidebarState.Hidden;
+            Prefs.IconsTurnedByFold = false;
+        }
         app.PreferencesChanged();
     }
 

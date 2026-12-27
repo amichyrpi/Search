@@ -19,7 +19,7 @@ public enum GlassStyle { Frosted, Liquid }
 public sealed partial class Preferences
 {
     // The setup is shared by Settings tabs. Undo belongs to this run, never to the saved profile.
-    private sealed record ArcSetup(TabLayout Layout, SidebarState Sidebar, bool Right, bool Narrow,
+    private sealed record ArcSetup(TabLayout Layout, SidebarState Sidebar, bool Right, bool Narrow, bool Turned,
         bool Spaces, bool Rows, bool Home, bool Peek, bool Floating, int Lifetime,
         bool Leave, bool Away, bool Swipe, bool Links, LinkPeekKey Modifier);
     private ArcSetup? beforeArc;
@@ -31,15 +31,13 @@ public sealed partial class Preferences
 
     public IReadOnlyList<string> SetUpLikeArc()
     {
-        var was = new ArcSetup(Layout, Sidebar, SidebarOnRight, Narrowed, UsesSpaces, ListPins,
+        var was = new ArcSetup(Layout, Sidebar, SidebarOnRight, Narrowed, IconsTurnedByFold, UsesSpaces, ListPins,
             PinsGoHome, PinsPeek, FloatingNewTab, CloseAfterHours, FloatsOnLeave, FloatsAway,
             SwipeBackCloses, PeekLinks, PeekModifier);
         var changes = new List<string>();
         if (!LeftColumn)
         {
-            Layout = TabLayout.Sidebar;
-            Sidebar = SidebarState.Full;
-            SidebarOnRight = Narrowed = false;
+            ChooseTabPlacement(TabLayout.Sidebar, SidebarState.Full, right: false);
             changes.Add("tabs on the left");
         }
         if (!UsesSpaces) { UsesSpaces = true; changes.Add("Spaces"); }
@@ -62,7 +60,7 @@ public sealed partial class Preferences
     public bool UndoArc()
     {
         if (beforeArc is not { } was || !LooksLikeArc()) return false;
-        (Layout, Sidebar, SidebarOnRight, Narrowed) = (was.Layout, was.Sidebar, was.Right, was.Narrow);
+        (Layout, Sidebar, SidebarOnRight, Narrowed, IconsTurnedByFold) = (was.Layout, was.Sidebar, was.Right, was.Narrow, was.Turned);
         (UsesSpaces, ListPins, PinsGoHome, PinsPeek) = (was.Spaces, was.Rows, was.Home, was.Peek);
         (FloatingNewTab, CloseAfterHours, FloatsOnLeave, FloatsAway) = (was.Floating, was.Lifetime, was.Leave, was.Away);
         (SwipeBackCloses, PeekLinks, PeekModifier) = (was.Swipe, was.Links, was.Modifier);
@@ -102,7 +100,13 @@ public sealed partial class Preferences
         get => GlassStyle == GlassStyle.Liquid ? "liquid" : "frosted";
         set => GlassStyle = string.Equals(value, "liquid", StringComparison.OrdinalIgnoreCase) ? GlassStyle.Liquid : GlassStyle.Frosted;
     }
-    public TabLayout Layout { get; set; }
+    private TabLayout? layout;
+    internal bool HasTabLayout => layout.HasValue;
+    public TabLayout Layout
+    {
+        get => layout ?? TabLayout.Sidebar;
+        set => layout = value;
+    }
     public SidebarState Sidebar { get; set; }
     public double SidebarWidth { get; set; } = Metrics.side;
     public bool NarrowsToIcons { get; set; } = true;
@@ -155,7 +159,35 @@ public sealed partial class Preferences
     public bool CompactTabStrip { get; set; }
     public bool ShowGroupColourBelowTabs { get; set; }
     public bool HideSidebarUntilHover { get; set; }
-    public bool FoldToIcons { get; set; }
+    private bool foldToIcons;
+    public bool FoldToIcons
+    {
+        get => foldToIcons;
+        set
+        {
+            if (foldToIcons && !value && IconsTurnedByFold)
+            {
+                if (Sidebar != SidebarState.Hidden) TurnSidebarIcons();
+                else IconsTurnedByFold = false;
+            }
+            foldToIcons = value;
+        }
+    }
+    public bool IconsTurnedByFold { get; set; }
+
+    public void TurnSidebarIcons()
+    {
+        Sidebar = Sidebar == SidebarState.Icons ? SidebarState.Full : SidebarState.Icons;
+        IconsTurnedByFold = !IconsTurnedByFold;
+    }
+
+    public void ChooseTabPlacement(TabLayout placement, SidebarState sidebar, bool right)
+    {
+        Layout = placement;
+        Sidebar = sidebar;
+        SidebarOnRight = right;
+        Narrowed = IconsTurnedByFold = false;
+    }
     public bool SaysOpenedBehind { get; set; } = true;
     public bool FoldStaysPut { get; set; }
     public bool FloatingColumn { get; set; }

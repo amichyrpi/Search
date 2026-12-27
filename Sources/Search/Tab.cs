@@ -216,7 +216,8 @@ internal sealed partial class TabPage : IDisposable
                 if (!Tab.Private && !owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile);
                 StartKnownDusk();
                 // WebView2 reports milestones for the main document and has no estimated progress value.
-                if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad((args.NavigationId, .33));
+                if (DocumentLoad?.Navigation == args.NavigationId)
+                    SetDocumentLoad(args.IsErrorPage ? null : (args.NavigationId, .33));
             };
             core.DOMContentLoaded += (_, args) =>
             {
@@ -516,8 +517,10 @@ internal sealed partial class TabPage : IDisposable
         siteDiscovery?.Cancel();
         currentNavigationId = args.NavigationId;
         Loading = true;
-        if (!args.IsRedirected && url.AbsoluteUri != Address.Blank)
-            SetDocumentLoad((args.NavigationId, .08));
+        // A redirect belongs to the same load. A new navigation replaces any
+        // provisional progress, even if its predecessor reports completion later.
+        if (!args.IsRedirected || DocumentLoad?.Navigation != args.NavigationId)
+            SetDocumentLoad(url.AbsoluteUri == Address.Blank ? null : (args.NavigationId, .08));
         StartPullRequestNavigation(args.NavigationId);
         CancelPicker();
         ResetReader();

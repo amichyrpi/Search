@@ -103,8 +103,11 @@ internal sealed partial class BrowserWindow
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         row.Children.Add(SpaceSymbol(browser.Space, false));
-        var name = Design.Text(browser.Space.Name, "Muted", 12);
-        name.Margin = new Thickness(7, 0, 0, 0);
+        var arc = ArcColumn;
+        var name = Design.Text(browser.Space.Name, arc ? "Ink" : "Muted",
+            arc ? (Prefs.RoomyTabs ? 14.5 : 13) : 12);
+        if (arc && !SystemParameters.HighContrast) name.Opacity = .86;
+        name.Margin = new Thickness(arc ? 10 : 7, 0, 0, 0);
         name.FontWeight = FontWeights.SemiBold;
         row.Children.Add(name);
         var space = browser.Space;
@@ -252,6 +255,7 @@ internal sealed partial class BrowserWindow
         AutomationProperties.SetAutomationId(row, "SpaceButtons");
         var addPlus = Prefs.SpacePlus && !separatePlus;
         var dots = Prefs.SpaceDots;
+        var arc = ArcColumn && !SystemParameters.HighContrast;
         var dotCount = dots ? shown.Length - 1 : 0;
         var slots = shown.Length + (addPlus ? 1 : 0) - dotCount;
         var size = Math.Clamp((room + (separatePlus ? 2 : 0) - 16 * dotCount) / slots - 2, 20, 26);
@@ -308,9 +312,11 @@ internal sealed partial class BrowserWindow
             void Face()
             {
                 var highlighted = hovering || button.IsKeyboardFocused || carried;
+                var ink = current ? "Ink" : arc ? highlighted ? "SpaceHoverText" : "SpaceRestText" : highlighted ? "Ink" : "Muted";
+                if (dot) ink = highlighted ? "Ink" : "Muted";
                 var icon = SpaceSymbol(space, dot && !highlighted, size: 11, tinted: !bold && (current || dot),
-                    ink: current || highlighted ? "Ink" : "Muted");
-                if (!current && !dot) icon.Opacity = highlighted ? .85 : .75;
+                    ink: ink);
+                if (!current && !dot) icon.Opacity = arc ? highlighted ? 1 : .85 : highlighted ? .85 : .75;
                 button.Content = icon;
             }
         }

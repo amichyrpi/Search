@@ -1168,10 +1168,7 @@ internal sealed partial class WpfSettings : UserControl
         {
             choices.Children.Add(LayoutPreview(label, layout, state, right, selected, () =>
             {
-                Prefs.Layout = layout;
-                Prefs.Sidebar = state;
-                Prefs.Narrowed = false;
-                Prefs.SidebarOnRight = right;
+                Prefs.ChooseTabPlacement(layout, state, right);
                 Changed();
                 Render();
             }));

@@ -4,6 +4,103 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseTabBarCross(App app, CancellationToken token)
+    {
+        var prefs = app.Prefs;
+        var saved = (prefs.Layout, prefs.Sidebar, prefs.CompactTabStrip, prefs.AlwaysShowAddress, prefs.HideNewTabButton,
+            prefs.ShowAddressOnActiveTab, prefs.InstantMotion, prefs.Look, prefs.UsesSpaces);
+        prefs.Layout = TabLayout.AcrossTop;
+        prefs.Sidebar = SidebarState.Full;
+        prefs.CompactTabStrip = prefs.AlwaysShowAddress = prefs.HideNewTabButton = prefs.ShowAddressOnActiveTab = prefs.UsesSpaces = false;
+        prefs.InstantMotion = true;
+        prefs.Look = Look.Dark;
+
+        var tabs = Enumerable.Range(1, 30).Select(i => new Tab { Name = $"Strip tab {i:00}" }).ToArray();
+        var space = new Workspace { Tabs = [.. tabs], ActiveId = tabs[0].Id };
+        var window = app.OpenWindow(new WindowSession { Width = 760, Height = 530, Spaces = [space], SpaceId = space.Id }, show: false);
+        window.ShowActivated = window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
+
+        Button Row(Tab tab) => VisualChildren(window).OfType<Button>().Single(button =>
+            button.IsVisible && AutomationProperties.GetName(button) == tab.Label);
+        Button Cross(Tab tab) => VisualChildren(Row(tab)).OfType<Button>().Single(button =>
+            AutomationProperties.GetName(button) == "Close " + tab.Label);
+        Border Live() => VisualChildren(window).OfType<Border>().Single(border =>
+            AutomationProperties.GetAutomationId(border) == "StripActivePill");
+        static void Hover(Button row, bool over) => row.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0)
+        {
+            RoutedEvent = over ? Mouse.MouseEnterEvent : Mouse.MouseLeaveEvent
+        });
+        async Task Layout()
+        {
+            await Idle(window, token);
+            window.UpdateLayout();
+            await Idle(window, token);
+        }
+
+        try
+        {
+            await Layout();
+            Check(!window.IsActive, "Compact strip testing leaves the offscreen window inactive.");
+            var picked = tabs[3];
+            var row = Row(picked);
+            Hover(row, true);
+            await Task.Delay(600, token);
+            Check(row.ActualWidth < 60 && Cross(picked).Visibility == Visibility.Collapsed,
+                "A compact background tab keeps its mark even after the pointer rests there.");
+
+            window.Select(picked, focus: false);
+            await Layout();
+            row = Row(picked);
+            Hover(row, true);
+            var cross = Cross(picked);
+            Check(cross.IsVisible && !cross.IsHitTestVisible && cross.ActualWidth == 22,
+                "A newly selected mark has a dormant close target for the second click of a double-click.");
+            await Task.Delay(160, token);
+            Check(!cross.IsHitTestVisible, "The second click on a mark still selects or opens the address.");
+            await Task.Delay(450, token);
+            Check(cross.IsHitTestVisible && Math.Abs(cross.TranslatePoint(new Point(cross.ActualWidth / 2, 0), row).X -
+                row.ActualWidth / 2) <= 1, "After dwell the narrowest live tab's cross replaces its centered mark.");
+            Hover(row, false);
+            Check(!cross.IsHitTestVisible, "Leaving the tab disarms its cross immediately.");
+            Check(SystemParameters.HighContrast || Live().Background == row.FindResource("PinLive") &&
+                Live().Background != row.FindResource("Wash"), "The selected compact mark has the pin's stronger fill in dark mode.");
+
+            space.Tabs.RemoveAll(tab => tabs.Skip(8).Contains(tab));
+            window.RefreshPreferences();
+            await Layout();
+            row = Row(picked);
+            for (var width = 750; !(Row(picked).ActualWidth is >= 60 and < 82) && width <= 1020; width += 40)
+            {
+                window.Width = width;
+                await Layout();
+            }
+            row = Row(picked);
+            cross = Cross(picked);
+            Check(!Metrics.tabCrossBeside(59) && Metrics.tabCrossBeside(60) && row.ActualWidth is >= 60 and < 82 &&
+                cross.ActualWidth == 20, $"A compact tab with room keeps a separate trailing cross. Width {row.ActualWidth}.");
+            Hover(row, true);
+            await Task.Delay(550, token);
+            var start = cross.TranslatePoint(new Point(), row).X;
+            Check(cross.IsHitTestVisible && start > row.ActualWidth / 2 &&
+                Math.Abs(start + cross.ActualWidth - (row.ActualWidth - 5)) <= 1,
+                "With a trailing cross, the selected tab stays pickable in the middle.");
+
+            prefs.Look = Look.Light;
+            window.RefreshPreferences();
+            await Layout();
+            Check(Live().Background == Row(picked).FindResource("Wash"), "In light mode the same compact mark uses the normal live wash.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            (prefs.Layout, prefs.Sidebar, prefs.CompactTabStrip, prefs.AlwaysShowAddress, prefs.HideNewTabButton,
+                prefs.ShowAddressOnActiveTab, prefs.InstantMotion, prefs.Look, prefs.UsesSpaces) = saved;
+        }
+    }
+
     private static async Task ExerciseTabBar(App app, CancellationToken token)
     {
         var p = app.Prefs;

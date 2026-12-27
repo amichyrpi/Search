@@ -787,6 +787,7 @@ internal sealed partial class BrowserWindow : Window
 
         protected override void OnRender(DrawingContext drawing)
         {
+            if (Fraction <= 0) return;
             var inset = CornerInset;
             drawing.DrawRectangle(Background, null, new Rect(inset, 0, (ActualWidth - 2 * inset) * Fraction, ActualHeight));
         }

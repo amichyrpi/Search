@@ -265,9 +265,7 @@ internal sealed partial class WelcomePanel : Grid
             var way = Design.Button(content, title, () =>
             {
                 if (Prefs.Layout == layout) return;
-                Prefs.Layout = layout;
-                Prefs.Sidebar = SidebarState.Full;
-                Prefs.Narrowed = false;
+                Prefs.ChooseTabPlacement(layout, SidebarState.Full, Prefs.SidebarOnRight);
                 Apply();
             });
             way.Template = Design.FilledPill.Value;

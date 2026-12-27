@@ -221,7 +221,8 @@ internal static class Design
                 ? AddressMotion.Tween(from, (double)args.NewValue) : null);
         }));
 
-    internal static ControlTemplate ButtonTemplate(bool close, string? hoverKey = "Hover", bool sidebar = false, bool pill = false, bool capsule = false, bool dimDisabled = true)
+    internal static ControlTemplate ButtonTemplate(bool close, string? hoverKey = "Hover", bool sidebar = false,
+        bool pill = false, bool capsule = false, bool dimDisabled = true, bool hoverWash = true)
     {
         FrameworkElementFactory Shape(string name)
         {
@@ -266,9 +267,12 @@ internal static class Design
 
         // Animate a separate wash to preserve dynamic brushes (including image
         // brushes on pins), without resizing or replacing the content.
-        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(HighlightProperty, hoverKey == null ? .10 : 1d, "HoverFill"));
-        template.Triggers.Add(hover);
+        if (hoverWash)
+        {
+            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(HighlightProperty, hoverKey == null ? .10 : 1d, "HoverFill"));
+            template.Triggers.Add(hover);
+        }
         var press = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
         press.Setters.Add(new Setter(HighlightProperty, .68, "HoverFill"));
         press.Setters.Add(new Setter(UIElement.OpacityProperty, .72, "Label"));
