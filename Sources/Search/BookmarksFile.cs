@@ -191,7 +191,8 @@ internal sealed partial class BrowserWindow
                     text.Children.Add(detail);
                 }
                 content.Children.Add(text);
-                var row = Design.Button(content, node.Label, () =>
+                var outline = filtering ? null : new Border { IsHitTestVisible = false };
+                var row = Design.Button(outline == null ? content : new Grid { Children = { content, outline } }, node.Label, () =>
                 {
                     if (!BookmarkIsCurrent(library, node)) return;
                     if (node.Site != null) { PickBookmark(node.Site); return; }
@@ -211,7 +212,7 @@ internal sealed partial class BrowserWindow
                     if (node.Site is { } site) EditBookmark(site);
                     else RenameBookmarkFolder(node);
                 };
-                if (!filtering) drag.AddRow(row, content, library, node);
+                if (outline != null) drag.AddRow(row, outline, library, node);
                 list.Children.Add(row);
             }
             if (index < rows.Count)
@@ -244,7 +245,7 @@ internal sealed partial class BrowserWindow
             };
         }
 
-        internal void AddRow(Button row, UIElement content, Library library, BookmarkNode node)
+        internal void AddRow(Button row, Border outline, Library library, BookmarkNode node)
         {
             Point? start = null;
             row.PreviewMouseLeftButtonDown += (_, args) => start = args.GetPosition(row);
@@ -264,8 +265,6 @@ internal sealed partial class BrowserWindow
                 try { DragDrop.DoDragDrop(row, new DataObject(Format, token), DragDropEffects.Move); }
                 finally { active = null; }
             };
-            var outline = new Border { IsHitTestVisible = false };
-            row.Content = new Grid { Children = { content, outline } };
             AddTarget(row, outline, library, node);
         }
 
