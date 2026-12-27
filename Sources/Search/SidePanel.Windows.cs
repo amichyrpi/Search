@@ -460,13 +460,19 @@ internal sealed partial class BrowserWindow
             await ApplySiteStyle(core, host);
         }
 
+        // Browser maintenance must not give a page transient user activation.
+        // ExecuteScriptAsync would let a timer open a tab just after navigation.
+        private static Task ApplyPanelScript(CoreWebView2 core, string expression) =>
+            core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                JsonSerializer.Serialize(new { expression, userGesture = false, silent = true, returnByValue = true }));
+
         private async Task ApplySiteStyle(CoreWebView2 core, string? host)
         {
             try
             {
                 if (!disposed && Uri.TryCreate(core.Source, UriKind.Absolute, out var address) &&
                     SiteStyles.Host(address) is { } current && (host == null || current == host))
-                    await core.ExecuteScriptAsync(owner.app.Styles.Live(current, owner.app.Library(Profile)));
+                    await ApplyPanelScript(core, owner.app.Styles.Live(current, owner.app.Library(Profile)));
             }
             catch (Exception error) when (Unavailable(error)) { }
         }
@@ -556,7 +562,7 @@ internal sealed partial class BrowserWindow
             appliedRules = rules;
             try
             {
-                await core.ExecuteScriptAsync(PageScripts.CustomFilterStyles(address, rules?.Selectors(address) ?? []));
+                await ApplyPanelScript(core, PageScripts.CustomFilterStyles(address, rules?.Selectors(address) ?? []));
             }
             catch (Exception error) when (Unavailable(error)) { }
         }
