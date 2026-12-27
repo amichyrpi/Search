@@ -162,7 +162,20 @@ internal enum CaptionAction { Minimize, Maximize, Restore, Close }
 
 internal sealed class CaptionButtons : StackPanel
 {
-    internal const double Spacing = 23;
+    internal const double StandardWidth = 46;
+    internal const double StandardHeight = 32;
+    internal const double MinimumWidth = 30;
+    internal const double VerticalBand = 112;
+
+    // Retain full Windows spacing whenever possible. A titled column
+    // shares one band with navigation and can shrink during a live drag.
+    internal double Fit(double room)
+    {
+        if (Orientation == Orientation.Vertical) return 0;
+        var width = Math.Clamp(Math.Floor(room / 3), MinimumWidth, StandardWidth);
+        foreach (CaptionButton button in Children) button.Width = width;
+        return width * Children.Count;
+    }
 
     internal CaptionButtons(bool vertical)
     {
@@ -174,6 +187,7 @@ internal sealed class CaptionButtons : StackPanel
     internal CaptionButton Add(CaptionAction action, string title, Action run)
     {
         var button = new CaptionButton(action) { ToolTip = title };
+        if (Orientation == Orientation.Vertical) button.Width = StandardHeight;
         button.Click += (_, _) => run();
         WindowChrome.SetIsHitTestVisibleInChrome(button, true);
         AutomationProperties.SetName(button, title);
@@ -197,8 +211,8 @@ internal sealed class CaptionButtons : StackPanel
         {
             var transform = new TranslateTransform();
             Children[index].RenderTransform = transform;
-            Slide(TranslateTransform.XProperty, sign * index * Spacing);
-            Slide(TranslateTransform.YProperty, sign * (4 - index * Spacing));
+            Slide(TranslateTransform.XProperty, sign * index * ((CaptionButton)Children[index]).Width);
+            Slide(TranslateTransform.YProperty, sign * (4 - index * StandardHeight));
             void Slide(DependencyProperty property, double from) =>
                 transform.BeginAnimation(property, new DoubleAnimation(from, 0,
                     TimeSpan.FromMilliseconds(vertical ? 220 : 260))
@@ -231,7 +245,8 @@ internal sealed class CaptionButton : Button
     internal CaptionButton(CaptionAction action)
     {
         Action = action;
-        Width = Height = CaptionButtons.Spacing;
+        Width = CaptionButtons.StandardWidth;
+        Height = CaptionButtons.StandardHeight;
         Background = BorderBrush = Brushes.Transparent;
         Template = action == CaptionAction.Close ? CloseCaption : Caption;
         UseLayoutRounding = true;

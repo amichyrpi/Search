@@ -97,10 +97,10 @@ internal static partial class SmokeTest
             Check(controls.All(point => Math.Abs(point.Y - controls[0].Y) < 1) &&
                 controls.Zip(controls.Skip(1)).All(pair => pair.First.X < pair.Second.X),
                 "Caption, fold and navigation share one ordered horizontal row.");
-            Check(Math.Abs(controls[0].X - 26) < 1 && Math.Abs(controls[0].Y - 26) < 1 &&
-                Math.Abs(controls[1].X - 49) < 1 && Math.Abs(controls[2].X - 72) < 1,
+            Check(Math.Abs(controls[0].X - 25) < 1 && Math.Abs(controls[0].Y - 26) < 1 &&
+                Math.Abs(controls[1].X - 55) < 1 && Math.Abs(controls[2].X - 85) < 1,
                 "The Windows caption buttons fit the 52-point Search title band.");
-            Check(controls.Skip(3).Select((point, index) => Math.Abs(point.X - (103 + 30 * index)) < 1).All(fits => fits),
+            Check(controls.Skip(3).Select((point, index) => Math.Abs(point.X - (113 + 30 * index)) < 1).All(fits => fits),
                 "The fold control and three navigation buttons have four-point gaps after the lights.");
             var captions = (CaptionButtons)Find("Close").Parent;
             Check(captions.Children.OfType<CaptionButton>().Select(button => button.Action)
@@ -255,8 +255,8 @@ internal static partial class SmokeTest
             window.RefreshPreferences();
             await Layout();
             Check(!VisualChildren(window).OfType<Button>().Any(b => b.IsVisible &&
-                names.Skip(3).Contains(AutomationProperties.GetName(b))) && Math.Abs(Centre(Find("Minimize")).X - 26) < 1,
-                "Hiding the fold, back, forward and reload controls leaves the caption at the same position.");
+                names.Skip(3).Contains(AutomationProperties.GetName(b))) && Math.Abs(Centre(Find("Minimize")).X - 33) < 1 && Find("Close").ActualWidth == 46,
+                "Hiding the fold, back, forward and reload controls restores full Windows caption targets.");
             prefs.ShowSidebarButton = prefs.ShowForward = prefs.ShowBack = prefs.ShowReload = true;
             prefs.SidebarOnRight = true;
             window.RefreshPreferences();
@@ -276,8 +276,8 @@ internal static partial class SmokeTest
             await Task.Delay(300, token);
             var minimize = Centre(Find("Minimize"));
             var captionClose = Centre(Find("Close"));
-            Check(Math.Abs(minimize.X - captionClose.X) < 1 && Math.Abs(captionClose.Y - 68) < 1 &&
-                Math.Abs(minimize.Y - 22) < 1 && Math.Abs(Centre(Find("Maximize")).Y - 45) < 1,
+            Check(Math.Abs(minimize.X - captionClose.X) < 1 && Math.Abs(captionClose.Y - 88) < 1 &&
+                Math.Abs(minimize.Y - 24) < 1 && Math.Abs(Centre(Find("Maximize")).Y - 56) < 1,
                 $"The narrow strip stacks the lights vertically. Close {captionClose}, minimize {minimize}, maximize {Centre(Find("Maximize"))}.");
             var narrowDoor = Find("Bookmarks");
             var narrowSpace = Find(space.Name);
@@ -297,13 +297,15 @@ internal static partial class SmokeTest
                 var probe = new SpacePressProbe { Template = spaceButton.Template, Tag = new CornerRadius(8) };
                 probe.ApplyTemplate();
                 var surface = (Border)probe.Template.FindName("Surface", probe);
+                using var spring = CancellationTokenSource.CreateLinkedTokenSource(token);
+                spring.CancelAfter(TimeSpan.FromSeconds(5));
                 probe.Press(true);
-                await Task.Delay(415, token);
-                Check(surface.RenderTransform is ScaleTransform { ScaleX: .88, ScaleY: .88 } &&
-                    surface.RenderTransformOrigin == new Point(.5, .5), "The space button springs inward around its center.");
+                await Poll(() => surface.RenderTransform is ScaleTransform { ScaleX: .88, ScaleY: .88 } ? surface : null,
+                    spring.Token, "The space button springs inward.");
+                Check(surface.RenderTransformOrigin == new Point(.5, .5), "The space button scales around its center.");
                 probe.Press(false);
-                await Task.Delay(415, token);
-                Check(surface.RenderTransform is ScaleTransform { ScaleX: 1, ScaleY: 1 }, "Releasing restores the original size.");
+                await Poll(() => surface.RenderTransform is ScaleTransform { ScaleX: 1, ScaleY: 1 } ? surface : null,
+                    spring.Token, "Releasing restores the original size.");
             }
             prefs.InstantMotion = true;
             window.RefreshPreferences();

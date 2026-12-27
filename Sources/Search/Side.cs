@@ -371,8 +371,7 @@ internal sealed partial class BrowserWindow
             app.Dirty();
         };
         var buttons = MakeWindowControls(iconHeader);
-        if (buttons.Children.Count != 0)
-            buttons.Margin = iconHeader ? new Thickness(0, 4.5, 0, 0) : new Thickness(4.5, 0, 0, 0);
+        if (iconHeader && buttons.Children.Count != 0) buttons.Margin = new Thickness(0, 2, 0, 0);
         if (!iconHeader)
         {
             DockPanel.SetDock(buttons, Dock.Left);
@@ -390,20 +389,18 @@ internal sealed partial class BrowserWindow
         var spacesAtTop = ShowsSpaceSwitcher && Prefs.ButtonsAtTop && !iconHeader;
         var spaceButtons = spacesAtTop && Prefs.SpaceButtons ? SpacesForButtons() : [];
         var spaceRoom = spacesAtTop ? 28 * Math.Max(1, SpaceButtons.Slots(true, spaceButtons.Length, Prefs.SpacePlus)) : 0;
-        var measured = buttons.Children.OfType<Button>()
-            .Sum(button => button.Width + button.Margin.Left + button.Margin.Right) + buttons.Margin.Left;
+        const double dragRoom = 6;
+        const double minimumBand = CaptionButtons.MinimumWidth * 3 + dragRoom;
 
         (bool Below, bool Fold, bool Spread, bool Doors, bool Puzzle) Arrange(double width)
         {
-            var fits = width - navWidth - puzzleWidth >= 70;
+            var fits = width - navWidth - puzzleWidth >= (lightsAway ? 70 : minimumBand);
             var wrap = navWidth > 0 && (lightsAway ? puzzleWidth > 0 && width < navWidth + puzzleWidth : !fits);
             var free = width - (wrap ? 0 : navWidth) - puzzleWidth;
             var fold = Prefs.ShowSidebarButton && !iconHeader &&
-                free - controlWidth - controlGap >= (hasLights ? 72 : 0);
+                free - controlWidth - controlGap >= (hasLights ? minimumBand : 0);
             var foldWidth = fold ? controlWidth + controlGap : 0;
-            var captionWidth = hasLights ? Math.Clamp(free - foldWidth, 0, 80) : 0;
-            if (hasLights && !iconHeader)
-                buttons.Margin = new Thickness(buttons.Margin.Left, 0, Math.Max(0, captionWidth - measured), 0);
+            var captionWidth = buttons is CaptionButtons group ? group.Fit(free - foldWidth - dragRoom) : 0;
             var room = width - captionWidth - foldWidth - (wrap ? 0 : navWidth);
             PlaceToolbarButtons(iconHeader || wrap && Prefs.ButtonsAtTop ? 0 : room - spaceRoom, puzzleWidth);
             var spread = !iconHeader && Prefs.EvenNavigation && lightsAway && !wrap && !fits &&
@@ -473,7 +470,7 @@ internal sealed partial class BrowserWindow
         if (iconHeader)
         {
             // The lights share the draggable band. Its first six points are the sidebar's inset.
-            grab.MinHeight = grab.Height = (shortBand ? 8 : Metrics.iconLights) - sidebar.Margin.Top;
+            grab.MinHeight = grab.Height = (shortBand ? 8 : CaptionButtons.VerticalBand) - sidebar.Margin.Top;
             buttons.VerticalAlignment = VerticalAlignment.Top;
             grab.Children.Add(buttons);
         }

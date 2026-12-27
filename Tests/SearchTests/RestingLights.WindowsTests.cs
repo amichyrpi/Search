@@ -16,14 +16,14 @@ internal static partial class SmokeTest
             foreach (var action in actions)
                 group.Add(action, action.ToString(), () => presses.Add(action));
             group.SetActive(true);
-            var size = vertical ? new Size(23, 69) : new Size(69, 23);
+            var size = vertical ? new Size(32, 96) : new Size(138, 32);
             group.Measure(size);
             group.Arrange(new Rect(size));
             group.UpdateLayout();
             Check(group.RenderSize == size, "The caption buttons fit the title band in both orientations.");
             foreach (CaptionButton button in group.Children)
             {
-                Check(button.RenderSize == new Size(23, 23) && button.Content is TextBlock
+                Check(button.RenderSize == new Size(vertical ? 32 : 46, 32) && button.Content is TextBlock
                     { FontSize: 10, IsHitTestVisible: false, Foreground: SolidColorBrush } glyph &&
                     glyph.FontFamily.Source == "Segoe Fluent Icons, Segoe MDL2 Assets" &&
                     AutomationProperties.GetName(button) == button.Action.ToString() &&
