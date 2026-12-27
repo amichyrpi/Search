@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using ScreenPoint = System.Drawing.Point;
+using Forms = System.Windows.Forms;
 
 namespace Search.Windows;
 
@@ -16,11 +17,17 @@ internal static partial class SmokeTest
         prefs.Sidebar = SidebarState.Full;
         prefs.SidebarOnRight = prefs.HideSidebarUntilHover = prefs.MirrorsTabs = false;
         prefs.Welcomed = true;
+        var native = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG_NATIVE") == "1";
         try
         {
             foreach (var layout in new[] { TabLayout.Sidebar, TabLayout.AcrossTop })
             {
                 prefs.Layout = layout;
+                if (native)
+                {
+                    await StageAcrossWindows();
+                    continue;
+                }
                 await RowDrop(enabled: false, SplitSide.Right, settle: true);
                 await RowDrop(enabled: true, SplitSide.Right, settle: true);
                 if (layout == TabLayout.Sidebar)
@@ -29,6 +36,7 @@ internal static partial class SmokeTest
                     await RowDrop(enabled: true, SplitSide.Right, settle: false);
                 }
                 await StageSplit();
+                await StageAcrossWindows();
                 await TearOff(pinless: false);
                 await TearOff(pinless: true);
             }
@@ -104,6 +112,86 @@ internal static partial class SmokeTest
                     $"A settled {prefs.Layout} page-edge split takes priority over tear-off with row splits disabled.");
             }
             finally { window.CloseRequested(); }
+        }
+
+        async Task StageAcrossWindows()
+        {
+            var moving = new Tab { Name = "Carried live pane", Url = origin + "/split-cross-window" };
+            var first = new Tab { Name = "First remaining pane" };
+            var last = new Tab { Name = "Last remaining pane" };
+            var target = new Tab { Name = "Other window's page" };
+            var space = new Workspace { Tabs = [first, moving, last], ActiveId = moving.Id,
+                Splits = [[first.Id, moving.Id, last.Id]] };
+            var other = new Workspace { Tabs = [target], ActiveId = target.Id };
+            var source = Present(space, width: 1060);
+            var destination = Present(other, offset: 280, width: 1060);
+            try
+            {
+                var page = source.GetPage(moving);
+                await WaitFor(page, "/split-cross-window", token);
+                var controller = page.Core;
+                await page.Execute("window.splitTransfer = 81; history.pushState({}, '', '#preserved')");
+                await Idle(destination, token);
+
+                // Swift treats the other window as a transfer target, even on a split band.
+                var point = destination.DragStagePoint(.95, .5);
+                if (native) await NativeDrag(source, moving, point);
+                else
+                {
+                    Drag(source, moving, route => { route.Over(destination, point); route.Escape(); });
+                    Check(space.Panes.SequenceEqual([first.Id, moving.Id, last.Id]) && other.Tabs.SequenceEqual([target]),
+                        "Escape across windows preserves both windows and all of the original panes.");
+                    Drag(source, moving, route => { route.Over(destination, point); SettleTabDrag(); route.Release(); });
+                }
+                Check(space.Panes.SequenceEqual([first.Id, last.Id]) && other.Panes.SequenceEqual([moving.Id]) &&
+                    other.Splits.Count == 0 && other.Tabs.SequenceEqual([target, moving]),
+                    $"A settled cross-window page-edge drop transfers only the carried {prefs.Layout} pane and leaves its split siblings together. " +
+                    $"Source has {space.Panes.Count} visible-pane IDs and {space.Tabs.Count} tabs. Destination has {other.Panes.Count} visible-pane IDs and {other.Tabs.Count} tabs.");
+                Check(destination.GetPage(moving) == page && page.Core == controller && controller?.CanGoBack == true &&
+                    await page.Execute("window.splitTransfer") == "81", "Moving a split pane across windows preserves its WebView2 and history.");
+            }
+            finally
+            {
+                destination.CloseRequested();
+                source.CloseRequested();
+            }
+        }
+
+        async Task NativeDrag(BrowserWindow source, Tab moving, ScreenPoint destination)
+        {
+            // The test runner switches the input desktop only once the two windows are ready.
+            File.WriteAllText(Path.Combine(app.DataPath, "native-drag-ready"), "Ready");
+            var row = TabRow(source, moving);
+            var start = DragPoint(row, .45, .55);
+            var cursor = Forms.Cursor.Position;
+            try
+            {
+                var until = DateTime.UtcNow.AddSeconds(5);
+                do
+                {
+                    app.SwitchTo(source);
+                    await Task.Delay(50, token);
+                } while (!source.IsActive && DateTime.UtcNow < until);
+                Check(source.IsActive, "Activate the temporary input desktop before running the native drag.");
+                Forms.Cursor.Position = start;
+                await Task.Delay(75, token);
+                VerifyInputOwner(true);
+                try
+                {
+                    HoverMouseEvent(0x0002, 0, 0, 0, 0); // Left down.
+                    await Task.Delay(100, token);
+                    Check(row.IsMouseCaptured, "The native press captures the carried tab's row.");
+                    Forms.Cursor.Position = new(start.X + 22, start.Y);
+                    await Task.Delay(170, token);
+                    Forms.Cursor.Position = destination;
+                    await Task.Delay(190, token);
+                    VerifyInputOwner(true);
+                }
+                finally { HoverMouseEvent(0x0004, 0, 0, 0, 0); } // Left up.
+                await Task.Delay(100, token);
+                await Idle(source, token);
+            }
+            finally { Forms.Cursor.Position = cursor; }
         }
 
         async Task TearOff(bool pinless)
@@ -182,11 +270,12 @@ internal static partial class SmokeTest
             }
         }
 
-        BrowserWindow Present(Workspace space)
+        BrowserWindow Present(Workspace space, int offset = 0, int width = 900)
         {
-            var window = app.OpenWindow(new WindowSession { Width = 900, Height = 670, SpaceId = space.Id, Spaces = [space] }, show: false);
+            var window = app.OpenWindow(new WindowSession { Width = width, Height = 670, SpaceId = space.Id, Spaces = [space] }, show: false);
             window.WindowStartupLocation = WindowStartupLocation.Manual;
-            window.Left = window.Top = 20;
+            window.Left = 20 + offset;
+            window.Top = 20;
             window.ShowActivated = window.ShowInTaskbar = false;
             window.Show();
             return window;

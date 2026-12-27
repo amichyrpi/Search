@@ -101,8 +101,9 @@ internal static partial class SmokeTest
             return;
         }
         var tabDragOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG") == "1";
+        var splitOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SPLIT_VIEW") == "1";
         var tabDragCompleted = false;
-        var window = app.OpenWindow(show: !tabDragOnly);
+        var window = app.OpenWindow(show: !tabDragOnly && !splitOnly);
         var hoverOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HOVER_POINTER") == "1";
         var styleOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SITE_STYLES") == "1";
         try
@@ -111,8 +112,22 @@ internal static partial class SmokeTest
             {
                 await ExerciseRoutedTabDrag(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                    "PASS routed tab split and reorder, pinless tear-off, and live reattachment in both layouts.");
+                    Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG_NATIVE") == "1"
+                        ? "PASS native mouse drag transfers a live split pane across windows in both tab layouts and leaves the other panes together."
+                        : "PASS routed tab split and reorder, cross-window split pane transfer, pinless tear-off, and live reattachment in both layouts.");
                 tabDragCompleted = true;
+                return;
+            }
+            if (splitOnly)
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseSplitResize(app, baseUrl, timeout.Token);
+                await ExerciseSplitControls(app, baseUrl, timeout.Token);
+                await ExerciseListedPinSplit(app, baseUrl, timeout.Token);
+                await ExerciseSplitPinMenu(app, baseUrl, timeout.Token);
+                await ExerciseGlass(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS Split View commands, live caret, divider resize and accessibility, pane settings, pinned Settings and glass gutter.");
                 return;
             }
             if (recovery != null)
@@ -468,7 +483,7 @@ internal static partial class SmokeTest
             try { await server; }
             catch (OperationCanceledException) { }
             window.CloseRequested();
-            if (hoverOnly || styleOnly || tabDragCompleted) app.Shutdown();
+            if (hoverOnly || styleOnly || tabDragCompleted || splitOnly) app.Shutdown();
         }
         app.Shutdown();
     }

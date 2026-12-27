@@ -342,7 +342,8 @@ internal sealed partial class BrowserWindow
                 "reloadOrigin" => CanReloadPages(fromOrigin: true) ? shortcut.Title : null,
                 "view.translate" or "pip" or "hide" or "site" => page?.Core != null ? shortcut.Title : null,
                 "split" => AddressSplitTitle(tab),
-                "paneLeft" or "paneRight" => browser.Space.Panes.Count > 1 ? shortcut.Title : null,
+                "paneLeft" or "paneRight" or "tabs.focusOtherPane" => browser.Space.Panes.Count > 1 ? shortcut.Title : null,
+                "tabs.addPane" => CanRunAddSplitPage ? shortcut.Title : null,
                 "bookmark" => (peek?.Tab ?? tab) is { Private: false } current ? BookmarkCommand(current) : null,
                 "bookmarks.bar" => Prefs.ShowBookmarksBar ? "Hide Bookmarks Bar" : shortcut.Title,
                 "bookmarks.all" => Search.Core.Library.BookmarkableTabs(browser.Space.Tabs).Count > 0 ? shortcut.Title : null,
@@ -406,8 +407,6 @@ internal sealed partial class BrowserWindow
             yield return new("view.pinless", browser.PinlessTitle, TogglePinless);
         if (browser.Space.Panes.Count > 1)
         {
-            if (browser.CanAddSplitPane(tab))
-                yield return new("tabs.addPane", "Add Page to Split View", () => SplitWithNewPage(tab));
             yield return new("tabs.swapSplit", "Swap Pages", () => ChangeSplit(() => browser.SwapSplit(tab)));
         }
         if (web)
@@ -430,10 +429,11 @@ internal sealed partial class BrowserWindow
 
     private string? AddressSplitTitle(Tab? tab)
     {
-        if (tab == null || Address.IsInternal(tab.Url)) return null;
+        if (tab == null) return null;
         var count = browser.SplitSelectionCount(tab);
         if (count > 1) return $"Open {count} Tabs in Split View";
-        return browser.Space.Panes.Count > 1 ? "Separate Split Tabs" : "Split Current Page";
+        if (browser.Space.Panes.Count > 1) return "Separate Split Tabs";
+        return browser.CanAddSplitPane(tab) ? "Split Current Page" : null;
     }
 
     private string? AddressReopenTitle(string title)

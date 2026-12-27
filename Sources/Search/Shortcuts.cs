@@ -83,8 +83,10 @@ internal sealed partial class BrowserWindow
         new(SiteDataReload.Command, SiteDataReload.Title, Key.None, ModifierKeys.None, ""),
         new("reloadOrigin", "Reload Page From Origin", Key.R, Ctrl | Alt, "Ctrl+Alt+R"),
         new("split", "Split or separate tabs", Key.N, Ctrl | Alt, "Ctrl+Alt+N"),
+        new("tabs.addPane", "Add Page to Split View", Key.None, ModifierKeys.None, ""),
         new("paneLeft", "Focus previous pane", Key.Left, Ctrl | Alt, "Ctrl+Alt+Left"),
         new("paneRight", "Focus next pane", Key.Right, Ctrl | Alt, "Ctrl+Alt+Right"),
+        new("tabs.focusOtherPane", "Focus Other Page", Key.None, ModifierKeys.None, ""),
         new("site", "Site card", Key.I, Ctrl, "Ctrl+I"),
         new("fullscreen", "Full screen", Key.F11, ModifierKeys.None, "F11"),
         new("developer", "Developer tools", Key.F12, ModifierKeys.None, "F12"),
@@ -363,8 +365,10 @@ internal sealed partial class BrowserWindow
             case SiteDataReload.Command: _ = ClearSiteAndReload(); break;
             case "reloadOrigin": ReloadPages(fromOrigin: true); break;
             case "split": ToggleSplit(); break;
+            case "tabs.addPane": AddSplitPage(); break;
             case "paneLeft": MovePane(-1); break;
             case "paneRight": MovePane(1); break;
+            case "tabs.focusOtherPane": MovePane(1, wrap: true); break;
             case "site": ShowSiteCard(); break;
             case "fullscreen": ToggleFullScreen(); break;
             case "developer": if (Prefs.EnableDeveloperTools) target?.OpenSleepProtectedDevTools(); break;
@@ -580,7 +584,17 @@ internal sealed partial class BrowserWindow
             app.Dirty();
             return;
         }
-        if (!Address.IsInternal(target.Url)) SplitWithNewPage(target);
+        SplitWithNewPage(target);
+    }
+
+    private bool CanRunAddSplitPage => Active is { } tab &&
+        (browser.CanAddSplitPane(tab) || browser.SplitSelectionCount(tab) > 1);
+
+    private void AddSplitPage()
+    {
+        if (Active is not { } tab) return;
+        if (browser.SplitSelection()) { Draw(); app.Dirty(); }
+        else SplitWithNewPage(tab);
     }
 
     private void SplitWithNewPage(Tab target)
@@ -592,12 +606,19 @@ internal sealed partial class BrowserWindow
         FocusAddress(false);
     }
 
-    private void MovePane(int step)
+    private void MovePane(int step, bool wrap = false)
     {
         var ids = browser.Space.Panes.ToList();
         if (ids.Count < 2 || Active is not { } tab) return;
-        var index = (ids.IndexOf(tab.Id) + step + ids.Count) % ids.Count;
-        if (browser.Space.Tabs.Find(item => item.Id == ids[index]) is { } pane) Select(pane);
+        var index = ids.IndexOf(tab.Id) + step;
+        if (wrap) index = (index + ids.Count) % ids.Count;
+        if (index < 0 || index >= ids.Count ||
+            browser.Space.Tabs.Find(item => item.Id == ids[index]) is not { } pane || FrontFullScreenPage(pane)) return;
+        DismissOverlay();
+        FocusPane(pane);
+        if ((peek ?? ActivePage) is { } page) page.FocusPage();
+        else if (CurrentMarkdown is { IsEditing: true } document) document.FocusEditor();
+        else if (pane.Url == Address.Blank) FocusAddress(true);
     }
 
     // Toggling an existing browser is distinct from opening a transient link preview.
@@ -684,7 +705,7 @@ internal sealed partial class BrowserWindow
                 Prefs.KeepAwake(tab, !(tab.Awake || Prefs.KeepsAwake(tab)));
                 app.PreferencesChanged();
             }),
-            ("Add page to Split View", () => SplitWithNewPage(tab)),
+            ("Add page to Split View", browser.CanAddSplitPane(tab) ? () => SplitWithNewPage(tab) : null),
             ("Copy address", () => CopyTabAddresses(tab)),
             ("Share…", ShareAddress(tab) != null || browser.Selection.Contains(tab.Id) &&
                 browser.TabsToShare(tab).Any(item => ShareAddress(item) != null)
@@ -804,7 +825,8 @@ internal sealed partial class BrowserWindow
             ("Save as PDF…", SavePdf),
             ("", null),
             ("Split View", ToggleSplit),
-            ("Add page to Split View", () => { if (Active is { } tab) SplitWithNewPage(tab); }),
+            ("Add Page to Split View", CanRunAddSplitPage ? AddSplitPage : null),
+            ("Focus Other Page", browser.Space.Panes.Count > 1 ? () => MovePane(1, wrap: true) : null),
             ("Little window", ToggleLittle),
             .. (OffersPinless ? new (string, Action?)[] { (browser.PinlessTitle, TogglePinless) } : []),
             ("Full screen", ToggleFullScreen),

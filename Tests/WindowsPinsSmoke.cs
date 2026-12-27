@@ -459,6 +459,8 @@ internal static partial class SmokeTest
                 picking[0x10] = picking[KeyInterop.VirtualKeyFromKey(Key.LeftShift)] = 0x80;
             if (key.HasFlag(ModifierKeys.Control))
                 picking[0x11] = picking[KeyInterop.VirtualKeyFromKey(Key.LeftCtrl)] = 0x80;
+            if (key.HasFlag(ModifierKeys.Alt))
+                picking[0x12] = picking[KeyInterop.VirtualKeyFromKey(Key.LeftAlt)] = 0x80;
             if (!SetKeyboardState(picking)) throw new System.ComponentModel.Win32Exception();
             try { dispatch(); }
             finally { if (!SetKeyboardState(state)) throw new System.ComponentModel.Win32Exception(); }
@@ -488,7 +490,12 @@ internal static partial class SmokeTest
             await Idle(window, token);
             var settings = window.Active!;
             Check(settings.Url == Address.Settings, "The split fixture opens Search's real Settings page.");
-            await PairWithSettings();
+            window.Select(website);
+            await Idle(window, token);
+            ClickMenu(settings, "Open in Split View");
+            await Idle(window, token);
+            Check(space.Panes.SequenceEqual([website.Id, settings.Id]) && window.Active == settings,
+                "The tab menu opens the native Settings page beside the website.");
 
             var view = VisualChildren(window).OfType<WpfSettings>().Single();
             var host = VisualChildren(window).OfType<Grid>().Single(grid => Equals(grid.Tag, settings.Id) && grid.ClipToBounds);

@@ -1,4 +1,6 @@
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls.Primitives;
 
 namespace Search.Windows;
@@ -8,6 +10,7 @@ internal static partial class SmokeTest
     private static async Task ExerciseSplitResize(App app, string origin, CancellationToken token)
     {
         await ExerciseRememberedSplitFocus(app, origin, token);
+        await ExerciseSplitCommands(app, origin, token);
         var snapped = false;
         var widths = new[] { 400d, 600d, 350d };
         var next = SplitLayout.ResizeNeighbours(widths, 0, 86, snap: true, ref snapped);
@@ -18,8 +21,9 @@ internal static partial class SmokeTest
         Check(!snapped && next.SequenceEqual([750d, 250d, 350d]), "The divider releases and stops at the minimum pane width.");
 
         var prefs = app.Prefs;
-        var layout = prefs.Layout;
+        var saved = (prefs.Layout, prefs.InstantMotion);
         prefs.Layout = TabLayout.AcrossTop;
+        prefs.InstantMotion = true;
         var tabs = Enumerable.Range(1, 3).Select(i => new Tab { Url = origin + $"/resize-{i}" }).ToArray();
         var ids = tabs.Select(tab => tab.Id).ToList();
         var space = new Workspace { Tabs = tabs.ToList(), ActiveId = tabs[1].Id, Splits = [ids] };
@@ -34,8 +38,10 @@ internal static partial class SmokeTest
 
         try
         {
-            await Idle(window, token);
             var pages = tabs.Select(window.GetPage).ToArray();
+            for (var index = 0; index < pages.Length; index++)
+                await WaitFor(pages[index], $"/resize-{index + 1}", token);
+            await Idle(window, token);
             GridSplitter[] Dividers() => VisualChildren(window).OfType<GridSplitter>()
                 .Where(item => AutomationProperties.GetName(item) == "Resize split pages").ToArray();
             var dividers = Dividers();
@@ -43,6 +49,23 @@ internal static partial class SmokeTest
                 "A three-pane split draws two resize grips.");
 
             var divider = dividers[0];
+            var grip = (Border)divider.Template.FindName("Grip", divider);
+            Check(grip.Width == 4 && grip.Height == 28, "The full split gutter surrounds a centered resting grip.");
+            divider.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
+            Check(grip.Height == 28, "Passing over a divider leaves the grip at its resting size until dwell.");
+            for (var i = 0; i < 10 && grip.Height != 40; i++) await Task.Delay(40, token);
+            Check(grip.Height == 40 && divider.IsLoaded, "The mounted grip grows under a resting pointer.");
+            divider.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+            Check(grip.Height == 28, "Leaving the divider restores its resting grip.");
+
+            var peer = UIElementAutomationPeer.CreatePeerForElement(divider)!;
+            var range = (IRangeValueProvider)peer.GetPattern(PatternInterface.RangeValue)!;
+            var percent = range.Value;
+            Check(!range.IsReadOnly && Math.Abs(percent - .38 / .7 * 100) < .001 && range.SmallChange == 5,
+                "UI Automation reports the divider position as a percentage of the neighbouring panes.");
+            range.SetValue(percent + range.SmallChange);
+            Check(Math.Abs(range.Value - percent - 5) < .001 && Math.Abs(space.PaneShare(ids[2]) - .30) < .001 &&
+                window.UndoSplitSize(), "UI Automation resizes the neighbours and records one undo.");
             void Menu(string title) => divider.ContextMenu!.Items.OfType<MenuItem>()
                 .Single(item => Equals(item.Header, title)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             void KeyPress(Key key) => PlainInput(() => divider.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
@@ -131,7 +154,107 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            prefs.Layout = layout;
+            (prefs.Layout, prefs.InstantMotion) = saved;
+        }
+    }
+
+    // SplitManyTests plus the live editable-page regression in split_caret_kept.py.
+    private static async Task ExerciseSplitCommands(App app, string origin, CancellationToken token)
+    {
+        const string add = "tabs.addPane";
+        var prefs = app.Prefs;
+        var saved = (prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover);
+        prefs.Layout = TabLayout.AcrossTop;
+        prefs.Sidebar = SidebarState.Full;
+        prefs.HideSidebarUntilHover = false;
+        var shortcut = prefs.Shortcuts.GetValueOrDefault(add);
+        var doc = new Tab { Name = "Editable pane", Url = origin + "/split-edit" };
+        var reference = new Tab { Name = "Reference pane", Url = origin + "/split-reference" };
+        var space = new Workspace { Tabs = [doc, reference], ActiveId = doc.Id };
+        var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space], Width = 1250, Height = 680 }, show: false);
+        window.ShowActivated = false;
+        window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
+        try
+        {
+            await Idle(window, token);
+            var page = window.GetPage(doc);
+            await WaitFor(page, "/split-edit", token);
+            Check(window.Shortcuts.Single(command => command.Id == add).Key == Key.None,
+                "Add Page to Split View can be assigned a shortcut and has no default binding.");
+            prefs.Shortcuts[add] = "Ctrl+Shift+F8";
+            for (var count = 2; count <= 5; count++)
+            {
+                Check(window.RunShortcut(Key.F8, ModifierKeys.Control | ModifierKeys.Shift), "The assigned Add Page shortcut runs.");
+                await Idle(window, token);
+                Check(space.Panes.Count == Math.Min(count, 4) && window.Active?.Url == Address.Blank,
+                    "Add Page makes or grows a split to four, with the new blank page focused.");
+            }
+            window.ExecuteCommand("split");
+            Check(space.Splits.Count == 0 && space.Tabs.Count == 5, "The regular Split command separates the panes and keeps every tab.");
+            window.Select(doc);
+            await Idle(window, token);
+            WithPinSelectionModifiers(ModifierKeys.Alt, () => TabRow(window, reference).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+            await Idle(window, token);
+            Check(space.Panes.SequenceEqual([doc.Id, reference.Id]), "Alt-click on a tab opens it beside the current page with tabs across the top.");
+
+            var host = page.View.Parent;
+            await page.Execute("""
+                document.body.innerHTML = '<div id="ed" contenteditable>' +
+                  Array.from({length: 400}, (_, i) => `<p id="p${i}">Paragraph ${i} of the document</p>`).join('') + '</div>';
+                ed.focus(); const range = document.createRange(); range.setStart(p300.firstChild, 10);
+                getSelection().removeAllRanges(); getSelection().addRange(range); p300.scrollIntoView();
+                """);
+            const string caret = "[getSelection().anchorNode.parentElement.id, getSelection().anchorOffset, scrollY]";
+            var initial = await page.Execute(caret);
+            Check(initial?.StartsWith("[\"p300\",10,", StringComparison.Ordinal) == true,
+                "The editable page starts with its caret deep in the document.");
+            window.ExecuteCommand("paneRight");
+            Check(window.Active == reference, "Moving right stops at the last pane.");
+            window.ExecuteCommand("tabs.focusOtherPane");
+            Check(window.Active == doc, "Focus Other Page wraps from the last pane to the first.");
+            window.ExecuteCommand("paneLeft");
+            Check(window.Active == doc, "Moving left stops at the first pane.");
+            window.ExecuteCommand("paneRight");
+            Check(window.Active == reference, "Moving right focuses the immediate neighbour.");
+            window.ExecuteCommand("paneLeft");
+            await Idle(window, token);
+            Check(window.Active == doc && page.View.Parent == host && await page.Execute(caret) == initial,
+                "Walking between panes keeps the live page mounted and preserves its caret and scroll position.");
+
+            WithPinSelectionModifiers(ModifierKeys.Alt, () => TabRow(window, doc).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+            Check(space.Splits.Count == 0 && window.Active == reference && space.Tabs.Contains(doc),
+                "Alt-click on a visible pane takes it out and focuses its neighbour.");
+
+            var third = window.OpenTab(origin + "/split-third", foreground: false);
+            await Idle(window, token);
+            ClickTabCommand(doc, "Open in Split View");
+            await Idle(window, token);
+            ClickTabCommand(third, "Add to Split View");
+            await Idle(window, token);
+            var order = new[] { reference.Id, doc.Id, third.Id };
+            Check(space.Panes.SequenceEqual(order), "An existing tab can be added from its menu beside the focused pane.");
+            ClickTabCommand(doc, "Close All Pages");
+            Check(space.Splits.Count == 0 && space.Tabs.All(tab => !order.Contains(tab.Id)),
+                "Closing all pages of a split leaves unrelated tabs open.");
+            window.ExecuteCommand("reopen");
+            Check(space.Panes.SequenceEqual(order), "Reopen restores all three closed pages as a single split in their original order.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            if (shortcut == null) prefs.Shortcuts.Remove(add);
+            else prefs.Shortcuts[add] = shortcut;
+            (prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover) = saved;
+        }
+
+        void ClickTabCommand(Tab tab, string title)
+        {
+            var menu = BrowserWindow.PrepareTabMenu(TabRow(window, tab))!;
+            menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, title))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         }
     }
 

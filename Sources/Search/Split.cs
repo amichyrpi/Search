@@ -590,7 +590,8 @@ public sealed partial class Browser
     private Tab[] SplitMembers(Tab tab) => SplitOf(tab) is { } split
         ? split.Select(id => Space.Tabs.Find(item => item.Id == id)).OfType<Tab>().ToArray() : [tab];
 
-    private bool CanSplitTab(Tab tab) => Space.Tabs.Contains(tab) && !Address.IsInternal(tab.Url);
+    private bool CanSplitTab(Tab tab) => Space.Tabs.Contains(tab) &&
+        (tab.Url == Address.Settings || !Address.IsInternal(tab.Url));
 
     public bool CanAddSplitPane(Tab tab) => CanSplitTab(tab) && (SplitOf(tab)?.Count ?? 1) < SplitLayout.Limit;
 
@@ -832,8 +833,7 @@ public sealed partial class Browser
     public bool CanDropOnTab(Tab source, Tab target)
     {
         if (!prefs.SplitsOnDrop || prefs.Layout != TabLayout.Sidebar || source == target || source.IsPin || target.IsPin ||
-            source.Private != target.Private || Address.IsInternal(source.Url) || Address.IsInternal(target.Url) ||
-            !Space.Tabs.Contains(source) || !Space.Tabs.Contains(target)) return false;
+            source.Private != target.Private || !CanSplitTab(source) || !CanSplitTab(target)) return false;
         var existing = Space.Splits.Find(group => group.Contains(target.Id));
         return existing == null || existing.Count < SplitLayout.Limit && !existing.Contains(source.Id);
     }

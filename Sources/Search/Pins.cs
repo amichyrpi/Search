@@ -144,13 +144,19 @@ internal sealed partial class BrowserWindow
             Select(target);
             return target;
         }
-        var tab = browser.Open(pin.Url);
-        tab.Title = pin.Title;
-        tab.SharedPinUrl = pin.Url;
-        tab.SharedPinId = pin.Id;
+        var tab = MakeSharedPinTab(pin);
         TakeLiveTwin(tab);
         Draw();
         app.Dirty();
+        return tab;
+    }
+
+    private Tab MakeSharedPinTab(SpacesExport.Pin pin, bool select = true)
+    {
+        var tab = browser.Open(pin.Url, select: select);
+        tab.Title = pin.Title;
+        tab.SharedPinUrl = pin.Url;
+        tab.SharedPinId = pin.Id;
         return tab;
     }
 
@@ -175,11 +181,13 @@ internal sealed partial class BrowserWindow
         var title = unit.Count == 1 ? pin.Title : string.Join(" / ", unit.Select(tab => tab.Label));
         var button = Design.Button(icon, title, () =>
         {
-            if (Prefs.PinControlNewTab && Keyboard.Modifiers.HasFlag(Ctrl))
+            var modifiers = Keyboard.Modifiers;
+            if (Prefs.PinControlNewTab && modifiers.HasFlag(Ctrl))
             {
                 if (live is not null) ControlClickPin(live);
                 else OpenTab(pin.Url, foreground: false);
             }
+            else if (modifiers == Alt) PickSplitTab(live ?? MakeSharedPinTab(pin, select: false));
             else OpenSharedPin(pin);
         }, active ? "Wash" : "Tile");
         System.Windows.Automation.AutomationProperties.SetAutomationId(button, "SharedPin-" + pin.Key);
@@ -289,7 +297,8 @@ internal sealed partial class BrowserWindow
     private void PickTab(Tab tab)
     {
         var modifiers = Keyboard.Modifiers;
-        if (tab.IsPin && Prefs.PinControlNewTab && modifiers == Ctrl) ControlClickPin(tab);
+        if (modifiers == Alt) PickSplitTab(tab);
+        else if (tab.IsPin && Prefs.PinControlNewTab && modifiers == Ctrl) ControlClickPin(tab);
         else if (modifiers is Ctrl or Shift || modifiers == (Ctrl | Shift))
         {
             browser.ExtendSelection(tab, modifiers.HasFlag(Shift), modifiers.HasFlag(Ctrl));

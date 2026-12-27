@@ -15,6 +15,20 @@ public sealed class SplitLayoutTests
         return browser;
     }
 
+    [Fact]
+    public void SettingsCanBeDroppedIntoASplitAndPinnedWithItsNeighbour()
+    {
+        var browser = Open(1, out var tabs);
+        var web = tabs[0];
+        var settings = browser.Open(Address.Settings);
+        Assert.True(browser.DropOnPane(settings, web, SplitEdge.Left));
+        Assert.Equal([settings.Id, web.Id], browser.Space.Panes);
+        Assert.True(browser.SetPins([web], pinned: true));
+        Assert.True(web.IsPin && settings.IsPin);
+        Assert.Equal(Address.Settings, settings.PinHome);
+        Assert.Equal([settings.Id, web.Id], browser.Space.Panes);
+    }
+
     [Theory]
     [InlineData(Address.Settings)]
     [InlineData(Address.History)]
