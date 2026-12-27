@@ -1,6 +1,5 @@
 using System.Windows.Automation;
 using System.Windows.Shell;
-using GlyphPath = System.Windows.Shapes.Path;
 
 namespace Search.Windows;
 
@@ -24,19 +23,24 @@ internal static partial class SmokeTest
             Check(group.RenderSize == size, "The caption buttons fit the title band in both orientations.");
             foreach (CaptionButton button in group.Children)
             {
-                Check(button.RenderSize == new Size(23, 23) && button.Content is GlyphPath
-                    { Width: CaptionButton.GlyphSize, Height: CaptionButton.GlyphSize, StrokeThickness: 1, IsHitTestVisible: false, Stroke: SolidColorBrush } &&
+                Check(button.RenderSize == new Size(23, 23) && button.Content is TextBlock
+                    { FontSize: 10, IsHitTestVisible: false, Foreground: SolidColorBrush } glyph &&
+                    glyph.FontFamily.Source == "Segoe Fluent Icons, Segoe MDL2 Assets" &&
                     AutomationProperties.GetName(button) == button.Action.ToString() &&
                     WindowChrome.GetIsHitTestVisibleInChrome(button),
                     "The Windows caption glyph has a rectangular, accessible hit target.");
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
             Check(presses.SequenceEqual(actions), "The buttons dispatch minimize, maximize and close in Windows order.");
-            var maximize = (GlyphPath)((CaptionButton)group.Children[1]).Content;
-            var restore = (GlyphPath)new CaptionButton(CaptionAction.Restore).Content;
-            Check(maximize.Data.GetFlattenedPathGeometry().Figures.Count == 1 &&
-                restore.Data.GetFlattenedPathGeometry().Figures.Count == 2,
-                "Maximize is a single square and Restore shows two overlapping squares.");
+            var buttons = group.Children.Cast<CaptionButton>().Append(new CaptionButton(CaptionAction.Restore)).ToList();
+            var codes = buttons.Select(button => ((TextBlock)button.Content).Text[0]).ToArray();
+            Check(codes.SequenceEqual(new[] { '\uE921', '\uE922', '\uE8BB', '\uE923' }) &&
+                buttons.Select(button => button.NativeHit).SequenceEqual([8, 9, 20, 9]),
+                "Windows caption characters and non-client roles include distinct maximize and restore glyphs.");
+            var family = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+            Check(new Typeface(family).TryGetGlyphTypeface(out var face) &&
+                codes.All(code => face.CharacterToGlyphMap.TryGetValue(code, out var glyph) && glyph != 0),
+                "The installed Windows symbol font covers every caption action.");
         }
     }
 }

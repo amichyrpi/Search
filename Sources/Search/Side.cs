@@ -41,7 +41,6 @@ internal sealed partial class BrowserWindow
         if (cardBody.Children.Count > 1) cardBody.Children.RemoveRange(0, cardBody.Children.Count - 1);
         KeepPageMounted(scene.Children, page);
         addressAnchor = null;
-        maximizeButton = null;
         top = Prefs.Layout == TabLayout.AcrossTop;
         if (!Prefs.HideSidebarUntilHover || top || Prefs.Sidebar == SidebarState.Hidden) dockedOverride = false;
         if (!WantsEdgeColumn) hiddenRevealed = false;

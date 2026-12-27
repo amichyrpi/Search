@@ -2,8 +2,6 @@ using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using System.Windows.Interop;
 using System.Windows.Documents;
-using System.Windows.Data;
-using GlyphPath = System.Windows.Shapes.Path;
 using System.Windows.Media.Animation;
 using System.Windows.Shell;
 
@@ -11,8 +9,7 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
-    private CaptionButton? maximizeButton;
-    private CaptionButton? pressedMaximizeButton;
+    private CaptionButton? pressedCaption;
     private CaptionButtons? lights;
     private const int CancelMode = 0x001F;
     private const int NcHitTest = 0x0084;
@@ -23,7 +20,7 @@ internal sealed partial class BrowserWindow
     private const int LeftButtonUp = 0x0202;
     private const int NcMouseLeave = 0x02A2;
     private const int CaptureChanged = 0x0215;
-    private const int HitMaximize = 9;
+    private const int ClientMouseMove = 0x0200;
 
     protected override void OnSourceInitialized(EventArgs args)
     {
@@ -51,7 +48,7 @@ internal sealed partial class BrowserWindow
         var minimize = group.Add(CaptionAction.Minimize, "Minimize", () => SystemCommands.MinimizeWindow(this));
         minimize.IsEnabled = !fullScreen;
         var restore = WindowState == WindowState.Maximized;
-        maximizeButton = group.Add(fullScreen || restore ? CaptionAction.Restore : CaptionAction.Maximize,
+        group.Add(fullScreen || restore ? CaptionAction.Restore : CaptionAction.Maximize,
             fullScreen ? "Exit full screen" : restore ? "Restore" : "Maximize", ToggleMaximize);
         group.Add(CaptionAction.Close, "Close", () => SystemCommands.CloseWindow(this));
         group.SetActive(IsActive);
@@ -70,43 +67,81 @@ internal sealed partial class BrowserWindow
 
     private IntPtr CaptionMessages(IntPtr window, int message, IntPtr value, IntPtr coordinates, ref bool handled)
     {
-        if (message is CancelMode or CaptureChanged) pressedMaximizeButton = null;
-        if (pressedMaximizeButton is { } pressed && message is LeftButtonUp or NcLeftButtonUp)
+        // DWM fixes its own caption group in the top corner. Return the native
+        // non-client roles at Search's actual positions, including a vertical rail.
+        if (message is CancelMode or CaptureChanged)
         {
-            pressedMaximizeButton = null;
-            if (GetCapture() == window) _ = ReleaseCapture();
-            handled = true;
+            pressedCaption?.SetNativeState(false);
+            pressedCaption = null;
+        }
+        if (pressedCaption is { } pressed && message is ClientMouseMove or LeftButtonUp or NcLeftButtonUp)
+        {
             var point = CaptionPoint(coordinates);
-            if (message == LeftButtonUp)
-            {
-                if (!GetClientScreenOrigin(window, out var origin)) return IntPtr.Zero;
+            if (message is ClientMouseMove or LeftButtonUp && GetClientScreenOrigin(window, out var origin))
                 point.Offset(origin.X, origin.Y);
+            var inside = !fullScreen && pressed.Parent == lights && CaptionContains(pressed, point);
+            if (message == ClientMouseMove)
+            {
+                pressed.SetNativeState(inside, inside);
+                return 0;
             }
-            if (!fullScreen && pressed == maximizeButton && CaptionContains(pressed, point)) ToggleMaximize();
-            return IntPtr.Zero;
-        }
-        if (maximizeButton is not { IsLoaded: true, IsVisible: true, IsEnabled: true } button || fullScreen ||
-            !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
-            return IntPtr.Zero;
-        if (value == HitMaximize && message is NcLeftButtonDown or NcLeftButtonDoubleClick)
-        {
-            // Snap needs a native hit result. Track the click ourselves so Windows
-            // never tries to press or draw a system caption button for this hit.
-            pressedMaximizeButton = button;
-            _ = SetCapture(window);
+            pressedCaption = null;
+            if (GetCapture() == window) _ = ReleaseCapture();
+            pressed.SetNativeState(false);
             handled = true;
-            return IntPtr.Zero;
+            if (inside) pressed.InvokeCaption();
+            return 0;
         }
-        if (message == NcHitTest && CaptionContains(button, CaptionPoint(coordinates)))
+        if (fullScreen || lights is not { IsLoaded: true, IsVisible: true } group) return 0;
+        if (message == NcHitTest)
         {
-            handled = true;
-            return new IntPtr(HitMaximize);
+            var point = CaptionPoint(coordinates);
+            if (!new Rect(group.RenderSize).Contains(group.PointFromScreen(point))) return 0;
+            foreach (CaptionButton button in group.Children)
+            {
+                if (!CaptionContains(button, point)) continue;
+                handled = true;
+                return button.NativeHit;
+            }
         }
-        // The native Snap hit bypasses WPF mouse tracking.
-        if (message is NcMouseMove or NcMouseLeave)
-            button.SetSnapHover(message == NcMouseMove && value.ToInt64() == HitMaximize);
-        return IntPtr.Zero;
+        else if (message is NcLeftButtonDown or NcLeftButtonDoubleClick)
+        {
+            foreach (CaptionButton button in group.Children)
+            {
+                if (button.NativeHit != value || !CaptionContains(button, CaptionPoint(coordinates))) continue;
+                // DefWindowProc would repaint at the original title-bar coordinates.
+                // Keep capture until release and dispatch the same system command as UIA.
+                handled = true;
+                _ = SetCapture(window);
+                pressedCaption = button;
+                button.SetNativeState(true, true);
+                return 0;
+            }
+        }
+        else if (message is NcMouseMove or NcMouseLeave && pressedCaption == null)
+        {
+            foreach (CaptionButton button in group.Children)
+            {
+                var over = message == NcMouseMove && button.NativeHit == value;
+                if (button.SetNativeState(over) && over)
+                {
+                    var track = new CaptionTrack { Size = Marshal.SizeOf<CaptionTrack>(), Flags = 0x12, Window = window };
+                    _ = TrackMouseEvent(ref track); // TME_LEAVE | TME_NONCLIENT
+                }
+            }
+        }
+        return 0;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CaptionTrack
+    {
+        internal int Size, Flags;
+        internal nint Window;
+        internal uint HoverTime;
+    }
+
+    [DllImport("user32.dll")] private static extern bool TrackMouseEvent(ref CaptionTrack track);
 
     private static bool CaptionContains(CaptionButton button, Point screen)
     {
@@ -151,7 +186,7 @@ internal sealed class CaptionButtons : StackPanel
         foreach (CaptionButton button in Children)
         {
             Design.Use(button, Control.ForegroundProperty, active ? "Muted" : "Faint");
-            if (!active) button.SetSnapHover(false);
+            if (!active) button.SetNativeState(false);
         }
     }
 
@@ -177,14 +212,20 @@ internal sealed class CaptionButtons : StackPanel
 
 internal sealed class CaptionButton : Button
 {
-    internal const double GlyphSize = 11;
-    private static readonly Geometry MinimizeMark = Geometry.Parse("M .5,5.5 H 10.5");
-    private static readonly Geometry MaximizeMark = Geometry.Parse("M 1.5,1.5 H 9.5 V 9.5 H 1.5 Z");
-    private static readonly Geometry RestoreMark = Geometry.Parse("M 1.5,3.5 H 7.5 V 9.5 H 1.5 Z M 3.5,2.5 V 1.5 H 9.5 V 7.5 H 8.5");
-    private static readonly Geometry CloseMark = Geometry.Parse("M 1,1 L 10,10 M 10,1 L 1,10");
+    internal const double GlyphSize = 10;
+    private static readonly FontFamily Symbols = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    private static readonly DependencyProperty NativeHover = DependencyProperty.Register(
+        "NativeHover", typeof(bool), typeof(CaptionButton), new PropertyMetadata(false));
+    private static readonly DependencyProperty NativePressed = DependencyProperty.Register(
+        "NativePressed", typeof(bool), typeof(CaptionButton), new PropertyMetadata(false));
+    internal int NativeHit => Action switch
+    {
+        CaptionAction.Minimize => 8, // HTMINBUTTON
+        CaptionAction.Close => 20,   // HTCLOSE
+        _ => 9                       // HTMAXBUTTON, including Windows 11 Snap Layouts
+    };
     private static readonly ControlTemplate Caption = MakeTemplate(false);
     private static readonly ControlTemplate CloseCaption = MakeTemplate(true);
-    private bool snapHovered;
     internal CaptionAction Action { get; }
 
     internal CaptionButton(CaptionAction action)
@@ -194,33 +235,28 @@ internal sealed class CaptionButton : Button
         Background = BorderBrush = Brushes.Transparent;
         Template = action == CaptionAction.Close ? CloseCaption : Caption;
         UseLayoutRounding = true;
-        var glyph = new GlyphPath
+        Content = new TextBlock
         {
-            Width = GlyphSize, Height = GlyphSize, StrokeThickness = 1, Stretch = Stretch.None,
-            SnapsToDevicePixels = true, IsHitTestVisible = false,
-            Data = action switch
+            FontFamily = Symbols, FontSize = GlyphSize, FontWeight = FontWeights.Normal,
+            IsHitTestVisible = false, FlowDirection = FlowDirection.LeftToRight,
+            Text = action switch
             {
-                CaptionAction.Minimize => MinimizeMark,
-                CaptionAction.Maximize => MaximizeMark,
-                CaptionAction.Restore => RestoreMark,
-                _ => CloseMark
+                CaptionAction.Minimize => "\uE921",
+                CaptionAction.Maximize => "\uE922",
+                CaptionAction.Restore => "\uE923",
+                _ => "\uE8BB"
             }
         };
-        // Inherit the caption paint, including the close button's white hover glyph.
-        glyph.SetBinding(GlyphPath.StrokeProperty, new Binding
-        {
-            RelativeSource = RelativeSource.Self,
-            Path = new PropertyPath("(0)", TextElement.ForegroundProperty)
-        });
-        Content = glyph;
     }
 
-    internal void SetSnapHover(bool hovered)
+    internal void InvokeCaption() => OnClick();
+
+    internal bool SetNativeState(bool hover, bool pressed = false)
     {
-        if (snapHovered == hovered) return;
-        snapHovered = hovered;
-        if (hovered) Design.Use(this, BackgroundProperty, "Hover");
-        else Background = Brushes.Transparent;
+        var changed = (bool)GetValue(NativeHover) != hover;
+        if (changed) SetValue(NativeHover, hover);
+        if ((bool)GetValue(NativePressed) != pressed) SetValue(NativePressed, pressed);
+        return changed;
     }
 
     private static ControlTemplate MakeTemplate(bool close)
@@ -232,10 +268,9 @@ internal sealed class CaptionButton : Button
         glyph.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
         surface.AppendChild(glyph);
         var template = new ControlTemplate(typeof(CaptionButton)) { VisualTree = surface };
-        var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
-        var press = new Trigger { Property = IsPressedProperty, Value = true };
-        foreach (var state in new[] { hover, press })
+        foreach (var property in new[] { IsMouseOverProperty, NativeHover, IsPressedProperty, NativePressed })
         {
+            var state = new Trigger { Property = property, Value = true };
             if (close && !SystemParameters.HighContrast)
             {
                 state.Setters.Add(new Setter(Border.BackgroundProperty,
@@ -247,12 +282,12 @@ internal sealed class CaptionButton : Button
                 state.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("Hover"), "Surface"));
                 state.Setters.Add(new Setter(TextElement.ForegroundProperty, new DynamicResourceExtension("Ink"), "Surface"));
             }
+            if (property == IsPressedProperty || property == NativePressed)
+                state.Setters.Add(new Setter(OpacityProperty, .75, "Surface"));
+            template.Triggers.Add(state);
         }
-        press.Setters.Add(new Setter(OpacityProperty, .75, "Surface"));
         var disabled = new Trigger { Property = IsEnabledProperty, Value = false };
         disabled.Setters.Add(new Setter(OpacityProperty, .36, "Surface"));
-        template.Triggers.Add(hover);
-        template.Triggers.Add(press);
         template.Triggers.Add(disabled);
         return template;
     }
