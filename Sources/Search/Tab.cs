@@ -154,6 +154,8 @@ internal sealed partial class TabPage : IDisposable
                 }
             };
             core.Settings.AreHostObjectsAllowed = false;
+            // Search handles inspection through the in-app dock.
+            core.Settings.AreDevToolsEnabled = false;
             if (!Tab.Private)
             {
                 if (!owner.Transient && !IsPeek) await app.RestoreSessionSignIn(core, runtimeProfile);
@@ -368,7 +370,6 @@ internal sealed partial class TabPage : IDisposable
         RefreshDusk();
         core.Profile.IsPasswordAutosaveEnabled = !Tab.Private && prefs.SavePasswords;
         core.Profile.IsGeneralAutofillEnabled = !Tab.Private && prefs.NativeAutofill;
-        core.Settings.AreDevToolsEnabled = prefs.EnableDeveloperTools;
         core.Settings.IsZoomControlEnabled = false;
         SetZoom();
         if (refreshScript)
@@ -1060,7 +1061,6 @@ internal sealed partial class TabPage : IDisposable
         ResetReader();
         DiscardTranslation();
         ReleaseWebInspector();
-        ReleaseDeveloperLite();
         DetachSwipe();
         ResetWebMIDI();
         DetachPullRequestStatus();

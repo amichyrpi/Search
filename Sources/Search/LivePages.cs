@@ -171,7 +171,7 @@ internal sealed partial class TabPage
     {
         get
         {
-            if (disposed || popup || IsPeek || Loading || PermissionPending || WebInspectorOpen || protectingDevTools ||
+            if (disposed || popup || IsPeek || Loading || PermissionPending || WebInspectorOpen ||
                 InPicture || owner.IsFloating(this) || owner.PageFillsScreen(this)) return false;
             try { return Core is { IsSuspended: false }; }
             catch (Exception error) when (error is InvalidOperationException or COMException) { return false; }

@@ -29,6 +29,7 @@ internal sealed partial class TabPage
     {
         if (Inspector is not { } inspector) return;
         Inspector = null;
+        ReleaseDeveloperLite();
         owner.ForgetWebInspector(inspector);
         inspector.CloseProtocol();
     }
@@ -54,7 +55,6 @@ internal sealed partial class TabPage
                 if (index >= 0) items.RemoveAt(index);
                 return;
             }
-            if (app.Prefs.InspectElementWithChromium && index >= 0) return;
             var entry = core.Environment.CreateContextMenuItem("Inspect Element", null, CoreWebView2ContextMenuItemKind.Command);
             var location = args.Location;
             var document = InspectorDocument;
@@ -70,8 +70,9 @@ internal sealed partial class TabPage
         core.SourceChanged += (_, args) =>
         {
             if (disposed) return;
+            if (!SupportsDeveloperLite) ReleaseDeveloperLite();
             Inspector?.Recorder.SourceChanged(args.IsNewDocument);
-            Inspector?.UpdateRecorderAvailability();
+            Inspector?.UpdateLiteAvailability();
             if (!args.IsNewDocument) return;
             InspectorDocument++;
             if (CanInspect) Inspector?.ResetDocument();

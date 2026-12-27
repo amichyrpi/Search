@@ -121,7 +121,7 @@ internal static partial class SmokeTest
                 await ExerciseDeveloperNetwork(app, timeout.Token);
                 await ExerciseRecorder(app, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                    "PASS Developer Tools Settings, menus and activation, Developer Mode, Web Inspector, Chromium DevTools, Lite, Network and Recorder.");
+                    "PASS Developer Tools Settings, menus, dock shortcuts, Developer Mode, Elements, Console, Network, device emulation, Lighthouse and Recorder.");
                 app.Shutdown();
             }
             finally { timeout.Cancel(); }
@@ -585,7 +585,7 @@ internal static partial class SmokeTest
                 "PASS folded overlays, reader controls, tab sleep, archiving, page drafts and element hiding.\n" +
                 "PASS floating video, page-colour toolbars, space overview, website panel and translation controls.\n" +
                 "PASS native and page scrollbars, local tab titles and GitHub pull request badges.\n" +
-                "PASS history swipe controls, folded tab pills, local developer mode, docked inspector and standalone F12 DevTools.\n" +
+                "PASS history swipe controls, folded tab pills, local developer mode and in-app DevTools.\n" +
                 "PASS page Find and mail routing with simulated delivery.\n" +
                 "PASS capture selection and PNG output, private tracking settings, clearing cookies and external link choices.\n" +
                 "PASS visited tabs, number hints, Ctrl+Tab, browser and video fullscreen, page and frame zoom.\n" +

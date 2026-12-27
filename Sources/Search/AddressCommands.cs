@@ -32,7 +32,7 @@ public static partial class AddressCommands
     // Adapt the Windows shortcut identifiers to the keys used by the release tables.
     private static string ReleaseId(string id) => id switch
     {
-        "reader" => "view.reader", "pip" => "view.float", "developer" => "view.inspector",
+        "reader" => "view.reader", "pip" => "view.float", "developer" or "view.webInspector" => "view.inspector",
         "hide" => "view.hide", "bookmark" => "bookmarks.add", "print" => "file.print",
         "copy" => "tabs.copyAddress", "duplicate" => "tabs.duplicate", _ => id
     };

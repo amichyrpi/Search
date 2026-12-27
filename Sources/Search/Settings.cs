@@ -1017,12 +1017,9 @@ internal sealed partial class WpfSettings : UserControl
                         "updates.auto automatic");
                 Section("Developer", "\uE943");
                 Toggle("Enable developer tools", Prefs.EnableDeveloperTools, value => Prefs.EnableDeveloperTools = value,
-                    "devtools chromium F12 web inspector console elements", rerender: true);
+                    "devtools F12 web inspector console elements network", rerender: true);
                 Toggle("Developer Tools Lite", Prefs.DeveloperToolsLite, value => Prefs.DeveloperToolsLite = value,
                     "devtools device toolbar responsive emulation lighthouse audit performance recorder", Prefs.EnableDeveloperTools);
-                Pair("Inspect Element with", "Web Inspector", "Chromium DevTools", Prefs.InspectElementWithChromium,
-                    value => Prefs.InspectElementWithChromium = value, "devtools page right click context menu",
-                    Prefs.EnableDeveloperTools);
                 Toggle("Developer Mode for local sites", Prefs.DeveloperLocal, value => Prefs.DeveloperLocal = value,
                     "developer.local localhost .test cache inspector");
                 Toggle("Let coding agents use Search", app.AgentsEnabled, value =>

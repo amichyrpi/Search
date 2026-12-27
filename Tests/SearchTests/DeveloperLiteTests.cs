@@ -12,16 +12,24 @@ public sealed class DeveloperLiteTests
         var fresh = Preferences.FreshInstall();
         Assert.True(fresh.EnableDeveloperTools);
         Assert.False(fresh.DeveloperToolsLite);
-        Assert.False(fresh.InspectElementWithChromium);
 
         var earlier = JsonSerializer.Deserialize<Preferences>("""{"EnableDeveloperTools":false}""")!;
         Assert.False(earlier.EnableDeveloperTools);
         Assert.True(earlier.DeveloperToolsLite);
 
-        fresh.InspectElementWithChromium = true;
         var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(fresh))!;
         Assert.False(restored.DeveloperToolsLite);
-        Assert.True(restored.InspectElementWithChromium);
+    }
+
+    [Fact]
+    public void LegacyChromiumContextChoiceDoesNotAffectOtherDeveloperPreferences()
+    {
+        var saved = JsonSerializer.Deserialize<Preferences>(
+            """{"devtools.chromiumContext":true,"devtools.lite":false,"EnableDeveloperTools":true,"inspector.dark":true}""")!;
+        Assert.True(saved.EnableDeveloperTools);
+        Assert.True(saved.InspectorDark);
+        Assert.False(saved.DeveloperToolsLite);
+        Assert.DoesNotContain("devtools.chromiumContext", JsonSerializer.Serialize(saved));
     }
 
     [Fact]

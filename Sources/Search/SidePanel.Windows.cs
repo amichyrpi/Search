@@ -329,7 +329,7 @@ internal sealed partial class BrowserWindow
                 core.Settings.AreHostObjectsAllowed = false;
                 core.Settings.IsWebMessageEnabled = false;
                 core.Settings.AreBrowserAcceleratorKeysEnabled = false;
-                core.Settings.AreDevToolsEnabled = app.Prefs.EnableDeveloperTools;
+                core.Settings.AreDevToolsEnabled = false;
                 await app.AttachScrollbars(core);
                 if (disposed) return;
                 await app.AttachWebTyping(core);

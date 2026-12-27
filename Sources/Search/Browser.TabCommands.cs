@@ -318,7 +318,7 @@ internal sealed partial class BrowserWindow
             var title = id switch
             {
                 "address" or "switch" or "nextTab" or "previousTab" or "edit.findNext" or "edit.findPrevious" or
-                    "toggleDownloadsPanel" => null,
+                    "toggleDownloadsPanel" or "developer" => null,
                 "tabs.closeAbove" => browser.Closing(TabCloseAction.Above).Length == 0 ? null : top ? "Close Tabs to the Left" : shortcut.Title,
                 "tabs.closeBelow" => browser.Closing(TabCloseAction.Below).Length == 0 ? null : top ? "Close Tabs to the Right" : shortcut.Title,
                 "tabs.closeOthers" => browser.Closing(TabCloseAction.Others).Length == 0 ? null : shortcut.Title,
@@ -333,8 +333,9 @@ internal sealed partial class BrowserWindow
                 "spaces.next" => AdjacentProfileSpace(1) != null ? shortcut.Title : null,
                 "spaces.previous" => AdjacentProfileSpace(-1) != null ? shortcut.Title : null,
                 "history.archive" => Prefs.CloseAfterHours != 0 ? shortcut.Title : null,
-                "developer" or "view.webInspector" or "view.webConsole" or "view.inspectElement" =>
+                "view.webInspector" or "view.webConsole" or "view.inspectElement" =>
                     HasInspectorTarget ? shortcut.Title : null,
+                "developer.device" => CanUseDeveloperLite ? shortcut.Title : null,
                 "view.developerMode" => web ? shortcut.Title : null,
                 "back" => CanStep(true) ? shortcut.Title : null,
                 "forward" => CanStep(false) ? shortcut.Title : null,
@@ -379,8 +380,7 @@ internal sealed partial class BrowserWindow
 
         if (CanUseDeveloperLite)
         {
-            yield return new("developer.device", "Device Toolbar", ToggleDeviceToolbar);
-            yield return new("developer.lighthouse", "Lighthouse", ToggleLighthouse);
+            yield return new("developer.lighthouse", "Lighthouse", ShowLighthouse);
             yield return new("developer.recorder", "Recorder", ShowRecorder);
         }
 

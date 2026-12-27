@@ -10,7 +10,6 @@ internal sealed partial class TabPage
     {
         CancelPermission();
         ReleaseWebInspector();
-        ReleaseDeveloperLite();
         owner.FinishStartup(View);
         owner = window;
         RefreshGlassCanvas();

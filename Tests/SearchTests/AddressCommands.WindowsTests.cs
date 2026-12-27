@@ -124,6 +124,11 @@ internal static partial class SmokeTest
             await CheckOffer("> web inspector", "Web Inspector", offered: false);
             prefs.EnableDeveloperTools = true;
             await CheckOffer("> web inspector", "Web Inspector", offered: true);
+            var inspection = await Offers("> devtools");
+            Check(inspection.Count(label => label == "Web Inspector") == 1 && inspection[0] == "Web Inspector" &&
+                window.AddressKey(Key.Enter) && page.WebInspectorOpen,
+                "The DevTools command opens the selected page's Search dock.");
+            window.CloseWebInspector();
             await CheckOffer("> summarize page", "Summarize Page", offered: false);
             await CheckOffer("> ai settings", "AI Settings", offered: false);
             await CheckOffer("fold all groups", "Fold All Groups", offered: false);

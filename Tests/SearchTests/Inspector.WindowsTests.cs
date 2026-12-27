@@ -14,8 +14,6 @@ internal static partial class SmokeTest
     private static extern bool EnumWindows(WindowVisitor visitor, nint state);
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool PostMessage(nint hwnd, uint message, nint wParam, nint lParam);
 
     // WebView2 owns multiple top-level windows. Identify only the one inspecting
     // this run's unique loopback document, independent of title localization.
@@ -42,10 +40,10 @@ internal static partial class SmokeTest
 
         var prefs = app.Prefs;
         var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark,
-            prefs.Look, prefs.FloatingNewTab, prefs.InspectElementWithChromium);
+            prefs.Look, prefs.FloatingNewTab);
         prefs.EnableDeveloperTools = true;
         prefs.InspectorChrome = prefs.InspectorDark = false;
-        prefs.FloatingNewTab = prefs.InspectElementWithChromium = false;
+        prefs.FloatingNewTab = false;
         prefs.Look = Look.Light;
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 1080, Height = 720, SpaceId = space.Id, Spaces = [space] });
@@ -110,18 +108,13 @@ internal static partial class SmokeTest
             await firstPage.Execute("document.body.innerHTML='<main id=\"inspector-target\" style=\"position:fixed;inset:0\">Inspector marker</main>'");
             var core = firstPage.Core!;
             var defaultEntries = await InspectEntries(core);
-            Check(defaultEntries.Length == 1 && defaultEntries[0] != "inspectElement",
+            Check(!core.Settings.AreDevToolsEnabled && defaultEntries.Length == 1 && defaultEntries[0] != "inspectElement",
                 "The page menu offers exactly one Inspect Element entry routed to Search.");
-            var inspectWith = MenuEntry("Inspect Element with")!;
-            var chromium = inspectWith.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Chromium DevTools"));
-            chromium.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            Check(prefs.InspectElementWithChromium && !firstPage.WebInspectorOpen &&
-                (await InspectEntries(core)).SequenceEqual(["inspectElement"]),
-                "The menu choice keeps the native page command and leaves closed inspectors closed.");
-            MenuEntry("Inspect Element with")!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Web Inspector"))
-                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            Check(!prefs.InspectElementWithChromium && (await InspectEntries(core)).SequenceEqual(defaultEntries),
-                "Switching back restores the Search page command without restarting.");
+            Check(MenuEntry("Inspect Element with") is null && MenuEntry("Chromium DevTools") is null,
+                "The menu has a single inspector destination.");
+            MenuEntry("Web Inspector")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(firstPage.WebInspectorOpen && window.RunShortcut(Key.F12, ModifierKeys.None) && !firstPage.WebInspectorOpen,
+                "The main menu opens the same dock that F12 closes.");
 
             Check(window.RunShortcut(Key.I, ModifierKeys.Control | ModifierKeys.Shift), "The Web Inspector shortcut is registered.");
             await Until(() => Element<TreeView>("WebInspectorElements")?.Items.Count > 0, "The Elements tree did not load.");
@@ -228,7 +221,7 @@ internal static partial class SmokeTest
             app.PreferencesChanged();
             Check(!secondPage.WebInspectorOpen, "Disabling developer tools also closes background docks.");
 
-            var path = "/inspector-standalone-" + Guid.NewGuid().ToString("N");
+            var path = "/inspector-f12-" + Guid.NewGuid().ToString("N");
             var tab = window.OpenTab(origin + path);
             var target = window.GetPage(tab);
             await WaitFor(target, path, token);
@@ -241,19 +234,20 @@ internal static partial class SmokeTest
                 "Disabling developer tools removes their live menu, keyboard and page-menu entry points.");
             prefs.EnableDeveloperTools = true;
             app.PreferencesChanged();
-            Check(window.RunShortcut(Key.F12, ModifierKeys.None), "F12 is routed to WebView2.");
-            await Until(() => ExternalInspector(pid, marker) != 0, "F12 did not open DevTools for the active page.");
-            var tools = ExternalInspector(pid, marker);
-            Check(tools != 0 && PostMessage(tools, 0x0010 /* WM_CLOSE */, 0, 0), "Close the fixture's DevTools window.");
-            await Until(() => ExternalInspector(pid, marker) == 0, "The external inspector did not close.");
+            Check(window.RunShortcut(Key.F12, ModifierKeys.None), "F12 opens the in-app inspector.");
+            await Until(() => Element<InspectorView>("WebInspector")?.Target == target &&
+                Element<TreeView>("WebInspectorElements")?.Items.Count > 0, "F12 did not dock DevTools to the active page.");
+            Check(!target.Core.Settings.AreDevToolsEnabled && ExternalInspector(pid, marker) == 0,
+                "WebView2's inspector UI stays disabled while Search's dock is open.");
+            Check(window.RunShortcut(Key.F12, ModifierKeys.None), "F12 closes the in-app inspector.");
             Check(!target.WebInspectorOpen && await target.Execute("location.pathname") == JsonSerializer.Serialize(path),
-                "Closing external DevTools leaves the inspected page intact and the Search dock closed.");
+                "Closing the dock leaves the inspected page intact.");
         }
         finally
         {
             window.Close();
             (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark,
-                prefs.Look, prefs.FloatingNewTab, prefs.InspectElementWithChromium) = saved;
+                prefs.Look, prefs.FloatingNewTab) = saved;
         }
     }
 }

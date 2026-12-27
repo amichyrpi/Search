@@ -130,7 +130,7 @@ internal sealed partial class BrowserWindow
             if (disposed) return;
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.IsWebMessageEnabled = false;
-            core.Settings.AreDevToolsEnabled = owner.Prefs.EnableDeveloperTools;
+            core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.NavigationStarting += (_, args) =>

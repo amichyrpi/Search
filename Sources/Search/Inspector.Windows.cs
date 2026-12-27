@@ -30,24 +30,6 @@ internal sealed partial class BrowserWindow
 
     private bool HasInspectorTarget => WebInspectorTarget is not null;
 
-    private void OpenChromiumDevTools() => WebInspectorTarget?.OpenSleepProtectedDevTools();
-
-    private MenuItem InspectElementMenu()
-    {
-        var menu = new MenuItem { Header = "Inspect Element with" };
-        foreach (var (label, chromium) in new[] { ("Web Inspector", false), ("Chromium DevTools", true) })
-        {
-            var item = new MenuItem { Header = label, IsCheckable = true, IsChecked = Prefs.InspectElementWithChromium == chromium };
-            item.Click += (_, _) =>
-            {
-                Prefs.InspectElementWithChromium = chromium;
-                app.Dirty();
-            };
-            menu.Items.Add(item);
-        }
-        return menu;
-    }
-
     internal void ToggleWebInspector()
     {
         if (WebInspectorTarget is not { } target) return;
@@ -83,10 +65,10 @@ internal sealed partial class BrowserWindow
     internal bool WebInspectorKeepsKey(Key key, ModifierKeys modifiers) => InspectorOwnsKeyboard &&
         modifiers == ModifierKeys.Control && key is Key.A or Key.C or Key.V or Key.X or Key.Y or Key.Z;
 
-    private InspectorView? OpenWebInspector(TabPage tab, InspectorTool tool)
+    private InspectorView? OpenWebInspector(TabPage tab, InspectorTool? tool = null)
     {
         if (!CanInspectPage(tab) || tab.OpenWebInspector() is not { } inspector) return null;
-        inspector.ShowTool(tool);
+        if (tool is { } selected) inspector.ShowTool(selected);
         if (dockedInspector != inspector) DockWebInspectorNow();
         return inspector;
     }
@@ -101,7 +83,7 @@ internal sealed partial class BrowserWindow
         }
         dockedInspector = next;
         if (next is null) return;
-        next.UpdateRecorderAvailability();
+        next.UpdateLiteAvailability();
         next.Paint(Prefs.Look, Prefs.InspectorChrome, Prefs.InspectorDark);
         DockPanel.SetDock(next, next.Placement switch
         {
@@ -168,7 +150,7 @@ internal sealed partial class BrowserWindow
     }
 }
 
-internal enum InspectorTool { Elements, Console, Network, Recorder }
+internal enum InspectorTool { Elements, Console, Network, Lighthouse, Recorder }
 
 internal sealed partial class InspectorView : Border
 {
@@ -179,7 +161,9 @@ internal sealed partial class InspectorView : Border
     private readonly Border elementsTab;
     private readonly Border consoleTab;
     private readonly Border networkTab;
+    private readonly Border lighthouseTab;
     private readonly Border recorderTab;
+    private readonly Button deviceToggle;
     private readonly Button pick;
     private readonly Button refresh;
     private readonly Button clear;
@@ -192,6 +176,7 @@ internal sealed partial class InspectorView : Border
     private readonly ICollectionView visibleMessages;
     private readonly DockPanel elementPane = new();
     private readonly DockPanel consolePane = new();
+    private readonly Border auditPane = new();
     private readonly DeveloperConsoleHistoryCursor historyCursor = new();
     private readonly DeveloperConsoleHistory history;
     private InspectorTool tool;
@@ -262,11 +247,14 @@ internal sealed partial class InspectorView : Border
         elementsTab = ToolTab("Elements", InspectorTool.Elements);
         consoleTab = ToolTab("Console", InspectorTool.Console);
         networkTab = ToolTab("Network", InspectorTool.Network);
+        lighthouseTab = ToolTab("Lighthouse", InspectorTool.Lighthouse);
         recorderTab = ToolTab("Recorder", InspectorTool.Recorder);
         AutomationProperties.SetAutomationId(recorderTab.Child, "WebInspectorRecorderTab");
 
         var close = Design.Button("×", "Close Web Inspector", () => owner.CloseWebInspector());
         var dockButton = Design.Button(Design.Icon("\uE712"), "Dock Web Inspector", () => { });
+        deviceToggle = Design.Button(Design.Icon("\uE8CC"), "Toggle Device Toolbar", owner.ToggleDeviceToolbar);
+        AutomationProperties.SetAutomationId(deviceToggle, "WebInspectorDeviceToggle");
         dockButton.ContextMenu = new ContextMenu();
         foreach (var (side, label) in new[] { (InspectorDock.Right, "Dock right"), (InspectorDock.Bottom, "Dock bottom"), (InspectorDock.Left, "Dock left") })
         {
@@ -282,10 +270,12 @@ internal sealed partial class InspectorView : Border
         };
         DockPanel.SetDock(close, Dock.Right);
         DockPanel.SetDock(dockButton, Dock.Right);
+        DockPanel.SetDock(deviceToggle, Dock.Right);
         header.Children.Add(close);
         header.Children.Add(dockButton);
+        header.Children.Add(deviceToggle);
         var tabs = new WrapPanel();
-        foreach (var tab in new[] { elementsTab, consoleTab, networkTab, recorderTab }) tabs.Children.Add(tab);
+        foreach (var tab in new[] { elementsTab, consoleTab, networkTab, lighthouseTab, recorderTab }) tabs.Children.Add(tab);
         header.Children.Add(tabs);
 
         pick = Design.Button(Design.Icon("\uE7C8"), "Pick an element from the page", () => _ = TogglePick());
@@ -352,14 +342,15 @@ internal sealed partial class InspectorView : Border
         BuildNetworkPane();
         Recorder = new InspectorRecorderPane(target);
         Recorder.Changed += () => ((Button)recorderTab.Child).Content = Recorder.Recording ? "Recorder •" : "Recorder";
-        recorderTab.Visibility = target.SupportsDeveloperLite ? Visibility.Visible : Visibility.Collapsed;
         var tools = new Grid();
         tools.Children.Add(elementPane);
         tools.Children.Add(consolePane);
         tools.Children.Add(networkPane);
+        tools.Children.Add(auditPane);
         tools.Children.Add(Recorder);
         body.Children.Add(tools);
         ShowTool(InspectorTool.Elements);
+        UpdateLiteAvailability();
     }
 
     protected override Size MeasureOverride(Size constraint)
@@ -396,16 +387,23 @@ internal sealed partial class InspectorView : Border
 
     internal void ShowTool(InspectorTool value)
     {
-        if (value == InspectorTool.Recorder && !Target.SupportsDeveloperLite) value = InspectorTool.Elements;
+        if (value == InspectorTool.Recorder && !Target.IsDeveloperLiteTarget) value = InspectorTool.Elements;
+        if (value == InspectorTool.Lighthouse)
+        {
+            if (Target.OpenDeveloperLite() is { } lite) auditPane.Child = lite.OpenAudit();
+            else value = InspectorTool.Elements;
+        }
         tool = value;
         var isElements = value == InspectorTool.Elements;
         var isNetwork = value == InspectorTool.Network;
+        var isAudit = value == InspectorTool.Lighthouse;
         var isRecorder = value == InspectorTool.Recorder;
         if (!isElements) CancelPick();
         elementPane.Visibility = pick.Visibility = refresh.Visibility = isElements ? Visibility.Visible : Visibility.Collapsed;
         consolePane.Visibility = clear.Visibility = value == InspectorTool.Console ? Visibility.Visible : Visibility.Collapsed;
-        actions.Visibility = isNetwork || isRecorder ? Visibility.Collapsed : Visibility.Visible;
+        actions.Visibility = isElements || value == InspectorTool.Console ? Visibility.Visible : Visibility.Collapsed;
         networkPane.Visibility = isNetwork ? Visibility.Visible : Visibility.Collapsed;
+        auditPane.Visibility = isAudit ? Visibility.Visible : Visibility.Collapsed;
         Recorder.Visibility = isRecorder ? Visibility.Visible : Visibility.Collapsed;
         if (isRecorder) Recorder.UpdateControls();
         if (isNetwork) RenderNetwork();
@@ -417,22 +415,24 @@ internal sealed partial class InspectorView : Border
         Design.Use(elementsTab, BorderBrushProperty, tool == InspectorTool.Elements ? "InspectorAccent" : "Frame");
         Design.Use(consoleTab, BorderBrushProperty, tool == InspectorTool.Console ? "InspectorAccent" : "Frame");
         Design.Use(networkTab, BorderBrushProperty, tool == InspectorTool.Network ? "InspectorAccent" : "Frame");
+        Design.Use(lighthouseTab, BorderBrushProperty, tool == InspectorTool.Lighthouse ? "InspectorAccent" : "Frame");
         Design.Use(recorderTab, BorderBrushProperty, tool == InspectorTool.Recorder ? "InspectorAccent" : "Frame");
     }
 
-    internal void UpdateRecorderAvailability()
+    internal void UpdateLiteAvailability()
     {
         var supported = Target.SupportsDeveloperLite;
-        recorderTab.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
+        deviceToggle.Visibility = lighthouseTab.Visibility = recorderTab.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
         if (!supported)
         {
             if (Recorder.Busy) Recorder.Deactivate();
-            if (tool == InspectorTool.Recorder)
+            if (tool is InspectorTool.Recorder or InspectorTool.Lighthouse)
             {
                 var hadFocus = IsKeyboardFocusWithin;
                 ShowTool(InspectorTool.Elements);
                 if (hadFocus) FocusTool();
             }
+            auditPane.Child = null;
         }
         Recorder.UpdateControls();
     }
@@ -472,12 +472,14 @@ internal sealed partial class InspectorView : Border
         if (!IsVisible || dead) return;
         if (tool == InspectorTool.Console) prompt.Focus();
         else if (tool == InspectorTool.Network) networkList.Focus();
+        else if (tool == InspectorTool.Lighthouse) (auditPane.Child as LiteAuditPanel)?.FocusRun();
         else if (tool == InspectorTool.Recorder) Recorder.FocusSteps();
         else elements.Focus();
     });
 
     internal void Find(InspectorFind find, bool fromStart = false)
     {
+        if (tool == InspectorTool.Lighthouse) return;
         if (tool == InspectorTool.Recorder)
         {
             if (find == InspectorFind.Field) Recorder.FocusSteps();

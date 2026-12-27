@@ -40,7 +40,6 @@ internal readonly record struct SleepCheck(bool Typed, string? Busy, bool MayNot
 
 internal sealed partial class TabPage
 {
-    private bool protectingDevTools;
     private bool sleepHeldDraft;
     private bool suspending;
     private bool sleepNeedsRefresh;
@@ -49,20 +48,6 @@ internal sealed partial class TabPage
     private ulong sleepRevision;
     private readonly string sleepProbe = "__searchCanRest" + Guid.NewGuid().ToString("N");
     private const string WakeFailure = "Search couldn't wake this tab. Try selecting it again or reload the page.";
-
-    internal void OpenSleepProtectedDevTools()
-    {
-        if (!CanUseInspector || Core is not { } core) return;
-        try
-        {
-            core.OpenDevToolsWindow();
-            protectingDevTools = true;
-        }
-        catch (Exception error) when (InspectorProtocol.Unavailable(error))
-        {
-            owner.Status("Couldn't open Chromium DevTools.");
-        }
-    }
 
     // Only the draft flag crosses the browser boundary. Never ask for text,
     // a file name, or the contents of the user's session storage.
@@ -229,7 +214,7 @@ internal sealed partial class TabPage
         if (disposed || Core == null) return "no page";
         if (suspending) return "still going to sleep";
         if (wakeForActivity) return "still waking up";
-        if (protectingDevTools || WebInspectorOpen || DeveloperLite?.IsOpen == true) return "a developer tool is open";
+        if (WebInspectorOpen) return "a developer tool is open";
         if (PermissionPending) return "a question waiting";
         if (Loading) return "still loading";
         if (InPicture || owner.PageFillsScreen(this)) return "its video is out";

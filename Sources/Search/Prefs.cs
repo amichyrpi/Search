@@ -529,6 +529,5 @@ public sealed partial class Preferences
     public bool EnableDeveloperTools { get; set; } = true;
     // Older Windows profiles already had the built-in Lite tools available.
     [System.Text.Json.Serialization.JsonPropertyName("devtools.lite")] public bool DeveloperToolsLite { get; set; } = true;
-    [System.Text.Json.Serialization.JsonPropertyName("devtools.chromiumContext")] public bool InspectElementWithChromium { get; set; }
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.Ordinal);
 }
