@@ -170,6 +170,14 @@ internal static partial class SmokeTest
             BrowserImportFixtures.Command(17, 15),
             BrowserImportFixtures.Navigation(208, 0, "https://closed-tab.example/"), BrowserImportFixtures.Command(16, 208),
             BrowserImportFixtures.Command(200, 1, 2));
+        var legacy = ImportSession.Read(BrowserImportFixtures.Session(
+            BrowserImportFixtures.Group(40, 0x5678, grouped: null),
+            BrowserImportFixtures.Window(11, 42), BrowserImportFixtures.Window(11, 40),
+            BrowserImportFixtures.Navigation(42, 0, "https://next.example/"),
+            BrowserImportFixtures.Navigation(40, 0, "https://legacy.example/", new string('a', 299) + "🍏!")));
+        Check(legacy.Pages.Count == 2 && legacy.Pages[0].Title == new string('a', 299) + "🍏" &&
+            legacy.Pages[0].Group is { } key && legacy.Groups[key] == new ImportSession.Group("Group 1", false),
+            "A group frame ending at the token retains first-seen order and a 300-character title.");
         var open = ImportSession.Read([.. fixture, 72, 0, 6, 1]);
         Check(open.Pages.Select(page => page.Url.Host).SequenceEqual(
             ["pinned.example", "selected.example", "loose.example", "second-window.example"]) &&
@@ -316,13 +324,13 @@ internal static partial class SmokeTest
             Text(writer, title, wide: true);
         });
 
-        internal static byte[] Group(int tab, ulong id, bool grouped = true) => Frame(25, writer =>
+        internal static byte[] Group(int tab, ulong id, bool? grouped = true) => Frame(25, writer =>
         {
             writer.Write(tab);
             writer.Write(0);
             writer.Write(id);
             writer.Write(9UL);
-            writer.Write(grouped);
+            if (grouped is bool flag) writer.Write(flag);
         });
 
         internal static byte[] Metadata(ulong id, string name, bool? collapsed) => Frame(27, writer =>

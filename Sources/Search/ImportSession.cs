@@ -98,8 +98,10 @@ public static class ImportSession
                     if (frame.Int() is int grouped)
                     {
                         frame.Take(4);
-                        if (frame.GroupToken() is Token token && frame.Byte() is byte inGroup)
-                            Tab(grouped).Group = inGroup == 0 ? null : token;
+                        // Older frames can end at the token. Only an explicit zero ungroups.
+                        var memberTab = Tab(grouped);
+                        if (frame.GroupToken() is Token token)
+                            memberTab.Group = frame.Byte() == 0 ? null : token;
                     }
                     break;
                 case 27:
