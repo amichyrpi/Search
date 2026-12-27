@@ -14,6 +14,7 @@ internal sealed partial class BrowserWindow
     private Grid? glassSurface;
     private Border? glassShade;
     private (bool requested, bool dark, GlassStyle style)? backdrop;
+    private DesktopGlass? desktopGlass;
     private bool systemBackdrop;
     private bool glassRefreshPending;
 
@@ -23,14 +24,17 @@ internal sealed partial class BrowserWindow
         source.AddHook(GlassSettingsChanged);
         Closed += (_, _) =>
         {
+            desktopGlass?.Dispose();
+            desktopGlass = null;
             if (!source.IsDisposed) source.RemoveHook(GlassSettingsChanged);
         };
     }
 
     private IntPtr GlassSettingsChanged(IntPtr hwnd, int message, IntPtr value, IntPtr data, ref bool handled)
     {
-        // WM_SETTINGCHANGE, WM_DWMCOMPOSITIONCHANGED and WM_THEMECHANGED.
-        if (message is 0x001A or 0x031E or 0x031A && Prefs.Glass && !glassRefreshPending && !closed)
+        if (message == 0x0047) desktopGlass?.Place(windowCorners.Square); // WM_WINDOWPOSCHANGED
+        // Refresh the physical blur radius on WM_DPICHANGED too.
+        if (message is 0x001A or 0x031E or 0x031A or 0x02E0 && Prefs.Glass && !glassRefreshPending && !closed)
         {
             glassRefreshPending = true;
             Dispatcher.InvokeAsync(() =>
@@ -72,6 +76,7 @@ internal sealed partial class BrowserWindow
         }
         if (GlassActive)
         {
+            desktopGlass?.UpdateCorners(windowCorners.Square);
             Background = root.Background = chrome.Background = Brushes.Transparent;
         }
         else
@@ -98,19 +103,24 @@ internal sealed partial class BrowserWindow
         const int NoBackdrop = 1;
         const int DwmDesktopAcrylic = 3;
         var modern = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
-        var wasAccent = GlassActive && !systemBackdrop;
-        // DWM desktop acrylic can turn solid on an inactive window. Prefer
-        // a per-window accent so both styles retain their tint without focus.
-        // Never layer two compositor providers on the same client.
+        var wasCustom = GlassActive && !systemBackdrop;
+        desktopGlass?.Dispose();
+        desktopGlass = null;
         if (systemBackdrop) Set(SystemBackdropType, NoBackdrop);
-        if (wasAccent && !enabled) SetBlur(source.Handle, false, dark, style);
+        else if (GlassActive && !enabled) SetBlur(source.Handle, false, dark, style);
         systemBackdrop = GlassActive = false;
         if (enabled)
         {
             if (modern) Set(ImmersiveDarkMode, dark ? 1 : 0);
             SetGlassFrame(new Thickness(1));
             SetNativeGlassMargins(source.Handle, 0, 0);
-            GlassActive = SetBlur(source.Handle, true, dark, style);
+            desktopGlass = DesktopGlass.Create(source.Handle, style, windowCorners.Square);
+            if (desktopGlass != null && !SetBlur(source.Handle, true, dark, style, composed: true))
+            {
+                desktopGlass.Dispose();
+                desktopGlass = null;
+            }
+            GlassActive = desktopGlass != null || SetBlur(source.Handle, true, dark, style);
             if (!GlassActive && modern)
             {
                 SetGlassFrame(WindowChrome.GlassFrameCompleteThickness);
@@ -118,7 +128,7 @@ internal sealed partial class BrowserWindow
             }
         }
         if (GlassActive && source.CompositionTarget is { } target) target.BackgroundColor = Colors.Transparent;
-        if (!GlassActive && (enabled || wasAccent) && WindowChrome.GetWindowChrome(this) != null)
+        if (!GlassActive && (enabled || wasCustom) && WindowChrome.GetWindowChrome(this) != null)
         {
             var dpi = VisualTreeHelper.GetDpi(this);
             SetNativeGlassMargins(source.Handle, (int)Math.Ceiling(dpi.DpiScaleX),
@@ -223,15 +233,19 @@ internal sealed partial class BrowserWindow
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetAccent(IntPtr handle, ref AttributeData attribute);
 
-    private static bool SetBlur(IntPtr handle, bool on, bool dark, GlassStyle style)
+    private static bool SetBlur(IntPtr handle, bool on, bool dark, GlassStyle style, bool composed = false)
     {
-        const int AcrylicBlurBehind = 4;
-        // Keep only a light base tint on the native blur. An opaque acrylic
-        // tint here would survive even at maximum Transparency. Zero alpha
-        // can disable acrylic entirely on some Windows builds.
-        var alpha = style == GlassStyle.Liquid ? 0x06000000u : 0x33000000u;
-        var accent = new AccentPolicy { State = on ? AcrylicBlurBehind : 0,
-            Color = alpha | (dark ? 0x101010u : 0xFFFFFFu) };
+        const int TransparentGradient = 2, AcrylicBlurBehind = 4, UseGradientColor = 2;
+        // The compositor supplies the blur. Keep the client clear with a
+        // nonzero alpha and explicitly request our gradient, or DWM can
+        // substitute an opaque system accent on maximize and restore.
+        var alpha = composed ? 0x01000000u : style == GlassStyle.Liquid ? 0x06000000u : 0x33000000u;
+        var accent = new AccentPolicy
+        {
+            State = !on ? 0 : composed ? TransparentGradient : AcrylicBlurBehind,
+            Flags = composed ? UseGradientColor : 0,
+            Color = alpha | (dark ? 0x101010u : 0xFFFFFFu)
+        };
         var size = Marshal.SizeOf<AccentPolicy>();
         var memory = Marshal.AllocHGlobal(size);
         try

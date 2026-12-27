@@ -155,10 +155,7 @@ internal static partial class SmokeTest
                 p.GlassClear = .5;
                 p.GlassGrain = .2;
                 window.RefreshGlassAppearance();
-                await CheckCompositedGlass(window, content, page, p.GlassStyle, token);
-                p.GlassStyle = GlassStyle.Frosted;
-                await Apply();
-                await CheckCompositedGlass(window, content, page, p.GlassStyle, token);
+                await CheckCompositedGlass(window, content, page, token);
                 p.GlassStyle = GlassStyle.Liquid;
                 await Apply();
             }
@@ -275,7 +272,7 @@ internal static partial class SmokeTest
             "The lens has a translucent centre, long highlights, softer sides and a dark contact shadow.");
     }
 
-    private static async Task CheckCompositedGlass(BrowserWindow window, Grid root, TabPage page, GlassStyle style, CancellationToken token)
+    private static async Task CheckCompositedGlass(BrowserWindow window, Grid root, TabPage page, CancellationToken token)
     {
         var marker = new Border
         {
@@ -288,8 +285,8 @@ internal static partial class SmokeTest
         var behind = new Window
         {
             ShowInTaskbar = false, ShowActivated = false, Topmost = true, WindowStyle = WindowStyle.None,
-            WindowStartupLocation = WindowStartupLocation.Manual, Left = 25, Top = 25,
-            Width = 260, Height = SystemParameters.PrimaryScreenHeight, Background = Brushes.Blue
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0,
+            Width = 320, Height = SystemParameters.PrimaryScreenHeight, Background = Brushes.Blue
         };
         try
         {
@@ -325,32 +322,99 @@ internal static partial class SmokeTest
                 var sample = pixel.GetPixel(0, 0);
                 return sample.R - sample.B;
             }
-            var blue = await RedMinusBlue();
-            behind.Background = Brushes.Red;
-            var red = await RedMinusBlue();
-            // Red minus blue spans 510 steps for an unfiltered background.
-            // Check the default transmission, not just an almost opaque blur.
-            var minimum = style == GlassStyle.Liquid ? 330 : 245;
-            Check(red - blue > minimum && red - blue < 508, $"{style} must transmit and tint the desktop (blue {blue}, red {red}, marker {Sample(marker)}, view {Sample(page.View)}, at {root.PointToScreen(default)}).");
-            for (var attempt = 0; attempt < 50; attempt++)
+            // Keep the same page and target visible across style changes.
+            // Switching material should not reset the web surface.
+            foreach (var style in new[] { GlassStyle.Liquid, GlassStyle.Frosted })
             {
-                await Task.Delay(80, token);
-                if (Sample(marker) is not { R: < 65, G: > 190, B: < 65 } ||
-                    Sample(page.View) is not { R: > 190, G: < 65, B: > 190 }) continue;
-                if (window.WindowState == WindowState.Maximized)
+                if (window.Prefs.GlassStyle != style)
                 {
-                    Check(window.GlassActive, "Maximized glass retains the compositor backdrop.");
-                    var maximizedRed = await RedMinusBlue();
-                    behind.Background = Brushes.Blue;
-                    var maximizedBlue = await RedMinusBlue();
-                    Check(maximizedRed - maximizedBlue > minimum && maximizedRed - maximizedBlue < 508,
-                        $"{style} must transmit and tint the desktop when maximized (blue {maximizedBlue}, red {maximizedRed}).");
-                    return;
+                    window.Prefs.GlassStyle = style;
+                    window.RefreshPreferences();
+                    await Idle(window, token);
                 }
-                window.WindowState = WindowState.Maximized;
-                await Idle(window, token);
+                await CheckStyle(style);
             }
-            throw new InvalidOperationException($"{style} {window.WindowState} lost sidebar {Sample(marker)} or web content {Sample(page.View)} (blue {blue}, red {red}).");
+
+            async Task CheckStyle(GlassStyle style)
+            {
+                var blue = await RedMinusBlue();
+                behind.Background = Brushes.Red;
+                var red = await RedMinusBlue();
+                // Red minus blue spans 510 steps for an unfiltered background.
+                // Check the default transmission, not just an almost opaque blur.
+                var minimum = style == GlassStyle.Liquid ? 330 : 245;
+                Check(red - blue > minimum && red - blue < 508, $"{style} must transmit and tint the desktop (blue {blue}, red {red}, marker {Sample(marker)}, view {Sample(page.View)}, at {root.PointToScreen(default)}).");
+                if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+                {
+                    // A step between two flat colours tests blur independently of tint.
+                    // Keep the sample over the synthetic backdrop during the move.
+                    var y = root.ActualHeight * .74;
+                    var boundary = behind.PointFromScreen(root.PointToScreen(new Point(120, y))).Y / behind.ActualHeight;
+                    behind.Background = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0), EndPoint = new Point(0, 1),
+                        GradientStops = { new(Colors.Black, boundary), new(Colors.White, boundary) }
+                    };
+                    int Level(double offset)
+                    {
+                        var pt = root.PointToScreen(new Point(120, y + offset));
+                        graphics.CopyFromScreen((int)pt.X, (int)pt.Y, 0, 0, pixel.Size);
+                        return pixel.GetPixel(0, 0).R;
+                    }
+                    async Task<int> EdgeContrast()
+                    {
+                        await Task.Delay(380, token);
+                        return Level(10) - Level(-10);
+                    }
+                    var normal = await EdgeContrast();
+                    window.Left = -45;
+                    var partial = await EdgeContrast();
+                    window.Left = 30;
+                    var returned = await EdgeContrast();
+                    Check(style == GlassStyle.Liquid ? normal is > 125 and < 200 : normal is > 58 and < 120,
+                        $"{style} must diffuse the edge at its own radius (contrast {normal}).");
+                    Check(Math.Abs(partial - normal) <= 10 && Math.Abs(returned - normal) <= 10,
+                        $"{style} blur changed at the screen edge ({normal}, {partial}, {returned}).");
+                    behind.Background = Brushes.Red;
+                    await Task.Delay(380, token);
+                }
+                for (var attempt = 0; attempt < 50; attempt++)
+                {
+                    await Task.Delay(80, token);
+                    if (Sample(marker) is not { R: < 65, G: > 190, B: < 65 } ||
+                        Sample(page.View) is not { R: > 190, G: < 65, B: > 190 }) continue;
+                    if (window.WindowState == WindowState.Maximized)
+                    {
+                        Check(window.GlassActive, "Maximized glass retains the compositor backdrop.");
+                        var maximizedRed = await RedMinusBlue();
+                        behind.Background = Brushes.Blue;
+                        var maximizedBlue = await RedMinusBlue();
+                        Check(maximizedRed - maximizedBlue > minimum && maximizedRed - maximizedBlue < 508,
+                            $"{style} must transmit and tint the desktop when maximized (blue {maximizedBlue}, red {maximizedRed}).");
+                        window.WindowState = WindowState.Normal;
+                        await Idle(window, token);
+                        var restoredBlue = await RedMinusBlue();
+                        behind.Background = Brushes.Red;
+                        var restoredRed = await RedMinusBlue();
+                        Check(Math.Abs((restoredRed - restoredBlue) - (red - blue)) <= 10,
+                            $"{style} must retain its tint after restoring (blue {restoredBlue}, red {restoredRed}).");
+                        Check(Sample(page.View) is { R: > 190, G: < 65, B: > 190 }, $"{style} restored the live page.");
+                        behind.Background = Brushes.Blue;
+                        return;
+                    }
+                    window.WindowState = WindowState.Maximized;
+                    await Idle(window, token);
+                }
+                var details = await page.Execute("""
+                    (() => {
+                        const probe = document.getElementById('glass-probe');
+                        return [document.visibilityState, window.keptDocument, innerWidth, innerHeight,
+                            probe?.getBoundingClientRect(), probe && getComputedStyle(probe).backgroundColor,
+                            document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.tagName];
+                    })()
+                    """);
+                throw new InvalidOperationException($"{style} {window.WindowState} lost sidebar {Sample(marker)} or web content {Sample(page.View)} (blue {blue}, red {red}, page {details}).");
+            }
         }
         finally
         {
