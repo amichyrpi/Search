@@ -193,6 +193,7 @@ internal sealed partial class InspectorView
             _ = Reveal(node.GetInt32());
         });
         Subscribe("Overlay.inspectModeCanceled", _ => CancelPick());
+        StartSources();
         _ = EnableConsole();
         _ = EnableNetwork(core);
         _ = EnableNavigationEvents(core);
@@ -252,6 +253,7 @@ internal sealed partial class InspectorView
     {
         CancelPick();
         dead = true;
+        sourceRefresh.Stop();
         Recorder.Close();
         foreach (var (receiver, handler) in subscriptions)
         {
@@ -268,6 +270,7 @@ internal sealed partial class InspectorView
     internal void ResetDocument()
     {
         CancelPick();
+        ResetSources();
         elements.Items.Clear();
         revealed = null;
         details.Clear();

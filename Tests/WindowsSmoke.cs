@@ -140,13 +140,14 @@ internal static partial class SmokeTest
             try
             {
                 app.Prefs.Welcomed = true;
+                await ExerciseDeveloperSources(app, timeout.Token);
                 await ExerciseDeveloperMode(app, baseUrl, timeout.Token);
                 await ExerciseWebInspector(app, baseUrl, timeout.Token);
                 await ExerciseDeveloperLite(app, baseUrl, timeout.Token);
                 await ExerciseDeveloperNetwork(app, timeout.Token);
                 await ExerciseRecorder(app, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                    "PASS Developer Tools Settings, menus, dock shortcuts, Developer Mode, Elements, Console, Network, device emulation, Lighthouse and Recorder.");
+                    "PASS Developer Tools Settings, menus, dock shortcuts, Developer Mode, Elements, Console, Sources, Network, device emulation, Lighthouse and Recorder.");
                 app.Shutdown();
             }
             finally { timeout.Cancel(); }

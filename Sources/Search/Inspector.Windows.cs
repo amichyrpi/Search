@@ -150,7 +150,7 @@ internal sealed partial class BrowserWindow
     }
 }
 
-internal enum InspectorTool { Elements, Console, Network, Lighthouse, Recorder }
+internal enum InspectorTool { Elements, Console, Sources, Network, Lighthouse, Recorder }
 
 internal sealed partial class InspectorView : Border
 {
@@ -160,6 +160,7 @@ internal sealed partial class InspectorView : Border
     private readonly Thumb grip = new();
     private readonly Border elementsTab;
     private readonly Border consoleTab;
+    private readonly Border sourcesTab;
     private readonly Border networkTab;
     private readonly Border lighthouseTab;
     private readonly Border recorderTab;
@@ -246,6 +247,8 @@ internal sealed partial class InspectorView : Border
         body.Children.Add(header);
         elementsTab = ToolTab("Elements", InspectorTool.Elements);
         consoleTab = ToolTab("Console", InspectorTool.Console);
+        sourcesTab = ToolTab("Sources", InspectorTool.Sources);
+        AutomationProperties.SetAutomationId(sourcesTab.Child, "WebInspectorSourcesTab");
         networkTab = ToolTab("Network", InspectorTool.Network);
         lighthouseTab = ToolTab("Lighthouse", InspectorTool.Lighthouse);
         recorderTab = ToolTab("Recorder", InspectorTool.Recorder);
@@ -275,7 +278,7 @@ internal sealed partial class InspectorView : Border
         header.Children.Add(dockButton);
         header.Children.Add(deviceToggle);
         var tabs = new WrapPanel();
-        foreach (var tab in new[] { elementsTab, consoleTab, networkTab, lighthouseTab, recorderTab }) tabs.Children.Add(tab);
+        foreach (var tab in new[] { elementsTab, consoleTab, sourcesTab, networkTab, lighthouseTab, recorderTab }) tabs.Children.Add(tab);
         header.Children.Add(tabs);
 
         pick = Design.Button(Design.Icon("\uE7C8"), "Pick an element from the page", () => _ = TogglePick());
@@ -340,11 +343,13 @@ internal sealed partial class InspectorView : Border
         console.ItemsSource = visibleMessages;
         consolePane.Children.Add(console);
         BuildNetworkPane();
+        BuildSourcesPane();
         Recorder = new InspectorRecorderPane(target);
         Recorder.Changed += () => ((Button)recorderTab.Child).Content = Recorder.Recording ? "Recorder •" : "Recorder";
         var tools = new Grid();
         tools.Children.Add(elementPane);
         tools.Children.Add(consolePane);
+        tools.Children.Add(sourcesPane);
         tools.Children.Add(networkPane);
         tools.Children.Add(auditPane);
         tools.Children.Add(Recorder);
@@ -403,6 +408,7 @@ internal sealed partial class InspectorView : Border
         consolePane.Visibility = clear.Visibility = value == InspectorTool.Console ? Visibility.Visible : Visibility.Collapsed;
         actions.Visibility = isElements || value == InspectorTool.Console ? Visibility.Visible : Visibility.Collapsed;
         networkPane.Visibility = isNetwork ? Visibility.Visible : Visibility.Collapsed;
+        sourcesPane.Visibility = value == InspectorTool.Sources ? Visibility.Visible : Visibility.Collapsed;
         auditPane.Visibility = isAudit ? Visibility.Visible : Visibility.Collapsed;
         Recorder.Visibility = isRecorder ? Visibility.Visible : Visibility.Collapsed;
         if (isRecorder) Recorder.UpdateControls();
@@ -414,6 +420,7 @@ internal sealed partial class InspectorView : Border
     {
         Design.Use(elementsTab, BorderBrushProperty, tool == InspectorTool.Elements ? "InspectorAccent" : "Frame");
         Design.Use(consoleTab, BorderBrushProperty, tool == InspectorTool.Console ? "InspectorAccent" : "Frame");
+        Design.Use(sourcesTab, BorderBrushProperty, tool == InspectorTool.Sources ? "InspectorAccent" : "Frame");
         Design.Use(networkTab, BorderBrushProperty, tool == InspectorTool.Network ? "InspectorAccent" : "Frame");
         Design.Use(lighthouseTab, BorderBrushProperty, tool == InspectorTool.Lighthouse ? "InspectorAccent" : "Frame");
         Design.Use(recorderTab, BorderBrushProperty, tool == InspectorTool.Recorder ? "InspectorAccent" : "Frame");
@@ -471,6 +478,7 @@ internal sealed partial class InspectorView : Border
     {
         if (!IsVisible || dead) return;
         if (tool == InspectorTool.Console) prompt.Focus();
+        else if (tool == InspectorTool.Sources) FocusSources();
         else if (tool == InspectorTool.Network) networkList.Focus();
         else if (tool == InspectorTool.Lighthouse) (auditPane.Child as LiteAuditPanel)?.FocusRun();
         else if (tool == InspectorTool.Recorder) Recorder.FocusSteps();
@@ -479,6 +487,11 @@ internal sealed partial class InspectorView : Border
 
     internal void Find(InspectorFind find, bool fromStart = false)
     {
+        if (tool == InspectorTool.Sources)
+        {
+            FindSource(find);
+            return;
+        }
         if (tool == InspectorTool.Lighthouse) return;
         if (tool == InspectorTool.Recorder)
         {
