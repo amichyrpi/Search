@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -8,11 +9,13 @@ internal static partial class SmokeTest
 {
     private static async Task ExerciseExtensionStore(App app, CancellationToken token)
     {
-        const string id = "ddkjiahejlhfcafbddmgiahcphecmpfh";
+        const string id = "abcdefghijklmnopabcdefghijklmnop";
         const string other = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         const string origin = "https://chromewebstore.google.com";
         const string results = "/search/notes";
+        const string logo = origin + "/productlogos/chrome/logo.svg";
         var listing = new Uri(origin + "/detail/store-fixture/" + id);
+        var nextListing = new Uri(origin + "/detail/other-fixture/" + other);
         var sameListing = new Uri(listing + "?hl=fr");
         Check(ExtensionStore.ListingId(listing, sameListing) == id, "The Store action takes the ID from the current HTTPS listing.");
         foreach (var sender in new[] { origin + "/detail/" + other, ExtensionStore.Home,
@@ -35,6 +38,7 @@ internal static partial class SmokeTest
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Left = window.Top = -30000;
         window.Show();
+        (string Profile, string Id)? blockedInstall = null;
         try
         {
             window.ShowSettingsCategory("Extensions");
@@ -49,48 +53,106 @@ internal static partial class SmokeTest
             var view = VisualChildren(page.View).OfType<WebView2CompositionControl>().Single();
             Check(view.CoreWebView2 is null, "The Store fixture must register before the first navigation.");
             var starts = new List<string>();
+            var unexpected = new List<string>();
+            var installRequest = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             view.CoreWebView2InitializationCompleted += (_, initialized) =>
             {
                 if (!initialized.IsSuccess || view.CoreWebView2 is not { } core) return;
                 core.NavigationStarting += (_, args) => starts.Add(args.Uri);
-                core.AddWebResourceRequestedFilter(origin + "/*", CoreWebView2WebResourceContext.Document,
-                    CoreWebView2WebResourceRequestSourceKinds.Document);
+                core.WebMessageReceived += (_, args) =>
+                {
+                    if (args.WebMessageAsJson.Contains("\"kind\":\"storeAdd\"", StringComparison.Ordinal))
+                        installRequest.TrySetResult(args.Source);
+                };
+                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                    CoreWebView2WebResourceRequestSourceKinds.All);
                 core.WebResourceRequested += (_, args) =>
                 {
+                    if (args.Request.Uri == logo)
+                    {
+                        var image = new MemoryStream(Encoding.UTF8.GetBytes("<svg xmlns='http://www.w3.org/2000/svg'/>"));
+                        args.Response = app.Runtime.CreateWebResourceResponse(image, 200, "OK", "Content-Type: image/svg+xml");
+                        return;
+                    }
+                    if (args.Request.Uri != ExtensionStore.Home)
+                    {
+                        unexpected.Add(args.Request.Uri);
+                        args.Response = app.Runtime.CreateWebResourceResponse(new MemoryStream(), 404, "Not Found", "");
+                        return;
+                    }
                     var html = new MemoryStream(Encoding.UTF8.GetBytes($$"""
                         <!doctype html><link rel="icon" href="data:,">
-                        <form id="search"><input type="search" aria-label="Search extensions"></form>
-                        <a id="result" href="{{listing.AbsolutePath}}" hidden>Store fixture</a>
-                        <section id="previous" hidden><h1>Store fixture</h1></section>
-                        <section id="next" hidden><h1>Updated listing title</h1></section>
+                        <form id="search">
+                          <input type="search" aria-label="Search extensions">
+                          <button type="button" aria-label="Search suggestions" hidden>Suggestions</button>
+                        </form>
+                        <div id="results" hidden>
+                          <a id="result" href="{{listing.AbsolutePath}}">Store fixture</a>
+                        </div>
+                        <section id="first" hidden><h1>Store fixture</h1>
+                          <div class="install"><button disabled>Add to Chrome</button></div>
+                          <a href="{{nextListing.AbsolutePath}}">Other fixture</a>
+                        </section>
+                        <section id="second" hidden><h1>Other fixture</h1>
+                          <div class="install"><button disabled>Add to Chrome</button></div>
+                        </section>
+                        <section id="fallback" hidden><h1>Updated listing title</h1></section>
+                        <div role="dialog" id="other-dialog">Store help</div>
                         <script>
                           const form = document.querySelector('#search');
-                          const result = document.querySelector('#result');
+                          const input = form.elements[0];
+                          const suggestions = form.elements[1];
+                          input.addEventListener('input', () => { suggestions.hidden = !input.value; });
+                          function showPromo() {
+                            document.querySelector('#promo')?.remove();
+                            const promo = document.createElement('div');
+                            promo.id = 'promo';
+                            promo.setAttribute('role', 'dialog');
+                            promo.innerHTML = '<img src="{{logo}}"><button>Switch to Chrome</button>';
+                            document.body.append(promo);
+                            promo.querySelector('button').focus();
+                          }
                           function render() {
-                            result.hidden = !location.pathname.startsWith('/search/');
-                            document.querySelector('#previous').hidden = location.pathname !== result.pathname;
-                            document.querySelector('#next').hidden = true;
+                            document.querySelector('#results').hidden = !location.pathname.startsWith('/search/');
+                            document.querySelector('#first').hidden = location.pathname !== '{{listing.AbsolutePath}}';
+                            document.querySelector('#second').hidden = location.pathname !== '{{nextListing.AbsolutePath}}';
+                            document.querySelector('#fallback').hidden = true;
                           }
                           function show(path) { history.pushState(null, '', path); render(); }
                           form.addEventListener('submit', event => {
                             event.preventDefault();
-                            show('/search/' + encodeURIComponent(form.elements[0].value));
+                            show('/search/' + encodeURIComponent(input.value));
+                            showPromo();
                           });
-                          result.addEventListener('click', event => {
+                          document.addEventListener('click', event => {
+                            const link = event.target.closest('a');
+                            if (!link) return;
                             event.preventDefault();
-                            show(result.pathname);
+                            show(link.pathname);
                           });
                           addEventListener('popstate', render);
                           render();
                         </script>
                         """));
-                    args.Response = app.Runtime.CreateWebResourceResponse(html, 200, "OK", "Content-Type: text/html; charset=utf-8");
+                    args.Response = app.Runtime.CreateWebResourceResponse(html, 200, "OK",
+                        "Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: style-src 'none'");
                 };
             };
             await WaitFor(page, new Uri(ExtensionStore.Home).AbsolutePath, token);
-            Check(starts.SequenceEqual([ExtensionStore.Home]) && await page.Execute("document.querySelector('button') === null") == "true",
-                "The Store opens the category once and leaves its search page untouched.");
-            await page.Execute("document.querySelector('input').focus(); document.querySelector('input').value = 'notes';");
+            const string noInstall = "!Array.from(document.querySelectorAll('button')).some(button => button.textContent === 'Add to Search')";
+            Check(starts.SequenceEqual([ExtensionStore.Home]) && await page.Execute(noInstall) == "true",
+                "The Store opens the category once without an install action.");
+            var core = page.Core!;
+            await page.Execute("input.focus()");
+            await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"nts"}""");
+            await page.Execute("input.setSelectionRange(1, 1)");
+            Check(await page.Execute("document.activeElement === input && input.value === 'nts' && input.selectionStart === 1") == "true",
+                "The fixture starts with a partially typed search and a caret in the input.");
+            await page.Execute("showPromo()");
+            Check(await page.Execute("""
+                document.activeElement === input && input.value === 'nts' && input.selectionStart === 1 &&
+                  !document.querySelector('#promo').checkVisibility() && document.querySelector('#other-dialog').checkVisibility()
+                """) == "true", "The Chrome promotion cannot appear over the Store or take focus from a partially typed search.");
             var presentation = PresentationSource.FromVisual(view);
             var sourceChanges = 0;
             SourceChangedEventHandler change = (_, _) => sourceChanges++;
@@ -99,8 +161,11 @@ internal static partial class SmokeTest
             {
                 window.RefreshColumn();
                 await Idle(window, token);
+                await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"o"}""");
+                await page.Execute("input.setSelectionRange(3, 3)");
+                await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"e"}""");
                 Check(presentation != null && PresentationSource.FromVisual(view) == presentation && sourceChanges == 0 &&
-                    await page.Execute("document.activeElement?.value") == "\"notes\"",
+                    await page.Execute("document.activeElement === input && input.value === 'notes' && !suggestions.hidden") == "true",
                     "Chrome refresh leaves the Store WebView mounted and its search field focused.");
             }
             finally
@@ -108,38 +173,83 @@ internal static partial class SmokeTest
                 PresentationSource.RemoveSourceChangedHandler(view, change);
             }
 
-            await page.Execute("document.querySelector('form').requestSubmit()");
+            await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+                """{"type":"keyDown","key":"Enter","code":"Enter","windowsVirtualKeyCode":13,"text":"\r"}""");
+            await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+                """{"type":"keyUp","key":"Enter","code":"Enter","windowsVirtualKeyCode":13}""");
             await WaitFor(page, results, token);
-            Check(starts.Count == 1 && await page.Execute("!document.querySelector('button') && document.activeElement?.value === 'notes'") == "true",
+            Check(starts.Count == 1 && await page.Execute(noInstall +
+                " && document.activeElement === input && input.value === 'notes' && !document.querySelector('#promo').checkVisibility()") == "true",
                 "The same document shows search results while keeping the search field focused.");
 
             await page.Execute("document.querySelector('#result').click()");
             await WaitFor(page, listing.AbsolutePath, token);
-            await WaitForDocumentCheck(page, "document.querySelector('#previous h1 + button')?.textContent === 'Add to Search'",
-                "Search places its install action next to the Store listing title.", token);
+            await WaitForDocumentCheck(page, ActionAt("#first .install"),
+                "Search replaces the disabled Chrome install affordance in the visible listing.", token);
             var revision = page.StoreLocationRevision;
             Check(page.StillOnStoreListing(id, revision), "The current listing accepts its own revision.");
+            // Reserve this fixture ID so even a trusted click cannot start a download.
+            var installKey = (core.Profile.ProfileName, id);
+            Check(app.ExtensionInstalls.Add(installKey), "The offline fixture reserves the installation in its disposable profile.");
+            blockedInstall = installKey;
+            const string action = "document.querySelector('#first .install button:not(:disabled)')";
+            await page.Execute(action + ".click()");
+            await Idle(window, token);
+            Check(!installRequest.Task.IsCompleted, "A script-generated click on the Store action cannot request an install.");
+            using (var position = JsonDocument.Parse((await page.Execute($$"""
+                (() => {
+                  const box = {{action}}.getBoundingClientRect();
+                  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+                })()
+                """))!))
+            {
+                var x = position.RootElement.GetProperty("x").GetDouble();
+                var y = position.RootElement.GetProperty("y").GetDouble();
+                foreach (var type in new[] { "mousePressed", "mouseReleased" })
+                    await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                        JsonSerializer.Serialize(new { type, x, y, button = "left", clickCount = 1 }));
+            }
+            Check(await installRequest.Task.WaitAsync(TimeSpan.FromSeconds(5), token) == listing.AbsoluteUri,
+                "A trusted click on the visible action sends an install request from the current listing.");
 
-            await page.Execute("document.querySelector('#previous').hidden = true; document.querySelector('#next').hidden = false;");
-            await WaitForDocumentCheck(page, "document.querySelector('#next h1 + button')?.textContent === 'Add to Search'",
-                "The install action follows the visible heading when the old view stays hidden in the document.", token);
+            await page.Execute("document.querySelector('#first a').click()");
+            await WaitFor(page, nextListing.AbsolutePath, token);
+            await WaitForDocumentCheck(page, ActionAt("#second .install"),
+                "The install action moves to the second listing while the first stays hidden in the document.", token);
+            Check(!page.StillOnStoreListing(id, revision) && page.StillOnStoreListing(other, page.StoreLocationRevision),
+                "Only the current listing and visit can request an install.");
 
             await page.Execute("history.back()");
+            await WaitFor(page, listing.AbsolutePath, token);
+            await WaitForDocumentCheck(page, ActionAt("#first .install"),
+                "Going back to the first listing restores its install action.", token);
+            await page.Execute("document.querySelector('#first').hidden = true; document.querySelector('#fallback').hidden = false;");
+            await WaitForDocumentCheck(page, "document.querySelector('#fallback h1 + button')?.textContent === 'Add to Search'",
+                "The install action follows the visible heading when a listing re-renders without its Chrome button.", token);
+            await page.Execute("history.back()");
             await WaitFor(page, results, token);
-            await WaitForDocumentCheck(page, "document.querySelector('h1 + button') === null",
+            await WaitForDocumentCheck(page, noInstall,
                 "The action disappears when the Store returns to the search results.", token);
             await page.Execute("history.forward()");
             await WaitFor(page, listing.AbsolutePath, token);
-            await WaitForDocumentCheck(page, "document.querySelector('#previous h1 + button')?.textContent === 'Add to Search'",
+            await WaitForDocumentCheck(page, ActionAt("#first .install"),
                 "Going forward to the listing restores the install action.", token);
             Check(starts.Count == 1 && !page.StillOnStoreListing(id, revision) &&
                 page.StillOnStoreListing(id, page.StoreLocationRevision),
                 "Returning to a listing keeps the Store document but invalidates any install started on the earlier visit.");
+            Check(unexpected.Count == 0, "The Store fixture uses only its in-memory document and logo.");
         }
         finally
         {
             (app.Prefs.SettingsPage, app.Prefs.Layout) = (savedCategory, savedLayout);
             window.CloseRequested();
+            if (blockedInstall is { } key) app.ExtensionInstalls.Remove(key);
         }
+
+        static string ActionAt(string selector) => $$"""
+            document.querySelector('{{selector}} button:not(:disabled)')?.textContent === 'Add to Search' &&
+              !document.querySelector('{{selector}} button:disabled').checkVisibility({ visibilityProperty: true }) &&
+              Array.from(document.querySelectorAll('button')).filter(button => button.textContent === 'Add to Search').length === 1
+            """;
     }
 }

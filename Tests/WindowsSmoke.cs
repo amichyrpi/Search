@@ -79,6 +79,16 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_EXTENSION_STORE") == "1")
+        {
+            using var store = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            app.Prefs.Welcomed = true;
+            await ExerciseExtensionStore(app, store.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                $"PASS offline Chrome Web Store search focus and listing actions in WebView2 {app.Runtime.BrowserVersionString}.");
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DOWNLOADS") == "1")
         {
             using var downloads = new CancellationTokenSource(TimeSpan.FromMinutes(3));

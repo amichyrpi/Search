@@ -33,43 +33,69 @@ internal static class ExtensionStore
             const bridge = window.chrome.webview;
             const post = bridge.postMessage.bind(bridge);
             const listing = () => /^\/detail\/(?:[^/]+\/)?[a-p]{32}\/*$/.test(location.pathname);
+
+            // Apply this before the Store renders its Chrome promotion. A card
+            // hidden from the start can't take focus when its script opens it.
+            // Constructed stylesheets also work under the Store's style CSP.
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(`
+                [role="dialog"]:has(img[src*="productlogos/chrome"]) { display: none !important; }
+                button[data-search-store-native] { position: absolute !important; visibility: hidden !important; }
+                button[data-search-store-action] {
+                    background: #0b57d0; color: white; border: 0; border-radius: 20px; padding: 10px 24px;
+                    font: 500 14px system-ui; cursor: pointer; margin-block: 8px; align-self: start;
+                }
+            `);
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+
             const action = document.createElement('button');
             action.type = 'button';
             action.textContent = 'Add to Search';
-            action.style.cssText = 'background:#0b57d0;color:white;border:0;border-radius:20px;padding:10px 24px;' +
-                'font:500 14px system-ui;cursor:pointer;margin-block:8px;align-self:start';
-            action.addEventListener('click', event => {
-                if (!event.isTrusted || !listing()) return;
-                event.stopPropagation();
-                post({ channel: {{JsonSerializer.Serialize(channel)}}, kind: 'storeAdd', value: '' });
-            });
+            action.dataset.searchStoreAction = '';
+            const visible = node => node.checkVisibility({ visibilityProperty: true });
+            window.addEventListener('click', event => {
+                if (event.target !== action) return;
+                event.stopImmediatePropagation();
+                if (event.isTrusted && listing() && visible(action))
+                    post({ channel: {{JsonSerializer.Serialize(channel)}}, kind: 'storeAdd', value: '' });
+            }, true);
 
-            let heading;
-            const visible = node => node.isConnected && node.getClientRects().length &&
-                getComputedStyle(node).visibility === 'visible';
+            let replaced;
+            function replace(button) {
+                if (replaced === button) return;
+                replaced?.removeAttribute('data-search-store-native');
+                replaced = button;
+                if (replaced) replaced.dataset.searchStoreNative = '';
+            }
+
             function place() {
-                if (heading && action.previousElementSibling === heading && visible(heading)) return;
-                heading = Array.from(document.querySelectorAll('h1')).find(visible);
-                if (heading) heading.after(action);
-                else action.remove();
+                // Generated class names change. Use the visible disabled Chrome
+                // action when present, with the listing heading as a fallback.
+                const native = Array.from(document.querySelectorAll('button:disabled')).find(button =>
+                    /chrome/i.test(`${button.textContent} ${button.getAttribute('aria-label') || ''}`) &&
+                    (button === replaced ? button.getClientRects().length && visible(action) : visible(button)));
+                replace(native);
+                const anchor = native || Array.from(document.querySelectorAll('h1')).find(visible);
+                if (!anchor) action.remove();
+                else if (action.previousElementSibling !== anchor) anchor.after(action);
             }
             const observer = new MutationObserver(place);
             let watching = false;
             function update() {
-                // Search results and the Store's search box need no install UI.
+                // Watch listings only. Search suggestions can update on every keystroke.
                 if (!listing()) {
                     if (watching) {
                         observer.disconnect();
                         watching = false;
                         action.remove();
-                        heading = null;
+                        replace(undefined);
                     }
                     return;
                 }
                 if (!watching) {
                     // The Store can keep previous views in the DOM and hide them.
                     observer.observe(document, { childList: true, subtree: true,
-                        attributeFilter: ['class', 'hidden', 'style'] });
+                        attributeFilter: ['aria-label', 'class', 'disabled', 'hidden', 'style'] });
                     watching = true;
                 }
                 place();
