@@ -73,6 +73,12 @@ internal static partial class SmokeTest
         var recovery = Environment.GetEnvironmentVariable("SEARCH_SMOKE_BROWSER_RECOVERY") == "1"
             ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         var server = Serve(listener, timeout.Token, recovery);
+        var findCaptureOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FIND_CAPTURE") == "1";
+        if (findCaptureOnly)
+        {
+            app.Prefs.Welcomed = true;
+            app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_SLEEP") == "1")
         {
             try
@@ -108,6 +114,22 @@ internal static partial class SmokeTest
         var styleOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SITE_STYLES") == "1";
         try
         {
+            if (findCaptureOnly)
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                await ExerciseFind(window, baseUrl, timeout.Token);
+                await ExerciseFindBar(window, baseUrl, timeout.Token);
+                await ExerciseFindFallback(window, baseUrl, timeout.Token);
+                // Opt in from a desktop with an empty system clipboard.
+                var clipboard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SYSTEM_CLIPBOARD") == "1";
+                await ExercisePageCapture(app, baseUrl, timeout.Token, checkSystemClipboard: clipboard);
+                await ExercisePdfExport(app, baseUrl, timeout.Token);
+                await ExerciseScreenshotWatcher(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS page Find, native fallback, capture selection, PNG output, PDF export and screenshot watching." +
+                    (clipboard ? "\nPASS Windows clipboard bitmap round-trip." : ""));
+                return;
+            }
             if (tabDragOnly)
             {
                 await ExerciseRoutedTabDrag(app, baseUrl, timeout.Token);
@@ -246,6 +268,7 @@ internal static partial class SmokeTest
             await ExerciseWebmail(app, window, timeout.Token);
             await ExerciseFind(window, baseUrl, timeout.Token);
             await ExerciseFindBar(window, baseUrl, timeout.Token);
+            await ExerciseFindFallback(window, baseUrl, timeout.Token);
             await ExercisePageCapture(app, baseUrl, timeout.Token);
             await ExercisePdfExport(app, baseUrl, timeout.Token);
             await ExerciseFullScreen(app, baseUrl, timeout.Token);
@@ -483,7 +506,7 @@ internal static partial class SmokeTest
             try { await server; }
             catch (OperationCanceledException) { }
             window.CloseRequested();
-            if (hoverOnly || styleOnly || tabDragCompleted || splitOnly) app.Shutdown();
+            if (hoverOnly || styleOnly || tabDragCompleted || splitOnly || findCaptureOnly) app.Shutdown();
         }
         app.Shutdown();
     }
@@ -696,6 +719,14 @@ internal static partial class SmokeTest
                         offset = rangeOffset;
                 var route = request.Split(' ', 3)[1];
                 if (route == "/after-process-loss") recovery?.TrySetResult(hasRecoveryCookie);
+                if (route == "/find-pdf")
+                {
+                    var pdf = FindPdfFixture();
+                    var header = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {pdf.Length}\r\nConnection: close\r\n\r\n");
+                    await stream.WriteAsync(header, token).ConfigureAwait(false);
+                    await stream.WriteAsync(pdf, token).ConfigureAwait(false);
+                    return;
+                }
                 if (route is "/cut-text" or "/cut-blank" or "/cut-media")
                 {
                     var partial = route switch

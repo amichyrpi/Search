@@ -86,6 +86,17 @@ public sealed class PageFindTests
         Assert.Equal("Match found", (result with { Found = true }).Status("a", false));
     }
 
+    [Fact]
+    public void PdfFallbackDoesNotReportAnExactCaseMatch()
+    {
+        var pdf = Read("""{"status":"pdf"}""");
+        Assert.True(pdf.IsPdf);
+        Assert.Equal("Match case unavailable", pdf.Status("Pdf", wholeWords: false, matchCase: true));
+        Assert.False(pdf.Missed(wholeWords: false, matchCase: true));
+        var cut = Read("""{"status":"cut"}""");
+        Assert.Equal("Match found", (cut with { Found = true }).Status("Pdf", wholeWords: false, matchCase: true));
+    }
+
     [Theory]
     [InlineData("null")]
     [InlineData("{}")]

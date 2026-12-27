@@ -9,6 +9,8 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
 {
     // Install the release engine once per document. The page cannot replace its RegExp,
     // Range or Selection functions. Search text is always a data argument, never script.
+    private const int PdfStartupWindowMs = 750;
+    private const int PdfRetryIntervalMs = 150;
     private const string RendererMotion = """win.matchMedia("(prefers-reduced-motion: reduce)").matches""";
     private static readonly string Install =
         "globalThis.__searchFind = function({query,matchCase,wholeWords,center,reduceMotion,steps,limit,generation}) {\n" +
@@ -18,6 +20,7 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
     private int? context;
     private CoreWebView2Find? native;
     private long nativeGeneration;
+    private long? pdfStartupDeadline;
     private bool released;
 
     internal CoreWebView2 Core => core;
@@ -60,12 +63,17 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
             arguments = new[] { new { value } },
             returnByValue = true
         });
-        return response.RootElement.TryGetProperty("result", out var result) && result.TryGetProperty("value", out var reply)
-            ? PageFind.Read(reply) : PageFind.Unavailable;
+        if (!response.RootElement.TryGetProperty("result", out var result) || !result.TryGetProperty("value", out var reply))
+            return PageFind.Unavailable;
+        var answer = PageFind.Read(reply);
+        if (answer.IsPdf) pdfStartupDeadline ??= Environment.TickCount64 + PdfStartupWindowMs;
+        return answer;
     }
 
     private static bool Disconnected(Exception error) => error is InvalidOperationException or COMException
-        or OperationCanceledException or ArgumentException or JsonException or KeyNotFoundException;
+        or OperationCanceledException or ArgumentException or JsonException or KeyNotFoundException or NotImplementedException;
+
+    private bool Current(PageFind.Request request) => !released && request.Generation == Requests.Generation;
 
     internal async Task<PageFind.Result> Update(PageFind.Request request, bool center, bool reduceMotion)
     {
@@ -73,10 +81,11 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
         {
             if (request.Generation != nativeGeneration) StopNative();
             if (!await Prepare()) return released ? PageFind.Stale : PageFind.Unavailable;
-            if (released || request.Generation != Requests.Generation) return PageFind.Stale;
+            if (!Current(request)) return PageFind.Stale;
             var result = await Evaluate(request, center, reduceMotion);
-            if (released || request.Generation != Requests.Generation) return PageFind.Stale;
-            if (!result.NativeFallback || request.Search.WholeWords)
+            if (!Current(request)) return PageFind.Stale;
+            // WebView2's PDF viewer can return case-insensitive matches even with IsCaseSensitive set.
+            if (!result.NativeFallback || request.Search.WholeWords || result.IsPdf && request.Search.MatchCase)
             {
                 StopNative();
                 return result;
@@ -85,29 +94,52 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
             // Chromium can search beyond the script's walk budget and inside frames that
             // this origin cannot inspect. Keep the release's whole-word behavior
             // when the script cannot determine word boundaries in that document.
-            if (native == null)
-            {
-                native = core.Find;
-                nativeGeneration = request.Generation;
-                var options = environment.CreateFindOptions();
-                options.FindTerm = request.Search.Query;
-                options.IsCaseSensitive = request.Search.MatchCase;
-                options.SuppressDefaultFindDialog = true;
-                options.ShouldHighlightAllMatches = true;
-                await native.StartAsync(options);
-            }
-            if (released || request.Generation != Requests.Generation || native == null) return PageFind.Stale;
-            var count = native.MatchCount;
-            if (count > 0)
-                for (var n = request.Steps % count; n != 0; n -= Math.Sign(n))
-                    if (n < 0) native.FindPrevious(); else native.FindNext();
-            return result with { Found = count > 0 };
+            return await FindNative(request, result);
         }
         catch (Exception error) when (Disconnected(error))
         {
+            StopNative();
             context = null;
-            return released ? PageFind.Stale : PageFind.Unavailable;
+            return Current(request) ? PageFind.Unavailable : PageFind.Stale;
         }
+    }
+
+    private async Task<PageFind.Result> FindNative(PageFind.Request request, PageFind.Result result)
+    {
+        if (native == null)
+        {
+            var search = core.Find;
+            var options = environment.CreateFindOptions();
+            options.FindTerm = request.Search.Query;
+            options.IsCaseSensitive = request.Search.MatchCase;
+            options.SuppressDefaultFindDialog = true;
+            options.ShouldHighlightAllMatches = true;
+
+            while (Current(request))
+            {
+                native = search;
+                nativeGeneration = request.Generation;
+                await search.StartAsync(options);
+                if (!Current(request)) return PageFind.Stale;
+                if (search.MatchCount > 0)
+                {
+                    pdfStartupDeadline = 0;
+                    break;
+                }
+                if (pdfStartupDeadline is not { } deadline || Environment.TickCount64 >= deadline) break;
+
+                // PDF navigation can finish before the viewer is ready for its first Find.
+                // Starting while it loads can leave the search at zero until restarted.
+                StopNative();
+                await Task.Delay(PdfRetryIntervalMs);
+            }
+        }
+        if (!Current(request) || native == null) return PageFind.Stale;
+        var count = native.MatchCount;
+        if (count > 0)
+            for (var n = request.Steps % count; n != 0; n -= Math.Sign(n))
+                if (n < 0) native.FindPrevious(); else native.FindNext();
+        return result with { Found = count > 0 };
     }
 
     private void StopNative()

@@ -1,11 +1,13 @@
+using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using System.Windows.Media.Imaging;
+using SystemClipboard = Windows.ApplicationModel.DataTransfer.Clipboard;
 
 namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
-    private static async Task ExercisePageCapture(App app, string origin, CancellationToken token)
+    private static async Task ExercisePageCapture(App app, string origin, CancellationToken token, bool checkSystemClipboard = false)
     {
         Check(app.IsTest, "Page capture exercises only isolated test output.");
         var prefs = app.Prefs;
@@ -67,8 +69,10 @@ internal static partial class SmokeTest
                 """);
             await Idle(window, token);
             var backing = page.CaptureBacking;
-            var options = BrowserWindow.CaptureOptions(true);
-            Check(!options.IsAllowedInHistory && !options.IsRoamable && !BrowserWindow.CaptureOptions(false).IsRoamable,
+            var privateOptions = BrowserWindow.CaptureOptions(true);
+            var regularOptions = BrowserWindow.CaptureOptions(false);
+            Check(!privateOptions.IsAllowedInHistory && !privateOptions.IsRoamable &&
+                regularOptions.IsAllowedInHistory && !regularOptions.IsRoamable,
                 "Private captures exclude clipboard history and all captures stay local.");
 
             var cancelled = await Begin();
@@ -105,6 +109,7 @@ internal static partial class SmokeTest
             Check(box.Copied && box.Path != null && File.ReadAllBytes(box.Path).SequenceEqual(box.Page.Png) &&
                 Path.GetDirectoryName(box.Path) == folder && Path.GetFileName(box.Path).StartsWith("Capture ", StringComparison.Ordinal),
                 "A copied bitmap and an identical, timestamped PNG are produced inside the test directory.");
+            if (checkSystemClipboard) await CheckCaptureClipboard(box.Page);
             Check(Math.Abs(box.Page.Width - 300 * backing) <= 1 && Math.Abs(box.Page.Height - 150 * backing) <= 1 &&
                 Pixel(box.Page, 4, 4) is { G: > 150, R: < 50, B: < 50 }, "The capture contains the target with no outline.");
             Check(await page.Execute("window.clicks") == "0" && tab.Url == origin + "/capture-test",
@@ -240,6 +245,47 @@ internal static partial class SmokeTest
             window.PageSelection?.Cancel();
             window.Close();
             (prefs.CapturesPages, prefs.CopiesCapturesOnly, prefs.DefaultZoom, prefs.Look, prefs.AltClickSplits) = before;
+        }
+    }
+
+    [DllImport("user32.dll")] private static extern uint CountClipboardFormats();
+    [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
+
+    private static async Task CheckCaptureClipboard(CapturedPage page)
+    {
+        var before = GetClipboardSequenceNumber();
+        Check(CountClipboardFormats() == 0 && GetClipboardSequenceNumber() == before,
+            "The opt-in clipboard test requires an empty clipboard.");
+        var copied = await BrowserWindow.CopyCapture(page.Png, isPrivate: true, useSystemClipboard: true);
+        var written = GetClipboardSequenceNumber();
+        try
+        {
+            Check(copied && written != before, "The controlled private capture was flushed to the Windows clipboard.");
+            var bitmap = await SystemClipboard.GetContent().GetBitmapAsync();
+            using var input = await bitmap.OpenReadAsync();
+            using var clipboardStream = input.AsStreamForRead();
+            using var png = new MemoryStream(page.Png);
+            var original = Decode(png);
+            Check(Matches(Decode(clipboardStream), original) && Matches(Clipboard.GetImage(), original),
+                "WinRT and WPF can both read the original capture pixels from the Windows clipboard.");
+        }
+        finally
+        {
+            if (copied && GetClipboardSequenceNumber() == written) SystemClipboard.Clear();
+        }
+        static BitmapFrame Decode(Stream stream) => BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+
+        static bool Matches(BitmapSource? copy, BitmapSource original)
+        {
+            if (copy == null || copy.PixelWidth != original.PixelWidth || copy.PixelHeight != original.PixelHeight) return false;
+            static byte[] Pixels(BitmapSource frame)
+            {
+                var stride = frame.PixelWidth * 4;
+                var bytes = new byte[stride * frame.PixelHeight];
+                new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0).CopyPixels(bytes, stride, 0);
+                return bytes;
+            }
+            return Pixels(copy).SequenceEqual(Pixels(original));
         }
     }
 }

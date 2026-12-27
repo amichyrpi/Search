@@ -12,16 +12,21 @@ public static partial class PageFind
 
     public sealed record Result(int? Count = null, int? Index = null, bool More = false,
         bool Found = false, bool NativeFallback = false, bool Available = true,
-        bool Stale = false, Indicator? Mark = null)
+        bool Stale = false, Indicator? Mark = null, bool IsPdf = false)
     {
-        public bool Missed(bool wholeWords) => Available && !Found && !(NativeFallback && wholeWords);
+        private string? UnavailableOption(bool wholeWords, bool matchCase) =>
+            NativeFallback && wholeWords ? "Whole words unavailable" :
+            IsPdf && matchCase ? "Match case unavailable" : null;
 
-        public string? Status(string? query, bool wholeWords)
+        public bool Missed(bool wholeWords, bool matchCase = false) =>
+            Available && !Found && UnavailableOption(wholeWords, matchCase) == null;
+
+        public string? Status(string? query, bool wholeWords, bool matchCase = false)
         {
             if (Stale || string.IsNullOrWhiteSpace(query)) return null;
             if (!Available) return "Search unavailable";
             if (NativeFallback)
-                return wholeWords ? "Whole words unavailable" : Found ? "Match found" : "No matches";
+                return UnavailableOption(wholeWords, matchCase) ?? (Found ? "Match found" : "No matches");
             if (Index == null || Count is not > 0) return "No matches";
             return $"{Index} of {Count}{(More ? "+" : "")}";
         }
@@ -37,7 +42,8 @@ public static partial class PageFind
         switch (status.GetString())
         {
             case "stale": return Stale;
-            case "cut" or "pdf": return new(NativeFallback: true);
+            case "cut": return new(NativeFallback: true);
+            case "pdf": return new(NativeFallback: true, IsPdf: true);
             case "ok":
                 if (!value.TryGetProperty("count", out var count) || count.ValueKind != JsonValueKind.Number ||
                     !count.TryGetInt32(out var total) || !value.TryGetProperty("index", out var index) ||

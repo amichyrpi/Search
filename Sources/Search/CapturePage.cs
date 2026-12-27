@@ -173,10 +173,8 @@ internal sealed partial class BrowserWindow
     internal static ClipboardContentOptions CaptureOptions(bool isPrivate) =>
         new() { IsAllowedInHistory = !isPrivate, IsRoamable = false };
 
-    internal async Task<CaptureResult> PublishCapture(CapturedPage page, bool isPrivate)
+    internal static async Task<bool> CopyCapture(byte[] png, bool isPrivate, bool useSystemClipboard)
     {
-        // Tests keep their copy in memory and write only inside --data-dir.
-        var copied = false;
         try
         {
             // RandomAccessStreamReference clones its input. The managed stream
@@ -184,29 +182,33 @@ internal sealed partial class BrowserWindow
             using var input = new InMemoryRandomAccessStream();
             using (var writer = new DataWriter(input))
             {
-                writer.WriteBytes(page.Png);
+                writer.WriteBytes(png);
                 await writer.StoreAsync();
                 writer.DetachStream();
             }
             input.Seek(0);
             var package = new DataPackage();
             package.SetBitmap(RandomAccessStreamReference.CreateFromStream(input));
-            if (app.IsTest)
+            if (useSystemClipboard)
             {
-                var bitmap = await package.GetView().GetBitmapAsync();
-                using var stream = await bitmap.OpenReadAsync();
-                using var result = new MemoryStream();
-                await stream.AsStreamForRead().CopyToAsync(result);
-                copied = result.ToArray().SequenceEqual(page.Png);
+                if (!SystemClipboard.SetContentWithOptions(package, CaptureOptions(isPrivate))) return false;
+                SystemClipboard.Flush();
+                return true;
             }
-            else
-            {
-                copied = SystemClipboard.SetContentWithOptions(package, CaptureOptions(isPrivate));
-                if (copied) SystemClipboard.Flush();
-            }
+            var bitmap = await package.GetView().GetBitmapAsync();
+            using var stream = await bitmap.OpenReadAsync();
+            using var result = new MemoryStream();
+            await stream.AsStreamForRead().CopyToAsync(result);
+            return result.ToArray().SequenceEqual(png);
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or UnauthorizedAccessException
-            or NotSupportedException or IOException or ArgumentException) { copied = false; }
+            or NotSupportedException or IOException or ArgumentException) { return false; }
+    }
+
+    internal async Task<CaptureResult> PublishCapture(CapturedPage page, bool isPrivate)
+    {
+        // The default smoke suite keeps its copy in memory and writes inside --data-dir.
+        var copied = await CopyCapture(page.Png, isPrivate, useSystemClipboard: !app.IsTest);
         var copyOnly = Prefs.CopiesCapturesOnly;
         string? path = null;
         try

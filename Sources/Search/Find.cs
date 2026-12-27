@@ -212,6 +212,7 @@ internal sealed partial class BrowserWindow
         private double inset = RightInset;
         private bool presented;
         private bool nativeFallback;
+        private bool pdf;
         private bool missed;
         private bool red;
 
@@ -298,7 +299,7 @@ internal sealed partial class BrowserWindow
             var ellipsis = new GeometryGroup();
             foreach (var x in new[] { 1.2, 5, 8.8 })
                 ellipsis.Children.Add(new EllipseGeometry(new Point(x, 5), .95, .95));
-            casing.ToolTip = "Match uppercase and lowercase letters exactly.";
+            casing.ToolTip = "Match uppercase and lowercase letters exactly. This option is unavailable for PDF pages.";
             words.ToolTip = "Match complete words. This option is unavailable for PDF pages.";
             menu.SetBinding(Control.BackgroundProperty, new Binding(nameof(Background)) { Source = this });
             menu.SetBinding(Control.ForegroundProperty, new Binding(nameof(Field.Foreground)) { Source = Field });
@@ -341,13 +342,15 @@ internal sealed partial class BrowserWindow
         internal void ResetAnswer()
         {
             nativeFallback = false;
+            pdf = false;
             PendingAnswer();
         }
 
         internal void Answer(PageFind.Result result)
         {
             nativeFallback = result.NativeFallback;
-            SetAnswer(result.Status(Field.Text, WholeWords), result.Missed(WholeWords));
+            pdf = result.IsPdf;
+            SetAnswer(result.Status(Field.Text, WholeWords, MatchCase), result.Missed(WholeWords, MatchCase));
         }
 
         private void SetAnswer(string? text, bool isMiss)
@@ -360,6 +363,7 @@ internal sealed partial class BrowserWindow
             missed = isMiss;
             ApplyFeedback();
             words.IsEnabled = !nativeFallback || WholeWords;
+            casing.IsEnabled = !pdf || MatchCase;
             Design.Use((GlyphPath)options.Content, GlyphPath.FillProperty, MatchCase || WholeWords ? "Ink" : "Muted");
             if (!double.IsNaN(paneWidth)) Fit();
             if (announce && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
