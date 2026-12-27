@@ -150,13 +150,14 @@ internal sealed partial class WpfSettings
 {
     private const string PageExtras = "Capture, Hide Elements, page scripts and Find";
     private const string PageScriptsTitle = "Run your own page scripts";
+    private const string ResizeElementsTitle = "Resize with Hide Elements";
 
     private void AddPageExtras(string query, Func<string, bool> found)
     {
         var copy = new TabSettingLine("pages.capture.copyOnly", "Copy captures only", Prefs.CopiesCapturesOnly,
             value => Prefs.CopiesCapturesOnly = value, "screenshot screen shot clipboard copy png downloads save",
             Prefs.CapturesPages ? null : "Turn on Capture pages first");
-        var shapes = new TabSettingLine("hiding.shapes", "Move and resize with Hide Elements", Prefs.HidingShapes,
+        var shapes = new TabSettingLine("hiding.shapes", ResizeElementsTitle, Prefs.HidingShapes,
             value => Prefs.HidingShapes = value, "hide elements move resize drag size position zap arc boost");
         var center = new TabSettingLine("find.center", "Center matches when finding", Prefs.FindCenters,
             value => Prefs.FindCenters = value, "find ctrl f center middle scroll animation");

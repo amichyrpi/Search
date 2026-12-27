@@ -59,7 +59,7 @@ internal sealed partial class BrowserWindow
     private void SetWindowMaterial(string ground)
     {
         glassSurface = null;
-        var requested = Prefs.Glass && WindowState == WindowState.Normal && !fullScreen &&
+        var requested = Prefs.Glass && WindowState != WindowState.Minimized && !fullScreen &&
             !Welcoming && !SystemParameters.HighContrast;
         var dark = requested && Design.IsDark(Prefs.Look);
         var style = Prefs.GlassStyle;

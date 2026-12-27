@@ -104,10 +104,7 @@ internal sealed partial class WpfSettings : UserControl
         magnifier.Margin = new Thickness(9, 0, 0, 0);
         magnifier.IsHitTestVisible = false;
         searchBox.Children.Add(magnifier);
-        var hint = Design.Text("Find a setting", "Muted", 12.5);
-        hint.IsHitTestVisible = false;
-        hint.Margin = new Thickness(27, 0, 33, 0);
-        searchBox.Children.Add(hint);
+        searchBox.Children.Add(Design.Placeholder(search, "Find a setting", trailing: 33));
         var key = Design.Text("Ctrl+F", "Muted", 10.5);
         key.HorizontalAlignment = HorizontalAlignment.Right;
         key.Margin = new Thickness(0, 0, 9, 0);
@@ -214,7 +211,7 @@ internal sealed partial class WpfSettings : UserControl
         search.TextChanged += (_, _) =>
         {
             var empty = search.Text.Length == 0;
-            hint.Visibility = key.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+            key.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             clear.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
             searchSettle.Stop();
             if (string.IsNullOrWhiteSpace(search.Text)) Render();
@@ -608,7 +605,7 @@ internal sealed partial class WpfSettings : UserControl
                     requirement: "Only with Roomier tabs on and titles in the column");
                 if ((sideTitles || query.Length != 0) && MatchRow("Pinned square corners", "sharp boxy rounded round pin corners"))
                 {
-                    var corners = Design.Segmented("Pinned square corners", Enum.GetNames<PinCorner>(),
+                    var corners = SettingSegments("Pinned square corners", Enum.GetNames<PinCorner>(),
                         (int)Prefs.PinCorner, index => { Prefs.PinCorner = (PinCorner)index; Changed(); });
                     ChoiceRow("Pinned square corners", corners, sideTitles, columnTitles);
                 }
@@ -836,7 +833,7 @@ internal sealed partial class WpfSettings : UserControl
                     Section("Pages", "doc.richtext");
                     if (MatchRow("Pages at 120 Hz", "Page refresh rate Never On power Always display pages.120"))
                     {
-                        var mode = Design.Segmented(FrameRate.Title, ["Never", "On power", "Always"],
+                        var mode = SettingSegments(FrameRate.Title, ["Never", "On power", "Always"],
                             Math.Clamp((int)Prefs.FastPages, 0, 2), index =>
                             {
                                 Prefs.FastPages = (FastPages)index;
@@ -1190,7 +1187,7 @@ internal sealed partial class WpfSettings : UserControl
         {
             if (!enabled && requirement != null && terms.Length == 0) return;
             if (!MatchRow(title, $"{first} {second} {keywords}")) return;
-            var control = Design.Segmented(title, first, second, right, value => { set(value); Changed(); });
+            var control = SettingSegments(title, first, second, right, value => { set(value); Changed(); });
             ChoiceRow(title, control, enabled, requirement);
         }
 
@@ -1677,6 +1674,7 @@ internal sealed partial class WpfSettings : UserControl
             }
         }
         textAndControl.Children.Add(labels);
+        Design.ConnectSwitchRow(below == null ? row : textAndControl, control);
         if (below != null)
         {
             below.Margin = new Thickness(0, 8, 0, 0);
@@ -1687,6 +1685,22 @@ internal sealed partial class WpfSettings : UserControl
         if (!control.IsEnabled && !SystemParameters.HighContrast) plate.Opacity = labels.Opacity = .5;
         return row;
     }
+
+    // A preference change rebuilds the settings rows synchronously. Carry
+    // the previous segment through that render so the new thumb can slide.
+    private (string Name, int Index)? changingSegment;
+
+    private Border SettingSegments(string name, string first, string second, bool right, Action<bool> choose) =>
+        SettingSegments(name, [first, second], right ? 1 : 0, index => choose(index == 1));
+
+    private Border SettingSegments(string name, IReadOnlyList<string> options, int selected, Action<int> choose) =>
+        Design.Segmented(name, options, selected, index =>
+        {
+            changingSegment = (name, selected);
+            selected = index;
+            try { choose(index); }
+            finally { changingSegment = null; }
+        }, changingSegment is { } previous && previous.Name == name ? previous.Index : null);
 
     private void Changed()
     {
@@ -1943,8 +1957,7 @@ internal sealed partial class WpfSettings : UserControl
         field.Padding = new Thickness(0);
         field.Background = Brushes.Transparent;
         field.BorderThickness = new Thickness(0);
-        var placeholder = Design.Text(hint, "Muted", 12.5);
-        placeholder.IsHitTestVisible = false;
+        var placeholder = Design.Placeholder(field, hint);
         placeholder.Opacity = .8;
         var entry = new Border
         {
@@ -1979,7 +1992,6 @@ internal sealed partial class WpfSettings : UserControl
 
         void Update()
         {
-            placeholder.Visibility = field.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             add.IsEnabled = !field.IsReadOnly && ChromeExtensionPackage.StoreId(field.Text) != null;
         }
 

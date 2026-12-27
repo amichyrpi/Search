@@ -218,6 +218,24 @@ internal static partial class SmokeTest
                 Shows("Only with Roomier tabs on and titles in the column"),
                 "A search for bigger pins includes the prerequisite and the dependent switch.");
 
+            search.Text = "Pinned square corners";
+            await WaitForSettingsSearch(window, view, search.Text, token);
+            var prior = prefs.PinCorner;
+            try
+            {
+                var next = prior == PinCorner.Round ? PinCorner.Sharp : PinCorner.Round;
+                var picker = Named<Border>("Pinned square corners");
+                VisualChildren(picker).OfType<RadioButton>().Single(item =>
+                    AutomationProperties.GetName(item) == next.ToString()).IsChecked = true;
+                window.UpdateLayout();
+                var rendered = Named<Border>("Pinned square corners");
+                var thumb = (Border)((Grid)rendered.Child).Children[0];
+                Check(prefs.PinCorner == next && thumb.RenderTransform is TranslateTransform slide &&
+                    slide.HasAnimatedProperties == Design.MotionAllowed,
+                    "The selection survives a Settings redraw and slides when motion is enabled.");
+            }
+            finally { prefs.PinCorner = prior; }
+
             search.Text = "bookmarks bar";
             await WaitForSettingsSearch(window, view, search.Text, token);
             Check(Named<CheckBox>("Show icons only on the bookmarks bar").IsEnabled, "Search exposes the live bookmark extras.");
@@ -254,13 +272,22 @@ internal static partial class SmokeTest
                 provider.Toggle();
                 await Idle(window, token);
             }
+            async Task ClickSwitchLabel(string name)
+            {
+                var label = VisualChildren(view).OfType<TextBlock>().Single(item => item.Text == name);
+                foreach (var route in new[] { Mouse.MouseDownEvent, Mouse.MouseUpEvent })
+                    label.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = route });
+                await Idle(window, token);
+            }
             var reading = prefs.ShowsReading;
             const string readingTitle = "Show how far you've read";
             await Switch(readingTitle);
             Check(prefs.ShowsReading != reading && Shows("The tab you're on fills with grey as you scroll down"),
                 "Appearance exposes reading progress independently of the page loading line.");
-            await Switch(readingTitle);
-            await Switch(foldIcons);
+            await ClickSwitchLabel(readingTitle);
+            Check(prefs.ShowsReading == reading, "The row label and the switch change the same reading preference.");
+            await ClickSwitchLabel(foldIcons);
             Check(prefs.FoldToIcons && Named<CheckBox>(pills).IsEnabled, "Icons-only folding reveals its pill setting.");
             await Switch(autoHide);
             Check(prefs.HideSidebarUntilHover && !Shows(foldIcons) && !Shows(stayHidden) && !Shows(pills),
@@ -270,6 +297,9 @@ internal static partial class SmokeTest
             var dimmed = WithId<CheckBox>("sidebar.icons.pills");
             Check(!dimmed.IsEnabled && AutomationProperties.GetHelpText(dimmed).Contains("automatic hiding off"),
                 "An unavailable column choice stays searchable with its requirement.");
+            var savedPills = prefs.OpenedIconPills;
+            await ClickSwitchLabel(pills);
+            Check(prefs.OpenedIconPills == savedPills, "A disabled setting cannot be toggled by clicking the label.");
             Named<Button>("Open Appearance at The column").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Idle(window, token);
             Check(search.Text.Length == 0 && WithId<StackPanel>("window.column").IsVisible && !Shows(pills),

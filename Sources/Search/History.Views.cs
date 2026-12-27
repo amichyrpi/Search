@@ -853,9 +853,7 @@ internal sealed partial class BrowserWindow
         DockPanel.SetDock(clear, Dock.Right);
         search.Children.Add(clear);
         var input = new Grid();
-        var placeholder = Design.Text(prompt, "Muted", 13);
-        placeholder.IsHitTestVisible = false;
-        input.Children.Add(placeholder);
+        input.Children.Add(Design.Placeholder(field, prompt));
         input.Children.Add(field);
         search.Children.Add(input);
         var ground = new Border
@@ -867,10 +865,7 @@ internal sealed partial class BrowserWindow
         DockPanel.SetDock(ground, Dock.Top);
         panel.Children.Add(ground);
         field.TextChanged += (_, _) =>
-        {
             clear.Visibility = field.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            placeholder.Visibility = field.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        };
         field.Loaded += (_, _) => _ = field.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             if (field.IsVisible && Window.GetWindow(field)?.IsActive == true) field.Focus();

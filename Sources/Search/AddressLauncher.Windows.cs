@@ -609,7 +609,7 @@ internal sealed partial class BrowserWindow
             }
             var scale = input.FontSize / Omnibox.FieldFontSize;
             field.Height = Omnibox.FieldHeight * scale;
-            field.Padding = new Thickness(18 * scale, 0, 18 * scale, 0);
+            field.Padding = AddressFieldPadding(scale);
             if (addressOffers != null)
                 addressOffers.MaxHeight = Math.Clamp(height - y - field.Height - Omnibox.SuggestionGap - 22 -
                     (siteOffer != null ? siteButton?.ActualHeight ?? 0 : 0), 0, 330);
@@ -634,7 +634,7 @@ internal sealed partial class BrowserWindow
             sidebar.SizeChanged += Resize;
             stage.SizeChanged += Resize;
             if (siteButton != null) siteButton.SizeChanged += Resize;
-            AddressMotion.Appear(field, Prefs);
+            if (switchMode || Active?.Url != Address.Blank) AddressMotion.Appear(field, Prefs);
         };
         var site = siteButton;
         stack.Unloaded += (_, _) =>
@@ -724,6 +724,30 @@ internal sealed partial class BrowserWindow
 internal static class AddressMotion
 {
     internal static bool Animates(Preferences prefs) => !prefs.InstantMotion && SystemParameters.ClientAreaAnimation;
+
+    // Keep room for an outgoing action until the last frame. Re-entering
+    // replaces the animation and makes the action clickable immediately.
+    internal static void RevealAction(FrameworkElement element, bool show, Preferences prefs, Action<bool> reserve)
+    {
+        if (show) reserve(true);
+        element.IsHitTestVisible = show;
+        var from = element.Opacity;
+        var to = show ? 1d : 0d;
+        element.Opacity = to;
+        if (!element.IsLoaded || !Animates(prefs) || from == to)
+        {
+            element.BeginAnimation(UIElement.OpacityProperty, null);
+            if (!show) reserve(false);
+            return;
+        }
+
+        var fade = Tween(from, to);
+        if (!show) fade.Completed += (_, _) =>
+        {
+            if (!element.IsHitTestVisible) reserve(false);
+        };
+        element.BeginAnimation(UIElement.OpacityProperty, fade);
+    }
 
     internal static void Fade(UIElement element, double opacity, Preferences prefs)
     {

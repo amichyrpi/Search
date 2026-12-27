@@ -193,7 +193,7 @@ internal sealed partial class BrowserWindow
         private static readonly ControlTemplate PlainField = FieldTemplate();
         private readonly Preferences prefs;
         private readonly TextBlock status = Design.Text("", "Muted", 10);
-        private readonly TextBlock prompt = Design.Text("Find on page", "Ink", 12.5);
+        private readonly TextBlock prompt;
         private readonly Border outline = new() { IsHitTestVisible = false, CornerRadius = new(20), BorderThickness = new(1) };
         private readonly Border missOutline = new()
         {
@@ -237,7 +237,6 @@ internal sealed partial class BrowserWindow
 
             Child = new Grid { Children = { line, outline, missOutline } };
             line.Children.Add(entry);
-            prompt.IsHitTestVisible = false;
             Field.MinHeight = 0;
             Field.VerticalAlignment = VerticalAlignment.Center;
             Field.Padding = Field.BorderThickness = new Thickness(0);
@@ -245,12 +244,12 @@ internal sealed partial class BrowserWindow
             Field.FontSize = 12.5;
             Field.Template = PlainField;
             AutomationProperties.SetHelpText(Field, "Type text to search this page. Press Enter to find the next match.");
+            prompt = Design.Placeholder(Field, "Find on page", "Ink");
             entry.Children.Add(prompt);
             entry.Children.Add(Field);
             Field.TextChanged += (_, _) =>
             {
                 browser.findTerm = Field.Text;
-                prompt.Visibility = Field.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
                 _ = browser.AskFind(null, showIndicator: true);
             };
             Field.PreviewKeyDown += (_, args) =>

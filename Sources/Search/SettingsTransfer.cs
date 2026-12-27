@@ -26,6 +26,23 @@ public sealed class SettingsTransfer
     [JsonConstructor]
     public SettingsTransfer(string? format, int version) => (Format, Version) = (format, version);
 
+    // v1 nests portable column and full-screen chrome choices under layout.switches.
+    // The host for HTML video full screen is local to the device.
+    public sealed record LayoutSettings(LayoutSwitches? Switches);
+    public sealed record LayoutSwitches(
+        bool? Cards = null,
+        bool? CardsInFullScreen = null,
+        bool? FloatingColumn = null,
+        bool? FoldButton = null,
+        bool? FoldStaysPut = null,
+        bool? FoldsToIcons = null,
+        bool? LightsInFullScreen = null,
+        bool? MenuBarOverPage = null,
+        bool? OpenedIconPills = null,
+        bool? SlidesColumn = null,
+        bool? SquareFolded = null,
+        bool? StripHelm = null);
+
     // Search writes keys in alphabetical order.
     public bool? BlocksAdsAndTrackers { get; init; }
     public bool? CompactTabStrip { get; init; }
@@ -33,6 +50,7 @@ public sealed class SettingsTransfer
     public string[]? FilterSubscriptions { get; init; }
     public string? Format { get; init; }
     public bool? GroupsCommandLinks { get; init; }
+    public LayoutSettings? Layout { get; init; }
     public string? Look { get; init; }
     public bool? NavigationOnLeft { get; init; }
     public bool? NewTabAfterCurrent { get; init; }
@@ -53,6 +71,19 @@ public sealed class SettingsTransfer
     {
         Format = FileFormat,
         Version = VersionNumber,
+        Layout = new(new LayoutSwitches(
+            Cards: preferences.PageCard,
+            CardsInFullScreen: preferences.CardsInFullScreen,
+            FloatingColumn: preferences.FloatingColumn,
+            FoldButton: preferences.ShowSidebarButton,
+            FoldStaysPut: preferences.FoldStaysPut,
+            FoldsToIcons: preferences.FoldToIcons,
+            LightsInFullScreen: preferences.LightsInFullScreen,
+            MenuBarOverPage: preferences.MenuBarOverPage,
+            OpenedIconPills: preferences.OpenedIconPills,
+            SlidesColumn: preferences.SlidesColumn,
+            SquareFolded: preferences.SquareFolded,
+            StripHelm: preferences.StripNavigation)),
         Look = preferences.Look.ToString().ToLowerInvariant(),
         Sidebar = preferences.Layout == TabLayout.Sidebar,
         SidebarPosition = preferences.SidebarOnRight ? "right" : "left",
@@ -151,6 +182,21 @@ public sealed class SettingsTransfer
             preferences.SidebarOnRight = SidebarPosition == "right";
         if (SidebarHides is bool hidden)
             preferences.HideSidebarUntilHover = hidden;
+        if (Layout?.Switches is { } switches)
+        {
+            preferences.PageCard = switches.Cards ?? preferences.PageCard;
+            preferences.CardsInFullScreen = switches.CardsInFullScreen ?? preferences.CardsInFullScreen;
+            preferences.FloatingColumn = switches.FloatingColumn ?? preferences.FloatingColumn;
+            preferences.ShowSidebarButton = switches.FoldButton ?? preferences.ShowSidebarButton;
+            preferences.FoldStaysPut = switches.FoldStaysPut ?? preferences.FoldStaysPut;
+            preferences.FoldToIcons = switches.FoldsToIcons ?? preferences.FoldToIcons;
+            preferences.LightsInFullScreen = switches.LightsInFullScreen ?? preferences.LightsInFullScreen;
+            preferences.MenuBarOverPage = switches.MenuBarOverPage ?? preferences.MenuBarOverPage;
+            preferences.OpenedIconPills = switches.OpenedIconPills ?? preferences.OpenedIconPills;
+            preferences.SlidesColumn = switches.SlidesColumn ?? preferences.SlidesColumn;
+            preferences.SquareFolded = switches.SquareFolded ?? preferences.SquareFolded;
+            preferences.StripNavigation = switches.StripHelm ?? preferences.StripNavigation;
+        }
         if (RoomyTabs is bool roomy)
             preferences.RoomyTabs = roomy;
         if (ShowsBookmarksBar is bool bookmarks)

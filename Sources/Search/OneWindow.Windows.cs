@@ -41,9 +41,9 @@ internal sealed partial class App
         return profiles.SelectMany(profile => preferred[profile].DistinctBy(space => space.Id)).ToArray();
     }
 
-    internal BrowserWindow OpenProfileSpace(BrowserWindow from, string name)
+    internal BrowserWindow OpenProfileSpace(BrowserWindow from, string name, string? icon = null)
     {
-        var space = new Workspace { Name = name };
+        var space = new Workspace { Name = name, Icon = icon };
         space.Profile = "Profile-" + space.Id.ToString("N");
         Library(space.Profile).ProfileLabel = name;
         var window = OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] }, show: false);
@@ -97,6 +97,7 @@ internal sealed partial class App
             if (session == null) return true;
             owner = OpenWindow(session, show: false);
         }
+        if (owner.CurrentProfile != from.CurrentProfile) owner.QuietSpaceArrival(space);
         if (owner.ActiveProfileSpace != space) owner.ChangeSpace(space, precise);
         JoinOrShowProfile(from, owner);
         if (direction is { } step) owner.AnimateProfileArrival(step, precise);

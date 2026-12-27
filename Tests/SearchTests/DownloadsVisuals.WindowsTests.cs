@@ -71,6 +71,10 @@ internal static partial class SmokeTest
                 Math.Abs(empty.Top - anchor.Bottom - DownloadsPlacement.Gap) <= 1 &&
                 empty.Height >= 120 && empty.Height < area.ActualHeight / 2,
                 "The empty floating card uses panel width and sits below the formerly hidden button.");
+            var door = Door();
+            Check(anchor.Size == new Size(26, 26) && door.Content is DownloadDial { Width: 12, Height: 12 } &&
+                door.Template.FindName("Surface", door) is Border { BorderBrush: SolidColorBrush { Color.A: 0 } },
+                "The Downloads button has a 12-point glyph on a clear 26-point surface without a keyline.");
             Check(card.CornerRadius.TopLeft == Design.CardRadius && card.RenderTransform == Transform.Identity &&
                 card.Opacity == 1 && Keyboard.FocusedElement == focus &&
                 VisualChildren(list).OfType<Button>().All(button => !button.Focusable),
@@ -84,7 +88,7 @@ internal static partial class SmokeTest
             var missing = Path.Combine(app.DataPath, "windows-downloads-visual-fixture");
             void Keep(int index) => history.Add(index == 0 ? Screenshots.Record(missing) :
                 new Download($"Fixture {index} with a long filename.txt", "http://127.0.0.1/downloads-visual-fixture",
-                    missing, "Completed", DateTimeOffset.UtcNow));
+                    missing, "Completed", DateTimeOffset.UtcNow.AddDays(-6)));
             for (var index = 0; index < 3; index++) Keep(index);
             app.Fetches.Refresh(window.CurrentProfile);
             await LayoutDownloads();
@@ -93,10 +97,35 @@ internal static partial class SmokeTest
             var grown = Bounds(card);
             Check(grown.Height > empty.Height && Math.Abs(grown.Top - empty.Top) <= 1 &&
                 VisualChildren(list).OfType<TextBlock>().Any(label => label.Text == "Completed") &&
-                VisualChildren(list).OfType<TextBlock>().Any(label => label.Text.Contains("File missing", StringComparison.Ordinal)),
-                "Completed files grow the card in place and show missing files in their own group.");
-            Check(VisualChildren(list).OfType<TextBlock>().Any(label => label.Text.Contains("· Screenshot", StringComparison.Ordinal)),
+                VisualChildren(list).OfType<DockPanel>().Count(row =>
+                    AutomationProperties.GetHelpText(row) == "File missing" && Equals(row.ToolTip, "File missing")) == 3,
+                "Completed files grow the card in place and identify missing files to readers and on hover.");
+            Check(VisualChildren(list).OfType<CardEdge>().Any(group => Equals(group.Background, list.Background)) &&
+                !VisualChildren(list).OfType<TextBlock>().Any(label => label.Text.StartsWith("File missing", StringComparison.Ordinal)),
+                "Completed rows use the card surface and leave the detail line for the source and date.");
+            Check(VisualChildren(list).OfType<TextBlock>().Any(label => label.Text.StartsWith("Screenshot", StringComparison.Ordinal)),
                 "The Downloads list identifies a screenshot after its file is moved.");
+            Check(VisualChildren(list).OfType<TextBlock>().Any(label => label.Text.EndsWith("· 6d ago", StringComparison.Ordinal)),
+                "Completed rows show an abbreviated age beside their source.");
+
+            var actions = (WrapPanel)VisualChildren(list).OfType<Button>().First(button =>
+                AutomationProperties.GetName(button) == "Remove").Parent;
+            void Reveal(bool show) => AddressMotion.RevealAction(actions, show, prefs,
+                reserve => actions.Visibility = reserve ? Visibility.Visible : Visibility.Collapsed);
+            Reveal(true);
+            await LayoutDownloads();
+            Check(actions.Opacity == 1 && actions.IsHitTestVisible, "Instant mode reveals the row actions immediately.");
+            prefs.InstantMotion = false;
+            Reveal(false);
+            Check(!actions.IsHitTestVisible && actions.IsVisible == SystemParameters.ClientAreaAnimation,
+                "Leaving ends hit testing immediately and preserves room only while fading.");
+            Reveal(true);
+            await Poll(() => actions.IsVisible && actions.IsHitTestVisible && actions.Opacity == 1 ? actions : null,
+                token, "Quick re-entry cancels pending removal and restores the fully visible row controls.");
+            Reveal(false);
+            await Poll(() => actions.Visibility == Visibility.Collapsed ? actions : null, token,
+                "The last fade must release the row's reserved space.");
+            prefs.InstantMotion = true;
 
             for (var index = 3; index < 18; index++) Keep(index);
             app.Fetches.Refresh(window.CurrentProfile);
@@ -149,8 +178,45 @@ internal static partial class SmokeTest
             Check(window.Active == tab && Math.Abs(panel.ActualWidth - prefs.SidePanelWidth) <= 1 &&
                 VisualChildren(panel).OfType<TextBox>().Any(search => AutomationProperties.GetName(search) == "Search downloads"),
                 "The side panel uses the saved width alongside the current tab and retains search.");
+            prefs.SidePanelWidth = 315;
+            app.PreferencesChanged();
+            await LayoutDownloads();
+            Check(ReferenceEquals(List(), panel) && Math.Abs(panel.ActualWidth - 315) <= 1,
+                "Changing the side panel width resizes Downloads while it is already open.");
+            prefs.SidePanelWidth = 367;
             Invoke(window, "Close downloads");
             await LayoutDownloads();
+
+            window.ShowSettingsCategory("General");
+            await LayoutDownloads();
+            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            var settingsSearch = VisualChildren(settings).OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Find a setting");
+            settingsSearch.Text = "downloads.button";
+            CheckBox? AlwaysShow() => VisualChildren(settings).OfType<CheckBox>().SingleOrDefault(box =>
+                AutomationProperties.GetName(box) == "Always show the downloads button");
+            var show = await Poll(AlwaysShow, token, "Settings did not find the always-show switch by its key.");
+            show.IsChecked = true;
+            show.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await LayoutDownloads();
+            Check(prefs.AlwaysShowDownloads && Door().IsVisible, "The Settings switch immediately shows the idle button.");
+            show = AlwaysShow()!;
+            show.IsChecked = false;
+            show.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await LayoutDownloads();
+            Check(!prefs.AlwaysShowDownloads && !Door().IsVisible, "Turning off the Settings switch hides the idle button again.");
+            settingsSearch.Text = "downloads.icons";
+            var useIcons = await Poll(() => VisualChildren(settings).OfType<CheckBox>().SingleOrDefault(box =>
+                AutomationProperties.GetName(box) == "Icons for a download's buttons"), token,
+                "The Downloads icon switch could not be found in Settings.");
+            useIcons.IsChecked = false;
+            useIcons.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await LayoutDownloads();
+            Check(!prefs.DownloadIcons, "The Settings switch restores download action labels.");
+            useIcons.IsChecked = true;
+            useIcons.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await LayoutDownloads();
+            Check(prefs.DownloadIcons, "The Settings switch enables download action icons.");
+            window.Select(tab);
 
             prefs.Layout = TabLayout.Sidebar;
             prefs.SidebarWidth = 280;
@@ -163,7 +229,37 @@ internal static partial class SmokeTest
             Check(VisualChildren(window).OfType<Panel>().Any(footer =>
                 AutomationProperties.GetAutomationId(footer) == "SidebarFooter" && footer.IsAncestorOf(sidebarDoor)),
                 "The Downloads control is in the sidebar footer.");
+            var markdown = Path.Combine(app.DataPath, "downloaded-document.md");
+            await File.WriteAllTextAsync(markdown, "# Downloaded document", token);
+            history.Add(new Download("downloaded-document.md", "", markdown, "Completed", DateTimeOffset.UtcNow));
+            app.Fetches.Refresh(window.CurrentProfile);
+            Button ActionNamed(string name) => VisualChildren(List()).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == name);
+            void CheckIcons()
+            {
+                foreach (var title in new[] { "Show in File Explorer", "Remove" })
+                {
+                    var action = ActionNamed(title);
+                    Check(action.Content is FrameworkElement { Width: 12, Height: 12 } &&
+                        action.Width == 24 && action.Height == 22 && Equals(action.ToolTip, title),
+                        $"The {prefs.DownloadsOpening} list uses an accessible {title} symbol.");
+                }
+            }
+            prefs.DownloadsOpening = DownloadsOpening.SidePanel;
             window.ShowDownloads();
+            await LayoutDownloads();
+            CheckIcons();
+            var sideRow = (DockPanel)((WrapPanel)ActionNamed("Remove").Parent).Parent;
+            Check(sideRow.Focus(), "The completed row accepts keyboard focus.");
+            await LayoutDownloads();
+            Check(ActionNamed("Show in File Explorer").IsVisible && ActionNamed("Remove").IsVisible,
+                "The completed file reveals both icons on focus.");
+            Invoke(window, "Close downloads");
+            await LayoutDownloads();
+            prefs.DownloadsOpening = DownloadsOpening.Floating;
+            window.ShowDownloads();
+            await LayoutDownloads();
+            CheckIcons();
             Check(window.HasFloatingDownloads, "The floating Downloads fixture is open before changing modes.");
             prefs.DownloadsOpening = DownloadsOpening.Tab;
             Invoke(window, "Downloads (Ctrl+Shift+J)");
@@ -175,21 +271,20 @@ internal static partial class SmokeTest
             await LayoutDownloads();
             Check(window.Active == downloadsTab, "Pressing the sidebar button again keeps the existing Downloads tab open.");
 
-            var markdown = Path.Combine(app.DataPath, "downloaded-document.md");
-            await File.WriteAllTextAsync(markdown, "# Downloaded document", token);
-            history.Add(new Download("downloaded-document.md", "", markdown, "Completed", DateTimeOffset.UtcNow));
-            app.Fetches.Refresh(window.CurrentProfile);
-            Button RemoveButton() => VisualChildren(List()).OfType<Button>().Single(button =>
-                AutomationProperties.GetName(button) == "Remove");
+            CheckIcons();
             prefs.DownloadIcons = false;
             app.PreferencesChanged();
             await LayoutDownloads();
-            Check(RemoveButton().Content is TextBlock { Text: "Remove" }, "Text actions use a label when download icons are off.");
+            Check(ActionNamed("Remove").Content is TextBlock { Text: "Remove" } &&
+                ActionNamed("Show in File Explorer").Content is TextBlock { Text: "Show in Explorer" },
+                "Both actions use labels when download icons are off.");
+            Check(ActionNamed("Remove").Parent is WrapPanel actionRow && DockPanel.GetDock(actionRow) == Dock.Right &&
+                actionRow.Parent is DockPanel finishedRow && AutomationProperties.GetName(finishedRow) == "downloaded-document.md",
+                "Completed text actions sit beside the filename so revealing them keeps the list height stable.");
             prefs.DownloadIcons = true;
             app.PreferencesChanged();
             await LayoutDownloads();
-            Check(RemoveButton().Content is TextBlock mark && mark.FontFamily == Design.Symbols,
-                "The open Downloads tab updates to glyphs and retains the Remove automation name.");
+            CheckIcons();
             prefs.PreviewMarkdown = false;
             Check(!window.OpenDownloadedMarkdown(markdown) && window.Active == downloadsTab,
                 "Opening a downloaded Markdown file defers to the system when preview is off.");

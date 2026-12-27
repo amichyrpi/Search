@@ -112,7 +112,15 @@ internal static partial class SmokeTest
                 .Single(menu => menu.IsOpen && menu.PlacementTarget == Mark("Work"));
             Check(folderMenu.Items.OfType<MenuItem>().Any(item => AutomationProperties.GetName(item) == "First child"),
                 "The narrow column opens folders as menus.");
+            CheckIconFolder(Mark("Work"), collapsed: false);
+            var menuClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            folderMenu.Closed += (_, _) => menuClosed.TrySetResult();
             folderMenu.IsOpen = false;
+            await menuClosed.Task.WaitAsync(token);
+            await Layout();
+            CheckIconFolder(Mark("Work"), collapsed: true);
+            Check(library.SideExpandedBookmarkFolders.Contains("Work"),
+                "Opening the icon menu preserves the stored full-width folder state.");
 
             prefs.Sidebar = SidebarState.Full;
             window.ShowSettingsCategory("Appearance");

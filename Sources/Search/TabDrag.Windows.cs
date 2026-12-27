@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using TabDropPoint = System.Drawing.Point;
 using Forms = System.Windows.Forms;
@@ -25,8 +26,9 @@ internal sealed partial class BrowserWindow
         DragDropEffects effect;
         bool StillHere() => !closed && browser.Space == space && space.Tabs.Contains(tab);
 
-        using (var preview = canLeave ? new TabDragPreview(this, tab, pointer()) : null)
+        using (var preview = new TabDragPreview(this, tab, pointer()))
         {
+            var sourceOpacity = button.Opacity;
             void Continue(object sender, QueryContinueDragEventArgs args)
             {
                 cancelled |= args.EscapePressed || args.Action == DragAction.Cancel || !StillHere();
@@ -41,11 +43,14 @@ internal sealed partial class BrowserWindow
 
             void Follow(object sender, GiveFeedbackEventArgs args)
             {
-                if (preview == null || !StillHere()) return;
+                if (!StillHere()) return;
                 var at = pointer();
-                preview.Move(at);
                 var target = windowAt(at);
-                var accepts = target != null && target != this ? CanMoveDraggedTab(tab, target) : CanTearOffAt(tab, at, target);
+                var transfers = canLeave && target != null && target != this && CanMoveDraggedTab(tab, target);
+                var insertion = target == this || transfers ? target?.TabInsertionAt(tab, at, transfers) : null;
+                preview.Move(at);
+                preview.ShowInsertion(insertion);
+                var accepts = insertion != null || transfers || canLeave && CanTearOffAt(tab, at, target);
                 if (!accepts) return;
                 Mouse.SetCursor(Cursors.Arrow);
                 args.UseDefaultCursors = false;
@@ -58,7 +63,8 @@ internal sealed partial class BrowserWindow
             {
                 var token = Guid.NewGuid().ToString("N");
                 activeTabDrag = (tab, token);
-                preview?.Move(pointer());
+                button.SetCurrentValue(OpacityProperty, sourceOpacity * .45);
+                preview.Move(pointer());
                 effect = drag(button, new DataObject(TabDragFormat, token));
             }
             finally
@@ -66,6 +72,7 @@ internal sealed partial class BrowserWindow
                 activeTabDrag = null;
                 button.QueryContinueDrag -= Continue;
                 button.GiveFeedback -= Follow;
+                button.SetCurrentValue(OpacityProperty, sourceOpacity);
                 ClearStageDrop();
                 clearSidebarDrop?.Invoke();
             }
@@ -128,13 +135,11 @@ internal sealed partial class BrowserWindow
     private (int Slot, Guid? Group) TabDropSlot(Tab arriving, TabDropPoint drop)
     {
         var space = browser.Space;
-        if (!IsLoaded || InputHitTest(PointFromScreen(new Point(drop.X, drop.Y))) is not Visual hit)
-            return (space.Tabs.Count, null);
-        foreach (var target in space.Tabs.Where(tab => !tab.IsPin))
+        var screen = new Point(drop.X, drop.Y);
+        if (IsLoaded && InputHitTest(PointFromScreen(screen)) is Visual hit &&
+            TabRowAt(hit, screen, looseOnly: true) is { } location)
         {
-            if (!shortcutRows.TryGetValue(target.Id, out var row) || hit != row && !row.IsAncestorOf(hit)) continue;
-            var position = row.PointFromScreen(new Point(drop.X, drop.Y));
-            var after = top ? position.X > row.ActualWidth / 2 : position.Y > row.ActualHeight / 2;
+            var (target, _, after) = location;
             var group = target.GroupId;
             var split = space.Splits.Find(ids => ids.Contains(target.Id));
             // A drop beside a split keeps the target's members together.
@@ -145,6 +150,51 @@ internal sealed partial class BrowserWindow
             return (index, arriving.Private ? null : group);
         }
         return (space.Tabs.Count, null);
+    }
+
+    private (Tab Tab, FrameworkElement Row, bool After)? TabRowAt(Visual hit, Point screen, bool looseOnly = false)
+    {
+        foreach (var tab in browser.Space.Tabs)
+        {
+            if (looseOnly && tab.IsPin) continue;
+            if (!shortcutRows.TryGetValue(tab.Id, out var row) || hit != row && !row.IsAncestorOf(hit)) continue;
+            var position = row.PointFromScreen(screen);
+            return (tab, row, top ? position.X > row.ActualWidth / 2 : position.Y > row.ActualHeight / 2);
+        }
+        return null;
+    }
+
+    private readonly record struct TabInsertion(FrameworkElement Row, bool After, bool Across);
+
+    private TabInsertion? TabInsertionAt(Tab moving, TabDropPoint at, bool transfers)
+    {
+        var screen = new Point(at.X, at.Y);
+        if (!IsLoaded || InputHitTest(PointFromScreen(screen)) is not Visual hit) return null;
+        if (TabRowAt(hit, screen) is { } location)
+        {
+            var (target, row, after) = location;
+            if (target == moving || target.IsPin || moving.SharedPinUrl != null) return null;
+            var movesSplit = !transfers && !moving.IsPin && browser.Space.Splits.Exists(ids => ids.Contains(moving.Id));
+            if (movesSplit && !browser.CanMoveSplitRow(moving, target) && !browser.CanDropOnTab(moving, target)) return null;
+            // A settled column split replaces the row content with a two-pane preview.
+            if (row is Button { Content: System.Windows.Controls.Primitives.UniformGrid { IsHitTestVisible: false } }) return null;
+            if ((transfers || movesSplit) && browser.Space.Splits.Find(ids => ids.Contains(target.Id)) is { } split)
+            {
+                // Transfers and intact split moves land at the edge of the whole split.
+                var edge = after ? split[^1] : split[0];
+                if (shortcutRows.GetValueOrDefault(edge) is { IsVisible: true } outerRow) row = outerRow;
+            }
+            return new TabInsertion(row, after, top);
+        }
+
+        // The New Tab button and the empty tail also accept loose tabs at the end of the run.
+        if (tabScroller == null || !tabScroller.IsAncestorOf(hit) || moving.SharedPinUrl != null) return null;
+        for (var item = hit; item != null && item != tabScroller; item = VisualTreeHelper.GetParent(item) as Visual)
+        {
+            if (item is FrameworkElement element && element.ReadLocalValue(AllowDropProperty) is true)
+                return shortcutRows.ContainsValue(element) ? null : new TabInsertion(element, false, top);
+        }
+        return null;
     }
 
     private bool CanTransferTab(Tab tab)
@@ -228,33 +278,60 @@ internal sealed partial class BrowserWindow
     [DllImport("user32.dll", EntryPoint = "GetAncestor")]
     private static extern nint TabDropRoot(nint window, uint flags);
 
+    private sealed class TabInsertionAdorner : Adorner
+    {
+        internal TabInsertion Placement { get; }
+        private readonly Brush fill;
+
+        internal TabInsertionAdorner(TabInsertion placement) : base(placement.Row)
+        {
+            Placement = placement;
+            IsHitTestVisible = false;
+            fill = ((Brush)placement.Row.FindResource("Ink")).CloneCurrentValue();
+            if (!SystemParameters.HighContrast) fill.Opacity *= .35;
+            fill.Freeze();
+        }
+
+        protected override void OnRender(DrawingContext drawing)
+        {
+            var size = AdornedElement.RenderSize;
+            const double thickness = 3, inset = 5;
+            var slot = Placement.Across
+                ? new Rect(Placement.After ? Math.Max(0, size.Width - thickness) : 0, inset,
+                    thickness, Math.Max(0, size.Height - 2 * inset))
+                : new Rect(inset, Placement.After ? Math.Max(0, size.Height - thickness) : 0,
+                    Math.Max(0, size.Width - 2 * inset), thickness);
+            drawing.DrawRoundedRectangle(fill, null, slot, 1.5, 1.5);
+        }
+    }
+
     private sealed class TabDragPreview : IDisposable
     {
         private readonly HwndSource source;
         private readonly Size size;
         private Int32Rect bounds;
+        private AdornerLayer? insertionLayer;
+        private TabInsertionAdorner? insertion;
 
         internal TabDragPreview(BrowserWindow owner, Tab tab, TabDropPoint start)
         {
-            var title = Design.Text(tab.Label, "Ink", 13);
+            var title = Design.Text(TidyTitles.OwnTitle(tab), "Ink", 12);
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             title.VerticalAlignment = VerticalAlignment.Center;
             var row = new DockPanel();
-            var mark = owner.web.GetValueOrDefault(tab.Id)?.Favicon is { } icon
-                ? (FrameworkElement)new Image { Source = icon, Width = 16, Height = 16 }
-                : Symbols.Draw(tab.Private ? "eye.slash" : "globe", "Muted", 16);
-            mark.Margin = new Thickness(0, 0, 8, 0);
+            var mark = owner.MakeTabBadge(tab);
+            mark.Margin = new Thickness(0, 0, 7, 0);
             DockPanel.SetDock(mark, Dock.Left);
             row.Children.Add(mark);
             row.Children.Add(title);
             var card = new Border
             {
-                Child = row, CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 0, 10, 0),
-                MinWidth = 100, MaxWidth = 240, Height = 32, BorderThickness = new Thickness(1),
+                Child = row, CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 0, 8, 0),
+                Width = 180, Height = 30, BorderThickness = new Thickness(1),
                 Background = (Brush)owner.FindResource("Ground"), BorderBrush = (Brush)owner.FindResource("Hairline"),
-                IsHitTestVisible = false, Opacity = .95
+                IsHitTestVisible = false, UseLayoutRounding = true
             };
-            title.Foreground = (Brush)owner.FindResource("Ink");
+            row.Resources["Ink"] = owner.FindResource("Ink");
             row.Resources["Muted"] = owner.FindResource("Muted");
             card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             size = card.DesiredSize;
@@ -283,8 +360,9 @@ internal sealed partial class BrowserWindow
             var width = (int)Math.Ceiling(size.Width * scale.M11);
             var height = (int)Math.Ceiling(size.Height * scale.M22);
             var area = Forms.Screen.FromPoint(at).Bounds;
-            var x = at.X + 14 + width <= area.Right ? at.X + 14 : at.X - 14 - width;
-            var y = at.Y + 17 + height <= area.Bottom ? at.Y + 17 : at.Y - 17 - height;
+            // Hold the chip where its title begins, with the pointer inside it.
+            var x = Math.Clamp(at.X - (int)Math.Round(30 * scale.M11), area.Left, Math.Max(area.Left, area.Right - width));
+            var y = Math.Clamp(at.Y - height / 2, area.Top, Math.Max(area.Top, area.Bottom - height));
             var next = new Int32Rect(x, y, width, height);
             if (next == bounds) return;
             bounds = next;
@@ -292,6 +370,22 @@ internal sealed partial class BrowserWindow
             ShowHoverHwnd(source.Handle, -1, x, y, width, height, show | noActivate);
         }
 
-        public void Dispose() => source.Dispose();
+        internal void ShowInsertion(TabInsertion? placement)
+        {
+            if (placement == insertion?.Placement) return;
+            if (insertion != null) insertionLayer?.Remove(insertion);
+            insertion = null;
+            insertionLayer = null;
+            if (placement is not { } slot || AdornerLayer.GetAdornerLayer(slot.Row) is not { } layer) return;
+            insertionLayer = layer;
+            insertion = new TabInsertionAdorner(slot);
+            layer.Add(insertion);
+        }
+
+        public void Dispose()
+        {
+            ShowInsertion(null);
+            source.Dispose();
+        }
     }
 }

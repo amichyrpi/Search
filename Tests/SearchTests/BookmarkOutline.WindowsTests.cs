@@ -110,6 +110,10 @@ internal static partial class SmokeTest
                 Elements().OfType<TextBlock>().Any(label => label.Text == "Empty" && label.Parent is Border { AllowDrop: true }),
                 "Showing the editable outline leaves bookmark and folder names alone and shows open empty folders.");
             var filter = Named<TextBox>("Search bookmarks");
+            var hint = ((Grid)filter.Parent).Children.OfType<TextBlock>().Single();
+            Check(hint.IsVisible && filter.CaretBrush == filter.Foreground &&
+                hint.TranslatePoint(new Point(), filter).X > filter.GetRectFromCharacterIndex(0).X + SystemParameters.CaretWidth,
+                "Bookmark search keeps its hint clear of the themed text caret.");
             foreach (var query in new[] { "gamma.example", "beta.example", "" })
             {
                 filter.Text = query;
@@ -119,7 +123,10 @@ internal static partial class SmokeTest
                     Elements().OfType<TextBox>().All(box => AutomationProperties.GetName(box) is not ("Bookmark name" or "Bookmark address")),
                     "Revealing rows through search preserves every saved name and address without starting an edit.");
             }
-            Named<Button>("Close panel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(window.Active?.Url == Address.Bookmarks, "The manager is displayed in a Bookmarks tab.");
+            window.ExecuteCommand("closeTab");
+            await Layout();
+            door = Named<Button>("Bookmarks");
 
             Click(door);
             dropdown = Dropdown();
@@ -152,7 +159,7 @@ internal static partial class SmokeTest
             await Layout();
             var savedSite = library.Bookmarks.Single(site => site.Folder == "Reading");
             Check(savedSite.Title == "Changed" && savedSite.Url == "https://new.example/article" &&
-                Named<Button>("Changed").IsVisible && window.Active == tab, "Return saves both fields in place without navigating.");
+                Named<Button>("Changed").IsVisible && window.Active?.Url == Address.Bookmarks, "Return saves both fields in place without navigating.");
 
             Click(Named<Button>("Edit Changed"));
             await Layout();
@@ -177,7 +184,7 @@ internal static partial class SmokeTest
             Click(Named<Button>("Edit Changed again"));
             await Layout();
             Named<TextBox>("Bookmark name").Text = "Published";
-            Click(Named<Button>("Close panel"));
+            window.ExecuteCommand("closeTab");
             await Layout();
             Check(library.Bookmarks.Single(site => site.Folder == "Reference").Title == "Published",
                 "Closing the manager keeps the pending row edit.");

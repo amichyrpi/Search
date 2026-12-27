@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Windows.Automation;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using ScreenPoint = System.Drawing.Point;
@@ -59,18 +60,39 @@ internal static partial class SmokeTest
             try
             {
                 await Idle(window, token);
+                var carried = TabRow(window, moving);
+                var opacity = carried.Opacity;
                 var button = TabRow(window, target);
                 var content = button.Content;
                 var split = enabled && settle && prefs.Layout == TabLayout.Sidebar;
                 var point = DragPoint(button, side == SplitSide.Left ? .3 : .7, .57);
                 Drag(window, moving, route =>
                 {
+                    var chip = DragChip(moving);
+                    Check(chip is { Height: 30, Width: 180, IsHitTestVisible: false } && carried.Opacity < opacity,
+                        "Pickup draws a compact, transparent-to-input chip and dims the original tab row.");
                     route.Over(window, point);
+                    Check(BrowserWindow.DragInsertionOn(button) == true,
+                        $"The {prefs.Layout} insertion marker points to the trailing edge when the drag passes the row midpoint.");
+                    var hold = chip!.PointFromScreen(new Point(point.X, point.Y));
+                    Check(Math.Abs(hold.X - 30) <= 1 && Math.Abs(hold.Y - 15) <= 1,
+                        "The chip follows the pointer at the start of its title.");
+                    if (!enabled)
+                    {
+                        route.Over(window, window.DragStagePoint(.75, .7));
+                        Check(BrowserWindow.DragInsertionOn(button) == null, "The insertion marker clears when the pointer leaves the tab run.");
+                        route.Over(window, point);
+                    }
                     if (settle) SettleTabDrag();
+                    route.Feedback();
                     Check((button.Content != content) == split, $"The {prefs.Layout} row shows a split preview only after an enabled column drop settles.");
+                    Check((BrowserWindow.DragInsertionOn(button) != null) == !split,
+                        "The insertion marker clears when a split preview takes over.");
                     if (split) route.Escape();
                     else route.Release();
                 });
+                Check(carried.Opacity == opacity && BrowserWindow.DragInsertionOn(button) == null && DragChip(moving) == null,
+                    "Ending the drag restores the source row and removes the insertion marker and chip.");
                 if (split)
                 {
                     Check(button.Content == content && space.Splits.Count == 0 && space.Tabs.SequenceEqual([moving, target, tail]),
@@ -246,7 +268,15 @@ internal static partial class SmokeTest
                         await page.Execute("window.dragValue") == "71", "Tear-off preserves the live controller, history and script state.");
 
                     var beforeTarget = DragPoint(TabRow(source, last), .3, .35);
-                    Drag(torn, moving, route => { route.Over(source, beforeTarget); route.Release(); });
+                    var target = TabRow(source, last);
+                    Drag(torn, moving, route =>
+                    {
+                        route.Over(source, beforeTarget);
+                        Check(BrowserWindow.DragInsertionOn(target) == false,
+                            $"The {prefs.Layout} destination marks the leading edge for a cross-window insertion.");
+                        route.Release();
+                    });
+                    Check(BrowserWindow.DragInsertionOn(target) == null, "A cross-window release clears the destination marker.");
                     Check(space.Tabs.Where(tab => !tab.IsPin).SequenceEqual([first, moving, last]) &&
                         source.Active == moving && space.Splits.Count == 0 && !torn.TwinSpace.Tabs.Contains(moving) &&
                         !torn.HasLivePage(moving), $"A {prefs.Layout} drop back on the strip inserts before the target.");
@@ -289,6 +319,10 @@ internal static partial class SmokeTest
     private static Button TabRow(BrowserWindow window, Tab tab) => VisualChildren(window).OfType<Button>().Single(button =>
         button.IsVisible && AutomationProperties.GetName(button) == tab.Label);
 
+    private static Border? DragChip(Tab tab) => PresentationSource.CurrentSources.OfType<HwndSource>()
+        .Select(source => source.RootVisual).OfType<Border>().FirstOrDefault(border =>
+            border.Child is DockPanel row && row.Children.OfType<TextBlock>().Any(title => title.Text == TidyTitles.OwnTitle(tab)));
+
     private static ScreenPoint DragPoint(FrameworkElement element, double x, double y)
     {
         var point = element.PointToScreen(new Point(x * element.ActualWidth, y * element.ActualHeight));
@@ -330,6 +364,7 @@ internal static partial class SmokeTest
         private static readonly Type Source = typeof(DragDrop).Assembly.GetType("System.Windows.OleDragSource", true)!;
         private static readonly Type Target = typeof(DragDrop).Assembly.GetType("System.Windows.OleDropTarget", true)!;
         private static readonly MethodInfo Query = OleMethod(Source, "OleQueryContinueDrag");
+        private static readonly MethodInfo GiveFeedback = OleMethod(Source, "OleGiveFeedback");
         private static readonly MethodInfo Enter = OleMethod(Target, "OleDragEnter");
         private static readonly MethodInfo OverTarget = OleMethod(Target, "OleDragOver");
         private static readonly MethodInfo Leave = OleMethod(Target, "OleDragLeave");
@@ -341,6 +376,7 @@ internal static partial class SmokeTest
 
         internal ScreenPoint Point { get; private set; } = start;
         internal DragDropEffects Effect { get; private set; }
+        private int overEffect;
         private long Position => (uint)Point.X | (long)Point.Y << 32;
 
         internal void Begin(Button button, DataObject payload)
@@ -359,11 +395,18 @@ internal static partial class SmokeTest
                 oleTarget = window == null ? null : Create(Target, new WindowInteropHelper(window).Handle);
                 if (oleTarget != null) Enter.Invoke(oleTarget, [data, LeftDown, Position, Move]);
             }
-            if (oleTarget == null) return DragDropEffects.None;
-            object?[] args = [LeftDown, Position, Move];
-            OverTarget.Invoke(oleTarget, args);
-            return (DragDropEffects)(int)args[2]!;
+            overEffect = 0;
+            if (oleTarget != null)
+            {
+                object?[] args = [LeftDown, Position, Move];
+                OverTarget.Invoke(oleTarget, args);
+                overEffect = (int)args[2]!;
+            }
+            Feedback();
+            return (DragDropEffects)overEffect;
         }
+
+        internal void Feedback() => GiveFeedback.Invoke(oleSource, [overEffect]);
 
         internal void Release()
         {
@@ -462,6 +505,9 @@ internal static partial class SmokeTest
 
 internal sealed partial class BrowserWindow
 {
+    internal static bool? DragInsertionOn(FrameworkElement row) =>
+        AdornerLayer.GetAdornerLayer(row)?.GetAdorners(row)?.OfType<TabInsertionAdorner>().SingleOrDefault()?.Placement.After;
+
     internal System.Drawing.Point DragStagePoint(double x, double y)
     {
         var point = stageCard.PointToScreen(new Point(x * stageCard.ActualWidth, y * stageCard.ActualHeight));

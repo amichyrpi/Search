@@ -28,11 +28,11 @@ internal sealed partial class BrowserWindow
     private void ShowDownloads(bool toggle)
     {
         var opening = Prefs.DownloadsOpening;
-        if (opening == DownloadsOpening.Tab && toggle) CloseSpacesSpread();
-        else if (TakeBySpacesSpread(SpreadPlace.Downloads)) return;
+        if (TakeBySpacesSpread(SpreadPlace.Downloads)) return;
 
         if (opening == DownloadsOpening.Tab)
         {
+            CloseSpacesSpread();
             OpenDownloadsTab();
             return;
         }
@@ -172,7 +172,9 @@ internal sealed partial class BrowserWindow
                 bounds.Offset(-slide.X, 0);
             if (bounds.IntersectsWith(window)) button = bounds;
         }
-        var edge = top || little ? Dock.Bottom : Prefs.SidebarOnRight ? Dock.Left : Dock.Right;
+        // The small progress button at the window's edge is beside the card even in the top-tab layout.
+        var inTabStrip = (top || little) && downloadDoor?.Parent != downloadEdge;
+        var edge = inTabStrip ? Dock.Bottom : Prefs.SidebarOnRight ? Dock.Left : Dock.Right;
         var anchorPoint = button.IsEmpty ? new Point(window.Width / 2, window.Height / 2)
             : new Point(button.X + button.Width / 2, button.Y + button.Height / 2);
         var screenPoint = root.PointToScreen(anchorPoint);
@@ -320,8 +322,13 @@ internal sealed partial class BrowserWindow
         if (downloadDoor.Parent is Panel old) old.Children.Remove(downloadDoor);
         if (dock is { } place) DockPanel.SetDock(downloadDoor, place);
         PlaceDownloadDoor(panel == downloadEdge);
+        // The WPF theme supplies a visible default brush when the local value is cleared.
+        if (panel != downloadEdge) downloadDoor.BorderBrush = Brushes.Transparent;
+        downloadDoor.Margin = panel is WrapPanel ? new Thickness(0, 0, 2, 0)
+            : panel is StackPanel ? new Thickness(0, 2, 0, 0) : new Thickness(0);
         panel.Children.Add(downloadDoor);
         UpdateDownloadDoor();
+        SizeDownloadsSidePanel();
     }
 
     private void DownloadsChanged(string profile)

@@ -109,9 +109,7 @@ internal sealed partial class WpfSettings
             input.BorderThickness = new Thickness(0);
             input.Background = Brushes.Transparent;
             input.Padding = new Thickness(10, 0, 10, 0);
-            var hint = Design.Text("notion.so", "Muted", 12.5);
-            hint.Margin = new Thickness(10, 0, 10, 0);
-            hint.IsHitTestVisible = false;
+            var hint = Design.Placeholder(input, "notion.so");
             var contents = new Grid();
             contents.Children.Add(hint);
             contents.Children.Add(input);
@@ -166,7 +164,6 @@ internal sealed partial class WpfSettings
             void UpdateDraft()
             {
                 routeSiteDraft = input.Text;
-                hint.Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
                 add.IsEnabled = selected != null && SpaceRoutes.Site(input.Text) != null;
             }
 

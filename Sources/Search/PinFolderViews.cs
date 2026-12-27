@@ -14,6 +14,7 @@ internal sealed partial class BrowserWindow
     private const double PinFolderIndent = 14;
     private const double SectionRowGap = 2;
     private TabGroup? animatingSection;
+    private TabGroup? namingSection;
     private bool restoreSectionFocus;
     private readonly CancellationTokenSource feedRequests = new();
     private readonly DispatcherTimer feedTimer = new() { Interval = TimeSpan.FromSeconds(5) };
@@ -101,9 +102,50 @@ internal sealed partial class BrowserWindow
     internal void CreatePinFolder(TabGroup? parent = null)
     {
         if (PrivateWindow) return;
-        if (!PinTree.CanMake(browser.Space, parent?.Id)) return;
-        if (AskText("New Folder", "New Folder") is not { } name) return;
-        if (browser.NewPinFolder(name, parent?.Id) != null) FolderChanged();
+        if (browser.NewPinFolder("New Folder", parent?.Id) is { } folder) NameNewPinFolder(folder);
+    }
+
+    private void NameNewPinFolder(TabGroup folder)
+    {
+        var space = browser.Space;
+        var ancestors = PinTree.Ancestors(space, folder.Id).ToHashSet();
+        foreach (var group in space.Groups.Where(group => ancestors.Contains(group.Id))) group.Collapsed = false;
+        namingSection = folder;
+        FolderChanged();
+        if (shortcutRows.ContainsKey(folder.Id)) return;
+        namingSection = null;
+
+        // A window can create a folder from Settings even when it has no pinned rows on screen.
+        var card = new StackPanel();
+        var field = Design.Entry("Folder name", folder.Name);
+        AutomationProperties.SetAutomationId(field, "PinFolderName");
+        field.Margin = new Thickness(0, 0, 0, 8);
+        card.Children.Add(field);
+        card.Children.Add(Design.ActionPill("Done", "Save folder name", () => Finish(true), filled: true));
+        card.Unloaded += (_, _) => { if (nameEditor == field) nameEditor = null; };
+        field.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key is not (Key.Enter or Key.Escape)) return;
+            args.Handled = true;
+            Finish(args.Key == Key.Enter);
+        };
+        ShowCard(card, width: 220, padding: 12);
+        nameEditor = field;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (nameEditor != field || !field.IsVisible) return;
+            field.Focus();
+            field.SelectAll();
+        });
+
+        void Finish(bool commit)
+        {
+            if (nameEditor != field) return;
+            if (commit && browser.Space == space && SaveSectionName(folder, field.Text)) app.Dirty();
+            nameEditor = null;
+            DismissOverlay();
+            ActivePage?.FocusPage();
+        }
     }
 
     private void FolderChanged()
@@ -112,12 +154,72 @@ internal sealed partial class BrowserWindow
         app.Dirty();
     }
 
+    private double FolderMarkSize => Prefs.RoomyTabs ? 17 : 15;
+    private double FolderTitleSize => Prefs.RoomyTabs ? 14 : 12.5;
+
+    private void StyleFolderHeading(Button heading, TextBlock label, FrameworkElement mark, bool arc, bool tinted = false)
+    {
+        label.FontWeight = FontWeights.Medium;
+        Design.Use(label, TextBlock.ForegroundProperty, Prefs.HighContrastTabs || arc ? "Ink" : "Muted");
+        if (!arc || Prefs.HighContrastTabs || SystemParameters.HighContrast) return;
+        heading.MouseEnter += (_, _) => UpdateOpacity();
+        heading.MouseLeave += (_, _) => UpdateOpacity();
+        heading.IsKeyboardFocusWithinChanged += (_, _) => UpdateOpacity();
+        UpdateOpacity();
+
+        void UpdateOpacity()
+        {
+            label.Opacity = heading.IsMouseOver || heading.IsKeyboardFocusWithin ? .92 : .76;
+            if (!tinted) mark.Opacity = label.Opacity;
+        }
+    }
+
+    private FrameworkElement SectionDisclosure(bool collapsed, bool animate, bool folder = true, bool compact = false)
+    {
+        var arrow = Symbols.Draw("chevron.down", Prefs.HighContrastTabs ? "Ink" : "Muted",
+            compact ? 6.5 : folder ? 10 : 9);
+        var rotation = new RotateTransform(collapsed ? -90 : 0);
+        arrow.RenderTransform = rotation;
+        arrow.RenderTransformOrigin = new Point(.5, .5);
+        arrow.IsHitTestVisible = false;
+        AutomationProperties.SetAutomationId(arrow, "SectionDisclosure");
+        arrow.Margin = compact ? new Thickness(2, 0, 0, 0) : folder ? new Thickness(0, 0, 6, 0) : new Thickness(8, 0, 0, 0);
+        DockPanel.SetDock(arrow, !compact && folder ? Dock.Left : Dock.Right);
+        if (animate && Design.MotionAllowed) arrow.Loaded += AnimateDisclosure;
+        return arrow;
+
+        void AnimateDisclosure(object sender, RoutedEventArgs args)
+        {
+            arrow.Loaded -= AnimateDisclosure;
+            rotation.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(collapsed ? 0 : -90,
+                rotation.Angle, TimeSpan.FromMilliseconds(150))
+            {
+                FillBehavior = FillBehavior.Stop,
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            });
+        }
+    }
+
+    // Keep the glyph on the same axis as favicons. The disclosure fits in
+    // the left gutter without moving the folder as it opens and closes.
+    private Grid CompactFolderMark(bool collapsed, bool animate, bool live = false, int? colour = null)
+    {
+        var tile = new Grid { Width = Metrics.iconTile, Height = Metrics.iconTile };
+        var arrow = SectionDisclosure(collapsed, animate, compact: true);
+        arrow.Margin = new Thickness(0);
+        arrow.HorizontalAlignment = HorizontalAlignment.Left;
+        tile.Children.Add(arrow);
+        tile.Children.Add(DrawFolderMark(collapsed, false, live, colour));
+        return tile;
+    }
+
     private Button MakeSectionHeading(TabGroup group, int depth, bool horizontal, bool compact, Tab? member)
     {
         var folder = group.PinFolder;
         var arc = folder && !horizontal && !compact && ArcColumn;
-        var mark = Prefs.RoomyTabs ? 17 : 15;
-        var titleSize = compact ? 9.5 : folder && Prefs.RoomyTabs ? 14 : 12.5;
+        var toggled = ReferenceEquals(animatingSection, group);
+        var mark = FolderMarkSize;
+        var titleSize = compact ? 9.5 : folder ? FolderTitleSize : 12.5;
         var title = new Grid();
         var line = new DockPanel();
         var surface = new Grid();
@@ -126,12 +228,14 @@ internal sealed partial class BrowserWindow
         label.FontWeight = FontWeights.Medium;
         title.Children.Add(label);
         surface.Children.Add(line);
-        var heading = Design.Button(surface, group.Name, () => { }, compact ? "Tile" : null);
-        heading.Tag = new CornerRadius(compact ? 6 : arc ? 10 : 9);
+        var compactFolder = compact && folder;
+        var heading = Design.Button(surface, group.Name, () => { }, compact && !folder ? "Tile" : null);
+        heading.Tag = new CornerRadius(compact && !folder ? 6 : arc ? 10 : 9);
         if (!SystemParameters.HighContrast && group.FolderColour is > 0 &&
             ParseColor(SpacePalette.Colour(group.FolderColour.Value)) is { } tint)
             heading.Background = new SolidColorBrush(tint) { Opacity = Design.IsDark(Prefs.Look) ? .11 : .07 };
-        heading.Height = compact ? 18 : horizontal ? 28 : !folder ? 24 : Prefs.RoomyTabs ? 36 : 28;
+        heading.Height = compact ? folder ? Metrics.iconTile : 18 : horizontal ? 28 : !folder ? 24 : SidebarRowHeight;
+        if (compactFolder) heading.Width = Metrics.iconTile;
         heading.MinHeight = 0;
         heading.Margin = horizontal ? new Thickness(0, 0, SectionRowGap, 0) : new Thickness(0, 0, 0, SectionRowGap);
         heading.Padding = compact ? new Thickness(0) : new Thickness(folder && !horizontal ? 10 : 9, 0, 9, 0);
@@ -139,39 +243,20 @@ internal sealed partial class BrowserWindow
         if (folder && !horizontal && !compact)
             line.Margin = new Thickness(depth * PinFolderIndent, 0, 0, 0);
 
-        var showArrow = compact || !horizontal && (!folder || !arc);
+        var showArrow = !compactFolder && (compact || !horizontal && (!folder || !arc));
         var hoverArrow = showArrow && !compact && !folder;
-        var arrow = showArrow ? Symbols.Draw("chevron.down", Prefs.HighContrastTabs ? "Ink" : "Muted",
-            compact ? 6.5 : folder ? 10 : 9) : null;
-        if (arrow is not null)
-        {
-            var rotation = new RotateTransform(group.Collapsed ? -90 : 0);
-            arrow.RenderTransform = rotation;
-            arrow.RenderTransformOrigin = new Point(.5, .5);
-            arrow.IsHitTestVisible = false;
-            AutomationProperties.SetAutomationId(arrow, "SectionDisclosure");
-            arrow.Margin = compact ? new Thickness(2, 0, 0, 0) : folder ? new Thickness(0, 0, 6, 0) : new Thickness(8, 0, 0, 0);
-            DockPanel.SetDock(arrow, !compact && folder ? Dock.Left : Dock.Right);
-            line.Children.Add(arrow);
-            if (ReferenceEquals(animatingSection, group) && Design.MotionAllowed)
-                heading.Loaded += AnimateDisclosure;
+        var arrow = showArrow ? SectionDisclosure(group.Collapsed, toggled, folder, compact) : null;
+        if (arrow != null) line.Children.Add(arrow);
 
-            void AnimateDisclosure(object sender, RoutedEventArgs args)
-            {
-                heading.Loaded -= AnimateDisclosure;
-                rotation.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(group.Collapsed ? 0 : -90,
-                    rotation.Angle, TimeSpan.FromMilliseconds(150))
-                {
-                    FillBehavior = FillBehavior.Stop,
-                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-                });
-            }
+        if (compactFolder)
+        {
+            line.Children.Add(CompactFolderMark(group.Collapsed, toggled, group.IsLive, group.FolderColour));
+            label.Visibility = Visibility.Collapsed;
         }
-
-        FrameworkElement? markIcon = null;
-        if (folder && !compact)
+        else if (folder)
         {
-            markIcon = DrawFolderMark(group, mark * (arc ? .85 : group.Collapsed && !group.IsLive ? 1 : .8));
+            var markIcon = DrawFolderMark(group.Collapsed, arc, group.IsLive, group.FolderColour);
+            StyleFolderHeading(heading, label, markIcon, arc, group.FolderColour is > 0);
             var cell = new Grid { Width = mark, Margin = new Thickness(0, 0, arc ? 10 : 8, 0) };
             cell.Children.Add(markIcon);
             line.Children.Add(cell);
@@ -180,25 +265,18 @@ internal sealed partial class BrowserWindow
         line.Children.Add(title);
         if (compact) label.FontWeight = FontWeights.SemiBold;
 
-        var click = new DispatcherTimer(DispatcherPriority.Input)
-        {
-            Interval = TimeSpan.FromMilliseconds(System.Windows.Forms.SystemInformation.DoubleClickTime)
-        };
         heading.Click += (_, args) => { if (args.OriginalSource == heading) Fold(); };
-        click.Tick += (_, _) => { click.Stop(); Fold(); };
-        heading.PreviewMouseLeftButtonUp += (_, args) =>
-        {
-            if (!heading.IsMouseCaptured || !heading.IsPressed) return;
-            // Keep the row attached through the entire native double-click interval.
-            args.Handled = true;
-            heading.ReleaseMouseCapture();
-            click.Start();
-        };
         heading.PreviewMouseDoubleClick += (_, args) =>
         {
             if (args.ChangedButton != MouseButton.Left || nameEditor?.IsKeyboardFocusWithin == true) return;
             args.Handled = true;
-            Rename();
+            // The first click already rebuilt this row. Restore its original state before editing.
+            if (toggled)
+            {
+                namingSection = group;
+                Fold();
+            }
+            else Rename();
         };
         heading.PreviewKeyDown += (_, args) =>
         {
@@ -214,14 +292,15 @@ internal sealed partial class BrowserWindow
             }
             args.Handled = true;
         };
-        heading.MouseEnter += (_, _) => UpdateInk();
-        heading.MouseLeave += (_, _) => UpdateInk();
-        heading.IsKeyboardFocusWithinChanged += (_, _) => UpdateInk();
-        heading.Unloaded += (_, _) => click.Stop();
+        if (!folder)
+        {
+            heading.MouseEnter += (_, _) => UpdateInk();
+            heading.MouseLeave += (_, _) => UpdateInk();
+            heading.IsKeyboardFocusWithinChanged += (_, _) => UpdateInk();
+        }
         heading.ContextMenu = new ContextMenu();
         heading.ContextMenuOpening += (_, args) =>
         {
-            click.Stop();
             args.Handled = true;
             Design.ShowMenu(heading, folder ? FolderMenu(group, Rename, Fold) : GroupMenu(group, member, Rename, Fold));
         };
@@ -229,14 +308,21 @@ internal sealed partial class BrowserWindow
         UpdateName();
         UpdateInk();
         AttachFolderPeek(heading, group);
-        if (folder) FolderDrag(heading, group, click.Stop);
-        if (ReferenceEquals(animatingSection, group) && restoreSectionFocus)
+        if (folder) FolderDrag(heading, group);
+        if (toggled && restoreSectionFocus)
             heading.Loaded += (_, _) => { if (IsActive) heading.Focus(); };
+        if (ReferenceEquals(namingSection, group))
+            heading.Loaded += (_, _) =>
+            {
+                if (!ReferenceEquals(namingSection, group) || !heading.IsVisible) return;
+                namingSection = null;
+                heading.BringIntoView();
+                Rename();
+            };
         return heading;
 
         void Fold()
         {
-            click.Stop();
             if (closed || !heading.IsLoaded || !browser.Space.Groups.Contains(group) ||
                 nameEditor?.IsKeyboardFocusWithin == true) return;
             HideHoverCards();
@@ -250,7 +336,6 @@ internal sealed partial class BrowserWindow
 
         void Rename()
         {
-            click.Stop();
             if (closed || !heading.IsLoaded || nameEditor is not null || !browser.Space.Groups.Contains(group)) return;
             HideHoverCards();
             EditSectionName(heading, title, group, compact, horizontal, kind, titleSize, UpdateName, UpdateInk);
@@ -258,7 +343,7 @@ internal sealed partial class BrowserWindow
 
         void UpdateName()
         {
-            label.Text = compact ? group.Name.Length == 0 ? "•" : StringInfo.GetNextTextElement(group.Name).ToUpperInvariant() : group.Name;
+            label.Text = compact && !folder ? group.Name.Length == 0 ? "•" : StringInfo.GetNextTextElement(group.Name).ToUpperInvariant() : group.Name;
             AutomationProperties.SetName(heading, group.Name);
             AutomationProperties.SetItemStatus(heading, (group.Collapsed ? "Collapsed " : "Expanded ") + kind.ToLowerInvariant());
             AutomationProperties.SetHelpText(heading, "Press F2 to rename.");
@@ -274,13 +359,11 @@ internal sealed partial class BrowserWindow
 
         void UpdateInk()
         {
+            if (folder) return;
             var highlighted = heading.IsMouseOver || heading.IsKeyboardFocusWithin;
             var editing = nameEditor is not null && title.Children.Contains(nameEditor);
-            var ink = Prefs.HighContrastTabs || arc || compact && highlighted;
+            var ink = Prefs.HighContrastTabs || compact && highlighted;
             Design.Use(label, TextBlock.ForegroundProperty, ink ? "Ink" : "Muted");
-            label.Opacity = Prefs.HighContrastTabs || SystemParameters.HighContrast || !arc || compact ? 1 : highlighted ? .92 : .76;
-            if (markIcon != null && arc && (SystemParameters.HighContrast || group.FolderColour is not > 0))
-                markIcon.Opacity = label.Opacity;
             if (arrow != null && hoverArrow) arrow.Visibility = editing || !highlighted ? Visibility.Hidden : Visibility.Visible;
         }
     }
@@ -289,6 +372,7 @@ internal sealed partial class BrowserWindow
         string kind, double titleSize, Action updateName, Action updateInk)
     {
         var field = Design.Entry(kind + " name", group.Name);
+        if (group.PinFolder) AutomationProperties.SetAutomationId(field, "PinFolderName");
         field.FontSize = compact ? group.PinFolder && Prefs.RoomyTabs ? 14 : 12.5 : titleSize;
         field.FontWeight = FontWeights.Medium;
         field.MinHeight = 0;
@@ -345,17 +429,10 @@ internal sealed partial class BrowserWindow
             if (nameEditor != field) return;
             nameEditor = null;
             heading.Unloaded -= OnHeadingUnloaded;
-            var name = field.Text.Trim();
-            if (commit && name.Length > 0 && browser.Space.Groups.Contains(group))
+            if (commit && SaveSectionName(group, field.Text))
             {
-                if (group.PinFolder && StringInfo.ParseCombiningCharacters(name) is { Length: > 200 } letters)
-                    name = name[..letters[200]];
-                if (name != group.Name)
-                {
-                    group.Name = name;
-                    updateName();
-                    app.Dirty();
-                }
+                updateName();
+                app.Dirty();
             }
             if (popup is null)
             {
@@ -372,29 +449,42 @@ internal sealed partial class BrowserWindow
         }
     }
 
+    private bool SaveSectionName(TabGroup group, string text)
+    {
+        var name = text.Trim();
+        if (name.Length == 0 || !browser.Space.Groups.Contains(group)) return false;
+        if (group.PinFolder && StringInfo.ParseCombiningCharacters(name) is { Length: > 200 } letters)
+            name = name[..letters[200]];
+        if (name == group.Name) return false;
+        group.Name = name;
+        return true;
+    }
+
     private static readonly Geometry OpenFolderMark = Geometry.Parse("M.9,3.1 Q.9,2.1 1.9,2.1 H4.35 L5.55,3.05 H10.1 Q11.1,3.05 11.1,4.05 V8.7 Q11.1,9.7 10.1,9.7 H1.9 Q.9,9.7 .9,8.7 Z");
     private static readonly Geometry FeedFolderMark = Geometry.Parse("M2,9.5 A1,1 0 1 1 4,9.5 A1,1 0 1 1 2,9.5 M2,6 A4,4 0 0 1 6,10 M2,2 A8,8 0 0 1 10,10");
 
-    private FrameworkElement DrawFolderMark(TabGroup group, double size)
+    private FrameworkElement DrawFolderMark(bool collapsed, bool arc, bool live = false, int? colour = null)
     {
-        var tint = group.FolderColour is > 0 && !SystemParameters.HighContrast ?
-            ParseColor(SpacePalette.Colour(group.FolderColour.Value)) : null;
+        var size = FolderMarkSize * (arc ? .85 : collapsed && !live ? 1 : .8);
+        var tint = colour is > 0 && !SystemParameters.HighContrast ?
+            ParseColor(SpacePalette.Colour(colour.Value)) : null;
         var brush = tint.HasValue ? "SectionMark" : Prefs.HighContrastTabs || ArcColumn ? "Ink" : "Muted";
 
         FrameworkElement icon;
-        if (group.IsLive || !group.Collapsed)
+        if (live || !collapsed)
         {
             var shape = new System.Windows.Shapes.Path
             {
-                Data = group.IsLive ? FeedFolderMark : OpenFolderMark, Stretch = Stretch.Uniform,
+                Data = live ? FeedFolderMark : OpenFolderMark, Stretch = Stretch.Uniform,
                 Width = size, Height = size, HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
                 StrokeThickness = 1.2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
             };
-            Design.Use(shape, group.IsLive ? Shape.StrokeProperty : Shape.FillProperty, brush);
+            Design.Use(shape, live ? Shape.StrokeProperty : Shape.FillProperty, brush);
             icon = shape;
         }
         else icon = Symbols.Draw("folder", brush, size);
+        AutomationProperties.SetAutomationId(icon, "FolderMark");
         if (tint is { } color) icon.Resources[brush] = new SolidColorBrush(color);
         return icon;
     }
@@ -458,10 +548,11 @@ internal sealed partial class BrowserWindow
         return menu;
     }
 
-    private void AskForFolderWithPinRows(Tab[] tabs)
+    private void CreateFolderWithPinRows(Tab[] tabs)
     {
-        if (AskText("New Folder", "New Folder") is { } name && browser.MakeFolderWithPinRows(tabs, name))
-            FolderChanged();
+        if (browser.MakeFolderWithPinRows(tabs, "New Folder") &&
+            browser.Space.Groups.Find(group => group.Id == tabs[0].GroupId) is { } folder)
+            NameNewPinFolder(folder);
     }
 
     private MenuItem? PinRowFolderMenu(Tab[] tabs)
@@ -574,7 +665,7 @@ internal sealed partial class BrowserWindow
         FolderChanged();
     }
 
-    private void FolderDrag(Button heading, TabGroup folder, Action cancelClick)
+    private void FolderDrag(Button heading, TabGroup folder)
     {
         var start = new Point();
         heading.PreviewMouseLeftButtonDown += (_, args) => start = args.GetPosition(heading);
@@ -584,12 +675,10 @@ internal sealed partial class BrowserWindow
             var delta = args.GetPosition(heading) - start;
             if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
                 Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-            cancelClick();
             HideHoverCards();
             try { DragDrop.DoDragDrop(heading, new DataObject(PinFolderFormat, folder.Id.ToString()), DragDropEffects.Move); }
             finally
             {
-                cancelClick();
                 if (heading.IsMouseCaptured) heading.ReleaseMouseCapture();
             }
         };

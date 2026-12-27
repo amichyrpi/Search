@@ -136,16 +136,9 @@ internal sealed class SharedSignInsSettings : Grid
         header.Children.Add(stopping);
 
         var field = new Grid();
-        var hint = Design.Text("Find a site", "Muted", 13);
-        hint.IsHitTestVisible = false;
-        hint.Margin = new Thickness(8, 0, 0, 0);
         field.Children.Add(search);
-        field.Children.Add(hint);
-        search.TextChanged += (_, _) =>
-        {
-            hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            RenderSites();
-        };
+        field.Children.Add(Design.Placeholder(search, "Find a site"));
+        search.TextChanged += (_, _) => RenderSites();
         search.PreviewKeyDown += (_, args) =>
         {
             if (args.Key != Key.Escape || search.Text.Length == 0) return;

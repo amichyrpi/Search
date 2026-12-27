@@ -78,9 +78,7 @@ internal sealed class OptInSettingsField : Border
         AutomationProperties.SetHelpText(email, disclosure.Text);
         email.IsUndoEnabled = false;
         email.IsEnabled = client is not null;
-        var placeholder = Line("you@example.com");
-        placeholder.IsHitTestVisible = false;
-        placeholder.Margin = new Thickness(8, 0, 0, 0);
+        var placeholder = Design.Placeholder(email, "you@example.com");
         var field = new Grid { Children = { email, placeholder } };
         var entry = new DockPanel { MaxWidth = 340, Margin = new Thickness(0, 7, 0, 0) };
 
@@ -121,7 +119,6 @@ internal sealed class OptInSettingsField : Border
 
         email.TextChanged += (_, _) =>
         {
-            placeholder.Visibility = email.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             RefreshSubmit(submit);
             if (email.Text.Trim() == suggestedFor) return;
             suggestedFor = null;

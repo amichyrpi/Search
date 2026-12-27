@@ -108,7 +108,7 @@ internal sealed partial class BrowserWindow
             row.Children.Add(child);
         }
         if (Toolbar.KeepsFoldDoor(Prefs, barHidden))
-            Add(Design.Button(Symbols.Draw(Prefs.SidebarOnRight ? "sidebar.right" : "sidebar.left", size: 14), "Fold or show tabs (Ctrl+S)", Fold),
+            Add(Design.Button(Symbols.Draw(Prefs.SidebarOnRight ? "sidebar.right" : "sidebar.left", size: 14), "Fold or show tabs (Ctrl+S)", FoldFromButton),
                 Prefs.SidebarOnRight ? Dock.Right : Dock.Left);
         var navigation = MakeNav(false);
         if (navigation.Children.Count > 0) Add(navigation, Dock.Left);

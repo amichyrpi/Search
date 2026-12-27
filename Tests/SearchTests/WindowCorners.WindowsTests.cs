@@ -68,6 +68,7 @@ internal static partial class SmokeTest
                         "The native corner preference follows the window state.");
             }
 
+            var glassAvailable = false;
             void CheckMaximized()
             {
                 var work = Forms.Screen.FromHandle(handle).WorkingArea;
@@ -78,9 +79,10 @@ internal static partial class SmokeTest
                 var close = VisualChildren(window).OfType<CaptionButton>().FirstOrDefault(button =>
                     button.IsVisible && AutomationProperties.GetName(button) == "Close");
                 var surface = (Grid)window.Content;
-                Check(close != null && window.WindowState == WindowState.Maximized && !window.GlassActive &&
-                    surface.Background is SolidColorBrush brush && brush.Color.R is Design.DarkFrame or Design.DarkGround,
-                    "Maximized uses Search's caption controls and an opaque dark frame.");
+                Check(close != null && window.WindowState == WindowState.Maximized && window.GlassActive == glassAvailable &&
+                    surface.Background is SolidColorBrush brush &&
+                    (glassAvailable ? brush.Color.A == 0 : brush.Color.R is Design.DarkFrame or Design.DarkGround),
+                    "Maximizing preserves the available glass material or its opaque fallback and the caption controls.");
                 CheckFrame(rounded: false);
             }
 
@@ -122,6 +124,7 @@ internal static partial class SmokeTest
             Check(!window.HasSquareCorners, "Unfolding the column restores the original corner preference.");
             CheckFrame(rounded: true);
 
+            glassAvailable = window.GlassActive;
             await ClickCaption("Maximize", releaseInside: false);
             Check(window.WindowState == WindowState.Normal, "Releasing outside the maximize button cancels the click.");
             await ClickCaption("Maximize");

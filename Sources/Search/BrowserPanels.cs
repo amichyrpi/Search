@@ -13,7 +13,6 @@ internal enum LibraryPage { Bookmarks, History, Downloads }
 internal sealed partial class BrowserWindow
 {
     private LibraryPage? libraryPanel;
-    private Action? refreshBookmarkPanel;
     private readonly Dictionary<string, Task<CoreWebView2Controller>> settingsProfiles = new(StringComparer.Ordinal);
 
     internal TabPage OpenPopup(TabPage opener, Uri link, string runtimeProfile, bool foreground)
@@ -64,21 +63,12 @@ internal sealed partial class BrowserWindow
         if (kind == LibraryPage.Downloads) { ShowDownloads(); return; }
         if (TakeBySpacesSpread(kind == LibraryPage.History ? SpreadPlace.History : SpreadPlace.Bookmarks)) return;
         if (kind == LibraryPage.History) { OpenHistoryTab(); return; }
-        CloseDownloadsPopup();
-        DismissOverlay();
-        ClosePeek();
-        libraryPanel = kind;
-        var panel = BuildLibraryPanel(kind, () =>
-        {
-            libraryPanel = null;
-            accessory.Children.Clear();
-            accessory.Width = 0;
-        });
-        ShowAccessory(panel);
+        OpenBookmarksTab();
     }
 
     private DockPanel BuildLibraryPanel(LibraryPage kind, Action dismiss)
     {
+        if (kind == LibraryPage.Bookmarks) return BuildBookmarksPanel(dismiss);
         var panel = SidePanel();
         var header = new DockPanel { Margin = new Thickness(9, 6, 8, 3) };
         var close = Design.Button("×", "Close panel", dismiss);
@@ -89,51 +79,7 @@ internal sealed partial class BrowserWindow
         header.Children.Add(title);
         DockPanel.SetDock(header, Dock.Top);
         panel.Children.Add(header);
-        if (kind == LibraryPage.History)
-        {
-            ShowHistoryPanel(panel);
-            return panel;
-        }
-        var filter = Design.Entry("Search " + kind.ToString().ToLowerInvariant());
-        filter.Margin = new Thickness(9, 4, 9, 4);
-        DockPanel.SetDock(filter, Dock.Top);
-        panel.Children.Add(filter);
-        var tools = new WrapPanel { Margin = new Thickness(5, 0, 5, 3) };
-        tools.Children.Add(Design.ActionPill("Add bookmark", "Add bookmark", () => BookmarkEditor(tab: Active is { } tab && Address.IsBookmark(tab.Url) ? tab : null)));
-        tools.Children.Add(Design.ActionPill("New folder", "New folder", () => NewBookmarkFolder()));
-        tools.Children.Add(Design.ActionPill("All tabs", "Bookmark all tabs", BookmarkAllTabs));
-        tools.Children.Add(Design.ActionPill("Import", "Import bookmarks", ImportBookmarks));
-        tools.Children.Add(Design.ActionPill("Export", "Export bookmarks", ExportBookmarks));
-        Button? recovery = null;
-        recovery = Design.ActionPill("Restore", "Replace or restore bookmarks", () => BookmarkRecovery(recovery!));
-        tools.Children.Add(recovery);
-        foreach (Button action in tools.Children) action.Margin = new Thickness(4, 3, 4, 3);
-        DockPanel.SetDock(tools, Dock.Top);
-        panel.Children.Add(tools);
-        var list = new StackPanel { Margin = new Thickness(6, 2, 6, 5) };
-        var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        panel.Children.Add(scroll);
-        var drag = new BookmarkManagerDrag(this, scroll);
-        void Refresh()
-        {
-            var rows = list.Children.OfType<FrameworkElement>().Where(row => row.DataContext is BookmarkNode).ToArray();
-            var focused = rows.FirstOrDefault(row => row.IsKeyboardFocusWithin)?.DataContext;
-            FillBookmarks(list, filter.Text, drag, rows.Length);
-            if (focused != null)
-                list.Children.OfType<Panel>().FirstOrDefault(row => row.DataContext == focused)?
-                    .Children.OfType<Button>().FirstOrDefault()?.Focus();
-        }
-        Action refresh = Refresh;
-        panel.Loaded += (_, _) => { refreshBookmarkPanel = refresh; Refresh(); };
-        panel.Unloaded += (_, _) => { if (refreshBookmarkPanel == refresh) refreshBookmarkPanel = null; };
-        filter.TextChanged += (_, _) => { scroll.ScrollToTop(); FillBookmarks(list, filter.Text, drag); };
-        filter.PreviewKeyDown += (_, args) =>
-        {
-            if (args.Key != Key.Enter || Library.MatchBookmarks(filter.Text).FirstOrDefault(node => !node.IsFolder)?.Site is not { } site) return;
-            args.Handled = true;
-            PickBookmark(site);
-        };
-        FillBookmarks(list, "", drag);
+        ShowHistoryPanel(panel);
         return panel;
     }
 

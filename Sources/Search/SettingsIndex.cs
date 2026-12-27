@@ -260,7 +260,8 @@ internal sealed partial class WpfSettings
             }
             var block = new StackPanel
             {
-                Margin = new Thickness(0, contentRows.Children.Count == 0 || !titled ? 0 : widePanel && !searching ? 8 : 22, 0, 0),
+                Margin = new Thickness(0, contentRows.Children.Count == 0 ? 0 :
+                    !titled ? (page == "Extensions" ? 14 : 0) : widePanel && !searching ? 8 : 22, 0, 0),
                 Children = { header, card }
             };
             AutomationProperties.SetAutomationId(block, "SettingsGroup");
@@ -592,9 +593,7 @@ internal sealed partial class WpfSettings
         magnifier.HorizontalAlignment = HorizontalAlignment.Left;
         magnifier.Margin = new Thickness(12, 0, 0, 0);
         magnifier.IsHitTestVisible = false;
-        var placeholder = Design.Text("Search commands or keys", "Muted", 13);
-        placeholder.Margin = new Thickness(30, 0, 0, 0);
-        placeholder.IsHitTestVisible = false;
+        var placeholder = Design.Placeholder(hunt, "Search commands or keys");
         var clear = Design.Button(Symbols.Draw("xmark.circle.fill", "Muted", 11), "Clear shortcut search", () =>
         {
             hunt.Clear();
@@ -622,7 +621,6 @@ internal sealed partial class WpfSettings
             StopShortcutRecording();
             shortcutQuery = hunt.Text;
             var filter = hunt.Text.Trim();
-            placeholder.Visibility = hunt.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             clear.Visibility = hunt.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             results.Children.Clear();
             shortcutButtons.Clear();
@@ -969,7 +967,7 @@ internal sealed partial class WpfSettings
         var (styleIcon, styleDetail) = RowPresentation(GlassStyleTitle);
         if ((Prefs.Glass || query.Length != 0) && found($"{GlassStyleTitle} {styleDetail} window.glass.style frosted liquid blur rim"))
         {
-            var control = Design.Segmented(GlassStyleTitle, "Frosted", "Liquid", Prefs.GlassStyle == GlassStyle.Liquid, liquid =>
+            var control = SettingSegments(GlassStyleTitle, "Frosted", "Liquid", Prefs.GlassStyle == GlassStyle.Liquid, liquid =>
             {
                 Prefs.GlassStyle = liquid ? GlassStyle.Liquid : GlassStyle.Frosted;
                 Changed();
@@ -1300,7 +1298,7 @@ internal sealed partial class WpfSettings
                 "pinned extension rows grid toolbar", ExtensionsAtAddress.Offered(Prefs, Prefs.IconColumn)
                     ? null : "Only with the address bar in the column"),
             new("sidebar.foldButton", "Sidebar button", Prefs.ShowSidebarButton, value => Prefs.ShowSidebarButton = value,
-                "show hide fold collapse toggle toolbar safari arc", titles),
+                "show hide fold collapse toggle toolbar safari arc", column),
             new("sidebar.narrowIcons", "Narrow to icons", Prefs.NarrowsToIcons, value =>
             {
                 Prefs.NarrowsToIcons = value;
@@ -1321,7 +1319,7 @@ internal sealed partial class WpfSettings
 
         Border SpotifyPicker()
         {
-            var picker = Design.Segmented(SpotifyRowTitle, "Thin", "Album art",
+            var picker = SettingSegments(SpotifyRowTitle, "Thin", "Album art",
                 Prefs.SpotifyRowStyle == SpotifyRowStyle.AlbumArt, artwork =>
                 {
                     Prefs.SpotifyRowStyle = artwork ? SpotifyRowStyle.AlbumArt : SpotifyRowStyle.Thin;
@@ -1464,6 +1462,7 @@ internal sealed partial class WpfSettings
         var panel = new DockPanel { MinHeight = 18, ToolTip = detail };
         panel.Children.Add(control);
         panel.Children.Add(label);
+        Design.ConnectSwitchRow(panel, control);
         return panel;
     }
 
@@ -1501,9 +1500,11 @@ internal sealed partial class WpfSettings
         "Close button in the middle of the icon" => "Click the middle of the icon to close the tab. When this is off, the close button appears in the corner after a short pause.",
         "Close button on every tab" => "Close a background tab from its corner without switching to it first. Pinned tiles keep their icons.",
         "Slide the column in and out" => "Search skips the transition when you turn on Reduce animations.",
-        "Opened icons as one pill per tab" => "When this is off, each title sits beside its tile. The tile keeps its own close button and speaker.",
+        "Opened icons as one pill per tab" => "Applies when hovering a column set to Icons only. Off, each title sits beside its tile, with its own close button and speaker.",
         "Show how far you've read" => "The active tab tracks your position as you scroll. Jump back to the top to clear its fill.",
         "Loading line along the page's top" => "The line follows the page you’re viewing, even when the column is folded away. It disappears when the document is ready.",
+        "Keep the card in full screen" => "Press F11 to enter browser full screen. With tabs down a side and As a card selected, this keeps the rounded corners and margin. A full-screen video always fills the display.",
+        "Full screen in this window" => "Use the full-screen button on a video. When this is off, the video opens in a separate full-screen window. Changes apply the next time a page enters full screen.",
         "The page as a card" => "Turn this off to let the page reach the edges of the window, with a thin line separating it from the column.",
         "Window buttons beside the tabs in full screen" => "Keep the three window buttons in the corner of the sidebar or before the tabs across the top when the window fills the screen.",
         "Menu bar over the page in full screen" => "When this is off, the page moves down to make room for the menu.",
@@ -1525,7 +1526,7 @@ internal sealed partial class WpfSettings
         "Show the bookmarks bar in the sidebar" => "Each bookmark or folder on the bar gets a row before your pinned tabs.",
         "Show icons only on the bookmarks bar" => "Folders keep their names. In the column the bookmark icons sit side by side.",
         "Show the bookmarks bar only on new tabs" => "The bar reappears when you open or return to an empty tab.",
-        "Ctrl+S makes the column icons only" => "Press Ctrl+S to switch between the full column and a strip of icons.",
+        "Ctrl+S makes the column icons only" => "Ctrl+S folds the column to icons. Hover leaves it folded. Press Ctrl+S again to restore the column.",
         "Only Ctrl+S brings the folded column back" => "Moving the pointer to the edge of the window leaves the column tucked away.",
         "Open new tabs" => "Choose where new tabs appear in relation to your other tabs. You can also choose whether Ctrl+T follows this setting.",
         "Ctrl+T opens after current too" => "When you open new links beside the current tab, use the same position for a blank tab opened with Ctrl+T.",
@@ -1572,7 +1573,7 @@ internal sealed partial class WpfSettings
         "Auto-play" => "With sound blocked, a muted video can start on its own. Click the page to allow playback with sound.",
         "Space and arrow keys control videos" => "Works with standard video controls. A site with its own player can handle the keys itself.",
         "Capture pages" => "Drag over an area, click an element or choose Whole Page. Press Escape to cancel.",
-        "Move and resize with Hide Elements" => "Changes are remembered for the site. Review them with the elements you’ve hidden to put things back.",
+        ResizeElementsTitle => "Changes are remembered for the site. Review them with the elements you’ve hidden to put things back.",
         "Set Up Like Arc" => "This also turns on a floating new tab, automatic video floating and swipe back to close. Use Undo to restore your previous choices.",
         "Spaces" => "Spaces keep separate sets of tabs. You can decide whether a space shares sign-ins or starts with its own.",
         "One button per space" => "Click a space to open it. Click the space you’re in to see the menu.",
@@ -1657,6 +1658,7 @@ internal sealed partial class WpfSettings
         "Ask where to save each download" => ("\uE8E5", "Choose a location each time you save a file"),
         "Show screenshots in Downloads" => ("\uE722", null),
         "Show download speed" => ("\uEC4A", null),
+        "Icons for a download's buttons" => ("folder", "Use icons for Resume, Remove and Show in Explorer. Hover over a completed download to see its buttons."),
         "Restore windows and tabs at launch" => ("\uE81C", "Reopen your previous session when Search starts"),
         "Start Search in the notification area" => ("\uE7F4", "Keep Search in the tray until you open a window"),
         "Sync devices through a folder" => ("\uE753", "Choose a trusted folder. Devices with access can read and change bookmarks, spaces, pins and synced settings."),
@@ -1702,6 +1704,8 @@ internal sealed partial class WpfSettings
         "Chrome's colors in the Web Inspector" => ("\uE790", "Use the DevTools palette for the toolbar and code"),
         "Keep the Web Inspector dark" => ("\uE708", "Keep the tools dark even while Search is light"),
         "Tabs" => ("sidebar.left", "Across the top of the window, down a side as a column, or as icons only"),
+        "Keep the card in full screen" => ("arrow.up.left.and.arrow.down.right", "Keep rounded page corners in browser full screen (F11)"),
+        "Full screen in this window" => ("macwindow", "Use this Search window when a video fills the screen"),
         "Full screen" => ("arrow.up.left.and.arrow.down.right", "Where full-screen video plays and how Esc exits it"),
         ColumnTitle => ("sidebar.left", "How it folds and slides, its buttons, and the card in full screen"),
         SpotifyRowTitle => ("rectangle.portrait", "Thin, or taller with the song’s album cover and two lines"),
@@ -1736,7 +1740,7 @@ internal sealed partial class WpfSettings
         "Capture pages" => ("camera.viewfinder", "Capture an area, an element or the whole page"),
         PageExtras => ("camera.viewfinder", "Copy captures only, move or resize hidden things, run your own scripts, center matches"),
         "Copy captures only" => ("doc.on.clipboard", "The picture is copied, and no file is saved in Downloads"),
-        "Move and resize with Hide Elements" => ("arrow.up.and.down.and.arrow.left.and.right", "Drag what is outlined to move it, its right or bottom edge to resize it"),
+        ResizeElementsTitle => ("arrow.up.and.down.and.arrow.left.and.right", "Drag the right or bottom edge of an outlined element to resize it"),
         PageScriptsTitle => ("chevron.left.forwardslash.chevron.right", "JavaScript files in your Scripts folder that declare where to run"),
         "Center matches when finding" => ("magnifyingglass", "Ctrl+F scrolls off-screen matches to the middle and marks the current one in a yellow bubble"),
         TabMarksTitle => ("\uE8EF", "Sleeping tabs, shortcut numbers, memory on hover, tidy titles and GitHub pull requests"),

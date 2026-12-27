@@ -12,6 +12,7 @@ internal static partial class SmokeTest
         var saved = (prefs.SitesStyles, prefs.PrivateTabsInSeparateWindow, prefs.StyleWidth, prefs.StyleHeight);
         prefs.SitesStyles = true;
         prefs.PrivateTabsInSeparateWindow = false;
+        prefs.StyleWidth = prefs.StyleHeight = 0;
         var window = app.OpenWindow(new WindowSession { Width = 1040, Height = 730 });
         var host = SiteStyles.Host(new Uri(origin))!;
         var profile = window.CurrentProfile;
@@ -27,16 +28,34 @@ internal static partial class SmokeTest
             var page = window.GetPage(tab);
             await WaitFor(page, "/style-editor", token);
             await page.Execute("window.styleProbe = 'not reloaded'");
-            window.ExecuteCommand("view.style");
+            window.ExecuteCommand("site");
+            await Idle(window, token);
+            Invoke(window, "Edit Site Style…");
             await Idle(window, token);
             var editor = Editor() ?? throw new InvalidOperationException("The CSS editor is missing.");
             Check(editor.AcceptsReturn && editor.Height == StylePanelSize.First.Height, "The editor starts at the release size.");
+            var card = VisualChildren(window).OfType<Border>().Single(border =>
+                AutomationProperties.GetAutomationId(border) == "SiteStyleEditor");
+            Check(card.HorizontalAlignment == HorizontalAlignment.Right && card.CornerRadius == new CornerRadius(16) &&
+                card.IsAncestorOf(editor) && editor.FontFamily == ChromeFonts.Mono &&
+                VisualChildren(card).OfType<TextBlock>().Any(label => label.Text == host) &&
+                VisualChildren(card).OfType<TextBlock>().Any(label => label.Text == "CSS for every page of this site"),
+                "The site card opens a rounded editor inside the browser with the host and CSS scope.");
             editor.Text = style;
             await WaitForDocumentCheck(page, styled, "Live CSS should appear while typing.", token);
             Check(await page.Execute("window.styleProbe === 'not reloaded' && !window.styleEscaped") == "true",
                 "Site styling never reloads the document or treats CSS as markup.");
             Check(await page.Execute("document.getElementById('office-style').textContent === " + JsonSerializer.Serialize(style)) == "true",
                 "The sheet keeps the user's exact text.");
+            var actions = VisualChildren(card).OfType<Button>().Where(button => button.IsVisible).ToArray();
+            Check(actions.Select(AutomationProperties.GetName).SequenceEqual(["Done editing site style", "Clear site style"]) &&
+                actions[0].TranslatePoint(new Point(), card).X < actions[1].TranslatePoint(new Point(), card).X,
+                "Done and Clear are left-aligned below the editor in that order.");
+            Invoke(window, "Done editing site style");
+            await Idle(window, token);
+            Check(Editor() == null, "Done dismisses the in-app editor.");
+            window.ExecuteCommand("view.style");
+            await Idle(window, token);
             window.ExecuteCommand("view.style");
             await Idle(window, token);
             Check(Editor() == null, "Running the command again dismisses the editor.");
@@ -67,6 +86,13 @@ internal static partial class SmokeTest
                 Check(await page.Execute("!window.styleEscaped && document.getElementById('office-style').textContent === " +
                     JsonSerializer.Serialize(literal)) == "true", "CSS is set as plain text.");
             }
+            window.ExecuteCommand("view.style");
+            await Idle(window, token);
+            Invoke(window, "Clear site style");
+            await WaitForDocumentCheck(page, "document.getElementById('office-style').textContent === ''",
+                "Clear removes the live CSS from the current site.", token);
+            Check(Editor()?.Text == "", "Clear empties the editor while keeping it open.");
+            await app.SetSiteStyle(host, style, profile);
             await app.SetSiteStyle(host, "  \n", profile);
             Check(await page.Execute("document.getElementById('office-style').textContent === ''") == "true" &&
                 !app.Styles.All().ContainsKey(host), "Whitespace removes the style and empties the live sheet.");

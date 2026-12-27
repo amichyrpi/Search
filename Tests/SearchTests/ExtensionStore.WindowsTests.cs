@@ -43,6 +43,11 @@ internal static partial class SmokeTest
         {
             window.ShowSettingsCategory("Extensions");
             await Idle(window, token);
+            var groups = VisualChildren(window).OfType<StackPanel>().Where(group =>
+                group.IsVisible && System.Windows.Automation.AutomationProperties.GetAutomationId(group) == "SettingsGroup").ToArray();
+            Check(groups.Length >= 3 && groups.Zip(groups.Skip(1)).All(pair =>
+                pair.Second.TranslatePoint(new Point(), window).Y - pair.First.TranslatePoint(new Point(), window).Y
+                    >= pair.First.ActualHeight + 12), "Extension cards have a visible gap between their rounded borders.");
             var link = VisualChildren(window).OfType<TextBox>().Single(box =>
                 box.IsVisible && System.Windows.Automation.AutomationProperties.GetName(box) == "Paste a link to an extension, or its id");
             var submit = VisualChildren(window).OfType<Button>().Single(button =>
@@ -112,8 +117,16 @@ internal static partial class SmokeTest
                         <div id="results" hidden>
                           <a id="result" href="{{listing.AbsolutePath}}">Store fixture</a>
                         </div>
-                        <section id="first" hidden><h1>Store fixture</h1>
-                          <div class="install"><button disabled>Add to Chrome</button></div>
+                        <section id="first" hidden lang="fr">
+                          <div class="listing-header">
+                            <h1>Store fixture</h1>
+                            <div class="install" jscontroller="ri2s0b">
+                              <div data-is-touch-wrapper="true">
+                                <button id="native"><span>Ajouter à Google&nbsp;Chrome</span></button>
+                              </div>
+                            </div>
+                            <button id="share">Partager</button>
+                          </div>
                           <a href="{{nextListing.AbsolutePath}}">Other fixture</a>
                         </section>
                         <section id="second" hidden><h1>Other fixture</h1>
@@ -122,6 +135,15 @@ internal static partial class SmokeTest
                         <section id="fallback" hidden><h1>Updated listing title</h1></section>
                         <div role="dialog" id="other-dialog">Store help</div>
                         <script>
+                          const style = new CSSStyleSheet();
+                          style.replaceSync(`
+                            .listing-header { display: grid; grid: "title install" "share share" / 1fr auto; align-items: center; }
+                            .listing-header h1 { grid-area: title; margin: 0; }
+                            .listing-header .install { grid-area: install; }
+                            .listing-header .contents { display: contents; }
+                            #share { grid-area: share; justify-self: start; }
+                          `);
+                          document.adoptedStyleSheets = [...document.adoptedStyleSheets, style];
                           const form = document.querySelector('#search');
                           const input = form.elements[0];
                           const suggestions = form.elements[1];
@@ -208,14 +230,44 @@ internal static partial class SmokeTest
             await page.Execute("document.querySelector('#result').click()");
             await WaitFor(page, listing.AbsolutePath, token);
             await WaitForDocumentCheck(page, ActionAt("#first .install"),
-                "Search replaces the disabled Chrome install affordance in the visible listing.", token);
+                "Search replaces the enabled French Chrome button with one action in the install slot.", token);
+            Check(await page.Execute("""
+                (() => {
+                    const box = document.querySelector('#first .install button[data-search-store-action]').getBoundingClientRect();
+                    const title = document.querySelector('#first h1').getBoundingClientRect();
+                    const share = document.querySelector('#share').getBoundingClientRect();
+                    return box.left >= title.right && box.bottom <= share.top &&
+                        document.querySelector('#share').checkVisibility() && document.activeElement === input;
+                })()
+                """) == "true", "The action stays in the title row above Share and leaves the search field focused.");
+            await page.Execute("document.getElementById('native').removeAttribute('data-search-store-native')");
+            await WaitForDocumentCheck(page, ActionAt("#first .install") +
+                " && !document.getElementById('native').checkVisibility({ visibilityProperty: true })",
+                "Hydrating the existing button cannot bring back a second visible install action.", token);
+            await page.Execute("""
+                const searchAction = document.querySelector('#first .install button[data-search-store-action]');
+                searchAction.focus();
+                const storeButton = document.querySelector('#native');
+                const translated = document.createElement('button');
+                translated.textContent = 'Добавить в Хром';
+                translated.disabled = true;
+                storeButton.replaceWith(translated);
+                """);
+            await WaitForDocumentCheck(page, ActionAt("#first .install") + """
+
+                && document.activeElement === searchAction
+                && document.querySelector('#first .install button[data-search-store-action]') === searchAction
+                """, "A rewritten Chrome button in another language keeps the same focused Search action.", token);
+            await page.Execute("translated.disabled = false; translated.parentElement.classList.add('contents');");
+            await WaitForDocumentCheck(page, ActionAt("#first .install") + " && document.activeElement === searchAction",
+                "Enabling the native control and changing its wrapper layout keeps it hidden and preserves keyboard focus.", token);
             var revision = page.StoreLocationRevision;
             Check(page.StillOnStoreListing(id, revision), "The current listing accepts its own revision.");
             // Reserve this fixture ID so even a trusted click cannot start a download.
             var installKey = (core.Profile.ProfileName, id);
             Check(app.ExtensionInstalls.Add(installKey), "The offline fixture reserves the installation in its disposable profile.");
             blockedInstall = installKey;
-            const string action = "document.querySelector('#first .install button:not(:disabled)')";
+            const string action = "document.querySelector('#first .install button[data-search-store-action]')";
             await page.Execute(action + ".click()");
             await Idle(window, token);
             Check(!installRequest.Task.IsCompleted, "A script-generated click on the Store action cannot request an install.");
@@ -249,6 +301,15 @@ internal static partial class SmokeTest
             await page.Execute("document.querySelector('#first').hidden = true; document.querySelector('#fallback').hidden = false;");
             await WaitForDocumentCheck(page, "document.querySelector('#fallback h1 + button')?.textContent === 'Add to Search'",
                 "The install action follows the visible heading when a listing re-renders without its Chrome button.", token);
+            await page.Execute("""
+                searchAction.focus();
+                const lateInstall = document.createElement('div');
+                lateInstall.className = 'install';
+                lateInstall.innerHTML = '<button>Ajouter à Google&nbsp;Chrome</button>';
+                document.querySelector('#fallback').append(lateInstall);
+                """);
+            await WaitForDocumentCheck(page, ActionAt("#fallback .install") + " && document.activeElement === searchAction",
+                "A late French button in older markup takes the place of the heading fallback without losing focus.", token);
             await page.Execute("history.back()");
             await WaitFor(page, results, token);
             await WaitForDocumentCheck(page, noInstall,
@@ -270,9 +331,12 @@ internal static partial class SmokeTest
         }
 
         static string ActionAt(string selector) => $$"""
-            document.querySelector('{{selector}} button:not(:disabled)')?.textContent === 'Add to Search' &&
-              !document.querySelector('{{selector}} button:disabled').checkVisibility({ visibilityProperty: true }) &&
-              Array.from(document.querySelectorAll('button')).filter(button => button.textContent === 'Add to Search').length === 1
+            document.querySelector('{{selector}} button[data-search-store-action]')?.textContent === 'Add to Search' &&
+              document.querySelector('{{selector}} button[data-search-store-action]').checkVisibility() &&
+              document.querySelector('{{selector}} button[data-search-store-native]') !== null &&
+              Array.from(document.querySelectorAll('{{selector}} button:not([data-search-store-action])')).every(button =>
+                !button.checkVisibility({ visibilityProperty: true })) &&
+              document.querySelectorAll('button[data-search-store-action]').length === 1
             """;
     }
 }

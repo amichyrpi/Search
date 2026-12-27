@@ -7,16 +7,109 @@ namespace Search.Windows;
 internal sealed partial class BrowserWindow
 {
     private const double BookmarkButtonSize = 22;
-    private const double BookmarkTreeIndent = 14;
     private const double BookmarkTreeGutter = 16;
-    private const double SidebarBookmarkGap = 2;
+
+    private sealed record BookmarkDisclosure(string Path, bool Open, double From, FrameworkElement[] Outgoing);
+
+    private static FrameworkElement BookmarkChevron(bool open, double? from)
+    {
+        var arrow = Symbols.Draw("chevron.right", "Faint", 8);
+        var angle = open ? 90 : 0;
+        var turning = new RotateTransform(angle);
+        arrow.RenderTransformOrigin = new Point(.5, .5);
+        arrow.RenderTransform = turning;
+        if (from is { } progress)
+            turning.BeginAnimation(RotateTransform.AngleProperty, Design.Settle(90 * progress, angle));
+        return arrow;
+    }
+
+    private static FrameworkElement[] BookmarkFolderRows(Panel list, string path) =>
+        list.Children.OfType<FrameworkElement>().Where(row => row.Tag is string parent &&
+            (parent == path || parent.StartsWith(path + " / ", StringComparison.Ordinal))).ToArray();
+
+    private static BookmarkDisclosure ChangeBookmarkDisclosure(StackPanel list, string path, bool open)
+    {
+        var previous = list.Children.OfType<BookmarkReveal>().FirstOrDefault(row => Equals(row.Tag, path));
+        var from = previous == null ? open ? 0d : 1d : Math.Clamp(previous.Progress, 0, 1);
+        if (open || !Design.MotionAllowed) return new(path, open, from, []);
+        if (previous?.Child is StackPanel children)
+        {
+            var outgoing = children.Children.OfType<FrameworkElement>().ToArray();
+            children.Children.Clear();
+            return new(path, open, from, outgoing);
+        }
+        return new(path, open, from, BookmarkFolderRows(list, path));
+    }
+
+    private static void AnimateBookmarkDisclosure(StackPanel list, BookmarkDisclosure disclosure)
+    {
+        var destination = disclosure.Open ? 1d : 0d;
+        if (Design.Settle(disclosure.From, destination) is not { } animation) return;
+        var rows = disclosure.Open ? BookmarkFolderRows(list, disclosure.Path) : disclosure.Outgoing;
+        if (rows.Length == 0) return;
+        var index = disclosure.Open ? list.Children.IndexOf(rows[0]) :
+            list.Children.OfType<FrameworkElement>().Select((row, position) => (row, position))
+                .Where(pair => pair.row.DataContext is BookmarkNode { IsFolder: true } folder && folder.Path == disclosure.Path)
+                .Select(pair => pair.position + 1).DefaultIfEmpty(-1).First();
+        if (index < 0) return;
+        var children = new StackPanel();
+        var reveal = new BookmarkReveal
+        {
+            Child = children, Tag = disclosure.Path, ClipToBounds = true,
+            IsEnabled = disclosure.Open, IsHitTestVisible = disclosure.Open,
+            Progress = destination
+        };
+        foreach (var row in rows)
+        {
+            if (disclosure.Open) list.Children.Remove(row);
+            children.Children.Add(row);
+        }
+        list.Children.Insert(index, reveal);
+        animation.Completed += (_, _) =>
+        {
+            var position = list.Children.IndexOf(reveal);
+            if (position < 0) return;
+            var focused = reveal.IsKeyboardFocusWithin ? Keyboard.FocusedElement : null;
+            list.Children.RemoveAt(position);
+            children.Children.Clear();
+            if (disclosure.Open)
+                foreach (var row in rows) list.Children.Insert(position++, row);
+            if (focused is DependencyObject element && list.IsAncestorOf(element)) Keyboard.Focus(focused);
+        };
+        reveal.BeginAnimation(BookmarkReveal.ProgressProperty, animation);
+    }
+
+    private sealed class BookmarkReveal : Decorator
+    {
+        internal static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(
+            nameof(Progress), typeof(double), typeof(BookmarkReveal),
+            new FrameworkPropertyMetadata(1d, FrameworkPropertyMetadataOptions.AffectsMeasure));
+
+        internal double Progress
+        {
+            get => (double)GetValue(ProgressProperty);
+            set => SetValue(ProgressProperty, value);
+        }
+
+        protected override Size MeasureOverride(Size constraint)
+        {
+            var measured = base.MeasureOverride(new Size(constraint.Width, double.PositiveInfinity));
+            return new Size(measured.Width, measured.Height * Math.Clamp(Progress, 0, 1));
+        }
+
+        protected override Size ArrangeOverride(Size size)
+        {
+            Child?.Arrange(new Rect(0, 0, size.Width, Child.DesiredSize.Height));
+            return size;
+        }
+    }
 
     private FrameworkElement MakeBookmarksBar()
     {
         var roots = Library.BookmarkTree();
         var bar = new Grid { Height = BookmarksBar.height, ClipToBounds = true, Background = Brushes.Transparent };
         AutomationProperties.SetName(bar, "Bookmarks bar");
-        if (!PageIsCard && !(Prefs.Toolbar && !PaneToolbarsShown))
+        if (!PageIsCard)
         {
             var rule = Design.Line();
             rule.VerticalAlignment = VerticalAlignment.Bottom;
@@ -118,13 +211,15 @@ internal sealed partial class BrowserWindow
         var panel = new StackPanel { ContextMenu = BookmarkBarMenu(), ClipToBounds = true };
         var folders = new Dictionary<string, Button>(StringComparer.Ordinal);
         AutomationProperties.SetName(panel, "Sidebar bookmarks");
-        void Rows(IReadOnlyList<BookmarkNode> nodes, int depth)
+        void Rows(IReadOnlyList<BookmarkNode> nodes, int depth, BookmarkNode? toggled = null)
         {
             WrapPanel? tiles = null;
             foreach (var node in nodes)
             {
                 var tile = !compact && Prefs.BookmarksIconsOnly && !node.IsFolder;
-                var button = BookmarkButton(node, side: true, tile: tile, toggleFolder: () => Toggle(node));
+                var button = BookmarkButton(node, side: true, tile: tile, toggleFolder: () => Toggle(node),
+                    animate: ReferenceEquals(node, toggled));
+                button.DataContext = node;
                 if (tile)
                 {
                     if (tiles == null)
@@ -132,10 +227,10 @@ internal sealed partial class BrowserWindow
                         // The child margins are gaps between tiles. Allow the last margin
                         // to extend past the run so it does not count towards fitting or height.
                         tiles = new WrapPanel { Margin = new Thickness(Indent(BookmarkTreeGutter), BeforeRow(),
-                            -SidebarBookmarkGap, -SidebarBookmarkGap) };
+                            -SectionRowGap, -SectionRowGap) };
                         panel.Children.Add(tiles);
                     }
-                    button.Margin = new Thickness(0, 0, SidebarBookmarkGap, SidebarBookmarkGap);
+                    button.Margin = new Thickness(0, 0, SectionRowGap, SectionRowGap);
                     tiles.Children.Add(button);
                 }
                 else
@@ -145,11 +240,11 @@ internal sealed partial class BrowserWindow
                     panel.Children.Add(button);
                     if (node.IsFolder) folders[node.Path] = button;
                     if (node.IsFolder && !compact && Library.SideExpandedBookmarkFolders.Contains(node.Path))
-                        Rows(node.Children, depth + 1);
+                        Rows(node.Children, depth + 1, toggled);
                 }
             }
-            double Indent(double gutter) => Math.Min(depth * BookmarkTreeIndent + gutter, Math.Max(0, LiveColumnWidth - 92));
-            double BeforeRow() => panel.Children.Count == 0 ? 0 : SidebarBookmarkGap;
+            double Indent(double gutter) => Math.Min(depth * PinFolderIndent + gutter, Math.Max(0, LiveColumnWidth - 92));
+            double BeforeRow() => panel.Children.Count == 0 ? 0 : SectionRowGap;
         }
         void Toggle(BookmarkNode folder)
         {
@@ -157,7 +252,7 @@ internal sealed partial class BrowserWindow
             Library.ToggleBookmarkFolder(folder.Path, sidebar: true);
             panel.Children.Clear();
             folders.Clear();
-            Rows(roots, 0);
+            Rows(roots, 0, folder);
             if (focused && folders.TryGetValue(folder.Path, out var button)) button.Focus();
             app.Dirty();
         }
@@ -199,24 +294,26 @@ internal sealed partial class BrowserWindow
         return mark;
     }
 
-    private Button BookmarkButton(BookmarkNode node, bool side, bool tile = false, Action? toggleFolder = null)
+    private Button BookmarkButton(BookmarkNode node, bool side, bool tile = false, Action? toggleFolder = null,
+        bool animate = false)
     {
         var library = Library;
         var namedIcons = side && OpeningIcons;
         var inline = side && !icons && !namedIcons;
         var bare = side ? tile || icons : node.Site is { } site && (Prefs.BookmarksIconsOnly || site.Unnamed);
-        var expanded = inline && node.IsFolder && library.SideExpandedBookmarkFolders.Contains(node.Path);
+        var folder = inline && node.IsFolder;
+        var expanded = folder && library.SideExpandedBookmarkFolders.Contains(node.Path);
+        var arc = inline && ArcColumn;
         var row = new DockPanel { LastChildFill = !bare, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
-        if (inline && !tile)
+        if (inline && !tile && !arc)
         {
-            var expander = Symbols.Draw(expanded ? "chevron.down" : "chevron.right", size: 8);
-            expander.Margin = new Thickness(0, 0, 4, 0);
-            if (!node.IsFolder) expander.Visibility = Visibility.Hidden;
-            row.Children.Add(expander);
+            if (folder) row.Children.Add(SectionDisclosure(!expanded, animate));
+            else row.Children.Add(new Border { Width = BookmarkTreeGutter });
         }
-        var image = BookmarkIcon(node, inline, side ? (icons || namedIcons ? 16 : 15) : 13);
-        var mark = new Grid { Width = namedIcons ? Metrics.iconTile : side && !bare ? 15 : image.Width };
-        mark.Children.Add(image);
+        var compactFolder = side && !inline && node.IsFolder;
+        var image = compactFolder ? CompactFolderMark(true, false) : folder ? DrawFolderMark(!expanded, arc) :
+            BookmarkIcon(node, inline, side ? (icons || namedIcons ? 16 : 15) : 13);
+        var mark = new Border { Width = namedIcons ? Metrics.iconTile : side && !bare ? FolderMarkSize : image.Width, Child = image };
         image.HorizontalAlignment = HorizontalAlignment.Center;
         image.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(mark);
@@ -228,13 +325,6 @@ internal sealed partial class BrowserWindow
             row.Children.Add(chevron);
         }
         var label = side && !tile && node.Site is { Unnamed: true } unnamed ? unnamed.Host : node.Label;
-        if (!bare)
-        {
-            var name = Design.Text(label, "Ink", side ? 13 : 12);
-            name.Margin = new Thickness(side ? 8 : 6, 0, 0, 0);
-            if (!side) name.MaxWidth = 150;
-            row.Children.Add(name);
-        }
         Button? button = null;
         button = Design.Button(row, label, () =>
         {
@@ -242,16 +332,42 @@ internal sealed partial class BrowserWindow
             if (node.Site != null) PickBookmark(node.Site);
             else if ((Keyboard.Modifiers & Ctrl) != 0) OpenFolder(node);
             else if (inline) toggleFolder?.Invoke();
-            else ShowBookmarkMenu(button!, BookmarkMenu(node.Children, node));
+            else
+            {
+                var menu = BookmarkMenu(node.Children, node);
+                if (compactFolder)
+                {
+                    // In the icon rail only the menu expands. Leave the full
+                    // column's inline disclosure preference untouched.
+                    menu.Opened += (_, _) => mark.Child = CompactFolderMark(false, true);
+                    menu.Closed += (_, _) => mark.Child = CompactFolderMark(true, true);
+                }
+                ShowBookmarkMenu(button!, menu);
+            }
         });
         button.MinHeight = 0;
         button.Height = !side ? BookmarkButtonSize : icons || namedIcons ? Metrics.iconTile : SidebarRowHeight;
-        button.Tag = new CornerRadius(side ? 9 : 6);
+        button.Tag = new CornerRadius(arc ? 10 : side ? 9 : 6);
         button.Padding = new Thickness(bare || namedIcons ? 0 : side ? 10 : 8, 0, bare ? 0 : side ? 10 : 8, 0);
         button.ClipToBounds = true;
         if (bare) button.Width = button.Height;
         if (side && !bare) button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        if (inline && node.IsFolder) AutomationProperties.SetItemStatus(button, expanded ? "Open" : "Folded");
+        if (!bare)
+        {
+            var name = Design.Text(label, "Ink", folder ? FolderTitleSize : side ? 13 : 12);
+            name.Margin = new Thickness(arc ? 10 : side ? 8 : 6, 0, 0, 0);
+            if (!side)
+            {
+                name.MaxWidth = 150;
+                name.TextTrimming = TextTrimming.CharacterEllipsis;
+            }
+            if (folder)
+            {
+                AutomationProperties.SetItemStatus(button, expanded ? "Open" : "Folded");
+                StyleFolderHeading(button, name, image, arc);
+            }
+            row.Children.Add(name);
+        }
         var namedTip = side && icons || node.Site != null && (tile || !side && Prefs.BookmarksIconsOnly);
         button.ToolTip = namedTip || node.Site == null ? label : BookmarkTip(node.Site);
         button.ContextMenu = BookmarkActions(node);
@@ -486,12 +602,6 @@ internal sealed partial class BrowserWindow
         var modifiers = Keyboard.Modifiers;
         var newTab = separate || (modifiers & Ctrl) != 0;
         var behind = newTab && (modifiers & Shift) == 0;
-        if (!behind && libraryPanel == LibraryPage.Bookmarks)
-        {
-            libraryPanel = null;
-            accessory.Children.Clear();
-            accessory.Width = 0;
-        }
         if (!newTab && Active is { Url: Address.Blank, IsPin: false } && !LittlePreview) Navigate(site.Url);
         else OpenTab(site.Url, Active?.Private == true, foreground: !behind);
     }

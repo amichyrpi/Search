@@ -35,6 +35,17 @@ internal sealed partial class App
 
 internal sealed partial class BrowserWindow
 {
+    private sealed class SpaceCreation(Workspace source, bool separateProfile, Workspace draft)
+    {
+        internal Workspace Source { get; } = source;
+        internal bool SeparateProfile { get; } = separateProfile;
+        internal Workspace Draft { get; } = draft;
+    }
+
+    private SpaceCreation? spaceCreation;
+    private FrameworkElement? spaceCreationCard;
+    private bool ShowsInlineSpaceCreation => spaceCreation?.Source == browser.Space && !little && !WebsitePopup;
+
     internal IReadOnlyList<Workspace> SpaceRows => browser.Session.Spaces;
 
     internal Workspace? ProfileDestination(string profile)
@@ -96,6 +107,8 @@ internal sealed partial class BrowserWindow
             PaintSymbol(mark, Shape.FillProperty);
             return mark;
         }
+        if (glyph == "\uE80F" && (!tinted || SpaceTint(space) == null || SystemParameters.HighContrast))
+            return Symbols.Draw("house", ink, size);
         var icon = Design.Icon(glyph, size: size);
         PaintSymbol(icon, TextBlock.ForegroundProperty);
         return icon;
@@ -180,6 +193,189 @@ internal sealed partial class BrowserWindow
         return plus;
     }
 
+    internal void CreateSpace(bool separateProfile, bool separateSignIns = false)
+    {
+        if (PrivateWindow) { app.RegularWindow(CurrentProfile).CreateSpace(separateProfile, separateSignIns); return; }
+        if (spreadSurface != null) ReleaseSpacesSpread();
+        DismissOverlay(restorePageFocus: false);
+        HideHoverCards();
+        var usedIcons = SpaceRows.Select(space => space.Icon).ToHashSet(StringComparer.Ordinal);
+        var draft = new Workspace
+        {
+            Name = "", SeparateSignIns = separateSignIns,
+            Icon = SpaceIcons.FirstOrDefault(icon => !usedIcons.Contains(icon.Symbol)).Symbol ?? "briefcase"
+        };
+        var creation = new SpaceCreation(browser.Space, separateProfile, draft);
+        spaceCreation = creation;
+        if (ShowsInlineSpaceCreation) DrawChrome();
+        else
+        {
+            var card = BuildSpaceCreationCard(creation, horizontal: false);
+            card.Unloaded += (_, _) => { if (spaceCreation == creation) ClearSpaceCreation(); };
+            ShowCard(card, width: 252, padding: 16);
+        }
+    }
+
+    private FrameworkElement? MakeInlineSpaceCard(bool horizontal) => ShowsInlineSpaceCreation && spaceCreation is { } creation
+        ? BuildSpaceCreationCard(creation, horizontal) : null;
+
+    private FrameworkElement BuildSpaceCreationCard(SpaceCreation creation, bool horizontal)
+    {
+        var draft = creation.Draft;
+        var card = new StackPanel
+        {
+            Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical,
+            HorizontalAlignment = horizontal ? HorizontalAlignment.Left : HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = horizontal ? new Thickness(4, 0, 0, 0) : new Thickness(8, 12, 8, 12)
+        };
+        if (!horizontal) card.MaxWidth = 176;
+        AutomationProperties.SetAutomationId(card, "NewSpaceCard");
+        spaceCreationCard = card;
+
+        var title = creation.SeparateProfile ? "New profile space" : "New space";
+        var size = horizontal ? 14 : 22;
+        var icon = Design.Button(SpaceSymbol(draft, false, size, false, "Ink"), "Choose space icon", () => { });
+        SizeSpaceButton(icon, horizontal ? 28 : 44, horizontal ? 28 : 40);
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        icon.Margin = horizontal ? new Thickness(0, 0, 6, 0) : new Thickness(0, 0, 0, 10);
+        icon.Click += (_, _) => Design.ShowMenu(icon, Design.Menu(SpaceIcons.Select<(string Symbol, string Name, string Glyph), (string, Action?)>(choice =>
+            (choice.Name, () =>
+            {
+                draft.Icon = choice.Symbol;
+                icon.Content = SpaceSymbol(draft, false, size, false, "Ink");
+            }))));
+        card.Children.Add(icon);
+
+        if (!horizontal)
+        {
+            var headline = Design.Text(title, "Ink", 14);
+            headline.FontWeight = FontWeights.SemiBold;
+            headline.HorizontalAlignment = HorizontalAlignment.Center;
+            card.Children.Add(headline);
+            card.Children.Add(Caption(creation.SeparateProfile ? "Its own tabs and profile." : "Its own tabs."));
+        }
+
+        var name = Design.Entry(title + " name", draft.Name);
+        AutomationProperties.SetAutomationId(name, "NewSpaceName");
+        name.Margin = horizontal ? new Thickness(0, 0, 6, 0) : new Thickness(0, 12, 0, 12);
+        name.MinHeight = horizontal ? 26 : 30;
+        name.Padding = new Thickness(9, 0, 9, 0);
+        Design.Use(name, Control.BackgroundProperty, "Wash");
+        var nameSurface = new Grid();
+        if (horizontal) nameSurface.Width = 144;
+        nameSurface.Children.Add(name);
+        nameSurface.Children.Add(Design.Placeholder(name, horizontal ? title : "Name", trailing: horizontal ? 6 : 0));
+        card.Children.Add(nameSurface);
+
+        if (!creation.SeparateProfile)
+        {
+            var detail = horizontal ? null : Caption(SignInDetail());
+            Border? choices = null;
+            choices = Design.Segmented("Sign-ins for the new space", "Signed in", "Signed out", draft.SeparateSignIns, separate =>
+            {
+                draft.SeparateSignIns = separate;
+                if (detail != null) detail.Text = SignInDetail();
+                else if (choices != null) choices.ToolTip = SignInDetail();
+            });
+            choices.HorizontalAlignment = HorizontalAlignment.Center;
+            choices.Margin = horizontal ? new Thickness(0, 0, 6, 0) : new Thickness(0);
+            if (horizontal) choices.ToolTip = SignInDetail();
+            card.Children.Add(choices);
+            if (detail != null) card.Children.Add(detail);
+        }
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center, Margin = horizontal ? new Thickness(0) : new Thickness(0, 12, 0, 0)
+        };
+        var cancel = Design.ActionPill("Cancel", "Cancel new space", CancelSpaceCreation);
+        cancel.Margin = new Thickness(0, 0, 6, 0);
+        actions.Children.Add(cancel);
+        var create = Design.ActionPill("Create", "Create space", () => FinishSpaceCreation(creation), filled: true);
+        actions.Children.Add(create);
+        card.Children.Add(actions);
+        UpdateName();
+        name.TextChanged += (_, _) => UpdateName();
+        name.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None) return;
+            args.Handled = true;
+            FinishSpaceCreation(creation);
+        };
+        card.Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (spaceCreationCard != card || !name.IsVisible) return;
+            name.Focus();
+            name.CaretIndex = name.Text.Length;
+        });
+
+        var viewport = new ScrollViewer
+        {
+            Content = card, VerticalAlignment = VerticalAlignment.Center, Focusable = false,
+            VerticalScrollBarVisibility = horizontal ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = horizontal ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled,
+            PanningMode = horizontal ? PanningMode.HorizontalOnly : PanningMode.VerticalOnly
+        };
+        ChromeScrollbars.Use(viewport);
+        return viewport;
+
+        string SignInDetail() => draft.SeparateSignIns ? "Its own cookies and sign-ins, starting from none." :
+            "Signed in wherever your other spaces are.";
+
+        static TextBlock Caption(string value)
+        {
+            var text = Design.Text(value, "Muted", 11.5);
+            text.TextAlignment = TextAlignment.Center;
+            text.TextWrapping = TextWrapping.Wrap;
+            text.Margin = new Thickness(0, 4, 0, 0);
+            return text;
+        }
+
+        void UpdateName()
+        {
+            draft.Name = name.Text;
+            create.IsEnabled = !string.IsNullOrWhiteSpace(draft.Name);
+        }
+    }
+
+    private void ClearSpaceCreation()
+    {
+        spaceCreation = null;
+        spaceCreationCard = null;
+    }
+
+    private void CancelSpaceCreation()
+    {
+        if (spaceCreation == null) return;
+        var inline = ShowsInlineSpaceCreation;
+        ClearSpaceCreation();
+        if (inline) DrawChrome();
+        else DismissOverlay(restorePageFocus: false);
+        ActivePage?.FocusPage();
+    }
+
+    private void FinishSpaceCreation(SpaceCreation creation)
+    {
+        var name = creation.Draft.Name.Trim();
+        if (spaceCreation != creation || browser.Space != creation.Source || name.Length == 0) return;
+        var inline = ShowsInlineSpaceCreation;
+        ClearSpaceCreation();
+        if (!inline) DismissOverlay(restorePageFocus: false);
+        Prefs.UsesSpaces = true;
+        if (creation.SeparateProfile)
+        {
+            DrawChrome();
+            app.OpenProfileSpace(this, name, creation.Draft.Icon);
+            return;
+        }
+        browser.NewSpace(name, separateProfile: false, separateSignIns: creation.Draft.SeparateSignIns).Icon = creation.Draft.Icon;
+        CloseAllPeeks();
+        Draw();
+        app.Dirty();
+    }
+
     private Workspace[] SpacesForButtons() => Prefs.SpaceButtonsEveryProfile
         ? app.OneWindowSpaces(this).ToArray()
         : SpaceRows.Where(item => item.Profile == browser.Space.Profile).ToArray();
@@ -190,7 +386,12 @@ internal sealed partial class BrowserWindow
     {
         var space = browser.Space;
         var button = ToolButton("", space.Name, ShowSpaces);
-        button.Content = SpaceSymbol(space, false);
+        if (!Prefs.SpaceButtons)
+        {
+            spaceNameAnchor = new(button);
+            spaceAnnouncement?.InvalidateArrange();
+        }
+        button.Content = SpaceSymbol(space, false, tinted: !space.IsProfileHome && space.Icon != "house");
         AutomationProperties.SetAutomationId(button, "SpaceMenuButton");
         AutomationProperties.SetHelpText(button, "Open the Spaces menu");
         SizeSpaceButton(button, 26, 26);
@@ -201,6 +402,197 @@ internal sealed partial class BrowserWindow
             args.Handled = true;
         };
         return button;
+    }
+
+    private WeakReference<Button>? spaceNameAnchor;
+    private SpaceAnnouncement? spaceAnnouncement;
+    private Guid? drawnSpace;
+    private (Guid Id, long At) quietArrival;
+
+    internal void QuietSpaceArrival(Workspace space)
+    {
+        quietArrival = (space.Id, Environment.TickCount64);
+        spaceAnnouncement?.Remove();
+    }
+
+    // Observe the row actually presented, including keyboard, search and move-to-space
+    // changes. Restoring a window or redrawing the same row stays silent.
+    private void RefreshSpaceAnnouncement()
+    {
+        var space = browser.Space;
+        var previous = drawnSpace;
+        drawnSpace = space.Id;
+        if (!ShowsSpaceSwitcher || little || WebsitePopup || !IsVisible ||
+            quietArrival.Id == space.Id && Environment.TickCount64 - quietArrival.At < 1000)
+        {
+            spaceAnnouncement?.Remove();
+            return;
+        }
+
+        var bottom = Prefs.SpaceButtons || barHidden && !OverPage || !top && buttonsUp;
+        if (spaceAnnouncement != null && spaceAnnouncement.Bottom != bottom) spaceAnnouncement.Remove();
+        if (previous == null || previous == space.Id) return;
+        if (spaceAnnouncement == null)
+        {
+            spaceAnnouncement = new SpaceAnnouncement(this, bottom);
+            root.Children.Insert(root.Children.IndexOf(overlay), spaceAnnouncement);
+        }
+        spaceAnnouncement.Announce(space);
+    }
+
+    // App.announcement and SpaceDot in Swift share a capsule, but only the
+    // small name by the menu gives each space in a quick run a quarter second.
+    private sealed class SpaceAnnouncement : Decorator
+    {
+        private readonly BrowserWindow owner;
+        private readonly TextBlock label;
+        private readonly Border surface;
+        private readonly DispatcherTimer timer = new();
+        private readonly List<Workspace> pending = [];
+        private Guid? showing;
+        private long shownAt;
+        internal bool Bottom { get; }
+
+        internal SpaceAnnouncement(BrowserWindow owner, bool bottom)
+        {
+            this.owner = owner;
+            Bottom = bottom;
+            IsHitTestVisible = false;
+            label = Design.Text("", size: bottom ? 12 : 11.5);
+            if (!bottom) label.FontWeight = FontWeights.Medium;
+            var capsule = new CapsuleBorder
+            {
+                Child = label, BorderThickness = new Thickness(1),
+                Padding = bottom ? new Thickness(14, 8, 14, 8) : new Thickness(8, 4, 8, 4),
+                Effect = SystemParameters.HighContrast ? null : new DropShadowEffect
+                {
+                    Direction = 270, BlurRadius = bottom ? 18 : 10, ShadowDepth = bottom ? 6 : 3, Opacity = .10
+                }
+            };
+            Design.Use(capsule, Border.BackgroundProperty, "Ground");
+            Design.Use(capsule, Border.BorderBrushProperty, "Hairline");
+            surface = new Border { Child = capsule };
+            AutomationProperties.SetAutomationId(surface, "SpaceAnnouncement");
+            Child = surface;
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                if (pending.Count > 0) ShowNext();
+                else
+                {
+                    showing = null;
+                    Transition(false);
+                }
+            };
+            Unloaded += (_, _) => timer.Stop();
+        }
+
+        protected override Size ArrangeOverride(Size size)
+        {
+            var badge = surface.DesiredSize;
+            var x = (size.Width - badge.Width) / 2;
+            var y = size.Height - badge.Height - 30;
+            if (!Bottom && owner.spaceNameAnchor is { } anchor && anchor.TryGetTarget(out var button) &&
+                button.IsVisible && owner.root.IsAncestorOf(button))
+            {
+                var at = button.TranslatePoint(new Point(), owner.root);
+                x = at.X + (owner.top ? button.ActualWidth + 4 : 0);
+                y = at.Y + (owner.top ? (button.ActualHeight - badge.Height) / 2 : button.ActualHeight - badge.Height - 30);
+            }
+            surface.Arrange(new Rect(Math.Clamp(x, 0, Math.Max(0, size.Width - badge.Width)), Math.Max(0, y), badge.Width, badge.Height));
+            return size;
+        }
+
+        internal void Announce(Workspace space)
+        {
+            if (!Bottom && showing == space.Id)
+            {
+                pending.Clear();
+                shownAt = Environment.TickCount64;
+                Schedule(1400);
+                return;
+            }
+            var index = pending.IndexOf(space);
+            if (index >= 0) pending.RemoveRange(index + 1, pending.Count - index - 1);
+            else pending.Add(space);
+            var wait = 250 - (Environment.TickCount64 - shownAt);
+            if (!Bottom && showing != null && wait > 0) Schedule(wait);
+            else ShowNext();
+        }
+
+        private void ShowNext()
+        {
+            var space = pending[0];
+            pending.RemoveAt(0);
+            label.Text = space.Name;
+            if (showing == null) Transition(true);
+            showing = space.Id;
+            shownAt = Environment.TickCount64;
+            Schedule(Bottom ? 1700 : pending.Count > 0 ? 250 : 1400);
+        }
+
+        private void Schedule(long milliseconds)
+        {
+            timer.Stop();
+            timer.Interval = TimeSpan.FromMilliseconds(milliseconds);
+            timer.Start();
+        }
+
+        private void Transition(bool enter)
+        {
+            var animate = AddressMotion.Animates(owner.Prefs);
+            var from = enter ? 0d : 1d;
+            var to = 1 - from;
+            surface.Opacity = to;
+            if (!Bottom && !animate)
+            {
+                if (!enter) Remove();
+                return;
+            }
+
+            DoubleAnimationBase Tween(double start, double end)
+            {
+                if (Bottom && animate && Design.Settle(start, end) is { } spring)
+                {
+                    // A spring can overshoot. Opacity and blur must stay in range.
+                    if (spring is DoubleAnimationUsingKeyFrames frames)
+                        foreach (DoubleKeyFrame frame in frames.KeyFrames)
+                            frame.Value = Math.Clamp(frame.Value, Math.Min(start, end), Math.Max(start, end));
+                    return spring;
+                }
+                return new DoubleAnimation(start, end, TimeSpan.FromSeconds(Bottom ? .2 : .14))
+                {
+                    FillBehavior = FillBehavior.Stop, EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                };
+            }
+            if (animate)
+            {
+                var scale = new ScaleTransform();
+                surface.RenderTransform = scale;
+                surface.RenderTransformOrigin = Bottom ? new Point(.5, .5) : new Point(0, owner.top ? .5 : 1);
+                var small = Bottom ? .9 : .94;
+                var zoom = Tween(enter ? small : 1, enter ? 1 : small);
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, zoom);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, zoom);
+                if (Bottom)
+                {
+                    var blur = new BlurEffect { Radius = 0 };
+                    surface.Effect = blur;
+                    blur.BeginAnimation(BlurEffect.RadiusProperty, Tween(8 * to, 8 * from));
+                }
+            }
+            var fade = Tween(from, to);
+            if (!enter) fade.Completed += (_, _) => { if (showing == null) Remove(); };
+            surface.BeginAnimation(OpacityProperty, fade);
+        }
+
+        internal void Remove()
+        {
+            timer.Stop();
+            if (owner.spaceAnnouncement != this) return;
+            owner.root.Children.Remove(this);
+            owner.spaceAnnouncement = null;
+        }
     }
 
     private static void SizeSpaceButton(Button button, double width, double height)
@@ -323,8 +715,9 @@ internal sealed partial class BrowserWindow
                 var highlighted = hovering || button.IsKeyboardFocused || carried;
                 var ink = current ? "Ink" : arc ? highlighted ? "SpaceHoverText" : "SpaceRestText" : highlighted ? "Ink" : "Muted";
                 if (dot) ink = highlighted ? "Ink" : "Muted";
-                var icon = SpaceSymbol(space, dot && !highlighted, size: 11, tinted: !bold && (current || dot),
-                    ink: ink);
+                var home = !dot && (space.Icon == "house" || space.IsProfileHome && string.IsNullOrEmpty(space.Icon));
+                var icon = SpaceSymbol(space, dot && !highlighted, size: 11, tinted: !home && !bold && (current || dot),
+                    ink: home && !highlighted ? "Muted" : ink);
                 if (!current && !dot) icon.Opacity = arc ? highlighted ? 1 : .85 : highlighted ? .85 : .75;
                 button.Content = icon;
             }

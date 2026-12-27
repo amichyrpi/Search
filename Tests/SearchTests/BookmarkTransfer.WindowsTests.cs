@@ -57,12 +57,12 @@ internal static partial class SmokeTest
 
         var exportName = "Research copy";
         var exported = Path.Combine(folder, exportName + ".html");
-        await dialogs.Run("Export Bookmarks", () => Click("Export bookmarks"), token,
-            expectedName: "Search Bookmarks (Research).html");
+        await dialogs.Run("Export Bookmarks", OpenMore, token, expectedName: "Search Bookmarks (Research).html",
+            afterOpen: () => ClickMore("Export bookmarks…"));
         Check(!File.Exists(Path.Combine(folder, "Search Bookmarks (Research).html")),
             "Cancel in the native save dialog creates no file.");
-        await dialogs.Run("Export Bookmarks", () => Click("Export bookmarks"), token,
-            Path.Combine(folder, exportName), "Search Bookmarks (Research).html");
+        await dialogs.Run("Export Bookmarks", OpenMore, token, Path.Combine(folder, exportName), "Search Bookmarks (Research).html",
+            afterOpen: () => ClickMore("Export bookmarks…"));
         Check(File.Exists(exported) && File.ReadAllText(exported, new UTF8Encoding(false, true)) == original &&
             !original.Contains("personal.example", StringComparison.Ordinal), "Save appends .html and exports only the window's profile in tree order.");
 
@@ -108,11 +108,9 @@ internal static partial class SmokeTest
             "Replacement saves a recovery copy and changes only the destination profile.");
 
         await Idle(window, token);
-        await dialogs.Run("Restore bookmarks", () =>
+        await dialogs.Run("Restore bookmarks", OpenMore, token, expectedMessage: "save a copy", approve: true, afterOpen: async () =>
         {
-            Click("Replace or restore bookmarks");
-        }, token, expectedMessage: "save a copy", approve: true, afterOpen: async () =>
-        {
+            await ClickMore("Replace or restore bookmarks…");
             await Idle(window, token);
             var copy = PresentationSource.CurrentSources.OfType<HwndSource>().Where(source => source.RootVisual != null)
                 .SelectMany(source => VisualChildren(source.RootVisual)).OfType<MenuItem>().Single(item =>
@@ -122,13 +120,119 @@ internal static partial class SmokeTest
         });
         await WaitForBookmarks(() => work.ExportBookmarks() == merged, token);
         Check(archive.Copies().Count == 2, "Restoring from the manager saves the replaced tree for recovery in turn.");
+        await ExerciseInlineBookmarkFolder();
         window.CloseRequested();
         main.CloseRequested();
+        await ExerciseBookmarkOutline(app, token);
+        await ExerciseBookmarksBarUnderStrip(app, token);
+        await ExerciseSideBookmarks(app, token);
 
         Button Action(string name) => VisualChildren(window).OfType<Button>().Single(button =>
             button.IsVisible && AutomationProperties.GetName(button) == name);
         void Click(string name) => InvokeBookmarkButton(Action(name));
         Button Row(string name) => Action(name);
+        void OpenMore() => Click("More bookmark actions");
+        async Task ClickMore(string header)
+        {
+            await Idle(window, token);
+            var menu = PresentationSource.CurrentSources.OfType<HwndSource>().Where(source => source.RootVisual != null)
+                .SelectMany(source => VisualChildren(source.RootVisual)).OfType<ContextMenu>()
+                .Single(item => item.IsOpen && item.PlacementTarget == Action("More bookmark actions"));
+            var choice = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, header));
+            ((IInvokeProvider)new MenuItemAutomationPeer(choice).GetPattern(PatternInterface.Invoke)).Invoke();
+        }
+
+        async Task ExerciseInlineBookmarkFolder()
+        {
+            Check(window.Active?.Url == Address.Bookmarks && VisualChildren(window).OfType<Grid>()
+                .Any(item => AutomationProperties.GetName(item) == "Bookmarks page"), "Bookmarks occupies a reusable internal tab.");
+            var manager = window.Active;
+            window.ShowLibrary(LibraryPage.Bookmarks);
+            await Idle(window, token);
+            Check(window.Active == manager, "Reopening bookmarks selects the existing tab.");
+
+            var windowCount = Application.Current.Windows.Count;
+            var before = work.ExportBookmarks();
+            Click("New folder");
+            await Idle(window, token);
+            TextBox NameField() => VisualChildren(window).OfType<TextBox>().Single(box =>
+                box.IsVisible && AutomationProperties.GetName(box) == "Folder name");
+            NameField().Text = "Discard this folder";
+            Press(NameField(), Key.Escape);
+            await Idle(window, token);
+            Check(work.ExportBookmarks() == before && Application.Current.Windows.Count == windowCount,
+                "Escape discards the inline folder draft without opening a native window.");
+
+            Click("New folder");
+            await Idle(window, token);
+            NameField().Text = "Project notes";
+            Press(NameField(), Key.Enter);
+            await Idle(window, token);
+            Check(work.BookmarkFolderPaths().Contains("Project notes") && Row("Project notes").IsVisible,
+                "Enter creates a top-level folder and shows its row.");
+
+            var actions = Row("Project notes").ContextMenu;
+            var inside = actions.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "New folder inside…"));
+            inside.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Idle(window, token);
+            NameField().Text = "Sources";
+            Click("Make folder");
+            await Idle(window, token);
+            Check(work.BookmarkFolderPaths().Contains("Project notes / Sources") &&
+                work.ExpandedBookmarkFolders.Contains("Project notes") && Row("Sources").IsVisible &&
+                Application.Current.Windows.Count == windowCount, "The folder action creates an inline child under its expanded parent.");
+
+            var instant = app.Prefs.InstantMotion;
+            try
+            {
+                app.Prefs.InstantMotion = false;
+                bool HasChild() => VisualChildren(window).OfType<Button>().Any(button =>
+                    button.IsVisible && AutomationProperties.GetName(button) == "Sources");
+                Decorator? Revealing() => VisualChildren(window).OfType<Decorator>()
+                    .SingleOrDefault(element => element.ClipToBounds && Equals(element.Tag, "Project notes"));
+                Row("Project notes").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!work.ExpandedBookmarkFolders.Contains("Project notes"), "Closing updates the folder state immediately.");
+                if (Design.MotionAllowed)
+                    Check(Revealing() is { IsHitTestVisible: false } && HasChild(),
+                        "A closing branch stays clipped while it animates away and stops accepting input.");
+                await WaitForBookmarks(() => !HasChild(), token);
+
+                Row("Project notes").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (Design.MotionAllowed)
+                    Check(Revealing() != null, "An opening branch uses a clipped height animation.");
+                await WaitForBookmarks(() => Revealing() == null && HasChild(), token);
+                app.Prefs.InstantMotion = true;
+                Row("Project notes").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Check(Revealing() == null && !HasChild(), "Reduced motion closes the branch immediately.");
+            }
+            finally { app.Prefs.InstantMotion = instant; }
+
+            var barPrefs = (app.Prefs.ShowBookmarksBar, app.Prefs.BookmarksInSidebar, app.Prefs.BookmarksNewTabOnly);
+            try
+            {
+                app.Prefs.ShowBookmarksBar = true;
+                app.Prefs.BookmarksInSidebar = app.Prefs.BookmarksNewTabOnly = false;
+                window.ExecuteCommand("closeTab");
+                window.RefreshPreferences();
+                await Idle(window, token);
+                var bar = VisualChildren(window).OfType<Grid>().Single(item =>
+                    item.IsVisible && AutomationProperties.GetName(item) == "Bookmarks bar");
+                var newFolder = bar.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "New folder…"));
+                newFolder.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await Idle(window, token);
+                Check(window.Active?.Url == Address.Bookmarks && NameField().IsVisible,
+                    "The bar opens the inline folder editor in the Bookmarks tab.");
+                Press(NameField(), Key.Escape);
+            }
+            finally
+            {
+                (app.Prefs.ShowBookmarksBar, app.Prefs.BookmarksInSidebar, app.Prefs.BookmarksNewTabOnly) = barPrefs;
+            }
+        }
+
+        static void Press(FrameworkElement element, Key key) => element.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(element), Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
     }
 
     private static void InvokeBookmarkButton(Button button)

@@ -21,7 +21,7 @@ public sealed class SettingsTransferTests
         using var doc = System.Text.Json.JsonDocument.Parse(data);
         Assert.Equal([
             "blocksAdsAndTrackers", "compactTabStrip", "customFilters", "filterSubscriptions", "format",
-            "groupsCommandLinks", "look", "navigationOnLeft", "newTabAfterCurrent", "newTabPosition",
+            "groupsCommandLinks", "layout", "look", "navigationOnLeft", "newTabAfterCurrent", "newTabPosition",
             "removesClickIDs", "roomyTabs", "sendsPrivacySignal", "showsBookmarksBar", "showsGroupColourBelowTabs",
             "sidebar", "sidebarHides", "sidebarPosition", "sleepsTabs", "usesCustomFilters", "version"
         ], doc.RootElement.EnumerateObject().Select(property => property.Name));
@@ -60,6 +60,30 @@ public sealed class SettingsTransferTests
     }
 
     [Fact]
+    public void LayoutSwitchesRoundTripWithoutChangingVideoHostingOrUnspecifiedChoices()
+    {
+        var prefs = new Preferences { FullScreenInWindow = true, PageCard = false, SlidesColumn = true };
+        SettingsTransfer.Read("""
+            {"format":"search-settings","version":1,"layout":{"switches":{
+              "cards":true,"cardsInFullScreen":true,"lightsInFullScreen":true,"menuBarOverPage":true,
+              "foldsToIcons":true,"foldButton":true,"fullScreenInWindow":false
+            }}}
+            """u8).Apply(prefs);
+        Assert.True(prefs.FullScreenInWindow);
+        Assert.True(prefs.DrawPageCard(false, false, true));
+        var target = new Preferences();
+        SettingsTransfer.Read(SettingsTransfer.Capture(prefs).Encode()).Apply(target);
+        Assert.True(target.PageCard && target.CardsInFullScreen && target.LightsInFullScreen && target.MenuBarOverPage);
+        Assert.True(target.FoldToIcons && target.ShowSidebarButton && target.SlidesColumn);
+        Assert.False(target.FullScreenInWindow);
+        SettingsTransfer.Read("""
+            {"format":"search-settings","version":1,"layout":{"switches":{"cardsInFullScreen":false}}}
+            """u8).Apply(target);
+        Assert.False(target.CardsInFullScreen);
+        Assert.True(target.PageCard && target.LightsInFullScreen && target.MenuBarOverPage);
+    }
+
+    [Fact]
     public void LargeUnicodeRuleListsUseTheUtf8ByteLimit()
     {
         var fits = new SettingsTransfer { CustomFilters = new string('é', 300000) };
@@ -83,7 +107,7 @@ public sealed class SettingsTransferTests
         using var doc = System.Text.Json.JsonDocument.Parse(data);
         Assert.True(doc.RootElement.GetProperty("groupsCommandLinks").GetBoolean());
         Assert.True(doc.RootElement.GetProperty("showsGroupColourBelowTabs").GetBoolean());
-        Assert.Equal(21, doc.RootElement.EnumerateObject().Count());
+        Assert.Equal(22, doc.RootElement.EnumerateObject().Count());
         var transfer = SettingsTransfer.Read(data);
         var restored = new Preferences();
         transfer.Apply(restored);

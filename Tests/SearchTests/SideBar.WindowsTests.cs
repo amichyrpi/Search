@@ -236,14 +236,15 @@ internal static partial class SmokeTest
                 .Single(t => AutomationProperties.GetAutomationId(t) == "ColumnEdge");
             window.ResizeColumn(Metrics.sideMin);
             await Layout();
-            Check(Centre(Find(names[4])).Y > Centre(Find(names[0])).Y + 20,
+            Check(Bounds(Find(names[3])).Right <= Bounds(Find(names[4])).Left &&
+                Centre(Find(names[4])).Y > Centre(Find(names[0])).Y + 20,
                 "Navigation wraps during the resize without waiting for mouse-up.");
             window.ResizeColumn(Metrics.iconColumn);
             await Layout();
             var stack = names.Skip(4).Select(name => Centre(Find(name))).ToArray();
             var stackedCaptions = Bounds((CaptionButtons)Find("Minimize").Parent);
             Check(stack.All(point => Math.Abs(point.X - stackedCaptions.Left - stackedCaptions.Width / 2) < 1) &&
-                stack[0].Y > stackedCaptions.Bottom && stack[0].Y < stack[1].Y && stack[1].Y < stack[2].Y,
+                Centre(Find(names[3])).Y > stackedCaptions.Bottom && stack[0].Y > Centre(Find(names[3])).Y && stack[0].Y < stack[1].Y && stack[1].Y < stack[2].Y,
                 "The strip stacks Back, Forward and Reload under the window buttons during the drag.");
             window.ResizeColumn(260);
             await Layout();

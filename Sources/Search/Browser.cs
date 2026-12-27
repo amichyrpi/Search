@@ -169,6 +169,7 @@ internal sealed partial class BrowserWindow : Window
             app.Dirty();
         };
         SizeChanged += (_, _) => app.Dirty();
+        TextInput += TypeInHomeField;
         PreviewKeyDown += (_, args) =>
         {
             UpdateHints(Keyboard.Modifiers);
@@ -379,6 +380,7 @@ internal sealed partial class BrowserWindow : Window
         if (url == Address.Settings) return OpenSettingsTab();
         if (url == Address.Downloads) return OpenDownloadsTab();
         if (url == Address.History) return OpenHistoryTab();
+        if (url == Address.Bookmarks) return OpenBookmarksTab();
         if (url == Address.Passwords) return OpenPasswordsTab();
         var previous = Active;
         isPrivate |= PrivateWindow || focus && Prefs.NewTabsPrivate;
@@ -604,6 +606,7 @@ internal sealed partial class BrowserWindow : Window
         if (target.AbsoluteUri == Address.Settings) { OpenSettings(); return; }
         if (target.AbsoluteUri == Address.Downloads) { OpenDownloadsTab(); return; }
         if (target.AbsoluteUri == Address.History) { ShowLibrary(LibraryPage.History); return; }
+        if (target.AbsoluteUri == Address.Bookmarks) { ShowLibrary(LibraryPage.Bookmarks); return; }
         if (target.AbsoluteUri == Address.Passwords) { OpenPasswords(); return; }
         if (Address.IsInternal(Active?.Url)) { OpenTab(Address.ForCopy(target), guess: guess, typed: typed); return; }
         if (Active is { } current && NavigateMarkdown(current, target)) return;
@@ -636,7 +639,8 @@ internal sealed partial class BrowserWindow : Window
         });
     }
 
-    private bool EditingChrome => nameEditor != null || address?.IsKeyboardFocusWithin == true ||
+    private bool EditingChrome => nameEditor != null || spaceCreationCard?.IsKeyboardFocusWithin == true ||
+        bookmarkRowEditor?.IsKeyboardFocusWithin == true || address?.IsKeyboardFocusWithin == true ||
         findBox?.IsKeyboardFocusWithin == true || overlay.Visibility == Visibility.Visible;
 
     internal void PageChanged(TabPage target)
@@ -852,6 +856,7 @@ internal sealed partial class BrowserWindow : Window
         DrawChrome();
         RenderPanes();
         UpdateTitle();
+        RefreshSpaceAnnouncement();
     }
 
     private void RenderPanes()
@@ -888,6 +893,7 @@ internal sealed partial class BrowserWindow : Window
                     Address.Settings => SettingsView(tab),
                     Address.Downloads => DownloadsTabView(),
                     Address.History => HistoryTabView(tab),
+                    Address.Bookmarks => BookmarksTabView(tab),
                     Address.Passwords => PasswordsTabView(tab),
                     Address.Blank when !web.ContainsKey(tab.Id) => MakeHome(tab),
                     _ => MarkdownSurface(tab) ?? GetPage(tab).View

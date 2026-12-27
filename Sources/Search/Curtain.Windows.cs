@@ -143,11 +143,10 @@ internal static class Veiling
           // 1195), as Arc's "Zap all related" does, and the outline says how
           // many that is before anything goes.
           var all = false;
-          // Moving and resizing on (Settings, off unless turned on): a press on
-          // the outlined thing waits for the button to come up, a click hiding
-          // it and a drag moving it, or resizing it from near its right or
-          // bottom edge. Off, a press hides at once, as it always has.
-          var shaping = false, press = null, EDGE = 10;
+          // A click hides the outlined thing and a drag moves it. With edge
+          // resizing enabled, a drag can also start on its right or bottom edge.
+          var resizing = false, press = null, EDGE = 10;
+          var previews = new WeakMap();
           // What the hand sets while it drags, put back as the page had it once
           // the site's stylesheet holds the change.
           var HELD = ['translate', 'width', 'height', 'max-width', 'min-width', 'max-height', 'min-height', 'flex', 'box-sizing'];
@@ -396,15 +395,16 @@ internal static class Veiling
 
           function onMove(e) {
             if (!live) return;
-            if (press) { e.preventDefault(); return drag(e); }
+            if (press) {
+              if (press.pointer === e.pointerId) { swallow(e); drag(e); }
+              return;
+            }
             all = e.altKey;
             // On the outlined thing's right or bottom edge: it stays outlined,
             // with the cursor that says it can be pulled.
-            if (shaping && target) {
-              var edge = edgeOf(target, e.clientX, e.clientY);
-              document.documentElement.style.cursor = cursorFor(edge);
-              if (edge) return place(target);
-            }
+            var edge = resizing && !all && target ? edgeOf(target, e.clientX, e.clientY) : null;
+            document.documentElement.style.cursor = cursorFor(edge);
+            if (edge) return place(target);
             var el = document.elementFromPoint(e.clientX, e.clientY);
             if (!el || el === frame || el === document.documentElement || el === document.body) return;
             // Still over the same thing: a wider choice made with ↑ stays,
@@ -459,31 +459,35 @@ internal static class Veiling
           function onPress(e) {
             if (!live) return;
             swallow(e);
+            if (e.button !== 0 || !e.isPrimary || press) return;
             // The pointer may have arrived without ever moving — a click on the
             // very first element under it, or a trackpad tap.
             var el = target || document.elementFromPoint(e.clientX, e.clientY);
             if (!el || el === frame || el === document.documentElement || el === document.body) return;
-            if (shaping && !e.altKey) {
-              press = { el: el, x: e.clientX, y: e.clientY, mode: edgeOf(el, e.clientX, e.clientY) || 'move',
-                        rect: el.getBoundingClientRect(), base: shift(el), moved: false, own: own(el) };
-              return;
-            }
-            take(el, e.altKey);
+            if (e.altKey) return take(el, true);
+            var preview = previews.get(el);
+            press = { el: el, pointer: e.pointerId, x: e.clientX, y: e.clientY,
+                      mode: (resizing && edgeOf(el, e.clientX, e.clientY)) || 'move',
+                      rect: el.getBoundingClientRect(), base: shift(el), moved: false,
+                      own: preview ? preview.own : own(el) };
+            try { chrome().setPointerCapture(e.pointerId); } catch (e) {}
           }
 
           // The button up after a press held for moving: a drag is kept as a
           // move or a resize, a press that never moved hides, as a click.
           function onUp(e) {
             swallow(e);
-            if (!live || !press) return;
+            if (!live || !press || press.pointer !== e.pointerId) return;
             drag(e);
             var p = press, el = p.el;
             press = null;
-            if (!p.moved) return take(el, false);
+            if (!p.moved) {
+              if (previews.has(el)) clearPreview(p);
+              return take(el, false);
+            }
             var sel = selectorFor(el);
             if (!sel) {
-              putBack(p);
-              place(el);
+              clearPreview(p);
               post({ trouble: 'it has no name of its own on this page' });
               return;
             }
@@ -494,9 +498,31 @@ internal static class Veiling
               selector: sel.s, print: sel.p || '', family: sel.f || '',
               label: name(el), note: shape(el), shape: made
             });
-            // The site's stylesheet holds it from here; the hand's own styles
-            // go once that has come, and the page's own inline ones come back.
-            setTimeout(function () { putBack(p); if (live && target === el) place(el); }, 700);
+            // A second drag can start before the stylesheet takes over. Its
+            // preview still has to restore the page's original inline styles.
+            previews.set(el, p);
+            setTimeout(function () {
+              if (previews.get(el) === p && (!press || press.el !== el)) clearPreview(p);
+            }, 700);
+          }
+
+          function clearPreview(p) {
+            previews.delete(p.el);
+            putBack(p);
+            if (live && target === p.el) place(p.el);
+          }
+
+          function cancelPress() {
+            if (!press) return;
+            var p = press;
+            press = null;
+            if (p.moved || previews.has(p.el)) clearPreview(p);
+            if (frame.hasPointerCapture(p.pointer)) frame.releasePointerCapture(p.pointer);
+          }
+
+          function onCancel(e) {
+            swallow(e);
+            if (press && press.pointer === e.pointerId) cancelPress();
           }
 
           function take(el, every) {
@@ -535,23 +561,22 @@ internal static class Veiling
             if (frame) frame.style.display = 'none';
           }
 
-          var presses = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click',
-                         'dblclick', 'contextmenu', 'touchstart'];
-          function handler(kind) { return kind === 'pointerdown' ? onPress : kind === 'pointerup' ? onUp : swallow; }
+          var presses = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'pointercancel',
+                         'click', 'dblclick', 'contextmenu', 'touchstart', 'dragstart'];
+          var pointerHandlers = { pointerdown: onPress, pointerup: onUp, pointercancel: onCancel };
+          function handler(kind) { return pointerHandlers[kind] || swallow; }
 
           function off() {
             if (!live) return;
             live = false;
             all = false;
             // Let go mid-drag: the page as it was.
-            if (press && press.moved) putBack(press);
-            press = null;
+            cancelPress();
             target = null;
             under = null;
             trail = [];
             if (frame) frame.style.display = 'none';
             document.documentElement.style.cursor = '';
-            document.removeEventListener('mousemove', onMove, true);
             document.removeEventListener('pointermove', onMove, true);
             document.removeEventListener('keydown', onKey, true);
             document.removeEventListener('keyup', onKey, true);
@@ -563,14 +588,13 @@ internal static class Veiling
           }
 
           window.__officeVeil = {
-            on: function (shapes) {
+            on: function (resizeEdges) {
               if (live) return;
               pending = [];
               live = true;
-              shaping = !!shapes;
+              resizing = !!resizeEdges;
               chrome();
               document.documentElement.style.cursor = 'crosshair';
-              document.addEventListener('mousemove', onMove, true);
               document.addEventListener('pointermove', onMove, true);
               document.addEventListener('keydown', onKey, true);
               document.addEventListener('keyup', onKey, true);
@@ -777,8 +801,8 @@ internal sealed partial class TabPage
         var session = ++pickSession;
         picking = true;
         FocusPage();
-        var shape = app.Prefs.HidingShapes ? "true" : "false";
-        var started = await VeilScript(host, $"window.__officeVeil.on({shape}), true", install: true);
+        var resizing = app.Prefs.HidingShapes;
+        var started = await VeilScript(host, $"window.__officeVeil.on({(resizing ? "true" : "false")}), true", install: true);
         if (disposed || session != pickSession) return;
         if (started.ValueKind != JsonValueKind.True)
         {
@@ -786,7 +810,8 @@ internal sealed partial class TabPage
             owner.Status("Can't hide elements on this page.");
             return;
         }
-        owner.Status("Click to hide · Alt for all like it · ↑ ↓ to select · Ctrl+Z to undo · Esc to finish");
+        var dragHint = resizing ? "Drag to move or pull an edge to resize" : "Drag to move";
+        owner.Status($"Click to hide · {dragHint} · Alt for all like it · ↑ ↓ to select · Ctrl+Z to undo · Esc to finish");
         _ = ReceivePicks(host, session);
     }
 

@@ -16,6 +16,7 @@ internal static partial class SmokeTest
         prefs.ShowBookmarksBar = prefs.BookmarksIconsOnly = prefs.InstantMotion = true;
         prefs.BookmarksNewTabOnly = prefs.BookmarksInSidebar = prefs.CompactTabStrip = prefs.MenuBarOverPage = false;
         prefs.AlwaysShowAddress = prefs.AddressAbovePage = prefs.HideSidebarUntilHover = false;
+        prefs.PageCard = false;
         var profile = "Profile-" + Guid.NewGuid().ToString("N");
         var names = new[] { "One", "Two", "Three" };
         foreach (var name in names) app.Library(profile).AddBookmark(name, $"https://{name.ToLowerInvariant()}.example/");
@@ -102,7 +103,16 @@ internal static partial class SmokeTest
             window.RefreshPreferences();
             await Layout();
             Check(ById("TopTabBand") == null && ById("PageToolbar") == null, "The column leaves no top strip or page toolbar.");
-            CheckBar(Bounds(ById("PageCard")!).Top, "beside the column without a page toolbar");
+            var pageTop = Bounds(ById("PageCard")!).Top;
+            CheckBar(pageTop, "beside the column without a page toolbar");
+            prefs.PageCard = true;
+            window.RefreshPreferences();
+            await Layout();
+            var floatingBar = VisualChildren(window).OfType<Grid>().Single(item =>
+                item.IsVisible && AutomationProperties.GetName(item) == "Bookmarks bar");
+            CheckBar(pageTop + Design.CardGap / 2, "floating above the page card");
+            Check(Math.Abs(Bounds(ById("PageCard")!).Top - Bounds(floatingBar).Bottom - Design.CardGap / 2) <= .5,
+                "The floating bookmarks bar shares the available space evenly above and below its buttons.");
 
             prefs.AddressAbovePage = prefs.AlwaysShowAddress = true;
             foreach (var (sidebar, autoHide, card) in new[]

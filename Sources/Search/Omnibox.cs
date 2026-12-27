@@ -1,7 +1,6 @@
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
-using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
@@ -135,9 +134,7 @@ internal sealed partial class BrowserWindow
         box.MinHeight = 0;
         box.FontSize = anchored ? 12 : Omnibox.FieldFontSize;
         box.FontFamily = Design.SmallText;
-        if (!anchored && !SystemParameters.HighContrast)
-            box.CaretBrush = new SolidColorBrush(Design.IsDark(Prefs.Look) ? Color.FromRgb(10, 132, 255) : Color.FromRgb(0, 122, 255));
-        box.Padding = new Thickness(2, 0, 4, 0);
+        box.Padding = AddressTextPadding;
         box.FlowDirection = FlowDirection.LeftToRight;
         box.SelectionOpacity = SystemParameters.HighContrast ? 1 : .15;
         if (SystemParameters.HighContrast)
@@ -195,13 +192,8 @@ internal sealed partial class BrowserWindow
         var entry = new Grid { ClipToBounds = true };
         editor.Children.Add(entry);
         entry.Children.Add(box);
-        addressPrompt = Design.Text("", "Ink");
-        addressPrompt.FontFamily = box.FontFamily;
-        addressPrompt.Margin = new Thickness(2, 0, 4, 0);
+        addressPrompt = Design.Placeholder(box, "", "Ink");
         addressPrompt.Opacity = SystemParameters.HighContrast ? 1 : .3;
-        addressPrompt.VerticalAlignment = VerticalAlignment.Center;
-        addressPrompt.IsHitTestVisible = false;
-        addressPrompt.SetBinding(TextBlock.FontSizeProperty, new Binding(nameof(FontSize)) { Source = box });
         entry.Children.Add(addressPrompt);
 
         var suggestions = new StackPanel();
@@ -273,6 +265,7 @@ internal sealed partial class BrowserWindow
         {
             if (address != box || closed) return;
             box.Focus();
+            if (box.Text != initial) return;
             if (editing != null && initial == editing.Draft && initial.Length > 0) box.CaretIndex = box.Text.Length;
             else box.SelectAll();
         });
@@ -302,7 +295,6 @@ internal sealed partial class BrowserWindow
         addressPrompt.Text = siteChip is { } site ? "Search " + site.Name :
             switchMode ? "Switch to an open tab" : !addressFloating || Active?.Url == Address.Blank ? "Enter a web address" :
             launching ? "New tab: enter a web address" : "This tab: enter a web address";
-        addressPrompt.Visibility = address.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetItemStatus(address, addressPrompt.Text);
     }
 
@@ -972,8 +964,7 @@ internal sealed partial class BrowserWindow
             paneBorders.FirstOrDefault(pane => Equals(pane.Tag, tab.Id))?.Child is not Grid
                 { Tag: Button { Content: TextBlock label } resting }) return;
         resting.Visibility = FloatingAddressVisible ? Visibility.Hidden : Visibility.Visible;
-        label.Text = tab.Draft.Length > 0 ? tab.Draft : "Enter a web address";
-        label.Opacity = tab.Draft.Length > 0 || SystemParameters.HighContrast ? 1 : .3;
+        SetHomeLabel(label, tab.Draft);
         ShowRestingSites(tab, !FloatingAddressVisible);
     }
 

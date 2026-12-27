@@ -360,7 +360,7 @@ internal static partial class SmokeTest
                 "Disabling folders restores the listed tiles and retains the pin's folder assignment.");
             prefs.PinFolders = true;
             await Refresh();
-            await NameFolder(Menu(first, "New Folder"), "Single pin folder");
+            await NameFolder(Menu(first, "New Folder"), first, "Single pin folder");
             var singleFolder = space.Groups.Single(folder => folder.Name == "Single pin folder");
             Check(singleFolder.ParentId == inner.Id && first.GroupId == singleFolder.Id && second.GroupId == null,
                 "New Folder creates a folder inside the row's current folder and files only that pin.");
@@ -418,12 +418,22 @@ internal static partial class SmokeTest
             prefs.Sidebar = SidebarState.Icons;
             await Refresh();
             Check(Divider() is { ActualHeight: > 0 }, "The icons-only sidebar has the kept and loose divider.");
+            var compactClear = Buttons().Single(b => AutomationProperties.GetName(b) == "Clear loose tabs");
+            Check(compactClear.ActualWidth == 26 && compactClear.ActualWidth <= Divider()!.ActualWidth &&
+                compactClear.HorizontalAlignment == HorizontalAlignment.Center &&
+                !VisualChildren(compactClear).OfType<TextBlock>().Any(label => label.Text == "Clear"),
+                "Icons-only Clear fits the rail without clipping a label.");
             prefs.Sidebar = SidebarState.Full;
             await Refresh();
+            var wideClear = Buttons().Single(b => AutomationProperties.GetName(b) == "Clear loose tabs");
+            Check(VisualChildren(wideClear).OfType<TextBlock>().Any(label => label.Text == "Clear" &&
+                label.FontSize >= 12 && label.ActualWidth >= label.DesiredSize.Width) &&
+                wideClear.ActualHeight <= Divider()!.ActualHeight,
+                "The full sidebar shows the complete Clear label inside the divider.");
 
             await Pick(second, ModifierKeys.Control | ModifierKeys.Shift);
             Check(IsPicked(first) && IsPicked(second), "Ctrl+Shift-click selects the two pins in their displayed folder order.");
-            await NameFolder(Menu(first, "New Folder with 2 Pins"), "Paired pin folder");
+            await NameFolder(Menu(first, "New Folder with 2 Pins"), first, "Paired pin folder");
             var pairedFolder = space.Groups.Single(folder => folder.Name == "Paired pin folder");
             Check(pairedFolder.ParentId == inner.Id && first.GroupId == pairedFolder.Id && second.GroupId == pairedFolder.Id &&
                 space.Tabs.IndexOf(first) < space.Tabs.IndexOf(second) && !IsPicked(second),
@@ -464,22 +474,19 @@ internal static partial class SmokeTest
         static MenuItem Submenu(ItemsControl menu, string title) => menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, title));
         static void Click(FrameworkElement element) => element.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, element));
         static void ClickMenu(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
-        async Task NameFolder(MenuItem item, string name)
+        async Task NameFolder(MenuItem item, Tab first, string name)
         {
-            var answer = window.Dispatcher.InvokeAsync(() =>
-            {
-                var dialog = window.OwnedWindows.OfType<Window>().SingleOrDefault(owned => owned.IsVisible && owned.Title == "New Folder");
-                if (dialog == null) return false;
-                try
-                {
-                    VisualChildren(dialog).OfType<TextBox>().Single().Text = name;
-                    Click(VisualChildren(dialog).OfType<Button>().Single(button => button.IsDefault));
-                    return true;
-                }
-                finally { if (dialog.IsVisible) dialog.Close(); }
-            }, DispatcherPriority.ApplicationIdle, token);
             ClickMenu(item);
-            Check(await answer.Task, "The pin menu opened its New Folder dialog.");
+            await Idle(window, token);
+            var field = window.TabNameEditor ?? throw new InvalidOperationException("The pin menu did not start naming its new folder.");
+            var folder = space.Groups.Single(group => group.Id == first.GroupId);
+            Check(field.Text == "New Folder" && field.SelectionLength == field.Text.Length &&
+                VisualChildren(Heading(folder)).Contains(field) && !window.OwnedWindows.OfType<Window>().Any(owned => owned.IsVisible),
+                "The pin menu selects the default name within its new folder row.");
+            field.Text = name;
+            PlainInput(() => field.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+                PresentationSource.FromVisual(window)!, Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent }));
+            Check(window.TabNameEditor == null, "Enter closes the inline folder editor.");
             await Idle(window, token);
         }
         Task Refresh()

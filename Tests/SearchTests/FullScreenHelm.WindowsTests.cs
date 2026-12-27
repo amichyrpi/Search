@@ -56,8 +56,9 @@ internal static partial class SmokeTest
             CheckRow(26, [53, 83, 113], "Navigation stays packed when the fold control shares the row.");
             prefs.SidebarWidth = 120;
             await Refresh();
-            Check(Named("Fold or show tabs (Ctrl+S)") == null, "The fold control gives way at the minimum titled width.");
-            CheckRow(26, [25.33, 60, 94.67], "Navigation spreads when the fold control no longer fits.");
+            Check(Named("Fold or show tabs (Ctrl+S)") is { } narrow && Near(Center(narrow).X, 23),
+                "Even at minimum width the requested fold control is available.");
+            CheckRow(65, [25.33, 60, 94.67], "Navigation wraps below the fold action at minimum width.");
 
             prefs.ShowSidebarButton = false;
             prefs.SidebarWidth = 202;

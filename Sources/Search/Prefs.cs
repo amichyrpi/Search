@@ -151,6 +151,7 @@ public sealed partial class Preferences
     {
         var (narrow, width) = SideBar.held(wanted, NarrowsToIcons);
         Sidebar = SidebarState.Full;
+        IconsTurnedByFold = false;
         Narrowed = narrow;
         if (width.HasValue) SidebarWidth = width.Value;
     }

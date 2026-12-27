@@ -11,6 +11,7 @@ public static partial class Address
     public const string Settings = "search://settings/";
     public const string Downloads = "search://downloads/";
     public const string History = "search://history/";
+    public const string Bookmarks = "search://bookmarks/";
     public const string Passwords = "search://passwords/";
 
     public static Uri Resolve(string text, SearchEngine engine, bool forceSearch = false)
@@ -103,7 +104,7 @@ public static partial class Address
         return url;
     }
 
-    public static bool IsInternal(string? address) => address is Settings or Downloads or History or Passwords;
+    public static bool IsInternal(string? address) => address is Settings or Downloads or History or Bookmarks or Passwords;
 
     public static bool IsPage(Uri? uri) => IsWebContent(uri) || IsInternal(uri?.AbsoluteUri);
 

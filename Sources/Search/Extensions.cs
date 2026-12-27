@@ -43,8 +43,9 @@ internal static class ExtensionStore
                 [role="dialog"]:has(img[src*="productlogos/chrome"]) { display: none !important; }
                 button[data-search-store-native] { position: absolute !important; visibility: hidden !important; }
                 button[data-search-store-action] {
-                    background: #0b57d0; color: white; border: 0; border-radius: 20px; padding: 10px 24px;
-                    font: 500 14px system-ui; cursor: pointer; margin-block: 8px; align-self: start;
+                    background: #0b57d0; color: white; border: 0; border-radius: 20px; padding: 8px 24px;
+                    box-sizing: border-box; min-block-size: 40px; inline-size: max-content; white-space: nowrap;
+                    font: 500 14px system-ui; cursor: pointer; align-self: start;
                 }
             `);
             document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
@@ -63,22 +64,45 @@ internal static class ExtensionStore
 
             let replaced;
             function replace(button) {
-                if (replaced === button) return;
-                replaced?.removeAttribute('data-search-store-native');
-                replaced = button;
-                if (replaced) replaced.dataset.searchStoreNative = '';
+                if (replaced !== button) {
+                    replaced?.removeAttribute('data-search-store-native');
+                    replaced = button;
+                }
+                // The live Store hydrates its server-rendered button in place,
+                // removing attributes even when the element identity is unchanged.
+                if (button && !button.hasAttribute('data-search-store-native'))
+                    button.dataset.searchStoreNative = '';
             }
 
             function place() {
-                // Generated class names change. Use the visible disabled Chrome
-                // action when present, with the listing heading as a fallback.
-                const native = Array.from(document.querySelectorAll('button:disabled')).find(button =>
-                    /chrome/i.test(`${button.textContent} ${button.getAttribute('aria-label') || ''}`) &&
-                    (button === replaced ? button.getClientRects().length && visible(action) : visible(button)));
+                const heading = Array.from(document.querySelectorAll('h1')).find(visible);
+                if (!heading) {
+                    action.remove();
+                    replace(undefined);
+                    return;
+                }
+
+                // The install controller owns the title-row action across locales
+                // and enabled states. The label also covers older Store markup.
+                const header = heading.closest('section') || heading.parentElement;
+                const install = Array.from(header.querySelectorAll('[jscontroller="ri2s0b"]')).find(visible);
+                const slot = install && (Array.from(install.querySelectorAll('[data-is-touch-wrapper]')).find(visible) || install);
+                const native = Array.from((slot || header).querySelectorAll('button:not([data-search-store-action])')).find(button =>
+                    (button === replaced
+                        ? button.checkVisibility() && getComputedStyle(button.parentElement).visibility === 'visible'
+                        : visible(button)) &&
+                    (slot || [button.getAttribute('aria-label'), button.textContent].some(label =>
+                        /^(?:add to (?:google )?chrome|ajouter à (?:google )?chrome)$/i.test(label?.trim().replace(/\s+/g, ' ')))));
+                const focused = document.activeElement === action || document.activeElement === native;
                 replace(native);
-                const anchor = native || Array.from(document.querySelectorAll('h1')).find(visible);
-                if (!anchor) action.remove();
-                else if (action.previousElementSibling !== anchor) anchor.after(action);
+                if (slot && !native) {
+                    if (action.parentElement !== slot) slot.append(action);
+                } else {
+                    const anchor = native || heading;
+                    if (action.previousElementSibling !== anchor) anchor.after(action);
+                }
+                if (focused && document.activeElement !== action && visible(action))
+                    action.focus({ preventScroll: true });
             }
             const observer = new MutationObserver(place);
             let watching = false;
@@ -96,7 +120,8 @@ internal static class ExtensionStore
                 if (!watching) {
                     // The Store can keep previous views in the DOM and hide them.
                     observer.observe(document, { childList: true, subtree: true,
-                        attributeFilter: ['aria-label', 'class', 'disabled', 'hidden', 'style'] });
+                        characterData: true,
+                        attributeFilter: ['aria-label', 'class', 'data-is-touch-wrapper', 'data-search-store-native', 'disabled', 'hidden', 'jscontroller', 'style'] });
                     watching = true;
                 }
                 place();

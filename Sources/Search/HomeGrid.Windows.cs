@@ -14,12 +14,50 @@ internal sealed partial class App
 
 internal sealed partial class BrowserWindow
 {
-    private sealed class SitesPanel(Tab tab, TextBox? field) : StackPanel
+    private static readonly Lazy<ControlTemplate> HomeFieldTemplate = new(() =>
+        Design.ButtonTemplate(false, hoverWash: false, pressWash: false));
+
+    private static readonly Thickness AddressTextPadding = new(2, 0, 4, 0);
+    private static Thickness AddressFieldPadding(double scale) => new(18 * scale, 0, 18 * scale, 0);
+    private double HomeSiteGap => Prefs.HomeTiles ? 14 : 10;
+
+    private static void SetHomeLabel(TextBlock label, string draft)
+    {
+        label.Text = draft.Length > 0 ? draft : "Enter a web address";
+        label.Opacity = draft.Length > 0 || SystemParameters.HighContrast ? 1 : .3;
+        label.Margin = new Thickness(AddressTextPadding.Left + (draft.Length > 0 ? 2 : Design.PlaceholderInset),
+            0, AddressTextPadding.Right, 0);
+    }
+
+    private sealed class SitesPanel(Tab tab, TextBox? field, FrameworkElement surface) : StackPanel
     {
         internal Tab Tab { get; } = tab;
+        internal FrameworkElement Surface { get; } = surface;
         internal TextBox? Field { get; } = field;
         internal List<Button> Stops { get; } = [];
         internal bool Editing { get; set; }
+    }
+
+    // Escape, clicking the wallpaper, or closing another tab can leave Home
+    // without an editor. Use unhandled, composed text so the first character
+    // survives the handoff and keyboard shortcuts and other editors keep priority.
+    private void TypeInHomeField(object sender, TextCompositionEventArgs args)
+    {
+        if (Active is not { Url: Address.Blank } tab || args.OriginalSource is not (BrowserWindow or Button) ||
+            args.Text.Length == 0 || args.Text.Any(char.IsControl) || closed || Welcoming || peek != null ||
+            spreadSurface != null || spaceCreation != null || homeSiteEditor != null || switchMode ||
+            paneBorders.FirstOrDefault(pane => Equals(pane.Tag, tab.Id))?.Child is not Grid { Tag: Button, IsVisible: true })
+            return;
+        if (address == null)
+        {
+            if (overlay.IsVisible) return;
+            FocusAddress(true);
+        }
+        if (address is not { } field) return;
+        field.AppendText(args.Text);
+        field.CaretIndex = field.Text.Length;
+        field.Focus();
+        args.Handled = true;
     }
 
     private FrameworkElement MakeHome(Tab tab)
@@ -34,19 +72,18 @@ internal sealed partial class BrowserWindow
         }
         var high = Prefs.NewTabFieldHigh && browser.Space.Panes.Count == 1;
         var tuning = wall == null || high ? null : Prefs.HomeTuning;
-        var label = Design.Text(tab.Draft.Length > 0 ? tab.Draft : "Enter a web address", "Ink",
-            Omnibox.FieldFontSize * (tuning?.Scale ?? 1));
-        label.FontFamily = Design.SmallText;
-        label.Opacity = tab.Draft.Length > 0 || SystemParameters.HighContrast ? 1 : .3;
+        var label = Design.Text("", "Ink", Omnibox.FieldFontSize * (tuning?.Scale ?? 1));
+        SetHomeLabel(label, tab.Draft);
         var resting = Design.Button(label, "New tab field", () => { Select(tab, focus: false); FocusAddress(true); }, "Ground");
-        resting.Template = Design.SidebarSelection.Value;
+        resting.Template = HomeFieldTemplate.Value;
+        resting.Cursor = Cursors.IBeam;
         Design.Use(resting, Control.BorderBrushProperty, "FieldEdge");
         if (!SystemParameters.HighContrast)
             resting.Effect = AddressMotion.FieldShadow(tuning?.FieldClarity ?? 0);
         resting.HorizontalAlignment = HorizontalAlignment.Center;
         resting.HorizontalContentAlignment = HorizontalAlignment.Left;
         resting.VerticalAlignment = VerticalAlignment.Top;
-        resting.Padding = new Thickness(22 * (tuning?.Scale ?? 1), 0, 22 * (tuning?.Scale ?? 1), 0);
+        resting.Padding = AddressFieldPadding(tuning?.Scale ?? 1);
         resting.Tag = new CornerRadius(14 * (tuning?.Scale ?? 1));
         if (tuning != null) resting.Background = HomeFieldBrush(tuning.FieldClarity);
         AddressMotion.HoverField(resting);
@@ -64,7 +101,7 @@ internal sealed partial class BrowserWindow
         }
         home.Children.Add(resting);
 
-        var sites = new SitesPanel(tab, null)
+        var sites = new SitesPanel(tab, null, resting)
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
             ClipToBounds = true
@@ -84,7 +121,7 @@ internal sealed partial class BrowserWindow
             var bottom = home.UseLayoutRounding
                 ? (Math.Round(field.Top * scale) + Math.Round(field.Height * scale)) / scale
                 : field.Bottom;
-            var y = bottom + (Prefs.HomeTiles ? 14 : 10);
+            var y = bottom + HomeSiteGap;
             sites.Margin = new Thickness(0, y, 0, 0);
             sites.MaxHeight = Math.Max(0, home.ActualHeight - y - 16);
         };
@@ -104,9 +141,12 @@ internal sealed partial class BrowserWindow
 
     private void InstallHomeSites(StackPanel stack, TextBox box)
     {
-        if (switchMode || !addressFloating || Active is not { } tab ||
+        if (switchMode || !addressFloating || addressSurface == null || Active is not { } tab ||
             tab.Url != Address.Blank && !(launching && Prefs.HomeTiles)) return;
-        var sites = new SitesPanel(tab, box) { Margin = new Thickness(0, 12, 0, 0) };
+        var sites = new SitesPanel(tab, box, addressSurface)
+        {
+            Margin = new Thickness(0, launching ? 12 : HomeSiteGap, 0, 0)
+        };
         AutomationProperties.SetName(sites, "Sites");
         stack.Children.Add(sites);
         PopulateHomeSites(sites);

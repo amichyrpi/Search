@@ -85,7 +85,6 @@ internal sealed class Launcher : Window
         Focusable = false, IsTabStop = false
     };
     private readonly TextBox input;
-    private readonly TextBlock placeholder;
     private readonly Border field;
     private readonly Border list;
     private readonly TranslateTransform shake = new();
@@ -169,9 +168,8 @@ internal sealed class Launcher : Window
             input.SelectionTextBrush = SystemColors.HighlightTextBrush;
         }
         else Design.Use(input, TextBox.SelectionBrushProperty, "Ink");
-        placeholder = Design.Text("Search or enter a web address", "Ink", input.FontSize);
+        var placeholder = Design.Placeholder(input, "Search or enter a web address", "Ink");
         placeholder.Opacity = SystemParameters.HighContrast ? 1 : .3;
-        placeholder.IsHitTestVisible = false;
         var line = new Grid { ClipToBounds = true, Height = 22 };
         line.Children.Add(input);
         line.Children.Add(placeholder);
@@ -251,7 +249,6 @@ internal sealed class Launcher : Window
         var old = input.Text;
         var caret = input.CaretIndex;
         var completed = Completed;
-        placeholder.Visibility = completed.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (completed == old) return;
         syncing = true;
         try

@@ -30,7 +30,8 @@ Press `Alt+F` for the Search menu or `Ctrl+,` for Settings. The tray menu also o
 - **Up to four pages side by side.** Press `Ctrl+Alt+N` to open a blank pane beside the current page. To use pages you already have open, Ctrl-click two to four tabs first. Drag a divider to resize the panes or double-click it to give both sides equal room.
 - **Spaces and profiles.** Give each project its own tabs, pins and color. Spaces in one profile normally share sign-ins. Choose **New space with separate sign-ins…** when you need two accounts on the same site.
 - **Reading mode.** `Ctrl+Shift+R` puts the article on its own with controls for type size and appearance. Open a local Markdown file with `Ctrl+O` to read or edit it.
-- **Hide a distraction.** Press `Ctrl+Shift+H`, then click a banner or panel. Search remembers what you hid on that site. Press `Ctrl+Shift+U` to review it.
+- **Hide a distraction.** Press `Ctrl+Shift+H` and click a banner to hide it, or drag it to move it. Enable **Resize with Hide Elements** to pull its right or bottom edge. Search remembers changes for the site. Press `Ctrl+Shift+U` to review them.
+- **Style a site.** Open the site menu beside the address and choose **Edit Site Style…**. Preview your CSS as you type. **Done** keeps it and **Clear** removes it.
 - **Built-in blocking.** Shield blocks requests to known trackers and ad networks. It starts on. You can pause it for one site or add your own filters under **Privacy**.
 - **Video that follows you.** `Ctrl+Shift+P` floats a video above other windows. Choose Search’s own resizable player or picture-in-picture under **Browsing**.
 - **Saved sign-ins.** On a regular HTTPS page, choose **Manage saved login for this site…** from the Search menu. Search keeps accounts separate by profile and site origin. Click an empty sign-in field to choose a saved account, or choose **Fill saved login** with the password field focused. On Windows 11 you can require Windows Hello before filling.

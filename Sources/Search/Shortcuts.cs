@@ -156,6 +156,14 @@ internal sealed partial class BrowserWindow
     internal bool RunShortcut(Key key, ModifierKeys mods)
     {
         if (Welcoming) return false;
+        var spaceCardFocused = spaceCreationCard?.IsKeyboardFocusWithin == true;
+        if (key == Key.Escape && mods == ModifierKeys.None && spaceCreation != null &&
+            (spaceCardFocused || overlay.Visibility != Visibility.Visible))
+        {
+            CancelSpaceCreation();
+            return true;
+        }
+        if (spaceCardFocused && key == Key.Enter) return false;
         if (key is not (Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or
             Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin) && (key != Key.Z || mods != Ctrl))
             browser.ForgetCloseUndo();
@@ -550,8 +558,12 @@ internal sealed partial class BrowserWindow
         return true;
     }
 
-    private void Fold()
+    private void Fold() => Fold(false);
+    private void FoldFromButton() => Fold(true);
+
+    private void Fold(bool fromButton)
     {
+        buttonFold = null;
         if (!top && Prefs.HideSidebarUntilHover && Prefs.Sidebar != SidebarState.Hidden)
         {
             hiddenRevealed = false;
@@ -573,6 +585,8 @@ internal sealed partial class BrowserWindow
             Prefs.Sidebar = Prefs.Sidebar == SidebarState.Hidden ? SidebarState.Full : SidebarState.Hidden;
             Prefs.IconsTurnedByFold = false;
         }
+        if (fromButton && !top && !Prefs.HideSidebarUntilHover && Prefs.Sidebar != SidebarState.Full)
+            buttonFold = Prefs.Sidebar;
         app.PreferencesChanged();
     }
 
@@ -944,18 +958,6 @@ internal sealed partial class BrowserWindow
         Design.ShowMenu(anchor, Design.Menu(choices));
     }
 
-    internal void CreateSpace(bool separateProfile, bool separateSignIns = false)
-    {
-        if (PrivateWindow) { app.RegularWindow(CurrentProfile).CreateSpace(separateProfile, separateSignIns); return; }
-        if (AskText(separateProfile ? "New profile space" : separateSignIns ? "New space with separate sign-ins" : "New space", "") is not { Length: > 0 } name) return;
-        Prefs.UsesSpaces = true;
-        if (separateProfile) { app.OpenProfileSpace(this, name); return; }
-        browser.NewSpace(name, separateProfile: false, separateSignIns: separateSignIns);
-        CloseAllPeeks();
-        Draw();
-        app.Dirty();
-    }
-
     internal void ChangeSpace(Workspace space, bool precise = false, Tab? taking = null)
     {
         if (app.TryJoinProfileSpace(this, space, precise)) return;
@@ -965,6 +967,7 @@ internal sealed partial class BrowserWindow
     private void ChangeLocalSpace(Workspace space, bool precise = false, Tab? taking = null)
     {
         var direction = Math.Sign(browser.Session.Spaces.IndexOf(space) - browser.Session.Spaces.IndexOf(browser.Space));
+        ClearSpaceCreation();
         DismissOverlay();
         CloseAllPeeks();
         ReleaseFind();

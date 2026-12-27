@@ -387,7 +387,7 @@ internal sealed partial class BrowserWindow
 
         void AddFolderCommands(Tab[] tabs, string name)
         {
-            Add(name, () => AskForFolderWithPinRows(tabs));
+            Add(name, () => CreateFolderWithPinRows(tabs));
             if (PinRowFolderMenu(tabs) is { } folders) menu.Items.Insert(slot++, folders);
         }
 

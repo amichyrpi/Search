@@ -178,7 +178,7 @@ internal sealed partial class WpfSettings
         new("pages.capture", "Capture pages", "camera.viewfinder", "Browsing", "Pages", "pages.capture screenshot capture snapshot picture png arc"),
         new("pages.extras", "Capture, Hide Elements, page scripts and Find", "camera.viewfinder", "Browsing", "Pages advanced", "pages.extras"),
         new("pages.capture.copyOnly", "Copy captures only", "doc.on.clipboard", "Browsing", "Pages advanced", "pages.capture.copyOnly screenshot capture clipboard copy png downloads save"),
-        new("hiding.shapes", "Move and resize with Hide Elements", "arrow.up.and.down.and.arrow.left.and.right", "Browsing", "Pages advanced", "hiding.shapes hide elements move resize drag size position zap arc boost"),
+        new("hiding.shapes", "Resize with Hide Elements", "arrow.up.and.down.and.arrow.left.and.right", "Browsing", "Pages advanced", "hiding.shapes hide elements move resize drag size position zap arc boost"),
         new("sites.scripts", "Run your own page scripts", "chevron.left.forwardslash.chevron.right", "Browsing", "Pages advanced", "sites.scripts userscript user script user scripts greasemonkey tampermonkey violentmonkey javascript js script scripts match inject custom script"),
         new("find.center", "Center matches when finding", "magnifyingglass", "Browsing", "Pages advanced", "find.center find cmd f center middle scroll animation"),
         new("sites.styles", "Your own style for a site", "paintbrush", "Browsing", "Pages", "sites.styles boost boosts css style stylesheet customize custom css arc theme"),

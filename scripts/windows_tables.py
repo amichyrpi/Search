@@ -351,6 +351,7 @@ def settings_keywords(_):
         "passwords.fill.prove": "Require Windows Hello to fill Search logins",
         "privacy.gpc": "Send Global Privacy Control",
         "wheel.zoom": "Zoom with Ctrl and the mouse wheel",
+        "hiding.shapes": "Resize with Hide Elements",
         "bench": "Allow local test plans",
         "note.translate": "Translate pages on this device",
     }

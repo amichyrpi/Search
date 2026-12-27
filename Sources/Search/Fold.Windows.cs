@@ -13,6 +13,9 @@ internal sealed partial class BrowserWindow
     private readonly Border edgeColumn = new();
     private readonly DispatcherTimer edgeTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(25) };
     private bool dockedOverride;
+    // A click can leave the pointer directly over the newly folded icon rail.
+    // Keep that choice until the next toggle without changing the saved hover preference.
+    private SidebarState? buttonFold;
     private Point? edgeCandidate;
     private long edgeSince;
     private bool edgeAsked;
@@ -22,16 +25,18 @@ internal sealed partial class BrowserWindow
     private int motionTicket;
     private bool? wasColumnVisible;
     private bool foldingAway;
-    private bool IconsAtEdge => !top && Prefs.Sidebar == SidebarState.Icons && Prefs.FoldToIcons &&
-        !Prefs.HideSidebarUntilHover;
-    private bool RestingFolded => !little && !WebsitePopup && !dockedOverride &&
+    // Ctrl+S is a deliberate fold. Only a rail chosen as the permanent layout
+    // can peek titles on hover. The fold marker survives redraws and restarts.
+    private bool IconsAtEdge => !top && !ShowsInlineSpaceCreation && Prefs.Sidebar == SidebarState.Icons &&
+        Prefs.FoldToIcons && !Prefs.IconsTurnedByFold && !Prefs.HideSidebarUntilHover;
+    private bool RestingFolded => !little && !WebsitePopup && !dockedOverride && !ShowsInlineSpaceCreation &&
         (Prefs.Sidebar == SidebarState.Hidden || !top && Prefs.HideSidebarUntilHover);
     private bool WantsEdgeColumn => (RestingFolded || IconsAtEdge) && !little && !WebsitePopup;
     private bool OpeningIcons => IconsAtEdge && hiddenRevealed;
     private bool OverPage => WantsEdgeColumn && hiddenRevealed;
     // A column that rests hidden on hover leaves the page's full card in place.
     private bool PageIsCard => Prefs.DrawPageCard(top, little || barHidden && !Prefs.HideSidebarUntilHover, fullScreen);
-    private bool WatchEdge => WantsEdgeColumn && !hiddenRevealed && WatchFoldEdge;
+    private bool WatchEdge => buttonFold == null && WantsEdgeColumn && !hiddenRevealed && WatchFoldEdge;
     internal bool IsFloatingColumn => edgeColumn.Parent == scene && !foldingAway;
     internal bool HasSquareCorners => windowCorners.Square;
 

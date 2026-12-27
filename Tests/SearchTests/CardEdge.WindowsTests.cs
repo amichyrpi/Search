@@ -73,7 +73,12 @@ internal static partial class SmokeTest
         card.Background = Brushes.Transparent;
         var home = Render();
         Check(!card.HasCard && content.Clip is null && Red(home, width / 2, height - gap + 1) == 255,
-            "Home behind the chrome removes the ground, edge, shadow and clip.");
+            "An unframed transparent container leaves the individual panes in charge of their clips.");
+        card.WallpaperPage = true;
+        var wallpaper = Render();
+        Check(card.HasCard && content.Clip != null && Red(wallpaper, width / 2, gap) < 255,
+            "The shared Home wallpaper keeps the card outline and clip.");
+        card.WallpaperPage = false;
 
         card.Background = Brushes.White;
         card.SetCard(0);

@@ -129,13 +129,27 @@ internal static partial class SmokeTest
             })()
             """;
         await page.Execute(fixture);
-        await page.PickElement();
+        Check(window.RunShortcut(Key.H, ModifierKeys.Control | ModifierKeys.Shift), "Ctrl+Shift+H starts the picker.");
+        await WaitForDocumentCheck(page, "document.documentElement.style.cursor === 'crosshair'", "The picker is ready.", token);
         await VeilMouse(page, 80, 60, 110, 75);
-        await WaitForDocumentCheck(page, "getComputedStyle(document.getElementById('box')).display === 'none'",
-            "Without opt-in a drag still hides the element.", token);
+        await VeilMouse(page, 110, 75, 140, 90);
+        await WaitForDocumentCheck(page, """
+            (() => {
+              const el = document.getElementById('box'), r = el.getBoundingClientRect();
+              return !el.style.translate && r.x === 100 && r.y === 70 && r.width === 160;
+            })()
+            """, "Two quick drags pick up from the last position and keep the result in the site sheet.", token);
+        Check(app.Curtain.Veils(host).Single().Shape == new VeilShape(Dx: 60, Dy: 30),
+            "Moving with the shortcut requires no preference and saves the displacement.");
         Check(window.RunShortcut(Key.Z, ModifierKeys.Control), "Ctrl+Z is handled by the picker.");
+        await WaitForDocumentCheck(page, "document.getElementById('box').getBoundingClientRect().x === 40",
+            "Ctrl+Z restores the original position.", token);
+        await VeilMouse(page, 80, 60, 82, 61);
+        await WaitForDocumentCheck(page, "document.getElementById('box').offsetWidth === 0",
+            "A click with slight pointer movement still hides.", token);
+        Check(window.RunShortcut(Key.Z, ModifierKeys.Control), "The picker can undo a hide.");
         await WaitForDocumentCheck(page, "document.getElementById('box').offsetWidth === 160",
-            "Ctrl+Z immediately restores the hidden element.", token);
+            "Undo brings a hidden item back.", token);
         page.CancelPicker();
         app.Prefs.HidingShapes = true;
         await page.PickElement();

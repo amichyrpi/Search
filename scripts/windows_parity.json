@@ -2216,7 +2216,7 @@
     ],
     "window.glass": [
       "Verified",
-      "GlassSettings.WindowsTests.cs checks the switch and release defaults. Glass.WindowsTests.cs checks the material in both layouts, opaque fallback and full-screen restoration. A Windows 11 desktop probe confirmed that the blur follows the window behind Search."
+      "GlassSettings.WindowsTests.cs checks the switch and release defaults. Glass.WindowsTests.cs checks the material in both layouts, composited sidebar and page pixels before and after maximizing, opaque fallback and full-screen restoration. A Windows 11 desktop probe confirmed that the blur follows the window behind Search."
     ],
     "window.glass.pages": [
       "Verified",
@@ -2300,7 +2300,7 @@
     ],
     "downloads.icons": [
       "Verified",
-      "WindowsDownloadSmoke.cs checks the active-row button switches to a glyph with an accessible label."
+      "DownloadsVisuals.WindowsTests.cs checks the icons preference across download views. WindowsDownloadSmoke.cs checks Resume and Remove with accessible action names."
     ],
     "downloads.speed": [
       "Verified",
@@ -2344,7 +2344,7 @@
     ],
     "sidebar.foldIcons": [
       "Verified",
-      "SettingsParity.WindowsTests.cs switches Ctrl+S to icons, checks the pill setting and preserves the choice across automatic hiding. FoldIconsEdgeTests.cs checks the shortcut, tile strip and temporary expansion over the page."
+      "SettingsParity.WindowsTests.cs checks the switch and automatic hiding. FoldIconsEdgeTests.cs checks that Ctrl+S keeps a manually folded rail compact on both sides, while explicit Icons only can still reveal titles."
     ],
     "fold.loadingLine": [
       "Verified",
@@ -2380,7 +2380,7 @@
     ],
     "sidebar.foldButton": [
       "Verified",
-      "SideBar.WindowsTests.cs checks the fold control, the opposite sidebar and vertical navigation below the caption controls."
+      "SideBar.WindowsTests.cs and FullScreenHelm.WindowsTests.cs check the fold button at narrow widths, including full screen. SideIcons.WindowsTests.cs checks the horizontal controls when the icon rail expands."
     ],
     "helm.shown": [
       "Verified",
@@ -3068,7 +3068,7 @@
     ],
     "layout.cardsFullScreen": [
       "Verified",
-      "FullScreenEscapeTests.cs and InWindowFullScreenTests.cs cover page card eligibility and the Exit control. SettingsParity.WindowsTests.cs checks both requirements appear in search."
+      "InWindowFullScreenTests.cs enables the switch through Settings search and checks the rendered F11 card in the sidebar, automatic edge reveal and icon layouts. FullScreenEscapeTests.cs checks eligibility and SettingsParity.WindowsTests.cs checks requirements."
     ],
     "window.lightsFullScreen": [
       "Verified",
@@ -3076,7 +3076,7 @@
     ],
     "fullscreen.inWindow": [
       "Verified",
-      "InWindowFullScreenTests.cs exercises real HTML fullscreen within the original window and in a separate Windows window, the double-Escape timer, tab return and F11. The separate window is the Windows equivalent of the macOS desktop."
+      "InWindowFullScreenTests.cs changes the switch through Settings search and exercises real HTML fullscreen within the original window and in a separate Windows window, the double-Escape timer, tab return and F11. The separate window is the Windows equivalent of the macOS desktop."
     ],
     "fullscreen.escapeTwice": [
       "Verified",
@@ -3156,7 +3156,7 @@
     ],
     "hiding.shapes": [
       "Verified",
-      "CurtainTests.cs and HidePatternTests.cs exercise opt-in persistence, dragging, resizing, undo and restoration."
+      "Windows permits dragging in Hide Elements by default. The switch controls edge resizing. CurtainTests.cs and HidePatternTests.cs cover persistence, repeated drags, resizing, undo and restoration."
     ],
     "motion.snappySpaces": [
       "Verified",

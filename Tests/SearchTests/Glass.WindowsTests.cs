@@ -221,14 +221,22 @@ internal static partial class SmokeTest
             for (var attempt = 0; attempt < 50; attempt++)
             {
                 await Task.Delay(80, token);
-                if (Sample(marker) is { R: < 65, G: > 190, B: < 65 } &&
-                    Sample(page.View) is { R: > 190, G: < 65, B: > 190 }) return;
+                if (Sample(marker) is not { R: < 65, G: > 190, B: < 65 } ||
+                    Sample(page.View) is not { R: > 190, G: < 65, B: > 190 }) continue;
+                if (window.WindowState == WindowState.Maximized)
+                {
+                    Check(window.GlassActive, "Maximized glass retains the compositor backdrop.");
+                    return;
+                }
+                window.WindowState = WindowState.Maximized;
+                await Idle(window, token);
             }
             throw new InvalidOperationException("The glass window did not show both the sidebar and web content on screen.");
         }
         finally
         {
             root.Children.Remove(marker);
+            window.WindowState = WindowState.Normal;
             window.Topmost = false;
             window.Left = window.Top = -30000;
             await page.Execute("document.getElementById('glass-probe')?.remove()");
