@@ -80,7 +80,7 @@ internal sealed partial class App
         await SignInGate.WaitAsync(token);
         try
         {
-            if (persistent && sessionCookieRestores.TryGetValue(store, out var restore)) await restore.WaitAsync(token);
+            if (persistent) await sessionCookieRestores.Ready(store).WaitAsync(token);
             await sessionCookieSaves.WaitAsync(token);
             try
             {

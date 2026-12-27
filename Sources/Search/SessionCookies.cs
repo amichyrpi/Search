@@ -23,6 +23,35 @@ internal sealed class CookieWriteRetries
     internal void Succeeded(string name) => pending.Remove(name);
 }
 
+// A WebView2 profile can outlive its browser process. Only restore once per
+// process so another tab cannot revive a cookie the user has just signed out of.
+internal sealed class CookieRestoreSessions
+{
+    private readonly Dictionary<string, (uint Process, Task Ready)> entries = new(StringComparer.OrdinalIgnoreCase);
+
+    internal Task BeforeLoad(CoreWebView2 core, SessionCookieArchive archive, bool resume)
+    {
+        var name = core.Profile.ProfileName;
+        var process = core.BrowserProcessId;
+        if (process == 0 || core.Profile.IsInPrivateModeEnabled) return Task.CompletedTask;
+        var restarted = entries.TryGetValue(name, out var previous);
+        if (restarted && previous.Process == process) return previous.Ready;
+        var ready = restarted || resume ? Restore() : Task.CompletedTask;
+        entries[name] = (process, ready);
+        return ready;
+
+        async Task Restore()
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            try { await archive.Restore(core, limit.Token); }
+            catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
+        }
+    }
+
+    internal Task Ready(string name) => entries.TryGetValue(name, out var entry) ? entry.Ready : Task.CompletedTask;
+    internal void Remove(string name) => entries.Remove(name);
+}
+
 internal sealed class SessionCookieArchive(string dataPath)
 {
     internal static readonly TimeSpan KeepFor = TimeSpan.FromDays(14);
@@ -268,7 +297,7 @@ internal sealed partial class App
     private SessionCookieArchive? sessionCookies;
     private DispatcherTimer? sessionCookieTimer;
     private readonly Dictionary<string, DateTimeOffset> sessionCookieActivity = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Task> sessionCookieRestores = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CookieRestoreSessions sessionCookieRestores = new();
     private readonly SemaphoreSlim sessionCookieSaves = new(1, 1);
     private bool quitting;
     private bool replaysSessionCookies;
@@ -289,19 +318,10 @@ internal sealed partial class App
 
     internal Task RestoreSessionSignIn(CoreWebView2 core, string profile)
     {
-        if (!replaysSessionCookies || !KeepsSessionCookies || IsRetiredProfileStore(profile) ||
+        if (!KeepsSessionCookies || IsRetiredProfileStore(profile) ||
             core.Profile.IsInPrivateModeEnabled || core.Profile.ProfileName != profile)
             return Task.CompletedTask;
-        if (!sessionCookieRestores.TryGetValue(profile, out var restore))
-            sessionCookieRestores[profile] = restore = Restore();
-        return restore;
-
-        async Task Restore()
-        {
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-            try { await CookieArchive.Restore(core, limit.Token); }
-            catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
-        }
+        return sessionCookieRestores.BeforeLoad(core, CookieArchive, replaysSessionCookies);
     }
 
     internal void QueueSessionCookieSave(string profile)
@@ -350,8 +370,7 @@ internal sealed partial class App
                 await sessionCookieSaves.WaitAsync(limit.Token);
                 try
                 {
-                    if (sessionCookieRestores.TryGetValue(profile, out var restore))
-                        await restore.WaitAsync(limit.Token);
+                    await sessionCookieRestores.Ready(profile).WaitAsync(limit.Token);
                     if (KeepsSessionCookies) await SaveSessionSignInPage(core, profile, limit.Token);
                 }
                 finally { sessionCookieSaves.Release(); }
@@ -390,7 +409,7 @@ internal sealed partial class App
                 .SelectMany(window => window.SessionCookiePages()).DistinctBy(page => page.RuntimeProfile)
                 .Where(page => (all || sessionCookieActivity.ContainsKey(page.RuntimeProfile) &&
                     !(CookieArchive.Retries.Due(page.RuntimeProfile) > DateTimeOffset.UtcNow)) &&
-                    (!sessionCookieRestores.TryGetValue(page.RuntimeProfile, out var restore) || restore.IsCompleted))
+                    sessionCookieRestores.Ready(page.RuntimeProfile).IsCompleted)
                 .ToArray();
             await Task.WhenAll(views.Select(page => SaveSessionSignInPage(page.Core, page.RuntimeProfile, limit.Token)));
         }
@@ -404,7 +423,7 @@ internal sealed partial class App
         if (!profile.IsInPrivateModeEnabled && (kinds & clearing) != 0)
         {
             var name = profile.ProfileName;
-            if (sessionCookieRestores.TryGetValue(name, out var restore)) await restore;
+            await sessionCookieRestores.Ready(name);
             ForgetSessionSignIn(name);
             try { await profile.ClearBrowsingDataAsync(kinds); }
             finally { ForgetSessionSignIn(name); }

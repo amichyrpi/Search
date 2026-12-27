@@ -205,6 +205,7 @@ internal static partial class SmokeTest
         var hwnd = new WindowInteropHelper(window).EnsureHandle();
 
         var archive = new SessionCookieArchive(Path.Combine(root, "Archive"));
+        var sessions = new CookieRestoreSessions();
         async Task<string?> Launch(bool seed, bool replay = false, bool rotate = false)
         {
             var session = await CoreWebView2Environment.CreateAsync(userDataFolder: root,
@@ -228,7 +229,13 @@ internal static partial class SmokeTest
                     newer.Expires = DateTime.UtcNow.AddMinutes(10);
                     jar.AddOrUpdateCookie(newer);
                 }
-                if (!seed && replay) await archive.Restore(core, token);
+                if (replay)
+                {
+                    var first = sessions.BeforeLoad(core, archive, resume: false);
+                    Check(ReferenceEquals(first, sessions.BeforeLoad(core, archive, resume: true)),
+                        "Two tabs in the same process share one replay operation.");
+                    await first.WaitAsync(token);
+                }
                 await core.AddScriptToExecuteOnDocumentCreatedAsync("window.cookieAtStart = document.cookie;");
                 var loaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 core.NavigationCompleted += (_, args) => loaded.TrySetResult(args.IsSuccess && core.Source == address.AbsoluteUri);
@@ -255,6 +262,14 @@ internal static partial class SmokeTest
                             (await core.Profile.CookieManager.GetCookiesAsync(null).WaitAsync(token))
                             .Any(cookie => cookie.Name == "fixturePartition"), "The disposable profile has a partitioned session cookie.");
                         await archive.Save(core, token);
+                        Check(await core.ExecuteScriptAsync("""
+                            document.cookie = 'sessionMarker=; Max-Age=0; Path=/';
+                            !document.cookie.includes('sessionMarker=')
+                            """).WaitAsync(token) == "true", "The page removed its own session marker.");
+                        await sessions.BeforeLoad(core, archive, resume: true).WaitAsync(token);
+                        Check(!(await core.Profile.CookieManager.GetCookiesAsync(address.AbsoluteUri).WaitAsync(token))
+                            .Any(cookie => cookie.Name == "sessionMarker"),
+                            "A second tab in the same process cannot undo a site sign-out.");
                         var file = Path.Combine(root, "Archive", "SessionCookies", "SessionProbe.cookies");
                         Check(File.Exists(file) && !System.Text.Encoding.UTF8.GetString(await File.ReadAllBytesAsync(file, token))
                             .Contains("sessionMarker", StringComparison.Ordinal), "The session archive protects its contents on disk.");
