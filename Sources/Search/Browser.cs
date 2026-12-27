@@ -126,6 +126,7 @@ internal sealed partial class BrowserWindow : Window
         LocationChanged += (_, _) => HideHoverCards();
         AttachColumnMenu(sidebar, strip: false);
         stageSurface.Children.Add(stage);
+        page.SizeChanged += (_, args) => { if (args.WidthChanged) SizeExtensionPanel(); };
         stage.SizeChanged += (_, args) =>
         {
             if (args.WidthChanged && !CancelSplitResize()) RefreshSplitStage();

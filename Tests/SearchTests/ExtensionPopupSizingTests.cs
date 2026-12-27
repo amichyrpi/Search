@@ -1,4 +1,5 @@
 using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 
@@ -52,6 +53,8 @@ internal static partial class SmokeTest
         var oldButtons = (prefs.HideNewTabButton, prefs.HideProfileButton, prefs.HideBookmarksButton,
             prefs.AlwaysShowDownloads, prefs.ButtonsAtTop);
         var oldSidebar = (prefs.Sidebar, prefs.Narrowed);
+        var oldPanelWidth = prefs.SidePanelWidth;
+        var oldWindowWidth = window.Width;
         var extraPins = new List<CoreWebView2BrowserExtension>();
         Button? Find(string title) => VisualChildren(window).OfType<Button>()
             .FirstOrDefault(button => button.IsVisible && AutomationProperties.GetName(button) == title);
@@ -187,9 +190,8 @@ internal static partial class SmokeTest
                 "The vertical scrollbar does not cause sideways overflow.");
             Invoke(window, "Open " + name);
             await Until(() => window.OpenExtensionPopup == null, "Pressing the same action dismisses its popup.");
-            await window.ShowExtension(id, true).WaitAsync(token);
-            await Until(() => window.OpenExtensionPanel?.Control.CoreWebView2?.Source?.EndsWith("/side.html") == true,
-                "The extension's side panel is docked in the window.");
+            prefs.SidePanelWidth = 360;
+            await OpenPanel();
             Check(Find("Close extension panel")?.Parent is DockPanel header &&
                 IconBlue(header.Children.OfType<Image>().SingleOrDefault()) == 240,
                 "The docked extension panel header displays the package icon.");
@@ -197,9 +199,72 @@ internal static partial class SmokeTest
             Check(!panelCore.Settings.AreHostObjectsAllowed && !panelCore.Settings.IsWebMessageEnabled &&
                 await panelCore.ExecuteScriptAsync("chrome.runtime.id") == "\"" + id + "\"",
                 "The side panel runs in its native extension context with browser host messaging disabled.");
+
+            var grip = ResizeGrip();
+            Check(Math.Abs(PanelWidth(grip) - 360) <= 1, "The extension panel opens at the saved side panel width.");
+            StartDrag(grip);
+            Pull(grip, -38);
+            await Idle(window, token);
+            Check(Math.Abs(PanelWidth(grip) - 398) <= 1 && prefs.SidePanelWidth == 360 &&
+                window.OpenExtensionPanel?.Control.CoreWebView2 == panelCore,
+                "Dragging widens the live extension panel before saving the width.");
+            Pull(grip, -12);
+            await Idle(window, token);
+            FinishDrag(grip, -50, canceled: false);
+            var resizedWidth = prefs.SidePanelWidth;
+            Check(Math.Abs(resizedWidth - 410) <= 1, "Releasing the handle saves the new side panel width.");
+
+            StartDrag(grip);
+            Pull(grip, 35);
+            await Idle(window, token);
+            Check(Math.Abs(PanelWidth(grip) - 375) <= 1, "Dragging the handle to the right narrows the extension panel.");
+            FinishDrag(grip, 35, canceled: true);
+            await Idle(window, token);
+            Check(prefs.SidePanelWidth == resizedWidth && Math.Abs(PanelWidth(grip) - resizedWidth) <= 1,
+                "Cancelling a resize restores the saved width.");
+
+            window.Width = window.MinWidth;
+            await Idle(window, token);
+            Check(PanelWidth(grip) < resizedWidth && prefs.SidePanelWidth == resizedWidth,
+                "A narrow window fits the side panel without overwriting its saved width.");
+            window.Width = oldWindowWidth;
+            await Idle(window, token);
+            Check(Math.Abs(PanelWidth(grip) - resizedWidth) <= 1, "Widening the window restores the saved panel width.");
+
             Invoke(window, "Close extension panel");
             await Idle(window, token);
             Check(window.OpenExtensionPanel == null, "The extension panel closes independently.");
+            await OpenPanel();
+            grip = ResizeGrip();
+            Check(Math.Abs(PanelWidth(grip) - resizedWidth) <= 1, "Reopening an extension panel restores its resized width.");
+            grip.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = Control.PreviewMouseDoubleClickEvent });
+            await Idle(window, token);
+            Check(prefs.SidePanelWidth == WebPanelSites.DefaultWidth &&
+                Math.Abs(PanelWidth(grip) - WebPanelSites.DefaultWidth) <= 1,
+                "Double-clicking the resize handle restores the default side panel width.");
+
+            async Task OpenPanel()
+            {
+                window.RunShortcut(Key.E, ModifierKeys.Control | ModifierKeys.Alt);
+                await Until(() => Find("Side panel for " + name) != null, "The extensions menu offers the side panel.");
+                Invoke(window, "Side panel for " + name);
+                await Until(() => window.OpenExtensionPanel?.Control.CoreWebView2?.Source?.EndsWith("/side.html") == true,
+                    "The extension's side panel is docked in the window.");
+                await Idle(window, token);
+            }
+
+            Thumb ResizeGrip() => VisualChildren(window).OfType<Thumb>().SingleOrDefault(item =>
+                item.IsVisible && AutomationProperties.GetName(item) == "Resize extension side panel")
+                ?? throw new InvalidOperationException("The extension side panel needs a resize handle.");
+            static double PanelWidth(Thumb item) => ((FrameworkElement)VisualTreeHelper.GetParent(item)).ActualWidth;
+            static void StartDrag(Thumb item) => item.RaiseEvent(new DragStartedEventArgs(2, 0)
+                { RoutedEvent = Thumb.DragStartedEvent });
+            static void Pull(Thumb item, double change) => item.RaiseEvent(new DragDeltaEventArgs(change, 0)
+                { RoutedEvent = Thumb.DragDeltaEvent });
+            static void FinishDrag(Thumb item, double change, bool canceled) =>
+                item.RaiseEvent(new DragCompletedEventArgs(change, 0, canceled) { RoutedEvent = Thumb.DragCompletedEvent });
+
             await window.ShowExtension(id, true, options: true).WaitAsync(token);
             await Until(() => window.OpenExtensionPanel?.Control.CoreWebView2?.Source?.EndsWith("/options.html") == true,
                 "The extension options open in the current profile.");
@@ -251,6 +316,8 @@ internal static partial class SmokeTest
             (prefs.HideNewTabButton, prefs.HideProfileButton, prefs.HideBookmarksButton,
                 prefs.AlwaysShowDownloads, prefs.ButtonsAtTop) = oldButtons;
             (prefs.Sidebar, prefs.Narrowed) = oldSidebar;
+            prefs.SidePanelWidth = oldPanelWidth;
+            window.Width = oldWindowWidth;
             foreach (var extra in extraPins)
             {
                 var extraId = extra.Id;

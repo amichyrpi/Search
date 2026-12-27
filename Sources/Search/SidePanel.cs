@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -10,6 +12,7 @@ internal sealed partial class BrowserWindow
 {
     private ExtensionView? extensionPopup;
     private ExtensionView? extensionPanel;
+    private double? extensionPanelDragWidth;
     internal ExtensionView? OpenExtensionPopup => extensionPopup;
     internal ExtensionView? OpenExtensionPanel => extensionPanel;
 
@@ -25,9 +28,69 @@ internal sealed partial class BrowserWindow
         if (extensionPanel == null) return;
         var current = extensionPanel;
         extensionPanel = null;
+        extensionPanelDragWidth = null;
         current.Dispose();
         accessory.Children.Clear();
         accessory.Width = 0;
+    }
+
+    private void SizeExtensionPanel()
+    {
+        if (extensionPanel != null)
+            accessory.Width = WebPanelSites.VisibleWidth(extensionPanelDragWidth ?? Prefs.SidePanelWidth, page.ActualWidth);
+    }
+
+    private Thumb ExtensionPanelGrip(ExtensionView view)
+    {
+        var grip = new Thumb
+        {
+            Width = 5, Margin = new Thickness(0, 7, 0, 7), HorizontalAlignment = HorizontalAlignment.Left,
+            Cursor = Cursors.SizeWE, ToolTip = "Drag to resize. Double-click to reset."
+        };
+        AutomationProperties.SetName(grip, "Resize extension side panel");
+        var surface = new FrameworkElementFactory(typeof(Border));
+        surface.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        grip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = surface };
+
+        (double Width, double X)? start = null;
+        double GripX() => grip.TranslatePoint(new Point(), page).X;
+        grip.DragStarted += (_, _) =>
+        {
+            if (extensionPanel == view) start = (accessory.Width, GripX());
+        };
+        grip.DragDelta += (_, args) =>
+        {
+            if (extensionPanel != view || start is not { } from) return;
+            // Thumb reports movement from the grab point in its own moving coordinate space.
+            extensionPanelDragWidth = WebPanelSites.KeptWidth(from.Width - (GripX() + args.HorizontalChange - from.X));
+            SizeExtensionPanel();
+        };
+        grip.DragCompleted += (_, args) =>
+        {
+            if (extensionPanel != view || start is not { } from) return;
+            if (!args.Canceled && extensionPanelDragWidth is { } width && Math.Abs(accessory.Width - from.Width) >= 1)
+                KeepWidth(width);
+            start = null;
+            extensionPanelDragWidth = null;
+            SizeExtensionPanel();
+        };
+        grip.PreviewMouseDoubleClick += (_, args) =>
+        {
+            if (args.ChangedButton != MouseButton.Left || extensionPanel != view) return;
+            args.Handled = true;
+            start = null;
+            extensionPanelDragWidth = null;
+            KeepWidth(WebPanelSites.DefaultWidth);
+            SizeExtensionPanel();
+        };
+        return grip;
+
+        void KeepWidth(double width)
+        {
+            if (Prefs.SidePanelWidth == width) return;
+            Prefs.SidePanelWidth = width;
+            app.Dirty();
+        }
     }
 
     internal void RefreshExtensionViews()
@@ -87,8 +150,10 @@ internal sealed partial class BrowserWindow
                 DockPanel.SetDock(header, Dock.Top);
                 panel.Children.Add(header);
                 panel.Children.Add(view.Control);
-                ShowAccessory(panel, Math.Min(420, Math.Max(280, ActualWidth * .38)));
+                ShowAccessory(panel);
                 extensionPanel = view;
+                accessory.Children.Add(ExtensionPanelGrip(view));
+                SizeExtensionPanel();
             }
             else
             {
