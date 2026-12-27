@@ -53,7 +53,7 @@ public static class WhatsNew
     public sealed record ReleaseNotes(string Version, string Date, string Headline, IReadOnlyList<string> Added,
         IReadOnlyList<string> Improved, IReadOnlyList<string> Fixed);
 
-    // The frozen upstream WhatsNew.swift describes the original platform releases.
+    // Archive of the original platform releases, with expired signup copy omitted.
     public static IReadOnlyList<ReleaseNotes> UpstreamHistory { get; } =
     [
         new("1.0.30", "21 December 2026",
@@ -374,10 +374,9 @@ public static class WhatsNew
                 "Picture in picture's return button across spaces, a narrowed sidebar's rows, and a tab's renamed title sticking.",
             ]),
         new("1.0.18", "22 November 2026",
-            "Sync on from the start, news by email, and your fixes.",
+            "Sync on from the start, a narrower sidebar, and your fixes.",
             [
                 "Sync with iCloud and Handoff are on for a new install, with both switches on the welcome's first page.",
-                "News by email and the Search for iPhone beta: leave your email on this card, in the welcome or in Settings › About.",
                 "A sidebar button beside the window's buttons, and a sidebar that narrows to icons. Settings › Appearance › Tabs.",
             ],
             [
@@ -413,7 +412,7 @@ public static class WhatsNew
         new("1.0.16", "20 November 2026",
             "Sync with your iPhone, Handoff, and two days of your fixes.",
             [
-                "Sync with iCloud: open tabs, pins, spaces and bookmarks with Search on iPhone, in public beta. Settings › General.",
+                "Sync with iCloud: open tabs, pins, spaces and bookmarks with Search on iPhone. Settings › General.",
                 "Handoff of the page in front to your iPhone and iPad. Settings › General.",
                 "The address bar always in sight, a glass window, and buttons at the top. Settings › Appearance.",
                 "Choose the space a link from another app opens in. Settings › Spaces & Pins.",

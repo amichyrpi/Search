@@ -3,7 +3,6 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -11,67 +10,32 @@ namespace Search.Core;
 
 public static class OptIn
 {
-    public enum Source { WhatsNew, Welcome, Settings, About, Help, NewTab }
-    public enum List { News, NewsWithIPhoneBeta, IPhoneBeta }
     public enum Failure { NotAnEmail, TooMany, Unreachable }
 
     public const string JoinedKey = "optin.joined";
-    public const string BetaKey = "optin.iphoneBeta";
-    public const string ShownKey = "optin.shown";
-    public const string ShownSince = "1.0.18";
     public static Uri Privacy { get; } = new("https://searchbrowser.app/privacy");
 
     private const string StoreName = "optin";
     private static readonly object FlagWrite = new();
-    private static readonly Uri Api = new("https://searchbrowser.app/api/");
+    private static readonly Uri NewsEndpoint = new("https://searchbrowser.app/api/mac-list");
     private static readonly Regex EmailShape = new("""^[^\s@<>()\[\]\\,;:"]+@[^\s@<>()\[\]\\,;:"]+\.[a-z]{2,}$""",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    public static bool Joined(Store store) => Flags(store).GetValueOrDefault(JoinedKey);
-    public static bool AskedBeta(Store store) => Flags(store).GetValueOrDefault(BetaKey);
-    public static bool Offered(Store store) => !Joined(store);
-
-    public static bool CardOffers(Store store, bool betaDismissed = false)
+    public static bool Joined(Store store)
     {
-        if (betaDismissed) return false;
-        var flags = Flags(store);
-        return !flags.GetValueOrDefault(JoinedKey) && !flags.GetValueOrDefault(BetaKey) && !flags.GetValueOrDefault(ShownKey);
-    }
-
-    public static void MarkShown(Store store) => SetFlags(store, ShownKey);
-
-    // Called with the previous version before the release card records the current one.
-    public static void MarkLegacyCardSeen(Store store, string? seenVersion)
-    {
-        if (Version.TryParse(seenVersion, out var seen) && seen >= Version.Parse(ShownSince)) MarkShown(store);
-    }
-
-    public static void Remember(Store store, List list)
-    {
-        switch (list)
-        {
-            case List.News: SetFlags(store, JoinedKey); break;
-            case List.NewsWithIPhoneBeta: SetFlags(store, JoinedKey, BetaKey); break;
-            case List.IPhoneBeta: SetFlags(store, BetaKey); break;
-            default: throw new ArgumentOutOfRangeException(nameof(list));
-        }
-    }
-
-    private static Dictionary<string, bool> Flags(Store store)
-    {
-        lock (FlagWrite) return ReadFlags(store);
+        lock (FlagWrite) return ReadFlags(store).GetValueOrDefault(JoinedKey);
     }
 
     private static Dictionary<string, bool> ReadFlags(Store store) =>
         store.Read<Dictionary<string, bool>>(StoreName, () => new());
 
-    private static void SetFlags(Store store, params string[] keys)
+    public static void Remember(Store store)
     {
         lock (FlagWrite)
         {
             var flags = ReadFlags(store);
-            if (keys.All(key => flags.GetValueOrDefault(key))) return;
-            foreach (var key in keys) flags[key] = true;
+            if (flags.GetValueOrDefault(JoinedKey)) return;
+            flags[JoinedKey] = true;
             store.Write(StoreName, flags, keepBackup: false);
         }
     }
@@ -92,37 +56,23 @@ public static class OptIn
         return EmailTypo.Fix(domain) is { } correction ? email[..(at + 1)] + correction : null;
     }
 
-    public static string SourceValue(Source source) => source switch
-    {
-        Source.WhatsNew => "app-whats-new",
-        Source.Welcome => "app-welcome",
-        Source.Settings => "app-settings",
-        Source.About => "app-about",
-        Source.Help => "app-help",
-        Source.NewTab => "app-newtab",
-        _ => throw new ArgumentOutOfRangeException(nameof(source))
-    };
-
-    public static string ArchitectureValue(Architecture architecture) => architecture switch
+    private static string ArchitectureValue(Architecture architecture) => architecture switch
     {
         Architecture.X64 => "intel",
         Architecture.Arm64 => "arm64",
         _ => architecture.ToString().ToLowerInvariant()
     };
 
-    public static HttpRequestMessage Request(string email, List list, Source source, Architecture architecture)
+    public static HttpRequestMessage Request(string email, Architecture architecture)
     {
-        var path = list switch
+        var body = new
         {
-            List.News or List.NewsWithIPhoneBeta => "mac-list",
-            List.IPhoneBeta => "ios-beta",
-            _ => throw new ArgumentOutOfRangeException(nameof(list))
+            email,
+            source = "app-settings",
+            arch = ArchitectureValue(architecture)
         };
-        var body = new Dictionary<string, object> { ["email"] = email, ["source"] = SourceValue(source) };
-        if (list != List.IPhoneBeta) body["arch"] = ArchitectureValue(architecture);
-        if (list == List.NewsWithIPhoneBeta) body["ios_beta"] = true;
 
-        var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Api, path))
+        var request = new HttpRequestMessage(HttpMethod.Post, NewsEndpoint)
         {
             Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body)),
             Version = HttpVersion.Version11,
@@ -158,10 +108,10 @@ public static class OptIn
     {
         private readonly HttpClient http = new(transport) { Timeout = TimeSpan.FromSeconds(15) };
 
-        public async Task<Failure?> Send(string email, List list, Source source)
+        public async Task<Failure?> Send(string email)
         {
             if (Cleaned(email) is not { } address) return Failure.NotAnEmail;
-            using var request = Request(address, list, source, RuntimeInformation.ProcessArchitecture);
+            using var request = Request(address, RuntimeInformation.ProcessArchitecture);
             try
             {
                 using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
