@@ -65,7 +65,8 @@ internal static partial class SmokeTest
             var prompt = Element<TextBox>("WebInspectorPrompt")!;
             prompt.Text = expression;
             prompt.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
-                Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+                Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Check(prompt.Text.Length == 0, "Enter submitted the inspector prompt.");
         }
 
         try
@@ -90,11 +91,16 @@ internal static partial class SmokeTest
 
             var dock = VisualChildren(inspector).OfType<Button>().Single(button =>
                 AutomationProperties.GetName(button) == "Dock Web Inspector");
+            var menuOpened = false;
+            dock.ContextMenu.Opened += (_, _) =>
+            {
+                dock.ContextMenu.ApplyTemplate();
+                menuOpened = dock.ContextMenu.IsOpen && dock.ContextMenu.FontFamily == Design.SmallText &&
+                    (SystemParameters.HighContrast ||
+                        dock.ContextMenu.Template.FindName("MenuSurface", dock.ContextMenu) is Border { CornerRadius.TopLeft: 9 });
+            };
             dock.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Idle(window, token);
-            Check(dock.ContextMenu.IsOpen && dock.ContextMenu.FontFamily == Design.SmallText &&
-                (SystemParameters.HighContrast ||
-                    dock.ContextMenu.Template.FindName("MenuSurface", dock.ContextMenu) is Border { CornerRadius.TopLeft: 9 }),
+            await Until(() => menuOpened,
                 "The docking picker shares Search’s popup surface and font.");
             var menu = dock.ContextMenu.Items.OfType<MenuItem>().Single(entry => Equals(entry.Header, "Dock bottom"));
             dock.ContextMenu.IsOpen = false;

@@ -202,6 +202,27 @@ internal static partial class SmokeTest
             prefs.ButtonsAtTop = true;
             prefs.AlwaysShowDownloads = true;
             prefs.DownloadsOpening = DownloadsOpening.Floating;
+            // With the top-buttons preference kept on, use the actual visible
+            // door as the anchor as the column crosses its fit threshold.
+            prefs.AddressAbovePage = false;
+            foreach (var width in new[] { 250, 420, 250 })
+            {
+                prefs.SidebarWidth = width;
+                window.RefreshPreferences();
+                await LayoutDownloads();
+                window.ShowDownloads();
+                await LayoutDownloads();
+                var doorBounds = Bounds(Door());
+                var cardBounds = Bounds((CardEdge)List().Parent);
+                var high = width == 420;
+                Check((doorBounds.Top < area.ActualHeight / 2) == high &&
+                    (cardBounds.Top + cardBounds.Height / 2 < area.ActualHeight / 2) == high &&
+                    !doorBounds.IntersectsWith(cardBounds),
+                    $"At width {width}, the Downloads card must follow the visible button. Button {doorBounds}, card {cardBounds}.");
+                window.RunShortcut(Key.Escape, ModifierKeys.None);
+            }
+            prefs.SidebarWidth = 280;
+            prefs.AddressAbovePage = true;
             prefs.InstantMotion = false;
             prefs.Look = Look.Light;
             window.RefreshPreferences();

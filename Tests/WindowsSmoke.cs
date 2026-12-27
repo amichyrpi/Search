@@ -303,6 +303,7 @@ internal static partial class SmokeTest
             await ExerciseTabPlacement(window, app, baseUrl, timeout.Token);
             await ExerciseSwitcherVisuals(window, app, baseUrl, timeout.Token);
             await ExerciseFilters(window, app, baseUrl, timeout.Token);
+            await ExerciseShieldSettings(app, timeout.Token);
             await ExercisePrivateWindow(window, app, baseUrl, timeout.Token);
             await ExerciseSpaceRoutes(window, app, baseUrl, timeout.Token);
             await ExerciseLinkChooser(window, app, baseUrl, timeout.Token);
