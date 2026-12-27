@@ -637,9 +637,11 @@ internal sealed partial class BrowserWindow
         {
             var brush = GradientBrush(gradient, strength, dark);
             brush.MappingMode = BrushMappingMode.Absolute;
+            var room = new WindowRoom();
             surface.SizeChanged += (_, e) =>
             {
-                var (x1, y1, x2, y2) = gradient.Points(e.NewSize.Width, e.NewSize.Height);
+                if (!room.Update(e.NewSize.Width, e.NewSize.Height)) return;
+                var (x1, y1, x2, y2) = gradient.Points(room.Size.Width, room.Size.Height);
                 brush.StartPoint = new Point(x1, y1);
                 brush.EndPoint = new Point(x2, y2);
             };

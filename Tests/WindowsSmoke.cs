@@ -339,6 +339,7 @@ internal static partial class SmokeTest
             await ExerciseLittleWindowInteractions(window, app, baseUrl, timeout.Token);
             await ExerciseLauncher(window, app, baseUrl, timeout.Token);
             await ExerciseLauncherVisuals(window, app, baseUrl, timeout.Token);
+            await ExerciseDockMenu(app, timeout.Token);
             File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS first-run Welcome, skippable setup, profile import, layout choices and tray replay.\n" +
                 "PASS native sidebar, resize grip, fresh footer, site icons, page card, address glow and field geometry.\n" +
                 "PASS chrome fonts, rounded controls, dropdown selection, keyboard navigation and native overlay scrollbars.\n" +
