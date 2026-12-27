@@ -29,8 +29,8 @@ internal sealed partial class BrowserWindow
     {
         private readonly TextBlock summary = Design.Text("Looking for Zen profiles…");
         private readonly ComboBox profiles = new() { Visibility = Visibility.Collapsed, MaxDropDownHeight = 260 };
-        private readonly CheckBox spaces = new() { IsChecked = true };
-        private readonly CheckBox tabs = new();
+        private readonly CheckBox spaces = Design.Tick("Spaces and pinned tabs", true);
+        private readonly CheckBox tabs = Design.Tick("Open tabs and groups", false);
         private readonly Button browse;
         private readonly Button bring;
         private ImportZen.Discovery? installed;
@@ -61,8 +61,8 @@ internal sealed partial class BrowserWindow
             AutomationProperties.SetName(profiles, "Zen profile");
             SearchPicker.Apply(profiles);
             form.Children.Add(profiles);
-            AddChoice(spaces, "Spaces and pinned tabs");
-            AddChoice(tabs, "Open tabs and groups");
+            AddChoice(spaces);
+            AddChoice(tabs);
 
             var buttons = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
             form.Children.Add(buttons);
@@ -106,12 +106,9 @@ internal sealed partial class BrowserWindow
             };
             SetBusy(false);
 
-            void AddChoice(CheckBox box, string label)
+            void AddChoice(CheckBox box)
             {
-                box.Content = label;
                 box.Margin = new Thickness(0, 9, 0, 0);
-                AutomationProperties.SetName(box, label);
-                Design.Use(box, Control.ForegroundProperty, "Ink");
                 box.Checked += (_, _) => UpdateBring();
                 box.Unchecked += (_, _) => UpdateBring();
                 form.Children.Add(box);

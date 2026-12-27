@@ -364,7 +364,7 @@ internal sealed class LiteDeviceBar : Border
     private readonly TextBox height = Dimension("Viewport height", "DeviceHeight");
     private readonly TextBox ratio = Dimension("Device pixel ratio", "DevicePixelRatio");
     private readonly ComboBox presets = new() { MinWidth = 120, MaxWidth = 170 };
-    private readonly CheckBox touch = new() { Content = "Mobile touch", VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly CheckBox touch = Design.Tick("Mobile touch", false);
     private readonly TextBlock preview = Design.Text("");
     private readonly Action<LiteEmulation> change;
     private LiteEmulation state;
@@ -408,7 +408,6 @@ internal sealed class LiteDeviceBar : Border
         Add(rotate);
         touch.Checked += (_, _) => { if (!presenting) change(state with { MobileTouch = true }); };
         touch.Unchecked += (_, _) => { if (!presenting) change(state with { MobileTouch = false }); };
-        Design.Use(touch, Control.ForegroundProperty, "Ink");
         Add(touch);
         Add(Menu("Rendering", Rendering));
         Add(Menu("Sensors", Sensors));
@@ -554,14 +553,10 @@ internal sealed class LiteAuditPanel : Border
 
         foreach (var category in Enum.GetValues<LiteAuditCategory>())
         {
-            var choice = new CheckBox
-            {
-                Content = new LiteAuditSection(category, null, []).Title, IsChecked = true,
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 3, 5, 3)
-            };
+            var choice = Design.Tick(new LiteAuditSection(category, null, []).Title, true);
+            choice.Margin = new Thickness(4, 3, 5, 3);
             choice.Checked += (_, _) => UpdateRunButton();
             choice.Unchecked += (_, _) => UpdateRunButton();
-            Design.Use(choice, Control.ForegroundProperty, "Ink");
             categories.Add(category, choice);
             actions.Children.Add(choice);
         }

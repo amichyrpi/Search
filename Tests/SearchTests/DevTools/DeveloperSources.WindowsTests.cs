@@ -57,6 +57,9 @@ internal static partial class SmokeTest
                 VisualTreeHelper.GetDrawing(gutter)?.Children.Count == 4, "Sources renders the read-only text and numbers each line, including blank lines.");
 
             var query = Find<TextBox>(inspector, "WebInspectorSourcesSearch");
+            query.ApplyTemplate();
+            Check(SystemParameters.HighContrast || query.Template.FindName("Field", query) is Border { CornerRadius.TopLeft: 7 },
+                "Sources uses the same rounded search field as Settings.");
             query.Text = "needle";
             Check(source.SelectedText == "Needle", "Find selects the first match without regard to case.");
             inspector.Find(InspectorFind.Next);

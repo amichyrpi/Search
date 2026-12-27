@@ -1,4 +1,6 @@
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Media.Animation;
@@ -315,17 +317,23 @@ internal static class Design
     {
         var box = new TextBox
         {
-            FontFamily = SmallText, Text = value, MinHeight = 28, Padding = new Thickness(7, 4, 7, 4),
-            VerticalContentAlignment = VerticalAlignment.Center,
+            Text = value, MinHeight = 28, Padding = new Thickness(7, 4, 7, 4),
             BorderThickness = new Thickness(1), FontSize = 13
         };
-        if (!SystemParameters.HighContrast) box.Template = Field.Value;
+        StyleEntry(box);
         AutomationProperties.SetName(box, label);
+        return box;
+    }
+
+    internal static void StyleEntry(TextBox box)
+    {
+        if (!SystemParameters.HighContrast) box.Template = Field.Value;
+        box.FontFamily = SmallText;
+        box.VerticalContentAlignment = VerticalAlignment.Center;
         Use(box, Control.ForegroundProperty, "Ink");
         Use(box, Control.BackgroundProperty, "Ground");
         Use(box, Control.BorderBrushProperty, "Hairline");
         Use(box, TextBox.CaretBrushProperty, "Ink");
-        return box;
     }
 
     // Sample the response and damping used by Motion.settle and Motion.glide.
@@ -465,9 +473,9 @@ internal static class Design
             BorderThickness = new Thickness(1), Child = mark
         };
         var line = new StackPanel { Orientation = Orientation.Horizontal, Children = { face, label } };
-        var check = new CheckBox
+        var check = new ActionCheckBox
         {
-            Content = line, IsChecked = on,
+            Content = line, IsChecked = on, VerticalAlignment = VerticalAlignment.Center,
             Template = new ControlTemplate(typeof(CheckBox)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) }
         };
         AutomationProperties.SetName(check, title);
@@ -484,6 +492,22 @@ internal static class Design
             Use(face, Border.BorderBrushProperty, selected ? "Ink" : "Faint");
             mark.Visibility = selected ? Visibility.Visible : Visibility.Hidden;
             line.Opacity = check.IsEnabled ? 1 : .55;
+        }
+    }
+
+    // WPF's Toggle provider changes IsChecked without raising Click. Route automation
+    // through the same command path as Space and pointer input so the setting is saved.
+    private sealed class ActionCheckBox : CheckBox
+    {
+        protected override AutomationPeer OnCreateAutomationPeer() => new SwitchPeer(this);
+
+        private sealed class SwitchPeer(ActionCheckBox owner) : CheckBoxAutomationPeer(owner), IToggleProvider
+        {
+            void IToggleProvider.Toggle()
+            {
+                if (!IsEnabled()) throw new ElementNotEnabledException();
+                ((ActionCheckBox)Owner).OnClick();
+            }
         }
     }
 
@@ -515,7 +539,7 @@ internal static class Design
         var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
         disabled.Setters.Add(new Setter(UIElement.OpacityProperty, .45, "Track"));
         template.Triggers.Add(disabled);
-        var toggle = new CheckBox { Template = template, IsChecked = isChecked, VerticalAlignment = VerticalAlignment.Center, ToolTip = label };
+        var toggle = new ActionCheckBox { Template = template, IsChecked = isChecked, VerticalAlignment = VerticalAlignment.Center, ToolTip = label };
         var transform = new TranslateTransform(isChecked ? 12 : 0, 0);
         toggle.Loaded += (_, _) =>
         {

@@ -74,8 +74,8 @@ internal sealed partial class App
         panel.Children.Add(WhatsNewPresentation.Heading($"Search {WhatsNew.CurrentWindowsRelease.Version}", 20));
         panel.Children.Add(WhatsNewPresentation.Paragraph(WhatsNew.CurrentWindowsRelease.Summary, top: 8));
 
-        var stop = new CheckBox { Content = WhatsNew.StopLabel, IsChecked = !Prefs.UpdateNote, Margin = new Thickness(0, 18, 0, 0) };
-        Design.Use(stop, Control.ForegroundProperty, "Ink");
+        var stop = Design.Tick(WhatsNew.StopLabel, !Prefs.UpdateNote);
+        stop.Margin = new Thickness(0, 18, 0, 0);
         stop.Click += (_, _) => SetUpdateNote(stop.IsChecked != true);
         panel.Children.Add(stop);
 

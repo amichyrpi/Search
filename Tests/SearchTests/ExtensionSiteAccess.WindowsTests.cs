@@ -1,4 +1,6 @@
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 
 namespace Search.Windows;
 
@@ -84,8 +86,8 @@ internal static partial class SmokeTest
                 async Task ToggleEnabled()
                 {
                     var toggle = await WaitElement<CheckBox>("ExtensionEnabled-" + id);
-                    var peer = new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(toggle);
-                    ((System.Windows.Automation.Provider.IToggleProvider)peer).Toggle();
+                    var peer = UIElementAutomationPeer.CreatePeerForElement(toggle);
+                    ((IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
                 }
                 var details = await OpenAccess();
                 await Idle(window, testToken);

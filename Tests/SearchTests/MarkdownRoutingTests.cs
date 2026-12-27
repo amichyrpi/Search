@@ -299,7 +299,7 @@ internal static partial class SmokeTest
             var before = preview.Source;
             Check(await preview.ExecuteScriptAsync("window.scrollTo(0, 480); Math.abs(window.scrollY - 480) < 2") == "true",
                 "The local preview fixture must be scrollable before the width changes.");
-            var width = VisualChildren(view).OfType<CheckBox>().Single(box => Equals(box.Content, "Full Width"));
+            var width = VisualChildren(view).OfType<CheckBox>().Single(box => AutomationProperties.GetName(box) == "Full Width");
             width.IsChecked = true;
             width.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             var scrollDeadline = DateTime.UtcNow.AddSeconds(5);

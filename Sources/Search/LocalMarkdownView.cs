@@ -21,10 +21,7 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
         Width = 5, HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed,
         ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext
     };
-    private readonly CheckBox fullWidth = new()
-    {
-        Content = "Full Width", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0)
-    };
+    private readonly CheckBox fullWidth = Design.Tick("Full Width", false);
     private readonly TextBlock notice;
     private readonly Button mode;
     private readonly Button save;
@@ -69,7 +66,7 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
         AutomationProperties.SetAcceleratorKey(save, "Ctrl+S");
         AutomationProperties.SetAcceleratorKey(saveAs, "Ctrl+Shift+S");
         mode = Design.Button("Edit", "Edit Markdown", ToggleEditor);
-        Design.Use(fullWidth, Control.ForegroundProperty, "Ink");
+        fullWidth.Margin = new Thickness(8, 0, 8, 0);
         fullWidth.Click += async (_, _) => await ShowPreview();
         DockPanel.SetDock(saveAs, Dock.Right);
         DockPanel.SetDock(save, Dock.Right);

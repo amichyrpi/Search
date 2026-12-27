@@ -23,7 +23,7 @@ internal sealed class InspectorRecorderPane : DockPanel
     private readonly TabPage target;
     private readonly ObservableCollection<RecorderStep> steps = [];
     private readonly TextBox title = new() { MaxLength = 200, Margin = new(0, 3, 0, 3) };
-    private readonly CheckBox values = new() { Content = "Capture eligible field values", Margin = new(0, 3, 0, 3) };
+    private readonly CheckBox values = Design.Tick("Capture eligible field values", false);
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 3, 0, 3) };
     private readonly ListBox list = new() { DisplayMemberPath = nameof(RecorderStep.Summary) };
     private readonly Button record, stop, play, import, export, remove;
@@ -55,6 +55,7 @@ internal sealed class InspectorRecorderPane : DockPanel
         DockPanel.SetDock(actions, Dock.Top);
         Children.Add(actions);
         Add(title, "Title", "Recording title");
+        values.Margin = new Thickness(0, 3, 0, 3);
         Add(values, "Values", "Capture eligible field values");
         values.ToolTip = "Capture typed values in eligible fields. Passwords, payment fields and pasted values are excluded.";
         var help = new TextBlock
@@ -68,11 +69,11 @@ internal sealed class InspectorRecorderPane : DockPanel
         Design.Use(status, TextBlock.ForegroundProperty, "Ink");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         Add(status, "Status", "Recording status");
-        Design.Use(title, Control.BackgroundProperty, "Ground");
-        Design.Use(title, Control.ForegroundProperty, "Ink");
+        Design.StyleEntry(title);
+        title.Padding = new Thickness(5, 3, 5, 3);
+        title.MinHeight = 26;
         Design.Use(list, Control.BackgroundProperty, "Ground");
         Design.Use(list, Control.ForegroundProperty, "Ink");
-        Design.Use(values, Control.ForegroundProperty, "Ink");
         list.ItemsSource = steps;
         list.SelectionChanged += (_, _) => UpdateControls();
         AutomationProperties.SetAutomationId(list, "RecorderSteps");

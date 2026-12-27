@@ -93,7 +93,7 @@ internal static partial class SmokeTest
 
             query.Text = "has-request-header:x-request-fixture";
             Check(list.Items.Count == 3, "The header filter matches both redirect hops and the POST.");
-            var invert = VisualChildren(inspector).OfType<CheckBox>().Single(box => Equals(box.Content, "Invert"));
+            var invert = VisualChildren(inspector).OfType<CheckBox>().Single(box => AutomationProperties.GetName(box) == "Invert");
             invert.IsChecked = true;
             Check(list.Items.Cast<object>().All(row => !new[] { "developer-post", "developer-redirect", "developer-final" }
                 .Contains(NetworkCell(row, "Name"))), "Invert excludes matching rows.");

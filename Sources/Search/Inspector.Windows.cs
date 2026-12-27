@@ -382,7 +382,15 @@ internal sealed partial class InspectorView : Border
 
     private static void SetEntry(TextBox entry, string id, string label)
     {
-        StyleList(entry, id, label);
+        // Source and response viewers keep their scroll hosts and monospace fonts.
+        if (entry.IsReadOnly) StyleList(entry, id, label);
+        else
+        {
+            Design.StyleEntry(entry);
+            AutomationProperties.SetAutomationId(entry, id);
+            AutomationProperties.SetName(entry, label);
+            entry.MinHeight = 26;
+        }
         entry.Padding = new Thickness(5, 3, 5, 3);
         entry.BorderThickness = new Thickness(1);
         entry.ToolTip = label;

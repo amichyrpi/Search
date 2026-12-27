@@ -17,7 +17,7 @@ internal sealed partial class InspectorView
     private readonly TreeView sourceTree = new();
     private readonly ListBox sourceResults = new() { Visibility = Visibility.Collapsed };
     private readonly TextBox sourceQuery = new();
-    private readonly CheckBox sourceSearchAll = new() { Content = "All files", VerticalAlignment = VerticalAlignment.Center };
+    private readonly CheckBox sourceSearchAll = Design.Tick("All files", false);
     private readonly TextBox sourceText = new()
     {
         IsReadOnly = true, IsUndoEnabled = false, IsInactiveSelectionHighlightEnabled = true,
@@ -51,7 +51,6 @@ internal sealed partial class InspectorView
         sourceSearchAll.Checked += (_, _) => ResetSourceSearch();
         sourceSearchAll.Unchecked += (_, _) => ResetSourceSearch();
         AutomationProperties.SetAutomationId(sourceSearchAll, "WebInspectorSourcesSearchAll");
-        Design.Use(sourceSearchAll, Control.ForegroundProperty, "Ink");
         var actions = new DockPanel();
         var refreshFiles = Design.Button(Design.Icon("\uE72C"), "Refresh page resources", () => _ = RefreshSources());
         var previous = Design.Button(Design.Icon("\uE70E"), "Previous match", () => FindSource(InspectorFind.Previous));

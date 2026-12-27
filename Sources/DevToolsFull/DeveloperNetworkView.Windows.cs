@@ -31,8 +31,8 @@ internal sealed partial class InspectorView
             networkLog.Clear();
             RenderNetwork();
         });
-        var invert = new CheckBox { Content = "Invert", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) };
-        Design.Use(invert, Control.ForegroundProperty, "Ink");
+        var invert = Design.Tick("Invert", false);
+        invert.Margin = new Thickness(5, 0, 0, 0);
         DockPanel.SetDock(invert, Dock.Right);
         actions.Children.Add(clearRequests);
         actions.Children.Add(invert);

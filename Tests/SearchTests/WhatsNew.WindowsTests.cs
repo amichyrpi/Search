@@ -1,4 +1,6 @@
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls.Primitives;
 
 namespace Search.Windows;
@@ -28,9 +30,9 @@ internal static partial class SmokeTest
             var note = window.OwnedWindows.Cast<Window>().Single();
             Check(note.IsVisible && Labels(note).Contains(WhatsNew.CurrentWindowsRelease.Summary),
                 "An owned native update note opens over a loaded loopback browser page.");
-            var stop = VisualChildren(note).OfType<CheckBox>().Single(item => Equals(item.Content, WhatsNew.StopLabel));
-            stop.IsChecked = true;
-            Click(stop);
+            var stop = VisualChildren(note).OfType<CheckBox>().Single(item => AutomationProperties.GetName(item) == WhatsNew.StopLabel);
+            var peer = UIElementAutomationPeer.CreatePeerForElement(stop);
+            ((IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
             CheckActionPill(Button(note, WpfSettings.WhatsNewPage));
             CheckActionPill(Button(note, "Close"));
             Click(Button(note, "Close"));

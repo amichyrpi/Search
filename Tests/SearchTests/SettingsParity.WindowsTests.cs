@@ -1,4 +1,6 @@
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 
 namespace Search.Windows;
 
@@ -239,8 +241,9 @@ internal static partial class SmokeTest
             async Task Switch(string name)
             {
                 var toggle = Named<CheckBox>(name);
-                toggle.IsChecked = !toggle.IsChecked;
-                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var peer = UIElementAutomationPeer.CreatePeerForElement(toggle);
+                var provider = (IToggleProvider)peer.GetPattern(PatternInterface.Toggle);
+                provider.Toggle();
                 await Idle(window, token);
             }
             var reading = prefs.ShowsReading;
