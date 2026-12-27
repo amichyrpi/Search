@@ -41,6 +41,15 @@ internal static partial class SmokeTest
 
     internal static async Task Run(App app)
     {
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_BOOKMARKS") == "1")
+        {
+            using var bookmarks = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            await ExerciseBookmarkTransfer(app, bookmarks.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                "PASS native bookmark file dialogs, profile export, replacement and recovery, and routed bookmark drags.");
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_CONSUMER_PRIVACY") == "1")
         {
             app.Prefs.Welcomed = true;

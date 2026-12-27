@@ -6,6 +6,7 @@ namespace Search.Windows;
 internal sealed partial class BrowserWindow
 {
     private StackPanel? bookmarkRowEditor;
+    internal Action<Button, DataObject>? BookmarkDragForSmoke { get; set; }
 
     private static string BookmarkCount(int count) => count == 1 ? "1 bookmark" : $"{count:N0} bookmarks";
 
@@ -398,7 +399,12 @@ internal sealed partial class BrowserWindow
                 var token = Guid.NewGuid().ToString("N");
                 active = (library, node, token);
                 row.ReleaseMouseCapture();
-                try { DragDrop.DoDragDrop(row, new DataObject(Format, token), DragDropEffects.Move); }
+                try
+                {
+                    var data = new DataObject(Format, token);
+                    if (owner.BookmarkDragForSmoke is { } smokeDrag) smokeDrag(row, data);
+                    else DragDrop.DoDragDrop(row, data, DragDropEffects.Move);
+                }
                 finally { active = null; ClearAim(); }
             };
             AddTarget(row, outline, library, node, open);

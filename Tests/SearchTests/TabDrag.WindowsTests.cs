@@ -294,22 +294,24 @@ internal static partial class SmokeTest
         return new((int)Math.Round(point.X), (int)Math.Round(point.Y));
     }
 
-    private static void SettleTabDrag()
+    private static void SettleTabDrag() => WaitForDragTimer(SplitLayout.SettleMilliseconds + 60);
+
+    private static void WaitForDragTimer(int milliseconds)
     {
         var frame = new DispatcherFrame();
         var timer = new DispatcherTimer(DispatcherPriority.Background)
         {
-            Interval = TimeSpan.FromMilliseconds(SplitLayout.SettleMilliseconds + 60)
+            Interval = TimeSpan.FromMilliseconds(milliseconds)
         };
         timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
         timer.Start();
         Dispatcher.PushFrame(frame);
     }
 
-    private static void Drag(BrowserWindow window, Tab tab, Action<RoutedTabDrag> actions)
+    private static void Drag(BrowserWindow window, Tab tab, Action<RoutedOleDrag> actions)
     {
         var button = TabRow(window, tab);
-        var route = new RoutedTabDrag(DragPoint(button, .5, .5));
+        var route = new RoutedOleDrag(DragPoint(button, .5, .5));
         window.ReplayTabDrag(button, tab, () => route.Point, () => route.CurrentTarget, (source, data) =>
         {
             route.Begin(source, data);
@@ -320,7 +322,7 @@ internal static partial class SmokeTest
 
     // Call the WPF OLE adapters that perform the actual hit test and raise the
     // preview, bubble and source events. The coordinates belong to this drag.
-    private sealed class RoutedTabDrag(ScreenPoint start)
+    private sealed class RoutedOleDrag(ScreenPoint start)
     {
         private const int Move = (int)DragDropEffects.Move, LeftDown = (int)DragDropKeyStates.LeftMouseButton;
         private const int Drop = 0x40100, Cancel = 0x40101;
@@ -346,7 +348,7 @@ internal static partial class SmokeTest
             oleSource = Create(Source, button);
         }
 
-        internal void Over(BrowserWindow? window, ScreenPoint point)
+        internal DragDropEffects Over(BrowserWindow? window, ScreenPoint point)
         {
             Point = point;
             if (window != targetWindow)
@@ -356,7 +358,10 @@ internal static partial class SmokeTest
                 oleTarget = window == null ? null : Create(Target, new WindowInteropHelper(window).Handle);
                 if (oleTarget != null) Enter.Invoke(oleTarget, [data, LeftDown, Position, Move]);
             }
-            if (oleTarget != null) OverTarget.Invoke(oleTarget, [LeftDown, Position, Move]);
+            if (oleTarget == null) return DragDropEffects.None;
+            object?[] args = [LeftDown, Position, Move];
+            OverTarget.Invoke(oleTarget, args);
+            return (DragDropEffects)(int)args[2]!;
         }
 
         internal void Release()

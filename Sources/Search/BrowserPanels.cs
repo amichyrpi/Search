@@ -195,7 +195,7 @@ internal sealed partial class BrowserWindow
                     progress.Value = percent;
                 });
             }
-            var incoming = await Task.Run(() => BookmarksExport.Read(path, request.Token, Progress), request.Token);
+            var incoming = await Task.Run(() => BookmarksExport.Read(path, request.Token, Progress, htmlOnly: replace), request.Token);
             if (request.IsCancellationRequested || closed || Library != library) return;
             bookmarkRead = null;
             DismissOverlay();

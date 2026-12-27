@@ -83,10 +83,14 @@ public sealed partial class BookmarksExport
         finally { File.Delete(temporary); }
     }
 
-    public static Import Read(string path, CancellationToken cancellation = default, Action<int, int>? progress = null)
+    public static Import Read(string path, CancellationToken cancellation = default, Action<int, int>? progress = null,
+        bool htmlOnly = false)
     {
         cancellation.ThrowIfCancellationRequested();
         path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var fileExtension = Path.GetExtension(path).ToLowerInvariant();
+        const string replacementError = "Choose an HTML bookmarks file to replace bookmarks.";
+        if (htmlOnly && fileExtension is not (".html" or ".htm")) throw new InvalidDataException(replacementError);
         var roots = new List<BookmarkNode>();
         var remaining = ImportFile.SessionLimit;
         var dropped = 0;
@@ -106,7 +110,7 @@ public sealed partial class BookmarksExport
         }
 
         var source = Path.GetFileNameWithoutExtension(path);
-        if (Directory.Exists(path))
+        if (!htmlOnly && Directory.Exists(path))
         {
             source = Path.GetFileName(path);
             if (!ImportFile.Regular(path, directory: true)) throw new InvalidDataException("Choose a local export folder.");
@@ -143,7 +147,7 @@ public sealed partial class BookmarksExport
                 Parse(bytes);
             }
         }
-        else if (Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+        else if (fileExtension == ".zip")
         {
             // Safari localises filenames. Its history metadata identifies the source. Never
             // extract members to disk or import history or passwords as part of bookmarks.
@@ -175,7 +179,7 @@ public sealed partial class BookmarksExport
             }
         }
         else Parse(ImportFile.Read(path, remaining));
-        if (!found) throw new InvalidDataException("Choose a bookmarks HTML file or an export containing bookmarks.");
+        if (!found) throw new InvalidDataException(htmlOnly ? replacementError : "Choose a bookmarks HTML file or an export containing bookmarks.");
         cancellation.ThrowIfCancellationRequested();
         var count = roots.Sum(n => n.IsFolder ? n.Descendants().Count(row => row.Site != null) : 1);
         return new Import(roots, source, count, dropped);
