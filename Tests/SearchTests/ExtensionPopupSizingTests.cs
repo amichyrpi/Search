@@ -14,12 +14,31 @@ internal static partial class SmokeTest
         var folder = Directory.CreateDirectory(Path.Combine(fixture, "primary")).FullName;
         File.WriteAllText(Path.Combine(folder, "manifest.json"), """
             {"manifest_version":3,"name":"Search smoke fixture","version":"1",
-             "action":{"default_popup":"popup.html","default_title":"Violet Toggle","default_icon":"icon.png"},"permissions":["sidePanel"],
+             "action":{"default_popup":"popup.html","default_title":"Violet Toggle",
+                       "default_icon":{"16":"action-16.png","32":"action-32.png"}},
+             "icons":{"32":"package.png"},"permissions":["sidePanel"],
              "side_panel":{"default_path":"side.html"},"options_ui":{"page":"options.html","open_in_tab":true}}
             """);
-        var png = new PngBitmapEncoder();
-        png.Frames.Add(BitmapFrame.Create(BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] { 180, 90, 130, 255 }, 4)));
-        using (var stream = File.Create(Path.Combine(folder, "icon.png"))) png.Save(stream);
+        WriteIcon("action-16.png", 16, 80);
+        WriteIcon("action-32.png", 32, 180);
+        WriteIcon("package.png", 32, 240);
+        void WriteIcon(string file, int size, byte blue)
+        {
+            var png = new PngBitmapEncoder();
+            var pixels = Enumerable.Repeat(new byte[] { blue, 90, 130, 255 }, size * size).SelectMany(pixel => pixel).ToArray();
+            png.Frames.Add(BitmapFrame.Create(BitmapSource.Create(size, size, 96, 96, PixelFormats.Bgra32, null, pixels, size * 4)));
+            using var stream = File.Create(Path.Combine(folder, file));
+            png.Save(stream);
+        }
+
+        static byte? IconBlue(Image? image)
+        {
+            if (image?.Source is not BitmapSource source) return null;
+            var bitmap = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+            var pixel = new byte[4];
+            bitmap.CopyPixels(new Int32Rect(0, 0, 1, 1), pixel, 4, 0);
+            return pixel[0];
+        }
         File.WriteAllText(Path.Combine(folder, "popup.html"),
             "<!doctype html><style>body{margin:0}html{width:326px;height:176px}</style><b>Popup</b>");
         File.WriteAllText(Path.Combine(folder, "side.html"), "<!doctype html><b>Panel</b>");
@@ -73,14 +92,18 @@ internal static partial class SmokeTest
             await Until(() => window.OpenExtensionPopup == null, "Escape closes the extension opened from the address field.");
             Invoke(window, puzzleTitle);
             await Until(() => Find("Pin " + name) != null, "A loaded extension appears in the extensions menu.");
+            var actionBlue = 15 * VisualTreeHelper.GetDpi(window).DpiScaleX <= 16 ? 80 : 180;
+            Check(Find("Run " + name)?.Content is StackPanel action &&
+                IconBlue(action.Children.OfType<Image>().SingleOrDefault()) == actionBlue,
+                "The extensions menu uses the action icon for this display scale.");
             Invoke(window, puzzleTitle);
             await Until(() => Find("Pin " + name) == null, "Pressing the same puzzle dismisses its menu.");
             Invoke(window, puzzleTitle);
             await Until(() => Find("Pin " + name) != null, "The puzzle reopens its menu.");
             Invoke(window, "Pin " + name);
             await Idle(window, token);
-            Check(library.ExtensionPages[id].Pinned && Find("Open " + name)?.Content is Image { Source: BitmapSource },
-                "Pinning places the extension's manifest icon on the sidebar.");
+            Check(library.ExtensionPages[id].Pinned && IconBlue(Find("Open " + name)?.Content as Image) == actionBlue,
+                "Pinning places the size-matched action icon on the sidebar.");
             prefs.AlwaysShowAddress = prefs.ExtensionsAtAddress = prefs.ExtensionsAtTop = true;
             prefs.AddressAbovePage = false;
             prefs.SidebarWidth = 350;
@@ -167,6 +190,13 @@ internal static partial class SmokeTest
             await window.ShowExtension(id, true).WaitAsync(token);
             await Until(() => window.OpenExtensionPanel?.Control.CoreWebView2?.Source?.EndsWith("/side.html") == true,
                 "The extension's side panel is docked in the window.");
+            Check(Find("Close extension panel")?.Parent is DockPanel header &&
+                IconBlue(header.Children.OfType<Image>().SingleOrDefault()) == 240,
+                "The docked extension panel header displays the package icon.");
+            var panelCore = window.OpenExtensionPanel!.Control.CoreWebView2!;
+            Check(!panelCore.Settings.AreHostObjectsAllowed && !panelCore.Settings.IsWebMessageEnabled &&
+                await panelCore.ExecuteScriptAsync("chrome.runtime.id") == "\"" + id + "\"",
+                "The side panel runs in its native extension context with browser host messaging disabled.");
             Invoke(window, "Close extension panel");
             await Idle(window, token);
             Check(window.OpenExtensionPanel == null, "The extension panel closes independently.");

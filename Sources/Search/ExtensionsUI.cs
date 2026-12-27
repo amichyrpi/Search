@@ -42,8 +42,7 @@ internal sealed partial class App
 
 internal sealed partial class BrowserWindow
 {
-    private static readonly ConditionalWeakTable<ExtensionEntry, ExtensionArtwork> extensionArtwork = new();
-    private sealed record ExtensionArtwork(BitmapSource? Icon);
+    private static readonly ConditionalWeakTable<ExtensionEntry, Dictionary<(bool Action, int Pixels), BitmapSource?>> extensionArtwork = new();
 
     internal ExtensionCatalog CurrentExtensions => app.ExtensionLibrary(CurrentProfile, CurrentSignInStore);
     internal bool ExtensionsAvailable => !closed && !PrivateWindow && !Transient && !ProxyWindows.Active && Active?.Private != true;
@@ -82,21 +81,38 @@ internal sealed partial class BrowserWindow
 
     private FrameworkElement? LiveExtensionDoor => extensionDoor is { IsVisible: true } door && door.IsDescendantOf(root) ? door : null;
 
-    private static FrameworkElement ExtensionMark(ExtensionCatalog library, string id, ExtensionEntry entry)
+    private FrameworkElement ExtensionMark(ExtensionCatalog library, string id, ExtensionEntry entry)
     {
-        var icon = extensionArtwork.GetValue(entry, _ => new(ReadIcon(library.ExtensionFolders.GetValueOrDefault(id)))).Icon;
-        if (icon != null) return new Image { Source = icon, Width = 15, Height = 15, Stretch = Stretch.Uniform };
+        if (ExtensionImage(library, id, entry, 15, actionArtwork: true) is { } icon) return icon;
         return Design.Text(entry.Name.Length == 0 ? "+" : System.Globalization.StringInfo.GetNextTextElement(entry.Name), "Ink", 13);
     }
 
-    private static BitmapSource? ReadIcon(string? folder)
+    private Image? ExtensionImage(ExtensionCatalog library, string id, ExtensionEntry entry, double size, bool actionArtwork)
+    {
+        var artwork = extensionArtwork.GetOrCreateValue(entry);
+        BitmapSource? AtScale(DpiScale dpi)
+        {
+            var pixels = Math.Clamp((int)Math.Ceiling(size * dpi.DpiScaleX), 1, 128);
+            var key = (actionArtwork, pixels);
+            if (!artwork.TryGetValue(key, out var icon))
+                artwork[key] = icon = ReadIcon(library.ExtensionFolders.GetValueOrDefault(id), pixels, actionArtwork);
+            return icon;
+        }
+
+        if (AtScale(VisualTreeHelper.GetDpi(this)) is not { } source) return null;
+        var image = new Image { Source = source, Width = size, Height = size, Stretch = Stretch.Uniform };
+        image.DpiChanged += (_, args) => image.Source = AtScale(args.NewDpi) ?? image.Source;
+        return image;
+    }
+
+    private static BitmapSource? ReadIcon(string? folder, int pixels, bool actionArtwork)
     {
         const int limit = 1024 * 1024;
         if (folder == null || !Path.IsPathFullyQualified(folder)) return null;
         try
         {
             using var manifest = new StreamReader(new MemoryStream(ImportFile.Read(Path.Combine(folder, "manifest.json"), limit)), Encoding.UTF8);
-            foreach (var icon in ExtensionEntry.IconPaths(manifest.ReadToEnd()))
+            foreach (var icon in ExtensionEntry.IconPaths(manifest.ReadToEnd(), pixels, actionArtwork))
             {
                 if (ExtensionEntry.IconParts(icon) is not { } parts ||
                     Path.GetExtension(parts[^1]).ToLowerInvariant() is not (".png" or ".ico" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".webp")) continue;
@@ -107,8 +123,8 @@ internal sealed partial class BrowserWindow
                     image.BeginInit();
                     image.StreamSource = stream;
                     image.CacheOption = BitmapCacheOption.OnLoad;
-                    image.DecodePixelWidth = 32;
-                    image.DecodePixelHeight = 32;
+                    image.DecodePixelWidth = pixels;
+                    image.DecodePixelHeight = pixels;
                     image.EndInit();
                     image.Freeze();
                     return image;

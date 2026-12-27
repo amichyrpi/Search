@@ -34,6 +34,29 @@ public sealed class ExtensionControlsTests
     }
 
     [Theory]
+    [InlineData(16, "action-16.png", "action-24.png", "action-32.png")]
+    [InlineData(20, "action-24.png", "action-32.png", "action-16.png")]
+    [InlineData(32, "action-32.png", "action-24.png", "action-16.png")]
+    [InlineData(48, "action-32.png", "action-24.png", "action-16.png")]
+    public void ActionIconVariantsFollowTheDisplaySize(int pixels, string first, string second, string third)
+    {
+        Assert.Equal([first, second, third, "package.png"], ExtensionEntry.IconPaths("""
+            { "action": { "default_icon": { "16": "action-16.png", "24": "action-24.png", "32": "action-32.png" } },
+              "icons": { "32": "package.png" } }
+            """, pixels));
+    }
+
+    [Fact]
+    public void SidePanelArtworkUsesThePackageIcon()
+    {
+        Assert.Equal(["package-16.png", "package-32.png"], ExtensionEntry.IconPaths("""
+            { "action": { "default_icon": "action.png" },
+              "icons": { "16": "package-16.png", "32": "package-32.png" } }
+            """, 14, actionArtwork: false));
+        Assert.Empty(ExtensionEntry.IconPaths("""{ "action": { "default_icon": "action.png" } }""", 14, actionArtwork: false));
+    }
+
+    [Theory]
     [InlineData("../icon.png")]
     [InlineData("icons/../icon.png")]
     [InlineData("//server/icon.png")]

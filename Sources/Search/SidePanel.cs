@@ -77,6 +77,12 @@ internal sealed partial class BrowserWindow
                 var close = Design.Button("×", "Close extension panel", CloseExtensionPanel);
                 DockPanel.SetDock(close, Dock.Right);
                 header.Children.Add(close);
+                if (ExtensionImage(CurrentExtensions, id, entry, 14, actionArtwork: false) is { } icon)
+                {
+                    icon.Margin = new Thickness(0, 0, 8, 0);
+                    DockPanel.SetDock(icon, Dock.Left);
+                    header.Children.Add(icon);
+                }
                 header.Children.Add(Design.Text(entry.Name, "Ink", 14));
                 DockPanel.SetDock(header, Dock.Top);
                 panel.Children.Add(header);

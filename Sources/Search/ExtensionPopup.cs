@@ -36,15 +36,16 @@ public sealed partial record ExtensionEntry(string Name, string? Popup, string? 
         };
     }
 
-    public static string[] IconPaths(string manifest)
+    public static string[] IconPaths(string manifest, int pixels = 32, bool actionArtwork = true)
     {
         using var doc = JsonDocument.Parse(manifest, ManifestOptions);
         if (doc.RootElement.ValueKind != JsonValueKind.Object) return [];
         var root = doc.RootElement;
         var paths = new List<string>();
-        foreach (var key in new[] { "action", "browser_action", "page_action" })
-            if (root.TryGetProperty(key, out var action) && action.ValueKind == JsonValueKind.Object &&
-                action.TryGetProperty("default_icon", out var icon)) Add(icon);
+        if (actionArtwork)
+            foreach (var key in new[] { "action", "browser_action", "page_action" })
+                if (root.TryGetProperty(key, out var action) && action.ValueKind == JsonValueKind.Object &&
+                    action.TryGetProperty("default_icon", out var icon)) Add(icon);
         if (root.TryGetProperty("icons", out var icons)) Add(icons);
         return paths.Distinct(StringComparer.Ordinal).ToArray();
 
@@ -54,7 +55,8 @@ public sealed partial record ExtensionEntry(string Name, string? Popup, string? 
             if (icon.ValueKind != JsonValueKind.Object) return;
             paths.AddRange(icon.EnumerateObject().Where(item => item.Value.ValueKind == JsonValueKind.String)
                 .Select(item => (Size: int.TryParse(item.Name, out var size) ? size : 0, Path: item.Value.GetString()!))
-                .Where(item => item.Size > 0).OrderBy(item => item.Size < 32).ThenBy(item => item.Size < 32 ? -item.Size : item.Size)
+                .Where(item => item.Size > 0).OrderBy(item => item.Size < pixels)
+                .ThenBy(item => item.Size < pixels ? -item.Size : item.Size)
                 .Select(item => item.Path));
         }
     }
