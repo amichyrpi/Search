@@ -38,7 +38,7 @@ internal static partial class SmokeTest
             window.ShowWebInspector(page);
             Check(page.Inspector is not null, "The active fixture page must have an inspector.");
             await Idle(window, token);
-            ClickControl("WebInspectorRecorderTab");
+            ClickInspectorTab(page.Inspector!, "Recorder");
             var pane = page.Inspector!.Recorder;
             await Until(() => pane.IsVisible, "The native Recorder tab did not open.");
             var settings = Find<CheckBox>("RecorderValues");

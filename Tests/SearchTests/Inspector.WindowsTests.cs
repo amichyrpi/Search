@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -14,6 +15,27 @@ internal static partial class SmokeTest
     private static extern bool EnumWindows(WindowVisitor visitor, nint state);
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+
+    private static void ClickInspectorTab(InspectorView inspector, string title)
+    {
+        var tab = VisualChildren(inspector).OfType<Button>().Single(button => AutomationProperties.GetName(button) == title);
+        if (tab.IsVisible)
+        {
+            tab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            return;
+        }
+        var overflow = VisualChildren(inspector).OfType<Button>().Single(button =>
+            AutomationProperties.GetAutomationId(button) == "WebInspectorMoreTools");
+        ClickInspectorMenuItem(overflow, title);
+    }
+
+    private static void ClickInspectorMenuItem(Button anchor, string title)
+    {
+        if (!anchor.ContextMenu.IsOpen) anchor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var item = anchor.ContextMenu.Items.OfType<MenuItem>().Single(entry => Equals(entry.Header, title));
+        anchor.ContextMenu.IsOpen = false;
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    }
 
     // WebView2 owns multiple top-level windows. Identify only the one inspecting
     // this run's unique loopback document, independent of title localization.
@@ -140,12 +162,38 @@ internal static partial class SmokeTest
             dock.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => menuOpened,
                 "The docking picker shares Search’s popup surface and font.");
-            var menu = dock.ContextMenu.Items.OfType<MenuItem>().Single(entry => Equals(entry.Header, "Dock bottom"));
-            dock.ContextMenu.IsOpen = false;
-            menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var grip = VisualChildren(inspector).OfType<Thumb>().First();
+            grip.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+            grip.RaiseEvent(new DragDeltaEventArgs(1000, 0) { RoutedEvent = Thumb.DragDeltaEvent });
             await Idle(window, token);
-            Check(inspector.Placement == InspectorDock.Bottom && inspector.ActualWidth > inspector.ActualHeight,
-                "The bottom dock spans the page and keeps its vertical extent.");
+            Button TabButton(string title) => VisualChildren(inspector).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == title);
+            var overflow = Element<Button>("WebInspectorMoreTools");
+            Check(overflow is not null && TabButton("Elements").IsVisible && !TabButton("Network").IsVisible &&
+                Math.Abs(TabButton("Elements").TranslatePoint(new Point(), inspector).Y -
+                    overflow.TranslatePoint(new Point(), inspector).Y) < 3,
+                "The narrow side dock keeps the selected tab and overflow on one row.");
+            dock.ContextMenu.IsOpen = false;
+            ClickInspectorTab(inspector, "Network");
+            await Idle(window, token);
+            Check(TabButton("Network").IsVisible && Element<ListView>("WebInspectorNetworkRequests") is not null,
+                "Choosing a hidden tab opens its panel and brings the tab into the strip.");
+
+            var unloaded = false;
+            inspector.Unloaded += (_, _) => unloaded = true;
+            ClickInspectorMenuItem(dock, "Dock left");
+            await Idle(window, token);
+            Check(inspector.Placement == InspectorDock.Left &&
+                inspector.TranslatePoint(new Point(), window).X < firstPage.View.TranslatePoint(new Point(), window).X &&
+                TabButton("Network").IsVisible && Element<ListView>("WebInspectorNetworkRequests") is not null,
+                "Redocking to the left moves the strip and preserves its selected panel.");
+            ClickInspectorMenuItem(dock, "Dock bottom");
+            await Idle(window, token);
+            Check(inspector.Placement == InspectorDock.Bottom && inspector.ActualWidth > inspector.ActualHeight &&
+                inspector.TranslatePoint(new Point(), window).Y > firstPage.View.TranslatePoint(new Point(), window).Y &&
+                Element<Button>("WebInspectorMoreTools") is null && TabButton("Elements").IsVisible &&
+                TabButton("Network").IsVisible && !unloaded,
+                "The bottom dock gives all tabs room on one row and keeps the inspector mounted.");
 
             Check(window.RunShortcut(Key.J, ModifierKeys.Control | ModifierKeys.Alt), "The Web Console shortcut is registered.");
             await Until(() => Element<TextBox>("WebInspectorPrompt") is not null, "The console did not open.");

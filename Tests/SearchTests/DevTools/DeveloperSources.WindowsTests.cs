@@ -38,7 +38,8 @@ internal static partial class SmokeTest
             await WaitFor(page, Fixture("first.html").AbsolutePath, token);
             window.ShowWebInspector(page);
             var inspector = page.Inspector!;
-            Find<Button>(inspector, "WebInspectorSourcesTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle(window, token);
+            ClickInspectorTab(inspector, "Sources");
             var tree = Find<TreeView>(inspector, "WebInspectorSourcesTree");
             var source = Find<TextBox>(inspector, "WebInspectorSourceText");
             await Until(() => Items(tree, "app.js").Count() == 2 && Items(tree, "site.css").Any(), "Sources did not list the loaded files by frame.");
