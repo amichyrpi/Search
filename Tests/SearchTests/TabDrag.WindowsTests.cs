@@ -221,7 +221,7 @@ internal static partial class SmokeTest
     {
         var button = TabRow(window, tab);
         var route = new RoutedTabDrag(DragPoint(button, .5, .5));
-        window.ReplayTabDrag(button, tab, () => route.Point, (source, data) =>
+        window.ReplayTabDrag(button, tab, () => route.Point, () => route.CurrentTarget, (source, data) =>
         {
             route.Begin(source, data);
             actions(route);
@@ -245,6 +245,7 @@ internal static partial class SmokeTest
         private object? oleSource, oleTarget;
         private DataObject? data;
         private BrowserWindow? targetWindow;
+        internal BrowserWindow? CurrentTarget => targetWindow;
 
         internal ScreenPoint Point { get; private set; } = start;
         internal DragDropEffects Effect { get; private set; }
@@ -372,6 +373,13 @@ internal sealed partial class BrowserWindow
         return new((int)Math.Round(point.X), (int)Math.Round(point.Y));
     }
 
-    internal void ReplayTabDrag(Button button, Tab tab, Func<System.Drawing.Point> pointer, Func<Button, DataObject, DragDropEffects> drag) =>
-        DragTab(button, tab, pointer, drag);
+    internal void ReplayTabDrag(Button button, Tab tab, Func<System.Drawing.Point> pointer,
+        Func<BrowserWindow?> target, Func<Button, DataObject, DragDropEffects> drag)
+    {
+        // The general suite shares a desktop with unrelated windows. Replay the
+        // same target as WPF received. The dedicated drag run on a private
+        // desktop also checks the OS window hit test at the actual coordinates.
+        var useDesktop = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG") == "1";
+        DragTab(button, tab, pointer, drag, useDesktop ? WindowAtTabDrop : _ => target());
+    }
 }

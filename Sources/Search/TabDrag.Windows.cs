@@ -11,9 +11,10 @@ internal sealed partial class BrowserWindow
     private (Tab Tab, string Token)? activeTabDrag;
 
     private void DragTab(Button button, Tab tab) => DragTab(button, tab, () => Forms.Cursor.Position,
-        (source, data) => DragDrop.DoDragDrop(source, data, DragDropEffects.Move));
+        (source, data) => DragDrop.DoDragDrop(source, data, DragDropEffects.Move), WindowAtTabDrop);
 
-    private void DragTab(Button button, Tab tab, Func<TabDropPoint> pointer, Func<Button, DataObject, DragDropEffects> drag)
+    private void DragTab(Button button, Tab tab, Func<TabDropPoint> pointer,
+        Func<Button, DataObject, DragDropEffects> drag, Func<TabDropPoint, BrowserWindow?> windowAt)
     {
         var space = browser.Space;
         if (activeTabDrag != null || !space.Tabs.Contains(tab)) return;
@@ -43,7 +44,7 @@ internal sealed partial class BrowserWindow
                 if (preview == null || !StillHere()) return;
                 var at = pointer();
                 preview.Move(at);
-                var target = WindowAtTabDrop(at);
+                var target = windowAt(at);
                 var accepts = target != null && target != this ? CanMoveDraggedTab(tab, target) : CanTearOffAt(tab, at, target);
                 if (!accepts) return;
                 Mouse.SetCursor(Cursors.Arrow);
@@ -71,7 +72,7 @@ internal sealed partial class BrowserWindow
         }
 
         if (!canLeave || cancelled || release is not { } drop || !StillHere()) return;
-        var destination = WindowAtTabDrop(drop);
+        var destination = windowAt(drop);
         if (destination != null && destination != this)
             MoveDraggedTab(tab, destination, drop);
         else if (effect == DragDropEffects.None && CanTearOffAt(tab, drop, destination))
