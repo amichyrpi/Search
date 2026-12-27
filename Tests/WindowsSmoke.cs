@@ -43,7 +43,9 @@ internal static partial class SmokeTest
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(7));
+        // Whole-suite budget, independent of per-scenario timeouts. Cold WebView2
+        // launches for the isolated profile and extension tests can take several minutes.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(12));
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var baseUrl = $"http://127.0.0.1:{port}";
         var server = Serve(listener, timeout.Token);
