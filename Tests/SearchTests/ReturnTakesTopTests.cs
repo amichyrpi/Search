@@ -159,6 +159,12 @@ internal static partial class SmokeTest
         File.Delete(literal);
         library.SiteSearches.Remove("zqsite");
         prefs.Engine = prefs.Engine with { Suggestions = origin + "/suggest?q=%s" };
+        // Measure the release's 800 ms provider deadline independently of
+        // starting a cold Chromium process on a busy desktop.
+        var fetch = window.SearchRequests(window.GetPage(other).RuntimeProfile, () => window.Active == other);
+        var warm = await fetch(new Uri(origin + "/suggest?q=coffeebean"), "application/json", 4096, token);
+        Check(warm is { Status: 200 } && EngineSuggest.Parse(warm.Body, "coffeebean") is ["coffeebean roastery"],
+            "A cold suggestion controller sends no cookies and receives the local provider response.");
         prefs.SearchSuggestions = true;
         window.FocusAddress(true);
         await Idle(window, token);
@@ -170,7 +176,8 @@ internal static partial class SmokeTest
         for (var n = 0; n < 60 && !VisualChildren(suggestions).OfType<TextBlock>()
             .Any(item => item.Text == "coffeebean roastery"); n++) await Task.Delay(30, token);
         Check(VisualChildren(suggestions).OfType<TextBlock>().Count(item => item.Text == "coffeebean roastery") == 1 &&
-            suggestions.SelectedIndex == 0, "A cookie-free suggestion response keeps the user's selection and removes duplicates.");
+            suggestions.SelectedIndex == 0, $"Cookie-free suggestions keep the selected row and remove duplicates. " +
+            $"Selected {suggestions.SelectedIndex}, offered {string.Join(", ", suggestions.Items.Cast<ListBoxItem>().Select(item => AutomationProperties.GetName(item)))}.");
         window.AddressKey(Key.Down);
         window.AddressKey(Key.Enter);
         await WaitFor(window.GetPage(other), "/query?q=coffeebean%20roastery", token);

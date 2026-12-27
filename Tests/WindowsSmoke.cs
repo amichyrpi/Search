@@ -232,8 +232,10 @@ internal static partial class SmokeTest
             {
                 app.Prefs.Welcomed = true;
                 await ExerciseSplitZones(app, baseUrl, timeout.Token);
+                await ExerciseSplitStageFrame(app, timeout.Token);
                 await ExerciseSplitResize(app, baseUrl, timeout.Token);
                 await ExerciseSplitControls(app, baseUrl, timeout.Token);
+                await ExercisePinSplit(app, baseUrl, timeout.Token);
                 await ExerciseListedPinSplit(app, baseUrl, timeout.Token);
                 await ExerciseSplitPinMenu(app, baseUrl, timeout.Token);
                 await ExerciseGlass(app, baseUrl, timeout.Token);
@@ -368,8 +370,10 @@ internal static partial class SmokeTest
             await ExerciseMenuBarOverPage(app, baseUrl, timeout.Token);
             await ExerciseSplitControls(app, baseUrl, timeout.Token);
             await ExerciseSharedPinSplit(app, baseUrl, timeout.Token);
+            await ExercisePinSplit(app, baseUrl, timeout.Token);
             await ExerciseListedPinSplit(app, baseUrl, timeout.Token);
             await ExerciseSplitZones(app, baseUrl, timeout.Token);
+            await ExerciseSplitStageFrame(app, timeout.Token);
             await ExerciseSplitResize(app, baseUrl, timeout.Token);
             await ExerciseTabSleep(app, baseUrl, timeout.Token);
             await ExerciseDusk(app, baseUrl, timeout.Token);
