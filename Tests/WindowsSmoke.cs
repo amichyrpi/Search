@@ -104,6 +104,29 @@ internal static partial class SmokeTest
         var addressHistoryAndCard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_ADDRESS_HISTORY_AND_CARD") == "1";
         if (addressHistoryAndCard) app.Prefs.Welcomed = true;
         var server = Serve(listener, timeout.Token, recovery, addressHistoryAndCard);
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_GLASS") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                app.Prefs.Welcomed = true;
+                await ExerciseGlassSettings(app, timeout.Token);
+                await ExerciseGlass(app, baseUrl, timeout.Token);
+                await ExerciseWindowCorners(app, timeout.Token);
+                var requiredSdk = Environment.GetEnvironmentVariable("SEARCH_REQUIRE_WINUI_GLASS") == "1";
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS glass, WebView2 transparency, custom caption hit testing and window frame restoration." +
+                    (requiredSdk ? "\nPASS Windows App SDK desktop acrylic, theme change and full-screen reattachment." : ""));
+            }
+            finally
+            {
+                await timeout.CancelAsync();
+                try { await server; }
+                catch (OperationCanceledException) { }
+            }
+            app.Shutdown();
+            return;
+        }
         var findCaptureOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FIND_CAPTURE") == "1";
         var pageFindOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PAGE_FIND") == "1";
         if (findCaptureOnly || pageFindOnly)

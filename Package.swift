@@ -105,7 +105,7 @@ let windowsSourceFiles = [
     "Search.Core.csproj", "Search.Windows.csproj", "Session.cs", "Settings.cs", "SettingsTransfer.cs",
     "Screenshots.cs", "Shield.cs", "Shield.json", "Shortcuts.cs", "Side.cs", "Store.cs", "Tab.cs", "WheelZoom.cs",
     "AtRest.Windows.cs", "AtRest.cs", "TabBar.cs", "TabDrag.Windows.cs", "Welcome.Import.cs", "Welcome.cs",
-    "Browser.TabHistory.Windows.cs", "Dusk.cs", "Dusk.generated.cs", "Glass.cs", "GoToSelection.cs",
+    "Browser.TabHistory.Windows.cs", "Dusk.cs", "Dusk.generated.cs", "Glass.cs", "DesktopAcrylic.Windows.cs", "GoToSelection.cs",
     "OtherBrowsers.cs", "Picker.Menu.cs", "Picker.Windows.cs", "Scrollbars.Chrome.cs", "Sharing.cs",
     "SearchMenu.Windows.cs", "Typography.Windows.cs", "app.manifest",
 ]
