@@ -283,7 +283,7 @@ internal sealed partial class BrowserWindow
                     var result = new List<ImportSession.Snapshot>();
                     foreach (var item in selected.Where(item => item.HasSession && !extensionsOnly))
                     {
-                        var read = ImportSession.ReadProfile(item.Folder, remaining);
+                        var read = item.ReadSession(remaining);
                         remaining -= read.Pages.Count;
                         result.Add(read);
                     }

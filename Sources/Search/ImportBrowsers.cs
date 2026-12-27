@@ -8,6 +8,10 @@ public static class ImportBrowsers
     public sealed record Profile(string Name, string Folder, string? Bookmarks, string? History, bool HasSession, bool HasExtensions)
     {
         public string Id => Path.GetFileName(Folder);
+        internal bool IsGecko { get; init; }
+        public ImportSession.Snapshot ReadSession(int limit = ImportSession.Limit) => IsGecko
+            ? ImportGeckoTabs.ReadFirefox(Folder, Math.Clamp(limit, 0, ImportSession.Limit))
+            : ImportSession.ReadProfile(Folder, Math.Clamp(limit, 0, ImportSession.Limit));
     }
 
     public sealed record Source(string Name, IReadOnlyList<Profile> Profiles, Profile MostRecent)
@@ -68,11 +72,11 @@ public static class ImportBrowsers
                 var places = FileIn(folder, "places.sqlite");
                 var bookmarks = gecko ? places : FileIn(folder, "Bookmarks");
                 var history = gecko ? places : FileIn(folder, "History");
-                var session = !gecko && ImportSession.HasFile(folder);
+                var session = gecko ? ImportZen.Stores(folder).Any() : ImportSession.HasFile(folder);
                 var extensions = !gecko && ImportFile.Regular(Path.Combine(folder, "Extensions"), directory: true);
                 if (bookmarks == null && history == null && !session && !extensions) continue;
                 var id = Path.GetFileName(folder);
-                profiles.Add(new(Text(Get(names, id), "name", 60) ?? id, folder, bookmarks, history, session, extensions));
+                profiles.Add(new(Text(Get(names, id), "name", 60) ?? id, folder, bookmarks, history, session, extensions) { IsGecko = gecko });
             }
             if (profiles.Count == 0) return null;
             profiles.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Id, b.Id));

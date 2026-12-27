@@ -3,7 +3,7 @@ using static Search.Core.ImportArc;
 
 namespace Search.Core;
 
-/// <summary>Zen's sidebar and session store may be in different files. Join them by workspace ID.</summary>
+/// <summary>Read Firefox sessions and join Zen's separate sidebar and tab files by workspace ID.</summary>
 internal sealed class ImportGeckoTabs
 {
     internal const int MaximumOpen = 300;
@@ -39,6 +39,63 @@ internal sealed class ImportGeckoTabs
         return lastClosed.ValueKind == JsonValueKind.Object ? [lastClosed] : windows;
     }
 
+    private static JsonElement CurrentEntry(JsonElement raw)
+    {
+        var entries = Array(Get(raw, "entries")).Where(item => item.ValueKind == JsonValueKind.Object).ToArray();
+        var index = Get(raw, "index");
+        var selected = index.ValueKind == JsonValueKind.Number && index.TryGetInt32(out var step) ? step : entries.Length;
+        return entries.Length == 0 ? default : entries[Math.Clamp(selected, 1, entries.Length) - 1];
+    }
+
+    // Mozilla numbers history entries from one. Reconstruct the visible page
+    // of each tab only, without importing private windows or closed history.
+    internal static ImportSession.Snapshot ReadFirefox(string folder, int limit)
+    {
+        var pages = new List<ImportSession.Page>();
+        var groups = new Dictionary<ImportSession.Token, ImportSession.Group>();
+        var unnamed = 0;
+        var found = 0;
+        foreach (var path in ImportZen.Stores(folder))
+        {
+            using var store = ImportZen.OptionalSession(path);
+            if (store == null || store.RootElement.ValueKind != JsonValueKind.Object) continue;
+            var ordinal = 0;
+            foreach (var window in Windows(store.RootElement))
+            {
+                var windowId = Fnv($"{Path.GetFileName(folder)}/{ordinal++}");
+                var metadata = Index(Array(Get(window, "groups")), "id");
+                foreach (var raw in Array(Get(window, "tabs")))
+                {
+                    if (Flag(raw, "isPrivate") || Flag(raw, "zenIsGlance") || Flag(raw, "zenIsEmpty")) continue;
+                    var entry = CurrentEntry(raw);
+                    if (Page(Text(entry, "url", 32768)) is not { } address || ++found > limit) continue;
+                    var pinned = Flag(raw, "pinned") || Flag(raw, "zenEssential");
+                    ImportSession.Token? token = null;
+                    if (!pinned && Text(raw, "groupId") is { } id && metadata.TryGetValue(id, out var group) &&
+                        !Flag(group, "splitView"))
+                    {
+                        token = new ImportSession.Token(windowId, Fnv(id));
+                        if (!groups.ContainsKey(token.Value))
+                            groups.Add(token.Value, new(Text(group, "name") ?? $"Group {++unnamed}", Flag(group, "collapsed")));
+                    }
+                    pages.Add(new(address, Text(entry, "title") ?? address.IdnHost, pinned, token));
+                }
+            }
+            // An empty but valid session is authoritative. Never revive tabs
+            // from an older backup when the user has closed them.
+            break;
+        }
+        return new(pages, groups, found);
+    }
+
+    private static ulong Fnv(string id)
+    {
+        var hash = 0xcbf29ce484222325UL;
+        foreach (var value in System.Text.Encoding.UTF8.GetBytes(id))
+            hash = unchecked((hash ^ value) * 0x100000001b3UL);
+        return hash;
+    }
+
     internal void AddSpaces(JsonElement list)
     {
         foreach (var (id, raw) in Index(Array(list).Where(item => item.ValueKind == JsonValueKind.Object).Take(MaximumSpaces), "uuid"))
@@ -64,10 +121,7 @@ internal sealed class ImportGeckoTabs
             if (pinned ? !pins || pinCount >= MaximumTabs : !open || OpenCount >= MaximumOpen) continue;
             if (Flag(raw, "zenIsGlance") || Flag(raw, "zenIsEmpty") || Flag(raw, "isPrivate") ||
                 Text(raw, "zenLiveFolderItemId") != null) continue;
-            var entries = Array(Get(raw, "entries")).Where(item => item.ValueKind == JsonValueKind.Object).ToArray();
-            var index = Get(raw, "index");
-            var selected = index.ValueKind == JsonValueKind.Number && index.TryGetInt32(out var step) ? step : entries.Length;
-            var page = entries.Length == 0 ? default : entries[Math.Clamp(selected, 1, entries.Length) - 1];
+            var page = CurrentEntry(raw);
             var initial = pinned ? Get(Get(raw, "_zenPinnedInitialState"), "entry") : default;
             if ((Page(Text(initial, "url", 32768)) ?? Page(Text(page, "url", 32768))) is not { } address) continue;
             var title = Text(initial, "title") ?? Text(page, "title") ?? address.IdnHost;

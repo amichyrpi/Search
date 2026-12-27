@@ -20,7 +20,7 @@ public sealed class ZenImportTests : IDisposable
         return path;
     }
 
-    private static byte[] Pack(string json)
+    internal static byte[] Pack(string json)
     {
         var bytes = Encoding.UTF8.GetBytes(json);
         using var output = new MemoryStream();

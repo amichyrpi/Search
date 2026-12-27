@@ -117,7 +117,7 @@ public static partial class ImportZen
         return JsonDocument.Parse(file.Span.StartsWith("mozLz40\0"u8) ? Decode(file.Span) : file);
     }
 
-    private static JsonDocument? OptionalSession(string path)
+    internal static JsonDocument? OptionalSession(string path)
     {
         try { return File.Exists(path) ? Parse(ImportFile.Read(path, ImportFile.SessionLimit)) : null; }
         catch (Exception error) when (ImportFile.Unreadable(error)) { return null; }
@@ -151,7 +151,7 @@ public static partial class ImportZen
             .OrderDescending(StringComparer.Ordinal).Take(5)) yield return path;
     }
 
-    private static IEnumerable<string> Stores(string root) =>
+    internal static IEnumerable<string> Stores(string root) =>
         new[] { "sessionstore-backups/recovery.jsonlz4", "sessionstore.jsonlz4", "sessionstore-backups/recovery.baklz4" }
             .Select(name => Path.Combine(root, name)).Where(path => ImportFile.Regular(path)).OrderByDescending(File.GetLastWriteTimeUtc);
 
