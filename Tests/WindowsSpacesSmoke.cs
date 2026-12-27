@@ -11,6 +11,157 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseSpaceMoves(App app, string origin, CancellationToken token)
+    {
+        var prefs = app.Prefs;
+        var before = (prefs.UsesSpaces, prefs.SpacesSpread, prefs.Layout, prefs.Sidebar, prefs.InstantMotion,
+            prefs.ProfilesInOneWindow, prefs.SendsLinksToSpaces);
+        var routes = prefs.SpaceRoutes.ToArray();
+        prefs.UsesSpaces = prefs.SpacesSpread = prefs.InstantMotion = true;
+        prefs.ProfilesInOneWindow = false;
+        prefs.Layout = TabLayout.Sidebar;
+        prefs.Sidebar = SidebarState.Full;
+        var profile = "Profile-" + Guid.NewGuid().ToString("N");
+        Tab Page(string title) => new() { Name = title, Url = origin + "/space-move-" + title };
+        var left = Page("left");
+        var upper = Page("upper");
+        var lower = Page("lower");
+        var staying = Page("staying");
+        var background = Page("background");
+        var existing = Page("existing");
+        Guid[] panes = [left.Id, upper.Id, lower.Id];
+        var source = new Workspace
+        {
+            Name = "Studio", Profile = profile, Tabs = [left, upper, lower, staying, background],
+            ActiveId = lower.Id, Splits = [panes.ToList()],
+            SplitShapes = [new(panes, SplitAxis.Horizontal, [1, 2], [.4, .6], [1, .7, .3])]
+        };
+        var shared = new Workspace { Name = "Reading", Profile = profile, Tabs = [existing], ActiveId = existing.Id };
+        var isolated = new Workspace { Name = "Separate sign-ins", Profile = profile, SeparateSignIns = true };
+        var remote = new Workspace { Name = "Other profile", Profile = "Profile-" + Guid.NewGuid().ToString("N") };
+        var window = app.OpenWindow(new WindowSession
+        {
+            Width = 1200, Height = 800, SpaceId = source.Id, Spaces = [source, shared, isolated, remote]
+        });
+        try
+        {
+            var pages = new[] { left, upper, lower };
+            var live = pages.Select(window.GetPage).ToArray();
+            for (var i = 0; i < pages.Length; i++)
+            {
+                await WaitFor(live[i], "/space-move-" + pages[i].Name, token);
+                await live[i].Execute($"sessionStorage.setItem('spaceMove', '{i}'); window.spaceMove = {i}");
+            }
+            await Idle(window, token);
+            Move(TabRow(background), "Move to Space", shared);
+            Check(window.ActiveProfileSpace == source && window.Active == lower && shared.Active == existing &&
+                shared.Tabs.Contains(background), "Moving a background tab through its menu stays in the source space.");
+
+            window.ShowSpacesSpread();
+            await Idle(window, token);
+            Move(SpreadRow(upper), "Move Split View to Space", shared);
+            Check(window.ActiveProfileSpace == source && window.Active == staying && shared.Active == existing &&
+                source.Splits.Count == 0 && shared.SplitFocus.SetEquals([lower.Id]),
+                "The spread moves all panes quietly, leaves a source neighbor selected and remembers the focused pane.");
+            CheckShape(shared);
+            window.CloseSpacesSpread();
+            window.ChangeSpace(shared);
+            window.Select(lower, focus: false);
+            await Idle(window, token);
+            for (var i = 0; i < pages.Length; i++)
+                Check(window.GetPage(pages[i]) == live[i] && await live[i].Execute("window.spaceMove") == i.ToString(),
+                    "Each pane retains its live WebView and document in spaces with the same sign-ins.");
+
+            var approvals = 0;
+            window.ConfirmMoveToSeparateSignInsForTest = () => ++approvals == 2;
+            Move(TabRow(upper), "Move Split View to Space", isolated);
+            Check(approvals == 1 && window.ActiveProfileSpace == shared && pages.All(shared.Tabs.Contains) && isolated.Splits.Count == 0,
+                "Declining a sign-in change leaves every pane in the source space.");
+            window.Select(lower, focus: false);
+            Move(TabRow(upper), "Move Split View to Space", isolated);
+            Check(approvals == 2 && window.ActiveProfileSpace == isolated && window.Active == lower &&
+                shared.Splits.Count == 0 && shared.Active == background, "A foreground split follows the move with its focused pane.");
+            CheckShape(isolated);
+            for (var i = 0; i < pages.Length; i++)
+            {
+                var reopened = window.GetPage(pages[i]);
+                await WaitFor(reopened, "/space-move-" + pages[i].Name, token);
+                Check(reopened != live[i] && reopened.RuntimeProfile == isolated.SignInStore(profile) &&
+                    await reopened.Execute("sessionStorage.getItem('spaceMove') === null") == "true",
+                    "Every pane reopens in the destination sign-in store with fresh page state.");
+            }
+
+            window.ChangeSpace(source);
+            await Idle(window, token);
+            Move(TabRow(staying), "Move to Space", shared);
+            Check(window.ActiveProfileSpace == shared && window.Active == staying,
+                "Moving the standalone foreground tab follows it to its space.");
+
+            window.ConfirmMoveToSeparateSignInsForTest = () => ++approvals == 3;
+            prefs.SendsLinksToSpaces = true;
+            window.ShowSpacesSpread();
+            await Idle(window, token);
+            Move(SpreadRow(left), "Move Split View to Space", remote);
+            Check(approvals == 3 && window.Active == staying && remote.Active == lower && isolated.Tabs.Count == 0 &&
+                pages.All(tab => !window.HasLivePage(tab)), "A parked split can cross profiles without selecting it or reopening a pane.");
+            CheckShape(remote);
+            await Idle(window, token);
+            ClickMenu(SpreadRow(upper).Items, $"Always Open {new Uri(origin).Host} in {remote.Name}");
+            window.CloseSpacesSpread();
+
+            var store = new Store(Path.Combine(app.DataPath, "space-move-session"));
+            store.Write("session", window.Capture());
+            var restored = store.Read("session", () => new WindowSession()).Spaces.Single(space => space.Id == remote.Id);
+            restored.Validate();
+            CheckShape(restored);
+            Check(restored.ActiveId == lower.Id && restored.SplitFocus.SetEquals([lower.Id]),
+                "The saved session retains the moved split and its parked pane selection.");
+
+            Check(!app.RouteLink(new Uri(origin + "/space-route"), upper) &&
+                app.RouteLink(new Uri(origin + "/space-route"), staying),
+                "Link routing recognizes the split's new space as the source for its panes.");
+            Check(window.ActiveProfileSpace == remote && window.Active?.Url == origin + "/space-route",
+                "The same rule reaches the destination from another space.");
+            var routed = window.GetPage(window.Active!);
+            await WaitFor(routed, "/space-route", token);
+            Check(routed.RuntimeProfile == remote.Profile, "The routed page uses the destination profile.");
+            await Idle(window, token);
+            ClickMenu(TabRow(upper).Items, $"Stop Opening {new Uri(origin).Host} in {remote.Name}");
+            Check(!app.RouteLink(new Uri(origin + "/space-route"), staying), "The tab menu removes its space's rule.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            (prefs.UsesSpaces, prefs.SpacesSpread, prefs.Layout, prefs.Sidebar, prefs.InstantMotion,
+                prefs.ProfilesInOneWindow, prefs.SendsLinksToSpaces) = before;
+            prefs.SpaceRoutes.Clear();
+            prefs.SpaceRoutes.AddRange(routes);
+        }
+
+        ContextMenu TabRow(Tab tab)
+        {
+            var row = VisualChildren(window).OfType<Button>().Single(button => button.ContextMenu != null &&
+                AutomationProperties.GetName(button) == tab.Label);
+            return BrowserWindow.PrepareTabMenu(row)!;
+        }
+        ContextMenu SpreadRow(Tab tab) => VisualChildren(window).OfType<DockPanel>().Single(row => row.ContextMenu != null &&
+            row.Children.OfType<Button>().Any(button => AutomationProperties.GetName(button) == tab.Label)).ContextMenu;
+        static void Move(ContextMenu menu, string title, Workspace target)
+        {
+            var move = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, title));
+            ClickMenu(move.Items, target.Name);
+        }
+        static void ClickMenu(ItemCollection items, string title) => items.OfType<MenuItem>().Single(item => Equals(item.Header, title))
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        void CheckShape(Workspace space)
+        {
+            var shape = space.ShapeFor(space.Splits.Single());
+            Check(shape.Tabs.SequenceEqual(panes) && shape.Axis == SplitAxis.Horizontal && shape.Lanes.SequenceEqual([1, 2]) &&
+                shape.Along.SequenceEqual([.4, .6]) && shape.Across.SequenceEqual([1, .7, .3]),
+                "The split retains pane order, axis, lanes and divider sizes.");
+        }
+    }
+
     private static async Task ExerciseSpaces(BrowserWindow window, App app, string origin, CancellationToken token)
     {
         await ExerciseSharedPinReuse(app, origin, token);

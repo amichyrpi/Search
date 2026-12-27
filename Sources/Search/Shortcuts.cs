@@ -723,6 +723,13 @@ internal sealed partial class BrowserWindow
         AddTabPinCommands(menu, tab, picked);
         AddHomeTileMenu(menu, tab);
         AddSplitTabMenu(menu, tab);
+        var move = new SpreadDrag(browser.Space, tab);
+        if (SpaceMoveMenu("Move to Space", move, wholeSplit: false) is { } spaces)
+            menu.Items.Insert(3, spaces);
+        if (browser.Space.Splits.Any(split => split.Contains(tab.Id)) &&
+            SpaceMoveMenu("Move Split View to Space", move) is { } splitSpaces)
+            menu.Items.Insert(3, splitSpaces);
+        AddSpaceRouteCommand(menu, browser.Space, tab);
         if (CanOpenInLittleWindow(tab))
         {
             var small = new MenuItem { Header = "Open in Small Window" };

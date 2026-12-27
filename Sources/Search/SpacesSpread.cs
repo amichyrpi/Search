@@ -75,7 +75,7 @@ public sealed partial class Browser
         else
         {
             if (!tab.Private && !Address.IsInternal(tab.Url)) RememberClosed(space, tab, space.Tabs.IndexOf(tab));
-            RemoveSpreadTab(space, tab, preferSplit: true);
+            RemoveSpreadTab(space, tab);
             Switcher.Forget(tab.Id);
         }
         RemoveEmptySpreadGroup(space, tab.GroupId);
@@ -84,7 +84,7 @@ public sealed partial class Browser
 
     public bool MoveGroupInSpread(Workspace source, TabGroup group, Workspace target, TabGroup? onto)
     {
-        if (!SpreadCanEdit(source) || !SpreadCanEdit(target) || group.PinFolder || !source.Groups.Contains(group)) return false;
+        if (!CanMoveGroupInSpread(source, group, target)) return false;
         if (source == target)
         {
             if (onto is null || onto.PinFolder || onto == group || !source.Groups.Contains(onto)) return false;
@@ -95,47 +95,55 @@ public sealed partial class Browser
         }
 
         var members = source.Tabs.Where(tab => tab.GroupId == group.Id).ToArray();
-        if (members.Any(tab => !CanMoveTabInSpread(source, tab, target)) || target.Groups.Any(item => item.Id == group.Id))
-            return false;
         source.Groups.Remove(group);
         group.ParentId = null;
         target.Groups.Add(group);
-        foreach (var tab in members)
-        {
-            RemoveSpreadTab(source, tab);
-            InsertSpreadTab(target, tab, group, null);
-        }
+        TransferSpreadTabs(source, target, members, target.Tabs.Count, group, activate: false);
         return true;
     }
 
-    public bool CanMoveTabInSpread(Workspace source, Tab tab, Workspace target) =>
-        SpreadCanEdit(source) && SpreadCanEdit(target) && source.Tabs.Contains(tab) && !tab.IsPin &&
-        (source == target || !tab.Private && !Address.IsInternal(tab.Url) && !target.Tabs.Any(item => item.Id == tab.Id));
+    public bool CanMoveGroupInSpread(Workspace source, TabGroup group, Workspace target) =>
+        SpreadCanEdit(source) && SpreadCanEdit(target) && !group.PinFolder && source.Groups.Contains(group) &&
+        (source == target || !target.Groups.Any(item => item.Id == group.Id) &&
+            source.Tabs.Where(tab => tab.GroupId == group.Id).All(tab => CanTransferSpreadTab(tab, target)));
 
-    public bool MoveTabInSpread(Workspace source, Tab tab, Workspace target, TabGroup? group = null, Tab? onto = null)
+    public Tab[] SpreadMoveUnit(Workspace source, Tab tab, bool wholeSplit = true)
     {
-        if (!CanMoveTabInSpread(source, tab, target) || onto == tab || onto?.IsPin == true ||
+        var split = wholeSplit ? source.Splits.Find(members => members.Contains(tab.Id)) : null;
+        return split == null ? [tab] : source.Tabs.Where(item => split.Contains(item.Id)).ToArray();
+    }
+
+    public bool CanMoveTabInSpread(Workspace source, Tab tab, Workspace target, bool wholeSplit = true) =>
+        SpreadCanEdit(source) && SpreadCanEdit(target) && source.Tabs.Contains(tab) &&
+        SpreadMoveUnit(source, tab, wholeSplit).All(item => source == target ? !item.IsPin : CanTransferSpreadTab(item, target));
+
+    private static bool CanTransferSpreadTab(Tab tab, Workspace target) => !tab.IsPin && !tab.Private &&
+        !Address.IsInternal(tab.Url) && !tab.Url.StartsWith("chrome-extension:", StringComparison.OrdinalIgnoreCase) &&
+        !target.Tabs.Exists(item => item.Id == tab.Id);
+
+    public bool MoveTabInSpread(Workspace source, Tab tab, Workspace target, TabGroup? group = null, Tab? onto = null,
+        bool wholeSplit = true, bool activate = false)
+    {
+        if (!CanMoveTabInSpread(source, tab, target, wholeSplit) || onto?.IsPin == true ||
             (onto != null && !target.Tabs.Contains(onto)) ||
             (group != null && (group.PinFolder || !target.Groups.Contains(group)))) return false;
-        var oldGroup = tab.GroupId;
+        var moving = SpreadMoveUnit(source, tab, wholeSplit);
+        var anchor = onto == null ? [] : SpreadMoveUnit(target, onto);
+        if (anchor.Any(moving.Contains)) return false;
         if (source == target)
         {
-            var split = source.Splits.Find(members => members.Contains(tab.Id));
-            var moving = split is null ? [tab] : source.Tabs.Where(item => split.Contains(item.Id)).ToArray();
-            if (moving.Any(item => item.IsPin) || (onto != null && moving.Contains(onto))) return false;
             var previousGroups = moving.Select(item => item.GroupId).Distinct().ToArray();
-            var insertAfter = onto != null && oldGroup == group?.Id && source.Tabs.IndexOf(tab) < source.Tabs.IndexOf(onto);
+            var insertAfter = onto != null && tab.GroupId == group?.Id &&
+                source.Tabs.IndexOf(moving[0]) < source.Tabs.IndexOf(anchor[0]);
             foreach (var item in moving) source.Tabs.Remove(item);
-            var index = SpreadTabIndex(target, group, onto) + (insertAfter ? 1 : 0);
+            var index = insertAfter ? target.Tabs.IndexOf(anchor[^1]) + 1 : SpreadTabIndex(target, group, anchor.FirstOrDefault());
             foreach (var item in moving) item.GroupId = group?.Id;
             source.Tabs.InsertRange(index, moving);
             foreach (var previous in previousGroups) RemoveEmptySpreadGroup(source, previous);
         }
         else
         {
-            RemoveSpreadTab(source, tab);
-            InsertSpreadTab(target, tab, group, onto);
-            RemoveEmptySpreadGroup(source, oldGroup);
+            TransferSpreadTabs(source, target, moving, SpreadTabIndex(target, group, anchor.FirstOrDefault()), group, activate);
         }
         if (group != null) group.Collapsed = false;
         return true;
@@ -149,28 +157,25 @@ public sealed partial class Browser
             space.Groups.RemoveAll(group => group.Id == id && !group.PinFolder);
     }
 
-    private void RemoveSpreadTab(Workspace space, Tab tab, bool preferSplit = false)
+    private static void RemoveSpreadTab(Workspace space, Tab tab)
     {
         var index = space.Tabs.IndexOf(tab);
         var split = space.Splits.Find(members => members.Contains(tab.Id));
+        var partner = split?.FirstOrDefault(id => id != tab.Id);
         if (split != null)
         {
-            split.Remove(tab.Id);
-            space.SplitWidths.Remove(tab.Id);
-            if (split.Count < 2)
-            {
-                space.Splits.Remove(split);
-                foreach (var id in split) space.SplitWidths.Remove(id);
-            }
+            var shape = space.ShapeFor(split);
+            var focus = split.FirstOrDefault(id => space.SplitFocus?.Contains(id) == true);
+            RemoveSplit(space, split);
+            RestoreSpreadSplit(space, shape, split.Where(id => id != tab.Id).ToHashSet(), focus);
         }
         space.Tabs.RemoveAt(index);
-        if (space == Space) Selection.Remove(tab.Id);
         foreach (var item in space.Tabs.Where(item => item.OpenedFrom == tab.Id)) item.OpenedFrom = null;
         tab.OpenedFrom = null;
         if (space.ActiveId != tab.Id) return;
         var fallback = space.Tabs.Skip(index).FirstOrDefault(item => !item.IsPin && !item.PutDown) ??
             space.Tabs.Take(index).LastOrDefault(item => !item.IsPin && !item.PutDown) ?? space.Tabs.FirstOrDefault();
-        space.ActiveId = preferSplit && split?.Count > 0 ? split[0] : fallback?.Id;
+        space.ActiveId = partner is Guid id && id != Guid.Empty ? id : fallback?.Id;
     }
 
     private static int SpreadTabIndex(Workspace space, TabGroup? group, Tab? onto)
@@ -182,10 +187,60 @@ public sealed partial class Browser
         return space.Tabs.FindLastIndex(tab => tab.IsPin) + 1;
     }
 
-    private static void InsertSpreadTab(Workspace space, Tab tab, TabGroup? group, Tab? onto)
+    private void TransferSpreadTabs(Workspace source, Workspace target, Tab[] tabs, int index, TabGroup? group, bool activate)
     {
-        tab.GroupId = group?.Id;
-        space.Tabs.Insert(SpreadTabIndex(space, group, onto), tab);
-        space.ActiveId ??= tab.Id;
+        if (tabs.Length == 0) return;
+        var ids = tabs.Select(tab => tab.Id).ToHashSet();
+        var remaining = source.Tabs.Where(tab => !ids.Contains(tab.Id)).Select(tab => tab.Id).ToHashSet();
+        var previousGroups = tabs.Select(tab => tab.GroupId).Distinct().ToArray();
+        var front = source.Active;
+        var destinationFocus = front != null && ids.Contains(front.Id) ? front.Id : tabs[0].Id;
+        if (front != null && ids.Contains(front.Id))
+        {
+            var at = source.Tabs.IndexOf(front);
+            bool Available(Tab tab) => remaining.Contains(tab.Id) && !tab.IsPin && !tab.PutDown;
+            source.ActiveId = source.Tabs.Skip(at + 1).FirstOrDefault(Available)?.Id ??
+                source.Tabs.Take(at).LastOrDefault(Available)?.Id ?? source.Tabs.Find(tab => remaining.Contains(tab.Id))?.Id;
+        }
+
+        foreach (var split in source.Splits.Where(split => split.Any(ids.Contains)).ToArray())
+        {
+            var shape = source.ShapeFor(split);
+            var focus = front != null && split.Contains(front.Id) ? front.Id :
+                split.FirstOrDefault(id => source.SplitFocus?.Contains(id) == true);
+            var carried = RestoreSpreadSplit(target, shape, ids, focus);
+            if (carried && shape.Tabs.Contains(destinationFocus) && ids.Contains(focus)) destinationFocus = focus;
+            RemoveSplit(source, split);
+            RestoreSpreadSplit(source, shape, remaining, focus);
+            if (tabs.Length == 1 && front == tabs[0])
+                source.ActiveId = split.Where(remaining.Contains).Select(id => (Guid?)id).FirstOrDefault() ?? source.ActiveId;
+        }
+
+        if (source == Space || target == Space)
+        {
+            ForgetCloseUndo();
+            ForgetSplitUndo();
+        }
+        if (source == Space) Selection.ExceptWith(ids);
+        source.Tabs.RemoveAll(tab => ids.Contains(tab.Id));
+        foreach (var tab in source.Tabs.Where(tab => tab.OpenedFrom is Guid opener && ids.Contains(opener))) tab.OpenedFrom = null;
+        foreach (var tab in tabs)
+        {
+            tab.GroupId = group?.Id;
+            if (tab.OpenedFrom is Guid opener && !ids.Contains(opener)) tab.OpenedFrom = null;
+        }
+        target.Tabs.InsertRange(index, tabs);
+        if (activate || target.ActiveId == null) target.ActiveId = destinationFocus;
+        foreach (var previous in previousGroups) RemoveEmptySpreadGroup(source, previous);
+    }
+
+    private static bool RestoreSpreadSplit(Workspace space, SplitShape shape, IReadOnlySet<Guid> members, Guid? focus)
+    {
+        var ids = shape.Tabs.Where(members.Contains).ToList();
+        if (ids.Count < 2) return false;
+        space.Splits.Add(ids);
+        space.SetSplitShape(ids.Count == shape.Tabs.Length ? shape : shape.Retain(members));
+        if (focus is Guid focused && ids.Contains(focused)) space.RememberSplitFocus(focused);
+        return true;
     }
 }

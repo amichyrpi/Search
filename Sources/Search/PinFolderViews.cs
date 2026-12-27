@@ -450,6 +450,8 @@ internal sealed partial class BrowserWindow
             (group.Collapsed ? "Expand Group" : "Collapse Group", fold)
         ]);
         menu.Items.Add(SectionColors(group));
+        if (SpaceMoveMenu("Move Group to Space", new SpreadDrag(browser.Space, Group: group)) is { } spaces)
+            menu.Items.Add(spaces);
         menu.Items.Add(new Separator());
         menu.Items.Add(SectionMenuItem("Ungroup Tabs", () => { PinTree.Remove(browser.Space, group); FolderChanged(); }));
         menu.Items.Add(SectionMenuItem("Close Group", () => { if (member != null) CloseSet(TabCloseAction.Group, member); }));

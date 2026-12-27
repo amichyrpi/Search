@@ -96,6 +96,20 @@ internal static partial class SmokeTest
             finally { timeout.Cancel(); }
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SPACE_MOVES") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                app.Prefs.Welcomed = true;
+                await ExerciseSpaceMoves(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS tab and split moves, live WebView reuse, separate sign-ins, session restore data, and site routing across profiles.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_SLEEP") == "1")
         {
             try
@@ -309,6 +323,7 @@ internal static partial class SmokeTest
             await ExerciseNativePiP(app, baseUrl, timeout.Token);
             await ExerciseToolbarColours(app, baseUrl, timeout.Token);
             await ExerciseSpacesSpread(app, baseUrl, timeout.Token);
+            await ExerciseSpaceMoves(app, baseUrl, timeout.Token);
             await ExerciseWebPanel(app, baseUrl, timeout.Token);
             await ExerciseTranslate(app, baseUrl, timeout.Token);
             await ExerciseChromeScrollbars(app, timeout.Token);

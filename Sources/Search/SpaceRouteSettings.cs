@@ -39,6 +39,29 @@ internal sealed partial class App
     }
 }
 
+internal sealed partial class BrowserWindow
+{
+    private void AddSpaceRouteCommand(ContextMenu menu, Workspace space, Tab tab)
+    {
+        if (!Prefs.UsesSpaces || !Prefs.SendsLinksToSpaces || PrivateWindow || tab.Private ||
+            Site() is not { } site) return;
+        var rule = new SpaceRoute(site, space.Id);
+        var remove = Prefs.SpaceRoutes.Contains(rule);
+        var title = remove ? $"Stop Opening {site} in {space.Name}" : $"Always Open {site} in {space.Name}";
+        menu.Items.Add(SectionMenuItem(title, () =>
+        {
+            if (!Prefs.UsesSpaces || !Prefs.SendsLinksToSpaces || !SpaceRows.Contains(space) ||
+                !space.Tabs.Contains(tab) || tab.Private || Site() != site) return;
+            if (remove) Prefs.SpaceRoutes.Remove(rule);
+            else SpaceRoutes.Set(Prefs, site, space.Id);
+            Draw();
+            app.Dirty();
+        }));
+
+        string? Site() => Uri.TryCreate(tab.Url, UriKind.Absolute, out var url) ? SpaceRoutes.Site(url) : null;
+    }
+}
+
 internal sealed partial class WpfSettings
 {
     private string routeSiteDraft = "";
