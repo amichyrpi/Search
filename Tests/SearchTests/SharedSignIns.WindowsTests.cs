@@ -1,4 +1,7 @@
 using System.Text.Json;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Interop;
 using Microsoft.Web.WebView2.Core;
 
@@ -66,7 +69,34 @@ internal static partial class SmokeTest
             persistent.Expires = DateTime.UtcNow.Date.AddDays(1);
             b.AddOrUpdateCookie(persistent);
             await b.GetCookiesAsync(url);
-            Check(await window.SetSharedSignInAsync(site, true), "The selected site can follow this profile's spaces.");
+            async Task<CheckBox?> OpenCard(TabPage page)
+            {
+                var core = page.Core!;
+                core.AddWebResourceRequestedFilter("https://login.example.com/*", CoreWebView2WebResourceContext.All,
+                    CoreWebView2WebResourceRequestSourceKinds.All);
+                core.WebResourceRequested += (_, args) =>
+                {
+                    if (new Uri(args.Request.Uri).Host != host) return;
+                    args.Response = core.Environment.CreateWebResourceResponse(
+                        new MemoryStream("<!doctype html><title>Local sign-in fixture</title>"u8.ToArray()),
+                        200, "OK", "Content-Type: text/html");
+                };
+                page.Navigate(new Uri(url));
+                await WaitFor(page, "/app", token);
+                window.ExecuteCommand("site");
+                await Idle(window, token);
+                Check(VisualChildren(window).OfType<CheckBox>().Any(box => box.IsVisible &&
+                    AutomationProperties.GetName(box) == "Block Ads and Trackers"), "The site card opened.");
+                return VisualChildren(window).OfType<CheckBox>().SingleOrDefault(box => box.IsVisible &&
+                    AutomationProperties.GetName(box) == "Share This Sign-In");
+            }
+            var share = await OpenCard(studio) ?? throw new InvalidOperationException("Sharing switch missing.");
+            Check(share is { IsChecked: false, IsEnabled: true }, "Sign-in sharing starts off.");
+            var peer = new CheckBoxAutomationPeer(share);
+            ((IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
+            while (!share.IsEnabled) await Task.Delay(20, token);
+            Check(share.IsChecked == true && app.SharedSites(profile).Contains(site),
+                "The site card shares the current space's sign-in.");
             var copy = (await b.GetCookiesAsync(url)).Single();
             Check(copy.Value == "studio" && (await a.GetCookiesAsync(url)).Single().Value == "studio" &&
                 copy.IsSecure && copy.IsHttpOnly && copy.IsSession &&
@@ -78,10 +108,14 @@ internal static partial class SmokeTest
             Check(copiedPersistent.Domain == ".example.com" && copiedPersistent.Path == "/settings" &&
                 !copiedPersistent.IsSession && copiedPersistent.Expires == persistent.Expires,
                 "A copied domain cookie preserves its path and exact expiry.");
+            Check(await window.SetSharedSignInAsync(site, false) && share.IsChecked == false &&
+                await window.SetSharedSignInAsync(site, true) && share.IsChecked == true,
+                "The open card follows changes from shared sign-in management.");
             await ExerciseSharedSignInsEntryPoint(window, site, token);
             window.Select(studio.Tab);
             var hidden = window.GetPage(window.OpenTab(origin + "/sign-in-private", isPrivate: true));
             await WaitFor(hidden, "/sign-in-private", token);
+            Check(await OpenCard(hidden) == null, "Private tabs hide sign-in sharing even for a shared site.");
             Check(hidden.Core!.Profile.IsInPrivateModeEnabled &&
                 (await hidden.Core.CookieManager.GetCookiesAsync(url)).Count == 0 &&
                 (await window.SignInSitesAsync()).Count == 0 && !await window.SetSharedSignInAsync(site, false),

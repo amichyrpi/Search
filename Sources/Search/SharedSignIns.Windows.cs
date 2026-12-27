@@ -35,12 +35,15 @@ internal sealed partial class App
         return sites;
     }
 
+    internal event Action<string>? SharedSitesChanged;
+
     internal void RememberSharedSites(string profile, HashSet<string> sites)
     {
         store.Write("shared-signins-" + profile, sites.Order(StringComparer.Ordinal).ToArray(), keepBackup: false);
         sharedSites[profile] = sites;
         if (sites.Count > 0) StartSignInTimer();
         else if (sharedSites.Values.All(s => s.Count == 0)) sharedSignInTimer?.Stop();
+        SharedSitesChanged?.Invoke(profile);
     }
 
     // Sample opted-in profiles from a regular window, including their inactive stores.
@@ -129,6 +132,61 @@ internal sealed partial class BrowserWindow
         !closed && !app.IsExiting && !app.IsRetiredProfile(profile) && !PrivateWindow && !Transient &&
         Active?.Private != true && Prefs.UsesSpaces &&
         CurrentProfile == profile && CurrentSignInStore == currentStore;
+
+    private void AddSharedSignInChoice(StackPanel panel, TabPage target, Uri uri)
+    {
+        var profile = CurrentProfile;
+        var store = CurrentSignInStore;
+        bool Current()
+        {
+            if (target.IsDisposed || target.Tab.Private || peek != null || target != ActivePage ||
+                target.Source != uri || !MaySetSharedSignIns(profile, store)) return false;
+            var spaces = app.ProfileSpaces(profile).ToArray();
+            return spaces.Length > 1 && spaces.Any(space => space.SeparateSignIns);
+        }
+        if (!Current() || SharedSignIns.Site(uri.IdnHost) is not { } site) return;
+
+        var refreshing = false;
+        var busy = false;
+        var toggle = SiteCardMenu.AddSwitch(panel, "Share This Sign-In", app.SharedSites(profile).Contains(site), Change,
+            help: "Signing in or out here changes it across spaces in this profile. Only cookies are shared.");
+        toggle.Loaded += (_, _) => { app.SharedSitesChanged += Refresh; Refresh(profile); };
+        toggle.Unloaded += (_, _) => app.SharedSitesChanged -= Refresh;
+
+        void Refresh(string changedProfile)
+        {
+            if (changedProfile == profile) Update(toggle);
+        }
+
+        void Update(CheckBox control)
+        {
+            if (busy || closed) return;
+            refreshing = true;
+            control.IsEnabled = Current();
+            control.IsChecked = control.IsEnabled && app.SharedSites(profile).Contains(site);
+            refreshing = false;
+        }
+
+        async void Change(CheckBox control)
+        {
+            if (refreshing || busy) return;
+            if (!Current()) { Update(control); return; }
+            busy = true;
+            control.IsEnabled = false;
+            try
+            {
+                var choice = control.IsChecked == true ? new SignInChange(true)
+                    : await WpfSettings.ConfirmStopAsync(this, this, site, Current);
+                if (choice != null && Current())
+                    await SetSharedSignInAsync(site, choice.Share, choice.KeepStore);
+            }
+            finally
+            {
+                busy = false;
+                Update(control);
+            }
+        }
+    }
 
     private async Task<List<SignInJar>> SignInJars(string profile)
     {

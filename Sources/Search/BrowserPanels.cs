@@ -325,6 +325,7 @@ internal sealed partial class BrowserWindow
             help: paused ? "Shield is paused in Privacy settings." : "Turn off here if the site breaks. The page reloads.",
             enabled: !paused);
         AddAutoplayChoice(panel, target, uri);
+        AddSharedSignInChoice(panel, target, uri);
         AddFloatChoice(panel, target, uri);
         if (target.CanDusk)
         {
@@ -467,7 +468,7 @@ internal static class SiteCardMenu
         return row;
     }
 
-    internal static void AddSwitch(Panel panel, string title, bool on, Action<CheckBox> change, FrameworkElement? hint = null,
+    internal static CheckBox AddSwitch(Panel panel, string title, bool on, Action<CheckBox> change, FrameworkElement? hint = null,
         string? help = null, bool enabled = true)
     {
         var toggle = Design.Toggle(title, on);
@@ -488,6 +489,7 @@ internal static class SiteCardMenu
         toggle.Checked += Changed;
         toggle.Unchecked += Changed;
         panel.Children.Add(row);
+        return toggle;
 
         void Changed(object sender, RoutedEventArgs args) => change(toggle);
     }

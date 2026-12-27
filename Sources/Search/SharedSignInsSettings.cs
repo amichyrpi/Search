@@ -46,42 +46,36 @@ internal sealed partial class WpfSettings
             async Task<SignInChange?> ConfirmSite(string site, bool share)
             {
                 if (!CurrentScope()) return null;
-                SignInKeeper? keeper = null;
-                if (!share)
-                {
-                    try { keeper = await browser.SignInKeeperAsync(site); }
-                    catch (Exception error) when (BrowserWindow.SignInFailure(error))
-                    {
-                        // Stopping replication does not require opening the stores.
-                    }
-                }
-                if (!CurrentScope() || !dialog.IsVisible) return null;
-                if (keeper != null) return ChooseHowToStop(dialog, site, keeper);
-
-                var action = share ? "Share this sign-in?" : "Stop sharing this sign-in?";
-                var detail = share
-                    ? "Search uses this space's cookies first, then the profile store, then the first space with cookies. Cookie changes, including signing out, can affect every space in this profile."
-                    : "Existing cookies stay in each space. Future cookie changes stay in each store.";
-                return MessageBox.Show(dialog, $"{site}\n\n{detail}", action,
+                if (!share) return await ConfirmStopAsync(dialog, browser, site, CurrentScope);
+                const string detail = "Search uses this space's cookies first, then the profile store, then the first space with cookies. Cookie changes, including signing out, can affect every space in this profile.";
+                return MessageBox.Show(dialog, $"{site}\n\n{detail}", "Share this sign-in?",
                     MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) == MessageBoxResult.OK
-                    ? new(share) : null;
+                    ? new(true) : null;
             }
         }
     }
 
-    private SignInChange? ChooseHowToStop(Window owner, string site, SignInKeeper keeper)
+    internal static async Task<SignInChange?> ConfirmStopAsync(Window owner, BrowserWindow browser, string site,
+        Func<bool> current)
     {
+        SignInKeeper? keeper = null;
+        try { keeper = await browser.SignInKeeperAsync(site); }
+        catch (Exception error) when (BrowserWindow.SignInFailure(error))
+        {
+            // Stopping replication does not require opening the stores.
+        }
+        if (!current() || !owner.IsVisible) return null;
         var prompt = new Window
         {
             Owner = owner, Title = $"Stop sharing {site}?", Width = 480, SizeToContent = SizeToContent.Height,
             ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             FontFamily = Design.SmallText
         };
-        Design.Apply(prompt, Prefs.Look);
+        Design.Apply(prompt, browser.Prefs.Look);
         Design.Use(prompt, Window.BackgroundProperty, "Ground");
         var content = new StackPanel { Margin = new Thickness(18) };
-        var detail = Design.Text("Stop Sharing keeps the existing copies of this session. Signing out may still end that session everywhere. " +
-            $"Separate Spaces keeps the cookies in {keeper.Place} and clears this site's cookies from the other stores in this profile.",
+        var detail = Design.Text("Stop Sharing keeps the existing copies of this session. Signing out may still end that session everywhere." +
+            (keeper == null ? "" : $" Separate Spaces keeps the cookies in {keeper.Place} and clears this site's cookies from the other stores in this profile."),
             "Ink", 13);
         detail.TextWrapping = TextWrapping.Wrap;
         content.Children.Add(detail);
@@ -91,7 +85,7 @@ internal sealed partial class WpfSettings
         cancel.IsCancel = cancel.IsDefault = true;
         buttons.Children.Add(cancel);
         AddChoice("Stop Sharing", new(false));
-        AddChoice("Separate Spaces", new(false, keeper.Store));
+        if (keeper != null) AddChoice("Separate Spaces", new(false, keeper.Store));
         content.Children.Add(buttons);
         prompt.Content = content;
         prompt.ShowDialog();
