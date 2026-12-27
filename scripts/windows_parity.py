@@ -19,7 +19,8 @@ VERIFIED = "Verified"
 PARTIAL = "Partial"
 PENDING = "Open"
 PLATFORM = "macOS only"
-STATUSES = (VERIFIED, PARTIAL, PENDING, PLATFORM)
+OMITTED = "Excluded on Windows"
+STATUSES = (VERIFIED, PARTIAL, PENDING, PLATFORM, OMITTED)
 EXPRESSION_FILES = {"SpotifyPlayer": "Spotify", "SpotifyRowStyle": "Prefs"}
 SETTINGS_SOURCE = "Sources/Search/SettingsIndex.swift"
 
@@ -28,7 +29,7 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, encoding="utf-8")
 
 
-def settings(*, include_words=False):
+def settings(*, include_words=False, include_icons=False):
     source = git("show", f"{BASELINE}:{SETTINGS_SOURCE}")
     groups_code, items_code = source.split("static let items: [SettingsItem] = ([", 1)
     groups = dict(re.findall(r'\.init\(id: "([^"]+)", page: \.(\w+),', groups_code))
@@ -58,6 +59,11 @@ def settings(*, include_words=False):
             if 'words:' in body and not words:
                 raise ValueError(f"Unable to extract search terms for {key}")
             row += (json.loads(words[1]) if words else [],)
+        if include_icons:
+            icon = re.search(r'icon: "([^"]+)"', items_code[match.end():end])
+            if not icon:
+                raise ValueError(f"Unable to extract icon for {key}")
+            row += (icon[1],)
         output[key] = row
     return output
 
@@ -93,7 +99,7 @@ def stats(entries):
     applicable = credited + counts[PARTIAL] + counts[PENDING]
     percentage = f"{100 * credited / applicable:.1f}%" if applicable else "—"
     available = f"{100 * (credited + counts[PARTIAL]) / applicable:.1f}%" if applicable else "—"
-    return (credited, counts[PARTIAL], counts[PENDING], counts[PLATFORM], available, percentage)
+    return (credited, counts[PARTIAL], counts[PENDING], counts[PLATFORM] + counts[OMITTED], available, percentage)
 
 
 def table(headers, rows):
@@ -102,13 +108,13 @@ def table(headers, rows):
     return "\n".join([row(headers), row(["---"] * len(headers)), *(row(values) for values in rows)])
 
 
-SUMMARY = ("Scope", "Verified", "Partial", "Open", "macOS only", "Windows coverage", "Verified parity")
+SUMMARY = ("Scope", "Verified", "Partial", "Open", "Excluded", "Windows coverage", "Verified parity")
 DETAIL = ("Status", "Parity", "Windows implementation or evidence")
 
 
 def details(entry):
     status, note = entry
-    credit = "100%" if status == VERIFIED else "—" if status == PLATFORM else "0%"
+    credit = "100%" if status == VERIFIED else "—" if status in (PLATFORM, OMITTED) else "0%"
     return status, credit, note or "—"
 
 
@@ -140,13 +146,13 @@ def report():
     short = "\n\n".join([
         "## Windows parity",
         overall,
-        "**Windows coverage** includes partial implementations. **Verified parity** counts complete Windows equivalents with test evidence. macOS-only entries remain listed and stay outside both percentages.",
+        "**Windows coverage** includes partial implementations. **Verified parity** counts complete Windows equivalents with test evidence. The excluded column includes macOS-only behavior, iPhone beta enrollment and personal contact autofill. These stay outside both percentages.",
         "[See every Swift file, setting, and tracked feature](WINDOWS-PARITY.md).",
     ])
     long = "\n\n".join([
         "# Windows parity for Search v1.0.30",
         f"Baseline `{BASELINE}`. The file list comes from the release tree, and the settings list comes from its Settings index. Windows work can satisfy several Swift files, so coverage measures behavior per upstream file.",
-        "**Verified** requires a Windows equivalent and matching test evidence. **Partial** records a working subset. **Open** records work without a verified equivalent. **macOS only** records Apple-specific behavior covered by the platform exclusions. A partial item counts toward Windows coverage and earns no verified credit.",
+        "**Verified** requires a Windows equivalent and matching test evidence. **Partial** records a working subset. **Open** records work without a verified equivalent. **macOS only** marks platform exclusions. **Excluded on Windows** marks iPhone beta enrollment and personal contact autofill, which are outside the Windows scope. Behavior provided by Windows or WebView2 still needs evidence to count as verified. A partial item counts toward Windows coverage and earns no verified credit.",
         "Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-parity) with `python scripts/windows_parity.py`. Record implementation and test evidence in [the parity manifest](scripts/windows_parity.json).",
         "## Totals", overall,
         "## Swift file coverage by target",

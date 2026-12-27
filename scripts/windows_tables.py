@@ -343,21 +343,35 @@ def settings_keywords(_):
         "passwords.save": "Offer to save sign-ins",
         "cards.fill": "Addresses saved in Search",
         "privacy.httpsFirst": "Try HTTPS first",
-        "devtools": "Enable Chromium developer tools",
+        "devtools": "Enable developer tools",
+        "motion.light": "Save power in Energy Saver",
+        "tabs.keepAwakeRing": "Ring kept-awake tabs in their icon’s colours",
+        "tabs.groupColourBelow": "Show group color below the last tab",
+        "tabs.shortcuts": "Show tab numbers while Ctrl is held",
+        "passwords.fill.prove": "Require Windows Hello to fill Search logins",
+        "privacy.gpc": "Send Global Privacy Control",
+        "wheel.zoom": "Zoom with Ctrl and the mouse wheel",
+        "bench": "Allow local test plans",
+        "note.translate": "Translate pages on this device",
     }
-    rows = settings(include_words=True)
+    rows = settings(include_words=True, include_icons=True)
     if not (excluded | renamed.keys()) <= rows.keys():
         raise ValueError("Check Windows settings aliases against release IDs")
     lines = ["namespace Search.Windows;", "", "internal sealed partial class WpfSettings", "{",
-             "    private static string ReleaseWords(string titleOrId) => titleOrId switch", "    {"]
-    for key, (_, title, words) in rows.items():
+             "    private static string ReleaseWords(string titleOrId) => ReleaseRow(titleOrId).Words;",
+             "    internal static (string Words, string Icon) ReleaseRow(string titleOrId) => titleOrId switch", "    {"]
+    for key, (_, title, words, icon) in rows.items():
         if key in excluded:
             continue
         label = renamed.get(key, title.replace("⌘-", "Ctrl-").replace("⌘", "Ctrl+")
                             .replace("⌃", "Ctrl+").replace("⌥", "Alt"))
         terms = " ".join(dict.fromkeys([key, *words]))
-        lines.append(f"        {csharp_string(key)} or {csharp_string(label)} => {csharp_string(terms)},")
-    return "\n".join([*lines, '        _ => ""', "    };", "}", ""])
+        aliases = [key, label]
+        if key == "tabs.shortcuts":
+            aliases.append("Show tab numbers while Ctrl+Alt is held")
+        pattern = " or ".join(map(csharp_string, aliases))
+        lines.append(f"        {pattern} => ({csharp_string(terms)}, {csharp_string(icon)}),")
+    return "\n".join([*lines, '        _ => ("", "")', "    };", "}", ""])
 
 
 def main():

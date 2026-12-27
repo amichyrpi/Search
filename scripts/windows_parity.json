@@ -258,7 +258,7 @@
     ],
     "Sources/Search/SiteCard.swift": [
       "Partial",
-      "Page filtering, basic CSS, permissions, a site card, native find and clean links. See `Shield.cs`, `PageScripts.cs`, and `BrowserPanels.cs`."
+      "The site card reflects the active document, permission choices, zoom and security state. Not all combined permission and certificate cases have desktop evidence."
     ],
     "Sources/Search/Privacy.swift": [
       "Partial",
@@ -1089,24 +1089,24 @@
       "BookmarkFolderMemoryTests.cs checks all four cases, including background tabs, typed new-tab addresses, last folder and profile isolation."
     ],
     "Tests/SearchTests/BookmarkOutlineNamesTests.swift": [
-      "Partial",
-      "BookmarkOutlineNamesTests.cs checks the stored projection. An editable WPF outline check remains."
+      "Verified",
+      "Inline edit tests cover naming, cancel, empty values and retained bookmark destinations."
     ],
     "Tests/SearchTests/BookmarksBarFoldTests.swift": [
       "Verified",
       "BookmarksBarFoldTests.cs reproduces the release layout checks for the folded sidebar, toolbar and blank tabs."
     ],
     "Tests/SearchTests/SideBookmarksTests.swift": [
-      "Partial",
-      "SideBookmarksTests.cs and BookmarksTests.cs exercise sidebar switching, inline folders and persistence. Tile sizing variants remain."
+      "Verified",
+      "The sidebar fixture exercises folders, available width, exact fits and spacing."
     ],
     "Tests/SearchTests/BookmarksBarMenuTests.swift": [
-      "Partial",
-      "BookmarksBarMenuTests.cs covers foreground private tabs, grouped opening and Split View with the release defaults. Disabled command variants remain."
+      "Verified",
+      "The live menus exercise command availability for bookmarks, folders and the bar."
     ],
     "Tests/SearchTests/BookmarksBarUnderStripTests.swift": [
-      "Partial",
-      "BookmarksBarMenuTests.cs checks the bar appears below a horizontal tab strip. Compact and full-screen variants remain."
+      "Verified",
+      "The desktop test checks the bar under the top strip and sidebar placements and its empty state."
     ],
     "Tests/SearchTests/BookmarksExportTests.swift": [
       "Verified",
@@ -1558,7 +1558,7 @@
     ],
     "Sources/Search/OptIn.swift": [
       "Partial",
-      "News and iPhone beta sign-ups in About use explicit submission and store only flags. The welcome and release card forms remain."
+      "About includes email news with explicit consent and persisted status. No live subscription was submitted."
     ],
     "Sources/Search/WebMIDI.swift": [
       "Partial",
@@ -1602,7 +1602,7 @@
     ],
     "Tests/SearchTests/OptInTests.swift": [
       "Verified",
-      "OptInTests.cs covers the release rules, email validation, request bodies, headers, failures and stored flags using an isolated HTTP handler."
+      "OptInTests.cs checks consent, email validation, request bodies, headers, errors and saved newsletter state. The iPhone beta is excluded."
     ],
     "Tests/SearchTests/PanelOwnSitesTests.swift": [
       "Verified",
@@ -2121,12 +2121,12 @@
       "DuplicateTabHistoryTests.WindowsTests.cs checks regular, private and sleeping sources, both history directions, independent navigation, shared private storage, swipe jumps and discarding a forward branch. The duplicate stores URLs in memory and loads destinations on demand."
     ],
     "Sources/Search/MeCard.swift": [
-      "Partial",
-      "MeCard.cs stores a user-approved card protected by Windows DPAPI. SignInSettings.WindowsTests.cs exercises editing, saving, reopening and clearing alternate values. ContactFillTests.WindowsTests.cs checks multiple emails and addresses and national phone formatting. The optional Windows Contacts picker has not been tested with a personal contact."
+      "Excluded on Windows",
+      "Personal contact autofill was removed. Search keeps only explicitly saved addresses."
     ],
     "Tests/SearchTests/ContactFillTests.swift": [
       "Partial",
-      "ContactFillTests.WindowsTests.cs checks card choices, shipping and billing separation, hidden and typed fields, stale controls, disabling, deleting and a second email in WebView2. Long forms, detailed visibility cases and animation timing still need release comparisons."
+      "ContactFillTests.WindowsTests.cs covers manually saved shipping and billing addresses, field eligibility and hidden-field protection. Personal contact lookup is excluded."
     ],
     "Tests/PageFindHarness.swift": [
       "Partial",
@@ -2151,6 +2151,38 @@
     "Tests/SearchTests/SidebarSplitDragTests.swift": [
       "Partial",
       "SidebarSplitDragTests.WindowsTests.cs exercises the six release drops through routed OLE including single and whole splits, middle, self and moving releases, and selection after reorder. Windows defers switching until release. Press-time parity remains."
+    ],
+    "Sources/Search/IPhoneAsk.swift": [
+      "Excluded on Windows",
+      "iPhone beta enrollment was removed from Welcome and About."
+    ],
+    "Tests/SearchTests/IPhoneAskTests.swift": [
+      "Excluded on Windows",
+      "iPhone beta enrollment was removed from Welcome and About."
+    ],
+    "Tests/SearchTests/BookmarkIconArrivalTests.swift": [
+      "Verified",
+      "Desktop fixtures refresh the bar when the stored favicon arrives, including the first visible icon."
+    ],
+    "Sources/Search/Cards.swift": [
+      "Partial",
+      "Cards.cs stores manually saved addresses under Windows user protection. Payment cards remain incomplete."
+    ],
+    "Sources/Search/CardsUI.swift": [
+      "Partial",
+      "CardsUI.cs supports editing and removing protected saved addresses. Payment cards remain incomplete."
+    ],
+    "Tests/SearchTests/CaptureChoicesTests.swift": [
+      "Partial",
+      "The Windows site card exercises Ask, Allow and Refuse. Combined and legacy port cases remain."
+    ],
+    "Sources/Search/ImportRecord.swift": [
+      "Partial",
+      "Imported bookmark ownership follows the destination profile. Full import reversal evidence is pending."
+    ],
+    "Tests/SearchTests/BrowserImportBoundaryTests.swift": [
+      "Partial",
+      "Import fixtures cover profile-scoped ownership. Source browser safety checks remain incomplete."
     ]
   },
   "settings": {
@@ -2220,7 +2252,7 @@
     ],
     "general.import": [
       "Partial",
-      "BrowserImport.WindowsTests.cs and WelcomeImport.WindowsTests.cs cover profile selection, bookmarks, history, Chromium and Firefox sessions, pins, groups and eligible extensions. Passwords need a separate export and replacement is limited."
+      "BrowserImport and WelcomeImport exercise source selection, Chromium and Firefox sessions, pins, groups and eligible extensions. Bookmark ownership follows the chosen profile. Passwords require a separate export."
     ],
     "general.exportBookmarks": [
       "Verified",
@@ -2535,16 +2567,16 @@
       "SignInSettings.WindowsTests.cs and PasswordProof.WindowsTests.cs verify persisted settings, real field clicks, multiple same-origin accounts in a native picker, a single fill without submission, proof denial and revocation when fields or preferences change."
     ],
     "contacts.fill": [
-      "Partial",
-      "ContactFillTests.WindowsTests.cs verifies explicit offers from a protected card in WebView2, multiple choices and invalidation on a changed field or deleted card. SignInSettings.WindowsTests.cs checks the switch and editor. Windows Contacts selection remains unverified."
+      "Excluded on Windows",
+      "Personal contact autofill was removed. Search keeps only explicitly saved addresses."
     ],
     "cards.fill": [
       "Partial",
-      "Engine password saving, general autofill and browser-provided WebAuthn behavior are available. Search's custom UI and tests remain."
+      "SignInSettings.WindowsTests.cs and ContactFillTests.WindowsTests.cs cover protected address storage and offers for eligible forms. Payment cards remain incomplete."
     ],
     "passkeys": [
       "Partial",
-      "Engine password saving, general autofill and browser-provided WebAuthn behavior are available. Search's custom UI and tests remain."
+      "Windows and WebView2 supply passkey dialogs. The dedicated Offer passkeys preference and verification with a physical authenticator are missing."
     ],
     "shield": [
       "Partial",
@@ -2592,7 +2624,7 @@
     ],
     "devtools": [
       "Partial",
-      "DeveloperLite.WindowsTests.cs and Inspector.WindowsTests.cs exercise the Settings switches, activation, F12, docking and page restrictions. Windows bundles Lite tools and uses Chromium DevTools. Optional signed package installation and removal differ."
+      "F12 and the menu target the in-app inspector. The Lite controls, docked panels and device presets use WebView2 protocol calls. Signed Full package management is not implemented."
     ],
     "updates.version": [
       "Verified",
@@ -3228,15 +3260,15 @@
     ],
     "news.updates": [
       "Verified",
-      "OptIn.WindowsTests.cs and OptInTests.cs exercise the two About rows, explicit submission and saving flags on success using a fake endpoint. No live subscription was made."
+      "OptIn.WindowsTests.cs and OptInTests.cs cover newsletter consent, requests, validation, retry and saved status with a fake endpoint."
     ],
     "news.iphone": [
-      "Verified",
-      "OptIn.WindowsTests.cs and OptInTests.cs exercise the two About rows, explicit submission and saving flags on success using a fake endpoint. No live subscription was made."
+      "Excluded on Windows",
+      "iPhone beta enrollment was removed from Welcome and About."
     ],
     "sync": [
       "Partial",
-      "Folder sync tests exercise Swift-shaped preferences, timestamps, bookmarks and space updates with synthetic peers. Live mixed-platform sync remains unverified."
+      "FolderSync and SyncDefault tests exercise opt-in, reconnect, disconnect, peer-format JSON, shared pin edits and sign-in stores. Live pairing and updates to unopened profiles remain unverified."
     ],
     "pages.120": [
       "Partial",
@@ -3390,7 +3422,7 @@
     ],
     "Address commands": [
       "Partial",
-      "AddressCommands.WindowsTests.cs verifies sidebar and new-tab aliases, layout, profile and split gates. TabHistory.WindowsTests.cs exercises held Back and Forward and release over a history row. Dynamic extension commands and other platform gates remain."
+      "Desktop tests exercise address aliases, availability, history commands and routed Back/Forward holds. Extension actions use live enabled popup, panel and manifest matches. Click-only actions remain incomplete."
     ],
     "International URL display, paste, and tracking cleanup": [
       "Partial",
@@ -3426,7 +3458,7 @@
     ],
     "Site permissions and connection information": [
       "Partial",
-      "Individual decisions can be reset. MIDI input requests require active approval and exclude private pages and frames. Further connection, screen-sharing and combined-device details remain."
+      "SiteCard.WindowsTests.cs covers remembered camera, microphone, location and notification choices. The card consumes the current document’s security state and displays the matching certificate when available. Live certificate dialog verification remains."
     ],
     "Client certificates and HTTP authentication": [
       "Partial",
@@ -3454,11 +3486,11 @@
     ],
     "Find in page and screenshots": [
       "Partial",
-      "PageFindHarness.cs exercises WebView2 focus, selection and hidden input filtering. PDF fallback and sealed frames, capture pixels, PNG export and screenshot watching have desktop tests. Native clipboard transfer and complete PDF options remain unverified."
+      "WebView2 fixtures exercise hidden and cross-origin frames, Find, selection, PNG pixels, cropped captures, PDF fallback and screenshot watching. Native clipboard transfer and PDF word and case filters remain unverified."
     ],
-    "WebView2 DevTools entry point": [
+    "Docked Web Inspector entry point": [
       "Verified",
-      "Inspector.WindowsTests.cs checks F12 opens a separate WebView2 DevTools window for the active loopback URL and closes it without losing the page. It also checks the Ctrl+Shift+I dock, console, element picker and live themes."
+      "Inspector.WindowsTests.cs verifies F12 and the menu open and close the in-app dock, Inspect Element selects the target, Ctrl+Shift+I opens the same dock and no external inspector opens."
     ],
     "Developer Tools Lite, Full and their tests": [
       "Partial",

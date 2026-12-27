@@ -65,7 +65,7 @@ let windowsSourceFiles = [
     "Twins.cs",
     "CardEdge.Windows.cs", "LocalAutomation.Windows.cs", "LocalAutomation.cs",
     "MenuBarOverPage.Windows.cs", "MenuBarOverPage.cs", "StrongPasswords.Windows.cs",
-    "StrongPasswords.cs", "Symbols.Windows.cs", "Typing.Windows.cs",
+    "StrongPasswords.cs", "Symbols.Windows.cs", "Symbols.SettingsAL.cs", "Typing.Windows.cs",
     "Typing.cs", "UpdateNotice.cs", "Updater.Windows.cs", "Updater.cs",
     "LoginOffer.Windows.cs", "AddressLauncher.Windows.cs",
     "Profiles.cs", "Profiles.Stored.cs", "ProfileRemoval.cs",

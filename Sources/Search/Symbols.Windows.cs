@@ -2,14 +2,14 @@ using System.Windows.Documents;
 
 namespace Search.Windows;
 
-internal static class Symbols
+internal static partial class Symbols
 {
     private const double FaceSize = 12;
     private const string Circle = "M6,1.2 A4.8,4.8 0 1 1 6,10.8 A4.8,4.8 0 1 1 6,1.2 Z";
     private const string Speaker = "M1,4.4 H3.1 L5.55,2.1 Q6,1.7 6,2.3 V9.7 Q6,10.3 5.55,9.9 L3.1,7.6 H1 Q.65,7.6 .65,7.25 V4.75 Q.65,4.4 1,4.4 Z";
 
     // The paths share a 12 DIP drawing area. Each shape has its own optical margins.
-    private static readonly IReadOnlyDictionary<string, Shape> Shapes = new Dictionary<string, Shape>(StringComparer.Ordinal)
+    private static readonly Dictionary<string, Shape> Shapes = new(StringComparer.Ordinal)
     {
         ["paintpalette"] = Outline("""
             M6,1.1 C3.1,1.1 1,3.3 1,6.1 S3.2,10.9 5.3,10.9 Q6.7,10.9 6.1,9.5
@@ -245,6 +245,14 @@ internal static class Symbols
         ["\uEA18"] = "shield",
         ["\uECA5"] = "square.stack",
     };
+
+    static Symbols()
+    {
+        AddSettingsAL(Shapes);
+    }
+
+    internal static IEnumerable<string> ShapeNames => Shapes.Keys;
+    internal static bool HasShape(string name) => Shapes.ContainsKey(Aliases.GetValueOrDefault(name, name));
 
     internal static FrameworkElement Draw(string glyph, string brush = "Muted", double size = FaceSize)
     {

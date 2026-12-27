@@ -5,15 +5,15 @@ A small, fast, quiet web browser for the Mac, by [Office Commun](https://officec
 <!-- windows-parity:begin -->
 ## Windows parity
 
-| Scope | Verified | Partial | Open | macOS only | Windows coverage | Verified parity |
+| Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
-| Swift application, build, and plugin files | 66 | 174 | 235 | 12 | 50.5% | 13.9% |
-| Swift regression and test support files | 176 | 100 | 247 | 10 | 52.8% | 33.7% |
-| All v1.0.30 Swift files | 242 | 274 | 482 | 22 | 51.7% | 24.2% |
-| v1.0.30 Settings index | 253 | 29 | 0 | 9 | 100.0% | 89.7% |
+| Swift application, build, and plugin files | 66 | 176 | 231 | 14 | 51.2% | 14.0% |
+| Swift regression and test support files | 181 | 98 | 243 | 11 | 53.4% | 34.7% |
+| All v1.0.30 Swift files | 247 | 274 | 474 | 25 | 52.4% | 24.8% |
+| v1.0.30 Settings index | 252 | 28 | 0 | 11 | 100.0% | 90.0% |
 | User-facing features | 21 | 28 | 0 | 1 | 100.0% | 42.9% |
 
-**Windows coverage** includes partial implementations. **Verified parity** counts complete Windows equivalents with test evidence. macOS-only entries remain listed and stay outside both percentages.
+**Windows coverage** includes partial implementations. **Verified parity** counts complete Windows equivalents with test evidence. The excluded column includes macOS-only behavior, iPhone beta enrollment and personal contact autofill. These stay outside both percentages.
 
 [See every Swift file, setting, and tracked feature](WINDOWS-PARITY.md).
 <!-- windows-parity:end -->

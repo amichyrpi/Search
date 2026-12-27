@@ -1450,6 +1450,10 @@ internal sealed partial class WpfSettings : UserControl
         AutomationProperties.SetAutomationId(row, "SettingsRow");
         AutomationProperties.SetName(row, title);
         var (symbol, detail) = presentation ?? RowPresentation(title);
+        // Preserve the local presentation for Windows-only settings and for
+        // controls with no corresponding symbol in the release index.
+        var releaseIcon = ReleaseRow(title).Icon;
+        if (Symbols.HasShape(releaseIcon)) symbol = releaseIcon;
         if (subrow != null) detail = subrow;
         var layout = new Grid { Margin = new Thickness(13, 10, 13, 10) };
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
