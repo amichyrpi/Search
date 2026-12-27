@@ -85,6 +85,13 @@ public sealed partial class Preferences
     public bool LiquidPins { get; set; } = true;
     [System.Text.Json.Serialization.JsonPropertyName("window.glass.pages")]
     public bool GlassPages { get; set; }
+    private double glassDark;
+    [System.Text.Json.Serialization.JsonPropertyName("window.glass.dark")]
+    public double GlassDark
+    {
+        get => glassDark;
+        set => glassDark = double.IsNaN(value) ? 0 : Math.Clamp(value, 0, 1);
+    }
     private double glassClear = .5;
     private double glassGrain = .2;
     [System.Text.Json.Serialization.JsonPropertyName("window.glass.clear")]

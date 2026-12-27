@@ -228,15 +228,15 @@ internal static class Design
     internal static ControlTemplate ButtonTemplate(bool close, string? hoverKey = "Hover", bool sidebar = false,
         bool pill = false, bool capsule = false, bool dimDisabled = true, bool hoverWash = true, bool pressWash = true)
     {
-        FrameworkElementFactory Shape(string name)
+        FrameworkElementFactory Shape(string name, bool lens = false)
         {
-            var part = new FrameworkElementFactory(capsule ? typeof(CapsuleBorder) : typeof(Border), name);
+            var part = new FrameworkElementFactory(capsule ? typeof(CapsuleBorder) : lens ? typeof(LensBorder) : typeof(Border), name);
             if (!capsule)
                 part.SetBinding(Border.CornerRadiusProperty, new Binding(nameof(FrameworkElement.Tag)) { RelativeSource = RelativeSource.TemplatedParent });
             return part;
         }
 
-        var border = Shape("Surface");
+        var border = Shape("Surface", lens: sidebar && hoverKey == null);
         border.SetBinding(Border.BackgroundProperty, new Binding(nameof(Control.Background)) { RelativeSource = RelativeSource.TemplatedParent });
         // Draw the edge over the fill. A transparent WPF border otherwise takes
         // a point from every side, opening six-point seams between four-point tiles.

@@ -77,7 +77,7 @@ internal sealed partial class BrowserWindow
         var previousWidth = sameSpace ? stripSelection!.Width : 0;
         var previousX = sameSpace ? StripOffset(stripSelection!).X : 0;
         var changed = fittedStripTab != active;
-        var selection = new Border
+        var selection = new LensBorder
         {
             Height = 28, Width = 0, CornerRadius = new CornerRadius(9), HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, RenderTransform = new TranslateTransform()
@@ -458,7 +458,10 @@ internal sealed partial class BrowserWindow
         sidebarSelection = (row, browser.Space.Id, id, icons);
         if (liquid) row.Loaded += (_, _) =>
         {
-            if (row.Template.FindName("Surface", row) is Border surface) PaintLens(surface);
+            if (row.Template.FindName("Surface", row) is not Border surface) return;
+            if (row.MinHeight == 28 && double.IsNaN(row.Height))
+                surface.Margin = new Thickness(0, -1, 0, -1);
+            PaintLens(surface);
         };
         if (previousSelection is not { } last || last.Space != browser.Space.Id || last.Icons != icons ||
             last.Tab == id && !last.Moving || !Design.MotionAllowed || SystemParameters.HighContrast) return;

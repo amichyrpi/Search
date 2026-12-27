@@ -279,7 +279,7 @@ internal sealed partial class WpfSettings
                 if (row == null && group.Title == "Window" && target.FirstRow is "Close button on every tab" or "Close button in the middle of the icon")
                     row = groupRows.OfType<Grid>().FirstOrDefault(item => AutomationProperties.GetName(item) == "Tabs");
                 if (row == null && page == "Appearance" && group.Title == "Window" &&
-                    target.FirstRow is GlassPagesTitle or GlassStyleTitle or GlassClearTitle)
+                    target.FirstRow is GlassPagesTitle or GlassDarkTitle or GlassStyleTitle or GlassClearTitle)
                     row = groupRows.OfType<Grid>().FirstOrDefault(item => AutomationProperties.GetName(item) == GlassTitle);
                 Reveal(row, block, card);
             }
@@ -932,6 +932,7 @@ internal sealed partial class WpfSettings
 
     private const string GlassTitle = "Glass";
     private const string GlassPagesTitle = "Pages on the glass";
+    private const string GlassDarkTitle = "Dark layer";
     private const string GlassStyleTitle = "Glass style";
     private const string GlassClearTitle = "Transparency";
     private const string GlassGrainTitle = "Grain";
@@ -982,6 +983,8 @@ internal sealed partial class WpfSettings
                 Row(pages.Title, TabLineToggle(pages), presentation: (pagesIcon, pages.Needs ?? pagesDetail));
         }
 
+        AddGlassAmount(GlassDarkTitle, "window.glass.dark", "darker dim black contrast readable opacity",
+            Prefs.GlassDark, v => Prefs.GlassDark = v, query, found);
         var (styleIcon, styleDetail) = RowPresentation(GlassStyleTitle);
         if ((Prefs.Glass || query.Length != 0) && found($"{GlassStyleTitle} {styleDetail} window.glass.style frosted liquid blur rim"))
         {
@@ -995,21 +998,20 @@ internal sealed partial class WpfSettings
             AutomationProperties.SetHelpText(control, (Prefs.Glass ? styleDetail : GlassOff) ?? "");
             Row(GlassStyleTitle, control, presentation: (styleIcon, Prefs.Glass ? styleDetail : GlassOff));
         }
-        AddGlassAmount(grain: false, query, found);
+        AddGlassAmount(GlassClearTitle, "window.glass.clear", "tint opacity transparent",
+            Prefs.GlassClear, v => Prefs.GlassClear = v, query, found);
     }
 
-    private void AddGlassAmount(bool grain, string query, Func<string, bool> found)
+    private void AddGlassAmount(string title, string key, string words, double current, Action<double> set,
+        string query, Func<string, bool> found)
     {
-        var title = grain ? GlassGrainTitle : GlassClearTitle;
-        var key = grain ? "window.glass.grain" : "window.glass.clear";
-        var words = grain ? "noise texture speckle" : "tint opacity transparent";
         var (icon, detail) = RowPresentation(title);
-        var needs = !Prefs.Glass ? GlassOff : Prefs.UsesSpaces ? "With spaces on, open Color… in the space's menu" : null;
+        var needs = !Prefs.Glass ? GlassOff :
+            title != GlassDarkTitle && Prefs.UsesSpaces ? "With spaces on, open Color… in the space's menu" : null;
         if ((needs != null && query.Length == 0) || !found($"{title} {detail} {ReleaseWords(key)} {key} {words}")) return;
-        var slider = GlassSlider(title, key, grain ? Prefs.GlassGrain : Prefs.GlassClear, value =>
+        var slider = GlassSlider(title, key, current, value =>
         {
-            if (grain) Prefs.GlassGrain = value;
-            else Prefs.GlassClear = value;
+            set(value);
             UpdateGlassAmounts(app);
             message.Text = "Saved";
         });
@@ -1689,6 +1691,7 @@ internal sealed partial class WpfSettings
         GlassTitle => ("square.on.square.intersection.dashed", "What is behind the window shows through the tabs and the frame, blurred"),
         GlassPagesTitle => ("doc.on.doc", "Pages leave out the ground they draw under themselves"),
         GlassStyleTitle => ("drop", "Frosted, or Liquid with a lighter blur and rim on Windows"),
+        GlassDarkTitle => ("circle.bottomhalf.filled", "Black over the glass, so text reads over a bright desktop"),
         GlassClearTitle => ("circle.lefthalf.filled", "From the space's color on the glass to clear glass"),
         GlassGrainTitle => ("circle.dotted", "A fine speckle over the glass"),
         "Back, forward and reload on the left" => ("\uE72B", null),

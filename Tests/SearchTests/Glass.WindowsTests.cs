@@ -11,7 +11,7 @@ internal static partial class SmokeTest
     {
         var checkPixels = Environment.GetEnvironmentVariable("SEARCH_CHECK_GLASS_PIXELS") == "1";
         var p = app.Prefs;
-        var before = (p.LiquidTabs, p.LiquidPins, p.PinColours, p.Look, p.Glass, p.GlassPages, p.GlassClear, p.GlassGrain, p.GlassStyle, p.Layout, p.Sidebar,
+        var before = (p.LiquidTabs, p.LiquidPins, p.PinColours, p.Look, p.Glass, p.GlassPages, p.GlassDark, p.GlassClear, p.GlassGrain, p.GlassStyle, p.Layout, p.Sidebar,
             p.HideSidebarUntilHover, p.SidebarOnRight, p.InstantMotion, p.PageCard, p.DarkenPages, p.DuskSites, p.CardsInFullScreen);
         p.Glass = p.GlassPages = p.DarkenPages = p.HideSidebarUntilHover = p.SidebarOnRight = false;
         p.Look = Look.Dark;
@@ -19,6 +19,7 @@ internal static partial class SmokeTest
         p.Sidebar = SidebarState.Full;
         p.InstantMotion = p.PageCard = true;
         p.GlassStyle = GlassStyle.Frosted;
+        p.GlassDark = 0;
         p.GlassClear = .5;
         p.GlassGrain = .2;
         var window = app.OpenWindow(new WindowSession { Width = 960, Height = 620 }, show: false);
@@ -74,6 +75,8 @@ internal static partial class SmokeTest
             p.LiquidTabs = true;
             await Apply();
             Check(HasLens(), "The active sidebar row gets a lens with desktop glass off and motion reduced.");
+            var lens = VisualChildren(window).OfType<LensBorder>().Single(item => item.Background is LinearGradientBrush && item.IsVisible);
+            CheckLensProfile(lens);
             p.Sidebar = SidebarState.Icons;
             await Apply();
             Check(!HasLens(), "The icons-only rail keeps its original selection.");
@@ -130,6 +133,10 @@ internal static partial class SmokeTest
             p.GlassGrain = 0;
             window.RefreshGlassAppearance();
             Check(Sidebar()[3] == 0, "Full transparency and zero grain leave only the system blur.");
+            p.GlassDark = .5;
+            window.RefreshGlassAppearance();
+            Check(Sidebar()[3] is >= 126 and <= 129, "The dark layer shades clear glass without changing space tint.");
+            p.GlassDark = 0;
             p.GlassClear = 0;
             window.RefreshGlassAppearance();
             Check(Sidebar()[3] is >= 78 and <= 80, "Full tint paints the space at 31 percent.");
@@ -145,6 +152,9 @@ internal static partial class SmokeTest
                 "Pages on glass clips the transparent WebView to the rounded card.");
             if (checkPixels)
             {
+                p.GlassClear = .5;
+                p.GlassGrain = .2;
+                window.RefreshGlassAppearance();
                 await CheckCompositedGlass(window, content, page, p.GlassStyle, token);
                 p.GlassStyle = GlassStyle.Frosted;
                 await Apply();
@@ -224,13 +234,47 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (p.LiquidTabs, p.LiquidPins, p.PinColours, p.Look, p.Glass, p.GlassPages, p.GlassClear, p.GlassGrain, p.GlassStyle, p.Layout, p.Sidebar,
+            (p.LiquidTabs, p.LiquidPins, p.PinColours, p.Look, p.Glass, p.GlassPages, p.GlassDark, p.GlassClear, p.GlassGrain, p.GlassStyle, p.Layout, p.Sidebar,
                 p.HideSidebarUntilHover, p.SidebarOnRight, p.InstantMotion, p.PageCard, p.DarkenPages, p.DuskSites, p.CardsInFullScreen) = before;
         }
     }
 
     // Opt in on an interactive desktop. RenderTargetBitmap only sees the WPF
     // tree, even when a separate composition target hides the entire client.
+    private static void CheckLensProfile(LensBorder lens)
+    {
+        // Sample only the material so that the tab title and icon cannot
+        // masquerade as an edge. Keep two pixels for its outside shadow.
+        var width = (int)lens.ActualWidth;
+        var height = (int)lens.ActualHeight;
+        var offset = VisualTreeHelper.GetOffset(lens);
+        var dpi = VisualTreeHelper.GetDpi(lens);
+        var padX = 2 / dpi.DpiScaleX;
+        var padY = 2 / dpi.DpiScaleY;
+        var bounds = new Rect(offset.X - padX, offset.Y - padY, width + 2 * padX, height + 2 * padY);
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+            dc.DrawRectangle(new VisualBrush(lens) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds },
+                null, new Rect(bounds.Size));
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width * dpi.DpiScaleX),
+            (int)Math.Ceiling(bounds.Height * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        byte[] Sample(int x, int y)
+        {
+            var pixel = new byte[4];
+            bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+            return pixel;
+        }
+        var x = bitmap.PixelWidth / 2;
+        var y = bitmap.PixelHeight / 2;
+        var bottom = bitmap.PixelHeight - 2;
+        Check(Sample(x, y)[3] is >= 26 and <= 50 &&
+            Sample(x, 2)[0] > 85 && Math.Max(Sample(x, bottom - 1)[0], Sample(x, bottom - 2)[0]) > 75 &&
+            Sample(2, y)[0] < Sample(x, 2)[0] &&
+            Sample(x, bottom) is [< 10, _, _, > 85],
+            "The lens has a translucent centre, long highlights, softer sides and a dark contact shadow.");
+    }
+
     private static async Task CheckCompositedGlass(BrowserWindow window, Grid root, TabPage page, GlassStyle style, CancellationToken token)
     {
         var marker = new Border
@@ -284,7 +328,10 @@ internal static partial class SmokeTest
             var blue = await RedMinusBlue();
             behind.Background = Brushes.Red;
             var red = await RedMinusBlue();
-            Check(red - blue is > 8 and < 508, $"{style} must transmit and tint the desktop (blue {blue}, red {red}, marker {Sample(marker)}, view {Sample(page.View)}, at {root.PointToScreen(default)}).");
+            // Red minus blue spans 510 steps for an unfiltered background.
+            // Check the default transmission, not just an almost opaque blur.
+            var minimum = style == GlassStyle.Liquid ? 330 : 245;
+            Check(red - blue > minimum && red - blue < 508, $"{style} must transmit and tint the desktop (blue {blue}, red {red}, marker {Sample(marker)}, view {Sample(page.View)}, at {root.PointToScreen(default)}).");
             for (var attempt = 0; attempt < 50; attempt++)
             {
                 await Task.Delay(80, token);
@@ -296,7 +343,7 @@ internal static partial class SmokeTest
                     var maximizedRed = await RedMinusBlue();
                     behind.Background = Brushes.Blue;
                     var maximizedBlue = await RedMinusBlue();
-                    Check(maximizedRed - maximizedBlue is > 8 and < 508,
+                    Check(maximizedRed - maximizedBlue > minimum && maximizedRed - maximizedBlue < 508,
                         $"{style} must transmit and tint the desktop when maximized (blue {maximizedBlue}, red {maximizedRed}).");
                     return;
                 }

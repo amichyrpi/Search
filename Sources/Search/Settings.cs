@@ -665,7 +665,8 @@ internal sealed partial class WpfSettings : UserControl
                     AddExtensionPosition(Found);
                     Toggle(Scrollbars.Title, Prefs.ScrollbarsFade, value => Prefs.ScrollbarsFade = value,
                         "scrollbars.fade overlay hide auto hide when scrolling");
-                    AddGlassAmount(grain: true, query, Found);
+                    AddGlassAmount(GlassGrainTitle, "window.glass.grain", "noise texture speckle",
+                        Prefs.GlassGrain, v => Prefs.GlassGrain = v, query, Found);
 
                     Section("Tabs across the top", "rectangle.topthird.inset.filled");
                     if (!sideLayout || query.Length != 0)

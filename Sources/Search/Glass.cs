@@ -12,6 +12,7 @@ internal sealed partial class BrowserWindow
     internal bool GlassActive { get; private set; }
     internal bool PagesOnGlass { get; private set; }
     private Grid? glassSurface;
+    private Border? glassShade;
     private (bool requested, bool dark, GlassStyle style)? backdrop;
     private bool systemBackdrop;
     private bool glassRefreshPending;
@@ -59,6 +60,7 @@ internal sealed partial class BrowserWindow
     private void SetWindowMaterial(string ground)
     {
         glassSurface = null;
+        glassShade = null;
         var requested = Prefs.Glass && WindowState != WindowState.Minimized && !fullScreen &&
             !Welcoming && !SystemParameters.HighContrast;
         var dark = requested && Design.IsDark(Prefs.Look);
@@ -151,6 +153,7 @@ internal sealed partial class BrowserWindow
     // Frosted diffuses the edge evenly along the top. Liquid catches
     // directional light near opposite corners and clears towards the centre.
     private static readonly Brush FrostedEdge = GlassLight(new Point(0, 1), 46, 14, 25);
+    private static readonly Brush LiquidEdge = GlassLight(new Point(.55, 1), 93, 16, 105);
     private static readonly Brush LiquidLight = GlassLight(new Point(.12, 1), 21, 0, 12);
 
     private static Brush GlassLight(Point end, byte top, byte middle, byte bottom)
@@ -172,6 +175,7 @@ internal sealed partial class BrowserWindow
     internal void RefreshGlassAppearance()
     {
         if (!GlassActive || glassSurface is not { Background: { } tint } surface) return;
+        if (glassShade != null) glassShade.Opacity = Prefs.GlassDark;
         tint.Opacity = (1 - Prefs.GlassClear) * .31;
         // Slider changes update only the brushes. In particular don't churn
         // the grain bitmap or rebuild a full-window visual on every tick.
@@ -189,7 +193,7 @@ internal sealed partial class BrowserWindow
             surface.Children.Add(new Border
             {
                 Background = liquid ? LiquidLight : null,
-                BorderBrush = liquid ? (Design.IsDark(Prefs.Look) ? DarkLens.Edge : LightLens.Edge) : FrostedEdge,
+                BorderBrush = liquid ? LiquidEdge : FrostedEdge,
                 BorderThickness = new Thickness(1 / VisualTreeHelper.GetDpi(this).DpiScaleX)
             });
         }
@@ -222,7 +226,10 @@ internal sealed partial class BrowserWindow
     private static bool SetBlur(IntPtr handle, bool on, bool dark, GlassStyle style)
     {
         const int AcrylicBlurBehind = 4;
-        var alpha = style == GlassStyle.Liquid ? 0x48000000u : 0x84000000u;
+        // Keep only a light base tint on the native blur. An opaque acrylic
+        // tint here would survive even at maximum Transparency. Zero alpha
+        // can disable acrylic entirely on some Windows builds.
+        var alpha = style == GlassStyle.Liquid ? 0x06000000u : 0x33000000u;
         var accent = new AccentPolicy { State = on ? AcrylicBlurBehind : 0,
             Color = alpha | (dark ? 0x101010u : 0xFFFFFFu) };
         var size = Marshal.SizeOf<AccentPolicy>();

@@ -22,22 +22,28 @@ internal sealed partial class BrowserWindow
             StartPoint = new Point(.5, 0), EndPoint = new Point(.5, 1),
             GradientStops =
             {
-                new(dark ? White(48) : White(182), 0),
-                new(dark ? White(32) : White(105), .18),
-                new(dark ? White(34) : White(96), .75),
-                new(dark ? White(46) : White(150), 1)
+                // A thin highlight falls off quickly into a nearly even centre.
+                new(dark ? White(66) : White(194), 0),
+                new(dark ? White(46) : White(151), .06),
+                new(dark ? White(37) : White(105), .19),
+                new(dark ? White(37) : White(100), .78),
+                new(dark ? White(44) : White(134), .92),
+                new(dark ? White(54) : White(155), .96),
+                new(dark ? White(124) : White(208), 1)
             }
         };
         var edge = new LinearGradientBrush
         {
-            // The strongest reflections sit along the horizontal edges.
-            // Keep the short ends dim, especially around the leading icon.
-            StartPoint = new Point(.18, 0), EndPoint = new Point(.82, 1),
+            // Light spans the long edges and fades around both corners.
+            StartPoint = new Point(0, .5), EndPoint = new Point(1, .5),
             GradientStops =
             {
-                new(dark ? White(20) : Black(24), 0), new(White(108), .18),
-                new(dark ? White(16) : Black(27), .38), new(dark ? White(12) : Black(28), .62),
-                new(White(132), .82), new(dark ? White(20) : Black(25), 1)
+                new(dark ? White(32) : Black(38), 0),
+                new(dark ? White(89) : White(153), .08),
+                new(dark ? White(119) : White(231), .35),
+                new(dark ? White(116) : White(225), .72),
+                new(dark ? White(86) : White(148), .93),
+                new(dark ? White(32) : Black(38), 1)
             }
         };
         fill.Freeze();
@@ -47,8 +53,11 @@ internal sealed partial class BrowserWindow
 
     private void PaintLens(Border surface)
     {
-        (surface.Background, surface.BorderBrush) = Design.IsDark(Prefs.Look) ? DarkLens : LightLens;
-        surface.BorderThickness = new Thickness(1 / VisualTreeHelper.GetDpi(this).DpiScaleX);
+        var dark = Design.IsDark(Prefs.Look);
+        var pixel = 1 / VisualTreeHelper.GetDpi(this).DpiScaleX;
+        (surface.Background, surface.BorderBrush) = dark ? DarkLens : LightLens;
+        surface.BorderThickness = new Thickness(pixel);
+        if (surface is LensBorder lens) lens.SetShadow(dark, pixel);
     }
 
     private static TranslateTransform StripOffset(Border selection) =>
@@ -116,4 +125,52 @@ internal sealed partial class BrowserWindow
 
     private static DoubleAnimationBase? LensMotion(double from, double to) =>
         Design.Settle(from, to, liquid: true);
+}
+
+// Paint the contact shadow with the moving selection. An effect on the row
+// would also rasterize the title, icon and controls during the transition.
+internal sealed class LensBorder : Border
+{
+    private static readonly Brush DarkContact = Shadow(52, 200);
+    private static readonly Brush LightContact = Shadow(18, 54);
+    private Pen? contact;
+
+    internal void SetShadow(bool dark, double pixel)
+    {
+        var brush = dark ? DarkContact : LightContact;
+        if (contact?.Brush == brush && contact.Thickness == pixel) return;
+        contact = new Pen(brush, pixel);
+        contact.Freeze();
+        InvalidateVisual();
+    }
+
+    private static Brush Shadow(byte top, byte bottom)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(.5, 0), EndPoint = new Point(.5, 1),
+            GradientStops =
+            {
+                new(Color.FromArgb(top, 0, 0, 0), 0),
+                new(Color.FromArgb(0, 0, 0, 0), .32),
+                new(Color.FromArgb(0, 0, 0, 0), .68),
+                new(Color.FromArgb(bottom, 0, 0, 0), 1)
+            }
+        };
+        brush.Freeze();
+        return brush;
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        if (contact != null && ActualWidth > 0 && ActualHeight > 0)
+        {
+            var pixel = BorderThickness.Top;
+            var radius = CornerRadius.TopLeft;
+            dc.DrawRoundedRectangle(null, contact,
+                new Rect(-pixel / 2, -pixel / 2, ActualWidth + pixel, ActualHeight + pixel),
+                radius + pixel / 2, radius + pixel / 2);
+        }
+        base.OnRender(dc);
+    }
 }
