@@ -90,6 +90,7 @@
     <Compile Include="../../Tests/SearchTests/CapturePageTests.cs" Link="CapturePageTests.cs" />
     <Compile Include="../../Tests/SearchTests/WebmailRoutingTests.cs" Link="WebmailRoutingTests.cs" />
     <Compile Include="../../Tests/SearchTests/FindStageTests.cs" Link="FindStageTests.cs" />
+    <Compile Include="../../Tests/PageFindHarness.cs" Link="PageFindHarness.cs" />
     <Compile Include="../../Tests/SearchTests/PeekStackTests.cs" Link="PeekStackTests.cs" />
     <Compile Include="../../Tests/SearchTests/TabLinksTests.cs" Link="TabLinksTests.cs" />
     <Compile Include="../../Tests/SearchTests/SettingsScrollKeptTests.cs" Link="SettingsScrollKeptTests.cs" />

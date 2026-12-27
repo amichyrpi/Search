@@ -83,10 +83,12 @@ internal static partial class SmokeTest
             ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         var server = Serve(listener, timeout.Token, recovery);
         var findCaptureOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FIND_CAPTURE") == "1";
-        if (findCaptureOnly)
+        var pageFindOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PAGE_FIND") == "1";
+        if (findCaptureOnly || pageFindOnly)
         {
             app.Prefs.Welcomed = true;
-            app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
+            if (findCaptureOnly)
+                app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
         }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS") == "1")
         {
@@ -163,17 +165,28 @@ internal static partial class SmokeTest
         var tabDragOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG") == "1";
         var splitOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SPLIT_VIEW") == "1";
         var tabDragCompleted = false;
+        var findSmokeCompleted = false;
         var window = app.OpenWindow(show: !tabDragOnly && !splitOnly);
         var hoverOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HOVER_POINTER") == "1";
         var styleOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SITE_STYLES") == "1";
         try
         {
+            if (pageFindOnly)
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                await ExercisePageFindHarness(window, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    $"PASS HTML Find in WPF with WebView2 {app.Runtime.BrowserVersionString}.");
+                findSmokeCompleted = true;
+                return;
+            }
             if (findCaptureOnly)
             {
                 timeout.CancelAfter(TimeSpan.FromMinutes(3));
                 await ExerciseFind(window, baseUrl, timeout.Token);
                 await ExerciseFindBar(window, baseUrl, timeout.Token);
                 await ExerciseFindFallback(window, baseUrl, timeout.Token);
+                await ExercisePageFindHarness(window, baseUrl, timeout.Token);
                 // Opt in from a desktop with an empty system clipboard.
                 var clipboard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SYSTEM_CLIPBOARD") == "1";
                 await ExercisePageCapture(app, baseUrl, timeout.Token, checkSystemClipboard: clipboard);
@@ -182,6 +195,7 @@ internal static partial class SmokeTest
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
                     "PASS page Find, native fallback, capture selection, PNG output, PDF export and screenshot watching." +
                     (clipboard ? "\nPASS Windows clipboard bitmap round-trip." : ""));
+                findSmokeCompleted = true;
                 return;
             }
             if (tabDragOnly)
@@ -326,6 +340,7 @@ internal static partial class SmokeTest
             await ExerciseFind(window, baseUrl, timeout.Token);
             await ExerciseFindBar(window, baseUrl, timeout.Token);
             await ExerciseFindFallback(window, baseUrl, timeout.Token);
+            await ExercisePageFindHarness(window, baseUrl, timeout.Token);
             await ExercisePageCapture(app, baseUrl, timeout.Token);
             await ExercisePdfExport(app, baseUrl, timeout.Token);
             await ExerciseFullScreen(app, baseUrl, timeout.Token);
@@ -566,7 +581,7 @@ internal static partial class SmokeTest
             try { await server; }
             catch (OperationCanceledException) { }
             window.CloseRequested();
-            if (hoverOnly || styleOnly || tabDragCompleted || splitOnly || findCaptureOnly) app.Shutdown();
+            if (hoverOnly || styleOnly || tabDragCompleted || splitOnly || findSmokeCompleted) app.Shutdown();
         }
         app.Shutdown();
     }
