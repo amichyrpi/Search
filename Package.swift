@@ -332,7 +332,7 @@ let package = Package(
                       "TabKeysPinsTests.cs", "PinRowCrossTests.cs",
                       "ChromeScrollbars.WindowsTests.cs", "ColumnDrag.WindowsTests.cs", "Design.WindowsTests.cs",
                       "DuskSwitchTests.WindowsTests.cs", "FullScreenHelm.WindowsTests.cs", "Glass.WindowsTests.cs",
-                      "GlassSettings.WindowsTests.cs", "HistoryScopeTests.cs", "LoadingLine.WindowsTests.cs",
+                      "GestureSettings.WindowsTests.cs", "GlassSettings.WindowsTests.cs", "HistoryScopeTests.cs", "LoadingLine.WindowsTests.cs",
                       "MotionSettings.WindowsTests.cs", "NavigationReload.WindowsTests.cs", "Picker.WindowsTests.cs",
                       "PinSleepAppearance.WindowsTests.cs", "QuitConfirmation.WindowsTests.cs", "SelectedAddressTests.cs",
                       "SearchMenu.WindowsTests.cs", "ExtensionStore.WindowsTests.cs", "TabReading.WindowsTests.cs", "TabDrag.WindowsTests.cs", "SiteCard.WindowsTests.cs",
