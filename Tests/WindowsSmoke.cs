@@ -112,6 +112,7 @@ internal static partial class SmokeTest
             await ExerciseTabBar(app, timeout.Token);
             await ExerciseNavigationReload(app, baseUrl, timeout.Token);
             await ExerciseSiteDataReload(app, baseUrl, timeout.Token);
+            await ExerciseBrowserProcess(app, baseUrl, timeout.Token);
             await ExerciseLoadingLine(app, baseUrl, timeout.Token);
             await ExercisePinSleepAppearance(app, baseUrl, timeout.Token);
             await ExerciseTabCloseParity(app, baseUrl, timeout.Token);

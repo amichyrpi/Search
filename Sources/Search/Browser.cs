@@ -473,6 +473,42 @@ internal sealed partial class BrowserWindow : Window
         return target;
     }
 
+    private readonly CrashCount processFailures = new();
+
+    // WebView2 reports one process loss on every controller. Mark all affected
+    // views immediately, then release them outside the COM callback. A new
+    // controller can use the same environment and the same profile.
+    internal void BrowserProcessLost(uint process)
+    {
+        if (closed || app.IsExiting || process == 0) return;
+        var pages = web.Values.Concat(peekStacks.Values.SelectMany(stack => stack))
+            .Where(page => !page.ProcessLost && page.BrowserProcess == process).ToArray();
+        if (pages.Length == 0) return;
+        foreach (var target in pages) target.MarkProcessLost();
+        var retry = processFailures.Another(DateTimeOffset.UtcNow);
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (closed || app.IsExiting) return;
+            searchRequests.Reset();
+            foreach (var profile in settingsProfiles.Keys.ToArray()) _ = ReleaseProfileSettings(profile);
+            if (movie?.Page.ProcessLost == true) LandVideo();
+            foreach (var (id, stack) in peekStacks.ToArray())
+                if (stack.Any(target => target.ProcessLost)) CloseStack(id);
+            foreach (var target in pages)
+            {
+                var tab = target.Tab;
+                if (web.GetValueOrDefault(tab.Id) != target) continue;
+                web.Remove(tab.Id);
+                target.Dispose();
+                tab.Suspended = false;
+                // Background tabs stay dormant until selected. A crash loop
+                // requires explicit input even for visible split panes.
+                if (!retry && browser.Space.Panes.Contains(tab.Id)) GetPage(tab).WaitForReload();
+            }
+            Draw();
+        });
+    }
+
     private TabPage? ActivePage => Active is { } tab && web.TryGetValue(tab.Id, out var target) ? target : null;
     internal LocalMarkdownView? CurrentMarkdown => Active is { } tab ? documents.GetValueOrDefault(tab.Id) : null;
 

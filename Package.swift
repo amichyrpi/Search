@@ -289,7 +289,7 @@ let package = Package(
                       "FrameZoomTests.cs",
                       "OwnPageZoomTests.cs", "PageZoomTests.cs",
                       "InWindowFullScreenTests.cs", "FullScreenEscapeTests.cs",
-                      "DevTools/DevToolsFullTests.cs", "DevTools/DeveloperNetwork.WindowsTests.cs", "ProfilesTests.cs", "Profiles.WindowsTests.cs", "ProfileRemovalTests.cs", "ProfileRemoval.WindowsTests.cs", "SessionCookiesTests.cs", "SiteDataReload.WindowsTests.cs",
+                      "DevTools/DevToolsFullTests.cs", "DevTools/DeveloperNetwork.WindowsTests.cs", "ProfilesTests.cs", "Profiles.WindowsTests.cs", "ProfileRemovalTests.cs", "ProfileRemoval.WindowsTests.cs", "SessionCookiesTests.cs", "SiteDataReload.WindowsTests.cs", "BrowserProcess.WindowsTests.cs",
                       "LinkChooserPanelTests.cs", "LinkChooserTests.cs",
                       "CapturePageTests.cs", "CaptureGeometryTests.cs",
                       "WebmailRoutingTests.cs", "WebmailTests.cs", "BrowserRegistrationTests.cs",

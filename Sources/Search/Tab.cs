@@ -48,7 +48,10 @@ internal sealed partial class TabPage : IDisposable
     internal string Profile { get; }
     internal bool IsPeek { get; private set; }
     internal FrameworkElement View => container;
-    internal CoreWebView2? Core => disposed ? null : control.CoreWebView2;
+    internal uint BrowserProcess { get; private set; }
+    internal bool ProcessLost { get; private set; }
+    internal bool AwaitingReload { get; private set; }
+    internal CoreWebView2? Core => disposed || ProcessLost ? null : control.CoreWebView2;
     internal bool Loading { get; private set; }
     internal (ulong Navigation, double Fraction)? DocumentLoad { get; private set; }
     internal double ReadingProgress { get; private set; }
@@ -95,10 +98,31 @@ internal sealed partial class TabPage : IDisposable
         notice.Visibility = Visibility.Collapsed;
         Design.Use(notice, TextBlock.BackgroundProperty, "Ground");
         container.Children.Add(notice);
-        if (!popup) control.Loaded += async (_, _) => await StartAsync();
+        if (!popup) control.Loaded += async (_, _) =>
+        {
+            if (!AwaitingReload) await StartAsync();
+        };
     }
 
-    internal Task StartAsync() => initialization ??= InitializeAsync();
+    internal void WaitForReload()
+    {
+        AwaitingReload = true;
+        notice.Text = "The browser keeps stopping. Reload this page to try again.";
+        notice.Visibility = Visibility.Visible;
+    }
+
+    internal Task StartAsync()
+    {
+        AwaitingReload = false;
+        return initialization ??= InitializeAsync();
+    }
+
+    internal void MarkProcessLost()
+    {
+        ProcessLost = true;
+        Loading = false;
+        siteDiscovery?.Cancel();
+    }
 
     private async Task InitializeAsync()
     {
@@ -111,6 +135,18 @@ internal sealed partial class TabPage : IDisposable
             options.IsInPrivateModeEnabled = Tab.Private;
             await control.EnsureCoreWebView2Async(app.Runtime, options);
             if (disposed || Core is not { } core) return;
+            BrowserProcess = core.BrowserProcessId;
+            core.ProcessFailed += (_, args) =>
+            {
+                if (disposed || ProcessLost) return;
+                if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                    owner.BrowserProcessLost(BrowserProcess);
+                else if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
+                {
+                    if (!IsPeek) ForgetPlayer();
+                    RendererExited(DateTimeOffset.UtcNow);
+                }
+            };
             core.Settings.AreHostObjectsAllowed = false;
             if (!Tab.Private)
             {
@@ -239,17 +275,6 @@ internal sealed partial class TabPage : IDisposable
             core.WebMessageReceived += InputMessage;
             core.WindowCloseRequested += (_, _) => owner.PageAskedToClose(this);
             core.ContainsFullScreenElementChanged += (_, _) => owner.OnWebFullscreen(this, core.ContainsFullScreenElement);
-            core.ProcessFailed += (_, args) =>
-            {
-                if (disposed) return;
-                if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
-                {
-                    if (!IsPeek) ForgetPlayer();
-                    RendererExited(DateTimeOffset.UtcNow);
-                }
-                else if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
-                    Fail("The page stopped responding. Reload it to try again.");
-            };
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested += ResourceRequested;
@@ -407,7 +432,8 @@ internal sealed partial class TabPage : IDisposable
     {
         pending = url;
         navigateWhenReady = true;
-        if (Core is not null && initialization?.IsCompletedSuccessfully == true) Go(url);
+        if (AwaitingReload) _ = StartAsync();
+        else if (Core is not null && initialization?.IsCompletedSuccessfully == true) Go(url);
     }
 
     internal void AcceptFileDrop(bool enabled)
@@ -853,7 +879,7 @@ internal sealed partial class TabPage : IDisposable
         });
     }
 
-    internal async void Reload() => await ReloadWithDeveloperMode();
+    internal async void Reload() => await ReloadForNavigation(false);
 
     internal async Task ReloadFromOrigin()
     {
