@@ -150,7 +150,7 @@
     ],
     "Sources/Search/TabSwitcher.swift": [
       "Partial",
-      "SwitcherVisuals.WindowsTests.cs exercises five-column and narrow grids, split clipping, small windows, card commands, privacy and focus. Live capture indicators remain untested."
+      "SwitcherVisuals.WindowsTests.cs covers grids, split clipping, small windows, commands, privacy and focus. SleepActivity.WindowsTests.cs verifies switcher detection of a simulated child-frame call. Live hardware remains untested."
     ],
     "Sources/Search/Split.swift": [
       "Partial",
@@ -550,7 +550,7 @@
     ],
     "Sources/Search/Fetching.swift": [
       "Partial",
-      "WindowsDownloadSmoke.cs and DownloadsVisuals.WindowsTests.cs cover folder scope, save dialogs, progress, pause, retry and presentation. Some OS and server paths remain unverified."
+      "Fetching.cs and DownloadLifecycleTests.cs verify interrupted ranged transfers, collisions, exact payloads, native Save dialogs, original sign-ins and Retry after closing a tab. DownloadParity.WindowsTests.cs substitutes a same-volume move for the final Recycle Bin operation."
     ],
     "Tests/SearchTests/DownloadFoldersTests.swift": [
       "Verified",
@@ -561,8 +561,8 @@
       "DownloadTwiceTests.cs and DownloadParity.WindowsTests.cs exercise running and completed duplicates, concurrent transfers of the same URL in separate profiles, POST, missing files, stripped credentials, history clearing and warning defaults."
     ],
     "Tests/SearchTests/DownloadLifecycleTests.swift": [
-      "Partial",
-      "DownloadLifecycleTests.cs and DownloadParity.WindowsTests.cs check pause, retry after closing the source tab, byte integrity, profile isolation, late writes after deletion, progress, history clearing and cancellation. Recovery from interrupted network transfers still differs from WebKit."
+      "Verified",
+      "DownloadLifecycleTests.cs, DownloadParity.WindowsTests.cs, WindowsDownloadSmoke.cs and DownloadLifecycleRulesTests.cs verify WebView2 interruption and ranged recovery, retry and private counts, native Save dialog fallback, saved PDF privacy, cancellation, source menus, history clearing, profile cleanup and reduced motion."
     ],
     "Tests/SearchTests/DownloadsOpeningTests.swift": [
       "Verified",
@@ -1962,7 +1962,7 @@
     ],
     "Sources/DevToolsFull/DeveloperNetworkTools.swift": [
       "Partial",
-      "DeveloperNetworkTools.cs and DevToolsFullTests.cs cover part of the panel. Redirect hops, early and late header events, 304 responses, failures and clear during redirect."
+      "DeveloperNetworkTools.cs, DevToolsFullTests.cs and DeveloperNetwork.WindowsTests.cs cover redirects, early and late header events, caching, failed requests, clearing and bounded live WebSocket and EventSource recordings. The full Network panel remains incomplete."
     ],
     "Sources/DevToolsFull/DeveloperNetworkView.swift": [
       "Partial",
@@ -2286,7 +2286,7 @@
     ],
     "Sources/Search/MovePicked.swift": [
       "Partial",
-      "Browser.TabActions.cs, PinDrop.cs and TabCloseParity.WindowsTests.cs exercise moving selections, folders and undo. Mixed-monitor transfers remain unverified."
+      "TabCloseParityTests.cs and TabDrag.WindowsTests.cs cover ordered selection moves, grouping and undo, filing loose web tabs into pin folders, and live cross-window transfers. Mixed-monitor behavior and the global undo stack across windows remain unverified."
     ],
     "Tests/SearchTests/TabSelectionTests.swift": [
       "Partial",
@@ -2474,7 +2474,7 @@
     ],
     "Sources/DevToolsFull/DeveloperNetworkFormats.swift": [
       "Partial",
-      "DeveloperNetworkFormats.cs, DevToolsFullTests.cs and DeveloperNetwork.WindowsTests.cs exercise HAR import, sanitized export and on-demand live POST copies. Multipart uploads, WebSocket frames and EventSource frames remain."
+      "DeveloperNetworkFormats.cs, DevToolsFullTests.cs and DeveloperNetwork.WindowsTests.cs verify HAR import, sanitized export without stream contents, optional WebSocket and EventSource messages and live POST copies. Multipart copies remain."
     ],
     "Sources/DevToolsFull/DeveloperNetworkResponseView.swift": [
       "Partial",
@@ -2483,6 +2483,34 @@
     "Sources/Search/NameFieldKeys.swift": [
       "Partial",
       "Browser.TabCommands.cs and PinFolderViews.cs share rename focus handling. TabRenameTests.WindowsTests.cs checks transient focus loss, caret preservation, editing and cancellation. FolderHeading.WindowsTests.cs checks F2, Escape and Enter. Native activation timing remains."
+    ],
+    "Sources/Search/CaptureSign.swift": [
+      "Partial",
+      "Sleep.Windows.cs reports live stream types from each document. SideIcons.cs and SleepActivity.WindowsTests.cs cover camera and microphone dots, frame teardown, screen sharing and cloned tracks with synthetic streams. Native pause controls, physical capture and the system-wide recording panel remain."
+    ],
+    "Sources/Search/RecordingIndicator.swift": [
+      "Partial",
+      "Sleep.Windows.cs reports live stream types from each document. SideIcons.cs and SleepActivity.WindowsTests.cs cover camera and microphone dots, frame teardown, screen sharing and cloned tracks with synthetic streams. Native pause controls, physical capture and the system-wide recording panel remain."
+    ],
+    "Tests/SearchTests/TabCaptureTests.swift": [
+      "Partial",
+      "Sleep.Windows.cs reports live stream types from each document. SideIcons.cs and SleepActivity.WindowsTests.cs cover camera and microphone dots, frame teardown, screen sharing and cloned tracks with synthetic streams. Native pause controls, physical capture and the system-wide recording panel remain."
+    ],
+    "Sources/DevToolsFull/DeveloperNetworkPanes.swift": [
+      "Partial",
+      "DeveloperNetworkMessages.Windows.cs and DeveloperNetwork.WindowsTests.cs exercise live WebSocket text and binary messages, EventSource fields, filtering and clearing in the dock. Other panel and script behavior remains."
+    ],
+    "Sources/DevToolsFull/DevToolsScripts.swift": [
+      "Partial",
+      "DeveloperNetworkMessages.Windows.cs and DeveloperNetwork.WindowsTests.cs exercise live WebSocket text and binary messages, EventSource fields, filtering and clearing in the dock. Other panel and script behavior remains."
+    ],
+    "Tests/SearchTests/MovePickedTests.swift": [
+      "Verified",
+      "TabCloseParityTests.cs and TabDrag.WindowsTests.cs cover existing and new groups, order, undo and invalidation, pinning loose selections into folders, selected and unselected drags between windows and multi-tab tear-off in both layouts."
+    ],
+    "Tests/SearchTests/SidePanelPrivacyTests.swift": [
+      "Partial",
+      "ExtensionPopupSizingTests.cs exercises a real WebView2 extension panel held behind a private tab and restored with its live state when the tab closes. Windows keeps extensions out of private tabs. Per-extension private exceptions remain unavailable."
     ]
   },
   "settings": {
@@ -2884,7 +2912,7 @@
     ],
     "privacy.clickIDs": [
       "Partial",
-      "Tracking.Windows.cs and ConsumerPrivacy.WindowsTests.cs exercise all 27 Windows click-ID rules with removal on and off, signed links, escaping and fragments. The Apple feed is unavailable. An existing panel adopts changes on navigation instead of creation."
+      "ConsumerPrivacy.WindowsTests.cs checks 27 Windows click-ID rules, signed links, escaping and fragments, real settings toggles, deferred and site-opened tabs, and the website panel preference snapshot until reopening. Apple's live WebPrivacy list is unavailable."
     ],
     "privacy.gpc": [
       "Partial",
@@ -3686,7 +3714,7 @@
     ],
     "Tab switching, naming, and moving": [
       "Partial",
-      "DuplicateTabHistoryTests.WindowsTests.cs covers independent Back and Forward history, private stores and sleeping sources. TabDrag.WindowsTests.cs exercises pane transfers, reordering and tear-offs. The switcher supports grid navigation, separate small windows, split previews, close, mute and reload. Mixed-monitor transfers and group moves remain."
+      "DuplicateTabHistoryTests.WindowsTests.cs covers independent Back and Forward history, private stores and sleeping sources. TabDrag.WindowsTests.cs exercises pane transfers, reordering, selected-tab batches and live tear-offs in both layouts. The switcher supports grid navigation, separate small windows, split previews, close, mute and reload. Mixed-monitor transfers and group moves remain."
     ],
     "Pins, folders, and tab groups": [
       "Partial",
@@ -3729,8 +3757,8 @@
       "AddressTests.cs covers international names, malformed inputs, signed queries and escapes. PasteAndGo.WindowsTests.cs and AddressDragOutTests.WindowsTests.cs exercise native clipboard and OLE data. Navigation tracking coverage remains partial."
     ],
     "Downloads and progress controls": [
-      "Partial",
-      "Desktop fixtures cover concurrent transfers, pause, cancellation, retry, replacement, duplicate prompts, floating cards and native file drops. Recycle Bin calls use a test destination. Shell dialogs and interrupted transfers still need verification."
+      "Verified",
+      "DownloadLifecycleTests.cs, DownloadParity.WindowsTests.cs, DownloadsVisuals.WindowsTests.cs and WindowsDownloadSmoke.cs cover WebView2 transfers, progress, concurrent downloads, interruptions, byte-checked resume, retry, collisions, private history, native Save dialogs, floating cards and file drops. Replacement tests use a fixture move for the shell recycling step."
     ],
     "Local Markdown editing and preview": [
       "Verified",
@@ -3778,7 +3806,7 @@
     ],
     "Extension toolbar, popup and side panel": [
       "Partial",
-      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup and panel resizing. Dynamic action and panel changes remain."
+      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Dynamic action and panel changes remain."
     ],
     "Extension APIs and native host integration": [
       "Partial",
@@ -3794,7 +3822,7 @@
     ],
     "Developer Tools Lite, Full and their tests": [
       "Partial",
-      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete."
+      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete."
     ],
     "Settings and spaces file transfer": [
       "Verified",

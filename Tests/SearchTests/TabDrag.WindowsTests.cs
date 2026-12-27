@@ -39,6 +39,7 @@ internal static partial class SmokeTest
                 }
                 await StageSplit();
                 await StageAcrossWindows();
+                await PickedAcrossWindows();
                 await TearOff(pinless: false);
                 await TearOff(pinless: true);
             }
@@ -175,6 +176,53 @@ internal static partial class SmokeTest
             }
             finally
             {
+                destination.CloseRequested();
+                source.CloseRequested();
+            }
+        }
+
+        async Task PickedAcrossWindows()
+        {
+            var a = new Tab { Name = "Picked first", Url = origin + "/picked-a" };
+            var b = new Tab { Name = "Left alone" };
+            var c = new Tab { Name = "Picked last", Url = origin + "/picked-c" };
+            var single = new Tab { Name = "Unpicked" };
+            var target = new Tab { Name = "Existing tab" };
+            var space = new Workspace { Tabs = [a, b, c, single], ActiveId = a.Id };
+            var other = new Workspace { Tabs = [target], ActiveId = target.Id };
+            var source = Present(space);
+            var destination = Present(other, offset: 280);
+            BrowserWindow? torn = null;
+            try
+            {
+                var page = source.GetPage(a);
+                await WaitFor(page, "/picked-a", token);
+                await page.Execute("window.pickedValue = 73");
+                source.ExtendDragSelection(c);
+                await Idle(destination, token);
+                var point = destination.DragStagePoint(.95, .5);
+                Drag(source, single, route => { route.Over(destination, point); route.Release(); });
+                Check(other.Tabs.SequenceEqual([target, single]), "An unselected tab moves alone.");
+                await Idle(source, token);
+                Drag(source, c, route => { route.Over(destination, point); route.Release(); });
+                Check(other.Tabs.SequenceEqual([target, single, a, c]) && space.Tabs.SequenceEqual([b]) &&
+                    destination.Active == c, "Dragging the last picked tab preserves selection order and leaves unpicked tabs behind.");
+                Check(destination.GetPage(a) == page && await page.Execute("window.pickedValue") == "73",
+                    "An inactive member of a drag keeps its live page.");
+                await WaitFor(destination.GetPage(c), "/picked-c", token);
+                destination.ExtendDragSelection(a);
+                await Idle(destination, token);
+                var existing = app.TwinWindows.ToArray();
+                var outside = new ScreenPoint(Forms.SystemInformation.VirtualScreen.Right + 30, 50);
+                Drag(destination, a, route => { route.Over(null, outside); route.Release(); });
+                torn = app.TwinWindows.Except(existing).Single();
+                Check(torn.TwinSpace.Tabs.SequenceEqual([a, c]) && torn.Active == a &&
+                    other.Tabs.SequenceEqual([target, single]) && torn.GetPage(a) == page &&
+                    await page.Execute("window.pickedValue") == "73", "Selected tabs tear off into a single new window.");
+            }
+            finally
+            {
+                torn?.CloseRequested();
                 destination.CloseRequested();
                 source.CloseRequested();
             }
@@ -505,6 +553,12 @@ internal static partial class SmokeTest
 
 internal sealed partial class BrowserWindow
 {
+    internal void ExtendDragSelection(Tab tab)
+    {
+        browser.ExtendSelection(tab, range: false);
+        DrawChrome();
+    }
+
     internal static bool? DragInsertionOn(FrameworkElement row) =>
         AdornerLayer.GetAdornerLayer(row)?.GetAdorners(row)?.OfType<TabInsertionAdorner>().SingleOrDefault()?.Placement.After;
 

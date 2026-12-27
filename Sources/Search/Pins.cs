@@ -183,7 +183,7 @@ internal sealed partial class BrowserWindow
         var selected = active || live != null && browser.Selection.Contains(live.Id);
         if (!selected && !PinSquareColours && PinLooksAsleep(shown)) mark.Opacity = .45;
         var badge = WithUnreadBadge(shown, mark);
-        FrameworkElement icon = OpeningIcons && Prefs.OpenedIconPills ? badge : WithSpeaker(shown, badge, true);
+        FrameworkElement icon = WithActivity(shown, badge, true, OpeningIcons && Prefs.OpenedIconPills);
         if (unit.Count > 1)
         {
             var panes = new System.Windows.Controls.Primitives.UniformGrid { Rows = unit.Count > 2 ? 2 : 1, Columns = 2 };
@@ -343,6 +343,7 @@ internal sealed partial class BrowserWindow
                 Add(split ? "Pin Split View" : "Pin tab", () => SetPins(single, pinned: true)).IsEnabled = canPin;
                 if (Prefs.ShowsPinRows && !split)
                     Add("Pin as Row", () => SetPins(single, pinned: true, listed: true)).IsEnabled = canPin;
+                if (browser.CanFilePinRows(single)) AddFolderCommands(single, "New Folder");
             }
             else if (tab.Pinned)
             {
@@ -385,7 +386,11 @@ internal sealed partial class BrowserWindow
         {
             Add($"Unpin {picked.Length} Tabs", () => SetPins(picked, pinned: false));
         }
-        if (browser.CanFilePinRows(picked)) AddFolderCommands(picked, $"New Folder with {picked.Length} Pins");
+        if (browser.CanFilePinRows(picked))
+        {
+            var noun = picked.All(item => item.IsPin) ? "Pins" : "Tabs";
+            AddFolderCommands(picked, $"New Folder with {picked.Length} {noun}");
+        }
 
         void AddFolderCommands(Tab[] tabs, string name)
         {

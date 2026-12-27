@@ -140,7 +140,7 @@ internal sealed partial class BrowserWindow
 
     private bool ReopenLastEdit()
     {
-        if (!Prefs.UndoReopensTab || closed || PrivateWindow || Transient || peek != null || extensionPanel != null ||
+        if (!Prefs.UndoReopensTab || closed || PrivateWindow || Transient || peek != null || ExtensionPanelVisible ||
             spreadSurface != null || findTerm != null || HasFloatingDownloads ||
             overlay.Visibility == Visibility.Visible && !(address is { Text.Length: 0 } && Active?.Url == Address.Blank))
             return false;
@@ -195,7 +195,7 @@ internal sealed partial class BrowserWindow
             if (keep) return;
         }
         if (peek != null) { DismissPeek(); return; }
-        if (extensionPanel != null) { CloseExtensionPanel(); return; }
+        if (ExtensionPanelVisible) { CloseExtensionPanel(); return; }
         if (Active is not { } tab) return;
         if (browser.Selection.Count != 0)
         {

@@ -33,7 +33,8 @@ internal sealed partial class BrowserWindow
 
     internal BrowserWindow? MoveToWindow(Tab tab, System.Drawing.Point? drop = null, bool show = true)
     {
-        if (!CanTransferTab(tab)) return null;
+        Tab[] moving = drop == null ? [tab] : browser.WindowDragTabs(tab);
+        if (!moving.All(CanTransferTab) || drop != null && !moving.SequenceEqual(browser.WindowDragTabs(tab))) return null;
         if (drop == null && OpenTwinInNewWindow(tab, drop, show) is { } twinWindow) return twinWindow;
         var record = browser.NewWindowRecord(tab, !Transient && !little);
         if (tab.IsPin) record.Pinless = false;
@@ -48,16 +49,16 @@ internal sealed partial class BrowserWindow
             window.WindowStartupLocation = WindowStartupLocation.Manual;
             window.SourceInitialized += (_, _) => window.PlaceAtDrop(location);
         }
-        if (!TransferTabPage(tab, window))
+        if (!TransferTabPages(moving, window))
         {
             window.browser.Space.Tabs.Clear();
             window.browser.Space.ActiveId = null;
             window.CloseRequested();
             return null;
         }
-        DetachMovedTab(tab, leaveBlank: drop != null);
+        DetachMovedTabs(moving, leaveBlank: drop != null);
         window.browser.Space.Tabs.Remove(placeholder);
-        window.AcceptMovedTab(tab, window.browser.Space.Tabs.Count, group: null, fromDrag: drop != null);
+        window.AcceptMovedTabs(moving, tab, window.browser.Space.Tabs.Count, group: null, fromDrag: drop != null);
         if (show)
         {
             window.Show();

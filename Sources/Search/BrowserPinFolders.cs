@@ -58,15 +58,15 @@ public sealed partial class Browser
     }
 
     public bool CanFilePinRows(Tab[] tabs) => prefs.PinFolders && prefs.ShowsPinRows && tabs.Length > 0 &&
-        tabs.All(tab => Space.Tabs.Contains(tab) && tab.Pinned && tab.PinnedAsRow && !tab.Private &&
-            tab.SharedPinUrl is null && SplitOf(tab) == null);
+        tabs.All(tab => Space.Tabs.Contains(tab) && !tab.Private && tab.SharedPinUrl is null &&
+            (tab.Pinned ? tab.PinnedAsRow : IsPinWebPage(tab)) && SplitOf(tab) == null);
 
     public bool FilePinRows(Tab[] tabs, TabGroup? folder)
     {
         if (!CanFilePinRows(tabs) || folder != null && (!folder.PinFolder || folder.IsLive || !Space.Groups.Contains(folder)))
             return false;
         var group = folder?.Id;
-        if (tabs.All(tab => tab.GroupId == group)) return false;
+        if (folder == null && tabs.Any(tab => !tab.Pinned) || tabs.All(tab => tab.GroupId == group)) return false;
         FilePinRows(tabs, group, MoveScene.Capture(Space));
         return true;
     }
@@ -84,10 +84,12 @@ public sealed partial class Browser
 
     private void FilePinRows(Tab[] tabs, Guid? group, MoveScene before)
     {
+        var previous = tabs.Select(tab => tab.GroupId).ToArray();
         Space.Tabs.RemoveAll(tabs.Contains);
         var end = Space.Tabs.FindLastIndex(tab => tab.Pinned && tab.PinnedAsRow && tab.GroupId == group);
         if (end < 0) end = Space.Tabs.FindLastIndex(tab => tab.IsPin);
-        foreach (var tab in tabs) tab.GroupId = group;
+        foreach (var tab in tabs) tab.SetPin(true, row: true, group);
+        RemoveEmptyGroups(previous);
         Space.Tabs.InsertRange(end + 1, tabs);
         RememberTabMove(before);
     }

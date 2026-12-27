@@ -45,7 +45,8 @@ internal sealed partial class BrowserWindow
     private static readonly ConditionalWeakTable<ExtensionEntry, Dictionary<(bool Action, int Pixels), BitmapSource?>> extensionArtwork = new();
 
     internal ExtensionCatalog CurrentExtensions => app.ExtensionLibrary(CurrentProfile, CurrentSignInStore);
-    internal bool ExtensionsAvailable => !closed && !PrivateWindow && !Transient && !ProxyWindows.Active && Active?.Private != true;
+    private bool RegularExtensionHost => !closed && !PrivateWindow && !Transient && !ProxyWindows.Active;
+    internal bool ExtensionsAvailable => RegularExtensionHost && Active?.Private != true;
     private bool ExtensionButtonsVisible => ExtensionsAvailable && peek?.Tab.Private != true;
     private bool AddressInColumn => ExtensionsAtAddress.Offered(Prefs, icons || OpeningIcons);
     private bool PinnedAtAddress => ExtensionsAtAddress.Shown(Prefs, icons || OpeningIcons) && ExtensionButtonsVisible;

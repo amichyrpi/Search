@@ -57,6 +57,8 @@ internal static partial class SmokeTest
             CheckDownloadMark(root.FullName);
             await WaitFor(firstPage, "/page", token);
             await WaitFor(secondPage, "/page", token);
+            firstPage.Core!.Profile.DefaultDownloadFolderPath = root.FullName;
+            secondPage.Core!.Profile.DefaultDownloadFolderPath = root.FullName;
             StartDownload(firstPage, origin, "/shared.bin");
             var firstTransfer = await Receiving(firstProfile, "/shared.bin");
             StartDownload(secondPage, origin, "/shared.bin");

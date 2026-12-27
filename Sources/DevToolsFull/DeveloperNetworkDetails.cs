@@ -28,6 +28,8 @@ public static class DeveloperNetworkDetails
         if (!string.IsNullOrEmpty(request.Initiator)) text.AppendLine("Initiator: " + request.Initiator);
         if (request.Cached) text.AppendLine("Served from cache");
         if (request.FromServiceWorker) text.AppendLine("Served by a service worker");
+        if (request.Type == "WebSocket" || request.IsEventSource)
+            text.AppendLine($"Messages: {request.Messages.Total} (select Messages to inspect)");
         AppendHeaders("Response headers", request.ResponseHeaders);
         AppendHeaders("Request headers", request.RequestHeaders);
         foreach (var section in DeveloperNetworkTiming.Phases(request).GroupBy(p => p.Section))

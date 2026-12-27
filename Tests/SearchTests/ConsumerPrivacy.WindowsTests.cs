@@ -170,10 +170,18 @@ internal static partial class SmokeTest
                 "An already loaded website panel keeps its request header until its next navigation.");
             await PanelFrameSignal(panelCore, enabled: false);
             await panelCore.ExecuteScriptAsync("location.href = '/privacy-panel" + decorated + "'");
-            Check(ReferenceEquals(panelCore, await WaitPanel("/privacy-panel" + cleaned)),
-                "A privacy preference change keeps the same website panel.");
+            Check(ReferenceEquals(panelCore, await WaitPanel("/privacy-panel" + decorated)) &&
+                received.Contains("/privacy-panel" + decorated),
+                "A panel created with click removal off keeps its configuration on later navigations.");
             Check(await panelCore.ExecuteScriptAsync("privacyRequest.gpc === '1' && privacyOnLoad === true") == "true",
-                "An open website panel takes the updated privacy preferences on its next navigation.");
+                "An open website panel takes the updated GPC preference on its next navigation.");
+
+            Check(window.CloseWebPanel(), "The original website panel closes.");
+            window.ShowWebPanel(tab);
+            var reopened = await WaitPanel("/privacy-off" + cleaned);
+            Check(!ReferenceEquals(panelCore, reopened) && received.Contains("/privacy-off" + cleaned),
+                "A newly created panel removes click IDs on its initial request using the current preference.");
+            panelCore = reopened;
             prefs.GlobalPrivacyControl = prefs.StripTracking = false;
             window.RefreshPreferences();
             await PanelFrameSignal(panelCore, enabled: true);
@@ -183,6 +191,14 @@ internal static partial class SmokeTest
             await CheckPanelScript(panelCore, "window.privacyOnLoad === false && window.privacyRequest?.gpc === ''",
                 "Reloading the open panel uses the current preference for both the header and the first script.");
             await PanelFrameSignal(panelCore, enabled: false);
+            await panelCore.ExecuteScriptAsync("location.href = '/privacy-panel-after-toggle" + decorated + "#anchor'");
+            Check(ReferenceEquals(panelCore, await WaitPanel("/privacy-panel-after-toggle" + cleaned + "#anchor")) &&
+                received.Contains("/privacy-panel-after-toggle" + cleaned) && !received.Contains("/privacy-panel-after-toggle" + decorated),
+                "A panel created with click removal on keeps stripping after the preference is turned off.");
+            await CheckPanelScript(panelCore, "window.privacyOnLoad === false && window.privacyRequest?.gpc === ''",
+                "Click filtering in a panel is independent of its live GPC preference.");
+
+            await CheckNewTabClickFiltering();
 
             var privateTab = window.OpenTab(origin + "/privacy-private" + decorated, isPrivate: true);
             var privatePage = window.GetPage(privateTab);
@@ -277,6 +293,64 @@ internal static partial class SmokeTest
             // Finish every phase before reporting a late shared worker so a
             // failed run still identifies each affected script and preference.
             Check(delayedStarts.Count == 0, "Shared workers ran before GPC installation: " + string.Join(", ", delayedStarts));
+
+            async Task CheckNewTabClickFiltering()
+            {
+                async Task SetClickRemoval(bool enabled)
+                {
+                    window.ShowSettingsCategory("Privacy");
+                    await Idle(window, token);
+                    var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+                    var toggle = VisualChildren(settings).OfType<CheckBox>().Single(box =>
+                        System.Windows.Automation.AutomationProperties.GetName(box) == "Remove click trackers from links");
+                    Check(toggle.IsEnabled && toggle.IsChecked == !enabled, "The Privacy switch reflects the saved selection.");
+                    toggle.IsChecked = enabled;
+                    toggle.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                    await Idle(window, token);
+                    Check(prefs.StripTracking == enabled && !prefs.GlobalPrivacyControl,
+                        "The Settings switch only changes click-ID removal.");
+                }
+
+                var lazy = prefs.LazyTabs;
+                try
+                {
+                    prefs.LazyTabs = true;
+                    var waiting = window.OpenPageLink(tab, new Uri(origin + "/privacy-deferred" + decorated + "#anchor"),
+                        foreground: false, controlClick: false);
+                    Check(waiting.Waiting && !window.HasLivePage(waiting) && !received.Contains("/privacy-deferred" + decorated),
+                        "A background link waits without an initial request while click removal is disabled.");
+                    await SetClickRemoval(true);
+                    window.Select(waiting, focus: false);
+                    var awake = window.GetPage(waiting);
+                    await WaitFor(awake, "/privacy-deferred" + cleaned + "#anchor", token);
+                    Check(received.Contains("/privacy-deferred" + cleaned) && !received.Contains("/privacy-deferred" + decorated),
+                        "A waiting tab reads the current click-removal switch when its WebView is created.");
+
+                    var expression = "void window.open('/privacy-child" + decorated + "#anchor', '_blank')";
+                    await awake.Core!.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                        JsonSerializer.Serialize(new { expression, userGesture = true })).WaitAsync(token);
+                    var child = await Poll(() => window.Active != waiting ? window.Active : null, token,
+                        "The site did not open a child tab.");
+                    var childPage = window.GetPage(child);
+                    await WaitFor(childPage, "/privacy-child" + cleaned + "#anchor", token);
+                    Check(await childPage.Execute("window.opener !== null && privacyRequest.gpc === ''") == "true" &&
+                        received.Contains("/privacy-child" + cleaned) && !received.Contains("/privacy-child" + decorated),
+                        "A script-opened tab keeps its opener and strips click IDs before the first request with GPC off.");
+                    await SetClickRemoval(false);
+                    window.Select(child, focus: false);
+                    await childPage.Execute("location.href = '/privacy-child-off" + decorated + "'");
+                    await WaitFor(childPage, "/privacy-child-off" + decorated, token);
+                    Check(received.Contains("/privacy-child-off" + decorated),
+                        "A tab opened by a site follows the changed switch on its next navigation.");
+                }
+                finally
+                {
+                    prefs.LazyTabs = lazy;
+                    prefs.StripTracking = false;
+                    window.Select(tab, focus: false);
+                    window.RefreshPreferences();
+                }
+            }
 
             async Task WorkerSignals(TabPage checkedPage, string phase, bool documentEnabled, bool profileEnabled,
                 bool reuseDedicated = false)

@@ -1084,7 +1084,7 @@ internal sealed partial class BrowserWindow
         var liquidRow = sidebarRow && tab == Active && UseLiquidTab(pinned && !listedTile);
         var titleActive = sidebarRow ? live : selected;
         var iconPill = openedIcon && Prefs.OpenedIconPills;
-        var mark = iconPill ? badge : WithSpeaker(tab, badge, pinned || compact || openedIcon);
+        var mark = WithActivity(tab, badge, pinned || compact || openedIcon, iconPill);
         var pageLoading = web.GetValueOrDefault(tab.Id)?.Loading == true;
         if (compact && icons && !pinned && pageLoading) mark = SidebarLoadingRing();
         if ((compact || openedIcon) && tab.Popups.Requests.Count > 0)

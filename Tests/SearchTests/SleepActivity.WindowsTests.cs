@@ -1,4 +1,12 @@
+using System.Windows.Automation;
+
 namespace Search.Windows;
+
+internal sealed partial class TabPage
+{
+    internal string CaptureFixturePrefix => sleepProbe + ":capture:";
+}
+
 
 internal static partial class SmokeTest
 {
@@ -26,6 +34,7 @@ internal static partial class SmokeTest
             for (var attempt = 0; attempt < 60 && await page.Execute(frameLoaded) != "true"; attempt++)
                 await Task.Delay(20, token);
             Check(await page.Execute(frameLoaded) == "true", "The call fixture frame loaded.");
+            await CheckCaptureBadge(window, page, tab, token);
             var idle = page.SleepState;
             await page.Execute("""
                 (() => {
@@ -39,6 +48,7 @@ internal static partial class SmokeTest
                 })()
                 """);
             await Poll(() => page.SleepState != idle ? page : null, token, "The iframe reported its new activity.");
+            Check((await page.ReadSwitcherState(false)).Recording, "The switcher recognises a silent child-frame call.");
             Check(page.SleepDocument == idle.Navigation, "A call invalidates the sleep check within the same document.");
             Check(await window.PutToSleep(tab, manual: true, leaveFront: true) == "on a call" && window.Active == tab,
                 "Putting the front tab to sleep keeps a silent child-frame call in front.");
@@ -81,11 +91,40 @@ internal static partial class SmokeTest
         }
     }
 
+    private static async Task CheckCaptureBadge(BrowserWindow window, TabPage page, Tab tab, CancellationToken token)
+    {
+        Border? Badge() => VisualChildren(window).OfType<Border>().FirstOrDefault(b =>
+            AutomationProperties.GetAutomationId(b) == "TabCaptureIndicator-" + tab.Id);
+        var prefix = page.CaptureFixturePrefix;
+        await page.Execute($$"""
+            window.chrome.webview.postMessage("{{prefix}}1");
+            const recorder = document.createElement('iframe');
+            recorder.id = 'recorder';
+            recorder.srcdoc = '<script>window.chrome.webview.postMessage("{{prefix}}2");</script>';
+            document.body.append(recorder);
+            """);
+        await Poll(() => tab.Capture == (CaptureDevices.Camera | CaptureDevices.Microphone) ? page : null,
+            token, "Two documents reported simultaneous live streams.");
+        await Idle(window, token);
+        Check(Badge() is { IsVisible: true, ActualWidth: 6 } green && green.Background == Brushes.LimeGreen,
+            "The live camera dot takes priority when the microphone is in use.");
+        await page.Execute($"window.chrome.webview.postMessage('{prefix}0')");
+        await Poll(() => tab.Capture == CaptureDevices.Microphone ? page : null, token, "Child stream survives the main stream.");
+        Check(Badge() is { IsVisible: true } amber && amber.Background == Brushes.Orange,
+            "The microphone dot stays visible when the camera stops.");
+        await page.Execute("document.getElementById('recorder').remove()");
+        await Poll(() => tab.Capture == CaptureDevices.None ? page : null, token, "Frame teardown clears the last stream.");
+        Check(Badge()?.Visibility == Visibility.Collapsed, "The dot disappears after the last stream.");
+        await page.Execute($"window.chrome.webview.postMessage('{prefix}8')");
+        Check(tab.Capture == CaptureDevices.None, "Unknown stream bits are ignored.");
+    }
+
     private static async Task CheckSyntheticCapture(TabPage page)
     {
         var result = await page.Execute($$"""
             (() => {
               class Track extends EventTarget {
+                kind = 'video';
                 readyState = 'live';
                 enabled = false;
                 stop() { this.readyState = 'ended'; }
@@ -100,7 +139,11 @@ internal static partial class SmokeTest
                 }
                 getDisplayMedia() { return {then: resolve => resolve({getTracks: () => [screen]})}; }
               }
-              const globalThis = { __officeDrafts: () => false, MediaDevices: Devices, MediaStreamTrack: Track };
+              const events = [];
+              const chrome = {webview:{postMessage: m => {
+                if (m.startsWith('sleepFixture:capture:')) events.push(Number(m.split(':')[2]));
+              } } };
+              const globalThis = { chrome, __officeDrafts: () => false, MediaDevices: Devices, MediaStreamTrack: Track };
               {{TabPage.SleepProbeScript("sleepFixture")}}
               const devices = new Devices(), device = new Track(), screen = new Track();
               const reason = () => globalThis.sleepFixture()[1];
@@ -113,6 +156,11 @@ internal static partial class SmokeTest
               result.push(reason());
               devices.complete({getTracks: () => [device]});
               result.push(reason());
+              const mic = new Track();
+              mic.kind = 'audio';
+              devices.getUserMedia();
+              devices.complete({getTracks: () => [mic]});
+              mic.stop();
               const clone = device.clone();
               device.stop();
               result.push(reason());
@@ -123,10 +171,10 @@ internal static partial class SmokeTest
               screen.readyState = 'ended';
               screen.dispatchEvent(new Event('ended'));
               result.push(reason());
-              return result;
+              return [...result,events];
             })()
             """);
-        Check(result == """["a question waiting",null,"a question waiting","on a call","on a call",null,"recording the screen",null]""",
+        Check(result == """["a question waiting",null,"a question waiting","on a call","on a call",null,"recording the screen",null,[1,3,1,0,4,0]]""",
             "Only pending and live capture, including muted and cloned tracks, protect the tab.");
     }
 }

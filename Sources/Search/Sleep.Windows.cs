@@ -46,6 +46,7 @@ internal sealed partial class TabPage
     private bool retryingWake;
     private bool wakeForActivity;
     private ulong sleepRevision;
+    private readonly Dictionary<object, CaptureDevices> captureSources = [];
     private readonly string sleepProbe = "__searchCanRest" + Guid.NewGuid().ToString("N");
     private const string WakeFailure = "Search couldn't wake this tab. Try selecting it again or reload the page.";
 
@@ -57,6 +58,7 @@ internal sealed partial class TabPage
         var drafts = PageDrafts.Script.Replace("window.webkit.messageHandlers.officeDrafts.postMessage(true);", "void 0;",
             StringComparison.Ordinal);
         core.WebMessageReceived += SleepActivityChanged;
+        core.ContentLoading += (_, _) => ResetCapture();
         core.FrameCreated += WatchSleepFrame;
         // The native event is an immediate invalidation when a picker opens.
         // The probe tracks the resulting request and stream through their end.
@@ -70,11 +72,28 @@ internal sealed partial class TabPage
     {
         var frame = args.Frame;
         sleepRevision++;
-        frame.ContentLoading += (_, _) => sleepRevision++;
-        frame.Destroyed += (_, _) => sleepRevision++;
+        frame.ContentLoading += (_, _) => ResetCapture(frame);
+        frame.Destroyed += (_, _) => ResetCapture(frame);
         frame.WebMessageReceived += SleepActivityChanged;
         try { frame.FrameCreated += WatchSleepFrame; }
         catch (Exception error) when (error is COMException or InvalidOperationException or NotImplementedException) { }
+    }
+
+    // A child frame ending its stream must not clear a sibling's indicator.
+    private void ResetCapture(CoreWebView2Frame? frame = null)
+    {
+        if (disposed) return;
+        sleepRevision++;
+        if (frame == null) captureSources.Clear();
+        else if (!captureSources.Remove(frame)) return;
+        RefreshCapture();
+    }
+
+    private void RefreshCapture()
+    {
+        var devices = CaptureDevices.None;
+        foreach (var value in captureSources.Values) devices |= value;
+        Tab.Capture = devices;
     }
 
     private void SleepActivityChanged(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -85,6 +104,18 @@ internal sealed partial class TabPage
         if (message == $"\"{sleepProbe}:close-undo\"" || message == $"\"{sleepProbe}:close-undo-cancel\"")
         {
             owner.CloseUndoFromPage(this, message == $"\"{sleepProbe}:close-undo\"");
+            return;
+        }
+        var suffix = message.AsSpan(1 + sleepProbe.Length);
+        const string prefix = ":capture:";
+        if (suffix.Length == prefix.Length + 2 && suffix.StartsWith(prefix, StringComparison.Ordinal) &&
+            suffix[^2] is >= '0' and <= '7' && suffix[^1] == '"')
+        {
+            object source = sender is CoreWebView2Frame frame ? frame : this;
+            var devices = (CaptureDevices)(suffix[^2] - '0');
+            if (devices == CaptureDevices.None) captureSources.Remove(source);
+            else captureSources[source] = devices;
+            RefreshCapture();
             return;
         }
         var active = message == $"\"{sleepProbe}:busy\"";
@@ -101,15 +132,24 @@ internal sealed partial class TabPage
               const draft = globalThis.__officeDrafts;
               const post = globalThis.chrome?.webview?.postMessage?.bind(globalThis.chrome.webview);
               const tracks = new Set(), sources = new WeakMap(), peers = new Set(), extra = new Set();
-              let requesting = 0, last = null;
+              let requesting = 0, last = null, lastDevices = 0;
 
               function activity() {
-                let calling = false, sharing = false;
+                let calling = false, sharing = false, devices = 0;
                 for (const ref of tracks) {
                   const track = ref.deref();
                   if (!track || track.readyState === "ended") tracks.delete(ref);
-                  else if (sources.get(track) === "screen") sharing = true;
-                  else calling = true;
+                  else if (sources.get(track) === "screen") { sharing = true; devices |= 4; }
+                  else {
+                    calling = true;
+                    if (track.kind === "video") devices |= 1;
+                    if (track.kind === "audio") devices |= 2;
+                  }
+                }
+                // Report live stream kinds only, never device names or media.
+                if (devices !== lastDevices) {
+                  lastDevices = devices;
+                  try { post?.("{{probe}}:capture:" + devices); } catch {}
                 }
                 for (const ref of peers) {
                   const peer = ref.deref();

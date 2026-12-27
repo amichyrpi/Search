@@ -146,11 +146,30 @@ public static class DeveloperHar
     // The default export is metadata only. URLs and non-authentication headers may still identify a session.
     public static byte[] Export(IEnumerable<DeveloperNetworkRequest> requests, bool sensitive = false)
     {
+        var messageBytesRemaining = 4 * 1024 * 1024;
         var entries = requests.Select(Entry);
         return JsonSerializer.SerializeToUtf8Bytes(new { log = new { version = "1.2", creator = new { name = "Search", version = "1.0.30" }, entries } }, Options);
 
         IEnumerable<DeveloperNetworkHeader> Headers(IEnumerable<DeveloperNetworkHeader> headers) =>
             sensitive ? headers : headers.Where(h => h.Name.ToLowerInvariant() is not ("cookie" or "set-cookie" or "authorization" or "proxy-authorization"));
+
+        List<object>? Frames(DeveloperNetworkRequest row)
+        {
+            if (!sensitive || messageBytesRemaining <= 0) return null;
+            var frames = new List<object>();
+            foreach (var frame in row.Messages.Items.Take(200))
+            {
+                if (frame.Kind == DeveloperMessageKind.Error) continue;
+                messageBytesRemaining -= Encoding.UTF8.GetByteCount(frame.Data);
+                if (messageBytesRemaining < 0) break;
+                frames.Add(new
+                {
+                    type = frame.Kind == DeveloperMessageKind.Sent ? "send" : "receive", time = frame.Time ?? 0,
+                    opcode = frame.Opcode, frame.Data, frame.EventName, frame.EventId
+                });
+            }
+            return frames.Count == 0 ? null : frames;
+        }
 
         object Entry(DeveloperNetworkRequest row)
         {
@@ -189,7 +208,9 @@ public static class DeveloperHar
                 timings = new { blocked = Phase(NetworkPhase.BeforeSend), dns = -1, ssl = -1, connect = -1, send = 0,
                     wait = Phase(NetworkPhase.Waiting), receive = Phase(NetworkPhase.Receiving) },
                 cache = new { }, _resourceType = row.Type.ToLowerInvariant(), serverIPAddress = row.RemoteAddress,
-                _priority = row.Priority, _fetchType = row.Cached ? "cache" : null
+                _priority = row.Priority, _fetchType = row.Cached ? "cache" : null,
+                _webSocketMessages = row.Type == "WebSocket" ? Frames(row) : null,
+                _eventSourceMessages = row.IsEventSource ? Frames(row) : null
             };
         }
     }
@@ -200,6 +221,7 @@ public static class DeveloperHar
         var entries = root.RootElement.Field("log").Field("entries");
         if (entries.ValueKind != JsonValueKind.Array) throw new InvalidDataException("This file has no HAR entries.");
         var requests = new List<DeveloperNetworkRequest>();
+        var messageBudget = new DeveloperNetworkMessages.Budget();
         foreach (var entry in entries.EnumerateArray())
         {
             var request = entry.Field("request");
@@ -235,6 +257,9 @@ public static class DeveloperHar
                     row.Received = row.Timing.Received;
                 }
             }
+            if (entry.Field("_webSocketMessages").ValueKind == JsonValueKind.Array) row.Type = "WebSocket";
+            else if (entry.Field("_eventSourceMessages").ValueKind == JsonValueKind.Array) row.Type = "EventSource";
+            row.Messages.ReadHar(entry, messageBudget);
             requests.Add(row);
         }
         return requests;

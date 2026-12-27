@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Automation;
 using System.Windows.Data;
@@ -87,6 +89,55 @@ internal static partial class SmokeTest
             await Until(() => details.Text == "AP9B", "The Base64 response lost binary data.");
             mode.SelectedItem = "UTF-8";
             await Until(() => details.Text.EndsWith("\uFFFDA"), "The UTF-8 view did not replace malformed bytes.");
+            mode.SelectedItem = "Details";
+
+            await page.Execute("""
+                window.devSocket = new WebSocket("ws://" + location.host + "/developer-socket");
+                devSocket.onopen = () => devSocket.send("fixture-client");
+                window.devEvents = new EventSource("/developer-events");
+                devEvents.addEventListener("fixture-ready", () => devEvents.close());
+                void 0;
+                """);
+            query.Text = "developer-socket resource-type:websocket status-code:101";
+            await Until(() => list.Items.Count == 1, "The loopback WebSocket handshake did not reach the Network list.");
+            list.SelectedIndex = 0;
+            Check(details.Text.Contains("Sec-WebSocket-Accept", StringComparison.OrdinalIgnoreCase),
+                "The WebSocket handshake response shows its server headers.");
+            mode.SelectedItem = "Messages";
+            var messages = Element<ListView>(inspector, "WebInspectorNetworkMessages");
+            var direction = Element<ComboBox>(inspector, "WebInspectorMessageDirection");
+            var messageFilter = Element<TextBox>(inspector, "WebInspectorMessageFilter");
+            var preview = Element<TextBox>(inspector, "WebInspectorMessagePreview");
+            await Until(() => messages.Items.Count == 3, "The socket did not capture one client and two server messages.");
+            direction.SelectedItem = "Send";
+            Check(messages.Items.Count == 1 && ((DeveloperNetworkMessage)messages.Items[0]).Data == "fixture-client",
+                "Sent messages are filtered independently.");
+            direction.SelectedItem = "Receive";
+            Check(messages.Items.Count == 2, "Received messages include text and binary frames.");
+            messageFilter.Text = "FIXTURE-(server|client)";
+            messages.SelectedIndex = 0;
+            Check(messages.Items.Count == 1 && preview.Text.Contains("  \"message\": \"fixture-server\""),
+                "The message filter uses a case-insensitive regular expression and the preview formats JSON.");
+            messageFilter.Clear();
+            messages.SelectedIndex = 1;
+            Check(preview.Text == "00000000  00 ff 41", "The socket preview displays binary data as bytes.");
+            direction.SelectedItem = "All";
+            Click(inspector, "Clear network messages");
+            Check(messages.Items.Count == 0 && preview.Text == "", "Clearing a socket removes its rows and selected preview.");
+            await page.Execute("devSocket.send('resume'); void 0");
+            await Until(() => messages.Items.Cast<DeveloperNetworkMessage>().Any(frame => frame.Data == "resumed"),
+                "The socket did not continue recording after clearing the message view.");
+            Check(messages.Items.Cast<DeveloperNetworkMessage>().All(frame => frame.Data != "fixture-client"),
+                "Cleared messages stay hidden when new frames arrive.");
+            await page.Execute("devSocket.close(); void 0");
+            query.Text = "developer-events resource-type:eventsource";
+            await Until(() => list.Items.Count == 1, "The EventSource request was not captured.");
+            list.SelectedIndex = 0;
+            await Until(() => messages.Items.Count == 1, "The SSE message was not captured.");
+            messageFilter.Text = "fixture-ready event-27";
+            Check(messages.Items.Count == 1 && direction.Visibility == Visibility.Collapsed &&
+                ((DeveloperNetworkMessage)messages.Items[0]) is { EventName: "fixture-ready", EventId: "event-27", Data: "fixture-data" },
+                "EventSource uses event type and event ID columns and includes both fields in the filter.");
             mode.SelectedItem = "Details";
 
             await page.Execute("""
@@ -357,6 +408,30 @@ internal static partial class SmokeTest
                         payload = new string(buffer, 0, count);
                     }
                     if (path == "/developer-failed") return;
+                    if (path == "/developer-events")
+                    {
+                        var data = "retry: 60000\nid: event-27\nevent: fixture-ready\ndata: fixture-data\n\n";
+                        await stream.WriteAsync(Encoding.UTF8.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" +
+                            $"Cache-Control: no-store\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n{data}"), token).ConfigureAwait(false);
+                        return;
+                    }
+                    if (path == "/developer-socket" && headers.TryGetValue("Sec-WebSocket-Key", out var key))
+                    {
+                        // RFC 6455 specifies SHA-1 over the client nonce and the protocol GUID.
+                        var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+                        await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\n" +
+                            $"Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"), token).ConfigureAwait(false);
+                        using var socket = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, Timeout.InfiniteTimeSpan);
+                        var payloadBuffer = new byte[128];
+                        await socket.ReceiveAsync(payloadBuffer.AsMemory(), token).ConfigureAwait(false);
+                        await socket.SendAsync("{\"message\":\"fixture-server\"}"u8.ToArray().AsMemory(),
+                            WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+                        await socket.SendAsync(new byte[] { 0, 255, 65 }.AsMemory(), WebSocketMessageType.Binary, true, token).ConfigureAwait(false);
+                        if ((await socket.ReceiveAsync(payloadBuffer.AsMemory(), token).ConfigureAwait(false)).MessageType == WebSocketMessageType.Text)
+                            await socket.SendAsync("resumed"u8.ToArray().AsMemory(), WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+                        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "", token).ConfigureAwait(false);
+                        return;
+                    }
                     if (path == "/developer-binary")
                     {
                         await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nConnection: close\r\n\r\n"u8.ToArray(), token).ConfigureAwait(false);
@@ -393,6 +468,7 @@ internal static partial class SmokeTest
                         .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (WebSocketException) { } // The test window may close before the peer sends a close frame.
                 catch (IOException) { } // WebView2 may preconnect or cancel its fetch during navigation.
             }
         }

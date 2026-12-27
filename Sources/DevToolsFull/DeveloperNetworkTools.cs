@@ -11,7 +11,10 @@ public sealed class DeveloperNetworkLog
     {
         "Network.requestWillBeSent", "Network.requestWillBeSentExtraInfo", "Network.responseReceived",
         "Network.responseReceivedExtraInfo", "Network.requestServedFromCache", "Network.resourceChangedPriority",
-        "Network.loadingFinished", "Network.loadingFailed"
+        "Network.loadingFinished", "Network.loadingFailed", "Network.webSocketCreated",
+        "Network.webSocketWillSendHandshakeRequest", "Network.webSocketHandshakeResponseReceived",
+        "Network.webSocketFrameSent", "Network.webSocketFrameReceived", "Network.webSocketFrameError",
+        "Network.webSocketClosed", "Network.eventSourceMessageReceived"
     });
 
     private sealed class RequestChain
@@ -37,6 +40,7 @@ public sealed class DeveloperNetworkLog
     private readonly LinkedList<RequestHop> requests = new();
     private readonly Dictionary<string, RequestChain> chains = new(StringComparer.Ordinal);
     private readonly Queue<string> chainOrder = new();
+    private readonly DeveloperNetworkMessages.Budget messageBudget = new();
     private long nextNumber;
 
     public DeveloperNetworkLog(int capacity = 1000)
@@ -67,6 +71,7 @@ public sealed class DeveloperNetworkLog
     private void Remove(LinkedListNode<RequestHop> node)
     {
         // Keep only enough state to consume late extra events for this hop.
+        node.Value.Request?.Messages.Clear(messageBudget);
         node.Value.Request = null;
         requests.Remove(node);
     }
@@ -77,6 +82,19 @@ public sealed class DeveloperNetworkLog
         var chain = chains.GetValueOrDefault(id);
         switch (name)
         {
+            case "Network.webSocketCreated":
+                if (message.Text("url") is not { Length: > 0 } socketUrl) return false;
+                chain ??= AddChain(id);
+                var source = message.Field("initiator");
+                var sourceUrl = InitiatorUrl(source);
+                chain.Current = new RequestHop(new DeveloperNetworkRequest(++nextNumber, socketUrl, "GET", message.Number("timestamp"))
+                {
+                    Type = "WebSocket", InitiatorUrl = sourceUrl, Initiator = sourceUrl ?? source.Text("type")
+                });
+                requests.AddLast(chain.Current);
+                if (requests.Count > capacity) Remove(requests.First!);
+                return true;
+
             case "Network.requestWillBeSent":
                 var request = message.Field("request");
                 if (request.Text("url") is not { Length: > 0 } url || request.Text("method") is not { Length: > 0 } method) return false;
@@ -139,8 +157,42 @@ public sealed class DeveloperNetworkLog
         }
         if (name == "Network.loadingFailed" && !hop.ResponseSeen) ExpectExtras(chain, hop);
         if (hop.Request is not { } current) return false;
+        if (name.StartsWith("Network.webSocket", StringComparison.Ordinal) && current.Type != "WebSocket") return false;
         switch (name)
         {
+            case "Network.webSocketWillSendHandshakeRequest":
+                current.Started = message.Number("timestamp") ?? current.Started;
+                current.WallTime = message.Number("wallTime");
+                current.RequestHeaders = DeveloperNetworkHeader.Read(message.Field("request").Field("headers"));
+                break;
+            case "Network.webSocketHandshakeResponseReceived":
+                ReadResponse(current, message.Field("response"));
+                current.Received = message.Number("timestamp");
+                break;
+            case "Network.webSocketClosed":
+                current.Ended = message.Number("timestamp");
+                break;
+            case "Network.webSocketFrameSent":
+            case "Network.webSocketFrameReceived":
+            case "Network.webSocketFrameError":
+            case "Network.eventSourceMessageReceived":
+                if (current.Ended != null) return false;
+                var events = name == "Network.eventSourceMessageReceived";
+                if (events) current.Type = "EventSource";
+                var frame = message.Field("response");
+                var kind = name switch
+                {
+                    "Network.webSocketFrameSent" => DeveloperMessageKind.Sent,
+                    "Network.webSocketFrameError" => DeveloperMessageKind.Error,
+                    _ => DeveloperMessageKind.Received
+                };
+                var data = events ? message.Text("data") : kind == DeveloperMessageKind.Error
+                    ? message.Text("errorMessage") : frame.Text("payloadData");
+                if (data == null) return false;
+                var time = current.WallTime + (message.Number("timestamp") - current.Started);
+                current.Messages.Add(messageBudget, events, kind, frame.Integer("opcode"), data, time,
+                    message.Text("eventId"), message.Text("eventName"), frame.Integer("payloadLength"));
+                break;
             case "Network.requestServedFromCache":
                 current.Cached = true;
                 break;

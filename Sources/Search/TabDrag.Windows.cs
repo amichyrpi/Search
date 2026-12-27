@@ -92,7 +92,7 @@ internal sealed partial class BrowserWindow
 
     private bool CanTearOffAt(Tab tab, TabDropPoint drop, BrowserWindow? destination)
     {
-        if (!browser.CanTearOff([tab], existingWindow: false)) return false;
+        if (!browser.CanTearOff(browser.WindowDragTabs(tab), existingWindow: false)) return false;
         var screen = new Point(drop.X, drop.Y);
         var point = PointFromScreen(screen);
         if (!new Rect(RenderSize).Contains(point)) return destination == null;
@@ -115,7 +115,7 @@ internal sealed partial class BrowserWindow
 
     private bool CanMoveDraggedTab(Tab tab, BrowserWindow destination) => destination != this &&
         !closed && !Transient && !little && !tab.IsPin && browser.Space.Tabs.Contains(tab) &&
-        !destination.closed && !destination.Transient && !destination.little && browser.CanTearOff([tab], existingWindow: true) &&
+        !destination.closed && !destination.Transient && !destination.little && browser.CanTearOff(browser.WindowDragTabs(tab), existingWindow: true) &&
         PrivateWindow == destination.PrivateWindow && browser.Space.SharesStore(destination.browser.Space) &&
         !destination.browser.Space.Tabs.Exists(item => item.Id == tab.Id);
 
@@ -123,11 +123,13 @@ internal sealed partial class BrowserWindow
     {
         if (!CanMoveDraggedTab(tab, destination)) return false;
         var space = destination.browser.Space;
-        if (!CanTransferTab(tab) || !CanMoveDraggedTab(tab, destination) || destination.browser.Space != space) return false;
+        var moving = browser.WindowDragTabs(tab);
+        if (!moving.All(CanTransferTab) || !CanMoveDraggedTab(tab, destination) || destination.browser.Space != space ||
+            !moving.SequenceEqual(browser.WindowDragTabs(tab))) return false;
         var (slot, group) = destination.TabDropSlot(tab, drop);
-        if (!TransferTabPage(tab, destination)) return false;
-        DetachMovedTab(tab, leaveBlank: true);
-        destination.AcceptMovedTab(tab, slot, group, fromDrag: true);
+        if (!TransferTabPages(moving, destination)) return false;
+        DetachMovedTabs(moving, leaveBlank: true);
+        destination.AcceptMovedTabs(moving, tab, slot, group, fromDrag: true);
         destination.Activate();
         return true;
     }
@@ -209,16 +211,35 @@ internal sealed partial class BrowserWindow
         return CanCloseDocument(tab) && !closed && browser.Space == space && space.Tabs.Contains(tab);
     }
 
-    private bool TransferTabPage(Tab tab, BrowserWindow destination)
+    private bool TransferTabPages(Tab[] tabs, BrowserWindow destination)
+    {
+        if (tabs.Length == 0 || tabs.Any(tab => destination.web.ContainsKey(tab.Id) ||
+            destination.privateSites.ContainsKey(tab.Id) || destination.browser.Space.Tabs.Exists(t => t.Id == tab.Id)))
+            return false;
+
+        // Move every native controller before changing either tab list. If one
+        // can't be reparented, the original windows still own the whole selection.
+        var moved = new List<TabPage>();
+        foreach (var tab in tabs)
+        {
+            if (web.GetValueOrDefault(tab.Id) is not { Core: not null } page) continue;
+            if (!page.ReparentWebView(destination))
+            {
+                foreach (var previous in moved) previous.ReparentWebView(this);
+                Status("The page couldn't be moved to another window.");
+                return false;
+            }
+            moved.Add(page);
+        }
+        foreach (var tab in tabs) TransferTabPage(tab, destination);
+        return true;
+    }
+
+    private void TransferTabPage(Tab tab, BrowserWindow destination)
     {
         if (web.GetValueOrDefault(tab.Id) is { } page)
         {
             var live = page.Core != null;
-            if (live && !page.ReparentWebView(destination))
-            {
-                Status("The page couldn't be moved to another window.");
-                return false;
-            }
             web.Remove(tab.Id);
             ForgetFloatingVideo(page);
             page.CancelSwipe();
@@ -232,22 +253,25 @@ internal sealed partial class BrowserWindow
             else page.Dispose();
         }
         if (privateSites.Remove(tab.Id, out var local)) destination.privateSites.Add(tab.Id, local);
-        return true;
     }
 
-    private void DetachMovedTab(Tab tab, bool leaveBlank)
+    private void DetachMovedTabs(Tab[] tabs, bool leaveBlank)
     {
         DismissOverlay();
         ReleaseFind();
         CancelPageCapture();
-        CloseStack(tab.Id);
-        TidyTitleClosed(tab);
-        RemoveDocument(tab);
-        ForgetSwitcherPreview(tab.Id);
-        browser.CloseOne(tab, remember: false);
+        // Remove the front page last so neighbours being moved never wake.
+        foreach (var item in tabs.OrderBy(item => item == Active))
+        {
+            CloseStack(item.Id);
+            TidyTitleClosed(item);
+            RemoveDocument(item);
+            ForgetSwitcherPreview(item.Id);
+            browser.CloseOne(item, remember: false);
+        }
         if (Active == null)
         {
-            if (!leaveBlank && (PrivateWindow || Transient || !browser.KeepsEmptyTab && tab.Url == Address.Blank))
+            if (!leaveBlank && (PrivateWindow || Transient || !browser.KeepsEmptyTab && tabs.All(item => item.Url == Address.Blank)))
             {
                 CloseRequested();
                 return;
@@ -257,17 +281,20 @@ internal sealed partial class BrowserWindow
         Draw();
     }
 
-    private void AcceptMovedTab(Tab tab, int slot, Guid? group, bool fromDrag)
+    private void AcceptMovedTabs(Tab[] tabs, Tab carried, int slot, Guid? group, bool fromDrag)
     {
         DismissOverlay();
         ReleaseFind();
         ClosePeek();
-        tab.GroupId = group;
-        tab.OpenedFrom = tab.LinkOpener = null;
-        // The original mirrored row publishes a removal. The arriving row publishes this page as a new member.
-        if (fromDrag && MirrorsTabs) tab.TwinId = null;
-        browser.Space.Tabs.Insert(slot, tab);
-        browser.Select(tab);
+        foreach (var tab in tabs)
+        {
+            tab.GroupId = group;
+            tab.OpenedFrom = tab.LinkOpener = null;
+            // Each arriving mirrored page is a new member of this window.
+            if (fromDrag && MirrorsTabs) tab.TwinId = null;
+        }
+        browser.Space.Tabs.InsertRange(slot, tabs);
+        browser.Select(carried);
         Draw();
         app.Dirty();
     }

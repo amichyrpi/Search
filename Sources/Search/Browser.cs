@@ -857,7 +857,7 @@ internal sealed partial class BrowserWindow : Window
         SyncPageFullScreen();
         browser.VisitActiveRow();
         FollowPeeks();
-        if (extensionPanel is { StillEnabled: false }) CloseExtensionPanel();
+        UpdateExtensionPanel();
         if (extensionPopup is { StillEnabled: false }) DismissOverlay();
         foreach (var pane in paneBorders)
             if (pane.Tag is Guid previous && !browser.Space.Panes.Contains(previous))

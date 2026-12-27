@@ -306,6 +306,7 @@ internal static partial class SmokeTest
                 app.Prefs.Welcomed = true;
                 app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
                 await ExerciseTabSleep(app, baseUrl, timeout.Token);
+                await ExerciseSleepActivity(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
                     "PASS WebView2 tab suspension, wake, parked pins, tray hide and inactive-tab closure.");
                 app.Shutdown();

@@ -24,7 +24,7 @@ internal sealed partial class InspectorView
     {
         var pane = new DockPanel();
         var controls = new StackPanel { Orientation = Orientation.Horizontal };
-        responseSelector.ItemsSource = new[] { "Details", "Response", "JSON tree", "Pretty JSON", "Base64", "Hex viewer", "UTF-8" };
+        responseSelector.ItemsSource = new[] { "Details", "Response", "JSON tree", "Pretty JSON", "Base64", "Hex viewer", "UTF-8", "Messages" };
         responseSelector.SelectedIndex = 0;
         StyleList(responseSelector, "WebInspectorResponseMode", "Request details or response format");
         SetEntry(responseSearch, "WebInspectorResponseFind", "Find in response");
@@ -53,7 +53,6 @@ internal sealed partial class InspectorView
         controls.Children.Add(Design.Button("Copy", "Copy network data", OpenCopyMenu));
         controls.Children.Add(responseMore);
         controls.Children.Add(responseSearch);
-        controls.Children.Add(responseStatus);
         var scroll = new ScrollViewer
         {
             Content = controls, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -66,6 +65,8 @@ internal sealed partial class InspectorView
         responseTree.FontFamily = ChromeFonts.Mono;
         content.Children.Add(networkDetails);
         content.Children.Add(responseTree);
+        BuildMessages(controls, content);
+        controls.Children.Add(responseStatus);
         pane.Children.Add(content);
         networkDetails.SelectionChanged += (_, _) =>
         {
@@ -118,6 +119,7 @@ internal sealed partial class InspectorView
         responseRevision++;
         responseBody = null;
         responseRequest = null;
+        ResetMessages();
         responsePending = false;
         responseLimit = DeveloperNetworkBody.RenderLimit;
         responseTree.Items.Clear();
@@ -133,6 +135,12 @@ internal sealed partial class InspectorView
     {
         if (responseRequest != request && responseRequest != null) ResetResponse();
         if (request == null || responseSelector.SelectedIndex <= 0) return false;
+        if (responseSelector.SelectedItem is "Messages")
+        {
+            responseRequest = request;
+            RenderMessages();
+            return true;
+        }
         if (responseRequest == request && (!responsePending || request.IsRunning)) return true;
         responseRequest = request;
         responsePending = request.IsRunning;

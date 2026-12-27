@@ -203,7 +203,7 @@ internal sealed partial class BrowserWindow
             if (siteChip != null) { ClearSiteSearch(); return true; }
             if (HasFloatingDownloads) { CloseDownloadsPopup(); return true; }
             if (mods == ModifierKeys.None && !switchMode && !launching && peek == null && findTerm == null &&
-                extensionPanel == null && websitePanel == null && spreadSurface == null &&
+                !ExtensionPanelVisible && websitePanel == null && spreadSurface == null &&
                 !hiddenRevealed && browser.Selection.Count == 0 && !LittlePreview && !WebsitePopup &&
                 nameEditor == null && bookmarkRowEditor == null &&
                 (overlay.Visibility != Visibility.Visible || address != null && addressDraft.Length == 0) &&
@@ -220,7 +220,7 @@ internal sealed partial class BrowserWindow
             else if ((peek ?? ActivePage)?.CancelPicker() == true) { }
             else if (findTerm is not null) CloseFind();
             else if (peek is not null) DismissPeek();
-            else if (extensionPanel != null) CloseExtensionPanel();
+            else if (ExtensionPanelVisible) CloseExtensionPanel();
             else if (CloseSpacesSpread()) { }
             else if (CloseWebPanel()) { }
             else if (LittlePreview && CloseLittleOnEscape(mods)) CloseRequested();

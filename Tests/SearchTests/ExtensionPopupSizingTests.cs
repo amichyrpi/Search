@@ -287,6 +287,27 @@ internal static partial class SmokeTest
                 await panelCore.ExecuteScriptAsync("chrome.runtime.id") == "\"" + id + "\"",
                 "The side panel runs in its native extension context with browser host messaging disabled.");
 
+            var normalTab = window.Active!;
+            var separate = prefs.PrivateTabsInSeparateWindow;
+            prefs.PrivateTabsInSeparateWindow = false;
+            try
+            {
+                await panelCore.ExecuteScriptAsync("window.panelState = 312");
+                var shy = window.OpenTab(new Uri(new Uri(normalTab.Url), "/extensions-private").AbsoluteUri,
+                    isPrivate: true, focus: false);
+                await WaitFor(window.GetPage(shy), "/extensions-private", token);
+                await Idle(window, token);
+                Check(window.Active == shy && window.OpenExtensionPanel?.Control is { IsVisible: false } held &&
+                    held.CoreWebView2 == panelCore && Find("Close extension panel") == null && !window.ExtensionsAvailable,
+                    "A private tab holds back the regular extension panel without destroying it.");
+                window.ExecuteCommand("closeTab");
+                await Idle(window, token);
+                Check(window.Active == normalTab && window.OpenExtensionPanel?.Control is { IsVisible: true } restored &&
+                    restored.CoreWebView2 == panelCore && await panelCore.ExecuteScriptAsync("window.panelState") == "312",
+                    "Closing the private tab restores the same regular extension panel with its state intact.");
+            }
+            finally { prefs.PrivateTabsInSeparateWindow = separate; }
+
             var grip = ResizeGrip();
             Check(Math.Abs(PanelWidth(grip) - 360) <= 1, "The extension panel opens at the saved side panel width.");
             StartDrag(grip);

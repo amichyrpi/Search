@@ -36,7 +36,9 @@ public sealed class DeveloperNetworkRequest
     public string? Initiator { get; internal set; }
     public string? InitiatorUrl { get; internal set; }
     public string? FrameId { get; internal set; }
-    public double? Started { get; }
+    public double? Started { get; internal set; }
+    public DeveloperNetworkMessages Messages { get; } = new();
+    public bool IsEventSource => Type == "EventSource" || MimeType?.Equals("text/event-stream", StringComparison.OrdinalIgnoreCase) == true;
     public double? Received { get; internal set; }
     public DeveloperResourceTiming? Timing { get; internal set; }
     public double? Ended { get; internal set; }

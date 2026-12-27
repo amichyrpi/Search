@@ -719,7 +719,7 @@ internal sealed partial class TabPage
     {
         if (disposed || Core is not { IsSuspended: false } core || Loading) return default;
         var navigation = SleepDocument;
-        var call = $"globalThis.{sleepProbe}?.()[1] === 'on a call or recording the screen'";
+        var call = $"['on a call','recording the screen'].includes(globalThis.{sleepProbe}?.()?.[1])";
         var screens = moon ? "document.scrollingElement?.scrollHeight / Math.max(1, innerHeight)" : "null";
         try
         {
@@ -730,7 +730,7 @@ internal sealed partial class TabPage
             using var json = JsonDocument.Parse(result[0]);
             var fields = json.RootElement;
             if (fields.ValueKind != JsonValueKind.Array || fields.GetArrayLength() != 2) return default;
-            var recording = fields[0].ValueKind == JsonValueKind.True || result.Skip(1).Contains("true");
+            var recording = Tab.Capture != CaptureDevices.None || fields[0].ValueKind == JsonValueKind.True || result.Skip(1).Contains("true");
             double? ratio = fields[1].ValueKind == JsonValueKind.Number && fields[1].TryGetDouble(out var value) &&
                 value > 0 && double.IsFinite(value) ? value : null;
             return (recording, ratio);

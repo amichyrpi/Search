@@ -185,6 +185,8 @@ internal sealed partial class TabPage
         CancelPicker();
         old.SoundChanged -= PlayerSoundChanged;
         old.PlayingAudio = false;
+        next.Capture = old.Capture;
+        old.Capture = CaptureDevices.None;
         owner.Players.Forget(old.Id);
         owner.RefreshPlayers();
         noisy = false;

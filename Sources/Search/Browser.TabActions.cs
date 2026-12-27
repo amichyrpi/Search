@@ -167,6 +167,10 @@ public sealed partial class Browser
         Space.Tabs.Where(item => (item == tab || Selection.Contains(tab.Id) && Selection.Contains(item.Id)) &&
             item.Private == tab.Private && eligible(item)).ToArray();
 
+    public Tab[] WindowDragTabs(Tab tab) => Selection.Contains(tab.Id)
+        ? TabsForMove(tab, item => !item.IsPin)
+        : [tab];
+
     private void RemoveEmptyGroups(IEnumerable<Guid?> previous)
     {
         foreach (var id in previous.OfType<Guid>().Distinct())

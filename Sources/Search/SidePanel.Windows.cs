@@ -159,7 +159,7 @@ internal sealed partial class BrowserWindow
         private double? draggingWidth;
         private Uri? pending;
         private ulong navigation;
-        private readonly PrivacyNavigation privacyNavigation = new();
+        private readonly PrivacyNavigation privacyNavigation;
         private readonly PrivacySignal privacySignal = new();
         private string? documentScript;
         private string? scriptSource;
@@ -178,6 +178,7 @@ internal sealed partial class BrowserWindow
         internal WebsitePanel(BrowserWindow owner, Uri first, string profile)
         {
             this.owner = owner;
+            privacyNavigation = new(panelStripTracking: owner.Prefs.StripTracking);
             First = first;
             Profile = profile;
             Store = owner.CurrentSignInStore;

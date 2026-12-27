@@ -162,7 +162,9 @@ internal sealed partial class BrowserWindow
     }
 }
 
-internal sealed class PrivacyNavigation
+// Tabs read the preference on every navigation. Website panels keep the
+// value from their original view configuration until the panel is recreated.
+internal sealed class PrivacyNavigation(bool? panelStripTracking = null)
 {
     private const int TemporaryRedirect = 307;
     private sealed record HTTPSAttempt(Uri Target, Uri? OriginalHTTP = null, bool SyntheticRedirect = false);
@@ -306,8 +308,8 @@ internal sealed class PrivacyNavigation
         return !headers.Contains("Sec-Fetch-Dest") || headers.GetHeader("Sec-Fetch-Dest") is not ("iframe" or "frame");
     }
 
-    private static Uri Clean(Uri url, Preferences prefs, bool privateBrowsing) =>
-        prefs.StripTracking || privateBrowsing ? Shield.RemoveClickIdentifiers(url) : url;
+    private Uri Clean(Uri url, Preferences prefs, bool privateBrowsing) =>
+        privateBrowsing || (panelStripTracking ?? prefs.StripTracking) ? Shield.RemoveClickIdentifiers(url) : url;
 
     private static Uri? Upgrade(Uri url, Preferences prefs) =>
         HTTPSFirst.Upgrade(url, prefs.TriesHTTPSFirst && url != CaptivePortal.LoginPage);

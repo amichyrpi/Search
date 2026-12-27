@@ -31,13 +31,27 @@ internal sealed partial class BrowserWindow
         extensionPanelDragWidth = null;
         current.Dispose();
         accessory.Children.Clear();
+        accessory.Visibility = Visibility.Visible;
         accessory.Width = 0;
+    }
+
+    private bool ExtensionPanelVisible => extensionPanel != null && ExtensionButtonsVisible;
+
+    private void UpdateExtensionPanel()
+    {
+        if (extensionPanel == null) return;
+        if (!extensionPanel.StillEnabled) { CloseExtensionPanel(); return; }
+        // A private tab has no access to the regular profile's extension UI.
+        // Leave the regular controller in its own store until the user returns.
+        accessory.Visibility = ExtensionPanelVisible ? Visibility.Visible : Visibility.Collapsed;
+        SizeExtensionPanel();
     }
 
     private void SizeExtensionPanel()
     {
         if (extensionPanel != null)
-            accessory.Width = WebPanelSites.VisibleWidth(extensionPanelDragWidth ?? Prefs.SidePanelWidth, page.ActualWidth);
+            accessory.Width = ExtensionPanelVisible
+                ? WebPanelSites.VisibleWidth(extensionPanelDragWidth ?? Prefs.SidePanelWidth, page.ActualWidth) : 0;
     }
 
     private Thumb ExtensionPanelGrip(ExtensionView view)
@@ -95,7 +109,7 @@ internal sealed partial class BrowserWindow
 
     internal void RefreshExtensionViews()
     {
-        if (extensionPanel is { } side && !side.StillEnabled) CloseExtensionPanel();
+        UpdateExtensionPanel();
         if (extensionPopup is { } card && !card.StillEnabled) DismissOverlay();
         DrawChrome();
     }
@@ -193,8 +207,8 @@ internal sealed partial class BrowserWindow
         internal Uri Address => address;
         internal WebView2CompositionControl Control { get; } = new() { AllowExternalDrop = false };
         internal Action<PopupSize>? OnSize { get; set; }
-        internal bool StillEnabled => !disposed && owner.ExtensionButtonsVisible && owner.CurrentSignInStore == profile &&
-            (side || owner.Active == tab) && entry.Enabled && ReferenceEquals(owner.CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry);
+        internal bool StillEnabled => !disposed && owner.RegularExtensionHost && owner.CurrentSignInStore == profile &&
+            (side || owner.ExtensionButtonsVisible && owner.Active == tab) && entry.Enabled && ReferenceEquals(owner.CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry);
 
         internal async Task Start(CoreWebView2Environment environment)
         {
@@ -263,7 +277,7 @@ internal sealed partial class BrowserWindow
             if (link is not { Scheme: "http" or "https", UserInfo.Length: 0 }) return;
             _ = owner.Dispatcher.BeginInvoke(() =>
             {
-                if (!StillEnabled) return;
+                if (!StillEnabled || !owner.ExtensionButtonsVisible) return;
                 if (!side) Close();
                 owner.OpenTab(link.AbsoluteUri);
             });

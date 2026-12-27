@@ -2,8 +2,19 @@ using System.Text.Json.Serialization;
 
 namespace Search.Core;
 
+[Flags]
+public enum CaptureDevices { None = 0, Camera = 1, Microphone = 2, Screen = 4 }
+
 public sealed partial class Tab
 {
+    private CaptureDevices capture;
+    public event Action? CaptureChanged;
+    [JsonIgnore] public CaptureDevices Capture
+    {
+        get => capture;
+        set { if (capture != value) { capture = value; CaptureChanged?.Invoke(); } }
+    }
+
     public Guid Id { get; set; } = Guid.NewGuid();
     public string? Title { get; set; }
     [JsonIgnore] public bool Private { get; set; }

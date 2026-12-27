@@ -12,6 +12,7 @@
     <Compile Include="Twins.cs;Proxy.cs;ExtensionSiteAccess.cs;ExtensionSitePatterns.cs" />
     <Compile Include="../DevToolsShared/DeviceToolbar.cs;../DevToolsShared/Lighthouse.cs;../DevToolsShared/Recorder.cs;ImportBrowsers.cs;ImportSession.cs" />
     <Compile Include="../DevToolsFull/DeveloperConsoleLogic.cs;../DevToolsFull/DeveloperConsoleObjects.cs;../DevToolsFull/DeveloperConsoleView.cs" />
+    <Compile Include="../DevToolsFull/DeveloperNetworkMessages.cs" />
     <Compile Include="../DevToolsFull/DeveloperToolsSessionTypes.cs;../DevToolsFull/DeveloperNetworkTools.cs;../DevToolsFull/DeveloperNetworkDetails.cs;../DevToolsFull/DeveloperNetworkCookies.cs;../DevToolsFull/DeveloperNetworkFilter.cs;../DevToolsFull/DeveloperNetworkColumns.cs;../DevToolsFull/DeveloperNetworkTiming.cs;../DevToolsFull/DeveloperNetworkList.cs;../DevToolsFull/DeveloperNetworkResponse.cs;../DevToolsFull/DeveloperNetworkFormats.cs" />
     <Compile Include="MenuBarOverPage.cs;Typing.cs;StrongPasswords.cs;Updater.cs;LocalAutomation.cs" />
     <Compile Include="WebMIDI.cs" />

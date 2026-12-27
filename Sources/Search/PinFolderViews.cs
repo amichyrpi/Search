@@ -551,7 +551,7 @@ internal sealed partial class BrowserWindow
         var menu = new MenuItem { Header = "Move to Folder" };
         var folders = browser.Space.Groups.Where(group => group.PinFolder && !group.IsLive).ToLookup(group => group.ParentId);
         AddFolders(null, 0);
-        if (tabs.Any(tab => tab.GroupId != null))
+        if (tabs.All(tab => tab.Pinned) && tabs.Any(tab => tab.GroupId != null))
         {
             if (menu.HasItems) menu.Items.Add(new Separator());
             menu.Items.Add(SectionMenuItem("Remove from Folder", () => Move(null)));

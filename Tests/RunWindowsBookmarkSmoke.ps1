@@ -2,10 +2,12 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$ScratchRoot,
-    [switch]$NativeDrag
+    [switch]$NativeDrag,
+    [ValidateSet('Bookmarks','Downloads','TabDrag')][string]$Suite = 'Bookmarks'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($NativeDrag -and $Suite -ne 'Bookmarks') { throw '-NativeDrag requires the Bookmarks suite.' }
 function Get-VerifiedPath([string]$Path) {
     $item = Get-Item -LiteralPath $Path
     $fullPath = $item.FullName
@@ -35,7 +37,11 @@ $testEnvironment = @{
     DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
     LOCALAPPDATA = $local
     APPDATA = $roaming
-    SEARCH_SMOKE_BOOKMARKS = '1'
+    SEARCH_SMOKE_BOOKMARKS = if ($Suite -eq 'Bookmarks') { '1' } else { $null }
+    SEARCH_SMOKE_DOWNLOADS = if ($Suite -eq 'Downloads') { '1' } else { $null }
+    SEARCH_SMOKE_DOWNLOAD_DIALOGS = if ($Suite -eq 'Downloads') { '1' } else { $null }
+    SEARCH_SMOKE_TAB_DRAG = if ($Suite -eq 'TabDrag') { '1' } else { $null }
+    SEARCH_SMOKE_TAB_DRAG_NATIVE = $null
     SEARCH_SMOKE_BOOKMARK_DRAG = if ($NativeDrag) { $name } else { $null }
 }
 $previousEnvironment = @{}
@@ -170,7 +176,7 @@ public static class BookmarkSmokeDesktop
     $result = if (Test-Path -LiteralPath $resultFile) { Get-Content -LiteralPath $resultFile -Raw } else { '' }
     $expected = if ($NativeDrag) { 'PASS native Win32 bookmark drag*' } else { 'PASS *' }
     Write-Output $resultFile
-    if ($status -ne 0 -or $result -notlike $expected) { throw "Bookmark smoke exited with $status. Expected $expected. $result" }
+    if ($status -ne 0 -or $result -notlike $expected) { throw "$Suite smoke exited with $status. Expected $expected. $result" }
     Write-Output $result
 }
 finally {

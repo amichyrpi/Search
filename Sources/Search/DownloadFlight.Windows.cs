@@ -12,8 +12,12 @@ namespace Search.Windows;
 
 internal sealed partial class App
 {
+    // Session gauge shared across windows. Keep no names or origins.
+    internal long DownloadsStarted { get; private set; }
+
     internal void DownloadBegan(BrowserWindow sender, string profile, string fileName)
     {
+        DownloadsStarted++;
         foreach (var window in windows)
             if (window.CurrentProfile == profile && !window.IsClosed)
                 window.BeginDownloadMotion(sender == window, fileName);

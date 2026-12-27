@@ -635,6 +635,136 @@ public sealed class DevToolsFullTests
         Assert.Throws<InvalidDataException>(() => DeveloperHar.Import("{}"u8.ToArray()));
     }
 
+    [Fact]
+    public void NetworkSocketHandshakeAndFramesStayWithTheirInspectedConnection()
+    {
+        var log = new DeveloperNetworkLog();
+        Assert.False(Event(log, "webSocketFrameReceived", """{"requestId":"other","response":{"payloadData":"unrelated"}}"""));
+        Event(log, "webSocketCreated", """
+            {"requestId":"socket","url":"wss://example.test/stream","initiator":{"url":"https://example.test/script.js"}}
+            """);
+        Event(log, "webSocketWillSendHandshakeRequest", """
+            {"requestId":"socket","timestamp":5,"wallTime":1700000000,"request":{"headers":{"X-Request":"hello"}}}
+            """);
+        Event(log, "webSocketHandshakeResponseReceived", """
+            {"requestId":"socket","timestamp":5.2,"response":{"status":101,"headers":{"X-Reply":"world"}}}
+            """);
+        var request = Assert.Single(Query(log, "resource-type:websocket status-code:101 has-response-header:x-reply has-request-header:x-request"));
+        Assert.Equal("https://example.test/script.js", request.InitiatorUrl);
+        Assert.True(request.IsRunning);
+        Assert.Equal(5, request.Started);
+        Assert.Equal(5.2, request.Received);
+        Event(log, "webSocketFrameSent", """
+            {"requestId":"socket","timestamp":5.25,"response":{"opcode":1,"payloadData":"{\"client\":true}"}}
+            """);
+        Event(log, "webSocketFrameReceived", """
+            {"requestId":"socket","timestamp":5.5,"response":{"opcode":2,"payloadData":"AP9B"}}
+            """);
+        Event(log, "webSocketFrameError", """{"requestId":"socket","timestamp":5.75,"errorMessage":"bad [frame"}""");
+        Event(log, "webSocketClosed", """{"requestId":"socket","timestamp":6}""");
+        Assert.False(request.IsRunning);
+        Assert.Equal(1000, request.Duration);
+        Assert.False(Event(log, "webSocketFrameReceived", """{"requestId":"socket","response":{"payloadData":"late"}}"""));
+        var sent = Assert.Single(request.Messages.Filter("CLI(ENT|ENT2)", DeveloperMessageKind.Sent));
+        Assert.Equal(1700000000.25, sent.Time);
+        Assert.Equal("{\n  \"client\": true\n}", sent.Preview());
+        var binary = Assert.Single(request.Messages.Filter("", DeveloperMessageKind.Received));
+        Assert.Equal(3, binary.Length);
+        Assert.Equal("Binary Message", binary.Summary);
+        Assert.Equal("00000000  00 ff 41", binary.Preview());
+        var failure = Assert.Single(request.Messages.Filter("[frame"));
+        Assert.Equal(DeveloperMessageKind.Error, failure.Kind);
+        Assert.Equal(failure, Assert.Single(request.Messages.Filter("", after: binary.Id)));
+        Assert.Empty(request.Messages.Filter("", after: failure.Id));
+        Assert.DoesNotContain("bad [frame", DeveloperNetworkDetails.Describe(request));
+        log.Clear();
+        Assert.Empty(request.Messages.Items);
+        Assert.False(Event(log, "webSocketFrameSent", """{"requestId":"socket","response":{"payloadData":"after clear"}}"""));
+    }
+
+    [Fact]
+    public void NetworkStreamCapsRetainNewestFramesAndTrackDiscardedMessages()
+    {
+        var log = new DeveloperNetworkLog();
+        Event(log, "webSocketCreated", """{"requestId":"socket","url":"ws://example.test/stream"}""");
+        for (var i = 0; i < 2002; i++)
+            Event(log, "webSocketFrameSent", """{"requestId":"socket","response":{"opcode":1,"payloadData":"sample"}}""");
+        var socket = Assert.Single(log.Requests).Messages;
+        Assert.Equal(2, socket.Dropped);
+        Assert.Equal(3, socket.Items.First().Id);
+        Assert.Equal(2002, socket.Items.Last().Id);
+        Event(log, "requestWillBeSent", """
+            {"requestId":"events","loaderId":"page","timestamp":1,"wallTime":100,"type":"EventSource",
+             "request":{"method":"GET","url":"https://example.test/events"}}
+            """);
+        for (var i = 0; i < 513; i++)
+            Event(log, "eventSourceMessageReceived", JsonSerializer.Serialize(new
+            {
+                requestId = "events", timestamp = 2, eventId = i.ToString(), eventName = "greeting", data = "hello"
+            }));
+        var stream = Assert.Single(Query(log, "resource-type:eventsource"));
+        Assert.True(stream.IsEventSource);
+        Assert.Equal(1, stream.Messages.Dropped);
+        Assert.Equal("1", stream.Messages.Items.First().EventId);
+        var last = Assert.Single(stream.Messages.Filter("^GREETING 512 hello$"));
+        Assert.Equal(101, last.Time);
+        Assert.Equal("hello", last.Data);
+        Assert.Null(last.Opcode);
+        Assert.Empty(stream.Messages.Filter("greeting 0 "));
+        log.KeepDocument("page");
+        Assert.Empty(socket.Items);
+        Assert.Equal(stream, Assert.Single(log.Requests));
+        Event(log, "eventSourceMessageReceived", JsonSerializer.Serialize(new
+        {
+            requestId = "events", eventId = "large", eventName = "body", data = new string('a', 65_535) + "🌍"
+        }));
+        var large = stream.Messages.Items.Last();
+        Assert.Equal(65_535, large.Data.Length);
+        Assert.Equal(65_539, large.Length);
+        Assert.True(large.Truncated);
+        Assert.Equal(2, stream.Messages.Dropped);
+    }
+
+    [Fact]
+    public void NetworkHarCarriesOptionalStreamMessagesAndSanitizedExportOmitsThem()
+    {
+        var rows = DeveloperHar.Import("""
+            {"log":{"entries":[
+            {"request":{"url":"wss://example.test/socket"},"response":{"status":101},
+             "_webSocketMessages":[{"type":"send","time":10,"data":"client-secret"},{"opcode":2,"data":"AP9B"}]},
+            {"request":{"url":"https://example.test/events"},"response":{"status":200},
+             "_eventSourceMessages":[{"eventId":"42","eventName":"update","time":12.5,"data":"event-secret"}]}]}}
+            """u8.ToArray());
+        var safe = System.Text.Encoding.UTF8.GetString(DeveloperHar.Export(rows));
+        Assert.DoesNotContain("_webSocketMessages", safe);
+        Assert.DoesNotContain("_eventSourceMessages", safe);
+        Assert.DoesNotContain("secret", safe);
+        var restored = DeveloperHar.Import(DeveloperHar.Export(rows, sensitive: true));
+        Assert.Equal("WebSocket", restored[0].Type);
+        Assert.Equal(DeveloperMessageKind.Sent, restored[0].Messages.Items.First().Kind);
+        Assert.Equal("client-secret", restored[0].Messages.Items.First().Data);
+        Assert.Equal("00000000  00 ff 41", restored[0].Messages.Items.Last().Preview());
+        Assert.True(restored[1].IsEventSource);
+        var frame = Assert.Single(restored[1].Messages.Items);
+        Assert.Equal("update", frame.EventName);
+        Assert.Equal("42", frame.EventId);
+        Assert.Equal(12.5, frame.Time);
+        Assert.Equal("event-secret", frame.Data);
+        Assert.Null(frame.Opcode);
+    }
+
+    [Theory]
+    [InlineData(2, "Binary Message")]
+    [InlineData(8, "Connection Close Message")]
+    [InlineData(9, "Ping Message")]
+    [InlineData(10, "Pong Message")]
+    public void NetworkMessageOpcodesHaveReadableLabels(int opcode, string summary)
+    {
+        var frame = new DeveloperNetworkMessage(1, DeveloperMessageKind.Received, opcode, "?", 1, null, null, null, false);
+        Assert.Equal(summary, frame.Summary);
+        Assert.Equal("?", frame.Preview());
+    }
+
     private static void Start(DeveloperNetworkLog log, string id, string url) =>
         Assert.True(Event(log, "requestWillBeSent", JsonSerializer.Serialize(new
         {

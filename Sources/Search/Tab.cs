@@ -1107,6 +1107,8 @@ internal sealed partial class TabPage : IDisposable
         owner.FinishStartup(View);
         CancelPermission();
         Tab.PlayingAudio = false;
+        captureSources.Clear();
+        Tab.Capture = CaptureDevices.None;
         lastPreview = null;
         if (!retainController) control.Dispose();
     }
