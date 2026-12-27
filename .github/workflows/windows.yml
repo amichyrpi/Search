@@ -1,0 +1,85 @@
+name: Windows
+
+on:
+  push:
+    paths:
+      - '**.cs'
+      - '**.csproj'
+      - 'Search.Windows.sln'
+      - 'Directory.Build.props'
+      - 'Sources/Search/Reader.js'
+      - 'Sources/Search/Player.js'
+      - 'Sources/Search/Shield.json'
+      - 'Sources/Search/app.manifest'
+      - 'Icon/Search.ico'
+      - 'README.md'
+      - 'README.Mac.md'
+      - 'build-windows.ps1'
+      - '.github/screenshot.png'
+      - 'WINDOWS-PARITY.md'
+      - 'scripts/windows_parity*'
+      - 'scripts/windows_*.py'
+      - 'scripts/*swift*.py'
+      - 'scripts/swift_transpile_requirements.txt'
+      - 'Tests/test-windows.ps1'
+      - '.github/workflows/windows.yml'
+  pull_request:
+    paths:
+      - '**.cs'
+      - '**.csproj'
+      - 'Search.Windows.sln'
+      - 'Directory.Build.props'
+      - 'Sources/Search/Reader.js'
+      - 'Sources/Search/Player.js'
+      - 'Sources/Search/Shield.json'
+      - 'Sources/Search/app.manifest'
+      - 'Icon/Search.ico'
+      - 'README.md'
+      - 'README.Mac.md'
+      - 'build-windows.ps1'
+      - '.github/screenshot.png'
+      - 'WINDOWS-PARITY.md'
+      - 'scripts/windows_parity*'
+      - 'scripts/windows_*.py'
+      - 'scripts/*swift*.py'
+      - 'scripts/swift_transpile_requirements.txt'
+      - 'Tests/test-windows.ps1'
+      - '.github/workflows/windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check release translations and evidence
+        shell: bash
+        run: |
+          python -m pip install -r scripts/swift_transpile_requirements.txt
+          python -m unittest discover -s scripts -p test_swift_transpile.py
+          python scripts/windows_bindings.py --check
+          python scripts/windows_regressions.py --check
+          python scripts/windows_tables.py --check
+          python scripts/windows_curtain.py --check
+          python scripts/windows_parity.py --check
+      - shell: pwsh
+        run: ./Tests/test-windows.ps1
+      - name: Check Windows packages
+        shell: pwsh
+        run: |
+          foreach ($runtime in 'win-x64', 'win-arm64') {
+            ./build-windows.ps1 -Runtime $runtime
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $zip = Get-Item "build/windows/Search-*-$runtime.zip"
+            if ($zip.Length -gt 11000000) { throw "$runtime ZIP exceeds 11 MB" }
+          }

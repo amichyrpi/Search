@@ -1,0 +1,116 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <StartupObject>Search.Windows.App</StartupObject>
+    <AssemblyName>Search</AssemblyName>
+    <ApplicationIcon>../../Icon/Search.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="AgentBanner.cs;AgentControl.Windows.cs;PasswordProof.Windows.cs;Passwords.cs;MessageCodeTarget.Windows.cs" />
+    <Compile Include="SharedSignIns.Windows.cs;SharedSignInsSettings.cs" />
+    <Compile Include="Spaces.cs;Pins.cs;FolderPeek.cs;PinPreview.cs;SideIcons.cs;PinFolderViews.cs" />
+    <Compile Include="App.cs;Browser.cs;BrowserPanels.cs;DefaultBrowser.cs;Design.cs;Glass.cs;Dusk.cs;DownloadsFloat.cs;DownloadsPanel.cs;Extensions.cs;Fetching.cs;GlobalUsings.cs;ImportPanel.cs;KeptScroll.cs;Launcher.cs;Lights.cs;WindowCorners.cs;LocalMarkdownView.cs;Omnibox.cs;PageScripts.cs;RemoteMarkdown.cs;Screenshots.cs;Settings.cs;Shortcuts.cs;Side.cs;TabBar.cs;TabDrag.Windows.cs;Tab.cs" />
+    <Compile Include="../../Icon/IconSource.cs" Link="IconSource.cs" />
+    <Compile Include="../../Tests/WindowsSmoke.cs" Link="WindowsSmoke.cs" />
+    <Compile Include="ShieldSettings.cs;Windows.cs;SpaceRouteSettings.cs" />
+    <Compile Include="Little.cs;HotKey.cs;AddressLauncher.Windows.cs" />
+    <Compile Include="AtRest.Windows.cs" />
+    <Compile Include="SpaceSwipe.cs" />
+    <Compile Include="BlockedPopups.Views.cs" />
+    <Compile Include="WebsitePopup.cs" />
+    <Compile Include="Browser.Capture.cs" />
+    <Compile Include="CaptureChoices.cs" />
+    <Compile Include="ExtensionsUI.cs;SidePanel.cs" />
+    <Compile Include="Browser.TabCommands.cs;Browser.TabHistory.Windows.cs;Sharing.cs" />
+    <Compile Include="Tab.Markdown.cs" />
+    <Compile Include="AutoScroll.cs;ModernKeys.Windows.cs;WheelGlide.Windows.cs" />
+    <Compile Include="PageFind.Windows.cs;Find.cs;FindIndicator.cs;Webmail.Views.cs" />
+    <Compile Include="CapturePage.cs;CaptureSelection.cs" />
+    <Compile Include="LinkChooserPanel.cs;Tracking.Windows.cs" />
+    <Compile Include="InWindowFullScreen.cs;FullScreenReturn.cs;FullScreenLights.cs;Tab.Zoom.Windows.cs;TabShortcutHint.cs" />
+    <Compile Include="StatusLine.cs" />
+    <Compile Include="Fold.Windows.cs" />
+    <Compile Include="Sleep.Windows.cs;Closing.Windows.cs;Archive.Windows.cs;TabMemory.cs;Reader.Windows.cs" />
+    <Compile Include="Curtain.Windows.cs;Hidden.Windows.cs" />
+    <Compile Include="Float.Windows.cs;Float.Controls.cs;DownloadFlight.Windows.cs" />
+    <Compile Include="Toolbar.Windows.cs;IconBackdrop.Windows.cs" />
+    <Compile Include="SpacesSpread.Windows.cs;SidePanel.Windows.cs;Translate.Windows.cs" />
+    <Compile Include="Scrollbars.Windows.cs;Scrollbars.Chrome.cs;Picker.Windows.cs;Picker.Menu.cs;Typography.Windows.cs;TidyTitles.Windows.cs;PullRequestStatus.Windows.cs" />
+    <Compile Include="SearchMenu.Windows.cs" />
+    <Compile Include="Swipe.Windows.cs;SideIcons.Windows.cs;DevMode.Windows.cs;OneWindow.Windows.cs" />
+    <Compile Include="Pinless.Windows.cs;Inspector.Windows.cs;Inspector.Protocol.Windows.cs;FrameRate.Windows.cs;CaptivePortal.Windows.cs;CaptivePortalBar.cs;Sync.Windows.cs" />
+    <Compile Include="SettingsIndex.cs;Profiles.cs" />
+    <Compile Include="Twins.Windows.cs;LivePages.cs;Proxy.Windows.cs;ExtensionSiteAccess.Windows.cs" />
+    <Compile Include="DeveloperLite.Windows.cs;../DevToolsShared/LighthouseScripts.cs" />
+    <Compile Include="CardEdge.Windows.cs;Symbols.Windows.cs" />
+    <Compile Include="MenuBarOverPage.Windows.cs;Typing.Windows.cs;StrongPasswords.Windows.cs;Updater.Windows.cs;LocalAutomation.Windows.cs" />
+    <Compile Include="../../Tests/SearchTests/SitePanelFrameRateTests.cs" Link="SitePanelFrameRateTests.cs" />
+    <Compile Include="WebMIDI.Windows.cs;WebMIDIScript.cs;WebMIDI.Input.Windows.cs" />
+    <Compile Include="Links.cs;OptIn.Windows.cs;Welcome.cs;Welcome.Import.cs;WhatsNew.Windows.cs" />
+    <Compile Include="TabSwitcher.Windows.cs" />
+    <Compile Include="SplitControls.cs;SplitTabItem.cs;SiteStyles.Windows.cs;UserScripts.Windows.cs" />
+    <Compile Include="HomeGrid.Windows.cs;HomeTheme.Windows.cs;HomeTiles.Windows.cs;Icons.cs" />
+    <Compile Include="ThemesPage.cs;ScrollKept.cs" />
+    <Compile Include="Peek.Windows.cs;PeekMission.cs" />
+    <Compile Include="BookmarksBar.cs;BookmarksFile.cs;OtherBrowsers.cs;MediaKeys.Windows.cs;LocalMarkdownPreview.cs" />
+    <Compile Include="History.Views.cs;Player.Views.cs;Player.Windows.cs;Spotify.Windows.cs" />
+    <Compile Include="VideoKeys.cs;NativePiP.cs" />
+    <Compile Include="../../Tests/WindowsRoutingSmoke.cs" Link="WindowsRoutingSmoke.cs" />
+    <Compile Include="../../Tests/SearchTests/PrivateWindowTests.cs" Link="PrivateWindowTests.cs" />
+    <Compile Include="../../Tests/SearchTests/FloatingAddressCommandTests.cs" Link="FloatingAddressCommandTests.cs" />
+    <Compile Include="../../Tests/SearchTests/AddressLineLaunchTests.cs" Link="AddressLineLaunchTests.cs" />
+    <Compile Include="../../Tests/SearchTests/ReturnTakesTopTests.cs" Link="ReturnTakesTopTests.cs" />
+    <Compile Include="../../Tests/SearchTests/*.WindowsTests.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../../Tests/SearchTests/FloatUnseenTests.cs" Link="FloatUnseenTests.cs" />
+    <Compile Include="../../Tests/SearchTests/FoldIconsEdgeTests.cs" Link="FoldIconsEdgeTests.cs" />
+    <Compile Include="../../Tests/SearchTests/VeilingTabSwitchTests.cs" Link="VeilingTabSwitchTests.cs" />
+    <Compile Include="../../Tests/SearchTests/PrivateVeilTests.cs" Link="PrivateVeilTests.cs" />
+    <Compile Include="../../Tests/SearchTests/HidePatternTests.cs" Link="HidePatternTests.cs" />
+    <Compile Include="../../Tests/SearchTests/ReaderGuessTests.cs" Link="ReaderGuessTests.cs" />
+    <Compile Include="../../Tests/SearchTests/SleepFrontTests.cs" Link="SleepFrontTests.cs" />
+    <Compile Include="../../Tests/SearchTests/OpenedBehindNoticeTests.cs" Link="OpenedBehindNoticeTests.cs" />
+    <Compile Include="../../Tests/SearchTests/SplitControlsTests.cs" Link="SplitControlsTests.cs" />
+    <Compile Include="../../Tests/SearchTests/SpaceShortcutHintTests.cs" Link="SpaceShortcutHintTests.cs" />
+    <Compile Include="../../Tests/SearchTests/DownloadLifecycleTests.cs" Link="DownloadLifecycleTests.cs" />
+    <Compile Include="../../Tests/SearchTests/FrameZoomTests.cs" Link="FrameZoomTests.cs" />
+    <Compile Include="../../Tests/SearchTests/OwnPageZoomTests.cs" Link="OwnPageZoomTests.cs" />
+    <Compile Include="../../Tests/SearchTests/InWindowFullScreenTests.cs" Link="InWindowFullScreenTests.cs" />
+    <Compile Include="../../Tests/SearchTests/SessionCookiesTests.cs" Link="SessionCookiesTests.cs" />
+    <Compile Include="../../Tests/SearchTests/LinkChooserPanelTests.cs" Link="LinkChooserPanelTests.cs" />
+    <Compile Include="../../Tests/SearchTests/CapturePageTests.cs" Link="CapturePageTests.cs" />
+    <Compile Include="../../Tests/SearchTests/WebmailRoutingTests.cs" Link="WebmailRoutingTests.cs" />
+    <Compile Include="../../Tests/SearchTests/FindStageTests.cs" Link="FindStageTests.cs" />
+    <Compile Include="../../Tests/SearchTests/PeekStackTests.cs" Link="PeekStackTests.cs" />
+    <Compile Include="../../Tests/SearchTests/TabLinksTests.cs" Link="TabLinksTests.cs" />
+    <Compile Include="../../Tests/SearchTests/SettingsScrollKeptTests.cs" Link="SettingsScrollKeptTests.cs" />
+    <Compile Include="../../Tests/SearchTests/OptionClickSplitTests.cs" Link="OptionClickSplitTests.cs" />
+    <Compile Include="../../Tests/SearchTests/BookmarksBarMenuTests.cs" Link="BookmarksBarMenuTests.cs" />
+    <Compile Include="../../Tests/SearchTests/MarkdownRoutingTests.cs" Link="MarkdownRoutingTests.cs" />
+    <Compile Include="../../Tests/SearchTests/TabCommandsTests.cs" Link="TabCommandsTests.cs" />
+    <Compile Include="../../Tests/SearchTests/VideoKeysTests.cs" Link="VideoKeysTests.cs" />
+    <Compile Include="../../Tests/SearchTests/HistoryClickTests.cs" Link="HistoryClickTests.cs" />
+    <Compile Include="../../Tests/SearchTests/PlayerRowTests.cs" Link="PlayerRowTests.cs" />
+    <Compile Include="../../Tests/SearchTests/IconCloseTests.cs" Link="IconCloseTests.cs" />
+    <Compile Include="../../Tests/SearchTests/ExtensionPopupSizingTests.cs" Link="ExtensionPopupSizingTests.cs" />
+    <Compile Include="../../Tests/SearchTests/PopupGestureRelayTests.cs" Link="PopupGestureRelayTests.cs" />
+    <Compile Include="../../Tests/SearchTests/PrivacyPermissionListTests.cs" Link="PrivacyPermissionListTests.cs" />
+    <Compile Include="../../Tests/SearchTests/WebsitePopupTests.cs" Link="WebsitePopupTests.cs" />
+    <Compile Include="../../Tests/SearchTests/TabRunWheelTests.cs" Link="TabRunWheelTests.cs" />
+    <Compile Include="../../Tests/SearchTests/LauncherTests.cs" Link="LauncherTests.cs" />
+    <Compile Include="../../Tests/SearchTests/LittleWindowFrameTests.cs" Link="LittleWindowFrameTests.cs" />
+    <Compile Include="../../Tests/WindowsTabsSmoke.cs" Link="WindowsTabsSmoke.cs" />
+    <Compile Include="../../Tests/WindowsFilterSmoke.cs" Link="WindowsFilterSmoke.cs" />
+    <Compile Include="../../Tests/WindowsSpacesSmoke.cs" Link="WindowsSpacesSmoke.cs" />
+    <Compile Include="../../Tests/WindowsPinsSmoke.cs" Link="WindowsPinsSmoke.cs" />
+    <Compile Include="../../Tests/SearchTests/PinSpeakerClickTests.cs;../../Tests/SearchTests/TabSpeakerClickTests.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../../Tests/WindowsDownloadSmoke.cs" Link="WindowsDownloadSmoke.cs" />
+    <EmbeddedResource Include="Reader.js;Player.js;../../Icon/Search.ico" LogicalName="Search.Windows.Assets.%(Filename)%(Extension)" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <ProjectReference Include="Search.Core.csproj" />
+  </ItemGroup>
+</Project>

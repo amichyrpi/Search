@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="AgentControl.cs;PasswordProof.cs;MessageCodeTarget.cs;SharedSignIns.cs" />
+    <Compile Include="CustomFilters.cs;FilterRules.cs;FilterResponses.cs;SpaceRoutes.cs;Fold.cs;Omnibox.Layout.cs" />
+    <Compile Include="History.cs;ImportArc.generated.cs;InternationalDomain.cs" />
+    <Compile Include="AddressCommands.generated.cs;TidyTitles.cs;Scrollbars.cs;PullRequestStatus.cs" />
+    <Compile Include="Swipe.cs;DevMode.cs;OneWindow.cs" />
+    <Compile Include="Pinless.cs;Inspector.cs;FrameRate.cs;CaptivePortal.cs;HTTPSFirst.cs;HTTPSGuess.cs;Sync.cs;SyncMerge.cs" />
+    <Compile Include="Twins.cs;Proxy.cs;ExtensionSiteAccess.cs;ExtensionSitePatterns.cs" />
+    <Compile Include="../DevToolsShared/DeviceToolbar.cs;../DevToolsShared/Lighthouse.cs" />
+    <Compile Include="MenuBarOverPage.cs;Typing.cs;StrongPasswords.cs;Updater.cs;LocalAutomation.cs" />
+    <Compile Include="WebMIDI.cs" />
+    <Compile Include="OptIn.cs;WhatsNew.cs" />
+    <Compile Include="Dialogs.generated.cs;FullScreenTitle.generated.cs" />
+    <Compile Include="Design.generated.cs;HTTPAuthentication.generated.cs;SpaceSwipe.generated.cs;PointerLock.generated.cs" />
+    <Compile Include="Forms.cs;Passkeys.cs;Tab.CrashCount.cs" />
+    <Compile Include="SpaceWheel.generated.cs" />
+    <Compile Include="BlockedPopups.cs" />
+    <Compile Include="PopupGesture.cs;PopupGesture.generated.cs;PopUnders.cs" />
+    <Compile Include="ExtensionPopup.cs;ExtensionPopup.generated.cs" />
+    <Compile Include="ExtensionPins.cs;Fold.generated.cs" />
+    <Compile Include="Fold.constants.cs" />
+    <Compile Include="Side.generated.cs;SideIcons.generated.cs" />
+    <Compile Include="Browser.TabActions.cs;ClosedWindows.cs" />
+    <Compile Include="HistoryExport.cs;HistoryPick.cs;History.generated.cs" />
+    <Compile Include="Player.cs;Player.generated.cs;Spotify.cs" />
+    <Compile Include="ImportFile.cs;ImportGeckoTabs.cs;ImportHistory.cs" />
+    <Compile Include="Autoplay.cs;VideoKeys.generated.cs" />
+    <Compile Include="BookmarksBar.generated.cs;Bookmarks.cs;BookmarksExport.cs" />
+    <Compile Include="MediaKeys.cs" />
+    <Compile Include="HomeGrid.cs;HomeTiles.cs;HomeTheme.cs" />
+    <Compile Include="AutoScroll.generated.cs;Dusk.generated.cs;ModernKeys.generated.cs;ModernKeys.cs;WheelGlide.cs" />
+    <Compile Include="PageFind.cs;PageFind.generated.cs;Webmail.cs;BrowserRegistration.cs" />
+    <Compile Include="CaptureGeometry.cs" />
+    <Compile Include="LinkChooser.cs" />
+    <Compile Include="FullScreenEscape.cs;Tab.Zoom.cs;TabJumps.cs" />
+    <Compile Include="TabSwitcher.cs" />
+    <Compile Include="Split.cs;SiteStyles.cs;UserScripts.cs" />
+    <Compile Include="StatusLine.generated.cs" />
+    <Compile Include="Sleep.cs;Closing.cs;Archive.cs;PageDrafts.generated.cs;Reader.cs" />
+    <Compile Include="Curtain.cs;Hidden.cs" />
+    <Compile Include="Float.cs;MeetPiP.cs;DownloadFlight.cs" />
+    <Compile Include="AddressLine.cs;Toolbar.cs;IconBackdrop.cs" />
+    <Compile Include="AtRest.cs" />
+    <Compile Include="SpacesSpread.cs;WebSidePanel.cs;Translate.cs" />
+    <Compile Include="EngineSuggest.constants.cs;History.constants.cs;HomeTheme.constants.cs;HomeTiles.constants.cs;LinkChooser.constants.cs;PageFind.constants.cs;Snap.constants.cs;TabJumps.constants.cs;TabSwitcher.constants.cs" />
+    <Compile Include="Markdown.cs" />
+    <Compile Include="Engine.cs;Engine.generated.cs;EngineSuggest.cs" />
+    <Compile Include="Keyword.cs;SiteSearch.cs;SiteSearch.generated.cs" />
+    <Compile Include="Peek.cs;Registrable.cs;PinFolders.cs;BrowserPinFolders.cs;UnreadBadge.cs;LiveFolders.cs" />
+    <EmbeddedResource Include="public_suffix_list.dat" LogicalName="Search.Core.public_suffix_list.dat" />
+    <Compile Include="ImportSidebars.cs;PinDrop.cs;PinIconHome.cs;SpaceGradient.cs;SpacesExport.cs" />
+    <Compile Include="Address.cs;AddressCommands.cs;GoToSelection.cs;Crx.cs;Fuzzy.cs;ImportArc.cs;ImportZen.cs;Library.cs;LocalText.cs;Loot.cs;MarkdownDocument.cs;Prefs.cs;Session.cs;SettingsTransfer.cs;Shield.cs;Store.cs;WheelZoom.cs" />
+    <EmbeddedResource Include="Shield.json" LogicalName="Search.Core.Shield.json" />
+  </ItemGroup>
+</Project>
