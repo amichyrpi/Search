@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Search.Core;
 using Xunit;
 
@@ -34,13 +35,29 @@ public sealed class SideBookmarksTests
         var library = new Library();
         library.AddBookmarkFolder("Work");
         library.AddBookmarkFolder("Inner", "Work");
-        Assert.True(library.ToggleBookmarkFolder("Work / Inner"));
+        Assert.True(library.ToggleBookmarkFolder("Work / Inner", sidebar: true));
+        Assert.True(library.ToggleBookmarkFolder("Work", sidebar: true));
         Assert.True(library.ToggleBookmarkFolder("Work"));
-        var loaded = System.Text.Json.JsonSerializer.Deserialize<Library>(System.Text.Json.JsonSerializer.Serialize(library))!;
-        Assert.Contains("Work", loaded.ExpandedBookmarkFolders);
-        Assert.False(loaded.ToggleBookmarkFolder("Work"));
-        Assert.Contains("Work / Inner", loaded.ExpandedBookmarkFolders);
+        var loaded = JsonSerializer.Deserialize<Library>(JsonSerializer.Serialize(library))!;
+        Assert.Equal(["Work"], loaded.ExpandedBookmarkFolders);
+        Assert.False(loaded.ToggleBookmarkFolder("Work", sidebar: true));
+        Assert.Equal(["Work / Inner"], loaded.SideExpandedBookmarkFolders);
+        Assert.Equal(["Work"], loaded.ExpandedBookmarkFolders);
         Assert.True(loaded.RemoveBookmarkFolder("Work"));
         Assert.Empty(loaded.ExpandedBookmarkFolders);
+        Assert.Empty(loaded.SideExpandedBookmarkFolders);
+    }
+
+    [Fact]
+    public void OlderProfilesKeepTheirExistingSidebarExpansion()
+    {
+        var library = JsonSerializer.Deserialize<Library>("""
+            {"BookmarkFolders":[{"Path":"Work","Before":0}], "ExpandedBookmarkFolders":["Work"]}
+            """)!;
+        Assert.Contains("Work", library.SideExpandedBookmarkFolders);
+        Assert.False(library.ToggleBookmarkFolder("Work"));
+        Assert.Contains("Work", library.SideExpandedBookmarkFolders);
+        Assert.True(library.RenameBookmarkFolder("Work", "Reading"));
+        Assert.Equal("Reading", Assert.Single(library.SideExpandedBookmarkFolders));
     }
 }

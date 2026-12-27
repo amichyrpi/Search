@@ -86,11 +86,17 @@ internal static partial class SmokeTest
             Check(Equals(normal.ToolTip, titled.Url) && Equals(bare.ToolTip, unnamed.Url) &&
                 !VisualChildren(normal).OfType<Image>().Any(), "Named and unnamed marks expose their addresses without borrowing another profile's icon.");
             app.TileIcons.Keep(profile, new Uri(origin), icon);
-            await Layout(refresh: true);
-            bar = Named("Bookmarks bar");
-            normal = ButtonIn(bar, titled.Label);
-            Check(VisualChildren(normal).OfType<Image>().Any(mark => mark.Source == icon) && Math.Abs(normal.ActualWidth - normalWidth) < 1,
-                "The current profile's cached icon replaces the fallback in the same footprint.");
+            await Layout();
+            Check(ButtonIn(bar, titled.Label) == normal && VisualChildren(normal).OfType<Image>().Any(mark => mark.Source == icon) &&
+                Math.Abs(normal.ActualWidth - normalWidth) < 1,
+                "An arriving icon replaces the fallback on the already-visible bookmark without changing its layout.");
+            var folderIcons = await Open(folder);
+            var innerFolder = Item(folderIcons, "Inner");
+            innerFolder.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent));
+            Check(Item(folderIcons, story.Label).Icon is Border { Width: 16, Child: Image firstMark } && firstMark.Source == icon &&
+                Item(innerFolder, "Nested").Icon is Border { Child: Image nestedMark } && nestedMark.Source == icon,
+                "Folder menu items and nested items use the site icon at menu size.");
+            folderIcons.IsOpen = false;
             prefs.SiteIcons = false;
             await Layout(refresh: true);
             bar = Named("Bookmarks bar");
@@ -232,5 +238,6 @@ internal static partial class SmokeTest
                 prefs.HideSidebarUntilHover, prefs.InstantMotion, prefs.SiteIcons, prefs.Look, prefs.BookmarksFromMenu, prefs.LazyTabs) = saved;
             app.PreferencesChanged();
         }
+        await ExerciseBookmarkOutline(app, token);
     }
 }

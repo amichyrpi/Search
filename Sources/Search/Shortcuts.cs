@@ -170,6 +170,7 @@ internal sealed partial class BrowserWindow
         if (key == Key.Z && mods == Ctrl && (peek ?? ActivePage)?.UndoPicking() == true) return true;
         if (key == Key.Z && mods == Ctrl && TakeCloseUndo()) return true;
         if (key == Key.Escape && mods == ModifierKeys.None && CancelSplitResize()) return true;
+        if (bookmarkRowEditor?.IsKeyboardFocusWithin == true && key is Key.Escape or Key.Enter) return false;
         if (nameEditor?.IsKeyboardFocusWithin == true && key is Key.Escape or Key.Enter) return false;
         if (key == Key.Escape && EscapeHomeSite()) return true;
         if (key == Key.S && mods == (Ctrl | Shift) && CurrentMarkdown is { } preview)

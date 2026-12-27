@@ -122,6 +122,22 @@ public sealed class BookmarksTests
     }
 
     [Fact]
+    public void TheLowerEdgeOfAnOpenFolderDropsBeforeItsFirstChild()
+    {
+        var books = new Library();
+        var folder = books.AddBookmarkFolder("Reading")!;
+        books.AddBookmark("Inside", "inside.example", folder);
+        books.AddBookmark("Below", "below.example");
+        books.ToggleBookmarkFolder(folder);
+
+        var roots = books.BookmarkTree();
+        Assert.False(books.CanDropBookmark(roots[0], roots[0].Children[0], BookmarkDropZone.FirstChild));
+        Assert.True(books.DropBookmark(roots[1], roots[0], BookmarkDropZone.FirstChild));
+        var reading = Assert.Single(Reopen(books).BookmarkTree());
+        Assert.Equal(["Below", "Inside"], reading.Children.Select(child => child.Label));
+    }
+
+    [Fact]
     public void ManagerDropRejectsFolderMovesThatWouldExceedTheSupportedDepth()
     {
         var books = new Library();

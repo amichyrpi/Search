@@ -521,7 +521,7 @@ public sealed partial class Library
     public HashSet<Guid>? SyncRetainedSpaces { get; set; }
 
     internal void AdoptSyncBookmarks(IReadOnlyList<BookmarkNode> nodes) =>
-        AdoptBookmarks(nodes, BookmarkImportSource, LastBookmarkFolder, ExpandedBookmarkFolders);
+        AdoptBookmarks(nodes, BookmarkImportSource, LastBookmarkFolder, ExpandedBookmarkFolders, SideExpandedBookmarkFolders);
 
     private void MoveSyncBookmarkFolderIdentity(string oldPath, string? newPath)
     {

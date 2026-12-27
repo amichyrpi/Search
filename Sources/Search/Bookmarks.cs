@@ -17,7 +17,7 @@ public record Bookmark(string Title, string Url, string Folder = "")
 public sealed record BookmarkFolder(string Path, int Before,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Label = null);
 
-public enum BookmarkDropZone { Before, Inside, After }
+public enum BookmarkDropZone { Before, Inside, After, FirstChild }
 
 /// <summary>A snapshot for menus, drag targets and the bookmark manager. Site is null for a folder.</summary>
 public sealed class BookmarkNode
@@ -47,7 +47,7 @@ public sealed class BookmarkNode
     }
 }
 
-public sealed partial class Library
+public sealed partial class Library : IJsonOnDeserialized
 {
     private const string Separator = " / ";
     internal const int FolderDepth = 64;
@@ -57,7 +57,17 @@ public sealed partial class Library
     public List<Bookmark> Bookmarks { get; set; } = [];
     public List<BookmarkFolder> BookmarkFolders { get; set; } = [];
     public HashSet<string> ExpandedBookmarkFolders { get; set; } = [];
+    private HashSet<string>? sideExpandedBookmarkFolders;
+    public HashSet<string> SideExpandedBookmarkFolders
+    {
+        get => sideExpandedBookmarkFolders ??= [];
+        set => sideExpandedBookmarkFolders = value;
+    }
     public string? BookmarkImportSource { get; set; }
+
+    // Older profiles kept one set of open folders for both views.
+    void IJsonOnDeserialized.OnDeserialized() =>
+        sideExpandedBookmarkFolders ??= new HashSet<string>(ExpandedBookmarkFolders, StringComparer.Ordinal);
 
     private string lastBookmarkFolder = "";
     public string LastBookmarkFolder
@@ -245,11 +255,12 @@ public sealed partial class Library
     private static BookmarkNode? FindFolder(BookmarkNode root, string path) =>
         path.Length == 0 ? root : root.Descendants().FirstOrDefault(n => n.IsFolder && n.Path == path);
 
-    public bool ToggleBookmarkFolder(string path)
+    public bool ToggleBookmarkFolder(string path, bool sidebar = false)
     {
         if (path.Length == 0 || FindFolder(MenuTree(), path) == null) return false;
-        if (ExpandedBookmarkFolders.Add(path)) return true;
-        ExpandedBookmarkFolders.Remove(path);
+        var expanded = sidebar ? SideExpandedBookmarkFolders : ExpandedBookmarkFolders;
+        if (expanded.Add(path)) return true;
+        expanded.Remove(path);
         return false;
     }
 
@@ -275,10 +286,15 @@ public sealed partial class Library
         MoveSyncBookmarkFolderIdentity(oldPath, newPath);
         string Change(string path) => newPath == null ? "" : newPath + path[oldPath.Length..];
         if (Within(lastBookmarkFolder, oldPath)) lastBookmarkFolder = Change(lastBookmarkFolder);
-        foreach (var path in ExpandedBookmarkFolders.Where(path => Within(path, oldPath)).ToArray())
+        Remap(ExpandedBookmarkFolders);
+        Remap(SideExpandedBookmarkFolders);
+        void Remap(HashSet<string> expanded)
         {
-            ExpandedBookmarkFolders.Remove(path);
-            if (newPath != null) ExpandedBookmarkFolders.Add(Change(path));
+            foreach (var path in expanded.Where(path => Within(path, oldPath)).ToArray())
+            {
+                expanded.Remove(path);
+                if (newPath != null) expanded.Add(Change(path));
+            }
         }
     }
 
@@ -331,7 +347,9 @@ public sealed partial class Library
 
     public bool CanDropBookmark(BookmarkNode source, BookmarkNode? target, BookmarkDropZone zone)
     {
-        if (source == target || (zone == BookmarkDropZone.Inside && target is { IsFolder: false })) return false;
+        if (source == target || zone == BookmarkDropZone.Inside && target is { IsFolder: false } ||
+            zone == BookmarkDropZone.FirstChild && target is not { IsFolder: true })
+            return false;
         if (!source.IsFolder) return true;
         var parent = BookmarkDropParent(target, zone);
         return !Within(parent, source.Path) && BookmarkFolderFits(source, parent);
@@ -350,13 +368,23 @@ public sealed partial class Library
             var siblings = FindFolder(root, target.IsFolder ? ParentFolder(target.Path) : target.Path);
             var index = siblings?.Items.IndexOf(target) ?? -1;
             if (index < 0) return false;
-            if (zone != BookmarkDropZone.Inside) slot = index + (zone == BookmarkDropZone.After ? 1 : 0);
+            slot = zone switch
+            {
+                BookmarkDropZone.Inside => null,
+                BookmarkDropZone.FirstChild => 0,
+                BookmarkDropZone.After => index + 1,
+                _ => index
+            };
         }
         return source.Site is { } site ? MoveBookmark(site, parent, slot) : MoveBookmarkFolder(source.Path, parent, slot);
     }
 
-    private static string BookmarkDropParent(BookmarkNode? target, BookmarkDropZone zone) =>
-        target == null ? "" : target.IsFolder && zone != BookmarkDropZone.Inside ? ParentFolder(target.Path) : target.Path;
+    private static string BookmarkDropParent(BookmarkNode? target, BookmarkDropZone zone) => target switch
+    {
+        null => "",
+        { IsFolder: true } when zone is BookmarkDropZone.Before or BookmarkDropZone.After => ParentFolder(target.Path),
+        _ => target.Path
+    };
 
     // Drop indices refer to the siblings before removal. A drop immediately below itself stays put.
     private static void Transfer(BookmarkNode node, BookmarkNode from, BookmarkNode to, int? index)
@@ -666,13 +694,16 @@ public sealed partial class Library
     }
 
     internal void AdoptBookmarks(IReadOnlyList<BookmarkNode> nodes, string? source,
-        string lastFolder = "", IEnumerable<string>? expanded = null)
+        string lastFolder = "", IEnumerable<string>? expanded = null, IEnumerable<string>? sideExpanded = null)
     {
         Keep(nodes);
         BookmarkImportSource = source;
         var known = BookmarkFolders.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
-        ExpandedBookmarkFolders = expanded == null ? [] : expanded.Where(known.Contains).ToHashSet(StringComparer.Ordinal);
+        ExpandedBookmarkFolders = Kept(expanded);
+        SideExpandedBookmarkFolders = Kept(sideExpanded);
         LastBookmarkFolder = known.Contains(lastFolder) ? lastFolder : "";
+
+        HashSet<string> Kept(IEnumerable<string>? paths) => paths == null ? [] : paths.Where(known.Contains).ToHashSet(StringComparer.Ordinal);
     }
 
     public static string ExportBookmarks(IEnumerable<Bookmark> bookmarks) =>

@@ -431,11 +431,13 @@ public sealed class BookmarksExportTests : IDisposable
         library.AddBookmarkFolder("Empty", "Work");
         library.LastBookmarkFolder = "Work";
         library.ToggleBookmarkFolder("Work");
+        library.ToggleBookmarkFolder("Work / Empty", sidebar: true);
         library.AddBookmark("First", "first.example");
         var prior = library.ExportBookmarks();
         library.History.Add(new("Unrelated", "https://hidden.example/", DateTimeOffset.UtcNow));
         archive.Replace(library, Read("New"));
         Assert.Empty(library.ExpandedBookmarkFolders);
+        Assert.Empty(library.SideExpandedBookmarkFolders);
         Assert.Equal("", library.LastBookmarkFolder);
         Assert.Equal("Search Bookmarks", library.BookmarkImportSource);
         var copy = Assert.Single(archive.Copies());
@@ -446,6 +448,7 @@ public sealed class BookmarksExportTests : IDisposable
         Assert.Equal(prior, library.ExportBookmarks());
         Assert.Empty(library.History);
         Assert.Equal("Work", Assert.Single(library.ExpandedBookmarkFolders));
+        Assert.Equal("Work / Empty", Assert.Single(library.SideExpandedBookmarkFolders));
         Assert.Equal("Work", library.LastBookmarkFolder);
         Assert.Equal("Before", library.BookmarkImportSource);
     }

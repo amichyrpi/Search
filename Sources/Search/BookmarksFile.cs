@@ -1,9 +1,12 @@
 using System.Windows.Automation;
+using System.Windows.Threading;
 
 namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
+    private StackPanel? bookmarkRowEditor;
+
     private static string BookmarkCount(int count) => count == 1 ? "1 bookmark" : $"{count:N0} bookmarks";
 
     private void BookmarksChanged()
@@ -168,6 +171,7 @@ internal sealed partial class BrowserWindow
         }
         Collect(entries, 0);
         var index = 0;
+        Action? finishEdit = null;
         var endTarget = new Border { Height = 14, Background = Brushes.Transparent };
         void More()
         {
@@ -176,12 +180,17 @@ internal sealed partial class BrowserWindow
             while (index < end)
             {
                 var (node, depth) = rows[index++];
+                var open = !filtering && node.IsFolder && library.ExpandedBookmarkFolders.Contains(node.Path);
                 var content = new DockPanel();
+                var arrow = Symbols.Draw(open ? "chevron.down" : "chevron.right", "Faint", 8);
+                arrow.Margin = new Thickness(0, 0, 7, 0);
+                if (!node.IsFolder || filtering) arrow.Visibility = Visibility.Hidden;
+                content.Children.Add(arrow);
                 var icon = BookmarkIcon(node, inline: true);
                 icon.Margin = new Thickness(0, 0, 7, 0);
                 content.Children.Add(icon);
                 var text = new StackPanel();
-                var name = Design.Text(node.Label);
+                var name = Design.Text(node.Label, node.Site is { Unnamed: true } ? "Muted" : "Ink");
                 name.TextTrimming = TextTrimming.CharacterEllipsis;
                 text.Children.Add(name);
                 if (node.Site is { } site)
@@ -201,19 +210,125 @@ internal sealed partial class BrowserWindow
                     BookmarksChanged();
                 });
                 row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                row.Padding = new Thickness(5 + Math.Min(depth, 9) * 13, 5, 5, 5);
-                row.DataContext = node;
+                var indent = 5 + Math.Min(depth, 9) * 13;
+                row.Padding = new Thickness(indent, 5, 52, 5);
                 row.ContextMenu = BookmarkActions(node);
                 BookmarkMiddleClick(row, node);
+                if (node.IsFolder && !filtering) AutomationProperties.SetItemStatus(row, open ? "Open" : "Folded");
+                var frame = new Grid { DataContext = node };
+                frame.Children.Add(row);
+                Action? beginEdit = null;
+                var edit = Design.ActionPill("Edit", "Edit " + node.Label, () => beginEdit?.Invoke());
+                beginEdit = BeginEdit;
+                edit.HorizontalAlignment = HorizontalAlignment.Right;
+                edit.VerticalAlignment = VerticalAlignment.Center;
+                edit.Margin = new Thickness(0, 0, 4, 0);
+                edit.Opacity = 0;
+                edit.IsHitTestVisible = false;
+                frame.Children.Add(edit);
+                void ShowEdit()
+                {
+                    var show = frame.IsMouseOver || frame.IsKeyboardFocusWithin;
+                    edit.Opacity = show ? 1 : 0;
+                    edit.IsHitTestVisible = show;
+                }
+                frame.MouseEnter += (_, _) => ShowEdit();
+                frame.MouseLeave += (_, _) => ShowEdit();
+                frame.IsKeyboardFocusWithinChanged += (_, _) => ShowEdit();
                 row.PreviewKeyDown += (_, args) =>
                 {
-                    if (args.Key != Key.F2 || !BookmarkIsCurrent(library, node)) return;
+                    if (args.Key != Key.F2) return;
                     args.Handled = true;
-                    if (node.Site is { } site) EditBookmark(site);
-                    else RenameBookmarkFolder(node);
+                    BeginEdit();
                 };
-                if (outline != null) drag.AddRow(row, outline, library, node);
-                list.Children.Add(row);
+                if (outline != null) drag.AddRow(row, outline, library, node, open);
+                list.Children.Add(frame);
+                if (open && node.Children.Count == 0)
+                {
+                    var empty = Design.Text("Empty", "Muted", 12);
+                    var place = new Border { Child = empty, Padding = new Thickness(indent + 43, 4, 0, 4), Background = Brushes.Transparent };
+                    drag.AddTarget(place, place, library, node, fixedZone: BookmarkDropZone.Inside);
+                    list.Children.Add(place);
+                }
+
+                void BeginEdit()
+                {
+                    if (!BookmarkIsCurrent(library, node) || row.Visibility != Visibility.Visible) return;
+                    finishEdit?.Invoke();
+                    if (!list.Children.Contains(frame))
+                    {
+                        var next = list.Children.OfType<Grid>().FirstOrDefault(candidate => candidate.DataContext is BookmarkNode current &&
+                            (node.Site is { } site ? ReferenceEquals(site, current.Site) : current.IsFolder && current.Path == node.Path));
+                        next?.Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        return;
+                    }
+                    var title = node.Site?.Title ?? node.Label;
+                    var nameField = Design.Entry(node.IsFolder ? "Folder name" : "Bookmark name", title);
+                    var addressField = node.Site is { } page ? Design.Entry("Bookmark address", page.Url) : null;
+                    var fields = new DockPanel();
+                    var editor = new StackPanel { Margin = new Thickness(indent + 22, 3, 4, 3) };
+                    AutomationProperties.SetName(editor, "Edit bookmark row");
+                    var ended = false;
+                    var cancel = Design.ActionPill("Cancel", "Cancel bookmark edit", () => EndEdit(save: false, focusRow: true));
+                    DockPanel.SetDock(cancel, Dock.Right);
+                    cancel.Margin = new Thickness(5, 0, 0, 0);
+                    fields.Children.Add(cancel);
+                    fields.Children.Add(nameField);
+                    editor.Children.Add(fields);
+                    if (addressField != null)
+                    {
+                        addressField.Margin = new Thickness(0, 4, 0, 0);
+                        editor.Children.Add(addressField);
+                    }
+                    void EndEdit(bool save, bool focusRow)
+                    {
+                        if (ended) return;
+                        ended = true;
+                        finishEdit = null;
+                        if (bookmarkRowEditor == editor) bookmarkRowEditor = null;
+                        frame.Children.Remove(editor);
+                        row.Visibility = edit.Visibility = Visibility.Visible;
+                        if (focusRow) row.Focus();
+                        if (!save || !BookmarkIsCurrent(library, node)) return;
+                        var typed = Address.Clean(nameField.Text).Trim();
+                        var changed = false;
+                        if (node.Site is { } site)
+                        {
+                            var address = Address.TryNavigate(addressField!.Text, out var url) && url.Scheme is "http" or "https"
+                                ? url.AbsoluteUri : site.Url;
+                            changed = (typed != site.Title || address != site.Url) && library.EditBookmark(site, typed, address, site.Folder);
+                        }
+                        else if (typed != node.Label) changed = library.RenameBookmarkFolder(node.Path, typed);
+                        if (!changed) return;
+                        var position = list.Children.IndexOf(frame);
+                        BookmarksChanged();
+                        if (focusRow && !filtering && position >= 0 && position < list.Children.Count && list.Children[position] is Grid updated)
+                            updated.Children.OfType<Button>().First().Focus();
+                    }
+                    editor.PreviewKeyDown += (_, args) =>
+                    {
+                        if (args.Key == Key.Escape) { args.Handled = true; EndEdit(save: false, focusRow: true); }
+                        if (args.Key != Key.Enter) return;
+                        args.Handled = true;
+                        if (args.OriginalSource == nameField && addressField != null) addressField.Focus();
+                        else EndEdit(save: true, focusRow: true);
+                    };
+                    editor.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+                    {
+                        if (editor.IsLoaded && !editor.IsKeyboardFocusWithin) EndEdit(save: true, focusRow: false);
+                    });
+                    editor.Unloaded += (_, _) =>
+                    {
+                        if (bookmarkRowEditor == editor) bookmarkRowEditor = null;
+                        if (!ended) Dispatcher.BeginInvoke(DispatcherPriority.Background, () => EndEdit(save: true, focusRow: false));
+                    };
+                    finishEdit = () => EndEdit(save: true, focusRow: false);
+                    row.Visibility = edit.Visibility = Visibility.Collapsed;
+                    frame.Children.Add(editor);
+                    bookmarkRowEditor = editor;
+                    nameField.Focus();
+                    nameField.SelectAll();
+                }
             }
             if (index < rows.Count)
             {
@@ -232,10 +347,22 @@ internal sealed partial class BrowserWindow
         private const string Format = "Search.Windows.Bookmark";
         private readonly BrowserWindow owner;
         private (Library Library, BookmarkNode Node, string Token)? active;
+        private readonly DispatcherTimer spring = new() { Interval = TimeSpan.FromMilliseconds(700) };
+        private BookmarkNode? springFolder;
+        private Border? marker;
 
         internal BookmarkManagerDrag(BrowserWindow owner, ScrollViewer scroll)
         {
             this.owner = owner;
+            spring.Tick += (_, _) =>
+            {
+                spring.Stop();
+                if (active is not { } drag || springFolder is not { } folder ||
+                    !owner.BookmarkIsCurrent(drag.Library, folder)) return;
+                ClearAim();
+                if (drag.Library.ExpandedBookmarkFolders.Add(folder.Path)) owner.BookmarksChanged();
+            };
+            scroll.Unloaded += (_, _) => ClearAim();
             scroll.PreviewDragOver += (_, args) =>
             {
                 if (active == null) return;
@@ -245,12 +372,20 @@ internal sealed partial class BrowserWindow
             };
         }
 
-        internal void AddRow(Button row, Border outline, Library library, BookmarkNode node)
+        private void ClearAim()
+        {
+            spring.Stop();
+            springFolder = null;
+            if (marker != null) marker.BorderThickness = new Thickness(0);
+            marker = null;
+        }
+
+        internal void AddRow(Button row, Border outline, Library library, BookmarkNode node, bool open)
         {
             Point? start = null;
             row.PreviewMouseLeftButtonDown += (_, args) => start = args.GetPosition(row);
             row.PreviewMouseLeftButtonUp += (_, _) => start = null;
-            row.MouseLeave += (_, _) => start = null;
+            row.LostMouseCapture += (_, _) => start = null;
             row.PreviewMouseMove += (_, args) =>
             {
                 if (start is not { } origin || active != null || args.LeftButton != MouseButtonState.Pressed) return;
@@ -259,47 +394,61 @@ internal sealed partial class BrowserWindow
                     Math.Abs(travel.Y) < SystemParameters.MinimumVerticalDragDistance) return;
                 start = null;
                 if (!owner.BookmarkIsCurrent(library, node)) return;
+                args.Handled = true;
                 var token = Guid.NewGuid().ToString("N");
                 active = (library, node, token);
                 row.ReleaseMouseCapture();
                 try { DragDrop.DoDragDrop(row, new DataObject(Format, token), DragDropEffects.Move); }
-                finally { active = null; }
+                finally { active = null; ClearAim(); }
             };
-            AddTarget(row, outline, library, node);
+            AddTarget(row, outline, library, node, open);
         }
 
-        internal void AddTarget(FrameworkElement element, Border outline, Library library, BookmarkNode? target)
+        internal void AddTarget(FrameworkElement element, Border outline, Library library, BookmarkNode? target,
+            bool open = false, BookmarkDropZone? fixedZone = null)
         {
             Design.Use(outline, Border.BorderBrushProperty, "Ink");
             element.AllowDrop = true;
             void Land(DragEventArgs args, bool commit)
             {
-                outline.BorderThickness = new Thickness(0);
                 args.Effects = DragDropEffects.None;
                 args.Handled = true;
                 if (active is not { } drag || drag.Library != library || owner.Library != library ||
-                    args.Data.GetData(Format, autoConvert: false) as string != drag.Token) return;
+                    args.Data.GetData(Format, autoConvert: false) as string != drag.Token) { ClearAim(); return; }
                 var ratio = args.GetPosition(element).Y / Math.Max(1, element.ActualHeight);
-                var zone = target is { IsFolder: true } && ratio >= .25 && ratio < .75 ? BookmarkDropZone.Inside :
-                    ratio < .5 ? BookmarkDropZone.Before : BookmarkDropZone.After;
-                if (!library.CanDropBookmark(drag.Node, target, zone)) return;
+                var zone = fixedZone ?? (target is { IsFolder: true } && ratio >= .25 && ratio <= .75 ? BookmarkDropZone.Inside :
+                    ratio < .5 ? BookmarkDropZone.Before : BookmarkDropZone.After);
+                if (open && zone == BookmarkDropZone.After) zone = BookmarkDropZone.FirstChild;
+                if (!library.CanDropBookmark(drag.Node, target, zone)) { ClearAim(); return; }
                 if (commit)
                 {
+                    ClearAim();
                     if (!library.DropBookmark(drag.Node, target, zone)) return;
                     if (zone == BookmarkDropZone.Inside && target != null) library.ExpandedBookmarkFolders.Add(target.Path);
                     owner.BookmarksChanged();
                 }
-                else outline.BorderThickness = zone switch
+                else
                 {
-                    BookmarkDropZone.Before => new Thickness(0, 2, 0, 0),
-                    BookmarkDropZone.After => new Thickness(0, 0, 0, 2),
-                    _ => new Thickness(1)
-                };
+                    var folded = !open && fixedZone == null && zone == BookmarkDropZone.Inside ? target : null;
+                    if (marker != outline || springFolder != folded)
+                    {
+                        ClearAim();
+                        marker = outline;
+                        springFolder = folded;
+                        if (folded != null) spring.Start();
+                    }
+                    outline.BorderThickness = zone switch
+                    {
+                        BookmarkDropZone.Before => new Thickness(0, 2, 0, 0),
+                        BookmarkDropZone.After or BookmarkDropZone.FirstChild => new Thickness(0, 0, 0, 2),
+                        _ => new Thickness(1)
+                    };
+                }
                 args.Effects = DragDropEffects.Move;
             }
             element.DragOver += (_, args) => Land(args, commit: false);
             element.Drop += (_, args) => Land(args, commit: true);
-            element.DragLeave += (_, _) => outline.BorderThickness = new Thickness(0);
+            element.DragLeave += (_, _) => { if (marker == outline) ClearAim(); };
         }
     }
 }

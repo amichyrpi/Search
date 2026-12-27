@@ -11,6 +11,7 @@ internal sealed class Favicons(Func<HttpMessageHandler>? connection = null)
     private readonly Dictionary<(string Profile, string Origin), ImageSource?> homeIcons = [];
 
     private readonly Dictionary<string, int> generations = new(StringComparer.Ordinal);
+    internal event Action<string, string>? Arrived;
 
     internal int Generation(string profile) => generations.GetValueOrDefault(profile);
 
@@ -60,9 +61,12 @@ internal sealed class Favicons(Func<HttpMessageHandler>? connection = null)
 
     internal void Keep(string profile, Uri page, ImageSource image)
     {
-        var key = (profile, page.GetLeftPart(UriPartial.Authority));
+        var origin = page.GetLeftPart(UriPartial.Authority);
+        var key = (profile, origin);
+        if (ReferenceEquals(homeIcons.GetValueOrDefault(key), image)) return;
         if (homeIcons.Count >= 256 && !homeIcons.ContainsKey(key)) homeIcons.Remove(homeIcons.Keys.First());
         homeIcons[key] = image;
+        Arrived?.Invoke(profile, origin);
     }
 
     internal void Adopt(string profile, Uri page, Library library, byte[] png)

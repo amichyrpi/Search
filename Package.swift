@@ -257,7 +257,7 @@ let package = Package(
                       "RestingLights.WindowsTests.cs", "DockMenuTests.WindowsTests.cs",
                       "ImageBackdrop.WindowsTests.cs",
                       "ColumnMenu.WindowsTests.cs", "SpacesToggle.WindowsTests.cs", "ArcImport.WindowsTests.cs", "ZenImport.WindowsTests.cs",
-                      "BookmarksVisuals.WindowsTests.cs", "BookmarksVisualsTests.cs", "DownloadsVisuals.WindowsTests.cs",
+                      "BookmarkOutline.WindowsTests.cs", "BookmarksVisuals.WindowsTests.cs", "BookmarksVisualsTests.cs", "DownloadsVisuals.WindowsTests.cs",
                       "FindBar.WindowsTests.cs", "LauncherVisuals.WindowsTests.cs", "LittleWindow.WindowsTests.cs",
                       "PeekCards.WindowsTests.cs", "PreviewCard.WindowsTests.cs", "HoverPointer.WindowsTests.cs", "ReaderControls.WindowsTests.cs",
                       "ReaderControlsTests.cs", "SwitcherVisuals.WindowsTests.cs",

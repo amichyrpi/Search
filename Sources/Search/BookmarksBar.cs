@@ -140,7 +140,7 @@ internal sealed partial class BrowserWindow
                     button.Margin = new Thickness(Indent(0), 0, 0, 2);
                     panel.Children.Add(button);
                     if (node.IsFolder) folders[node.Path] = button;
-                    if (node.IsFolder && !compact && Library.ExpandedBookmarkFolders.Contains(node.Path))
+                    if (node.IsFolder && !compact && Library.SideExpandedBookmarkFolders.Contains(node.Path))
                         Rows(node.Children, depth + 1);
                 }
             }
@@ -149,7 +149,7 @@ internal sealed partial class BrowserWindow
         void Toggle(BookmarkNode folder)
         {
             var focused = folders.GetValueOrDefault(folder.Path)?.IsKeyboardFocused == true;
-            Library.ToggleBookmarkFolder(folder.Path);
+            Library.ToggleBookmarkFolder(folder.Path, sidebar: true);
             panel.Children.Clear();
             folders.Clear();
             Rows(roots, 0);
@@ -167,19 +167,29 @@ internal sealed partial class BrowserWindow
     private FrameworkElement BookmarkIcon(BookmarkNode node, bool inline = false, double size = 16)
     {
         if (node.Site is not { } site) return Symbols.Draw("folder", size: size - (inline ? 3 : 2));
-        if (Prefs.SiteIcons && !PrivateWindow && Uri.TryCreate(site.Url, UriKind.Absolute, out var url) &&
-            url.Scheme is "http" or "https")
-        {
-            var icon = app.TileIcons.Cached(CurrentProfile, url, Library) ?? web.Values.FirstOrDefault(page =>
-                !page.Tab.Private && !page.IsPeek && page.Profile == CurrentProfile && page.Source == url && page.Favicon != null)?.Favicon;
-            if (icon != null) return new Image { Source = icon, Height = size, Width = size };
-        }
         var first = site.Host.EnumerateRunes().First().ToString();
         var letter = Design.Text(first.ToUpperInvariant(), "Muted", size * .62);
         letter.HorizontalAlignment = HorizontalAlignment.Center;
         var badge = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * .22), Child = letter };
         Design.Use(badge, Border.BackgroundProperty, "Tile");
-        return badge;
+        if (!Prefs.SiteIcons || PrivateWindow || !Uri.TryCreate(site.Url, UriKind.Absolute, out var url) ||
+            url.Scheme is not ("http" or "https")) return badge;
+
+        var profile = CurrentProfile;
+        var library = Library;
+        var origin = url.GetLeftPart(UriPartial.Authority);
+        var mark = new Border { Width = size, Height = size };
+        void Draw(ImageSource? icon) => mark.Child = icon == null ? badge : new Image { Source = icon };
+        void Read() => Draw(app.TileIcons.Cached(profile, url, library) ?? web.Values.FirstOrDefault(page =>
+            !page.Tab.Private && !page.IsPeek && page.Profile == profile && page.Source == url && page.Favicon != null)?.Favicon);
+        void Arrived(string changedProfile, string changedOrigin)
+        {
+            if (profile == changedProfile && origin == changedOrigin) Read();
+        }
+        mark.Loaded += (_, _) => { app.TileIcons.Arrived += Arrived; Read(); };
+        mark.Unloaded += (_, _) => app.TileIcons.Arrived -= Arrived;
+        Read();
+        return mark;
     }
 
     private Button BookmarkButton(BookmarkNode node, bool side, bool tile = false, Action? toggleFolder = null)
@@ -188,7 +198,7 @@ internal sealed partial class BrowserWindow
         var namedIcons = side && OpeningIcons;
         var inline = side && !icons && !namedIcons;
         var bare = side ? tile || icons : node.Site is { } site && (Prefs.BookmarksIconsOnly || site.Unnamed);
-        var expanded = inline && node.IsFolder && library.ExpandedBookmarkFolders.Contains(node.Path);
+        var expanded = inline && node.IsFolder && library.SideExpandedBookmarkFolders.Contains(node.Path);
         var row = new DockPanel { LastChildFill = !bare, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
         if (inline && !tile)
         {
@@ -503,7 +513,7 @@ internal sealed partial class BrowserWindow
         app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space], PrivateWindow = isPrivate });
     }
 
-    private bool CanOpenBookmarkSplit => !WebsitePopup && !little && Active is { } anchor && !Address.IsInternal(anchor.Url);
+    private bool CanOpenBookmarkSplit => !WebsitePopup && !little && Active is { } anchor && browser.CanAddSplitPane(anchor);
 
     private void OpenBookmarkSplit(Bookmark site)
     {

@@ -20,7 +20,7 @@ public sealed partial class BookmarksExport
     // Keep only bookmark state in an archive. Restoring one must never roll back history,
     // settings, downloads, or other information kept alongside bookmarks in a Library.
     private sealed record Snapshot(int Version, string Profile, List<Bookmark> Sites, List<BookmarkFolder> Folders,
-        string LastFolder, HashSet<string> Expanded, string? Source);
+        string LastFolder, HashSet<string> Expanded, string? Source, HashSet<string>? SideExpanded);
 
     private readonly string directory;
     private readonly string prefix;
@@ -287,7 +287,8 @@ public sealed partial class BookmarksExport
             throw new InvalidDataException("Invalid bookmark backup timestamp.");
         var path = Path.Combine(directory, prefix + stamp.ToString(CultureInfo.InvariantCulture) + ".json");
         var data = JsonSerializer.SerializeToUtf8Bytes(new Snapshot(1, profile, library.Bookmarks,
-            library.BookmarkFolders, library.LastBookmarkFolder, library.ExpandedBookmarkFolders, library.BookmarkImportSource));
+            library.BookmarkFolders, library.LastBookmarkFolder, library.ExpandedBookmarkFolders, library.BookmarkImportSource,
+            library.SideExpandedBookmarkFolders));
         if (data.Length > ArchiveLimit) throw new InvalidDataException("The existing bookmarks are too large to back up.");
         WriteAtomically(path, data, overwrite: false);
         foreach (var old in copies.Skip(MaximumCopies - 1)) File.Delete(Path.Combine(directory, old.FileName));
@@ -322,7 +323,7 @@ public sealed partial class BookmarksExport
 
             var roots = new Library { Bookmarks = saved.Sites, BookmarkFolders = saved.Folders }.BookmarkTree();
             Preserve(library);
-            library.AdoptBookmarks(roots, saved.Source, saved.LastFolder, saved.Expanded);
+            library.AdoptBookmarks(roots, saved.Source, saved.LastFolder, saved.Expanded, saved.SideExpanded ?? saved.Expanded);
             return library.Bookmarks.Count;
         }
     }

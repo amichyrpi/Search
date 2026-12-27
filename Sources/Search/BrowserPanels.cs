@@ -116,11 +116,12 @@ internal sealed partial class BrowserWindow
         var drag = new BookmarkManagerDrag(this, scroll);
         void Refresh()
         {
-            var rows = list.Children.OfType<Button>().Where(row => row.DataContext is BookmarkNode).ToArray();
-            var focused = rows.FirstOrDefault(row => row.IsKeyboardFocused)?.DataContext;
+            var rows = list.Children.OfType<FrameworkElement>().Where(row => row.DataContext is BookmarkNode).ToArray();
+            var focused = rows.FirstOrDefault(row => row.IsKeyboardFocusWithin)?.DataContext;
             FillBookmarks(list, filter.Text, drag, rows.Length);
             if (focused != null)
-                list.Children.OfType<Button>().FirstOrDefault(row => row.DataContext == focused)?.Focus();
+                list.Children.OfType<Panel>().FirstOrDefault(row => row.DataContext == focused)?
+                    .Children.OfType<Button>().FirstOrDefault()?.Focus();
         }
         Action refresh = Refresh;
         panel.Loaded += (_, _) => { refreshBookmarkPanel = refresh; Refresh(); };
@@ -146,6 +147,7 @@ internal sealed partial class BrowserWindow
     private async void ReadBookmarks(bool replace, bool folder = false)
     {
         if (PrivateWindow || Transient) { app.RegularWindow(CurrentProfile).ReadBookmarks(replace, folder); return; }
+        if (bookmarkRead != null) { Status("A bookmark import is already running."); return; }
         var library = Library;
         var archive = new BookmarksExport(app.DataPath, CurrentProfile);
         string path;
@@ -203,10 +205,15 @@ internal sealed partial class BrowserWindow
                     (incoming.Dropped == 0 ? "" : $" {incoming.Dropped:N0} links skipped."));
                 return;
             }
-            if (replace && (library.Bookmarks.Count > 0 || library.BookmarkFolders.Count > 0) &&
-                MessageBox.Show(this, $"Replace {BookmarkCount(library.Bookmarks.Count)} in this profile with {BookmarkCount(incoming.Count)} from the file?\n\n" +
+            if (replace && (library.Bookmarks.Count > 0 || library.BookmarkFolders.Count > 0))
+            {
+                var name = BookmarkProfileLabel();
+                var current = BookmarkCount(library.Bookmarks.Count);
+                var kept = name == null ? $"your {current}" : $"the {current} in {name}";
+                if (MessageBox.Show(this, $"Replace {kept} with {BookmarkCount(incoming.Count)} from the file?\n\n" +
                     BookmarksExport.ReplacingDetail(incoming.Dropped), "Replace bookmarks", MessageBoxButton.OKCancel,
                     MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+            }
             if (closed || Library != library) return;
             var count = replace ? archive.Replace(library, incoming) : library.MergeBookmarks(incoming.Roots, incoming.Source);
             BookmarksChanged();
@@ -265,17 +272,19 @@ internal sealed partial class BrowserWindow
     {
         if (PrivateWindow || Transient) { app.RegularWindow(CurrentProfile).ExportBookmarks(); return; }
         var library = Library;
-        var several = SpaceRows.Concat(app.OtherSpaces(this)).Any(space => App.ProfileName(space.Profile) != CurrentProfile);
-        var name = library.ProfileLabel ?? (CurrentProfile == "Default" ? "Personal" : browser.Space.Name);
+        var name = BookmarkProfileLabel();
         var dialog = new SaveFileDialog
         {
             Title = "Export Bookmarks", Filter = "Bookmarks HTML|*.html", InitialDirectory = app.Fetches.FolderFor(this),
-            FileName = BookmarksExport.FileName(name, several), DefaultExt = ".html"
+            FileName = BookmarksExport.FileName(name ?? "", name != null), DefaultExt = ".html"
         };
         if (dialog.ShowDialog(this) != true) return;
         try { Status($"{BookmarkCount(BookmarksExport.Write(library, dialog.FileName))} exported."); }
         catch (Exception error) when (BookmarkFileError(error)) { Status(error.Message); }
     }
+
+    private string? BookmarkProfileLabel() => app.ManagedProfileSpaces().Any(space => App.ProfileName(space.Profile) != CurrentProfile)
+        ? AddressProfileName(CurrentProfile, browser.Space.Name) : null;
 
     private void ShowSiteCard() => ShowSiteCard(PaneAddressAnchor ?? addressAnchor, top || Prefs.Toolbar);
 
