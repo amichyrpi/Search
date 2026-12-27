@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Windows.Automation;
 
 namespace Search.Windows;
@@ -78,6 +79,38 @@ internal static partial class SmokeTest
             await Expect("Whole words unavailable");
             SetOption("Whole words", false);
             SetOption("Match case", false);
+
+            var crossOrigin = new UriBuilder(origin) { Host = "localhost", Path = "/find-cross-origin" }.Uri;
+            await page.Execute($$"""
+                document.body.innerHTML = '<p>outsideword</p><div id="frame-container" style="opacity:0"></div>';
+                const frame = document.createElement('iframe');
+                frame.onload = () => window.crossOriginLoaded = frame.contentDocument === null;
+                frame.src = {{JsonSerializer.Serialize(crossOrigin.AbsoluteUri)}};
+                document.getElementById('frame-container').append(frame);
+                """);
+            while (await page.Execute("window.crossOriginLoaded === true") != "true") await Task.Delay(20, token);
+            SetOption("Whole words", true);
+            field.Text = "foreignword";
+            await Expect("No matches");
+            Check(Option("Whole words").IsEnabled, "An invisible cross-origin frame leaves whole-word Find available.");
+
+            await page.Execute("document.getElementById('frame-container').style.opacity = '1'");
+            field.Text = "outsideword";
+            await Expect("1 of 1");
+            field.Text = "foreignword";
+            await Expect("Whole words unavailable");
+            SetOption("Whole words", false);
+            await Expect("Match found");
+            Check(native.MatchCount == 2 && native.ActiveMatchIndex == 1,
+                "Native Find reaches the visible cross-origin frame and starts at its first result.");
+            window.ExecuteCommand("edit.findNext");
+            for (var n = 0; n < 100 && native.ActiveMatchIndex != 2; n++) await Task.Delay(20, token);
+            Check(native.ActiveMatchIndex == 2, "Next advances inside the cross-origin frame.");
+
+            await page.Execute("document.getElementById('frame-container').remove()");
+            window.ExecuteCommand("edit.findNext");
+            await Expect("No matches");
+            Check(Option("Whole words").IsEnabled, "Removing the frame restores whole-word Find for the page.");
 
             await page.Execute("""
                 document.body.innerHTML = '<p>startword</p>' + '<div><span>row</span></div>'.repeat(35000) +

@@ -52,6 +52,8 @@ public static partial class CaptureGeometry
         if (bounds.Width <= 0 || bounds.Height <= 0) bounds = rect;
         var css = kind == CaptureKind.Page ? bounds : rect.Within(bounds);
         if (css.Width < 2 || css.Height < 2) return null;
+        if (kind == CaptureKind.Page) return PlanWholePage(css, metrics, zoom, backing, tallest, budget);
+
         var x = (css.X - metrics.OffsetX) * factor;
         var y = (css.Y - metrics.OffsetY) * factor;
         var width = Math.Ceiling(x + css.Width * factor) - Math.Floor(x);
@@ -60,16 +62,36 @@ public static partial class CaptureGeometry
 
         var cropped = height / metrics.Scale > tallest;
         if (cropped) height = Math.Floor(tallest * metrics.Scale);
-        var output = kind == CaptureKind.Page ? Math.Round(width / metrics.Scale, MidpointRounding.AwayFromZero) : width;
+        var output = width;
         var pixels = output * output / width * height * backing * backing;
         if (pixels > budget) output = Math.Floor(output * Math.Sqrt(budget / pixels));
         if (output < 1 || height < 1 || !double.IsFinite(output)) return null;
         var view = new CaptureRect(Math.Floor(x), Math.Floor(y), width, height);
         var doc = new CaptureRect(Math.Max(0, css.X + metrics.ScrollX), Math.Max(0, css.Y + metrics.ScrollY),
             css.Width, Math.Min(css.Height, height / factor));
-        // The document stays in CSS coordinates until the compositor call.
-        // Only a selected part keeps the pinch scale.
+        // A selected part keeps the pinch scale. The compositor takes CSS coordinates.
         return new(view, doc, output, output / width * metrics.Scale, cropped);
+    }
+
+    private static CapturePlan? PlanWholePage(CaptureRect css, CaptureMetrics metrics,
+        double zoom, double backing, double tallest, long budget)
+    {
+        // The raster starts at the document's top. Scroll and pinch only place its outline.
+        var width = css.Width * zoom;
+        var fullHeight = css.Height * zoom;
+        var height = Math.Min(fullHeight, tallest);
+        if (width < 2 || height < 2 || !double.IsFinite(width)) return null;
+        var pixels = width * height * backing * backing;
+        var output = pixels > budget ? Math.Floor(width * Math.Sqrt(budget / pixels)) : width;
+        if (output < 1) return null;
+
+        var factor = zoom * metrics.Scale;
+        var view = new CaptureRect((css.X - metrics.OffsetX) * factor, (css.Y - metrics.OffsetY) * factor,
+            width * metrics.Scale, height * metrics.Scale);
+        if (!view.IsFinite) return null;
+        var doc = new CaptureRect(Math.Max(0, css.X + metrics.ScrollX), Math.Max(0, css.Y + metrics.ScrollY),
+            css.Width, Math.Min(css.Height, tallest / zoom));
+        return new(view, doc, output, output / width, fullHeight > tallest);
     }
 
     public static string FileName(DateTimeOffset date) =>

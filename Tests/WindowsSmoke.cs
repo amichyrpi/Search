@@ -884,6 +884,7 @@ internal static partial class SmokeTest
                         """ :
                     route == "/dusk-dark" ? "<!doctype html><style>html{background:#121212;color:white}</style><p>Night</p>" :
                     route == "/dusk-light" ? "<!doctype html><p>Day</p><img alt='Photo' src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='>" :
+                    route == "/find-cross-origin" ? "<!doctype html><p>foreignword</p><p>foreignword</p>" :
                     route == "/popup-source" ? "<script>window.open('/blocked','_blank')</script>" + html :
                     route == "/pending-source" ? "<script>window.open('/pending','_blank','width=400,height=500')</script>" + html :
                     route == "/allowed-source" ? "<script>window.open('/popup-live','_blank','width=400,height=500')</script>" + html :

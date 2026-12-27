@@ -13,6 +13,7 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
     private const int PdfRetryIntervalMs = 150;
     private const string RendererMotion = """win.matchMedia("(prefers-reduced-motion: reduce)").matches""";
     private const string ElementTag = "const tag = element.localName;";
+    private const string SealedFrameHasBox = "box.width > 0 && box.height > 0";
     private static readonly string Install =
         "globalThis.__searchFind = function({query,matchCase,wholeWords,center,reduceMotion,steps,limit,generation}) {\n" +
         PageFind.Script.Replace(RendererMotion, "reduceMotion || " + RendererMotion, StringComparison.Ordinal)
@@ -22,6 +23,11 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
 
                     if (!box.shown && (tag === "input" || tag === "textarea")) return;
                     """, StringComparison.Ordinal)
+            // A sealed frame can keep a box even when a parent makes it invisible.
+            .Replace($"if ({SealedFrameHasBox}) {{ sealed = true; return; }}",
+                $"if ({SealedFrameHasBox} && layout(element, doc)?.shown && " +
+                "element.checkVisibility({ opacityProperty: true })) { sealed = true; return; }",
+                StringComparison.Ordinal)
             .Replace("sheet.replaceSync(", $"sheet.replaceSync('{PageScripts.BrowserSheetMarker}' + ", StringComparison.Ordinal) +
         "\n}; void 0";
     private int? context;

@@ -62,6 +62,7 @@ internal static partial class SmokeTest
                 document.body.style.cssText = "margin:0; width:100%; height:5200px; background:#00f";
                 document.body.innerHTML = '<a title="Capture target" href="/unexpected" ' +
                   'style="position:absolute;left:40px;top:80px;width:300px;height:150px;background:#00cc00"></a>' +
+                  '<div title="Clipped target" style="position:absolute;left:-35px;top:400px;width:100px;height:50px;background:#ff0"></div>' +
                   '<div style="position:absolute;left:0;top:5000px;width:100%;height:200px;background:#f00"></div>';
                 window.clicks = 0;
                 document.addEventListener("click", () => clicks++, true);
@@ -116,6 +117,20 @@ internal static partial class SmokeTest
                 "The capture click never follows the link or reaches the page.");
 
             prefs.CopiesCapturesOnly = true;
+            var clipped = await Begin();
+            var edge = new Point(14, 425);
+            await clipped.Move(edge);
+            Check(clipped.OutlineText?.Contains("Clipped target", StringComparison.Ordinal) == true,
+                "Capture can pick the visible part of an element extending past the document edge.");
+            clipped.Press(edge);
+            await clipped.Release(edge);
+            var cropped = await clipped.Completion.WaitAsync(token);
+            Check(cropped is { Copied: true, Path: null } && Math.Abs(cropped.Page.Width - 65 * backing) <= 1 &&
+                Math.Abs(cropped.Page.Height - 50 * backing) <= 1 &&
+                Pixel(cropped.Page, 2, 2) is { R: > 200, G: > 200, B: < 50 } &&
+                Pixel(cropped.Page, cropped.Page.Width - 3, cropped.Page.Height - 3) is { R: > 200, G: > 200, B: < 50 },
+                "The element PNG contains the 65 points inside the document, from edge to edge.");
+
             var area = await Begin();
             area.Press(new Point(230, 330));
             await area.Move(new Point(30, 230));
