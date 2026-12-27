@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows.Automation;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
@@ -16,7 +17,7 @@ internal sealed partial class WpfSettings : UserControl
     private readonly BrowserWindow browser;
     private readonly TextBox search = Design.Entry("Find a setting");
     private readonly StackPanel pages = new();
-    private readonly Dictionary<string, (Button Button, FrameworkElement Icon, TextBlock Label, Border Badge, TextBlock Count)> pageButtons = new();
+    private readonly Dictionary<string, (Button Button, FrameworkElement Icon, TextBlock Label, Border Badge, TextBlock Count, Border Unread)> pageButtons = new();
     private const double RailWidth = 196;
     private readonly TranslateTransform selectionOffset = new();
     private readonly Border selection = new()
@@ -301,7 +302,7 @@ internal sealed partial class WpfSettings : UserControl
             var content = new DockPanel();
             var icon = new Grid { Width = 16 };
             icon.Resources["PageInk"] = Brushes.Transparent;
-            icon.Children.Add(Symbols.Draw(category.Icon, "PageInk", 13));
+            icon.Children.Add(Symbols.Draw(category.Icon, "PageInk", 12));
             var number = Design.Text("", "Ink", 10.5);
             number.FontWeight = FontWeights.Medium;
             var pill = new Border
@@ -312,18 +313,52 @@ internal sealed partial class WpfSettings : UserControl
             Design.Use(pill, Border.BackgroundProperty, "Ground");
             DockPanel.SetDock(pill, Dock.Right);
             content.Children.Add(pill);
+            var unread = new Border
+            {
+                Width = 6, Height = 6, CornerRadius = new CornerRadius(3),
+                VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetName(unread, "New");
+            Design.Use(unread, Border.BackgroundProperty, "Ink");
+            DockPanel.SetDock(unread, Dock.Right);
+            content.Children.Add(unread);
             content.Children.Add(icon);
             var text = Design.Text(name, "Muted", 13);
-            text.Margin = new Thickness(8, 0, 0, 0);
+            text.Margin = new Thickness(9, 0, 0, 0);
             content.Children.Add(text);
             var button = Design.Button(content, name, () => SwitchTo(name));
-            pageButtons.Add(name, (button, icon, text, pill, number));
+            pageButtons.Add(name, (button, icon, text, pill, number, unread));
+            button.MouseEnter += (_, _) => UpdateRailInk(name, true);
+            button.MouseLeave += (_, _) => UpdateRailInk(name, true);
             button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.Height = 30;
-            button.Padding = new Thickness(9, 0, 9, 0);
+            button.Padding = new Thickness(10, 0, 10, 0);
             button.Margin = new Thickness(0, 0, 0, 2);
             pages.Children.Add(button);
         }
+    }
+
+    private void UpdateRailInk(string name, bool animate)
+    {
+        var (button, icon, label, _, _, _) = pageButtons[name];
+        var selected = renderedQuery.Length == 0 && name == current;
+        var hover = !selected && button.IsMouseOver && !SystemParameters.HighContrast;
+        var tone = ((SolidColorBrush)FindResource(selected || hover ? "Ink" : "Muted")).Color;
+        if (hover) tone.A = (byte)Math.Round(tone.A * .75);
+
+        // Text and symbol share one brush. Keep the palette immutable and pick
+        // up the current interpolated colour on rapid changes of direction.
+        var previous = icon.Resources["PageInk"] as SolidColorBrush;
+        if (previous?.GetAnimationBaseValue(SolidColorBrush.ColorProperty) is Color target &&
+            target == tone && (animate || !previous.HasAnimatedProperties)) return;
+        var brush = new SolidColorBrush(tone);
+        if (animate && previous != null && button.IsVisible && Design.MotionAllowed && !SystemParameters.HighContrast)
+            brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(previous.Color, tone,
+                TimeSpan.FromMilliseconds(150))
+            {
+                FillBehavior = FillBehavior.Stop, EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            });
+        icon.Resources["PageInk"] = label.Foreground = brush;
     }
 
     private void Render()
@@ -374,15 +409,15 @@ internal sealed partial class WpfSettings : UserControl
                 continue;
             }
             var name = AutomationProperties.GetName(button);
-            var (_, icon, text, badge, count) = pageButtons[name];
+            var (_, _, text, badge, count, unread) = pageButtons[name];
             var selected = !searching && name == current;
             if (selected) Design.Slide(selectionOffset, TranslateTransform.YProperty, y, glide: true, animate: wasVisible);
             if (selected) button.Resources["Hover"] = Brushes.Transparent;
             else button.Resources.Remove("Hover");
-            icon.Resources["PageInk"] = FindResource(selected ? "Ink" : "Muted");
-            Design.Use(text, TextBlock.ForegroundProperty, selected ? "Ink" : "Muted");
-            text.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
-            text.Text = name == WhatsNewPage && app.HasUnreadWhatsNew ? name + " •" : name;
+            UpdateRailInk(name, wasVisible && !searching);
+            text.FontWeight = selected ? FontWeights.Medium : FontWeights.Normal;
+            unread.Visibility = name == WhatsNewPage && !searching && app.HasUnreadWhatsNew
+                ? Visibility.Visible : Visibility.Collapsed;
             var matches = counts.GetValueOrDefault(name);
             badge.Visibility = matches > 0 ? Visibility.Visible : Visibility.Collapsed;
             count.Text = matches.ToString(CultureInfo.CurrentCulture);

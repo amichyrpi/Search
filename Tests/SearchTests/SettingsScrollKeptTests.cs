@@ -61,6 +61,14 @@ internal static partial class SmokeTest
                 Check(rail.ActualWidth == 196 && selection.ActualHeight == 30 &&
                     Math.Abs(selection.TranslatePoint(new Point(), rail).Y - selected.TranslatePoint(new Point(), rail).Y) < 1,
                     "The selection tracks the chosen row past the section separators.");
+                var row = (DockPanel)selected.Content;
+                var label = row.Children.OfType<TextBlock>().Single();
+                var icon = row.Children.OfType<Grid>().Single();
+                Check(label.FontWeight == FontWeights.Medium && label.Margin.Left == 9 &&
+                    selected.Padding.Left == 10 && icon.Width == 16 && ((FrameworkElement)icon.Children[0]).Width == 12 &&
+                    label.Foreground is SolidColorBrush { HasAnimatedProperties: false } ink &&
+                    ink == icon.Resources["PageInk"] && ink.Color == ((SolidColorBrush)view.FindResource("Ink")).Color,
+                    "The rail uses the release spacing and the selected icon and label change together without motion.");
             }
             finally { app.Prefs.InstantMotion = beforeMotion; }
             Check(scroll.ScrollableHeight > 100, "The fixture has a scrollable keyboard and mouse section.");

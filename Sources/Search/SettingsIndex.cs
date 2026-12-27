@@ -433,10 +433,10 @@ internal sealed partial class WpfSettings
         glow.Start();
     }
 
-    private static StackPanel Caption(string title, string glyph)
+    private static StackPanel Caption(string title, string glyph, double size = 10.5)
     {
         var line = new StackPanel { Orientation = Orientation.Horizontal };
-        var icon = Symbols.Draw(glyph, "SettingsCaption", 10.5);
+        var icon = Symbols.Draw(glyph, "SettingsCaption", size);
         icon.Margin = new Thickness(0, 0, 6, 0);
         line.Children.Add(icon);
         var label = Design.Text(title.ToUpperInvariant(), "SettingsCaption", 10.5);
@@ -458,15 +458,30 @@ internal sealed partial class WpfSettings
         if (count == 0) return;
         var open = expanded.Contains(page);
         if (!open) rows.Children.RemoveRange(start, rows.Children.Count - start);
-        var line = Caption("Advanced", open ? "chevron.down" : "chevron.right");
+        var line = Caption("Advanced", "chevron.right", 9);
+        var arrow = line.Children[0];
+        arrow.RenderTransformOrigin = new Point(.5, .5);
+        arrow.RenderTransform = new RotateTransform(open ? 90 : 0);
         var number = Design.Text(count.ToString(System.Globalization.CultureInfo.CurrentCulture), "Muted", 10);
         number.Margin = new Thickness(6, 0, 0, 0);
+        number.FontWeight = FontWeights.Medium;
         line.Children.Add(number);
         var button = Design.Button(line, "Advanced " + page + " settings", () =>
         {
+            var from = ((RotateTransform)arrow.RenderTransform).Angle;
             if (!expanded.Remove(page)) expanded.Add(page);
             Render();
             advancedDisclosure?.Focus();
+            if (!Design.MotionAllowed || advancedDisclosure?.Content is not StackPanel next) return;
+            var rotation = (RotateTransform)next.Children[0].RenderTransform;
+            rotation.BeginAnimation(RotateTransform.AngleProperty, AddressMotion.Tween(from, rotation.Angle));
+            if (open) return;
+            var below = false;
+            foreach (FrameworkElement entry in contentRows.Children)
+            {
+                if (below) entry.BeginAnimation(OpacityProperty, AddressMotion.Tween(0, 1));
+                if (entry is ContentPresenter presenter && presenter.Content == advancedDisclosure) below = true;
+            }
         });
         button.HorizontalAlignment = HorizontalAlignment.Left;
         button.Padding = new Thickness(2, 0, 5, 0);

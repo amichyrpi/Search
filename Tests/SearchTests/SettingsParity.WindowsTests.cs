@@ -105,8 +105,16 @@ internal static partial class SmokeTest
             }
 
             await Idle(window, token);
+            RotateTransform AdvancedArrow()
+            {
+                var parts = (StackPanel)Named<Button>("Advanced General settings").Content;
+                return (RotateTransform)parts.Children[0].RenderTransform;
+            }
+            Check(AdvancedArrow().Angle == 0, "The closed Advanced disclosure points right.");
             Named<Button>("Advanced General settings").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Idle(window, token);
+            Check((double)AdvancedArrow().GetAnimationBaseValue(RotateTransform.AngleProperty) == 90,
+                "The open Advanced disclosure turns down.");
             Check(Shows("DOWNLOADS AND LOCAL FILES") && Named<CheckBox>("Show screenshots in Downloads").IsEnabled &&
                 Named<CheckBox>("Show download speed").IsEnabled && Named<CheckBox>("Preview Markdown files").IsEnabled,
                 "Advanced General groups file previews, screenshots and download choices.");
