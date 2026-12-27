@@ -335,9 +335,9 @@ internal sealed partial class BrowserWindow
         var tabs = space.Tabs.Where(tab => tab.Url != Address.Blank).ToArray();
         foreach (var pin in app.Library(space.Profile).SharedPins)
         {
-            var tab = browser.SharedTabInSpread(space, pin.Url);
+            var tab = browser.SharedTabInSpread(space, pin.Key);
             var button = SpreadTabButton(tab, tab?.Label ?? pin.Title,
-                space.Active?.SharedPinUrl == pin.Url, () => OpenFromSpread(space, pin: pin));
+                space.Active?.SharedPinKey == pin.Key, () => OpenFromSpread(space, pin: pin));
             rows.Children.Add(button);
         }
         foreach (var tab in tabs.Where(tab => tab.Pinned)) rows.Children.Add(MakeSpreadTab(space, tab));
@@ -538,7 +538,7 @@ internal sealed partial class BrowserWindow
         CloseSpacesSpread();
         var switched = space != browser.Space;
         if (switched) ChangeSpace(space, taking: tab);
-        if (pin != null) OpenSharedPin(pin);
+        if (pin != null) OpenSharedPin(pin, focusPane: true);
         else if (!switched && tab != null) Select(tab);
         (peek ?? ActivePage)?.FocusPage();
         return true;

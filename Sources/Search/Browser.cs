@@ -63,8 +63,11 @@ internal sealed partial class BrowserWindow : Window
     internal BrowserWindow(App app, WindowSession session)
     {
         this.app = app;
-        browser = new Browser(session, Prefs);
+        browser = new Browser(session, Prefs, app.Library);
         browser.Restore(resetPins: !session.MovingTab);
+        browser.SharedPinsChanged += (profile, localSpace, returning) =>
+            app.SharedPinsChanged(this, profile, localSpace, returning);
+        browser.SharedPinRemoved += ReleasePage;
         browser.SharedPinUsesStore = (space, tab) => !web.TryGetValue(tab.Id, out var page) ||
             page.RuntimeProfile == space.SignInStore(App.ProfileName(space.Profile));
         browser.SharedPinDisplaced += SleepDisplacedSharedPin;
@@ -690,6 +693,11 @@ internal sealed partial class BrowserWindow : Window
         DismissOverlay();
         ReleaseFind();
         if (keepPin) browser.PutDownPin(tab);
+        else if (deletePin && tab.SharedPinId != null && Library.SharedPins.Find(pin => pin.Key == tab.SharedPinKey) is { } shared)
+        {
+            browser.TakeSharedPinOut(shared, keepHere: false);
+            foreach (var member in candidates.Reverse()) browser.CloseOne(member);
+        }
         else if (deletePin && tab.Pinned) browser.DeletePin(tab);
         else browser.CloseOne(tab, remember, goingBack);
         foreach (var item in candidates) ReleasePage(item);

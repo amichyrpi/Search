@@ -327,7 +327,8 @@ internal sealed partial class BrowserWindow
             command.Click += (_, _) => ChangeSplit(() => browser.SplitSelection(tab));
             menu.Items.Insert(0, command);
         }
-        if (tab.IsPin || browser.Space.Splits.Find(group => group.Contains(tab.Id)) is not { } split) return;
+        if (tab.IsPin && tab.SharedPinId == null ||
+            browser.Space.Splits.Find(group => group.Contains(tab.Id)) is not { } split) return;
         var index = split.IndexOf(tab.Id);
         var place = Math.Max(0, menu.Items.Count - 1);
         void Add(string title, bool enabled, Action action)
@@ -339,6 +340,8 @@ internal sealed partial class BrowserWindow
         Add("Move Left", index > 0, () => ChangeSplit(() => browser.MoveInSplit(tab, -1)));
         Add("Move Right", index + 1 < split.Count, () => ChangeSplit(() => browser.MoveInSplit(tab, 1)));
         Add("Remove from Split View", true, () => ChangeSplit(() => browser.LeaveSplit(tab)));
+        if (tab.SharedPinId != null)
+            Add("Separate Split Tabs", true, () => ChangeSplit(() => browser.SeparateSplit(tab)));
     }
 
     private bool SplitPaneIsVisible(Guid id) => soloSplitPane is { } solo ? solo == id : browser.Space.Panes.Contains(id);

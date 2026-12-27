@@ -297,6 +297,14 @@ internal sealed partial class App : Application
         Dirty();
     }
 
+    internal void SharedPinsChanged(BrowserWindow origin, string profile, Guid? localSpace, IReadOnlySet<Guid>? returning)
+    {
+        foreach (var window in windows.Where(window => window != origin && !window.IsClosed &&
+                     !window.Transient && !window.PrivateWindow && window.SpaceRows.Any(space => space.Profile == profile)).ToArray())
+            window.RefreshSharedPins(localSpace, returning);
+        Dirty();
+    }
+
     internal void OpenExternal(string target)
     {
         if (MailDraft.IsMailto(target)) { OpenExternalMail(target); return; }

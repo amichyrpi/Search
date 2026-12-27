@@ -662,10 +662,10 @@ public static class SyncItems
         var sharedIdentity = new Dictionary<string, Guid>(StringComparer.Ordinal);
         foreach (var pin in library.SharedPins)
         {
-            if (Web(pin.Url) is not { } address || sharedIdentity.ContainsKey(address)) continue;
-            var id = library.SyncSharedPinIds?.GetValueOrDefault(address) ??
+            if (Web(pin.Url) is not { } address || sharedIdentity.ContainsKey(pin.Key)) continue;
+            var id = pin.Id ?? (library.SyncSharedPinIds?.TryGetValue(pin.Key, out var saved) == true ? saved : (Guid?)null) ??
                 FindPromotedPin(spaces, agreed, address) ?? StableId("shared:" + profile + ":" + address);
-            sharedIdentity[address] = id;
+            sharedIdentity[pin.Key] = id;
             sharedIds.Add(id);
             var key = PinKey(Shared, id);
             var old = SyncMerge.Value<PinItem>(agreed.GetValueOrDefault(key));
@@ -673,7 +673,7 @@ public static class SyncItems
             var title = agreed.GetValueOrDefault(titleKey);
             var name = old is { Name: null } && pin.Title == (SyncMerge.Value<string>(title) ?? address) ? null : pin.Title;
             result[key] = SyncMerge.Text(new PinItem(WireAddress(address, old?.Home)!,
-                old?.Letter ?? "", name, Listed(pin.Listed, old)));
+                pin.Letter ?? (pin.Id == null ? old?.Letter : null) ?? "", name, Listed(pin.Listed, old)));
             result[titleKey] = title ?? SyncMerge.Text(pin.Title);
         }
         if (sharedIds.Count > 0) result["order:pins:shared"] = SyncMerge.OrderText(sharedIds);
@@ -838,7 +838,7 @@ public static class SyncItems
             if (shared.TryGetValue(pinId, out var promoted)) tab.SharedPinUrl = promoted.Home;
             changed = true;
         }
-        foreach (var tab in space.Tabs.Where(tab => !tab.Private && tab.SharedPinUrl != null))
+        foreach (var tab in space.Tabs.Where(tab => !tab.Private && tab.SharedPinUrl != null && tab.SharedPinId == null))
         {
             if (priorShared == null || !priorShared.TryGetValue(tab.SharedPinUrl!, out var sharedId) ||
                 !Deleted(PinKey(Shared, sharedId))) continue;
@@ -888,30 +888,46 @@ public static class SyncItems
     {
         var found = ById(live, "pin:shared:", Pin);
         var existing = library.SyncSharedPinIds ?? new Dictionary<string, Guid>();
+        Guid Identity(SpacesExport.Pin pin) => pin.Id ?? existing.GetValueOrDefault(pin.Key);
+        var originals = library.SharedPins.Where(pin => Identity(pin) != Guid.Empty)
+            .DistinctBy(Identity).ToDictionary(Identity);
         var order = SyncMerge.Order(found.Keys, live.GetValueOrDefault("order:pins:shared"),
-            library.SharedPins.Select(pin => existing.GetValueOrDefault(pin.Url)));
+            library.SharedPins.Select(Identity));
         var next = new List<SpacesExport.Pin>();
         var ids = new Dictionary<string, Guid>(StringComparer.Ordinal);
         foreach (var id in order)
         {
             var pin = found[id];
-            if (!ids.TryAdd(pin.Home, id)) continue;
             var title = pin.Name ?? SyncMerge.Value<string>(live.GetValueOrDefault(Key("title:pin:", id))) ?? pin.Home;
-            next.Add(new(title, pin.Home, pin.Listed == true));
+            var entry = new SpacesExport.Pin(title, pin.Home, pin.Listed == true)
+            {
+                Id = originals.GetValueOrDefault(id)?.Id ?? (ids.ContainsKey(pin.Home) ? id : null)
+            };
+            if (entry.Id != null && !string.IsNullOrEmpty(pin.Letter)) entry = entry with { Letter = pin.Letter };
+            if (ids.TryAdd(entry.Key, id)) next.Add(entry);
         }
         foreach (var pin in library.SharedPins)
         {
-            if (ids.ContainsKey(pin.Url)) continue;
-            if (existing.TryGetValue(pin.Url, out var id))
+            if (ids.ContainsKey(pin.Key)) continue;
+            var id = Identity(pin);
+            if (id != Guid.Empty)
             {
                 if (merged.TryGetValue(PinKey(Shared, id), out var entry) && entry.Value == null) continue;
-                ids[pin.Url] = id;
+                ids[pin.Key] = id;
             }
             next.Add(pin);
         }
         library.SyncSharedPinIds = ids.Count == 0 ? null : ids;
         if (next.SequenceEqual(library.SharedPins)) return false;
         library.SharedPins = next;
+        if (library.SharedSplits != null)
+        {
+            var retained = next.Select(pin => pin.Id).OfType<Guid>().ToHashSet();
+            var splits = library.SharedSplits.Where(split => split?.IsValid == true &&
+                    split.Tabs.Count(retained.Contains) > 1)
+                .Select(split => split.Tabs.All(retained.Contains) ? split : split.Retain(retained)).ToList();
+            library.SharedSplits = splits.Count == 0 ? null : splits;
+        }
         return true;
     }
 

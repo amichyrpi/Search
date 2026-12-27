@@ -381,10 +381,10 @@ public sealed partial class Workspace
             members.Any(shape.Tabs.Contains));
     }
 
-    internal void SetSplitShape(SplitShape shape)
+    internal void SetSplitShape(SplitShape shape, bool exact = false)
     {
         ForgetSplitShape(shape.Tabs);
-        if (shape.IsRow) SetSplitWidths(shape.Tabs, shape.Along);
+        if (shape.IsRow && !exact) SetSplitWidths(shape.Tabs, shape.Along);
         else
         {
             foreach (var tab in shape.Tabs) SplitWidths.Remove(tab);
@@ -454,12 +454,12 @@ public sealed partial class Workspace
 
 public sealed partial class Browser
 {
-    private sealed record SplitTabState(Tab Tab, Guid? Group, bool Pinned, bool Listed, string? SharedHome,
+    private sealed record SplitTabState(Tab Tab, Guid? Group, bool Pinned, bool Listed, string? SharedHome, Guid? SharedId,
         string? Home, string? PinTitle, string? Letter, string? Name, bool PutDown, DateTimeOffset? LetGo,
         DateTimeOffset LastUsed)
     {
         internal static SplitTabState Of(Tab tab) => new(tab, tab.GroupId, tab.Pinned, tab.PinnedAsRow,
-            tab.SharedPinUrl, tab.PinHome, tab.PinTitle, tab.PinLetter, tab.Name, tab.PutDown, tab.LetGo,
+            tab.SharedPinUrl, tab.SharedPinId, tab.PinHome, tab.PinTitle, tab.PinLetter, tab.Name, tab.PutDown, tab.LetGo,
             tab.LastUsed);
 
         internal void Restore()
@@ -468,6 +468,7 @@ public sealed partial class Browser
             Tab.Pinned = Pinned;
             Tab.PinnedAsRow = Listed;
             Tab.SharedPinUrl = SharedHome;
+            Tab.SharedPinId = SharedId;
             Tab.PinHome = Home;
             Tab.PinTitle = PinTitle;
             Tab.PinLetter = Letter;
@@ -495,7 +496,7 @@ public sealed partial class Browser
     }
 
     private sealed record SplitAddition(Tab Tab, string Url, string Draft, bool Looked);
-    private sealed record SplitEdit(SplitScene Before, SplitScene After, SplitAddition[] Additions);
+    private sealed record SplitEdit(SplitScene Before, SplitScene After, SplitAddition[] Additions, Guid[] SharedPins);
     private SplitEdit? lastSplitEdit;
 
     public bool CanUndoSplitEdit => lastSplitEdit is { } edit && edit.After.Matches(Space) &&
@@ -511,13 +512,13 @@ public sealed partial class Browser
         lastSplitSizing = null;
     }
 
-    private void RememberSplitEdit(SplitScene before)
+    private void RememberSplitEdit(SplitScene before, Guid[]? sharedPins = null)
     {
         var existing = before.Row.Select(item => item.Tab).ToHashSet();
         var additions = Space.Tabs.Where(tab => !existing.Contains(tab))
             .Select(tab => new SplitAddition(tab, tab.Url, tab.Draft, tab.Looked)).ToArray();
         lastSplitSizing = null;
-        lastSplitEdit = new(before, SplitScene.Capture(Space), additions);
+        lastSplitEdit = new(before, SplitScene.Capture(Space), additions, sharedPins ?? []);
     }
 
     public Tab[]? UndoSplitEdit()
@@ -540,6 +541,7 @@ public sealed partial class Browser
         Space.ActiveId = before.Active?.Id;
         Selection.Clear();
         VisitActiveRow();
+        WriteSharedSplitChanges(edit.SharedPins);
         return removed;
     }
 
@@ -672,18 +674,19 @@ public sealed partial class Browser
         Select(focus);
     }
 
-    private void HandOffSplitPin(Tab tab)
+    private Tab HandOffSplitPin(Tab tab)
     {
         var split = SplitOf(tab);
         var shape = split == null ? null : Space.ShapeFor(split);
         var home = LeavePinAtHome(tab, tab.SharedPinUrl ?? tab.PinHome ?? tab.Url);
-        if (split == null) return;
+        if (split == null) return home;
         Space.ForgetSplitShape(split);
         Space.ReplaceSplitFocus(tab.Id, home.Id);
         split[split.IndexOf(tab.Id)] = home.Id;
         Space.SplitWidths.Remove(tab.Id);
         if (shape != null)
-            Space.SetSplitShape(shape with { Tabs = split.ToArray() });
+            Space.SetSplitShape(shape with { Tabs = split.ToArray() }, exact: home.SharedPinId != null);
+        return home;
     }
 
     private sealed record SplitSizing(Workspace Space, IReadOnlyList<Guid> Split, Guid[] Members,
@@ -708,9 +711,11 @@ public sealed partial class Browser
         if (!after.IsValid || !split.SequenceEqual(after.Tabs)) return false;
         var before = Space.ShapeFor(split);
         if (after.Axis != before.Axis || !after.Lanes.SequenceEqual(before.Lanes) || before.SameSizes(after)) return false;
-        Space.SetSplitShape(after);
+        var shared = SharedIds(split);
+        Space.SetSplitShape(after, exact: shared.Length == split.Count);
         lastSplitEdit = null;
         lastSplitSizing = new(Space, split, split.ToArray(), before, after);
+        WriteSharedSplitChanges(shared);
         return true;
     }
 
@@ -718,7 +723,9 @@ public sealed partial class Browser
     {
         if (!CanUndoSplitSize || lastSplitSizing is not { } sizing) return false;
         lastSplitSizing = null;
-        Space.SetSplitShape(sizing.Before);
+        var shared = SharedIds(sizing.Split);
+        Space.SetSplitShape(sizing.Before, exact: shared.Length == sizing.Split.Count);
+        WriteSharedSplitChanges(shared);
         return true;
     }
 
@@ -734,6 +741,7 @@ public sealed partial class Browser
         (split[index], split[other]) = (split[other], split[index]);
         Space.SetSplitShape(moved);
         AlignSplitTabs(split);
+        WriteSharedSplitChanges(SharedIds(split));
         return true;
     }
 
@@ -746,6 +754,7 @@ public sealed partial class Browser
         split.Reverse();
         Space.SetSplitShape(reversed);
         AlignSplitTabs(split);
+        WriteSharedSplitChanges(SharedIds(split));
         return true;
     }
 
@@ -761,10 +770,20 @@ public sealed partial class Browser
 
     public bool LeaveSplit(Tab tab)
     {
-        if (!Space.Tabs.Contains(tab) || SplitOf(tab) == null) return false;
+        if (!Space.Tabs.Contains(tab) || SplitOf(tab) is not { } split) return false;
         var before = SplitScene.Capture(Space);
+        var shared = SharedIds(split);
+        // Move the pane out of the survivors' row if it was in the middle.
+        var index = split.IndexOf(tab.Id);
+        var last = Space.Tabs.Find(item => item.Id == split[^1]);
         RemoveSplitMember(tab);
-        RememberSplitEdit(before);
+        if (shared.Length > 0 && index > 0 && index < split.Count && last != null)
+        {
+            Space.Tabs.Remove(tab);
+            Space.Tabs.Insert(Space.Tabs.IndexOf(last) + 1, tab);
+        }
+        WriteSharedSplitChanges(shared);
+        RememberSplitEdit(before, shared);
         return true;
     }
 
@@ -784,17 +803,21 @@ public sealed partial class Browser
     {
         if (!Space.Tabs.Contains(tab) || SplitOf(tab) is not { } split) return false;
         var before = SplitScene.Capture(Space);
+        var shared = SharedIds(split);
         RemoveSplit(split);
-        RememberSplitEdit(before);
+        WriteSharedSplitChanges(shared);
+        RememberSplitEdit(before, shared);
         return true;
     }
 
-    private void RemoveSplit(List<Guid> split)
+    private void RemoveSplit(List<Guid> split) => RemoveSplit(Space, split);
+
+    private static void RemoveSplit(Workspace space, List<Guid> split)
     {
-        Space.Splits.Remove(split);
-        Space.ForgetSplitShape(split);
-        Space.SplitFocus?.ExceptWith(split);
-        foreach (var id in split) Space.SplitWidths.Remove(id);
+        space.Splits.Remove(split);
+        space.ForgetSplitShape(split);
+        space.SplitFocus?.ExceptWith(split);
+        foreach (var id in split) space.SplitWidths.Remove(id);
     }
 
     public bool CanDropOnTab(Tab source, Tab target)

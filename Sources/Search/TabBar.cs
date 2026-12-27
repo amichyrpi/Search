@@ -95,7 +95,7 @@ internal sealed partial class BrowserWindow
         fittedStripTab = active;
         stripSelection = selection;
 
-        if (Active?.SharedPinUrl is { } shared && shortcutRows.TryGetValue(shared, out var sharedPin))
+        if (Active?.SharedPinKey is { } shared && shortcutRows.TryGetValue(shared, out var sharedPin))
             current = sharedPin;
         else if (active is Guid id && shortcutRows.TryGetValue(id, out var activeRow))
             current = activeRow;

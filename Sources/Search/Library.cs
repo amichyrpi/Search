@@ -44,6 +44,8 @@ public sealed partial class Library : ExtensionCatalog
 {
     public string? ProfileLabel { get; set; }
     public List<SpacesExport.Pin> SharedPins { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SplitShape>? SharedSplits { get; set; }
     [JsonIgnore] public List<Visit> History { get; set; } = [];
     [JsonPropertyName("History")]
     public List<Visit> SavedHistory

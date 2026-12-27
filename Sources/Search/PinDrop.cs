@@ -146,7 +146,8 @@ public sealed partial class Browser
         var ids = Space.Splits.Find(split => split.Contains(tab.Id));
         if (ids is null) return [tab];
         var tabs = ids.Select(id => Space.Tabs.Find(item => item.Id == id)).OfType<Tab>().ToList();
-        return tabs.Count == ids.Count && tabs.All(item => item.Pinned) ? tabs : [tab];
+        return tabs.Count == ids.Count && (tabs.All(item => item.Pinned) ||
+            tabs.All(item => item.SharedPinId != null)) ? tabs : [tab];
     }
 
     public bool DropTab(Tab tab, DropZone zone, int slot, Guid? folder = null)

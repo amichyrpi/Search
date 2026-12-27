@@ -539,9 +539,11 @@ internal sealed partial class BrowserWindow
                         DismissOverlay();
                         if (!Prefs.UsesSpaces && entry.Space != browser.Space) return;
                         browser.SwitchSpace(entry.Space);
-                        TakeLiveTwin(entry.Tab);
-                        browser.Select(entry.Tab.SharedPinUrl is { } home
-                            ? entry.Space.Tabs.First(tab => tab.SharedPinUrl == home) : entry.Tab);
+                        var tab = entry.Tab.SharedPinKey is { } key
+                            ? entry.Space.Tabs.FirstOrDefault(tab => tab.SharedPinKey == key) : entry.Tab;
+                        if (tab == null) return;
+                        TakeLiveTwin(tab);
+                        browser.Select(tab);
                         Draw();
                         ActivePage?.FocusPage();
                         app.Dirty();

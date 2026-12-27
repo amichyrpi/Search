@@ -500,10 +500,10 @@ internal sealed partial class BrowserWindow
 
     private void CycleTab(int step)
     {
-        var shared = PrivateWindow || browser.HidesPins ? [] : Library.SharedPins.Select(pin =>
-            SharedPage(pin) ?? new Tab { SharedPinUrl = pin.Url }).ToArray();
+        var shared = PrivateWindow || browser.HidesPins ? [] : SharedPinEntries.Select(pin =>
+            SharedPage(pin) ?? new Tab { SharedPinUrl = pin.Url, SharedPinId = pin.Id }).ToArray();
         if (browser.StepTab(step, shared) is not { } tab) return;
-        if (!browser.Space.Tabs.Contains(tab) && Library.SharedPins.Find(pin => pin.Url == tab.SharedPinUrl) is { } pin)
+        if (!browser.Space.Tabs.Contains(tab) && Library.SharedPins.Find(pin => pin.Key == tab.SharedPinKey) is { } pin)
             OpenSharedPin(pin);
         else Select(browser.SplitEntry(tab));
     }

@@ -765,7 +765,7 @@ internal sealed partial class BrowserWindow
             ? tabs.Where(tab => tab.Pinned && tab.PinnedAsRow).ToArray() : [];
         if (horizontal)
         {
-            if (!PrivateWindow && !browser.HidesPins) foreach (var pin in Library.SharedPins) list.Children.Add(SharedPinButton(pin));
+            if (!PrivateWindow && !browser.HidesPins) foreach (var pin in SharedPinEntries) list.Children.Add(SharedPinButton(pin));
             foreach (var tab in pinned) list.Children.Add(MakeTabRow(tab, compact: true, pinned: true));
             if (list.Children.Count > 0 && tabs.Any(tab => !tab.Pinned)) list.Children.Add(StripPinLine());
         }
@@ -774,7 +774,8 @@ internal sealed partial class BrowserWindow
             if (!browser.HidesPins)
             {
                 if (Prefs.SideBookmarks) AddSideBookmarks(list);
-                var pins = Library.SharedPins.Select(SharedPinButton).Concat(pinned.Select(tab => MakeTabRow(tab, true, true))).ToList();
+                var pins = SharedPinEntries.Where(pin => !ShowsSharedPinAsRow(pin)).Select(SharedPinButton)
+                    .Concat(pinned.Select(tab => MakeTabRow(tab, true, true))).ToList();
                 if (pins.Count > 0) AddSquares(pins, false);
             }
             if (Prefs.UsesSpaces && Prefs.SpaceHeading && !icons && !OpeningIcons) list.Children.Add(SpaceHeading());
@@ -797,6 +798,13 @@ internal sealed partial class BrowserWindow
         var tabsByGroup = rows.ToLookup(tab => tab.GroupId);
         if (!horizontal && !PrivateWindow && !browser.HidesPins && Prefs.ShowsPinRows)
         {
+            foreach (var pin in SharedPinEntries.Where(ShowsSharedPinAsRow))
+                if (SharedPage(pin) is { } tab && !AddSplitRow(list, tab))
+                {
+                    var row = MakeTabRow(tab, false, false);
+                    shortcutRows[pin.Key] = row;
+                    list.Children.Add(row);
+                }
             if (showFolders)
                 foreach (var folder in childrenByGroup[null].Where(item => item.PinFolder)) AddGroup(folder, 0);
             foreach (var pin in rows.Where(tab => tab.Pinned)) AddRow(pin);
@@ -970,6 +978,9 @@ internal sealed partial class BrowserWindow
             }
         }
     }
+
+    private bool ShowsSharedPinAsRow(SpacesExport.Pin pin) =>
+        pin.Id != null && pin.Listed && Prefs.ShowsPinRows && !top && !icons && !OpeningIcons;
 
     internal static ContextMenu? PrepareTabMenu(Button row)
     {

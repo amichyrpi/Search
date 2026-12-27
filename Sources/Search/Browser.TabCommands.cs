@@ -258,6 +258,11 @@ internal sealed partial class BrowserWindow
     private void RenameFromMenu(Tab tab)
     {
         if (AskText("Rename tab", tab.Name ?? tab.Label) is not { } name) return;
+        if (browser.UpdateSharedPin(tab, pin => pin with { Title = name }))
+        {
+            DrawChrome();
+            return;
+        }
         tab.Name = name.Length == 0 ? null : name;
         TidyTitleSaw(tab);
         Draw();

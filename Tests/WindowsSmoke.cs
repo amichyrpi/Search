@@ -165,6 +165,7 @@ internal static partial class SmokeTest
             await ExerciseFullScreenHelm(app, timeout.Token);
             await ExerciseMenuBarOverPage(app, baseUrl, timeout.Token);
             await ExerciseSplitControls(app, baseUrl, timeout.Token);
+            await ExerciseSharedPinSplit(app, baseUrl, timeout.Token);
             await ExerciseListedPinSplit(app, baseUrl, timeout.Token);
             await ExerciseSplitResize(app, baseUrl, timeout.Token);
             await ExerciseTabSleep(app, baseUrl, timeout.Token);

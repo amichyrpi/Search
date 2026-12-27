@@ -51,8 +51,17 @@ internal sealed partial class BrowserWindow
     }
     internal void RefreshSpaceChrome()
     {
+        if (RefreshSharedPins()) return;
         foreach (var id in browser.Space.Panes) web.GetValueOrDefault(id)?.UpdatePinMode();
         DrawChrome();
+    }
+
+    internal bool RefreshSharedPins(Guid? localSpace = null, IReadOnlySet<Guid>? returning = null)
+    {
+        if (!browser.ReconcileSharedPins(localSpace, returning)) return false;
+        if (Active == null) browser.Open();
+        Draw();
+        return true;
     }
 
     private static readonly (string Symbol, string Name, string Glyph)[] SpaceIcons =
