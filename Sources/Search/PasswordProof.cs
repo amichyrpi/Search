@@ -67,6 +67,8 @@ public sealed class PasswordProof
     private bool verifying;
     private bool sessionAvailable = true;
 
+    public event Action? SessionUnavailable;
+
     public PasswordProof(TimeProvider? clock = null) => this.clock = clock ?? TimeProvider.System;
 
     public void Invalidate()
@@ -80,6 +82,36 @@ public sealed class PasswordProof
         {
             sessionAvailable = available;
             Clear();
+        }
+        if (!available) SessionUnavailable?.Invoke();
+    }
+
+    // Managing secrets always asks again. A fill's proof does not authorize management,
+    // and a management prompt does not populate the fill cache.
+    public async Task<bool> ManageAsync(Func<bool> isCurrent, Func<Task<bool>> verify, Action use)
+    {
+        if (!isCurrent()) return false;
+        long requestGeneration;
+        lock (gate)
+        {
+            if (!sessionAvailable || verifying) return false;
+            requestGeneration = generation;
+            verifying = true;
+        }
+
+        try
+        {
+            if (!await verify()) return false;
+            lock (gate)
+            {
+                if (generation != requestGeneration || !isCurrent()) return false;
+                use();
+                return true;
+            }
+        }
+        finally
+        {
+            lock (gate) verifying = false;
         }
     }
 

@@ -102,6 +102,33 @@ public sealed class PasswordProofTests
         Assert.Equal(SavedLoginFillResult.Filled, await fixture.Fill());
     }
 
+    [Fact]
+    public async Task ManagementProofIsSeparateFromFillAndEndsOnSessionLock()
+    {
+        var fixture = new Fixture();
+        var actions = 0;
+        Action use = () => actions++;
+
+        Assert.Equal(SavedLoginFillResult.Filled, await fixture.Fill());
+        Assert.False(await fixture.Proof.ManageAsync(() => true, () => Task.FromResult(false), use));
+        Assert.Equal(0, actions);
+
+        var pending = new TaskCompletionSource<bool>();
+        var managing = fixture.Proof.ManageAsync(() => true, () => pending.Task, use);
+        Assert.Equal(SavedLoginFillResult.VerificationFailed, await fixture.Fill());
+        fixture.Proof.SetSessionAvailable(false);
+        pending.SetResult(true);
+        Assert.False(await managing);
+        Assert.Equal(0, actions);
+
+        fixture.Proof.SetSessionAvailable(true);
+        Assert.True(await fixture.Proof.ManageAsync(() => true, () => Task.FromResult(true), use));
+        Assert.Equal(1, actions);
+        fixture.Grant = false;
+        Assert.Equal(SavedLoginFillResult.VerificationFailed, await fixture.Fill());
+        Assert.Equal(2, fixture.Verifications);
+    }
+
     private sealed class ManualTime : TimeProvider
     {
         private long ticks;

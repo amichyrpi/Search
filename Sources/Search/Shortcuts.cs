@@ -357,7 +357,7 @@ internal sealed partial class BrowserWindow
             case "paste": if (Clipboard.ContainsText()) SubmitAddress(Clipboard.GetText(), false); break;
             case "preferences": OpenSettings(); break;
             case "help.feedback": WriteFeedback(); break;
-            case "passwords": ShowSettingsCategory("Passwords"); break;
+            case "passwords": OpenPasswordsTab(); break;
             case "reload": ReloadPages(); break;
             case SiteDataReload.Command: _ = ClearSiteAndReload(); break;
             case "reloadOrigin": ReloadPages(fromOrigin: true); break;

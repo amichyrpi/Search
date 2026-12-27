@@ -32,6 +32,11 @@ internal sealed partial class BrowserWindow
     private void OpenFind()
     {
         if (Active?.Url == Address.Settings) { settings?.FocusSearch(); return; }
+        if (Active is { Url: Address.Passwords } passwords && passwordViews.TryGetValue(passwords, out var list))
+        {
+            list.FocusSearch();
+            return;
+        }
         if (FindTarget is not { IsVisible: true, CoreWebView2: not null }) return;
         DismissOverlay();
         if (findPill == null)

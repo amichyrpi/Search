@@ -1476,7 +1476,7 @@ internal sealed partial class BrowserWindow
             var symbol = tab.Url switch
             {
                 Address.Settings => "gearshape", Address.Downloads => "arrow.down.circle",
-                Address.History => "clock.arrow.circlepath", _ => null
+                Address.History => "clock.arrow.circlepath", Address.Passwords => "key", _ => null
             };
             if (symbol != null)
             {

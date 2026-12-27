@@ -375,6 +375,7 @@ internal sealed partial class BrowserWindow : Window
         if (url == Address.Settings) return OpenSettingsTab();
         if (url == Address.Downloads) return OpenDownloadsTab();
         if (url == Address.History) return OpenHistoryTab();
+        if (url == Address.Passwords) return OpenPasswordsTab();
         var previous = Active;
         isPrivate |= PrivateWindow || focus && Prefs.NewTabsPrivate;
         var carry = focus && isPrivate && previous is { Url: not Address.Blank } ? WordsToCarry() ?? "" : "";
@@ -580,6 +581,7 @@ internal sealed partial class BrowserWindow : Window
         CancelPageCapture();
         ActivePage?.ReleasePointer();
         ActivePage?.CancelPermission();
+        if (Active is { } previous && passwordViews.TryGetValue(previous, out var passwords)) passwords.Conceal();
         browser.Select(tab);
         if (soloSplitPane != null) RefreshSplitStage();
         SyncFloatingVideo();
@@ -596,6 +598,7 @@ internal sealed partial class BrowserWindow : Window
         if (target.AbsoluteUri == Address.Settings) { OpenSettings(); return; }
         if (target.AbsoluteUri == Address.Downloads) { OpenDownloadsTab(); return; }
         if (target.AbsoluteUri == Address.History) { ShowLibrary(LibraryPage.History); return; }
+        if (target.AbsoluteUri == Address.Passwords) { OpenPasswords(); return; }
         if (Address.IsInternal(Active?.Url)) { OpenTab(target.AbsoluteUri, guess: guess); return; }
         if (Active is { } current && NavigateMarkdown(current, target)) return;
         DismissOverlay();
@@ -858,6 +861,7 @@ internal sealed partial class BrowserWindow : Window
                     Address.Settings => SettingsView(tab),
                     Address.Downloads => DownloadsTabView(),
                     Address.History => HistoryTabView(tab),
+                    Address.Passwords => PasswordsTabView(tab),
                     Address.Blank when !web.ContainsKey(tab.Id) => MakeHome(tab),
                     _ => MarkdownSurface(tab) ?? GetPage(tab).View
                 };
