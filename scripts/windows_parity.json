@@ -217,8 +217,8 @@
       "BookmarksVisuals.WindowsTests.cs checks wrapped tiles, overflow focus, subfolders, icons, new tabs and context actions. Other-browser integration remains."
     ],
     "Sources/Search/BookmarksFile.swift": [
-      "Partial",
-      "BookmarksFile.cs adds scoped search, address editing, folder memory, all-tab snapshots, F2 and drag destinations. BookmarksTests.cs checks before, after, inside and root moves. Physical dragging remains."
+      "Verified",
+      "Bookmarks.cs and BookmarksExport.cs implement HTML parsing and writing. BookmarksTests.cs and BookmarksExportTests.cs cover nested and same-name folders, escaped text, invalid entries, empty exports and round trips. BookmarkTransfer.WindowsTests.cs exercises native dialogs and backup recovery."
     ],
     "Sources/Search/BookmarksExport.swift": [
       "Verified",
@@ -1349,12 +1349,12 @@
       "SplitControlsTests.cs checks each end of the shared row, which close control is visible on hover, and the empty state when the pointer leaves."
     ],
     "Tests/SearchTests/SplitLayoutTests.swift": [
-      "Partial",
-      "SplitLayoutTests.cs, SplitResize.WindowsTests.cs and TabDrag.WindowsTests.cs exercise stacks, 2-by-2 grids, pane size limits, restoration and routed drops. Some grouped and pinned combinations still need matching checks."
+      "Verified",
+      "SplitLayoutTests.cs, SplitUndoTests.cs and PinSplitTests.cs cover rows, stacks, mixed grids, edge rules, joining splits, pinned geometry, restoration and undo. SplitResize.WindowsTests.cs checks divider and command behavior in the live window."
     ],
     "Tests/SearchTests/SplitManyTests.swift": [
-      "Partial",
-      "SplitLayoutTests.cs and SplitControlsTests.cs exercise up to four pages, width retention and resizing, tab order, grouping, menus and removal. Additional layout and drag variants remain."
+      "Verified",
+      "SplitManyTests.cs covers adding up to four pages, pane and row order, closing and reopening, old sessions, focus and sizing. Removing and restoring a pane now preserves untouched divider widths."
     ],
     "Sources/Search/Archive.swift": [
       "Partial",
@@ -2131,6 +2131,26 @@
     "Tests/PageFindHarness.swift": [
       "Partial",
       "PageFindHarness.cs checks selection across frames, focus, hidden fields, mutations, scrolling, stale requests and fallback. Styled-control geometry and exact scrolling timing remain."
+    ],
+    "Tests/SearchTests/SplitStageFrameTests.swift": [
+      "Verified",
+      "SplitStageFrameTests.WindowsTests.cs checks the first arrange of a blank page, a new single-page space, separate split pane bounds and return to the original page before the next dispatcher turn."
+    ],
+    "Tests/SearchTests/PinSplitTests.swift": [
+      "Verified",
+      "PinSplitTests.cs and PinSplit.WindowsTests.cs exercise pinning from either pane, changing a whole split between tiles and rows, retaining sleeping replacements, links, new windows and session restoration. PinlessWindowTests.cs covers tear-off."
+    ],
+    "Tests/SearchTests/TypedPasswordTests.swift": [
+      "Verified",
+      "TypedPasswordTests.WindowsTests.cs and SavedPasswords.WindowsTests.cs exercise masked and revealed input, editing in clear text, exact decomposed Unicode after storage, reset, disabled correction and absence of proof or vault reads when showing a draft."
+    ],
+    "Sources/Search/TypedPassword.swift": [
+      "Verified",
+      "TypedPassword.cs switches between a PasswordBox and a temporary clear editor for a new value only. SavedPasswords.WindowsTests.cs checks editing, Unicode storage, the proof boundary and returning to a masked field."
+    ],
+    "Tests/SearchTests/SidebarSplitDragTests.swift": [
+      "Partial",
+      "SidebarSplitDragTests.WindowsTests.cs exercises the six release drops through routed OLE including single and whole splits, middle, self and moving releases, and selection after reorder. Windows defers switching until release. Press-time parity remains."
     ]
   },
   "settings": {
@@ -3341,8 +3361,8 @@
       "WindowsPinsSmoke.cs covers links, script openers, redirects and close policy. IconBackdrop.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover replacement icons, group undo and folder moves. HoverPointer.WindowsTests.cs checks native dwell, nested previews and speaker clicks. Mixed-monitor pointer transitions remain. ColumnMenu.WindowsTests.cs checks the empty-area menu and space-to-folder conversion; SplitControlsTests.cs checks pinned split rows and tiles."
     ],
     "Split View with up to four pages": [
-      "Partial",
-      "SplitLayoutTests.cs, SplitUndoTests.cs and SplitResize.WindowsTests.cs exercise up to four panes and mixed layouts. SplitZonesTests.WindowsTests.cs covers edge drops, typed filtering and bringing Settings into a new pane. TabDrag.WindowsTests.cs checks transfers between windows. WindowsSpacesSmoke.cs verifies whole splits moving across spaces. Grouped and pinned variants still need a full release comparison."
+      "Verified",
+      "SplitManyTests.cs, SplitLayoutTests.cs and SplitUndoTests.cs exercise all pane counts, mixed grids, grouped drops, focus and restoration. PinSplit.WindowsTests.cs checks pinned controls and new windows. SidebarSplitDragTests.WindowsTests.cs, SplitZonesTests.WindowsTests.cs and SplitResize.WindowsTests.cs exercise WPF edge previews, blank pickers, commands and resizing. WindowsSpacesSmoke.cs and TabDrag.WindowsTests.cs cover movement between spaces and windows."
     ],
     "Tab suspension and inactive-tab closure": [
       "Partial",
@@ -3357,8 +3377,8 @@
       "Desktop tests exercise both Settings import previews with synthetic installed profiles. Arc imports selected spaces, pin folders and cached favicons that survive restart. Zen imports current and recovery data, pins and optional sleeping tab groups."
     ],
     "Bookmarks and bookmark HTML export/import": [
-      "Partial",
-      "BookmarkTransfer.WindowsTests.cs exercises native Open and Save dialogs, cancellation, profile-scoped export, additive import, replacement, recovery and ZIP rejection. BookmarkOutline.WindowsTests.cs covers editing and expansion. Routed OLE tests cover reorder, folder drops and cancellation. Physical drag input remains unverified."
+      "Verified",
+      "BookmarkTransfer.WindowsTests.cs exercises native Open and Save dialogs, cancellation, profile-scoped export, additive import, replacement, recovery and ZIP rejection. BookmarkOutline.WindowsTests.cs covers editing and expansion. BookmarkDrag.WindowsTests.cs uses Win32 pointer and keyboard input to reorder, drop into folders and cancel with Escape on a disposable desktop."
     ],
     "History and recently closed": [
       "Verified",
