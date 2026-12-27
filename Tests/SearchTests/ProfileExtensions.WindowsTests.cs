@@ -84,10 +84,18 @@ internal static partial class SmokeTest
                 var personal = await Visit(host, "/personal", "personal");
                 while (await personal.Execute("document.documentElement.dataset.personalOnly") != "\"personal\"")
                     await Task.Delay(30, token);
-                await personal.Execute("document.cookie = 'personalFixture=yes; Path=/'");
-                var unapproved = await Visit(work, "/before-approval", null);
-                Check(await unapproved.Execute("!document.cookie.includes('personalFixture=')") == "true",
-                    "Work has its own website cookies while sharing is available.");
+                try
+                {
+                    Check(await personal.Execute("document.cookie = 'personalFixture=yes; Path=/'; document.cookie.includes('personalFixture=yes')") == "true",
+                        "Personal has an active session cookie before checking the Work profile.");
+                    var unapproved = await Visit(work, "/before-approval", null);
+                    Check(await unapproved.Execute("!document.cookie.includes('personalFixture=')") == "true",
+                        "Work has its own website cookies while sharing is available.");
+                }
+                finally
+                {
+                    await personal.Execute("document.cookie = 'personalFixture=; Max-Age=0; Path=/'");
+                }
                 work.ShowSettingsCategory("Extensions");
                 await Idle(work, token);
                 sharing = VisualChildren(work).OfType<Expander>().Single(item =>
