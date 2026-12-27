@@ -87,7 +87,7 @@ internal sealed partial class TabPage : IDisposable
         };
         control.PreviewMouseWheel += (_, args) =>
         {
-            if (!Tab.Private && !this.owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile);
+            if (!Tab.Private && !this.owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile, scroll: true);
             if (TryWheelZoom(args.Delta, Keyboard.Modifiers, args.StylusDevice is not null)) args.Handled = true;
             else if (TryGlide(args)) args.Handled = true;
         };
@@ -450,7 +450,7 @@ internal sealed partial class TabPage : IDisposable
         if (Core is not { } core) return;
         var navigation = ++issuedNavigation;
         await privacySignal.Update(core, SendsPrivacySignal, preparingNavigation: true);
-        if (disposed || navigation != issuedNavigation) return;
+        if (Core != core || navigation != issuedNavigation) return;
         notice.Visibility = Visibility.Collapsed;
         pending = PrepareHTTPSNavigation(Address.Reachable(url));
         core.Navigate(pending.AbsoluteUri);

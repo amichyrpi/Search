@@ -101,6 +101,35 @@ internal static partial class SmokeTest
     {
         var retries = new CookieWriteRetries();
         var now = DateTimeOffset.UtcNow;
+        var polls = new CookiePolls();
+        Check(polls.Idle && CookiePolls.Interval == TimeSpan.FromSeconds(5), "No polling before activity.");
+        Check(polls.Arm("A", now, scroll: true) &&
+            !polls.Arm("A", now.AddMilliseconds(10), scroll: true) &&
+            !polls.Arm("A", now.AddMilliseconds(990), scroll: true) &&
+            polls.Arm("A", now.AddSeconds(1), scroll: true) &&
+            polls.Arm("A", now.AddSeconds(-5), scroll: true),
+            "Scroll activity arms at most once a second and tolerates a clock moving backwards.");
+        polls.Arm("B", now);
+        polls.Expire(now.AddSeconds(60), _ => false);
+        Check(polls.Contains("a") && !polls.Contains("b"), "An earlier timestamp cannot shorten the polling window.");
+        polls.Arm("A", now.AddSeconds(60));
+        polls.Arm("A", now.AddSeconds(60.5));
+        polls.Expire(now.AddSeconds(120), _ => false);
+        Check(polls.Contains("A"), "Non-scroll activity renews the full minute even during a burst.");
+        polls.Expire(now.AddSeconds(120.5), _ => false);
+        Check(polls.Idle, "Polling stops exactly a minute after the most recent event.");
+        polls.Arm("A", now);
+        polls.Expire(now.AddMinutes(2), _ => true);
+        Check(!polls.Idle, "A pending write retry survives inactivity.");
+        polls.Remove("A");
+        Check(polls.Idle, "A forgotten store no longer polls.");
+        Check(CookieRestoreSessions.RestoreLimit == TimeSpan.FromSeconds(1) &&
+            CookieRestoreSessions.CloseLimit == TimeSpan.FromSeconds(3),
+            "A page waits at most a second for sign-in replay, and the final read has a three-second budget.");
+        Check(SessionCookieArchive.Fresh(TimeSpan.FromDays(14)) &&
+            !SessionCookieArchive.Fresh(TimeSpan.FromDays(14).Add(TimeSpan.FromTicks(1))) &&
+            SessionCookieArchive.Fresh(TimeSpan.FromSeconds(-60)) &&
+            !SessionCookieArchive.Fresh(TimeSpan.FromSeconds(-61)), "Reject stale and future archives at the release boundaries.");
         foreach (var seconds in new[] { 5, 10, 20, 40, 80, 160, 300, 300, 300, 300 })
         {
             retries.Failed("one", now);
@@ -234,6 +263,9 @@ internal static partial class SmokeTest
                     var first = sessions.BeforeLoad(core, archive, resume: false);
                     Check(ReferenceEquals(first, sessions.BeforeLoad(core, archive, resume: true)),
                         "Two tabs in the same process share one replay operation.");
+                    Check(ReferenceEquals(sessions.Ready(core.Profile.ProfileName), first) &&
+                        sessions.Ready("OtherProfile").IsCompletedSuccessfully,
+                        "Only the restoring profile waits for its one shared restore deadline.");
                     await first.WaitAsync(token);
                 }
                 await core.AddScriptToExecuteOnDocumentCreatedAsync("window.cookieAtStart = document.cookie;");
@@ -262,6 +294,11 @@ internal static partial class SmokeTest
                             (await core.Profile.CookieManager.GetCookiesAsync(null).WaitAsync(token))
                             .Any(cookie => cookie.Name == "fixturePartition"), "The disposable profile has a partitioned session cookie.");
                         await archive.Save(core, token);
+                        var protectedFile = Path.Combine(root, "Archive", "SessionCookies", "SessionProbe.cookies");
+                        var original = await File.ReadAllBytesAsync(protectedFile, token);
+                        await archive.Save(core, token);
+                        Check(original.SequenceEqual(await File.ReadAllBytesAsync(protectedFile, token)),
+                            "An unchanged cookie jar keeps the original protected archive.");
                         Check(await core.ExecuteScriptAsync("""
                             document.cookie = 'sessionMarker=; Max-Age=0; Path=/';
                             !document.cookie.includes('sessionMarker=')

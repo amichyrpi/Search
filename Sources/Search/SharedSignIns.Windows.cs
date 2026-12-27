@@ -230,6 +230,7 @@ internal sealed partial class BrowserWindow
                     if (closed || app.IsExiting) return;
                     var actual = await target.Manager.GetCookiesAsync(null);
                     if (Fingerprint(actual.Where(item => SharedSignIns.Site(item.Domain) == site)) != version) continue;
+                    app.QueueSessionCookieSave(target.Store);
                     confirmed.Add(target.Store);
                     break;
                 }

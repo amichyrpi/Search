@@ -7,6 +7,33 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
+internal sealed class CookiePolls
+{
+    internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
+    private readonly Dictionary<string, (DateTimeOffset Until, DateTimeOffset? Scroll)> active =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    internal bool Idle => active.Count == 0;
+    internal bool Contains(string name) => active.ContainsKey(name);
+    internal void Remove(string name) => active.Remove(name);
+
+    internal bool Arm(string name, DateTimeOffset now, bool scroll = false)
+    {
+        var (until, last) = active.GetValueOrDefault(name);
+        if (scroll && last is { } previous && now >= previous && now - previous < TimeSpan.FromSeconds(1))
+            return false;
+        var expires = now.AddMinutes(1);
+        active[name] = (expires > until ? expires : until, scroll ? now : last);
+        return true;
+    }
+
+    internal void Expire(DateTimeOffset now, Func<string, bool> needsRetry)
+    {
+        foreach (var (name, activity) in active)
+            if (activity.Until <= now && !needsRetry(name)) active.Remove(name);
+    }
+}
+
 internal sealed class CookieWriteRetries
 {
     private readonly Dictionary<string, (int Count, DateTimeOffset Due)> pending = new(StringComparer.OrdinalIgnoreCase);
@@ -27,6 +54,8 @@ internal sealed class CookieWriteRetries
 // process so another tab cannot revive a cookie the user has just signed out of.
 internal sealed class CookieRestoreSessions
 {
+    internal static readonly TimeSpan RestoreLimit = TimeSpan.FromSeconds(1);
+    internal static readonly TimeSpan CloseLimit = TimeSpan.FromSeconds(3);
     private readonly Dictionary<string, (uint Process, Task Ready)> entries = new(StringComparer.OrdinalIgnoreCase);
 
     internal Task BeforeLoad(CoreWebView2 core, SessionCookieArchive archive, bool resume)
@@ -42,7 +71,7 @@ internal sealed class CookieRestoreSessions
 
         async Task Restore()
         {
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            using var limit = new CancellationTokenSource(RestoreLimit);
             try { await archive.Restore(core, limit.Token); }
             catch (Exception error) when (SessionCookieArchive.Unavailable(error)) { }
         }
@@ -55,6 +84,7 @@ internal sealed class CookieRestoreSessions
 internal sealed class SessionCookieArchive(string dataPath)
 {
     internal static readonly TimeSpan KeepFor = TimeSpan.FromDays(14);
+    internal static bool Fresh(TimeSpan age) => age >= TimeSpan.FromMinutes(-1) && age <= KeepFor;
     internal CookieWriteRetries Retries { get; } = new();
     private const int MaxCookieCount = 10000;
     private const int MaxBytes = 8 * 1024 * 1024;
@@ -151,7 +181,7 @@ internal sealed class SessionCookieArchive(string dataPath)
         var snapshot = Read(name);
         if (snapshot is null) return;
         var age = DateTimeOffset.UtcNow - snapshot.Saved;
-        if (age < TimeSpan.FromMinutes(-1) || age > KeepFor) { Forget(name); return; }
+        if (!Fresh(age)) { Forget(name); return; }
         written[name] = snapshot;
         var existing = await profile.CookieManager.GetCookiesAsync(null).WaitAsync(token);
         var present = existing.ToLookup(cookie => cookie.Name, StringComparer.Ordinal);
@@ -296,7 +326,7 @@ internal sealed partial class App
 {
     private SessionCookieArchive? sessionCookies;
     private DispatcherTimer? sessionCookieTimer;
-    private readonly Dictionary<string, DateTimeOffset> sessionCookieActivity = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CookiePolls sessionCookieActivity = new();
     private readonly CookieRestoreSessions sessionCookieRestores = new();
     private readonly SemaphoreSlim sessionCookieSaves = new(1, 1);
     private bool quitting;
@@ -324,26 +354,19 @@ internal sealed partial class App
         return sessionCookieRestores.BeforeLoad(core, CookieArchive, replaysSessionCookies);
     }
 
-    internal void QueueSessionCookieSave(string profile)
+    internal void QueueSessionCookieSave(string profile, bool scroll = false)
     {
         if (!KeepsSessionCookies || IsExiting || quitting || IsRetiredProfileStore(profile)) return;
-        var now = DateTimeOffset.UtcNow;
-        if (sessionCookieActivity.GetValueOrDefault(profile) > now.AddSeconds(59)) return;
-        sessionCookieActivity[profile] = now.AddMinutes(1);
+        if (!sessionCookieActivity.Arm(profile, DateTimeOffset.UtcNow, scroll)) return;
         if (sessionCookieTimer == null)
         {
-            sessionCookieTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            sessionCookieTimer = new DispatcherTimer { Interval = CookiePolls.Interval };
             sessionCookieTimer.Tick += async (_, _) =>
             {
-                var cutoff = DateTimeOffset.UtcNow;
-                foreach (var key in sessionCookieActivity.Where(item => item.Value <= cutoff).Select(item => item.Key).ToArray())
-                {
-                    if (KeepsSessionCookies && CookieArchive.Retries.Due(key) != null &&
-                        windows.Any(window => !window.IsClosed && window.SessionCookiePages().Any(page => page.RuntimeProfile == key)))
-                        continue;
-                    sessionCookieActivity.Remove(key);
-                }
-                if (sessionCookieActivity.Count == 0) sessionCookieTimer.Stop();
+                sessionCookieActivity.Expire(DateTimeOffset.UtcNow, key =>
+                    KeepsSessionCookies && CookieArchive.Retries.Due(key) != null &&
+                    windows.Any(window => !window.IsClosed && window.SessionCookiePages().Any(page => page.RuntimeProfile == key)));
+                if (sessionCookieActivity.Idle) sessionCookieTimer.Stop();
                 else await SaveSessionSignIns(all: false);
             };
         }
@@ -364,7 +387,7 @@ internal sealed partial class App
 
         async Task SaveClosingPage()
         {
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            using var limit = new CancellationTokenSource(CookieRestoreSessions.CloseLimit);
             try
             {
                 await sessionCookieSaves.WaitAsync(limit.Token);
@@ -398,7 +421,7 @@ internal sealed partial class App
     internal async Task SaveSessionSignIns(bool all, BrowserWindow? only = null)
     {
         if (!KeepsSessionCookies || !all && sessionCookieSaves.CurrentCount == 0) return;
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        using var limit = new CancellationTokenSource(CookieRestoreSessions.CloseLimit);
         try { await sessionCookieSaves.WaitAsync(limit.Token); }
         catch (OperationCanceledException) { return; }
         try
@@ -407,7 +430,7 @@ internal sealed partial class App
             var views = windows.Where(window => (only == null || window == only || merge != null && window.ProfileMergeId == merge) &&
                     !window.IsClosed && !window.PrivateWindow && !window.Transient)
                 .SelectMany(window => window.SessionCookiePages()).DistinctBy(page => page.RuntimeProfile)
-                .Where(page => (all || sessionCookieActivity.ContainsKey(page.RuntimeProfile) &&
+                .Where(page => (all || sessionCookieActivity.Contains(page.RuntimeProfile) &&
                     !(CookieArchive.Retries.Due(page.RuntimeProfile) > DateTimeOffset.UtcNow)) &&
                     sessionCookieRestores.Ready(page.RuntimeProfile).IsCompleted)
                 .ToArray();
@@ -446,7 +469,7 @@ internal sealed partial class App
             // Forget invalidates cookie operations already in flight. Let I/O failures reach the deletion retry.
             CookieArchive.Forget(name);
         }
-        if (sessionCookieActivity.Count == 0) sessionCookieTimer?.Stop();
+        if (sessionCookieActivity.Idle) sessionCookieTimer?.Stop();
     }
 }
 
