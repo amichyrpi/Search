@@ -186,7 +186,7 @@
     ],
     "Sources/Search/SettingsIndex.swift": [
       "Partial",
-      "The native rail, searchable categories, illustrated appearance controls, Arc setup with undo and routing controls have Windows fixtures. Some advanced groups and descriptions remain."
+      "SettingsIndex.generated.cs derives search aliases from the release index. Windows fixtures exercise categories, search-only notes, earlier choices, appearance cards, Arc setup, undo and routing. Advanced descriptions and platform-specific controls still differ."
     ],
     "Sources/Search/Prefs.swift": [
       "Partial",
@@ -1350,7 +1350,7 @@
     ],
     "Tests/SearchTests/SplitLayoutTests.swift": [
       "Partial",
-      "SplitLayoutTests.cs and SplitResize.WindowsTests.cs exercise minimum widths, multiple panes, equal sizes, snapping and hidden panes. Vertical stacks and 2-by-2 remain."
+      "SplitLayoutTests.cs, SplitResize.WindowsTests.cs and TabDrag.WindowsTests.cs exercise stacks, 2-by-2 grids, pane size limits, restoration and routed drops. Some grouped and pinned combinations still need matching checks."
     ],
     "Tests/SearchTests/SplitManyTests.swift": [
       "Partial",
@@ -1646,7 +1646,7 @@
     ],
     "Sources/Search/Pinless.swift": [
       "Partial",
-      "Hiding pins retains live tabs, filters presentation, shortcuts and switching, and survives restore. Window moves keep the WebView2 controller. Physical pointer drag and multi-monitor testing remain."
+      "PinlessWindowTests.cs and TabDrag.WindowsTests.cs exercise visibility, window restore, per-window pin copies, live transfer and reattachment. Mixed-DPI placement has not been tested."
     ],
     "Sources/Search/EmailTypo.swift": [
       "Partial",
@@ -2038,7 +2038,7 @@
     ],
     "Tests/SearchTests/SettingsIndexTests.swift": [
       "Partial",
-      "SettingsParity.WindowsTests.cs exercises search-only help, group order, gated controls, tab layout choices and advanced bookmarks. Some search synonyms and release-specific behavior still need checks."
+      "SettingsParity.WindowsTests.cs exercises find-only notes, group order, gated controls, tab layout, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain."
     ],
     "Tests/SearchTests/DefaultsOnTests.swift": [
       "Partial",
@@ -2047,6 +2047,10 @@
     "Tests/SearchTests/SitePanelStylesTests.swift": [
       "Verified",
       "SitePanelStyles.WindowsTests.cs verifies styles at document start, live edits, origin changes and redirects in a WebView2 side panel."
+    ],
+    "Tests/SearchTests/TabTearOffTests.swift": [
+      "Verified",
+      "TabTearOffTests.cs covers last pages, lone blanks, existing destinations and mixed selections. TabDrag.WindowsTests.cs verifies moving the last visible page leaves a blank in the source."
     ]
   },
   "settings": {
@@ -2343,8 +2347,8 @@
       "PeekStackTests.cs verifies closing by default, parking a muted stack with the option enabled, restoring nested pages and preserving live state."
     ],
     "tabs.dropOnto": [
-      "Partial",
-      "Keyboard & Mouse enables tab drop zones. SplitLayoutTests.cs checks drop sides and eligibility. Physical drag timing remains."
+      "Verified",
+      "TabDrag.WindowsTests.cs drives WPF drag events through the OLE adapters. It checks settling, cancellation, both split directions, disabled reordering, and top-strip reordering."
     ],
     "peek.split": [
       "Verified",
@@ -3139,8 +3143,8 @@
       "Never, On power and Always apply to tabs and side panels. Tests exercise a simulated high-refresh display and power changes. Physical 120 Hz output remains unverified."
     ],
     "tabs.outPinless": [
-      "Partial",
-      "Move to new window and Hide Pins work in both layouts. The desktop suite checks live page retention and per-window restore. Physical drag release needs verification."
+      "Verified",
+      "TabDrag.WindowsTests.cs tears off live tabs over the page and outside the window in both layouts with this option on and off. It checks shared and space pins, Show Pins, reattachment, history and script state."
     ],
     "privacy.httpsFirst": [
       "Verified",

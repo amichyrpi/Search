@@ -82,12 +82,9 @@ internal sealed partial class BrowserWindow
         activeTabDrag is { } drag && args.Data.GetData(TabDragFormat, autoConvert: false) as string == drag.Token &&
         browser.Space.Tabs.Contains(drag.Tab) ? drag.Tab : null;
 
-    private bool CanTearOff(Tab tab) => tab.Url != Address.Blank || tab.Draft.Length > 0 ||
-        browser.DrawnTabs.Any(other => other != tab);
-
     private bool CanTearOffAt(Tab tab, TabDropPoint drop, BrowserWindow? destination)
     {
-        if (!CanTearOff(tab)) return false;
+        if (!browser.CanTearOff([tab], existingWindow: false)) return false;
         var screen = new Point(drop.X, drop.Y);
         var point = PointFromScreen(screen);
         if (!new Rect(RenderSize).Contains(point)) return destination == null;
@@ -110,7 +107,7 @@ internal sealed partial class BrowserWindow
 
     private bool CanMoveDraggedTab(Tab tab, BrowserWindow destination) => destination != this &&
         !closed && !Transient && !little && !tab.IsPin && browser.Space.Tabs.Contains(tab) &&
-        !destination.closed && !destination.Transient && !destination.little &&
+        !destination.closed && !destination.Transient && !destination.little && browser.CanTearOff([tab], existingWindow: true) &&
         PrivateWindow == destination.PrivateWindow && browser.Space.SharesStore(destination.browser.Space) &&
         !destination.browser.Space.Tabs.Exists(item => item.Id == tab.Id);
 

@@ -232,7 +232,7 @@ let package = Package(
                       "FrameRateTests.cs", "HTTPSFirstLocalTests.cs", "HTTPSGuessTests.cs",
                       "HomeFieldTuningTests.generated.cs", "Inspector.WindowsTests.cs", "InspectorDockTests.cs",
                       "InspectorKeysTests.cs", "LinkChooserTests.generated.cs", "NarrowStripTests.generated.cs",
-                      "PinCarriedTests.generated.cs", "PinlessWindow.WindowsTests.cs", "PinlessWindowTests.cs",
+                      "PinCarriedTests.generated.cs", "PinlessWindow.WindowsTests.cs", "PinlessWindowTests.cs", "TabTearOffTests.cs",
                       "SitePanelFrameRateTests.cs", "SiteStylesTests.generated.cs", "SpaceButtonsDragTests.generated.cs",
                       "SpaceRoutesTests.generated.cs", "SpaceWheelTests.generated.cs", "Sync.WindowsTests.cs",
                       "SyncTests.cs", "TidyTitlesTests.generated.cs", "WebmailTests.generated.cs",

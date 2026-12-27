@@ -32,6 +32,17 @@ public sealed partial class Browser
     public string PinlessTitle => HidesPins ? "Show Pins in This Window" : "Hide Pins in This Window";
     public IEnumerable<Tab> DrawnTabs => Space.Tabs.Where(tab => !Hides(tab));
 
+    // A window can give away its last page, but a lone blank belongs here
+    // unless the user is dropping it into a window that already exists.
+    public bool CanTearOff(ReadOnlySpan<Tab> moving, bool existingWindow)
+    {
+        if (moving.IsEmpty) return false;
+        if (existingWindow) return true;
+        foreach (var tab in moving)
+            if (tab.Url != Address.Blank) return true;
+        return DrawnTabs.Skip(moving.Length).Any();
+    }
+
     public void TogglePinless()
     {
         if (!OffersPinless) return;
