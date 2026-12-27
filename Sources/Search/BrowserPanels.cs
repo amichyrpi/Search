@@ -333,8 +333,13 @@ internal sealed partial class BrowserWindow
             },
             help: paused ? "Shield is paused in Privacy settings." : "Turn off here if the site breaks. The page reloads.",
             enabled: !paused);
-        AddAutoplayChoice(panel, target, uri);
         AddSharedSignInChoice(panel, target, uri);
+        panel.Children.Add(SiteCardMenu.Command("Site Permissions", () =>
+        {
+            if (!target.IsDisposed && target.Source == uri && target == (peek ?? ActivePage))
+                ShowSitePermissions(target, uri, anchor, trailing);
+        }, "›"));
+        AddAutoplayChoice(panel, target, uri);
         AddFloatChoice(panel, target, uri);
         if (target.CanDusk)
         {

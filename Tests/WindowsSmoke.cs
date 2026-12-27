@@ -441,6 +441,7 @@ internal static partial class SmokeTest
             await ExerciseTabWheel(app, timeout.Token);
             await ExerciseWebsitePopups(app, baseUrl, timeout.Token);
             await ExercisePopupGestures(app, baseUrl, timeout.Token);
+            await ExerciseCaptureChoices(app, baseUrl, timeout.Token);
             await ExercisePermissionList(window, app, timeout.Token);
 
             var normal = window.OpenTab(baseUrl + "/regular");

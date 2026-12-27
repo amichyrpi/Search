@@ -341,7 +341,7 @@ let package = Package(
                       "GestureSettings.WindowsTests.cs", "GlassSettings.WindowsTests.cs", "HistoryScopeTests.cs", "LoadingLine.WindowsTests.cs",
                       "MotionSettings.WindowsTests.cs", "NavigationReload.WindowsTests.cs", "Picker.WindowsTests.cs",
                       "PinSleepAppearance.WindowsTests.cs", "QuitConfirmation.WindowsTests.cs", "SelectedAddressTests.cs",
-                      "SearchMenu.WindowsTests.cs", "ExtensionStore.WindowsTests.cs", "TabReading.WindowsTests.cs", "SidebarSplitDragTests.WindowsTests.cs", "TabDrag.WindowsTests.cs", "SiteCard.WindowsTests.cs",
+                      "SearchMenu.WindowsTests.cs", "ExtensionStore.WindowsTests.cs", "TabReading.WindowsTests.cs", "SidebarSplitDragTests.WindowsTests.cs", "TabDrag.WindowsTests.cs", "SiteCard.WindowsTests.cs", "CaptureChoicesTests.WindowsTests.cs", "BrowserBookmarkImportTests.cs",
                       "TabHistory.WindowsTests.cs", "TabShare.WindowsTests.cs", "Typography.WindowsTests.cs",
                       "LocalMarkdownPreviewTests.cs", "SessionTests.cs", "SettingsTransferTests.cs", "WheelZoomTests.cs"]
                 + windowsCandidates(in: "Tests/SearchTests"),
