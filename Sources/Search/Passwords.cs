@@ -318,11 +318,16 @@ internal sealed partial class TabPage
             const focused = document.activeElement;
             if (event.button !== 0 || event.target !== focused || !(focused instanceof HTMLInputElement) ||
                 !focused.form || !navigator.userActivation.isActive || !globalThis.__searchLoginOffer) return;
+            const rect = focused.getBoundingClientRect();
+            if (focused.type === 'password' && /(?:^|\s)new-password$/i.test(focused.autocomplete)) {
+              offered = { id: 'generate', focused };
+              globalThis.__searchLoginOffer(JSON.stringify([offered.id, rect.left, rect.top, rect.bottom, rect.width]));
+              return;
+            }
             const password = Array.from(formElements.call(focused.form)).find(box =>
               box instanceof HTMLInputElement && box.type === 'password');
             const fields = signIn(password, focused);
             if (!fields || !emptyCopy(password) || (fields.name && !emptyCopy(fields.name))) return;
-            const rect = focused.getBoundingClientRect();
             const id = String(++serial);
             offered = { id, focused, password, ...fields };
             globalThis.__searchLoginOffer(JSON.stringify([id, rect.left, rect.top, rect.bottom, rect.width]));

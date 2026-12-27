@@ -9,7 +9,7 @@ internal static partial class SmokeTest
     {
         Check(app.IsTest && !app.AgentsEnabled, "Settings checks require a fresh disposable browser.");
         var prefs = app.Prefs;
-        var before = (prefs.ProvePasswordFill, prefs.OffersMessageCodes, prefs.UsesSpaces, prefs.FillsPasswords);
+        var before = (prefs.ProvePasswordFill, prefs.OffersMessageCodes, prefs.UsesSpaces, prefs.FillsPasswords, prefs.SavePasswords);
         var window = app.OpenWindow(new WindowSession { Width = 1040, Height = 750 }, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -19,6 +19,7 @@ internal static partial class SmokeTest
         {
             prefs.ProvePasswordFill = prefs.OffersMessageCodes = false;
             prefs.UsesSpaces = true;
+            prefs.SavePasswords = false;
             async Task Show(string name)
             {
                 window.ShowSettingsCategory(name);
@@ -43,6 +44,10 @@ internal static partial class SmokeTest
             await Toggle("Fill in sign-ins", true);
             Check(Control<CheckBox>("Require Windows Hello to fill Search logins").IsChecked == true,
                 "Enabling filling restores the verification choice.");
+            Check(!Control<CheckBox>("Suggest strong passwords").IsEnabled, "Saving must be enabled for generation.");
+            await Toggle("Offer to save sign-ins", true);
+            Check(Control<CheckBox>("Suggest strong passwords").IsEnabled, "Generation is available with saving and filling.");
+            await Toggle("Offer to save sign-ins", false);
             await Toggle("Offer codes from Messages", true);
             Check(prefs.ProvePasswordFill && prefs.OffersMessageCodes, "Both password switches update the live settings.");
             await Show("Spaces & Pins");
@@ -79,7 +84,7 @@ internal static partial class SmokeTest
         finally
         {
             app.SetAgentsEnabled(false);
-            (prefs.ProvePasswordFill, prefs.OffersMessageCodes, prefs.UsesSpaces, prefs.FillsPasswords) = before;
+            (prefs.ProvePasswordFill, prefs.OffersMessageCodes, prefs.UsesSpaces, prefs.FillsPasswords, prefs.SavePasswords) = before;
             if (!window.IsClosed) window.CloseRequested();
             app.PreferencesChanged();
         }

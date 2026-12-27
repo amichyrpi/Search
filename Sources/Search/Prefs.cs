@@ -428,7 +428,20 @@ public sealed partial class Preferences
     public bool GlobalPrivacyControl { get; set; } = true;
     [System.Text.Json.Serialization.JsonPropertyName("sites.keep")] public bool KeepsSignIns { get; set; } = true;
     public bool SaveHistory { get; set; } = true;
-    public bool SavePasswords { get; set; }
+    private bool savePasswords;
+    public bool SavePasswords
+    {
+        get => savePasswords;
+        set
+        {
+            if (savePasswords == value) return;
+            savePasswords = value;
+            PasswordGenerationRevision++;
+        }
+    }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long PasswordGenerationRevision { get; private set; }
     [System.Text.Json.Serialization.JsonPropertyName(MessageCodeTarget.Key)]
     public bool OffersMessageCodes { get; set; }
     private bool fillsPasswords = true;

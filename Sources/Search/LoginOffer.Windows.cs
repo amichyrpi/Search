@@ -46,6 +46,19 @@ internal sealed partial class TabPage
                 if (!(bottom > 0 && top < container.ActualHeight && left < container.ActualWidth && left + width > 0))
                     return;
                 if (context != await PasswordFillContext(core).WaitAsync(TimeSpan.FromSeconds(2))) return;
+                if (revision != loginOfferRevision || PasswordDocument() != target) return;
+                if (id == "generate")
+                {
+                    var use = await RequestStrongPasswordCommand(core, strongPasswordMenu, mainFrame: true, inline: true);
+                    if (use == null || revision != loginOfferRevision || PasswordDocument() != target || !owner.IsActive)
+                        return;
+                    ShowLoginOffer(target, left, top, bottom, width, [(StrongPasswords.MenuLabel, StrongPasswords.MenuLabel, async () =>
+                    {
+                        if (PasswordDocument() == target && !await use() && PasswordDocument() == target)
+                            owner.Status("Check the password fields and the site's password rules.");
+                    })]);
+                    return;
+                }
                 var store = app.IsTest ? TestOfferStore : new WindowsSavedLoginStore(app.DataPath);
                 if (store == null || revision != loginOfferRevision || PasswordDocument() != target) return;
                 var accounts = await Task.Run(() => store.List(target.Site).OrderBy(entry => entry.UserName,
@@ -53,7 +66,12 @@ internal sealed partial class TabPage
                 if (accounts.Length == 0 || !owner.IsActive || revision != loginOfferRevision ||
                     !app.Prefs.FillsPasswords || fillRevision != app.Prefs.PasswordFillRevision ||
                     PasswordDocument() != target) return;
-                ShowLoginOffer(target, store, accounts, id, left, top, bottom, width);
+                ShowLoginOffer(target, left, top, bottom, width, accounts.Select(account =>
+                {
+                    var label = string.IsNullOrEmpty(account.UserName) ? account.AccountLabel : Address.Clean(account.UserName);
+                    Task Choose() => ChooseOfferedLogin(target, store, account, id);
+                    return (label, "Fill " + label, (Func<Task>)Choose);
+                }));
             }
             catch (Exception error) when (SavedLoginUnavailable(error)) { DismissLoginOffer(); }
         };
@@ -87,8 +105,8 @@ internal sealed partial class TabPage
         if (args.Key == Key.Escape) args.Handled = true;
     }
 
-    private void ShowLoginOffer(SavedLoginDocument target, WindowsSavedLoginStore store,
-        SavedPasswordEntry[] accounts, string id, double left, double top, double bottom, double width)
+    private void ShowLoginOffer(SavedLoginDocument target, double left, double top, double bottom, double width,
+        IEnumerable<(string Label, string Name, Func<Task> Choose)> choices)
     {
         // Keep the entire picker, including account labels, outside the renderer.
         const double gap = 4;
@@ -117,17 +135,16 @@ internal sealed partial class TabPage
         Design.Use(menu, Border.BackgroundProperty, "Ground");
         Design.Use(menu, Border.BorderBrushProperty, "Hairline");
         var fillRevision = app.Prefs.PasswordFillRevision;
-        foreach (var account in accounts)
+        foreach (var (text, name, choose) in choices)
         {
-            var label = Design.Text(string.IsNullOrEmpty(account.UserName) ? account.AccountLabel :
-                Address.Clean(account.UserName), "Ink", 13);
+            var label = Design.Text(text, "Ink", 13);
             label.TextTrimming = TextTrimming.CharacterEllipsis;
-            var button = Design.Button(label, "Fill " + label.Text, () =>
+            var button = Design.Button(label, name, async () =>
             {
                 if (loginOffer != menu) return;
                 DismissLoginOffer();
                 if (fillRevision == app.Prefs.PasswordFillRevision)
-                    _ = ChooseOfferedLogin(target, store, account, id);
+                    await choose();
             });
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
             button.Focusable = false;

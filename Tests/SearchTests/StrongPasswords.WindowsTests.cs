@@ -17,7 +17,7 @@ internal static partial class SmokeTest
         const string occupied = "<input type='password' id='candidate' autocomplete='new-password' value='" + fixtureSecret + "'>";
         const string current = "<input type='password' id='current' autocomplete='current-password' value='" + fixtureSecret + "'>";
         const string empty = "document.querySelector('#candidate').value === ''";
-        var saved = (app.Prefs.GeneratesPasswords, app.Prefs.PrivateTabsInSeparateWindow, app.Prefs.FillsPasswords);
+        var saved = (app.Prefs.GeneratesPasswords, app.Prefs.PrivateTabsInSeparateWindow, app.Prefs.FillsPasswords, app.Prefs.SavePasswords);
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 900, Height = 680, SpaceId = space.Id, Spaces = [space] }, show: false);
         window.ShowActivated = false;
@@ -39,6 +39,10 @@ internal static partial class SmokeTest
             Check(!await Offer(page), "The password offer is absent with the setting off.");
 
             app.Prefs.GeneratesPasswords = true;
+            app.Prefs.SavePasswords = false;
+            Check(!await Offer(page), "A disabled save switch blocks generation.");
+            app.Prefs.SavePasswords = true;
+            window.RefreshPreferences();
             app.Prefs.FillsPasswords = false;
             Check(!await Offer(page), "A disabled Fill in sign-ins switch blocks generation.");
             app.Prefs.FillsPasswords = true;
@@ -51,6 +55,28 @@ internal static partial class SmokeTest
                 "Opening and dismissing the offer does not fill a password.");
             Check(await Offer(page, expectFilled: true), "The focused new-password field exposes the command.");
             await Filled(page, "true", 1);
+
+            window.Activate();
+            await Open(page, origin, "/inline");
+            await page.Execute("document.getElementById('candidate').click()");
+            Check(Inline() == null, "A synthetic click never offers password generation.");
+            await RightClick(page, 19, leftOnly: true);
+            var first = await Poll(Inline, token, "A click offers a strong password below the field.");
+            app.Prefs.SavePasswords = false;
+            app.Prefs.SavePasswords = true;
+            first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(100, token);
+            Check(await page.Execute(empty) == "true", "Re-enabling saving cannot revive an old password offer.");
+            await RightClick(page, 19, leftOnly: true);
+            var currentOffer = await Poll(Inline, token, "The next click creates a fresh password offer.");
+            currentOffer.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for (var i = 0; i < 80 && await page.Execute(empty) == "true"; i++)
+                await Task.Delay(25, token);
+            await Filled(page, "document.querySelector('#confirmation').value === candidate", 2);
+            Check(Inline() == null, "The password offer closes on selection.");
+
+            Button? Inline() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
+                System.Windows.Automation.AutomationProperties.GetName(item) == StrongPasswords.MenuLabel);
 
             await Open(page, origin, "/native");
             var menu = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -151,7 +177,7 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (app.Prefs.GeneratesPasswords, app.Prefs.PrivateTabsInSeparateWindow, app.Prefs.FillsPasswords) = saved;
+            (app.Prefs.GeneratesPasswords, app.Prefs.PrivateTabsInSeparateWindow, app.Prefs.FillsPasswords, app.Prefs.SavePasswords) = saved;
         }
 
         void Intercept(CoreWebView2 core)
@@ -165,7 +191,7 @@ internal static partial class SmokeTest
                 var form = address.AbsolutePath switch
                 {
                     "/signup" or "/framed" or "/insecure" or "/synthetic" => Form(password),
-                    "/native" => Form(password + confirm),
+                    "/native" or "/inline" => Form(password + confirm),
                     "/too-long" => Form(password.Replace("<input", "<input minlength='32'")),
                     "/second-current" => Form(password + current),
                     "/hidden-confirm" => Form(password + confirm.Replace("<input", "<input hidden")),
@@ -232,11 +258,12 @@ internal static partial class SmokeTest
             return true;
         }
 
-        async Task RightClick(TabPage page, int y)
+        async Task RightClick(TabPage page, int y, bool leftOnly = false)
         {
             var core = page.Core!;
             await Mouse("mousePressed", "left", 1);
             await Mouse("mouseReleased", "left", 0);
+            if (leftOnly) return;
             await Mouse("mousePressed", "right", 2);
             await Mouse("mouseReleased", "right", 0);
 
