@@ -131,12 +131,14 @@ public sealed record SplitShape(Guid[] Tabs, SplitAxis Axis, int[] Lanes, double
             tabs.AddRange(kept.Select(i => Tabs[i]));
             lanes.Add(kept.Length);
             along.Add(Along[lane]);
-            across.AddRange(SplitLayout.Shares(kept.Select(i => Across[i]).ToArray()));
+            var shares = kept.Select(i => Across[i]).ToArray();
+            across.AddRange(kept.Length == Lanes[lane] ? shares : SplitLayout.Shares(shares));
         }
         if (lanes.Count == 1 && tabs.Count > 1)
             return new(tabs.ToArray(), IsWide ? SplitAxis.Vertical : SplitAxis.Horizontal,
                 Enumerable.Repeat(1, tabs.Count).ToArray(), across.ToArray(), Enumerable.Repeat(1d, tabs.Count).ToArray());
-        return new(tabs.ToArray(), Axis, lanes.ToArray(), SplitLayout.Shares(along), across.ToArray());
+        var laneShares = lanes.Count == Lanes.Length ? along.ToArray() : SplitLayout.Shares(along);
+        return new(tabs.ToArray(), Axis, lanes.ToArray(), laneShares, across.ToArray());
     }
 
     internal SplitShape Reverse() => new(Tabs.Reverse().ToArray(), Axis, Lanes.Reverse().ToArray(),
@@ -586,6 +588,15 @@ public sealed partial class Browser
         if (Active is { } active && members.Contains(active.Id)) return active;
         var focused = members.FirstOrDefault(id => Space.SplitFocus?.Contains(id) == true);
         return focused == Guid.Empty ? tab : Space.Tabs.Find(item => item.Id == focused) ?? tab;
+    }
+
+    public Tab? PaneToFocus(int step, bool wrap = false)
+    {
+        if (step is not (-1 or 1) || Active is not { } active || SplitOf(active) is not { Count: > 1 } split)
+            return null;
+        var index = split.IndexOf(active.Id) + step;
+        if (wrap) index = (index + split.Count) % split.Count;
+        return index >= 0 && index < split.Count ? Space.Tabs.Find(tab => tab.Id == split[index]) : null;
     }
 
     private Tab[] SplitMembers(Tab tab) => SplitOf(tab) is { } split

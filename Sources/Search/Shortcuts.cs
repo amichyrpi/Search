@@ -614,12 +614,7 @@ internal sealed partial class BrowserWindow
 
     private void MovePane(int step, bool wrap = false)
     {
-        var ids = browser.Space.Panes.ToList();
-        if (ids.Count < 2 || Active is not { } tab) return;
-        var index = ids.IndexOf(tab.Id) + step;
-        if (wrap) index = (index + ids.Count) % ids.Count;
-        if (index < 0 || index >= ids.Count ||
-            browser.Space.Tabs.Find(item => item.Id == ids[index]) is not { } pane || FrontFullScreenPage(pane)) return;
+        if (browser.PaneToFocus(step, wrap) is not { } pane || FrontFullScreenPage(pane)) return;
         DismissOverlay();
         FocusPane(pane);
         if ((peek ?? ActivePage) is { } page) page.FocusPage();
