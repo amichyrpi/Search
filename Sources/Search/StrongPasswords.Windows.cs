@@ -187,7 +187,7 @@ internal sealed partial class TabPage
           function accepts(box, length) {
             const bounds = box.getBoundingClientRect();
             if (box.hasAttribute('is') || box.matches(':disabled, :autofill') || box.readOnly ||
-                box.getRootNode() !== document || box.closest('[inert], [aria-hidden="true"]') ||
+                box.getRootNode() !== document || box.closest('[hidden], [inert], [aria-hidden="true" i]') ||
                 !box.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
                 bounds.width < 4 || bounds.height < 4 || box.minLength > length ||
                 (box.maxLength >= 0 && box.maxLength < length) || box.hasAttribute('passwordrules') ||

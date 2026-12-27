@@ -49,6 +49,43 @@ internal static partial class SmokeTest
             Check(await Offer(page, expectFilled: true), "The focused new-password field exposes the command.");
             await Filled(page, "true", 1);
 
+            await Open(page, origin, "/native");
+            var menu = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            core.ContextMenuRequested += SelectSuggestion;
+            try
+            {
+                await RightClick(page, 19);
+                Check(await menu.Task.WaitAsync(TimeSpan.FromSeconds(4), token),
+                    "The native WebView2 edit menu offers generation on a registration form.");
+                for (var i = 0; i < 80 && await page.Execute(empty) == "true"; i++)
+                    await Task.Delay(25, token);
+                await Filled(page, "document.querySelector('#confirmation').value === candidate", 2);
+            }
+            finally { core.ContextMenuRequested -= SelectSuggestion; }
+
+            async void SelectSuggestion(object? sender, CoreWebView2ContextMenuRequestedEventArgs args)
+            {
+                using var hold = args.GetDeferral();
+                try
+                {
+                    // The production handler probes the isolated world before inserting its item.
+                    for (var i = 0; i < 64; i++)
+                    {
+                        var command = args.MenuItems.SingleOrDefault(item => item.Label == StrongPasswords.MenuLabel);
+                        if (command != null)
+                        {
+                            args.SelectedCommandId = command.CommandId;
+                            menu.TrySetResult(true);
+                            return;
+                        }
+                        await Task.Delay(25, token);
+                    }
+                    menu.TrySetResult(false);
+                }
+                catch (Exception error) { menu.TrySetException(error); }
+                finally { args.Handled = true; }
+            }
+
             await Open(page, origin, "/change");
             Check(!await Offer(page, y: 19), "The current-password input never offers a generated password.");
             Check(await Offer(page, expectFilled: true, y: 59), "The new-password input in a password change offers generation.");
@@ -57,7 +94,8 @@ internal static partial class SmokeTest
                 document.querySelector('#confirmation').value === document.querySelector('#candidate').value
                 """, 2);
 
-            foreach (var path in new[] { "/current", "/blanket", "/code", "/occupied", "/readonly", "/short", "/get", "/bad-method", "/foreign", "/override" })
+            foreach (var path in new[] { "/current", "/blanket", "/code", "/occupied", "/readonly", "/short", "/too-long", "/second-current",
+                         "/hidden-confirm", "/hidden-parent", "/ambiguous", "/three", "/get", "/bad-method", "/foreign", "/override" })
             {
                 await Open(page, origin, path);
                 Check(!await Offer(page), "The password offer is absent in fixture " + path);
@@ -69,6 +107,12 @@ internal static partial class SmokeTest
             await Open(page, origin, "/pattern");
             Check(await Offer(page, expectFilled: false), "A password pattern is checked when the user selects the offer.");
             Check(await page.Execute(empty) == "true", "An incompatible pattern leaves the field empty.");
+
+            await Open(page, origin, "/signup");
+            Check(await Offer(page, expectFilled: false, beforeSelection: async () =>
+            {
+                await page.Execute("document.querySelector('#candidate').hidden = true;");
+            }) && await page.Execute(empty) == "true", "The selected command declines a newly hidden field even if CSS keeps it visible.");
 
             await Open(page, origin, "/signup");
             Check(await Offer(page, expectFilled: false, beforeSelection: async () =>
@@ -118,6 +162,13 @@ internal static partial class SmokeTest
                 var form = address.AbsolutePath switch
                 {
                     "/signup" or "/framed" or "/insecure" or "/synthetic" => Form(password),
+                    "/native" => Form(password + confirm),
+                    "/too-long" => Form(password.Replace("<input", "<input minlength='32'")),
+                    "/second-current" => Form(password + current),
+                    "/hidden-confirm" => Form(password + confirm.Replace("<input", "<input hidden")),
+                    "/hidden-parent" => Form(password + "<div hidden style='display:block'>" + confirm + "</div>"),
+                    "/ambiguous" => Form(password + "<input type='password' value='mine'>"),
+                    "/three" => Form(password + confirm + confirm),
                     "/change" => Form(current + password + confirm),
                     "/current" => Form(password.Replace("new-password", "current-password")),
                     "/blanket" => Form(password + "<input autocomplete='new-password'>"),
@@ -136,7 +187,8 @@ internal static partial class SmokeTest
                 var html = "<!doctype html><meta charset='utf-8'>" +
                     "<style>body{margin:0} input{box-sizing:border-box;display:block;width:220px;height:38px;margin-bottom:2px}</style>" +
                     form + "<script>window.inputEvents = 0; addEventListener('input', () => inputEvents++);" +
-                    "addEventListener('contextmenu', event => event.preventDefault());</script>";
+                    (address.AbsolutePath == "/native" ? "" : "addEventListener('contextmenu', event => event.preventDefault());") +
+                    "</script>";
                 var data = Encoding.UTF8.GetBytes(html);
                 args.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(data, writable: false),
                     200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n");
@@ -166,13 +218,7 @@ internal static partial class SmokeTest
 
         async Task<bool> Offer(TabPage page, bool? expectFilled = null, int y = 19, Func<Task>? beforeSelection = null)
         {
-            // CDP input reaches the renderer offscreen. The smoke invokes the same selection
-            // command as the native menu item without relying on a desktop menu popup.
-            var core = page.Core!;
-            await Mouse("mousePressed", "left", 1);
-            await Mouse("mouseReleased", "left", 0);
-            await Mouse("mousePressed", "right", 2);
-            await Mouse("mouseReleased", "right", 0);
+            await RightClick(page, y);
             if (await page.StrongPasswordCommandForSmoke() is not { } use) return false;
             if (expectFilled is { } shouldFill)
             {
@@ -181,6 +227,15 @@ internal static partial class SmokeTest
                 Check(!await use(), "The selection command can be used only once.");
             }
             return true;
+        }
+
+        async Task RightClick(TabPage page, int y)
+        {
+            var core = page.Core!;
+            await Mouse("mousePressed", "left", 1);
+            await Mouse("mouseReleased", "left", 0);
+            await Mouse("mousePressed", "right", 2);
+            await Mouse("mouseReleased", "right", 0);
 
             async Task Mouse(string type, string button, int buttons) =>
                 await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
