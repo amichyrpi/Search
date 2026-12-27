@@ -328,8 +328,13 @@ internal sealed class Launcher : Window
             rows.SelectedIndex = 0;
             pickedByTyping = true;
         }
-        if (!isAddress) Add(typed, app.Prefs.Engine.Name, new(typed, SubmitWords), "search",
-            url: SearchEngine.Expand(app.Prefs.Engine.Template, typed)?.AbsoluteUri);
+        if (!isAddress)
+        {
+            var keyword = Keyword.Match(typed.Trim(), Library.SiteSearches);
+            var name = keyword is { } site ? SiteSearch.BareHost(site.Template) ?? site.Template : app.Prefs.Engine.Name;
+            var url = SearchEngine.Expand(keyword?.Template ?? app.Prefs.Engine.Template, keyword?.Words ?? typed);
+            Add(typed, name, new(typed, SubmitWords), "search", url: url?.AbsoluteUri);
+        }
         if (app.Prefs.AddressBarCommands && AddressCommands.Near(typed, app.Prefs.UsesSpaces) is { } near)
             Add(near.Title, "", new(near.Title, () => Run(near.Id)), "command");
         SetListVisible(rows.Items.Count != 0);

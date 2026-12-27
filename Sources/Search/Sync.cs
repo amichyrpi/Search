@@ -431,7 +431,7 @@ public static class SyncSettings
                 ? custom with { Suggestions = SafeSuggestion(suggestion) ? suggestion : null } : null;
         if (next != null && prefs.Engine != next)
         {
-            prefs.Engine = next;
+            prefs.ChooseSearchEngine(next);
             changed = true;
         }
 

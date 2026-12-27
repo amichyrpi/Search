@@ -17,6 +17,8 @@ internal sealed partial class BrowserWindow
     private string launchDraft = "";
     private History.Ending? completion;
     private SearchSite? siteOffer, siteChip;
+    private (string Profile, SearchEngine Engine, string? Site)? suggestionSource;
+    private IReadOnlyList<string> engineWords = [];
     private Button? siteButton, siteBadge;
     private TextBlock? addressPrompt, switcherNote;
     private Border? addressSurface;
@@ -58,7 +60,7 @@ internal sealed partial class BrowserWindow
     internal bool FloatingAddressVisible => address != null && addressFloating;
     internal bool AddressEditorOpen => address != null;
     internal bool Launching => launching;
-    internal enum OfferKind { Place, Bookmark, Open, Pin, Search, Searched, Command, Blank, Extension }
+    internal enum OfferKind { Place, Bookmark, Open, Pin, Search, Searched, Suggested, Command, Blank, Extension }
     private record Offer(string Label, string Detail, Action Choose, OfferKind Kind = OfferKind.Place,
         string? Url = null, string? Preview = null);
 
@@ -100,8 +102,7 @@ internal sealed partial class BrowserWindow
         switchMode = false;
         addressFloating = floating || !Prefs.AlwaysShowAddress || !Prefs.AddressAbovePage && (barHidden || icons) ||
             (PaneAddressAnchor ?? addressAnchor) is null;
-        OpenAddressBox("Search or enter an address", carry ?? FieldAddress());
-        peekInField = carry == null ? peek : null;
+        OpenAddressBox("Search or enter an address", carry ?? FieldAddress(), editingPeek: carry == null ? peek : null);
     }
 
     private void OpenSwitcher()
@@ -112,9 +113,11 @@ internal sealed partial class BrowserWindow
         OpenAddressBox("Switch tab", carry ?? "", switching: true);
     }
 
-    private void OpenAddressBox(string title, string initial, bool newTab = false, bool switching = false)
+    private void OpenAddressBox(string title, string initial, bool newTab = false, bool switching = false,
+        TabPage? editingPeek = null)
     {
         DismissOverlay();
+        peekInField = editingPeek;
         launching = newTab;
         switchMode = switching;
         addressDraft = initial;
@@ -268,7 +271,7 @@ internal sealed partial class BrowserWindow
 
     private void TakeSiteOffer()
     {
-        if (siteOffer == null || address == null) return;
+        if (!Prefs.SearchesSites || siteOffer == null || address == null) return;
         siteChip = siteOffer;
         if (address.Text.Length == 0) _ = LoadOffers("");
         else address.Clear();
@@ -327,7 +330,7 @@ internal sealed partial class BrowserWindow
     {
         if (address is not { } box || addressOffers is not { } offers) return false;
         if (FocusHomeSite(key, modifiers)) return true;
-        if (key == Key.Tab && modifiers == ModifierKeys.None && siteOffer != null) { TakeSiteOffer(); return true; }
+        if (key == Key.Tab && modifiers == ModifierKeys.None && Prefs.SearchesSites && siteOffer != null) { TakeSiteOffer(); return true; }
         if (key == Key.Back && box.Text.Length == 0 && siteChip != null)
         {
             ClearSiteSearch();
@@ -467,7 +470,7 @@ internal sealed partial class BrowserWindow
     internal bool SubmitAlternateSearch(string input)
     {
         if (Prefs.AlternateSearchEngine is not { } alternate) return false;
-        if (SearchEngine.Expand(alternate.Template, input.Trim()) is not { } destination)
+        if (string.IsNullOrWhiteSpace(input) || SearchEngine.Expand(alternate.Template, input.Trim()) is not { } destination)
         {
             RefuseAddress("This search engine could not open the search.");
             return true;
@@ -489,9 +492,12 @@ internal sealed partial class BrowserWindow
         var token = cancellation.Token;
         try
         {
-            var visits = Active?.Private == true ? null : VisitLibrary;
-            siteOffer = switchMode || siteChip != null ? null : SiteSearch.Match(text, Library.SiteSearches,
+            var visits = AddressIsPrivate ? null : VisitLibrary;
+            siteOffer = !Prefs.SearchesSites || switchMode || siteChip != null ? null : SiteSearch.Match(text, Library.SiteSearches,
                 visits?.History, visits != null ? Library.LearnedSearches : null);
+            var question = switchMode || siteChip == null && Prefs.AddressBarCommands && text.TrimStart().StartsWith('>') ? null :
+                EngineSuggest.Question(text, Prefs, AddressIsPrivate, Library.SiteSearches, siteChip, app.IsTest);
+            if (question == null) ClearEngineWords();
             PaintAddressSite();
             if (siteChip is { } chip)
             {
@@ -505,7 +511,7 @@ internal sealed partial class BrowserWindow
                         if (chip.Url(past) is { } url)
                             offers.Add(new Offer(past, "", () => CommitAddress(url.AbsoluteUri), OfferKind.Searched, url.AbsoluteUri));
                 SetOffers(offers);
-                await SuggestWords(offers, text, token);
+                if (question != null) await SuggestWords(offers, text, question, token);
                 return;
             }
             if (!switchMode && Prefs.AddressBarCommands && text.TrimStart().StartsWith('>'))
@@ -614,7 +620,8 @@ internal sealed partial class BrowserWindow
             if (Prefs.AddressBarCommands && (matches.Count != 0 || exact != null))
                 AddCommandOffers(matches, text, exact);
             SetOffers(matches, selectFirst: exact == null && pick);
-            if (exact == null) await SuggestWords(matches, text, token);
+            if (exact == null && question != null) await SuggestWords(matches, text, question, token);
+            else ClearEngineWords();
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException) { }
         finally
@@ -632,31 +639,59 @@ internal sealed partial class BrowserWindow
     private Offer? MakeSwitcherFallback(string words)
     {
         var isAddress = Address.TryNavigate(words, out var link);
-        var target = isAddress ? link : SearchEngine.Expand(Prefs.Engine.Template, words);
+        var target = isAddress ? link : Keyword.Match(words, Library.SiteSearches) is { } keyword
+            ? SearchEngine.Expand(keyword.Template, keyword.Words) : SearchEngine.Expand(Prefs.Engine.Template, words);
         if (target == null) return null;
         var where = Active?.Url == Address.Blank ? "this tab" : "a new tab";
         return new Offer(Address.Clean(words), (isAddress ? "Open in " : "Search in ") + where, () => SubmitSwitcherFallback(words),
             isAddress ? OfferKind.Place : OfferKind.Search, target.AbsoluteUri);
     }
 
-    private async Task SuggestWords(List<Offer> matches, string text, CancellationToken token)
+    private async Task SuggestWords(List<Offer> matches, string text, Uri target, CancellationToken token)
     {
-        if (EngineSuggest.Question(text, Prefs, Active?.Private == true, Library.SiteSearches, siteChip, app.IsTest)
-            is not { } target) return;
-        var phrases = await EngineSuggest.Ask(target, text, token);
-        if (token.IsCancellationRequested || addressOffers is not { } current || addressDraft != text ||
-            phrases.Count == 0 || !Prefs.SearchSuggestions) return;
-        var shown = matches.Select(match => match.Label).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var phrase in phrases)
-            if (shown.Add(phrase))
+        if (addressOffers is not { } list) return;
+        var source = Source();
+        if (suggestionSource != source) ClearEngineWords();
+        suggestionSource = source;
+        var words = text.Trim();
+        Add(EngineSuggest.Continuing(engineWords, words));
+
+        var phrases = await EngineSuggest.Ask(target, words, SearchRequests(source.Profile, IsCurrent), token, app.IsTest);
+        if (phrases == null || !IsCurrent() || list.SelectedIndex >= matches.Count) return;
+        engineWords = phrases;
+        while (list.Items.Count > matches.Count) list.Items.RemoveAt(list.Items.Count - 1);
+        Add(phrases);
+
+        (string Profile, SearchEngine Engine, string? Site) Source()
+        {
+            var page = launching ? null : peekInField ?? ActivePage;
+            return (page?.RuntimeProfile ?? CurrentSignInStore, Prefs.Engine, siteChip?.Template);
+        }
+        bool IsCurrent() => !token.IsCancellationRequested && addressOffers == list && addressDraft == text &&
+            !switchMode && Source() == source &&
+            EngineSuggest.Question(text, Prefs, AddressIsPrivate, Library.SiteSearches, siteChip, app.IsTest) == target;
+
+        void Add(IEnumerable<string> phrases)
+        {
+            var shown = matches.Select(match => match.Label).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var phrase in phrases.Where(shown.Add))
             {
-                var targetUrl = siteChip is { } chip ? chip.Url(phrase) : SearchEngine.Expand(Prefs.Engine.Template, phrase);
+                var targetUrl = siteChip is { } chip ? chip.Url(phrase) : SearchEngine.Expand(source.Engine.Template, phrase);
                 if (targetUrl != null)
-                    current.Items.Add(MakeOfferRow(new Offer(Address.Clean(phrase), "",
-                        () => CommitAddress(targetUrl.AbsoluteUri), OfferKind.Search, targetUrl.AbsoluteUri)));
+                    list.Items.Add(MakeOfferRow(new Offer(Address.Clean(phrase), "",
+                        () => CommitAddress(targetUrl.AbsoluteUri), OfferKind.Suggested, targetUrl.AbsoluteUri)));
             }
-        current.Visibility = current.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            list.Visibility = list.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
     }
+
+    private void ClearEngineWords()
+    {
+        suggestionSource = null;
+        engineWords = [];
+    }
+
+    private bool AddressIsPrivate => PrivateWindow || Active?.Private == true || peekInField?.Tab.Private == true;
 
     private Offer Place(string title, string url, bool bookmarked = false)
     {
@@ -668,7 +703,7 @@ internal sealed partial class BrowserWindow
     private void AddSearchOffers(List<Offer> matches, string text)
     {
         var words = Address.Clean(text);
-        if (Keyword.Match(text, Library.SiteSearches) is { } keyword &&
+        if (Keyword.Match(text.Trim(), Library.SiteSearches) is { } keyword &&
             SearchEngine.Expand(keyword.Template, keyword.Words) is { } destination)
         {
             var prefix = text.TrimStart().Split((char[]?)null, 2)[0] + " ";
@@ -677,7 +712,7 @@ internal sealed partial class BrowserWindow
                 candidate.Aliases.Contains(name, StringComparer.OrdinalIgnoreCase)) ??
                 new SearchSite(name, SiteSearch.BareHost(keyword.Template) ?? name, keyword.Template);
             matches.Add(new Offer(words, site.Name, () => CommitAddress(destination.AbsoluteUri), OfferKind.Search, destination.AbsoluteUri));
-            if (Active?.Private == true) return;
+            if (AddressIsPrivate) return;
             foreach (var past in SiteSearch.Past(site, VisitLibrary.History).Where(word =>
                 word.StartsWith(keyword.Words, StringComparison.OrdinalIgnoreCase) &&
                 !word.Equals(keyword.Words, StringComparison.OrdinalIgnoreCase)).Take(3))
@@ -845,6 +880,7 @@ internal sealed partial class BrowserWindow
         switchMode = false;
         cancelSpaceLook = null;
         addressLookup?.Cancel();
+        ClearEngineWords();
         cyclingRecent = false;
         if (address != null && hint != null) AdornerLayer.GetAdornerLayer(address)?.Remove(hint);
         hint = null;

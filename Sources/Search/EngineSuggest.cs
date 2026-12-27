@@ -1,16 +1,15 @@
 using System.Globalization;
-using System.Net;
 using System.Text.Json;
 
 namespace Search.Core;
 
+public delegate Task<SearchResponse?> SearchFetch(Uri target, string? accept, int limit, CancellationToken token);
+
+public sealed record SearchResponse(int Status, Uri? Location, byte[] Body);
+
 public static partial class EngineSuggest
 {
-    private static readonly HttpClient Client = new(new HttpClientHandler
-    {
-        UseCookies = false, AllowAutoRedirect = false, MaxConnectionsPerServer = 2,
-        UseDefaultCredentials = false
-    }) { Timeout = TimeSpan.FromSeconds(Patience), MaxResponseContentBufferSize = 512 * 1024 };
+    private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(120);
 
     public static bool Sendable(string typed)
     {
@@ -49,13 +48,21 @@ public static partial class EngineSuggest
         IEnumerable<KeyValuePair<string, string>> keywords, SearchSite? chip = null, bool testing = false)
     {
         if (!prefs.SearchSuggestions || isPrivate || !Sendable(typed)) return null;
-        if (chip != null ? SiteSearch.BareHost(prefs.Engine.Template) != chip.Host : Keyword.Match(typed, keywords) != null)
+        if (chip != null ? SiteSearch.BareHost(prefs.Engine.Template) != chip.Host : Keyword.Match(typed.Trim(), keywords) != null)
             return null;
-        if (prefs.Engine.Suggestions is not { Length: > 0 } endpoint ||
-            SearchEngine.Expand(SearchEngine.Written(endpoint), typed.Trim()) is not { } target) return null;
-        return target.Scheme == "https" || testing && target.Scheme == "http" && target.Host is "127.0.0.1" or "localhost"
-            ? target : null;
+        return Url(typed, prefs.Engine.Suggestions, testing);
     }
+
+    public static Uri? Url(string words, string? endpoint, bool testing = false) =>
+        !string.IsNullOrWhiteSpace(words) && endpoint is { Length: > 0 } &&
+        SearchEngine.Expand(SearchEngine.Written(endpoint), words.Trim()) is { } target && CanAsk(target, testing)
+            ? target : null;
+
+    private static bool CanAsk(Uri target, bool testing) => target.IsAbsoluteUri && target.UserInfo.Length == 0 &&
+        (target.Scheme == "https" || testing && target.Scheme == "http" && target.Host is "127.0.0.1" or "localhost");
+
+    public static IEnumerable<string> Continuing(IEnumerable<string> phrases, string typed) => phrases.Where(phrase =>
+        phrase.StartsWith(typed, StringComparison.OrdinalIgnoreCase) && !phrase.Equals(typed, StringComparison.OrdinalIgnoreCase));
 
     public static IReadOnlyList<string> Parse(ReadOnlyMemory<byte> data, string asked)
     {
@@ -81,15 +88,16 @@ public static partial class EngineSuggest
         catch (JsonException) { return []; }
     }
 
-    public static async Task<IReadOnlyList<string>> Ask(Uri target, string words, CancellationToken token)
+    public static async Task<IReadOnlyList<string>?> Ask(Uri target, string words, SearchFetch fetch,
+        CancellationToken token, bool testing = false)
     {
-        if (target.Scheme != "https" && !(target.Scheme == "http" && target.Host is "127.0.0.1" or "localhost")) return [];
-        await Task.Delay(120, token);
-        using var request = new HttpRequestMessage(HttpMethod.Get, target);
-        request.Headers.Accept.ParseAdd("application/json, text/javascript;q=0.9");
-        request.Headers.CacheControl = new() { NoCache = true, NoStore = true };
-        using var response = await Client.SendAsync(request, token);
-        if (response.StatusCode != HttpStatusCode.OK) return [];
-        return Parse(await response.Content.ReadAsByteArrayAsync(token), words);
+        if (!CanAsk(target, testing)) return null;
+        await Task.Delay(Pause, token);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(Patience));
+        const int limit = 512 * 1024;
+        var response = await fetch(target, "application/json, text/javascript;q=0.9", limit, deadline.Token);
+        return !deadline.IsCancellationRequested && response is { Status: 200 } && response.Body.Length <= limit
+            ? Parse(response.Body, words) : null;
     }
 }

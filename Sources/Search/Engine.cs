@@ -2,6 +2,10 @@ namespace Search.Core;
 
 public sealed partial record SearchEngine(string Name, string Template, string? Suggestions = null)
 {
+    public static SearchEngine NewCustom() => new("Custom", BuiltIn[0].Template);
+
+    public bool IsCustom() => !BuiltIn.Any(engine => engine.Name == Name && engine.Template == Template);
+
     public static string Written(string input)
     {
         var value = input.Trim().Replace("{searchTerms}", "%s", StringComparison.Ordinal);

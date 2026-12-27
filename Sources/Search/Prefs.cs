@@ -348,7 +348,32 @@ public sealed partial class Preferences
     public bool HomeThemeBehindSidebar { get; set; }
     public SearchEngine Engine { get; set; } = SearchEngine.BuiltIn[0];
     public SearchEngine? AlternateSearchEngine { get; set; }
+    public SearchEngine? SavedCustomEngine { get; set; }
+    public SearchEngine? SavedCustomAlternateEngine { get; set; }
     public bool SearchSuggestions { get; set; }
+    public bool SearchesSites { get; set; } = true;
+
+    public SearchEngine CustomEngine(bool alternate = false)
+    {
+        var selected = alternate ? AlternateSearchEngine : Engine;
+        return selected?.IsCustom() == true ? selected :
+            (alternate ? SavedCustomAlternateEngine : SavedCustomEngine) ?? SearchEngine.NewCustom();
+    }
+
+    public void ChooseSearchEngine(SearchEngine engine)
+    {
+        if (engine.IsCustom()) SavedCustomEngine = engine;
+        else if (Engine?.IsCustom() == true) SavedCustomEngine = Engine;
+        Engine = engine;
+    }
+
+    public void ChooseAlternateSearchEngine(SearchEngine? engine)
+    {
+        if (engine?.IsCustom() == true) SavedCustomAlternateEngine = engine;
+        else if (AlternateSearchEngine?.IsCustom() == true) SavedCustomAlternateEngine = AlternateSearchEngine;
+        AlternateSearchEngine = engine;
+    }
+
     public bool AddressBarCommands { get; set; } = true;
     public bool Shield { get; set; } = true;
     public List<string> PausedShieldSites { get; set; } = [];

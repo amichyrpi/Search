@@ -172,6 +172,7 @@ internal static partial class SmokeTest
             await ExerciseTabDrag(app, baseUrl, timeout.Token);
             await ExerciseTwins(app, baseUrl, timeout.Token);
             await ExerciseProxy(timeout.Token);
+            await SearchRequestsFixture.Run(Path.Combine(app.DataPath, "search-request-fixture"), timeout.Token);
             await ExerciseFolderSync(app, baseUrl, timeout.Token);
             CaptivePortalWindowsTests.Run();
             await ExerciseFrameRate(app, baseUrl, timeout.Token);

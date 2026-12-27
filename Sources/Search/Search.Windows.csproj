@@ -46,7 +46,7 @@
     <Compile Include="Pinless.Windows.cs;Inspector.Windows.cs;Inspector.Protocol.Windows.cs;FrameRate.Windows.cs;CaptivePortal.Windows.cs;CaptivePortalBar.cs;Sync.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperNetworkView.Windows.cs" />
     <Compile Include="SettingsIndex.cs;Profiles.cs" />
-    <Compile Include="Twins.Windows.cs;LivePages.cs;Proxy.Windows.cs;ExtensionSiteAccess.Windows.cs" />
+    <Compile Include="Twins.Windows.cs;LivePages.cs;Proxy.Windows.cs;ExtensionSiteAccess.Windows.cs;SearchRequests.Windows.cs" />
     <Compile Include="DeveloperLite.Windows.cs;../DevToolsShared/LighthouseScripts.cs" />
     <Compile Include="CardEdge.Windows.cs;Symbols.Windows.cs" />
     <Compile Include="MenuBarOverPage.Windows.cs;Typing.Windows.cs;StrongPasswords.Windows.cs;Updater.Windows.cs;LocalAutomation.Windows.cs" />

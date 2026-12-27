@@ -361,6 +361,15 @@ internal sealed partial class BrowserWindow
         return await StoreProfileAsync(CurrentSignInStore);
     }
 
+    internal SearchFetch SearchRequests(string profile, Func<bool> isCurrent)
+    {
+        return (target, accept, limit, token) => !Allowed() ? Task.FromResult<SearchResponse?>(null) :
+            SearchRequestsWindows.Get(app.Runtime, new WindowInteropHelper(this).EnsureHandle(), profile,
+                target, accept, limit, token, Allowed);
+
+        bool Allowed() => !IsClosed && !app.IsExiting && isCurrent();
+    }
+
     private async Task<CoreWebView2Profile> StoreProfileAsync(string profile)
     {
         if (app.IsRetiredProfileStore(profile)) throw new InvalidOperationException("This profile is being deleted.");

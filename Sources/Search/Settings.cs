@@ -683,41 +683,46 @@ internal sealed partial class WpfSettings : UserControl
                 Section("Searching", "\uE721");
                 if (Found("Search engine"))
                 {
-                    var all = SearchEngine.BuiltIn.ToList();
-                    if (!all.Any(engine => engine == Prefs.Engine)) all.Add(Prefs.Engine);
-                    Row("Search engine", Picker("Search engine", Prefs.Engine.Name,
-                        all.Select<SearchEngine, (string, Action?)>(engine =>
-                            (engine.Name, () => { Prefs.Engine = engine; Changed(); Render(); }))));
+                    var options = SearchEngine.BuiltIn.Select<SearchEngine, (string, Action?)>(engine =>
+                        (engine.Name, () => { Prefs.ChooseSearchEngine(engine); Changed(); Render(); })).ToList();
+                    options.Add(("Custom", () => { Prefs.ChooseSearchEngine(Prefs.CustomEngine()); Changed(); Render(); }));
+                    Row("Search engine", Picker("Search engine", Prefs.Engine.IsCustom() ? "Custom" : Prefs.Engine.Name, options));
                 }
-                Edit("Custom search URL with %s", Prefs.Engine.Template, value =>
+                var customEngine = Prefs.CustomEngine();
+                Edit("Custom search URL with %s", customEngine.Name == "Custom" ? "" : customEngine.Template, value =>
                 {
-                    if (SearchEngine.Custom(value) is not { } custom) { message.Text = "Use an HTTP or HTTPS URL containing %s."; return false; }
-                    Prefs.Engine = custom;
+                    var custom = value.Length == 0 ? SearchEngine.NewCustom() : SearchEngine.Custom(value);
+                    if (custom == null) { message.Text = "Use an HTTP or HTTPS URL containing %s."; return false; }
+                    Prefs.ChooseSearchEngine(custom with { Suggestions = Prefs.CustomEngine().Suggestions });
+                    Render();
                     return true;
                 });
-                Edit("Custom suggestion URL with %s", Prefs.Engine.Suggestions ?? "", value =>
+                Edit("Custom suggestion URL with %s", customEngine.Suggestions ?? "", value =>
                 {
                     value = SearchEngine.Written(value);
-                    if (value.Length > 0 && SearchEngine.Expand(value, "search")?.Scheme != "https")
+                    if (value.Length > 0 && EngineSuggest.Url("search", value) == null)
                     { message.Text = "Use an HTTPS URL containing %s."; return false; }
-                    Prefs.Engine = Prefs.Engine with { Suggestions = value.Length == 0 ? null : value };
+                    Prefs.ChooseSearchEngine(Prefs.CustomEngine() with { Suggestions = value.Length == 0 ? null : value });
+                    Render();
                     return true;
                 });
                 if (Found("Shift+Enter searches with an alternate search engine"))
                 {
-                    var alternate = SearchEngine.BuiltIn.ToList();
-                    if (Prefs.AlternateSearchEngine is { } custom && !alternate.Contains(custom)) alternate.Add(custom);
-                    var options = alternate.Select<SearchEngine, (string, Action?)>(engine =>
-                        (engine.Name, () => { Prefs.AlternateSearchEngine = engine; Changed(); Render(); })).ToList();
+                    var options = SearchEngine.BuiltIn.Select<SearchEngine, (string, Action?)>(engine =>
+                        (engine.Name, () => { Prefs.ChooseAlternateSearchEngine(engine); Changed(); Render(); })).ToList();
+                    options.Add(("Custom", () => { Prefs.ChooseAlternateSearchEngine(Prefs.CustomEngine(alternate: true)); Changed(); Render(); }));
                     options.Insert(0, ("", null));
-                    options.Insert(0, ("Off", () => { Prefs.AlternateSearchEngine = null; Changed(); Render(); }));
-                    Row("Shift+Enter searches with", Picker("Alternate search engine", Prefs.AlternateSearchEngine?.Name ?? "Off", options));
+                    options.Insert(0, ("Off", () => { Prefs.ChooseAlternateSearchEngine(null); Changed(); Render(); }));
+                    var active = Prefs.AlternateSearchEngine;
+                    Row("Shift+Enter searches with", Picker("Alternate search engine", active?.IsCustom() == true ? "Custom" : active?.Name ?? "Off", options));
                 }
-                Edit("Custom Shift+Enter search URL with %s", Prefs.AlternateSearchEngine?.Template ?? "", value =>
+                var customAlternate = Prefs.CustomEngine(alternate: true);
+                Edit("Custom Shift+Enter search URL with %s", customAlternate.Name == "Custom" ? "" : customAlternate.Template, value =>
                 {
-                    if (value.Length == 0) { Prefs.AlternateSearchEngine = null; return true; }
-                    if (SearchEngine.Custom(value) is not { } custom) { message.Text = "Use an HTTP or HTTPS URL containing %s."; return false; }
-                    Prefs.AlternateSearchEngine = custom;
+                    var custom = value.Length == 0 ? SearchEngine.NewCustom() : SearchEngine.Custom(value);
+                    if (custom == null) { message.Text = "Use an HTTP or HTTPS URL containing %s."; return false; }
+                    Prefs.ChooseAlternateSearchEngine(custom);
+                    Render();
                     return true;
                 });
                 Toggle("Suggestions from your search engine", Prefs.SearchSuggestions, value => Prefs.SearchSuggestions = value);

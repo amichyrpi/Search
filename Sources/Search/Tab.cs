@@ -30,6 +30,7 @@ internal sealed partial class TabPage : IDisposable
     private Uri? navigationSite;
     private ulong currentNavigationId;
     private ulong readingNavigation;
+    private CancellationTokenSource? siteDiscovery;
     private bool disposed;
     private bool visible = true;
     private bool picking;
@@ -470,6 +471,7 @@ internal sealed partial class TabPage : IDisposable
         lastPreview = null;
         browserCapture = null;
         navigationSite = url;
+        siteDiscovery?.Cancel();
         currentNavigationId = args.NavigationId;
         Loading = true;
         if (!args.IsRedirected && url.AbsoluteUri != Address.Blank)
@@ -503,7 +505,7 @@ internal sealed partial class TabPage : IDisposable
             if (disposed || args.NavigationId != currentNavigationId) return;
             SetZoom();
             owner.RecordVisit(this);
-            if (!Tab.Private && !IsPeek && Profile == "Default" && app.Prefs.SaveHistory && Source is { Scheme: "https" } home)
+            if (CanLearnSiteSearch() && Source is { Scheme: "https" } home)
                 _ = LearnSiteSearch(home, args.NavigationId);
             if (pendingRestore)
             {
@@ -782,26 +784,34 @@ internal sealed partial class TabPage : IDisposable
         catch (Exception error) when (error is JsonException or InvalidOperationException or COMException) { }
     }
 
+    private bool CanLearnSiteSearch() => !disposed && !Tab.Private && !IsPeek && !owner.Transient && !app.IsExiting &&
+        Profile == "Default" && app.Prefs.SearchesSites && app.Prefs.SaveHistory;
+
     private async Task LearnSiteSearch(Uri page, ulong navigation)
     {
         var library = app.Library(Profile);
         var learned = library.LearnedSearches;
         if (!SiteSearch.CanDiscover(page, learned)) return;
+        siteDiscovery?.Cancel();
+        using var request = new CancellationTokenSource();
+        siteDiscovery = request;
+        bool IsCurrent() => !request.IsCancellationRequested && CanLearnSiteSearch() &&
+            navigation == currentNavigationId && learned == library.LearnedSearches;
         try
         {
             var json = await Execute("""
                 document.querySelector('link[rel~="search"][type="application/opensearchdescription+xml"][href]')?.href ?? null
                 """);
-            if (disposed || navigation != currentNavigationId || json == null ||
+            if (!IsCurrent() || json == null ||
                 !Uri.TryCreate(JsonSerializer.Deserialize<string>(json), UriKind.Absolute, out var link)) return;
-            var site = await SiteSearch.Discover(page, link, CancellationToken.None);
-            if (site == null || disposed || navigation != currentNavigationId || app.IsExiting || !app.Prefs.SaveHistory ||
-                learned != library.LearnedSearches) return;
+            var site = await SiteSearch.Discover(page, link, owner.SearchRequests(RuntimeProfile, IsCurrent), request.Token);
+            if (site == null || !IsCurrent()) return;
             library.KeepSearch(site);
             app.Dirty();
         }
         catch (Exception error) when (error is JsonException or IOException or HttpRequestException or
             OperationCanceledException or UriFormatException) { }
+        finally { if (siteDiscovery == request) siteDiscovery = null; }
     }
 
     internal async Task<string?> Execute(string code)
@@ -1000,6 +1010,7 @@ internal sealed partial class TabPage : IDisposable
         ResetWebMIDI();
         DetachPullRequestStatus();
         disposed = true;
+        siteDiscovery?.Cancel();
         ClearLinkDestination();
         StopWheelGlide();
         if (!IsPeek)

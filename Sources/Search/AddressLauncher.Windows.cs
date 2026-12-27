@@ -332,8 +332,8 @@ internal sealed partial class BrowserWindow
                 CornerRadius = new CornerRadius(3),
                 Background = new ImageBrush(cached) { Stretch = Stretch.Uniform }
             });
-        else if (kind is OfferKind.Search or OfferKind.Command)
-            mark.Children.Add(AddressMotion.Glyph(kind == OfferKind.Search ? "search" : "command", 10));
+        else if (kind is OfferKind.Search or OfferKind.Suggested or OfferKind.Command)
+            mark.Children.Add(AddressMotion.Glyph(kind == OfferKind.Command ? "command" : "search", 10));
         else if (kind is OfferKind.Blank or OfferKind.Extension or OfferKind.Searched)
         {
             var glyph = kind == OfferKind.Blank ? "return" : kind == OfferKind.Extension ?
