@@ -1,10 +1,296 @@
+using System.Reflection;
 using System.Windows.Automation;
+using System.Windows.Interop;
+using System.Windows.Threading;
 using ScreenPoint = System.Drawing.Point;
 
 namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseRoutedTabDrag(App app, string origin, CancellationToken token)
+    {
+        var prefs = app.Prefs;
+        var saved = (prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.HideSidebarUntilHover,
+            prefs.MirrorsTabs, prefs.SplitsOnDrop, prefs.TabsOutPinless, prefs.Welcomed);
+        prefs.Sidebar = SidebarState.Full;
+        prefs.SidebarOnRight = prefs.HideSidebarUntilHover = prefs.MirrorsTabs = false;
+        prefs.Welcomed = true;
+        try
+        {
+            foreach (var layout in new[] { TabLayout.Sidebar, TabLayout.AcrossTop })
+            {
+                prefs.Layout = layout;
+                await RowDrop(enabled: false, SplitSide.Right, settle: true);
+                await RowDrop(enabled: true, SplitSide.Right, settle: true);
+                if (layout == TabLayout.Sidebar)
+                {
+                    await RowDrop(enabled: true, SplitSide.Left, settle: true);
+                    await RowDrop(enabled: true, SplitSide.Right, settle: false);
+                }
+                await StageSplit();
+                await TearOff(pinless: false);
+                await TearOff(pinless: true);
+            }
+        }
+        finally
+        {
+            (prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.HideSidebarUntilHover,
+                prefs.MirrorsTabs, prefs.SplitsOnDrop, prefs.TabsOutPinless, prefs.Welcomed) = saved;
+        }
+
+        async Task RowDrop(bool enabled, SplitSide side, bool settle)
+        {
+            prefs.SplitsOnDrop = enabled;
+            var moving = new Tab { Name = "Carried tab" };
+            var target = new Tab { Name = "Target tab" };
+            var tail = new Tab { Name = "Last tab" };
+            var space = new Workspace { Tabs = [moving, target, tail], ActiveId = target.Id };
+            var window = Present(space);
+            try
+            {
+                await Idle(window, token);
+                var button = TabRow(window, target);
+                var content = button.Content;
+                var split = enabled && settle && prefs.Layout == TabLayout.Sidebar;
+                var point = DragPoint(button, side == SplitSide.Left ? .3 : .7, .57);
+                Drag(window, moving, route =>
+                {
+                    route.Over(window, point);
+                    if (settle) SettleTabDrag();
+                    Check((button.Content != content) == split, $"The {prefs.Layout} row shows a split preview only after an enabled column drop settles.");
+                    if (split) route.Escape();
+                    else route.Release();
+                });
+                if (split)
+                {
+                    Check(button.Content == content && space.Splits.Count == 0 && space.Tabs.SequenceEqual([moving, target, tail]),
+                        "Escape clears the split preview and keeps the original tab order.");
+                    Drag(window, moving, route =>
+                    {
+                        route.Over(window, point);
+                        SettleTabDrag();
+                        route.Release();
+                    });
+                    var order = side == SplitSide.Left ? new[] { moving.Id, target.Id } : [target.Id, moving.Id];
+                    Check(space.Splits.Single().SequenceEqual(order) && space.Panes.SequenceEqual(order) && button.Content == content,
+                        $"A settled column drop opens the two pages with the carried tab on the {side} and clears the preview.");
+                }
+                else
+                    Check(space.Splits.Count == 0 && space.Tabs.SequenceEqual([target, moving, tail]),
+                        $"The {prefs.Layout} drop reorders the tabs when a row split is unavailable or has not settled.");
+            }
+            finally { window.CloseRequested(); }
+        }
+
+        async Task StageSplit()
+        {
+            prefs.SplitsOnDrop = false;
+            var moving = new Tab { Name = "Stage carried tab" };
+            var target = new Tab { Name = "Stage target tab" };
+            var space = new Workspace { Tabs = [moving, target], ActiveId = target.Id };
+            var window = Present(space);
+            try
+            {
+                await Idle(window, token);
+                var previous = app.TwinWindows.ToArray();
+                Drag(window, moving, route =>
+                {
+                    route.Over(window, window.DragStagePoint(.9, .5));
+                    SettleTabDrag();
+                    route.Release();
+                });
+                Check(space.Panes.SequenceEqual([target.Id, moving.Id]) && app.TwinWindows.SequenceEqual(previous),
+                    $"A settled {prefs.Layout} page-edge split takes priority over tear-off with row splits disabled.");
+            }
+            finally { window.CloseRequested(); }
+        }
+
+        async Task TearOff(bool pinless)
+        {
+            prefs.SplitsOnDrop = true;
+            prefs.TabsOutPinless = pinless;
+            var pin = new Tab { Name = "Window pin", Url = origin + "/drag-pin" };
+            pin.SetPin(true);
+            const string shared = "Shared drag pin";
+            var moving = new Tab { Name = "Live carried tab", Url = origin + "/drag-live" };
+            var first = new Tab { Name = "Before reattach" };
+            var last = new Tab { Name = "Reattach target" };
+            var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N"),
+                Tabs = [pin, first, last, moving], ActiveId = moving.Id };
+            app.Library(space.Profile).SharedPins.Add(new(shared, origin + "/drag-shared"));
+            var source = Present(space);
+            BrowserWindow? torn = null;
+            try
+            {
+                var page = source.GetPage(moving);
+                await WaitFor(page, "/drag-live", token);
+                var controller = page.Core!;
+                await page.Execute("window.dragValue = 71; history.pushState({}, '', '#drag-history')");
+                await Idle(source, token);
+                var pagePoint = source.DragStagePoint(.75, .8);
+                Drag(source, moving, route => { route.Over(source, pagePoint); route.Escape(); });
+                Check(space.Tabs.Contains(moving), "Escape over the page keeps the live tab in its original window.");
+
+                var area = System.Windows.Forms.SystemInformation.VirtualScreen;
+                foreach (var inside in new[] { true, false })
+                {
+                    await Idle(source, token);
+                    var previous = app.TwinWindows.ToArray();
+                    var drop = inside ? pagePoint : new ScreenPoint(area.Right + 20, area.Top + area.Height / 2);
+                    Drag(source, moving, route =>
+                    {
+                        route.Over(inside ? source : null, drop);
+                        route.Release();
+                    });
+                    var opened = app.TwinWindows.Except(previous).ToArray();
+                    Check(opened.Length == 1, $"A {prefs.Layout} release {(inside ? "over its own page" : "outside the window")} opens one window.");
+                    torn = opened[0];
+                    await Idle(torn, token);
+                    Check(torn.Capture().Pinless == pinless && !source.Capture().Pinless && torn.Active == moving &&
+                        !space.Tabs.Contains(moving) && space.Tabs.Contains(pin) && !source.HasLivePage(moving),
+                        $"A {prefs.Layout} tear-off applies tabs.outPinless={pinless} only to the new window.");
+                    Check(HasTabRow(source, shared) && HasTabRow(source, pin.Label) &&
+                        HasTabRow(torn, shared) == !pinless && HasTabRow(torn, pin.Label) == !pinless && torn.TwinSpace.SharesStore(space),
+                        "Shared and space pins are visible in the source and follow the tear-off setting in the destination.");
+                    Check(torn.GetPage(moving) == page && page.Core == controller && controller.CanGoBack &&
+                        await page.Execute("window.dragValue") == "71", "Tear-off preserves the live controller, history and script state.");
+
+                    var beforeTarget = DragPoint(TabRow(source, last), .3, .35);
+                    Drag(torn, moving, route => { route.Over(source, beforeTarget); route.Release(); });
+                    Check(space.Tabs.Where(tab => !tab.IsPin).SequenceEqual([first, moving, last]) &&
+                        source.Active == moving && space.Splits.Count == 0 && !torn.TwinSpace.Tabs.Contains(moving) &&
+                        !torn.HasLivePage(moving), $"A {prefs.Layout} drop back on the strip inserts before the target.");
+                    if (pinless)
+                    {
+                        Check(torn.Active is { Url: Address.Blank }, "Reattaching the last loose tab leaves a blank in a pinless window.");
+                        torn.TogglePinless();
+                        await Idle(torn, token);
+                        Check(!torn.Capture().Pinless && HasTabRow(torn, shared) && HasTabRow(torn, pin.Label),
+                            "Show Pins brings back both kinds of pin after tear-off.");
+                    }
+                    torn.CloseRequested();
+                    torn = null;
+                    Check(source.GetPage(moving) == page && page.Core == controller && controller.CanGoBack &&
+                        await page.Execute("window.dragValue") == "71", "Reattaching keeps the same live page after the torn window closes.");
+                }
+            }
+            finally
+            {
+                torn?.CloseRequested();
+                source.CloseRequested();
+            }
+        }
+
+        BrowserWindow Present(Workspace space)
+        {
+            var window = app.OpenWindow(new WindowSession { Width = 900, Height = 670, SpaceId = space.Id, Spaces = [space] }, show: false);
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.Left = window.Top = 20;
+            window.ShowActivated = window.ShowInTaskbar = false;
+            window.Show();
+            return window;
+        }
+
+        static bool HasTabRow(BrowserWindow window, string name) => VisualChildren(window).OfType<Button>().Any(button =>
+            button.IsVisible && AutomationProperties.GetName(button) == name);
+    }
+
+    private static Button TabRow(BrowserWindow window, Tab tab) => VisualChildren(window).OfType<Button>().Single(button =>
+        button.IsVisible && AutomationProperties.GetName(button) == tab.Label);
+
+    private static ScreenPoint DragPoint(FrameworkElement element, double x, double y)
+    {
+        var point = element.PointToScreen(new Point(x * element.ActualWidth, y * element.ActualHeight));
+        return new((int)Math.Round(point.X), (int)Math.Round(point.Y));
+    }
+
+    private static void SettleTabDrag()
+    {
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(SplitLayout.SettleMilliseconds + 60)
+        };
+        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        Dispatcher.PushFrame(frame);
+    }
+
+    private static void Drag(BrowserWindow window, Tab tab, Action<RoutedTabDrag> actions)
+    {
+        var button = TabRow(window, tab);
+        var route = new RoutedTabDrag(DragPoint(button, .5, .5));
+        window.ReplayTabDrag(button, tab, () => route.Point, (source, data) =>
+        {
+            route.Begin(source, data);
+            actions(route);
+            return route.Effect;
+        });
+    }
+
+    // Call the WPF OLE adapters that perform the actual hit test and raise the
+    // preview, bubble and source events. The coordinates belong to this drag.
+    private sealed class RoutedTabDrag(ScreenPoint start)
+    {
+        private const int Move = (int)DragDropEffects.Move, LeftDown = (int)DragDropKeyStates.LeftMouseButton;
+        private const int Drop = 0x40100, Cancel = 0x40101;
+        private static readonly Type Source = typeof(DragDrop).Assembly.GetType("System.Windows.OleDragSource", true)!;
+        private static readonly Type Target = typeof(DragDrop).Assembly.GetType("System.Windows.OleDropTarget", true)!;
+        private static readonly MethodInfo Query = OleMethod(Source, "OleQueryContinueDrag");
+        private static readonly MethodInfo Enter = OleMethod(Target, "OleDragEnter");
+        private static readonly MethodInfo OverTarget = OleMethod(Target, "OleDragOver");
+        private static readonly MethodInfo Leave = OleMethod(Target, "OleDragLeave");
+        private static readonly MethodInfo DropTarget = OleMethod(Target, "OleDrop");
+        private object? oleSource, oleTarget;
+        private DataObject? data;
+        private BrowserWindow? targetWindow;
+
+        internal ScreenPoint Point { get; private set; } = start;
+        internal DragDropEffects Effect { get; private set; }
+        private long Position => (uint)Point.X | (long)Point.Y << 32;
+
+        internal void Begin(Button button, DataObject payload)
+        {
+            data = payload;
+            oleSource = Create(Source, button);
+        }
+
+        internal void Over(BrowserWindow? window, ScreenPoint point)
+        {
+            Point = point;
+            if (window != targetWindow)
+            {
+                if (oleTarget != null) Leave.Invoke(oleTarget, null);
+                targetWindow = window;
+                oleTarget = window == null ? null : Create(Target, new WindowInteropHelper(window).Handle);
+                if (oleTarget != null) Enter.Invoke(oleTarget, [data, LeftDown, Position, Move]);
+            }
+            if (oleTarget != null) OverTarget.Invoke(oleTarget, [LeftDown, Position, Move]);
+        }
+
+        internal void Release()
+        {
+            Check((int)Query.Invoke(oleSource, [0, 0])! == Drop, "The drag source accepts the left-button release.");
+            if (oleTarget == null) return;
+            object?[] args = [data, 0, Position, Move];
+            DropTarget.Invoke(oleTarget, args);
+            Effect = (DragDropEffects)(int)args[3]!;
+        }
+
+        internal void Escape()
+        {
+            Check((int)Query.Invoke(oleSource, [1, LeftDown])! == Cancel, "The drag source cancels on Escape.");
+            if (oleTarget != null) Leave.Invoke(oleTarget, null);
+        }
+
+        private static object Create(Type type, object arg) => Activator.CreateInstance(type,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, [arg], null)!;
+
+        private static MethodInfo OleMethod(Type type, string name) => type.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
+            .Single(method => method.Name.EndsWith("." + name, StringComparison.Ordinal));
+    }
+
     private static async Task ExerciseTabDrag(App app, string origin, CancellationToken token)
     {
         var prefs = app.Prefs;
@@ -76,4 +362,16 @@ internal static partial class SmokeTest
             (prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover, prefs.MirrorsTabs) = before;
         }
     }
+}
+
+internal sealed partial class BrowserWindow
+{
+    internal System.Drawing.Point DragStagePoint(double x, double y)
+    {
+        var point = stageCard.PointToScreen(new Point(x * stageCard.ActualWidth, y * stageCard.ActualHeight));
+        return new((int)Math.Round(point.X), (int)Math.Round(point.Y));
+    }
+
+    internal void ReplayTabDrag(Button button, Tab tab, Func<System.Drawing.Point> pointer, Func<Button, DataObject, DragDropEffects> drag) =>
+        DragTab(button, tab, pointer, drag);
 }

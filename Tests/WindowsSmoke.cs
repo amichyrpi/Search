@@ -51,11 +51,21 @@ internal static partial class SmokeTest
         var recovery = Environment.GetEnvironmentVariable("SEARCH_SMOKE_BROWSER_RECOVERY") == "1"
             ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         var server = Serve(listener, timeout.Token, recovery);
-        var window = app.OpenWindow();
+        var tabDragOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG") == "1";
+        var tabDragCompleted = false;
+        var window = app.OpenWindow(show: !tabDragOnly);
         var hoverOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HOVER_POINTER") == "1";
         var styleOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SITE_STYLES") == "1";
         try
         {
+            if (tabDragOnly)
+            {
+                await ExerciseRoutedTabDrag(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS routed tab split and reorder, pinless tear-off, and live reattachment in both layouts.");
+                tabDragCompleted = true;
+                return;
+            }
             if (recovery != null)
             {
                 await ExerciseAbruptBrowserExit(app, baseUrl, recovery, timeout.Token);
@@ -203,6 +213,7 @@ internal static partial class SmokeTest
             await ExerciseOneWindow(app, baseUrl, timeout.Token);
             await ExercisePinlessWindow(app, baseUrl, timeout.Token);
             await ExerciseTabDrag(app, baseUrl, timeout.Token);
+            await ExerciseRoutedTabDrag(app, baseUrl, timeout.Token);
             await ExerciseTwins(app, baseUrl, timeout.Token);
             await ExerciseProxy(timeout.Token);
             await SearchRequestsFixture.Run(window, Path.Combine(app.DataPath, "search-request-fixture"), timeout.Token);
@@ -398,7 +409,7 @@ internal static partial class SmokeTest
             try { await server; }
             catch (OperationCanceledException) { }
             window.CloseRequested();
-            if (hoverOnly || styleOnly) app.Shutdown();
+            if (hoverOnly || styleOnly || tabDragCompleted) app.Shutdown();
         }
         app.Shutdown();
     }

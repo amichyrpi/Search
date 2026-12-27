@@ -84,6 +84,29 @@ public sealed class PinlessWindowTests
         Assert.Equal(3, reopened.Space.Tabs.Count(tab => tab.IsPin));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARegularTearOffKeepsTheSpacePinsAndTheirSplit(bool pinless)
+    {
+        var (browser, prefs, first, loose) = Row();
+        prefs.TabsOutPinless = pinless;
+        var second = browser.Space.Tabs.Single(tab => tab.PinnedAsRow);
+        Assert.True(browser.Split(first, second));
+        var sourceSplit = Assert.Single(browser.Space.Splits);
+        var record = browser.NewWindowRecord(loose, regular: true);
+        var reopened = new Browser(record, prefs);
+        reopened.Restore();
+        var pins = reopened.Space.Tabs.Where(tab => tab.Pinned).ToArray();
+        Assert.Equal(pinless, reopened.HidesPins);
+        Assert.Equal([first.Id, second.Id], pins.Select(pin => pin.LivePinId));
+        Assert.All(pins, pin => Assert.DoesNotContain(pin, browser.Space.Tabs));
+        Assert.Equal(sourceSplit, Assert.Single(reopened.Space.Splits)
+            .Select(id => pins.Single(pin => pin.Id == id).LivePinId!.Value));
+        Assert.Same(loose, reopened.Active);
+        Assert.DoesNotContain(browser.NewWindowRecord(loose, regular: false).Spaces[0].Tabs, tab => tab.IsPin);
+    }
+
     private static (Browser, Preferences, Tab, Tab) Row()
     {
         var prefs = new Preferences { TabsOutPinless = true };

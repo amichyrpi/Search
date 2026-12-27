@@ -10,7 +10,10 @@ internal sealed partial class BrowserWindow
     private const string TabDragFormat = "Search.Windows.Tab";
     private (Tab Tab, string Token)? activeTabDrag;
 
-    private void DragTab(Button button, Tab tab)
+    private void DragTab(Button button, Tab tab) => DragTab(button, tab, () => Forms.Cursor.Position,
+        (source, data) => DragDrop.DoDragDrop(source, data, DragDropEffects.Move));
+
+    private void DragTab(Button button, Tab tab, Func<TabDropPoint> pointer, Func<Button, DataObject, DragDropEffects> drag)
     {
         var space = browser.Space;
         if (activeTabDrag != null || !space.Tabs.Contains(tab)) return;
@@ -18,9 +21,10 @@ internal sealed partial class BrowserWindow
         var canLeave = !tab.IsPin && !Transient && !little;
         var cancelled = false;
         TabDropPoint? release = null;
+        DragDropEffects effect;
         bool StillHere() => !closed && browser.Space == space && space.Tabs.Contains(tab);
 
-        using (var preview = canLeave ? new TabDragPreview(this, tab) : null)
+        using (var preview = canLeave ? new TabDragPreview(this, tab, pointer()) : null)
         {
             void Continue(object sender, QueryContinueDragEventArgs args)
             {
@@ -31,16 +35,16 @@ internal sealed partial class BrowserWindow
                     args.Handled = true;
                 }
                 else if (!args.KeyStates.HasFlag(DragDropKeyStates.LeftMouseButton))
-                    release = Forms.Cursor.Position;
+                    release = pointer();
             }
 
             void Follow(object sender, GiveFeedbackEventArgs args)
             {
-                if (preview == null) return;
-                var at = Forms.Cursor.Position;
+                if (preview == null || !StillHere()) return;
+                var at = pointer();
                 preview.Move(at);
                 var target = WindowAtTabDrop(at);
-                var accepts = target != null ? CanMoveDraggedTab(tab, target) : OutsideTabDrag(at) && CanTearOff(tab);
+                var accepts = target != null && target != this ? CanMoveDraggedTab(tab, target) : CanTearOffAt(tab, at, target);
                 if (!accepts) return;
                 Mouse.SetCursor(Cursors.Arrow);
                 args.UseDefaultCursors = false;
@@ -53,8 +57,8 @@ internal sealed partial class BrowserWindow
             {
                 var token = Guid.NewGuid().ToString("N");
                 activeTabDrag = (tab, token);
-                preview?.Move(Forms.Cursor.Position);
-                _ = DragDrop.DoDragDrop(button, new DataObject(TabDragFormat, token), DragDropEffects.Move);
+                preview?.Move(pointer());
+                effect = drag(button, new DataObject(TabDragFormat, token));
             }
             finally
             {
@@ -67,11 +71,10 @@ internal sealed partial class BrowserWindow
         }
 
         if (!canLeave || cancelled || release is not { } drop || !StillHere()) return;
-        if (WindowAtTabDrop(drop) is { } destination)
-        {
-            if (destination != this) MoveDraggedTab(tab, destination, drop);
-        }
-        else if (OutsideTabDrag(drop) && CanTearOff(tab))
+        var destination = WindowAtTabDrop(drop);
+        if (destination != null && destination != this)
+            MoveDraggedTab(tab, destination, drop);
+        else if (effect == DragDropEffects.None && CanTearOffAt(tab, drop, destination))
             MoveToWindow(tab, drop);
     }
 
@@ -82,8 +85,21 @@ internal sealed partial class BrowserWindow
     private bool CanTearOff(Tab tab) => tab.Url != Address.Blank || tab.Draft.Length > 0 ||
         browser.DrawnTabs.Any(other => other != tab);
 
-    private bool OutsideTabDrag(TabDropPoint point) =>
-        !new Rect(RenderSize).Contains(PointFromScreen(new Point(point.X, point.Y)));
+    private bool CanTearOffAt(Tab tab, TabDropPoint drop, BrowserWindow? destination)
+    {
+        if (!CanTearOff(tab)) return false;
+        var screen = new Point(drop.X, drop.Y);
+        var point = PointFromScreen(screen);
+        if (!new Rect(RenderSize).Contains(point)) return destination == null;
+        if (destination != this || InputHitTest(point) is not Visual hit ||
+            hit != stageCard && !stageCard.IsAncestorOf(hit)) return false;
+
+        // A tab pulled out over its own page can leave even in a maximized window.
+        // Leave room for small movements along the edge nearest the tab strip.
+        const double slack = 8;
+        var page = stageCard.PointFromScreen(screen);
+        return top ? page.Y > slack : Prefs.SidebarOnRight ? page.X < stageCard.ActualWidth - slack : page.X > slack;
+    }
 
     private static BrowserWindow? WindowAtTabDrop(TabDropPoint at)
     {
@@ -220,7 +236,7 @@ internal sealed partial class BrowserWindow
         private readonly Size size;
         private Int32Rect bounds;
 
-        internal TabDragPreview(BrowserWindow owner, Tab tab)
+        internal TabDragPreview(BrowserWindow owner, Tab tab, TabDropPoint start)
         {
             var title = Design.Text(tab.Label, "Ink", 13);
             title.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -245,7 +261,6 @@ internal sealed partial class BrowserWindow
             card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             size = card.DesiredSize;
 
-            var start = Forms.Cursor.Position;
             const int noActivate = 0x08000000, toolWindow = 0x00000080, transparent = 0x00000020;
             source = new HwndSource(new HwndSourceParameters("Search tab drag preview")
             {

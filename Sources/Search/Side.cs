@@ -1329,6 +1329,7 @@ internal sealed partial class BrowserWindow
             var after = top ? position.X > button.ActualWidth / 2 : position.Y > button.ActualHeight / 2;
             if (!browser.DropTab(moved, zone, candidates.IndexOf(tab) + (after ? 1 : 0), tab.GroupId)) return;
             args.Handled = true;
+            args.Effects = DragDropEffects.Move;
             Draw();
             app.Dirty();
         };

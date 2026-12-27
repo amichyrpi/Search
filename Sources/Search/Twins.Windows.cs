@@ -68,7 +68,7 @@ internal sealed partial class App
             Id = space.Id, Name = space.Name, Profile = space.Profile, Color = space.Color, Icon = space.Icon,
             Gradient = space.Gradient, Strength = space.Strength, LandHere = [.. space.LandHere],
             DefaultTwinSpace = space.DefaultTwinSpace, SeparateSignIns = space.SeparateSignIns,
-            Tabs = space.Tabs.Where(tab => tab.Pinned && !tab.Private).Select(CopyTwinPin).ToList(),
+            Tabs = space.Tabs.Where(tab => tab.Pinned && !tab.Private).Select(tab => tab.CopyWindowPin()).ToList(),
             Groups = space.Groups.Where(group => group.PinFolder).Select(group => new TabGroup
             {
                 Id = group.Id, ParentId = group.ParentId, Name = group.Name, PinFolder = true,
@@ -82,13 +82,6 @@ internal sealed partial class App
         return new WindowSession { SpaceId = active.Id, Spaces = spaces };
     }
 
-    private static Tab CopyTwinPin(Tab pin) => new()
-    {
-        LivePinId = pin.LivePinId ?? pin.Id, Url = pin.PinHome ?? pin.Url, Name = pin.Name,
-        Title = pin.PinTitle ?? pin.Title, Pinned = true, PinnedAsRow = pin.PinnedAsRow,
-        PinHome = pin.PinHome, PinTitle = pin.PinTitle, PinLetter = pin.PinLetter, GroupId = pin.GroupId,
-        Muted = pin.Muted
-    };
 }
 
 internal sealed partial class BrowserWindow

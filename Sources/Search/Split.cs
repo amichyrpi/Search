@@ -4,9 +4,18 @@ namespace Search.Core;
 
 public sealed partial class Preferences
 {
+    private bool? splitsOnDrop;
+    private bool? legacySplitsOnDrop;
+
     public bool PaneToolbars { get; set; }
     public bool SplitControls { get; set; }
-    public bool SplitsOnDrop { get; set; } = true;
+
+    [JsonPropertyName("tabs.dropOnto")]
+    public bool SplitsOnDrop { get => splitsOnDrop ?? legacySplitsOnDrop ?? true; set => splitsOnDrop = value; }
+
+    [JsonInclude, JsonPropertyName("SplitsOnDrop"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal bool? LegacySplitsOnDrop { get => null; set => legacySplitsOnDrop = value; }
+
     public bool SplitsSideBySide { get; set; }
 
     [JsonIgnore] public bool SplitsInOneLine => Layout == TabLayout.Sidebar && SplitsOnDrop && SplitsSideBySide;

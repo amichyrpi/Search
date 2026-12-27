@@ -111,11 +111,25 @@ public sealed class SplitLayoutTests
         prefs.SplitsOnDrop = false;
         Assert.False(prefs.SplitsInOneLine);
         var saved = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(prefs))!;
+        Assert.False(saved.SplitsOnDrop);
         Assert.True(saved.SplitsSideBySide && saved.SplitControls && saved.PaneToolbarsFor(3));
         saved.SplitsOnDrop = true;
         saved.Layout = TabLayout.AcrossTop;
         Assert.False(saved.SplitsInOneLine);
         Assert.False(saved.PaneToolbarsFor(2));
+    }
+
+    [Theory]
+    [InlineData("{\"SplitsOnDrop\":false}", false)]
+    [InlineData("{\"tabs.dropOnto\":true,\"SplitsOnDrop\":false}", true)]
+    [InlineData("{\"SplitsOnDrop\":true,\"tabs.dropOnto\":false}", false)]
+    public void TabDropPreferenceReadsBothKeysAndWritesTheReleaseKey(string json, bool enabled)
+    {
+        var prefs = JsonSerializer.Deserialize<Preferences>(json)!;
+        Assert.Equal(enabled, prefs.SplitsOnDrop);
+        using var saved = JsonDocument.Parse(JsonSerializer.Serialize(prefs));
+        Assert.Equal(enabled, saved.RootElement.GetProperty("tabs.dropOnto").GetBoolean());
+        Assert.False(saved.RootElement.TryGetProperty("SplitsOnDrop", out _));
     }
 
     [Fact]
