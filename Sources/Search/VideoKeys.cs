@@ -5,7 +5,7 @@ namespace Search.Windows;
 internal sealed partial class TabPage
 {
     private readonly string mediaGate = "__searchPlayback" + Guid.NewGuid().ToString("N");
-    private (AutoplayChoice Autoplay, bool Keys, string? AllowedHost)? currentMedia;
+    private (AutoplayChoice Autoplay, bool Keys, string? AllowedHost)? currentMedia, installedMedia;
 
     // Chromium also handles native media keys. Honor its event result as well as a site's
     // own handlers, and restrict Search's fallback to real keys on the focused element.
@@ -55,13 +55,11 @@ internal sealed partial class TabPage
         return (choice, app.Prefs.VideoKeys, allowed ? address!.IdnHost : null);
     }
 
-    private string MediaDocumentStart(Uri? location)
+    private (AutoplayChoice Autoplay, bool Keys, string? AllowedHost) DocumentMediaSettings(Uri? location)
     {
         if (location == null || location.AbsoluteUri == Address.Blank)
             Uri.TryCreate(Tab.Url, UriKind.Absolute, out location);
-        var settings = MediaSettings(location);
-        currentMedia ??= settings;
-        return MediaScript(settings);
+        return MediaSettings(location);
     }
 
     // Only the exception for this document can reach it. A redirect or another frame
@@ -100,6 +98,8 @@ internal sealed partial class TabPage
             """;
     }
 
+    internal bool HasAutoplayExceptionFor(string host) => installedMedia?.AllowedHost == host;
+
     internal void RefreshMediaSettings()
     {
         if (Core is not { IsSuspended: false } || Source is not { } address) return;
@@ -130,7 +130,7 @@ internal sealed partial class BrowserWindow
         foreach (var target in web.Values.Append(peek))
         {
             if (target == null || target.IsDisposed || target.Tab.Private || target.Profile != profile ||
-                target.Source?.IdnHost != host) continue;
+                target.Source?.IdnHost != host && !target.HasAutoplayExceptionFor(host)) continue;
             target.RefreshMediaSettings();
             _ = target.UpdateDocumentScript();
         }

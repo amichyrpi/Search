@@ -212,6 +212,9 @@ internal sealed partial class TabPage : IDisposable
             {
                 if (args.NavigationId == currentNavigationId && args.NavigationId != readingNavigation)
                 {
+                    // Each new document starts with the registered script. The previous
+                    // document may have received a different live site override.
+                    currentMedia = installedMedia;
                     readingNavigation = args.NavigationId;
                     SetReadingProgress(0);
                 }
@@ -389,7 +392,8 @@ internal sealed partial class TabPage : IDisposable
             var privateHost = Tab.Private ? location?.IdnHost ?? "" : "";
             var privateSite = Tab.Private && location is not null ? owner.Site(this, location) : null;
             var config = PageScripts.DocumentStart(app.Prefs, app.Library(Profile), privateHost, privateSite, channel, IsPeek);
-            config += MediaDocumentStart(location);
+            var media = DocumentMediaSettings(location);
+            config += MediaScript(media);
             config += InputDocumentStart();
             config += WebMIDIDocumentStart();
             if (!IsPeek) config += WatchMediaKeys();
@@ -400,6 +404,7 @@ internal sealed partial class TabPage : IDisposable
             if (script is not null) core.RemoveScriptToExecuteOnDocumentCreated(script);
             script = next;
             currentScript = config;
+            installedMedia = media;
         }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
         finally { documentScriptUpdate.Release(); }
@@ -470,6 +475,11 @@ internal sealed partial class TabPage : IDisposable
         if (Core != core || navigation != issuedNavigation) return;
         notice.Visibility = Visibility.Collapsed;
         pending = PrepareHTTPSNavigation(Address.Reachable(url));
+        if (installedMedia != DocumentMediaSettings(pending))
+        {
+            await UpdateDocumentScript();
+            if (Core != core || navigation != issuedNavigation || pending == null) return;
+        }
         core.Navigate(pending.AbsoluteUri);
     }
 
