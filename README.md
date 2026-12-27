@@ -93,7 +93,8 @@ These are the Windows defaults. To change a command or assign one that starts wi
 | Open file · Print | `Ctrl+O` · `Ctrl+P` |
 | Zoom in · Zoom out · Actual size | `Ctrl+=` · `Ctrl+-` · `Ctrl+0` |
 | Web Inspector · Console · Inspect element | `Ctrl+Shift+I` · `Ctrl+Alt+J` · `Ctrl+Alt+C` |
-| Developer Mode for this site · Chromium developer tools | `Ctrl+Alt+Shift+I` · `F12` |
+| Developer Mode for this site · Toggle docked Web Inspector | `Ctrl+Alt+Shift+I` · `F12` |
+| Device Toolbar with Developer Tools Lite enabled | `Ctrl+Shift+M` |
 | Send feedback | `Ctrl+Shift+F` |
 
 Hold Ctrl while pressing Tab to keep the switcher open. While it’s open, `Ctrl+W` closes the selection, `Ctrl+R` reloads it and `Ctrl+M` toggles mute. Release Ctrl to switch. On a page, Tab moves between links and form fields.

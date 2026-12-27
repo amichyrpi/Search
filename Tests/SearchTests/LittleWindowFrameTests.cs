@@ -49,6 +49,9 @@ internal static partial class SmokeTest
         Check(preview.Topmost && window.Active == normal && app.SavedWindows().Count == count &&
             !app.SavedWindows().SelectMany(item => item.Spaces).SelectMany(space => space.Tabs).Any(tab => tab.Url == url),
             "A preview leaves the browser alone and stays out of session capture.");
+        // Navigation can rebuild the strip. Let the new template arrange and
+        // draw before inspecting its shared clip and rendered border.
+        await Idle(preview, token);
         var keep = VisualChildren(preview).OfType<Button>().Single(item =>
             AutomationProperties.GetName(item) == "Open in Search (Ctrl+O)");
         Check(keep.Parent is StackPanel { Parent: CapsuleBorder rim, Clip: RectangleGeometry clip } actions &&

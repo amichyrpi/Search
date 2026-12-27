@@ -113,8 +113,10 @@ internal static partial class SmokeTest
             Check(MenuEntry("Inspect Element with") is null && MenuEntry("Chromium DevTools") is null,
                 "The menu has a single inspector destination.");
             MenuEntry("Web Inspector")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            Check(firstPage.WebInspectorOpen && window.RunShortcut(Key.F12, ModifierKeys.None) && !firstPage.WebInspectorOpen,
-                "The main menu opens the same dock that F12 closes.");
+            Check(firstPage.WebInspectorOpen && window.RunShortcut(Key.F12, ModifierKeys.None),
+                "The main menu opens the dock and registers F12.");
+            // WebView2 accelerator callbacks dispatch commands at Input priority.
+            await Until(() => !firstPage.WebInspectorOpen, "F12 did not close the dock opened from the menu.");
 
             Check(window.RunShortcut(Key.I, ModifierKeys.Control | ModifierKeys.Shift), "The Web Inspector shortcut is registered.");
             await Until(() => Element<TreeView>("WebInspectorElements")?.Items.Count > 0, "The Elements tree did not load.");
@@ -240,7 +242,8 @@ internal static partial class SmokeTest
             Check(!target.Core.Settings.AreDevToolsEnabled && ExternalInspector(pid, marker) == 0,
                 "WebView2's inspector UI stays disabled while Search's dock is open.");
             Check(window.RunShortcut(Key.F12, ModifierKeys.None), "F12 closes the in-app inspector.");
-            Check(!target.WebInspectorOpen && await target.Execute("location.pathname") == JsonSerializer.Serialize(path),
+            await Until(() => !target.WebInspectorOpen, "F12 left the inspector open.");
+            Check(await target.Execute("location.pathname") == JsonSerializer.Serialize(path),
                 "Closing the dock leaves the inspected page intact.");
         }
         finally
