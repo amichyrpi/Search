@@ -116,6 +116,22 @@ internal static partial class SmokeTest
                 "Overflow submenus defer building their children until opened.");
             nested.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent));
             Check(Item(nested, "Overflow child") != null, "The overflow folder exposes its own saved bookmark.");
+            nested.IsSubmenuOpen = true;
+            await Layout();
+            var child = Item(nested, "Overflow child");
+            child.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right)
+            {
+                RoutedEvent = UIElement.PreviewMouseRightButtonUpEvent
+            });
+            var actions = PresentationSource.CurrentSources.OfType<PresentationSource>()
+                .SelectMany(source => VisualChildren(source.RootVisual)).OfType<ContextMenu>()
+                .Single(action => action.IsOpen && action.PlacementTarget == child);
+            var move = Item(actions, "Move to");
+            move.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent));
+            Check(Item(move, "Top level").IsEnabled, "An overflow bookmark offers the same move to top level as the manager.");
+            Check(Item(actions, "Edit address…").IsEnabled && Item(actions, "Open in private tab").IsEnabled,
+                "The dropdown uses the shared bookmark commands.");
+            actions.IsOpen = false;
             menu.IsOpen = false;
             await Layout();
             Check(overflow.IsKeyboardFocused, "Closing overflow returns keyboard focus to its button.");

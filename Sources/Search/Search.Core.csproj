@@ -29,7 +29,7 @@
     <Compile Include="Player.cs;Player.generated.cs;Spotify.cs" />
     <Compile Include="ImportFile.cs;ImportGeckoTabs.cs;ImportHistory.cs" />
     <Compile Include="Autoplay.cs;VideoKeys.generated.cs" />
-    <Compile Include="BookmarksBar.generated.cs;Bookmarks.cs;BookmarksExport.cs" />
+    <Compile Include="BookmarksBar.generated.cs;Bookmarks.cs;BookmarksExport.cs;SpaceFolders.cs" />
     <Compile Include="MediaKeys.cs" />
     <Compile Include="HomeGrid.cs;HomeTiles.cs;HomeTheme.cs" />
     <Compile Include="AutoScroll.generated.cs;Dusk.generated.cs;ModernKeys.generated.cs;ModernKeys.cs;WheelGlide.cs" />

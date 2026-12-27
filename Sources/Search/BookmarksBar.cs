@@ -287,8 +287,32 @@ internal sealed partial class BrowserWindow
             {
                 var name = Design.Text(node.Label);
                 name.MaxWidth = 280;
-                var item = new MenuItem { Header = name, Icon = BookmarkIcon(node) };
+                var item = new MenuItem { Header = name, Icon = BookmarkIcon(node), ContextMenu = new ContextMenu() };
                 AutomationProperties.SetName(item, node.Label);
+                void OpenActions(PlacementMode placement)
+                {
+                    if (BookmarkIsCurrent(library, node))
+                        Design.ShowMenu(item, BookmarkActions(node), placement);
+                }
+                bool OwnMenuItem(object source)
+                {
+                    for (var element = source as DependencyObject; element != null;
+                         element = element is Visual ? VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element))
+                        if (element is MenuItem menuItem) return menuItem == item;
+                    return false;
+                }
+                item.PreviewMouseRightButtonUp += (_, args) =>
+                {
+                    if (args.Handled || !OwnMenuItem(args.OriginalSource)) return;
+                    args.Handled = true;
+                    OpenActions(PlacementMode.MousePoint);
+                };
+                item.ContextMenuOpening += (_, args) =>
+                {
+                    if (args.Handled || !OwnMenuItem(args.OriginalSource)) return;
+                    args.Handled = true;
+                    OpenActions(args.CursorLeft < 0 ? PlacementMode.Bottom : PlacementMode.MousePoint);
+                };
                 if (node.Site is { } site)
                 {
                     item.ToolTip = BookmarkTip(site);
@@ -494,24 +518,37 @@ internal sealed partial class BrowserWindow
     {
         if (!CanConvertBookmarkFolder) return;
         var library = Library;
-        var pages = folder.Descendants().Select(node => node.Site).OfType<Bookmark>().ToArray();
-        if (pages.Any(page => !Address.IsBookmark(page.Url))) return;
         if (MessageBox.Show(this, $"Move the contents of “{folder.Label}” into pinned rows in a new space?",
                 "Convert bookmark folder", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) !=
             MessageBoxResult.OK || !BookmarkIsCurrent(library, folder)) return;
-        if (AskText("New space name", folder.Label) is not { Length: > 0 } name || !CanConvertBookmarkFolder ||
-            !BookmarkIsCurrent(library, folder)) return;
+        if (AskText("New space name", folder.Label) is { Length: > 0 } name)
+            ConvertBookmarkFolderToSpace(library, folder, name);
+    }
+
+    internal bool ConvertBookmarkFolderToSpace(Library library, BookmarkNode folder, string name)
+    {
+        if (!folder.IsFolder || !CanConvertBookmarkFolder || !BookmarkIsCurrent(library, folder)) return false;
         var space = new Workspace { Name = name, Profile = CurrentProfile };
-        foreach (var page in pages.DistinctBy(page => page.Url))
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var bookmark in folder.Descendants().Select(node => node.Site).OfType<Bookmark>())
         {
-            var tab = new Tab { Url = page.Url, Title = page.Label };
+            if (!Uri.TryCreate(bookmark.Url, UriKind.Absolute, out var address) ||
+                address.Scheme is not ("http" or "https" or "file"))
+            {
+                Status("This folder contains an address that cannot be pinned.");
+                return false;
+            }
+            var url = Address.WithoutCredentials(address).AbsoluteUri;
+            if (!seen.Add(url)) continue;
+            var tab = new Tab { Url = url, Title = bookmark.Label };
             tab.SetPin(true, row: true);
             space.Tabs.Add(tab);
         }
-        if (!library.RemoveBookmarkFolder(folder.Path)) return;
+        if (!library.RemoveBookmarkFolder(folder.Path)) return false;
         browser.Session.Spaces.Add(space);
         ChangeSpace(space);
         BookmarksChanged();
+        return true;
     }
 
     internal void AddBookmarkMenu(TabPage page, CoreWebView2 core, CoreWebView2ContextMenuRequestedEventArgs args)

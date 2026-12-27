@@ -363,7 +363,17 @@ internal static partial class SmokeTest
             Check(Status(Named<Button>("New tab shortcut")) == "Ctrl+T" &&
                 !VisualChildren(view).OfType<Button>().Any(button => AutomationProperties.GetName(button) == "New window shortcut"),
                 "The shortcut field narrows commands by the key as shown in the editor.");
+            bool BookmarkShortcutFound() => VisualChildren(view).OfType<Button>().Any(button =>
+                AutomationProperties.GetName(button) == "Bookmark this page shortcut");
+            foreach (var words in new[] { "bookm", "Bookmarks", "this page", "Ctrl + Shift + B" })
+            {
+                hunt.Text = words;
+                Check(BookmarkShortcutFound(), $"Shortcut search finds the bookmark command for {words}.");
+            }
+            hunt.Text = "reload";
+            Check(!BookmarkShortcutFound(), "Unrelated commands are filtered from shortcut results.");
             hunt.Clear();
+            Check(BookmarkShortcutFound(), "Clearing shortcut search restores all command sections.");
             void Record() => Named<Button>("New tab shortcut").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Record();
             var tabNumberMods = prefs.UsesSpaces && prefs.SpacesOnControl

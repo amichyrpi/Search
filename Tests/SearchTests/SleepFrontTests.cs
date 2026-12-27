@@ -10,6 +10,9 @@ internal static partial class SmokeTest
         var prefs = app.Prefs;
         var previous = (prefs.SleepTabs, prefs.SleepAfterMinutes, prefs.SavePower, prefs.CloseAfterHours,
             prefs.KeepsSitesAwake, prefs.AwakeSites, prefs.SiteNotifications);
+        const string sleepCommand = "tabs.sleep";
+        var priorShortcut = prefs.Shortcuts.GetValueOrDefault(sleepCommand);
+        prefs.Shortcuts.Remove(sleepCommand);
         prefs.SleepTabs = true;
         prefs.SleepAfterMinutes = 120;
         prefs.SavePower = prefs.KeepsSitesAwake = prefs.SiteNotifications = true;
@@ -50,9 +53,15 @@ internal static partial class SmokeTest
                 front.Pinned = false;
                 front.LetGo = null;
             }
-            var reason = await window.PutToSleep(front, manual: true, leaveFront: true);
-            Check(reason == null && window.Active == before && core.IsSuspended && space.Tabs.Contains(front),
-                "Put Tab to Sleep should leave the front page for the previous one. " + reason);
+            var command = window.Shortcuts.Single(item => item.Id == sleepCommand);
+            Check(command.Title == "Put Tab to Sleep" && command.Key == Key.None && command.Default == "",
+                "Put Tab to Sleep starts without a shortcut.");
+            prefs.Shortcuts[sleepCommand] = "Ctrl+Shift+F9";
+            Check(window.RunShortcut(Key.F9, ModifierKeys.Control | ModifierKeys.Shift),
+                "The assigned Windows shortcut invokes Put Tab to Sleep.");
+            await Poll(() => core.IsSuspended ? page : null, token, "The shortcut did not suspend the front page.");
+            Check(window.Active == before && space.Tabs.Contains(front),
+                "The shortcut leaves the front page for the previous one and keeps its tab row.");
             Check(await window.TabMemory(front) == null && core.IsSuspended, "Hover cannot wake a sleeping page.");
             window.Select(front);
             await Idle(window, token);
@@ -136,6 +145,8 @@ internal static partial class SmokeTest
         }
         finally
         {
+            if (priorShortcut == null) prefs.Shortcuts.Remove(sleepCommand);
+            else prefs.Shortcuts[sleepCommand] = priorShortcut;
             (prefs.SleepTabs, prefs.SleepAfterMinutes, prefs.SavePower, prefs.CloseAfterHours,
                 prefs.KeepsSitesAwake, prefs.AwakeSites, prefs.SiteNotifications) = previous;
             app.Fetches.ForgetFolder(space.Id);

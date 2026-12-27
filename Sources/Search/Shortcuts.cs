@@ -891,6 +891,7 @@ internal sealed partial class BrowserWindow
         choices.Add(("Send links to this space…", EditSpaceRoutes));
         choices.Add(("Import Search spaces…", ImportSearchSpaces));
         choices.Add(("Export spaces…", ExportSpaces));
+        if (OffersSpaceFolder) choices.Add(($"Convert “{browser.Space.Name}” to Folder…", AskFolderFromSpace));
         if (browser.Session.Spaces.Count > 1 || ProfileMergeId != null)
             choices.Add(("Delete this space…", DeleteSpace));
         Design.ShowMenu(anchor, Design.Menu(choices));
@@ -936,15 +937,26 @@ internal sealed partial class BrowserWindow
         app.Dirty();
     }
 
-    private void DeleteSpace()
+    private async void DeleteSpace()
     {
         if (browser.Session.Spaces.Count < 2 && ProfileMergeId == null) return;
         var space = browser.Space;
-        if (MessageBox.Show(this, $"Close the tabs in {space.Name} and delete the space?", "Delete space",
-                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show(this, $"Close the tabs in {space.Name} and delete the space?" + SeparateStoreNotice(space), "Delete space",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes ||
+            closed || browser.Space != space) return;
         if (browser.Session.Spaces.Count < 2) { app.DeleteOneWindowProfile(this); return; }
-        if (!space.Tabs.All(CanCloseDocument)) return;
-        var next = browser.Session.Spaces.First(row => row != space);
+        if (!space.Tabs.ToArray().All(CanCloseDocument) || closed || browser.Space != space ||
+            browser.Session.Spaces.FirstOrDefault(row => row != space) is not { } next) return;
+        if (!await RemoveSpaceFromWindow(space, next) && !closed)
+            Status("The space was removed. Its separate sign-in store could not be removed.");
+    }
+
+    private static string SeparateStoreNotice(Workspace space) => space.SeparateSignIns
+        ? "\n\nSearch will remove the space's cookies and sign-ins if no other window uses them."
+        : "";
+
+    private async Task<bool> RemoveSpaceFromWindow(Workspace space, Workspace next)
+    {
         browser.HandOffSharedPinsBeforeRemoving(space);
         foreach (var tab in space.Tabs)
         {
@@ -957,11 +969,13 @@ internal sealed partial class BrowserWindow
         browser.Session.Spaces.Remove(space);
         app.Fetches.ForgetFolder(space.Id);
         app.SpacesChanged();
-        if (space.SeparateSignIns)
-        {
-            app.Library(space.Profile).ForgetSpaceHistory(space.Id);
-            app.SaveHistoryRemoval(space.Profile);
-        }
+        if (!space.SeparateSignIns) return true;
+        var profile = App.ProfileName(space.Profile);
+        var store = space.SignInStore(profile);
+        if (app.RetainsSignInStore(profile, store)) return true;
+        app.Library(profile).ForgetSpaceHistory(space.Id);
+        app.SaveHistoryRemoval(profile, forgetSessionBackup: true);
+        return await DeleteSeparateSignInStore(profile, store);
     }
 
     private async void SavePdf()

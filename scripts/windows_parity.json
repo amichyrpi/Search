@@ -281,8 +281,8 @@
       "`ShieldSettings.cs` implements site pauses, an inline editor, subscriptions, refresh and counts. List-specific refresh timestamps remain."
     ],
     "Sources/Search/CleanLink.swift": [
-      "Partial",
-      "Page filtering, basic CSS, permissions, a site card, native find and clean links. See `Shield.cs`, `PageScripts.cs`, and `BrowserPanels.cs`."
+      "Verified",
+      "Shield.cs uses the release’s tracking names, host-specific share IDs and signed-address exclusions. AddressTests.cs validates release examples, TabCommandsTests.cs checks clean and plain copy, and BookmarkNativeMenu.WindowsTests.cs checks both page and link menus."
     ],
     "Sources/Search/Reader.swift": [
       "Verified",
@@ -306,7 +306,7 @@
     ],
     "Sources/Search/NativePiP.swift": [
       "Partial",
-      "NativePiP.cs implements video selection and native picture-in-picture requests. The live test exercises Search's own window. The platform window and cross-origin frames still need coverage."
+      "NativePiP.cs implements video selection and native picture-in-picture requests. The live test exercises Search's own window. The platform window and cross-origin frames still need coverage. The playing-event listener is registered separately from changing page preferences. FloatUnseenTests.cs checks playback, isolation and restoring the same page."
     ],
     "Sources/Search/Float.swift": [
       "Partial",
@@ -334,7 +334,7 @@
     ],
     "Sources/Search/ImportArc.swift": [
       "Partial",
-      "Arc imports preserve more profile metadata and folder structure. Automatic profile discovery remains incomplete."
+      "ImportArc.cs locates a sidebar from packaged and local Arc installs and reads profile names, pins, and folders. ImportSidebarsTests.cs uses real file fixtures. The full profile import sheet and imported icon cache remain."
     ],
     "Sources/Search/ImportZen.swift": [
       "Partial",
@@ -458,7 +458,7 @@
     ],
     "Tests/SearchTests/CleanLinkTests.swift": [
       "Partial",
-      "`Tests/HistoryRegression/LibraryTests.cs` ports selected clean-link and blocker cases."
+      "AddressTests.cs ports the release URL cases. Windows checks both Copy Address and Copy Clean Link at their command and menu entry points. System clipboard bytes remain unverified."
     ],
     "Tests/SearchTests/ShieldTests.swift": [
       "Partial",
@@ -1113,8 +1113,8 @@
       "BookmarksExportTests.cs and BookmarksTests.cs cover the ten release cases, including empty exports, duplicate folder labels, HTML round trips, five backups, replacement warnings and profile naming."
     ],
     "Tests/SearchTests/BookmarkMenuEverywhereTests.swift": [
-      "Partial",
-      "BookmarkMenuEverywhereTests.cs checks top-level eligibility and cross-view moves. More WPF interaction checks remain."
+      "Verified",
+      "BookmarkMenuEverywhereTests.cs checks top-level eligibility and cross-view moves. BookmarksVisuals.WindowsTests.cs opens a nested dropdown row’s native menu and checks the shared move, edit and private-tab commands."
     ],
     "Sources/Search/AutoScroll.swift": [
       "Partial",
@@ -1353,8 +1353,8 @@
       "PageDrafts.generated.cs extracts the release script. SleepFrontTests.cs verifies textarea edits, edited child frames and detached frame cleanup. Cross-origin embedded editors need further testing."
     ],
     "Tests/SearchTests/SleepFrontTests.swift": [
-      "Partial",
-      "SleepFrontTests.cs checks leaving the foreground page, suspend, preserved state, protecting kept sites, and wake. Shortcut registration needs a dedicated test."
+      "Verified",
+      "SleepFrontTests.cs checks that the command has no default shortcut, dispatches a custom shortcut and preserves the tab row and preceding tab selection. A site marked Keep Awake stays in front."
     ],
     "Tests/SearchTests/SleepPaceTests.swift": [
       "Verified",
@@ -1754,7 +1754,7 @@
     ],
     "Tests/SearchTests/RestingLightsTests.swift": [
       "Verified",
-      "RestingLights.WindowsTests.cs checks the Windows glyph font, title-band dimensions, accessible labels and command dispatch in both orientations."
+      "RestingLights.WindowsTests.cs checks thin caption geometry, title-band dimensions, accessible labels and command dispatch in both orientations."
     ],
     "Tests/SearchTests/LikeArcTests.swift": [
       "Verified",
@@ -1833,8 +1833,8 @@
       "SettingsParity.WindowsTests.cs and the settings search fixtures wait for delayed results and check navigation. A release timing benchmark remains."
     ],
     "Tests/SearchTests/ShortcutHuntTests.swift": [
-      "Partial",
-      "SettingsParity.WindowsTests.cs verifies filtering by displayed key and updating recorded shortcuts. The full upstream synonym set remains."
+      "Verified",
+      "SettingsParity.WindowsTests.cs checks the rendered shortcut search by menu name, abbreviated menu name, command title and key. It checks a non-match and clearing the search."
     ],
     "Tests/SearchTests/SitePanelPrivacySignalTests.swift": [
       "Verified",
@@ -1879,6 +1879,34 @@
     "Tests/SearchTests/TabShareTests.swift": [
       "Verified",
       "TabShare.WindowsTests.cs checks tab targeting, link safety and single and multiple link packages using Windows DataTransferManager."
+    ],
+    "Sources/Search/DateOrder.swift": [
+      "macOS only",
+      "A workaround for missing Swift Foundation date comparison symbols on certain macOS 27.2 builds. Windows uses the .NET DateTimeOffset comparison operators."
+    ],
+    "Sources/Search/SyncDefault.swift": [
+      "macOS only",
+      "First-run defaults for Apple iCloud and Handoff. Windows folder synchronization remains separately tracked and requires a selected folder."
+    ],
+    "Sources/Search/ImageBackdrop.swift": [
+      "Verified",
+      "ImageBackdrop.cs uses the v1.0.30 #1c1c1e backdrop for standalone image documents. ImageBackdrop.WindowsTests.cs checks a live WebView2 GIF and a regular HTML page containing an image."
+    ],
+    "Sources/Search/ColumnMenu.swift": [
+      "Verified",
+      "ColumnMenu.cs attaches the empty-area menu to both layouts and leaves tab and folder menus with their controls. ColumnMenu.WindowsTests.cs checks menu actions, the reopen shortcut, clipboard address validation, opening a URL and space conversion."
+    ],
+    "Sources/Search/SpaceFolders.swift": [
+      "Partial",
+      "ColumnMenu.WindowsTests.cs checks both conversion directions, last-space retention, a local file round trip and deletion of an unused separate sign-in store. Conversion from noncurrent spaces and the full creation card remain."
+    ],
+    "Sources/Search/WebProcess.swift": [
+      "Verified",
+      "TabMemory.cs resolves the current main frame to its WebView2 renderer and reads that process’s working set. SleepFrontTests.cs checks no measurement or wake for a suspended tab and a real memory reading for the live renderer."
+    ],
+    "Tests/SearchTests/MenuBarOverPageTests.swift": [
+      "Verified",
+      "MenuBarOverPageTests.cs checks the v1.0.30 preference key, default and inset. MenuBarOverPage.WindowsTests.cs checks Settings search, the native reveal and both viewport effects in a live window."
     ]
   },
   "settings": {
@@ -2159,8 +2187,8 @@
       "SiteSearchTests.cs checks generated aliases, past searches and constrained description discovery. ReturnTakesTopTests.cs uses Tab, Escape, keywords and Enter with the WPF address field."
     ],
     "commandbar": [
-      "Partial",
-      "AddressCommandTests.cs, AddressField.WindowsTests.cs and TabHistory.WindowsTests.cs cover state-aware actions, palette and ordinary results, history entries, aliases and draft restoration. Full third-party command coverage remains."
+      "Verified",
+      "AddressCommandTests.cs checks exact and fuzzy matches, enabled extension actions and filtering. AddressField.WindowsTests.cs checks disabling commands and normal search ordering. ExtensionPopupSizingTests.cs selects and opens a real installed extension action from the field."
     ],
     "newtab.floating": [
       "Verified",
@@ -2220,7 +2248,7 @@
     ],
     "arc.import": [
       "Partial",
-      "Native spaces, profile IDs, sidebar groups, route rules and current Arc and Zen import are present."
+      "The Windows file picker opens at the latest detected local or packaged Arc sidebar. ImportSidebarsTests.cs checks discovery, profiles, folders and reimport. The full profile import sheet remains."
     ],
     "spaces": [
       "Partial",
@@ -2787,8 +2815,8 @@
       "SplitControlsTests.cs exercises individual toolbar navigation and address ownership, including the layout and address visibility prerequisites."
     ],
     "tabs.splitRow": [
-      "Partial",
-      "Keyboard & Mouse controls the shared row. SplitControlsTests.cs checks close controls and order. Specialized pin presentation remains."
+      "Verified",
+      "SplitControlsTests.cs exercises loose and listed pinned splits, the Keyboard & Mouse switch, the stacked and side-by-side rows, and the single tile for pinned splits in tile mode."
     ],
     "sidebar.slides": [
       "Verified",
@@ -3078,7 +3106,7 @@
     ],
     "Visual layout and layout preferences": [
       "Partial",
-      "Desktop tests cover Welcome, sidebar layout, page cards, blur, window outlines, resize targets and exterior shadows. Design.WindowsTests.cs tests light and dark capsules at 100%, 125%, 150% and 200% in WPF. Liquid uses a Windows approximation. Full visual equivalence remains unverified."
+      "Desktop tests cover Welcome, sidebar layout, page cards, blur, window outlines, resize targets and exterior shadows. Design.WindowsTests.cs tests light and dark capsules at 100%, 125%, 150% and 200% in WPF. Liquid uses a Windows approximation. Full visual equivalence remains unverified. Standalone image tabs use the release background. Caption tests cover thin Windows symbols in the custom header and narrow strip."
     ],
     "Tab switching, naming, and moving": [
       "Partial",
@@ -3086,7 +3114,7 @@
     ],
     "Pins, folders, and tab groups": [
       "Partial",
-      "WindowsPinsSmoke.cs covers links, script openers, redirects and close policy. IconBackdrop.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover replacement icons, group undo and folder moves. Further pointer and preview checks remain."
+      "WindowsPinsSmoke.cs covers links, script openers, redirects and close policy. IconBackdrop.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover replacement icons, group undo and folder moves. Further pointer and preview checks remain. ColumnMenu.WindowsTests.cs checks the empty-area menu and space-to-folder conversion; SplitControlsTests.cs checks pinned split rows and tiles."
     ],
     "Split View with up to four pages": [
       "Partial",
@@ -3098,15 +3126,15 @@
     ],
     "Spaces, profiles and routing": [
       "Partial",
-      "WindowsSpacesSmoke.cs covers live reuse, space controls, dragging, independent sign-ins, external link prompts, parked pins and history. Sharing an entire split across spaces remains incomplete."
+      "WindowsSpacesSmoke.cs covers live reuse, space controls, dragging, independent sign-ins, external link prompts, parked pins and history. ColumnMenu.WindowsTests.cs exercises bookmarks conversion in both directions and checks that WebView2 deletes an unused separate sign-in store. Sharing an entire split across spaces and deleting a whole profile remain incomplete."
     ],
     "Arc sidebar and Zen current session imports": [
       "Partial",
-      "Windows reads Arc, Zen session and recovery data, Chromium and Gecko bookmarks, Yab, Ardia and unencrypted Dia files. Browser discovery and protected Mac databases remain."
+      "Windows reads Arc, Zen session and recovery data, Chromium and Gecko bookmarks, Yab, Ardia and unencrypted Dia files. Arc’s installed sidebar is suggested in the picker. The full profile import interface and protected Mac databases remain."
     ],
     "Bookmarks and bookmark HTML export/import": [
       "Partial",
-      "HTML round trips, replacement and recovery, welcome import, native page commands, sidebar folders, toolbar overflow and keyboard focus are tested. External browser workflows remain."
+      "HTML round trips, replacement and recovery, welcome import, native page commands, sidebar folders, toolbar overflow and keyboard focus are tested. The dropdown, toolbar and manager share bookmark actions. External browser workflows remain."
     ],
     "History and recently closed": [
       "Verified",
@@ -3122,7 +3150,7 @@
     ],
     "International URL display, paste, and tracking cleanup": [
       "Partial",
-      "AddressTests.cs and SelectedAddressTests.cs cover Unicode display, ASCII copy, selected addresses, escaping and paste safeguards. Tracking cleanup still uses a Windows list."
+      "AddressTests.cs ports the release clean-link cases. Native menus offer the clean-link command for links and trackable pages. Copy Address keeps the original query. Navigation-time tracker removal still uses a Windows list."
     ],
     "Downloads and progress controls": [
       "Partial",
@@ -3170,7 +3198,7 @@
     ],
     "Extension installation and management": [
       "Partial",
-      "ExtensionStore.WindowsTests.cs checks Add to Search on a WebView2 Store fixture, listing navigation and origin validation, and verifies that rebuilding the browser controls leaves the search field focused in its original WebView. Live Store installation, updates and per-site enforcement remain unverified."
+      "ExtensionStore.WindowsTests.cs verifies Add to Search on a WebView2 Store fixture, including a re-rendered title, same-document navigation in both directions and search field focus. The fixture checks origin validation. Live Store installation, updates and per-site enforcement remain unverified."
     ],
     "Extension toolbar, popup and side panel": [
       "Partial",

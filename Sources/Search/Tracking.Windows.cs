@@ -33,20 +33,23 @@ internal sealed partial class TabPage
             target.Kind == CoreWebView2ContextMenuTargetKind.Page && !target.IsEditable ? target.PageUri : null;
         if (!Uri.TryCreate(raw, UriKind.Absolute, out var link) || link.Scheme is not ("http" or "https")) return;
 
+        var cleaned = Shield.CleanLink(link);
         var items = args.MenuItems;
         var after = PageMenuIndex(items, target.HasLinkUri ? "copyLinkLocation" : "reload");
+        if (target.HasLinkUri && after < 0) after = PageMenuIndex(items, "copyLink");
+        if (after < 0 || !target.HasLinkUri && cleaned == link) return;
         var command = core.Environment.CreateContextMenuItem("Copy Clean Link", null, CoreWebView2ContextMenuItemKind.Command);
         command.CustomItemSelected += (_, _) => owner.Dispatcher.BeginInvoke(() =>
         {
             if (disposed || owner.IsClosed) return;
             try
             {
-                Clipboard.SetText(Address.ForCopy(Shield.CleanLink(link)));
+                Clipboard.SetText(Address.ForCopy(cleaned));
                 owner.Status("Clean link copied.");
             }
             catch (COMException) { owner.Status("The clipboard is busy."); }
         });
-        items.Insert(after < 0 ? items.Count : after + 1, command);
+        items.Insert(after + 1, command);
     }
 }
 

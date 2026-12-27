@@ -228,11 +228,14 @@ internal sealed partial class BrowserWindow
     // their individual owners.
     private bool AddSplitRow(Panel list, Tab tab, TabGroup? group = null, int depth = 0)
     {
-        if (tab.IsPin || browser.Space.Splits.Find(split => split.Contains(tab.Id)) is not { Count: >= 2 } ids)
+        // Squares and the icon strip represent a pinned split with one tile.
+        // Titled pin rows use the same split presentation as loose tabs.
+        var listedPin = tab.Pinned && tab.PinnedAsRow && Prefs.ShowsPinRows && !top && !icons && !OpeningIcons;
+        if (tab.IsPin && !listedPin || browser.Space.Splits.Find(split => split.Contains(tab.Id)) is not { Count: >= 2 } ids)
             return false;
         var members = ids.Select(id => browser.Space.Tabs.Find(item => item.Id == id)).OfType<Tab>().ToArray();
-        if (members.Length != ids.Count || members.Any(item => item.IsPin || item.GroupId != tab.GroupId ||
-            item.Private != tab.Private || item.PutDown)) return false;
+        if (members.Length != ids.Count || members.Any(item => item.IsPin != tab.IsPin || item.GroupId != tab.GroupId ||
+            item.Private != tab.Private || item.PutDown || listedPin && (!item.Pinned || !item.PinnedAsRow))) return false;
         if (members[0] != tab) return true;
         var across = top || !icons && Prefs.SplitsInOneLine;
         var run = new UniformGrid { Rows = across ? 1 : members.Length, Columns = across ? members.Length : 1 };

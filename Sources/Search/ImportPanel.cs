@@ -102,7 +102,8 @@ internal sealed partial class BrowserWindow
     {
         if (zen) ImportSidebar("Choose a Zen session, workspace file or places.sqlite",
             "Zen profile files|*.jsonlz4;*.baklz4;*.json;places.sqlite", path => new(ImportZen.ReadFile(path)));
-        else ImportSidebar("Choose Arc's StorableSidebar.json", "Arc sidebar JSON|*.json", path => ImportArc.ReadFile(path));
+        else ImportSidebar("Choose Arc's StorableSidebar.json", "Arc sidebar JSON|*.json", path => ImportArc.ReadFile(path),
+            ImportArc.FindWindowsSidebar(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
     }
 
     internal void ImportArdia() => ImportSidebar("Choose Ardia's session.json", "Ardia session|*.json",
@@ -143,10 +144,15 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private async void ImportSidebar(string title, string filter, Func<string, ImportSidebars.Sidebar> read)
+    private async void ImportSidebar(string title, string filter, Func<string, ImportSidebars.Sidebar> read, string? suggestion = null)
     {
-        if (PrivateWindow || Transient) { app.RegularWindow(CurrentProfile).ImportSidebar(title, filter, read); return; }
+        if (PrivateWindow || Transient) { app.RegularWindow(CurrentProfile).ImportSidebar(title, filter, read, suggestion); return; }
         var picker = new OpenFileDialog { Title = title, Filter = filter };
+        if (suggestion != null)
+        {
+            picker.InitialDirectory = Path.GetDirectoryName(suggestion);
+            picker.FileName = Path.GetFileName(suggestion);
+        }
         if (picker.ShowDialog(this) != true) return;
         try
         {

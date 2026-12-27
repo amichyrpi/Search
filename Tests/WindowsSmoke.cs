@@ -94,6 +94,7 @@ internal static partial class SmokeTest
             await ExerciseHomeTiles(app, baseUrl, timeout.Token);
             await ExerciseFaviconMemory(app, baseUrl, timeout.Token);
             await ExerciseSidebarVisuals(app, timeout.Token);
+            await ExerciseColumnMenu(app, baseUrl, timeout.Token);
             await ExerciseColumnDrag(app, timeout.Token);
             await ExerciseTabBar(app, timeout.Token);
             await ExerciseNavigationReload(app, baseUrl, timeout.Token);
@@ -131,9 +132,11 @@ internal static partial class SmokeTest
             await ExerciseFullScreenHelm(app, timeout.Token);
             await ExerciseMenuBarOverPage(app, baseUrl, timeout.Token);
             await ExerciseSplitControls(app, baseUrl, timeout.Token);
+            await ExerciseListedPinSplit(app, baseUrl, timeout.Token);
             await ExerciseSplitResize(app, baseUrl, timeout.Token);
             await ExerciseTabSleep(app, baseUrl, timeout.Token);
             await ExerciseDusk(app, baseUrl, timeout.Token);
+            await ExerciseImageBackdrop(app, baseUrl, timeout.Token);
             await ExerciseReader(app, baseUrl, timeout.Token);
             await ExerciseReaderControls(app, baseUrl, timeout.Token);
             await ExerciseHideElements(app, baseUrl, timeout.Token);
@@ -540,6 +543,14 @@ internal static partial class SmokeTest
                         rangeOffset >= 0 && rangeOffset < SlowDownload.Length)
                         offset = rangeOffset;
                 var route = request.Split(' ', 3)[1];
+                if (route == "/image-backdrop.gif")
+                {
+                    var image = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==");
+                    var header = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {image.Length}\r\nConnection: close\r\n\r\n");
+                    await stream.WriteAsync(header, token).ConfigureAwait(false);
+                    await stream.WriteAsync(image, token).ConfigureAwait(false);
+                    return;
+                }
                 if (route == "/loading") await Task.Delay(10000, token).ConfigureAwait(false);
                 if (route == "/slow-download")
                 {

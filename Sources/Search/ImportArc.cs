@@ -24,6 +24,31 @@ public static partial class ImportArc
     public static IReadOnlyList<Workspace> Read(ReadOnlyMemory<byte> data, string? profile = null) =>
         Sidebar(data, profile).Spaces;
 
+    public static string? FindWindowsSidebar(string localAppData)
+    {
+        if (!Path.IsPathFullyQualified(localAppData)) return null;
+        const string filename = "StorableSidebar.json";
+        var newest = new FileInfo(Path.Combine(localAppData, "Arc", filename));
+        try
+        {
+            var packages = Path.Combine(localAppData, "Packages");
+            if (Directory.Exists(packages))
+                foreach (var package in Directory.EnumerateDirectories(packages, "TheBrowserCompany.Arc_*").Order(StringComparer.OrdinalIgnoreCase))
+                {
+                    var candidate = new FileInfo(Path.Combine(package, "LocalCache", "Local", "Arc", filename));
+                    if (candidate.Exists && candidate.Length is > 0 and <= MaximumInput &&
+                        (!newest.Exists || newest.Length is 0 or > MaximumInput ||
+                         candidate.LastWriteTimeUtc > newest.LastWriteTimeUtc))
+                        newest = candidate;
+                }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Access to another app's package can be unavailable. The user can choose a file.
+        }
+        return newest.Exists && newest.Length is > 0 and <= MaximumInput ? newest.FullName : null;
+    }
+
     public static ImportSidebars.Sidebar ReadFile(string path, string? profile = null)
     {
         var full = Path.GetFullPath(path);

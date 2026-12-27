@@ -58,8 +58,8 @@ internal static partial class SmokeTest
             };
             page.Navigate(listing);
             await WaitFor(page, listing.AbsolutePath, token);
-            Check(await page.Execute("document.querySelector('h1 + button')?.textContent") == "\"Add to Search\"",
-                "Search places its install action next to the Store listing title.");
+            await WaitForDocumentCheck(page, "document.querySelector('h1 + button')?.textContent === 'Add to Search'",
+                "Search places its install action next to the Store listing title.", token);
             await page.Execute("document.querySelector('input').focus(); document.querySelector('input').value = 'notes';");
             var view = VisualChildren(page.View).OfType<Microsoft.Web.WebView2.Wpf.WebView2CompositionControl>().Single();
             var presentation = PresentationSource.FromVisual(view);
@@ -79,9 +79,22 @@ internal static partial class SmokeTest
                 PresentationSource.RemoveSourceChangedHandler(view, change);
             }
 
-            await page.Execute("history.pushState(null, '', '/category/extensions'); document.body.append(document.createElement('span'));");
-            Check(await page.Execute("document.querySelector('h1 + button') === null") == "true",
-                "The action disappears when the Store navigates to a category within the same document.");
+            await page.Execute("""
+                const heading = document.createElement('h1');
+                heading.textContent = 'New listing title';
+                const old = document.querySelector('h1');
+                old.remove();
+                document.body.append(heading);
+                """);
+            await WaitForDocumentCheck(page, "document.querySelector('h1 + button')?.textContent === 'Add to Search'",
+                "The install action follows a replacement heading when the listing renders again.", token);
+
+            await page.Execute("history.pushState(null, '', '/category/extensions');");
+            await WaitForDocumentCheck(page, "document.querySelector('h1 + button') === null",
+                "The action disappears when the Store navigates to a category within the same document.", token);
+            await page.Execute("history.back();");
+            await WaitForDocumentCheck(page, "document.querySelector('h1 + button')?.textContent === 'Add to Search'",
+                "Going back to the listing in the same document restores the install action.", token);
         }
         finally
         {

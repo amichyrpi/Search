@@ -138,6 +138,27 @@ public sealed class ImportSidebarsTests : IDisposable
     }
 
     [Fact]
+    public void FindsTheMostRecentReadableArcSidebarAcrossWindowsInstallations()
+    {
+        Assert.Null(ImportArc.FindWindowsSidebar(scratch.FullName));
+        var direct = Write("Arc/StorableSidebar.json", ArcData);
+        var packaged = Write("Packages/TheBrowserCompany.Arc_example/LocalCache/Local/Arc/StorableSidebar.json", ArcData);
+        var other = Write("Packages/AnotherCompany.Arc_example/LocalCache/Local/Arc/StorableSidebar.json", ArcData);
+        var empty = Write("Packages/TheBrowserCompany.Arc_empty/LocalCache/Local/Arc/StorableSidebar.json", "");
+        var when = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(direct, when);
+        File.SetLastWriteTimeUtc(packaged, when.AddDays(1));
+        File.SetLastWriteTimeUtc(other, when.AddDays(2));
+        File.SetLastWriteTimeUtc(empty, when.AddDays(3));
+
+        var suggested = ImportArc.FindWindowsSidebar(scratch.FullName);
+        Assert.Equal(Path.GetFullPath(packaged), suggested);
+        Assert.Equal(["Office", "Home"], ImportArc.ReadFile(suggested!).Spaces.Select(space => space.Name));
+        File.Delete(packaged);
+        Assert.Equal(Path.GetFullPath(direct), ImportArc.FindWindowsSidebar(scratch.FullName));
+    }
+
+    [Fact]
     public void ReimportReusesProfilesAndFoldersAndRespectsPinnedRowPreferences()
     {
         var path = Write("StorableSidebar.json", ArcData);

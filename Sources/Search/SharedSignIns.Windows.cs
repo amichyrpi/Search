@@ -17,6 +17,10 @@ internal sealed partial class App
     internal readonly Dictionary<(string Profile, string Site), (string Digest, HashSet<string> Stores)> SignInVersions = [];
     private DispatcherTimer? sharedSignInTimer;
 
+    internal bool RetainsSignInStore(string profile, string store) =>
+        BrowsingDataStores(profile).Contains(store, StringComparer.OrdinalIgnoreCase) ||
+        windows.Any(window => !window.IsClosed && window.HasSignInStorePage(store));
+
     internal HashSet<string> SharedSites(string profile)
     {
         if (!sharedSites.TryGetValue(profile, out var sites))
@@ -63,6 +67,31 @@ internal sealed partial class App
 internal sealed partial class BrowserWindow
 {
     internal string CurrentSignInStore => browser.Space.SignInStore(CurrentProfile);
+
+    internal bool HasSignInStorePage(string store) => web.Values.Concat(peekStacks.Values.SelectMany(stack => stack))
+        .Any(page => !page.IsDisposed && !page.Tab.Private && page.RuntimeProfile.Equals(store, StringComparison.OrdinalIgnoreCase));
+
+    private async Task<bool> DeleteSeparateSignInStore(string logicalProfile, string store)
+    {
+        await app.SignInGate.WaitAsync();
+        try
+        {
+            if (app.IsExiting || closed) return false;
+            if (app.RetainsSignInStore(logicalProfile, store)) return true;
+            var target = await StoreProfileAsync(store);
+            if (app.IsExiting || closed || target.IsInPrivateModeEnabled ||
+                !target.ProfileName.Equals(store, StringComparison.OrdinalIgnoreCase)) return false;
+            if (app.RetainsSignInStore(logicalProfile, store)) return true;
+            target.Delete();
+            settingsProfiles.Remove(store);
+            foreach (var (_, stores) in app.SignInVersions.Where(entry => entry.Key.Profile == logicalProfile)
+                         .Select(entry => entry.Value))
+                stores.Remove(store);
+            return true;
+        }
+        catch (Exception error) when (SignInFailure(error)) { return false; }
+        finally { app.SignInGate.Release(); }
+    }
 
     private sealed record SignInJar(string Store, string[] Places, CoreWebView2CookieManager Manager,
         ILookup<string, CoreWebView2Cookie> Cookies);

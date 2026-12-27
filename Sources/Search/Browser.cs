@@ -119,6 +119,7 @@ internal sealed partial class BrowserWindow : Window
         };
         PreviewMouseDown += (_, args) => { if (!OnTileControl(args.OriginalSource)) HideHoverCards(); };
         LocationChanged += (_, _) => HideHoverCards();
+        AttachColumnMenu(sidebar, strip: false);
         stageSurface.Children.Add(stage);
         stage.SizeChanged += (_, args) =>
         {

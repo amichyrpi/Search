@@ -155,6 +155,32 @@ public sealed class AddressFieldTests
     }
 
     [Theory]
+    [InlineData("https://example.com/article?id=42&utm_source=newsletter#details", "https://example.com/article?id=42#details")]
+    [InlineData("https://example.com/?b=2&utm_medium=x&a=1&fbclid=abc&gclid=1&z=%20y", "https://example.com/?b=2&a=1&z=%20y")]
+    [InlineData("https://example.com/p?UTM_Campaign=Fall&mc_eid=9&igshid=q&msclkid=m", "https://example.com/p")]
+    [InlineData("https://example.com/p?utm_source=a", "https://example.com/p")]
+    [InlineData("https://youtu.be/abc?si=XyZ&t=30", "https://youtu.be/abc?t=30")]
+    [InlineData("https://www.youtube.com/watch?v=abc&si=XyZ", "https://www.youtube.com/watch?v=abc")]
+    [InlineData("https://open.spotify.com/track/1?si=abc", "https://open.spotify.com/track/1")]
+    public void CleanLinkOnlyRemovesTheReleaseTrackingFields(string raw, string expected) =>
+        Assert.Equal(expected, Address.ForCopy(Shield.CleanLink(new Uri(raw))));
+
+    [Theory]
+    [InlineData("https://example.com/")]
+    [InlineData("https://example.com/?q=a+b&x=%2F#top")]
+    [InlineData("https://example.com/?si=keep")]
+    [InlineData("https://notyoutube.com/watch?si=1")]
+    [InlineData("file:///Users/me/a.html?utm_source=x")]
+    [InlineData("mailto:a@example.com?subject=utm_source")]
+    [InlineData("https://bucket.s3.amazonaws.com/f.pdf?utm_source=x&X-Amz-Signature=abc")]
+    [InlineData("https://storage.googleapis.com/b/o?X-Goog-Signature=1&utm_medium=y")]
+    public void CleanLinkPreservesUntrackedAndSignedAddresses(string raw)
+    {
+        var address = new Uri(raw);
+        Assert.Same(address, Shield.CleanLink(address));
+    }
+
+    [Theory]
     [InlineData("ɢoogle.com")]
     [InlineData("ᏚᎢᎵᎬᎢᎬᏒ.com")]
     [InlineData("αpple.com")]

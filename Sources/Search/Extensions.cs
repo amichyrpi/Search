@@ -23,8 +23,10 @@ internal static class ExtensionStore
         (() => {
             if (window !== window.top || location.origin !== 'https://{{Host}}' || !window.chrome?.webview) return;
             const hook = Symbol.for('search.extensionStore');
-            if (window[hook]) return;
-            window[hook] = true;
+            if (window[hook]) {
+                window[hook]();
+                return;
+            }
             const bridge = window.chrome.webview;
             const post = bridge.postMessage.bind(bridge);
             const listing = () => /^\/detail\/(?:[^/]+\/)?[a-p]{32}\/*$/.test(location.pathname);
@@ -39,10 +41,12 @@ internal static class ExtensionStore
                 post({ channel: {{JsonSerializer.Serialize(channel)}}, kind: 'storeAdd', value: '' });
             });
 
+            let heading;
             function place() {
-                if (action.isConnected) return;
-                const heading = Array.from(document.querySelectorAll('h1')).find(node => node.getClientRects().length);
-                heading?.after(action);
+                if (heading?.isConnected && action.previousElementSibling === heading) return;
+                heading = Array.from(document.querySelectorAll('h1')).find(node => node.getClientRects().length);
+                if (heading) heading.after(action);
+                else action.remove();
             }
             const observer = new MutationObserver(place);
             let path;
@@ -57,8 +61,12 @@ internal static class ExtensionStore
                 place();
             }
             // Same-document category and listing changes also fire this event.
-            navigation.addEventListener('currententrychange', update);
-            update();
+            window[hook] = () => {
+                update();
+                if (listing()) place();
+            };
+            window.navigation?.addEventListener('currententrychange', update);
+            window[hook]();
         })();
         """;
 

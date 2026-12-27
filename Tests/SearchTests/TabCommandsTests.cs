@@ -8,6 +8,8 @@ internal static partial class SmokeTest
     private static async Task ExerciseTabCommands(App app, string origin, CancellationToken token)
     {
         var prefs = app.Prefs;
+        var stripTracking = prefs.StripTracking;
+        prefs.StripTracking = true;
         var before = (prefs.KeepWindowOpen, prefs.CloseWindowWithPage, prefs.CloseUnderField, prefs.FloatingNewTab,
             prefs.FloatingAddressOnCommand, prefs.AlwaysShowAddress, prefs.ClickKeepsName, prefs.ClickRenames,
             prefs.CloseGroupedTabs, prefs.SaveHistory, prefs.Layout, prefs.Sidebar);
@@ -35,6 +37,11 @@ internal static partial class SmokeTest
             await WaitFor(page, "/first", token);
             Check(window.CopyText(other) == other.Url && window.CopyText() == first.Url && window.Active == first,
                 "The background tab menu copies its own page without picking it.");
+            other.Url = origin + "/other?q=%2F&utm_source=fixture#anchor";
+            Check(window.CopyText(other) == other.Url &&
+                  window.CopyText(other, clean: true) == origin + "/other?q=%2F#anchor" && window.Active == first,
+                "Plain Copy Address keeps the address while Copy Clean Link trims trackers from a background tab.");
+            other.Url = origin + "/other";
             window.PeekLink(page, new Uri(origin + "/peek"));
             await Idle(window, token);
             Check(window.CopyText() == origin + "/peek" && window.Active == first, "A peek supplies the address in front.");
@@ -101,6 +108,7 @@ internal static partial class SmokeTest
         }
         finally
         {
+            prefs.StripTracking = stripTracking;
             if (reopened is { IsClosed: false }) reopened.CloseRequested();
             if (!window.IsClosed) window.CloseRequested();
             app.ClearHistory(profile);

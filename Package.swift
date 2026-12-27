@@ -243,6 +243,8 @@ let package = Package(
                       "StrongPasswordsTests.cs", "Symbols.WindowsTests.cs", "Typing.WindowsTests.cs",
                       "TypingTests.cs", "Updater.WindowsTests.cs", "UpdaterTests.cs",
                       "RestingLights.WindowsTests.cs",
+                      "ImageBackdrop.WindowsTests.cs",
+                      "ColumnMenu.WindowsTests.cs",
                       "BookmarksVisuals.WindowsTests.cs", "BookmarksVisualsTests.cs", "DownloadsVisuals.WindowsTests.cs",
                       "FindBar.WindowsTests.cs", "LauncherVisuals.WindowsTests.cs", "LittleWindow.WindowsTests.cs",
                       "PeekCards.WindowsTests.cs", "PreviewCard.WindowsTests.cs", "ReaderControls.WindowsTests.cs",

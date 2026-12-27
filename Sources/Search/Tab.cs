@@ -25,7 +25,7 @@ internal sealed partial class TabPage : IDisposable
     private Task? initialization;
     private string? script;
     private string? currentScript;
-    private long scriptRevision;
+    private readonly SemaphoreSlim documentScriptUpdate = new(1, 1);
     private Uri? pending;
     private Uri? navigationSite;
     private ulong currentNavigationId;
@@ -114,7 +114,6 @@ internal sealed partial class TabPage : IDisposable
             if (disposed) return;
             core.IsMuted = heldPeek || Tab.Muted;
             core.ContextMenuRequested += (_, args) => owner.AddBookmarkMenu(this, core, args);
-            core.ContextMenuRequested += (_, args) => AddCleanLinkMenu(core, args);
             core.ContextMenuRequested += (_, args) => owner.AddAddressMenu(this, core, args);
             HookWebInspector(core);
             ObserveCaptivePortal(core);
@@ -139,6 +138,7 @@ internal sealed partial class TabPage : IDisposable
             if (!IsPeek) await InstallFloatObserver(core);
             if (disposed) return;
             core.IsMutedChanged += (_, _) => { if (!disposed) Tab.Muted = core.IsMuted; };
+            core.ContextMenuRequested += (_, args) => AddCleanLinkMenu(core, args);
             RemoteMarkdown.Observe(this, core);
             ObserveZoom(core);
             core.NavigationStarting += NavigationStarting;
@@ -160,6 +160,13 @@ internal sealed partial class TabPage : IDisposable
             };
             core.DOMContentLoaded += (_, args) =>
             {
+                // Chromium assembles standalone image documents after document-start scripts.
+                if (args.NavigationId == currentNavigationId && Source is { } source &&
+                    ImageBackdrop.NeedsCheck(RemoteMarkdown.ContentType(this, source)))
+                    _ = Execute(ImageBackdrop.DocumentStart);
+                if (args.NavigationId == currentNavigationId && OffersStoreInstall &&
+                    Source is { } listing && ExtensionStore.ListingId(listing, listing) != null)
+                    _ = Execute(ExtensionStore.DocumentStart(channel));
                 if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad(null);
                 owner.LittleNavigationCommitted(this);
                 if (heldPeek) ApplyPeekHold();
@@ -236,6 +243,12 @@ internal sealed partial class TabPage : IDisposable
             if (disposed) return;
             await InstallWebMIDI(core);
             if (disposed) return;
+            // Keep document-level bridges installed while preferences update their own script.
+            var fixedScript = ImageBackdrop.DocumentStart;
+            if (!IsPeek) fixedScript += PictureEvents();
+            if (OffersStoreInstall) fixedScript += "\n" + ExtensionStore.DocumentStart(channel);
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(fixedScript);
+            if (disposed) return;
             await UpdateDocumentScript();
             if (disposed) return;
             await InstallPageCustomizations();
@@ -305,32 +318,31 @@ internal sealed partial class TabPage : IDisposable
 
     internal async Task UpdateDocumentScript()
     {
-        if (Core is not { } core) return;
-        var location = pending ?? navigationSite ?? Source;
-        var privateHost = Tab.Private ? location?.IdnHost ?? "" : "";
-        var privateSite = Tab.Private && location is not null ? owner.Site(this, location) : null;
-        var config = PageScripts.DocumentStart(app.Prefs, app.Library(Profile), privateHost, privateSite, channel, IsPeek, Tab.Private);
-        config += MediaDocumentStart(location);
-        config += InputDocumentStart();
-        config += WebMIDIDocumentStart();
-        if (OffersStoreInstall) config += ExtensionStore.DocumentStart(channel);
-        if (!IsPeek) config += PictureEvents() + WatchMediaKeys();
-        if (config == currentScript) return;
-        var revision = ++scriptRevision;
+        if (disposed || Core is null) return;
+        // A caller waiting to navigate needs a fully installed preference script,
+        // even when a simultaneous preference refresh requested the same script.
+        await documentScriptUpdate.WaitAsync();
         try
         {
+            if (disposed || Core is not { } core) return;
+            var location = pending ?? navigationSite ?? Source;
+            var privateHost = Tab.Private ? location?.IdnHost ?? "" : "";
+            var privateSite = Tab.Private && location is not null ? owner.Site(this, location) : null;
+            var config = PageScripts.DocumentStart(app.Prefs, app.Library(Profile), privateHost, privateSite, channel, IsPeek, Tab.Private);
+            config += MediaDocumentStart(location);
+            config += InputDocumentStart();
+            config += WebMIDIDocumentStart();
+            if (!IsPeek) config += WatchMediaKeys();
+            if (config == currentScript) return;
+
             var next = await core.AddScriptToExecuteOnDocumentCreatedAsync(config);
             if (disposed) return;
-            if (revision != scriptRevision)
-            {
-                core.RemoveScriptToExecuteOnDocumentCreated(next);
-                return;
-            }
             if (script is not null) core.RemoveScriptToExecuteOnDocumentCreated(script);
             script = next;
             currentScript = config;
         }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
+        finally { documentScriptUpdate.Release(); }
     }
 
     internal void SetVisible(bool show)

@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using System.Windows.Interop;
 using System.Windows.Documents;
+using System.Windows.Data;
+using GlyphPath = System.Windows.Shapes.Path;
 using System.Windows.Media.Animation;
 using System.Windows.Shell;
 
@@ -148,7 +150,7 @@ internal sealed class CaptionButtons : StackPanel
     {
         foreach (CaptionButton button in Children)
         {
-            Design.Use(button, Control.ForegroundProperty, active ? "Ink" : "Muted");
+            Design.Use(button, Control.ForegroundProperty, active ? "Muted" : "Faint");
             if (!active) button.SetSnapHover(false);
         }
     }
@@ -175,6 +177,11 @@ internal sealed class CaptionButtons : StackPanel
 
 internal sealed class CaptionButton : Button
 {
+    internal const double GlyphSize = 11;
+    private static readonly Geometry MinimizeMark = Geometry.Parse("M .5,5.5 H 10.5");
+    private static readonly Geometry MaximizeMark = Geometry.Parse("M 1.5,1.5 H 9.5 V 9.5 H 1.5 Z");
+    private static readonly Geometry RestoreMark = Geometry.Parse("M 1.5,3.5 H 7.5 V 9.5 H 1.5 Z M 3.5,2.5 V 1.5 H 9.5 V 7.5 H 8.5");
+    private static readonly Geometry CloseMark = Geometry.Parse("M 1,1 L 10,10 M 10,1 L 1,10");
     private static readonly ControlTemplate Caption = MakeTemplate(false);
     private static readonly ControlTemplate CloseCaption = MakeTemplate(true);
     private bool snapHovered;
@@ -186,16 +193,26 @@ internal sealed class CaptionButton : Button
         Width = Height = CaptionButtons.Spacing;
         Background = BorderBrush = Brushes.Transparent;
         Template = action == CaptionAction.Close ? CloseCaption : Caption;
-        FontFamily = new FontFamily("Segoe MDL2 Assets");
-        FontSize = 10;
         UseLayoutRounding = true;
-        Content = action switch
+        var glyph = new GlyphPath
         {
-            CaptionAction.Minimize => "\uE921",
-            CaptionAction.Maximize => "\uE922",
-            CaptionAction.Restore => "\uE923",
-            _ => "\uE8BB"
+            Width = GlyphSize, Height = GlyphSize, StrokeThickness = 1, Stretch = Stretch.None,
+            SnapsToDevicePixels = true, IsHitTestVisible = false,
+            Data = action switch
+            {
+                CaptionAction.Minimize => MinimizeMark,
+                CaptionAction.Maximize => MaximizeMark,
+                CaptionAction.Restore => RestoreMark,
+                _ => CloseMark
+            }
         };
+        // Inherit the caption paint, including the close button's white hover glyph.
+        glyph.SetBinding(GlyphPath.StrokeProperty, new Binding
+        {
+            RelativeSource = RelativeSource.Self,
+            Path = new PropertyPath("(0)", TextElement.ForegroundProperty)
+        });
+        Content = glyph;
     }
 
     internal void SetSnapHover(bool hovered)
@@ -225,7 +242,11 @@ internal sealed class CaptionButton : Button
                     new SolidColorBrush(Color.FromRgb(196, 43, 28)), "Surface"));
                 state.Setters.Add(new Setter(TextElement.ForegroundProperty, Brushes.White, "Surface"));
             }
-            else state.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("Hover"), "Surface"));
+            else
+            {
+                state.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("Hover"), "Surface"));
+                state.Setters.Add(new Setter(TextElement.ForegroundProperty, new DynamicResourceExtension("Ink"), "Surface"));
+            }
         }
         press.Setters.Add(new Setter(OpacityProperty, .75, "Surface"));
         var disabled = new Trigger { Property = IsEnabledProperty, Value = false };

@@ -341,7 +341,8 @@ internal sealed partial class BrowserWindow
         // The tint and drag surface run edge to edge. Only the controls are inset.
         var band = new Grid();
         AutomationProperties.SetAutomationId(band, "TopTabBand");
-        band.Children.Add(DragArea(inTabRow: point =>
+        AttachColumnMenu(band, strip: true);
+        band.Children.Add(DragArea(columnMenu: true, inTabRow: point =>
         {
             // The empty end is part of the tab row across the full height of the strip.
             var x = TranslatePoint(point, end).X;
@@ -468,7 +469,7 @@ internal sealed partial class BrowserWindow
             DockPanel.SetDock(puzzle, Dock.Right);
             header.Children.Add(puzzle);
         }
-        var grab = DragArea();
+        var grab = DragArea(columnMenu: true);
         if (iconHeader)
         {
             // The lights share the draggable band. Its first six points are the sidebar's inset.
@@ -597,7 +598,7 @@ internal sealed partial class BrowserWindow
             (scope ?? sidebar).Resources[key] = SystemParameters.HighContrast ? FindResource(fallback ?? key) : value;
     }
 
-    private Grid DragArea(bool newTab = false, Func<Point, bool>? inTabRow = null)
+    private Grid DragArea(bool newTab = false, bool columnMenu = false, Func<Point, bool>? inTabRow = null)
     {
         var area = new Grid { Background = Brushes.Transparent, MinHeight = 24 };
         Point pressed = default;
@@ -625,10 +626,7 @@ internal sealed partial class BrowserWindow
         };
         area.Unloaded += (_, _) => StopTracking();
         area.LostMouseCapture += (_, _) => StopTracking();
-        if (newTab && OffersPinless)
-            area.ContextMenu = Design.Menu([(browser.PinlessTitle, TogglePinless)]);
-        else
-            area.MouseRightButtonUp += (_, _) => ShowMainMenu(area);
+        if (!columnMenu) area.MouseRightButtonUp += (_, _) => ShowMainMenu(area);
         return area;
 
         bool Moved(Point point) => Math.Abs(point.X - pressed.X) >= SystemParameters.MinimumHorizontalDragDistance ||
@@ -845,7 +843,7 @@ internal sealed partial class BrowserWindow
             if (newTabSlot < 0) list.Children.Add(add);
             else list.Children.Insert(newTabSlot, add);
         }
-        grab = DragArea(newTab: true);
+        grab = DragArea(newTab: true, columnMenu: true);
         AllowEndDrop(grab);
         if (horizontal) grab.MinWidth = Metrics.tabRowHold; else grab.MinHeight = 36;
         var run = new DockPanel();
@@ -959,7 +957,7 @@ internal sealed partial class BrowserWindow
 
     private Button MakeTabRow(Tab tab, bool compact, bool pinned, bool inGroup = false, bool listedTile = false, bool splitMember = false)
     {
-        var live = tab == Active || tab.Pinned && Active is { } current && browser.PinUnit(tab).Contains(current);
+        var live = tab == Active || !splitMember && tab.Pinned && Active is { } current && browser.PinUnit(tab).Contains(current);
         var picked = browser.Selection.Contains(tab.Id);
         var selected = live || picked;
         var row = new DockPanel { LastChildFill = true };
