@@ -53,6 +53,7 @@ internal static partial class SmokeTest
         var server = Serve(listener, timeout.Token, recovery);
         var window = app.OpenWindow();
         var hoverOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HOVER_POINTER") == "1";
+        var styleOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SITE_STYLES") == "1";
         try
         {
             if (recovery != null)
@@ -70,6 +71,16 @@ internal static partial class SmokeTest
                 await ExerciseHoverPointer(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
                     "PASS native hover dwell, handoff, dismissal, folded-list interaction, and Settings.\n");
+                return;
+            }
+            if (styleOnly)
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                await ExerciseHideElements(app, baseUrl, timeout.Token);
+                await ExerciseSiteStyles(app, baseUrl, timeout.Token);
+                await ExerciseSitePanelStyles(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS picker, private review, restrictive style policies, restoration, and site styles in tabs and the website side panel.");
                 return;
             }
             await ExerciseWelcome(app, window, timeout.Token);
@@ -221,6 +232,7 @@ internal static partial class SmokeTest
             await CheckOptInSettings(timeout.Token);
             await ExerciseWhatsNew(app, baseUrl, timeout.Token);
             await ExerciseSiteStyles(app, baseUrl, timeout.Token);
+            await ExerciseSitePanelStyles(app, baseUrl, timeout.Token);
             await ExerciseUserScripts(app, baseUrl, timeout.Token);
             await ExerciseTabWheel(app, timeout.Token);
             await ExerciseWebsitePopups(app, baseUrl, timeout.Token);
@@ -386,7 +398,7 @@ internal static partial class SmokeTest
             try { await server; }
             catch (OperationCanceledException) { }
             window.CloseRequested();
-            if (hoverOnly) app.Shutdown();
+            if (hoverOnly || styleOnly) app.Shutdown();
         }
         app.Shutdown();
     }
@@ -623,8 +635,20 @@ internal static partial class SmokeTest
                 };
                 var downloading = downloadName is not null;
                 var markdown = request.StartsWith("GET /remote.md ", StringComparison.Ordinal);
+                var path = route.Split('?', 2)[0];
+                var policy = path switch
+                {
+                    "/hide-policy/self" => "style-src 'self'",
+                    "/hide-policy/nonce" => "style-src 'nonce-fixture'",
+                    _ => null
+                };
                 var content = Encoding.UTF8.GetBytes(route == "/suggest?q=coffeebean" && !hasCookie ?
                     """["coffeebean",["coffeebean roastery","CoffeeBean","coffeebean roastery"]]""" :
+                    path.StartsWith("/hide-policy/", StringComparison.Ordinal) ? HidePolicyFixture(path) :
+                    path == "/hide-private" ? "<!doctype html><div id=saved>Saved banner</div><div id=other>Other banner</div><div id=card>Private card</div>" :
+                    path == "/site-panel-style" ? """
+                        <!doctype html><script>window.earlySiteStyle = !!document.getElementById('office-style')</script><p>Test</p>
+                        """ :
                     route == "/dusk-dark" ? "<!doctype html><style>html{background:#121212;color:white}</style><p>Night</p>" :
                     route == "/dusk-light" ? "<!doctype html><p>Day</p><img alt='Photo' src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='>" :
                     route == "/popup-source" ? "<script>window.open('/blocked','_blank')</script>" + html :
@@ -639,7 +663,11 @@ internal static partial class SmokeTest
                 var type = downloading ? $"application/octet-stream\r\nContent-Disposition: attachment; filename={downloadName}" :
                     markdown ? "text/plain; charset=utf-8" : "text/html; charset=utf-8";
                 var cookie = route == "/feed-site" ? "Set-Cookie: feed-cookie=1; Path=/\r\n" : "";
-                var headers = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\n{cookie}Content-Type: {type}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n");
+                var csp = policy == null ? "" : $"Content-Security-Policy: {policy}\r\n";
+                var status = path == "/site-panel-style-redirect"
+                    ? $"302 Found\r\nLocation: http://127.0.0.1:{((IPEndPoint)client.Client.LocalEndPoint!).Port}/site-panel-style"
+                    : "200 OK";
+                var headers = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\n{cookie}{csp}Content-Type: {type}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n");
                 await stream.WriteAsync(headers, token).ConfigureAwait(false);
                 await stream.WriteAsync(content, token).ConfigureAwait(false);
             }

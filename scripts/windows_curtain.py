@@ -66,6 +66,17 @@ def generate(source):
     sheets = replace(sheets, "made.replaceSync(css);",
                      "made.replaceSync('{{PageScripts.BrowserSheetMarker}}' + css);")
 
+    marks = javascript(source, "marks")
+    marks = replace(marks, "    guards = [];", "    var previous = guards;\n    guards = [];")
+    marks = replace(marks, "    if (guards.length && !seen) {",
+                    "    previous.forEach(function (g) {\n"
+                    "      if (guards.some(function (next) { return next.k === g.k; })) return;\n"
+                    "      document.querySelectorAll('[data-office-veiled~=\"' + g.k + '\"]').forEach(function (el) {\n"
+                    "        mark(el, g.k, false);\n"
+                    "      });\n"
+                    "    });\n"
+                    "    if (guards.length && !seen) {")
+
     picker = javascript(source, "picker")
     # Windows assembles these constants in Veiling.InSite. The pattern is also
     # exercised directly by the WebView2 tests.
@@ -86,8 +97,13 @@ def generate(source):
                      "    drag(e);\n    var p = press, el = p.el;")
     picker = replace(picker, "putBack(p); place(el); }, 700);",
                      "putBack(p); if (live && target === el) place(el); }, 700);")
+    # Keep the fingerprint active while preview removes only its hide/shape rule.
+    picker = replace(picker, "peek: function (css, sel) {\n      window.__officeSheet('office-veil', css);\n"
+                     "      window.__officeGuard(css);",
+                     "peek: function (css, sel, rule) {\n      window.__officeSheet('office-veil', css);\n"
+                     "      window.__officeGuard(css + '\\n' + rule);")
     return (constant("internal", "Pattern", javascript(source, "pattern"))
-            + constant("private", "Styles", sheets + "\n" + javascript(source, "marks"), interpolate=True)
+            + constant("private", "Styles", sheets + "\n" + marks, interpolate=True)
             + constant("private", "Controls", picker))
 
 

@@ -99,11 +99,18 @@ internal static class Veiling
           };
           // The things to check, read from the comments in the site's sheet.
           window.__officeGuard = function (css) {
+            var previous = guards;
             guards = [];
             var re = /\/\*office-guard (.*?)\*\//g, m;
             while ((m = re.exec(css))) {
               try { guards.push(JSON.parse(m[1])); } catch (e) {}
             }
+            previous.forEach(function (g) {
+              if (guards.some(function (next) { return next.k === g.k; })) return;
+              document.querySelectorAll('[data-office-veiled~="' + g.k + '"]').forEach(function (el) {
+                mark(el, g.k, false);
+              });
+            });
             if (guards.length && !seen) {
               seen = new MutationObserver(function () { if (guards.length) pass(); });
               seen.observe(document, { childList: true, subtree: true, characterData: true,
@@ -580,9 +587,9 @@ internal static class Veiling
             // The stylesheet is rebuilt without that one selector rather than
             // fighting it with another rule, so the element comes back with the
             // layout it actually had.
-            peek: function (css, sel) {
+            peek: function (css, sel, rule) {
               window.__officeSheet('office-veil', css);
-              window.__officeGuard(css);
+              window.__officeGuard(css + '\n' + rule);
               window.__officeSheet('office-peek', sel +
                 ' { outline: 2px solid rgba(23,23,23,.9) !important; outline-offset: 2px !important; }');
               try {
@@ -634,7 +641,9 @@ internal sealed partial class App
     internal Task Reveil(string site)
     {
         Dirty();
-        return Task.WhenAll(windows.SelectMany(w => w.CustomizablePages()).Select(p => p.RearmHidden(site)));
+        var open = windows.ToArray();
+        foreach (var window in open) window.RefreshHiddenPanel(site);
+        return Task.WhenAll(open.SelectMany(w => w.CustomizablePages()).Select(p => p.RearmHidden(site)));
     }
 }
 
@@ -716,27 +725,20 @@ internal sealed partial class TabPage
         return default;
     }
 
-    internal IReadOnlyList<Veil> HiddenHere(string site) =>
-        PrivatePicks ? passingVeils : app.Curtain.Veils(site, app.Library(Profile));
+    internal IReadOnlyList<Veil> HiddenHere(string site) => app.Curtain.Veils(site, app.Library(Profile));
 
     internal Task PreviewHidden(string site, Veil? veil)
     {
-        var saved = app.Curtain.Css(site, app.Library(Profile), PrivatePicks ? null : veil?.Selector);
-        var passing = passingVeils.Where(v => v.Selector != veil?.Selector).Select(v => v.Rule);
-        var css = JsonSerializer.Serialize(saved + "\n" + string.Join("\n", passing));
+        var saved = app.Curtain.Css(site, app.Library(Profile), veil?.Selector);
+        var css = JsonSerializer.Serialize(saved + "\n" + string.Join("\n", passingVeils.Select(v => v.Rule)));
         var apply = veil == null ? $"window.__officeVeil.unpeek({css})" :
-            $"window.__officeVeil.peek({css}, {JsonSerializer.Serialize(veil.Target)})";
+            $"window.__officeVeil.peek({css}, {JsonSerializer.Serialize(veil.Target)}, {JsonSerializer.Serialize(veil.Rule)})";
         return VeilScript(site, apply, install: true);
     }
 
     internal Task RestoreHidden(string site, Veil? veil = null)
     {
         if (disposed || Curtain.Host(Source) != site) return Task.CompletedTask;
-        if (PrivatePicks)
-        {
-            passingVeils.RemoveAll(v => veil == null || v.Selector == veil.Selector);
-            return PreviewHidden(site, null);
-        }
         app.Curtain.Restore(site, veil, app.Library(Profile));
         return app.Reveil(site);
     }
@@ -744,10 +746,17 @@ internal sealed partial class TabPage
     internal bool UndoPicking()
     {
         if (!picking || Curtain.Host(Source) is not { } host) return false;
-        if (HiddenHere(host).LastOrDefault() is { } last)
+        if (PrivatePicks)
+        {
+            if (passingVeils.Count == 0) return true;
+            passingVeils.RemoveAt(passingVeils.Count - 1);
+            _ = PreviewHidden(host, null);
+            owner.Status("It's back");
+        }
+        else if (HiddenHere(host).LastOrDefault() is { } last)
         {
             _ = RestoreHidden(host, last);
-            owner.Status(PrivatePicks ? "It's back" : last.Label + " is back");
+            owner.Status(last.Label + " is back");
         }
         return true;
     }
@@ -841,10 +850,15 @@ internal sealed partial class TabPage
                   } catch { return false; }
                 })()
                 """);
-            if (disposed || document != veilDocument || !HiddenHere(site).Contains(veil)) return;
+            if (disposed || document != veilDocument || !(PrivatePicks ? passingVeils : HiddenHere(site)).Contains(veil)) return;
             if (shows.ValueKind == JsonValueKind.True)
             {
-                await RestoreHidden(site, veil);
+                if (PrivatePicks)
+                {
+                    passingVeils.Remove(veil);
+                    await PreviewHidden(site, null);
+                }
+                else await RestoreHidden(site, veil);
                 owner.Status("The page keeps that on screen — try ↑ for what's around it");
                 return;
             }

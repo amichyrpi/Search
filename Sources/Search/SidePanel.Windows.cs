@@ -107,6 +107,8 @@ internal sealed partial class BrowserWindow
         _ = panel.Start();
     }
 
+    internal Task UpdateWebPanelStyle(string? host) => websitePanel?.UpdateSiteStyle(host) ?? Task.CompletedTask;
+
     private void DockWebPanel(bool beforeToolbar)
     {
         if (websitePanel is not { } panel) return;
@@ -395,8 +397,13 @@ internal sealed partial class BrowserWindow
                         Run(current => current.Navigate(fallback.AbsoluteUri));
                         return;
                     }
-                    if (args.IsSuccess ||
-                        args.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+                    if (args.IsSuccess)
+                    {
+                        // History may bring back a document created before the last style edit.
+                        _ = ApplySiteStyle(core, null);
+                        return;
+                    }
+                    if (args.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
                     Fail("Search couldn't load this website.");
                 };
                 core.ProcessFailed += (_, args) =>
@@ -437,11 +444,31 @@ internal sealed partial class BrowserWindow
         {
             if (Core is not { } core) return Task.CompletedTask;
             _ = privacySignal.Update(core, SendsPrivacySignal);
-            var source = PageScripts.DocumentStart(owner.Prefs, owner.app.Library(Profile), "", null, "", peekWindow: true);
+            var library = owner.app.Library(Profile);
+            var source = PageScripts.DocumentStart(owner.Prefs, library, "", null, "", peekWindow: true) +
+                "\n;\n" + owner.app.Styles.DocumentStart(library);
             if (scriptSource == source) return documentScriptUpdate;
             scriptSource = source;
             var revision = ++scriptRevision;
             return documentScriptUpdate = ReplaceDocumentScript(core, source, revision);
+        }
+
+        internal async Task UpdateSiteStyle(string? host)
+        {
+            if (Core is not { } core) return;
+            await UpdateDocumentScript();
+            await ApplySiteStyle(core, host);
+        }
+
+        private async Task ApplySiteStyle(CoreWebView2 core, string? host)
+        {
+            try
+            {
+                if (!disposed && Uri.TryCreate(core.Source, UriKind.Absolute, out var address) &&
+                    SiteStyles.Host(address) is { } current && (host == null || current == host))
+                    await core.ExecuteScriptAsync(owner.app.Styles.Live(current, owner.app.Library(Profile)));
+            }
+            catch (Exception error) when (Unavailable(error)) { }
         }
 
         private async Task ReplaceDocumentScript(CoreWebView2 core, string source, long revision)

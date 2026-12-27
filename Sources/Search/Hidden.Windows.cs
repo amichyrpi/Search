@@ -7,6 +7,9 @@ internal sealed partial class BrowserWindow
 {
     private HiddenPanelSpot? hiddenPanelSpot;
     private Border? hiddenPanel;
+    private Action<string>? refreshHiddenPanel;
+
+    internal void RefreshHiddenPanel(string host) => refreshHiddenPanel?.Invoke(host);
 
     internal bool CloseHiddenPanel()
     {
@@ -65,12 +68,7 @@ internal sealed partial class BrowserWindow
             foreach (var veil in items)
             {
                 var row = new DockPanel { Margin = new Thickness(8, 6, 8, 6), Background = Brushes.Transparent };
-                var restore = Design.Button("Restore", "Restore " + veil.Label, () =>
-                {
-                    preview = null;
-                    _ = page.RestoreHidden(host, veil);
-                    Draw();
-                });
+                var restore = Design.Button("Restore", "Restore " + veil.Label, () => _ = page.RestoreHidden(host, veil));
                 DockPanel.SetDock(restore, Dock.Right);
                 row.Children.Add(restore);
                 var info = new StackPanel();
@@ -90,6 +88,12 @@ internal sealed partial class BrowserWindow
         ShowCard(panel, width: HiddenPanelSpot.Width);
         if (panel.Parent is not Border card) return;
         hiddenPanel = card;
+        refreshHiddenPanel = changed =>
+        {
+            if (changed != host || Curtain.Host(page.Source) != host || !overlay.Children.Contains(card)) return;
+            preview = null;
+            Draw();
+        };
         AutomationProperties.SetName(card, "Hidden elements on " + host);
         var spot = hiddenPanelSpot ?? HiddenPanelSpot.Open(page.HiddenHere(host));
         var strip = top && Prefs.NarrowStrip ? 36 : 52;
@@ -125,7 +129,9 @@ internal sealed partial class BrowserWindow
         {
             SizeChanged -= Resize;
             EndPreview();
-            if (hiddenPanel == card) hiddenPanel = null;
+            if (hiddenPanel != card) return;
+            hiddenPanel = null;
+            refreshHiddenPanel = null;
         };
         Position();
     }

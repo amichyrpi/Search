@@ -25,8 +25,8 @@ internal sealed partial class App
             foreach (var window in windows.ToArray()) window.CloseSiteStyleEditor();
         // Update the currently displayed host without reloading. Rearm every
         // live view for the next navigation, including peeks and parked tabs.
-        return Task.WhenAll(windows.SelectMany(window => window.CustomizablePages())
-            .Select(page => page.UpdateSiteStyle(host, live: true)));
+        return Task.WhenAll(windows.SelectMany(window => window.CustomizablePages()
+            .Select(page => page.UpdateSiteStyle(host, live: true)).Append(window.UpdateWebPanelStyle(host))));
     }
 }
 
