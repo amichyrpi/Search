@@ -380,7 +380,7 @@ internal sealed partial class WpfSettings
 
         void Note(string category, string key, string title, string icon, string detail, string words)
         {
-            var text = $"{category} {key} {title} {detail} {words}";
+            var text = $"{category} {key} {title} {detail} {ReleaseWords(key)} {words}";
             if (!terms.All(term => term.Length == 1 ? Fuzzy.StartsWord(term, text) :
                 text.Contains(term, StringComparison.OrdinalIgnoreCase))) return;
             if (notes.Children.Count != 0)
@@ -802,7 +802,7 @@ internal sealed partial class WpfSettings
         const string title = "Extensions button at the top";
         const string detail = "Beside back, forward and reload, leaving the sidebar's bottom row to the spaces";
         const string words = "extensions.atTop puzzle toolbar footer bottom address bar sidebar";
-        if (!found($"{title} {detail} {words}")) return;
+        if (!found($"{title} {detail} {ReleaseWords(title)} {words}")) return;
         var needs = !Prefs.AlwaysShowAddress || Prefs.Layout != TabLayout.Sidebar || Prefs.Toolbar
             ? "Only with Always show the address bar on and Address bar position set to Sidebar"
             : Prefs.IconColumn || Prefs.ButtonsAtTop || Prefs.HideExtensionsButton
@@ -828,7 +828,7 @@ internal sealed partial class WpfSettings
 
         void Ticks(string id, string name, string words, params (string Title, bool On, Action<bool> Set)[] choices)
         {
-            if (!found($"{id} buttons.shown {name} {words} {string.Join(" ", choices.Select(item => item.Title))}")) return;
+            if (!found($"{id} {ReleaseWords(id)} buttons.shown {name} {words} {string.Join(" ", choices.Select(item => item.Title))}")) return;
             var panel = new WrapPanel { Margin = new Thickness(0, 0, -14, 0) };
             AutomationProperties.SetAutomationId(panel, id);
             foreach (var choice in choices)
@@ -917,7 +917,7 @@ internal sealed partial class WpfSettings
         var words = grain ? "noise texture speckle" : "tint opacity transparent";
         var (icon, detail) = RowPresentation(title);
         var needs = !Prefs.Glass ? GlassOff : Prefs.UsesSpaces ? "With spaces on, open Color… in the space's menu" : null;
-        if ((needs != null && query.Length == 0) || !found($"{title} {detail} {key} {words}")) return;
+        if ((needs != null && query.Length == 0) || !found($"{title} {detail} {ReleaseWords(key)} {key} {words}")) return;
         var slider = GlassSlider(title, key, grain ? Prefs.GlassGrain : Prefs.GlassClear, value =>
         {
             if (grain) Prefs.GlassGrain = value;
@@ -1350,7 +1350,7 @@ internal sealed partial class WpfSettings
     {
         var (icon, detail) = RowPresentation(title);
         if (choices == null && !withinSection) Section(title, icon);
-        var showPanel = query.Length == 0 || found($"{title} {detail} {key} {words}");
+        var showPanel = query.Length == 0 || found($"{title} {detail} {ReleaseWords(key)} {key} {words}");
         if (showPanel)
         {
             var panel = new StackPanel();
@@ -1374,7 +1374,7 @@ internal sealed partial class WpfSettings
         {
             var (symbol, summary) = RowPresentation(line.Title);
             var more = line.More ?? Explanation(line.Title);
-            if ((showPanel && line.Needs == null) || !found($"{line.Title} {summary} {line.Key} {line.Words} {more}")) continue;
+            if ((showPanel && line.Needs == null) || !found($"{line.Title} {summary} {ReleaseWords(line.Key)} {line.Key} {line.Words} {more}")) continue;
             Row(line.Title, TabLineToggle(line), presentation: (symbol, line.Needs ?? summary), help: line.More);
         }
         return showPanel;

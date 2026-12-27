@@ -28,7 +28,7 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, encoding="utf-8")
 
 
-def settings():
+def settings(*, include_words=False):
     source = git("show", f"{BASELINE}:{SETTINGS_SOURCE}")
     groups_code, items_code = source.split("static let items: [SettingsItem] = ([", 1)
     groups = dict(re.findall(r'\.init\(id: "([^"]+)", page: \.(\w+),', groups_code))
@@ -51,7 +51,14 @@ def settings():
         title = re.search(r'title: ("(?:[^"\\]|\\.)*")', items_code[match.end():end])
         if title is None or key in output:
             raise ValueError(f"Missing title or duplicate setting {key}")
-        output[key] = (groups[group], json.loads(title[1]))
+        row = (groups[group], json.loads(title[1]))
+        if include_words:
+            body = items_code[match.end():end]
+            words = re.search(r'words: (\[.*?\])', body, re.S)
+            if 'words:' in body and not words:
+                raise ValueError(f"Unable to extract search terms for {key}")
+            row += (json.loads(words[1]) if words else [],)
+        output[key] = row
     return output
 
 

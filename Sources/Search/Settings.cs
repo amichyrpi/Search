@@ -407,7 +407,7 @@ internal sealed partial class WpfSettings : UserControl
                 text.Contains(term, StringComparison.OrdinalIgnoreCase));
         }
         bool MatchRow(string title, string words = "") => terms.Length == 0 ||
-            Found($"{title} {RowPresentation(title).Detail} {words}");
+            Found($"{title} {RowPresentation(title).Detail} {ReleaseWords(title)} {words}");
         switch (category)
         {
             case WhatsNewPage:
@@ -427,7 +427,7 @@ internal sealed partial class WpfSettings : UserControl
                     AutomationProperties.SetAutomationId(bring, "general.import");
                     Row("Bring things over", bring);
                 }
-                if (Found("Page refresh rate Pages at 120 Hz Never On power Always display pages.120"))
+                if (MatchRow("Pages at 120 Hz", "Page refresh rate Never On power Always display pages.120"))
                 {
                     var mode = Design.Segmented(FrameRate.Title, ["Never", "On power", "Always"],
                         Math.Clamp((int)Prefs.FastPages, 0, 2), index =>
@@ -444,14 +444,14 @@ internal sealed partial class WpfSettings : UserControl
                         : "The installed WebView2 control manages refresh automatically."));
                 }
                 Section("Sync and other devices", "\uE753");
-                if (Found("Sync devices through a folder shared folder bookmarks spaces pins settings"))
+                if (MatchRow("Sync devices through a folder", "shared folder bookmarks spaces pins settings"))
                     AddFolderSyncSettings();
                 Section("Downloads", "\uE896");
                 Button("Download folder", "Change…", ChooseDownloads);
                 if (!browser.PrivateWindow)
                 {
-                    if (Found("Profile download folder save to")) DestinationRow(false);
-                    if (Prefs.UsesSpaces && Found("Space download folder save to")) DestinationRow(true);
+                    if (MatchRow("Profile download folder", "save to " + ReleaseWords("downloads.folder"))) DestinationRow(false);
+                    if (Prefs.UsesSpaces && MatchRow("Space download folder", "save to " + ReleaseWords("downloads.folder"))) DestinationRow(true);
                 }
                 Toggle("Ask where to save each download", Prefs.AskToSaveDownloads, value => { Prefs.AskToSaveDownloads = value; Render(); });
                 Advanced(category, query, () =>
@@ -536,7 +536,7 @@ internal sealed partial class WpfSettings : UserControl
                         value => { Prefs.HideSidebarUntilHover = value; Render(); }, "auto hide sidebar", sideLayout);
                 Toggle("Loading line along the page's top", Prefs.ShowLoadingLine, value => Prefs.ShowLoadingLine = value,
                     "progress bar spinner indicator load hidden sidebar folded arc");
-                if ((sideLayout || query.Length != 0) && Found("The page as a rounded card edge to edge margin"))
+                if ((sideLayout || query.Length != 0) && MatchRow("The page as a card", "rounded edge to edge margin"))
                     AddPageCards(sideLayout);
                 AddGlassSettings(query, Found);
                 Section("Tabs", "\uE8D2");
@@ -671,7 +671,7 @@ internal sealed partial class WpfSettings : UserControl
                 break;
             case "Browsing":
                 Section("Searching", "\uE721");
-                if (Found("Search engine"))
+                if (MatchRow("Search engine"))
                 {
                     var options = SearchEngine.BuiltIn.Select<SearchEngine, (string, Action?)>(engine =>
                         (engine.Name, () => { Prefs.ChooseSearchEngine(engine); Changed(); Render(); })).ToList();
@@ -696,7 +696,7 @@ internal sealed partial class WpfSettings : UserControl
                     Render();
                     return true;
                 });
-                if (Found("Shift+Enter searches with an alternate search engine"))
+                if (MatchRow("Shift+Enter searches with", "an alternate search engine"))
                 {
                     var options = SearchEngine.BuiltIn.Select<SearchEngine, (string, Action?)>(engine =>
                         (engine.Name, () => { Prefs.ChooseAlternateSearchEngine(engine); Changed(); Render(); })).ToList();
@@ -774,7 +774,7 @@ internal sealed partial class WpfSettings : UserControl
                         "Import Arc sidebar", () => browser.ImportSpaces(false)));
                 Section("Spaces and profiles", "rectangle.3.group");
                 Toggle("Spaces", Prefs.UsesSpaces, app.SetSpacesEnabled, "workspaces profiles", rerender: true);
-                var profilesFound = Found("Profiles new profile space rename delete order history sign-ins bookmarks");
+                var profilesFound = MatchRow("Profiles", "new space history sign-ins bookmarks");
                 var separationFound = Found("Separate extensions by profile profiles.extensions password manager work personal webview2");
                 var multipleProfiles = app.ManagedProfileSpaces().Select(space => App.ProfileName(space.Profile))
                     .Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
@@ -1057,7 +1057,7 @@ internal sealed partial class WpfSettings : UserControl
             if (assigned) detail = mail ? "Email links from other apps open here" : "Search is the default browser on this PC";
             else if (handler != null) detail = $"Email links from other apps go to {handler} now";
             var words = mail ? "email mailto webmail Gmail Outlook Fastmail Proton Mail default email handler" : "default browser";
-            if (!Found($"{title} {detail} {name} Windows Default apps {words}")) return;
+            if (!Found($"{title} {detail} {ReleaseWords(title)} {name} Windows Default apps {words}")) return;
             FrameworkElement control = assigned
                 ? new Border { Width = 24, Child = Symbols.Draw("checkmark", "Ink", 12) }
                 : Design.Button(Design.Text("Make default"), name, () => OpenDefaultApps(mail));

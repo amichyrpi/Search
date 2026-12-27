@@ -170,6 +170,20 @@ internal static partial class SmokeTest
                 Check(VisualChildren(helpCard).OfType<Border>().Count(item => AutomationProperties.GetAutomationId(item) == id) == 1
                     && !VisualChildren(helpCard).OfType<CheckBox>().Any(), $"Expected a single read-only help entry for {id}.");
             }
+            foreach (var (query, label) in new[]
+            {
+                ("reorder", "Spaces"), ("arrange", "Spaces"), ("order", "Spaces"),
+                ("delete profile", "Profiles"), ("remove profile", "Profiles"),
+                ("rename profile", "Profiles"), ("manage profiles", "Profiles"),
+                ("bandwidth", "Show download speed"), ("transfer rate", "Show download speed"),
+                ("force touch", "Trackpad taps on back and forward swipes"),
+                ("swipe feedback", "Trackpad taps on back and forward swipes")
+            })
+            {
+                search.Text = query;
+                await WaitForSettingsSearch(window, view, query, token);
+                Check(Shows(label), $"Expected {label} for the release search term '{query}'.");
+            }
             search.Text = "pins.numberBack";
             await WaitForSettingsSearch(window, view, search.Text, token);
             Check(Shows("A pin's number again goes back") && !Shows("Pins in every space"), "A precise pin query shows its own note.");

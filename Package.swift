@@ -59,7 +59,7 @@ let windowsSourceFiles = [
     "Sync.Windows.cs", "Sync.cs", "SyncMerge.cs",
     "DeveloperLite.Windows.cs", "ExtensionSiteAccess.Windows.cs", "ExtensionSiteAccess.cs",
     "ExtensionSitePatterns.cs", "LivePages.cs", "Proxy.Windows.cs",
-    "Proxy.cs", "SettingsIndex.cs", "Twins.Windows.cs",
+    "Proxy.cs", "SettingsIndex.cs", "SettingsIndex.generated.cs", "Twins.Windows.cs",
     "Twins.cs",
     "CardEdge.Windows.cs", "LocalAutomation.Windows.cs", "LocalAutomation.cs",
     "MenuBarOverPage.Windows.cs", "MenuBarOverPage.cs", "StrongPasswords.Windows.cs",
