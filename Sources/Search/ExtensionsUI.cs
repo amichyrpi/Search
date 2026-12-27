@@ -50,7 +50,8 @@ internal sealed partial class BrowserWindow
     private bool ExtensionButtonsVisible => ExtensionsAvailable && peek?.Tab.Private != true;
     private bool AddressInColumn => ExtensionsAtAddress.Offered(Prefs, icons || OpeningIcons);
     private bool PinnedAtAddress => ExtensionsAtAddress.Shown(Prefs, icons || OpeningIcons) && ExtensionButtonsVisible;
-    private bool ShowExtensionDoor => ExtensionButtonsVisible && !Prefs.HideExtensionsButton && CurrentExtensions.ExtensionPages.Count > 0;
+    // A fresh profile still needs the Add extension entry point.
+    private bool ShowExtensionDoor => ExtensionButtonsVisible && !Prefs.HideExtensionsButton;
     private bool buttonsUp;
     private bool puzzleAtTop;
     private Button? extensionDoor;

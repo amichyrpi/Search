@@ -48,7 +48,7 @@ internal static partial class SmokeTest
             Check((await profile.GetBrowserExtensionsAsync()).Any(item => item.Id == id),
                 "WebView2 loads an unpacked extension into the current profile.");
             if (library.ExtensionPages.Count == 0)
-                Check(Find(puzzleTitle) == null, "The puzzle is hidden in an empty extension profile.");
+                Check(Find(puzzleTitle) != null, "A fresh profile can open the extension store before it has any pins.");
             app.RegisterExtension(library, extension, folder);
             await Idle(window, token);
             window.FocusAddress(true);
