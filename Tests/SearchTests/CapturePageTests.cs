@@ -193,13 +193,21 @@ internal static partial class SmokeTest
             Check(VisualChildren(extras).OfType<CheckBox>().Select(AutomationProperties.GetAutomationId)
                 .SequenceEqual(["pages.capture.copyOnly", "hiding.shapes", "sites.scripts", "find.center"]),
                 "Capture, Hide Elements, page scripts and Find share one card in the release order.");
-            var enabled = Toggle("Capture pages");
             var only = Toggle("Copy captures only");
-            Check(!only.IsEnabled && only.IsChecked == true &&
-                only.TranslatePoint(new Point(), window).Y > enabled.TranslatePoint(new Point(), window).Y,
-                "The copy-only setting sits below Capture pages and retains its value when unavailable.");
+            Check(!only.IsEnabled && only.IsChecked == true,
+                "Copy-only retains its value while an earlier choice disables capture.");
+            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            var find = VisualChildren(settings).OfType<TextBox>().Single(box =>
+                AutomationProperties.GetName(box) == "Find a setting");
+            find.Text = "pages.capture";
+            await WaitForSettingsSearch(window, settings, find.Text, token);
+            var enabled = Toggle("Capture pages");
+            Check(AutomationProperties.GetAutomationId(enabled) == "earlier.pages.capture",
+                "Capture can be restored under earlier choices.");
             enabled.IsChecked = true;
             enabled.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle(window, token);
+            settings.SwitchTo("Browsing");
             await Idle(window, token);
             only = Toggle("Copy captures only");
             Check(only.IsEnabled && prefs.CapturesPages, "Enabling page capture makes the copy-only setting available.");
@@ -207,9 +215,6 @@ internal static partial class SmokeTest
             only.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(!prefs.CopiesCapturesOnly, "Browsing settings switch copying and saving back on.");
 
-            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
-            var find = VisualChildren(settings).OfType<TextBox>().Single(box =>
-                AutomationProperties.GetName(box) == "Find a setting");
             foreach (var id in new[] { "pages.capture.copyOnly", "hiding.shapes", "sites.scripts", "find.center" })
             {
                 find.Text = id;

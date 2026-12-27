@@ -244,9 +244,82 @@ internal sealed partial class WpfSettings
     private const string PinPreviewTitle = "Preview pins on hover";
     private const string MouseHabitsTitle = "Mouse and key habits";
     private const string ContextMenuTitle = "In the right-click menu";
-    private const string SwitcherKeysTitle = "Keys in the tab switcher";
-    private const string SwipeHistoryTitle = "Hold a swipe to pick from history";
     private const string SwipeTapsTitle = "Trackpad taps on back and forward swipes";
+
+    private sealed record BuiltInChoice(string Id, string Key, string Category, string Icon, string Title,
+        string Detail, string Words, Func<Preferences, bool> Read, Action<Preferences, bool> Write);
+
+    // Search v1.0.30 removed these switches from the regular panes. The settings
+    // index and the persisted key sometimes differ, e.g. updates.notice.
+    private static readonly BuiltInChoice[] BuiltIns =
+    [
+        new("sidebar.player", "sidebar.player", "Appearance", "speaker.wave.2.fill", "What's playing in other tabs",
+            "Pause, resume or return to what’s playing at the foot of the sidebar", "sidebar player media music audio sound now playing",
+            p => p.ShowsPlayer, (p, on) => p.ShowsPlayer = on),
+        new("tabs.pinCounts", "tabs.pinCounts", "Appearance", "pin", "Show counts on pins",
+            "A pinned page’s unread count appears on its icon", "badge unread messages notifications pinned whatsapp",
+            p => p.ShowPinCounts, (p, on) => p.ShowPinCounts = on),
+        new("motion.light", "motion.light", "Appearance", "\uE8BE", "Save power in Energy Saver",
+            "Use shorter transitions and put idle tabs to sleep sooner while Windows saves power", "battery animations motion light low power mode sleep sooner",
+            p => p.SavePower, (p, on) => p.SavePower = on),
+        new("tabs.frontBeside", "tabs.frontBeside", "Tabs", "arrow.right", "Links opened in front go beside their page",
+            "A link that opens a new tab lands beside its source tab", "target blank new tab order next to opener link",
+            p => p.FrontLinksBeside, (p, on) => p.FrontLinksBeside = on),
+        new("tabs.newAfterLast", "tabs.newAfterLast", "Tabs", "plus", "Leave a new tab when the last tab closes",
+            "Keep a new tab available after closing the last one", "last tab blank",
+            p => p.NewTabAfterLast, (p, on) => p.NewTabAfterLast = on),
+        new("tabs.swipeBackCloses", "tabs.swipeBackCloses", "Tabs", "xmark.circle", "Swipe back closes a tab a link opened",
+            "Return to the tab you were on by swiping back", "trackpad previous page history gesture target blank opener",
+            p => p.SwipeBackCloses, (p, on) => p.SwipeBackCloses = on),
+        new("home.grid", "home.grid", "Tabs", "bookmark", "Show the Home bookmarks on a new tab",
+            "Find the sites in your Home bookmark folder under the address field", "bookmarks grid blank tab home page start speed dial favorites",
+            p => p.HomeBookmarks, (p, on) => p.HomeBookmarks = on),
+        new("tabs.undoReopens", "tabs.undoReopens", "Tabs", "arrow.uturn.backward", "Ctrl+Z reopens a closed tab",
+            "Use Ctrl+Z just after closing a tab or moving it into a folder or group", "undo reopen closed tab cmd z restore move folder group selection page undo",
+            p => p.UndoReopensTab, (p, on) => p.UndoReopensTab = on),
+        new("tabs.popupWindows", "tabs.popupWindows", "Tabs", "rectangle.on.rectangle", "Open sized pop-ups in small windows",
+            "A site can request a small window for a chat or sign-in page", "popup pop-up window",
+            p => p.PopupWindows, (p, on) => p.PopupWindows = on),
+        new("reader.follows", "reader.follows", "Browsing", "circle.lefthalf.filled", "Reading mode follows light and dark",
+            "A dark window shows the article with light text on a dark page", "reader dark",
+            p => p.ReaderFollowsLook, (p, on) => p.ReaderFollowsLook = on),
+        new("float.minimize", "float.minimize", "Browsing", "minus", "Minimize the floating video",
+            "The minimize button tucks the video away and brings it back", "minimize pip collapse small",
+            p => p.FloatMinimizes, (p, on) => p.FloatMinimizes = on),
+        new("meet.pip", "meet.pip", "Browsing", "person.2", "Google Meet's own mini window",
+            "Keep a call in view when leaving its tab on supported Meet pages", "google meet picture in picture pip mini window call video call document picture-in-picture",
+            p => p.MeetPiP, (p, on) => p.MeetPiP = on),
+        new("video.keys", "video.keys", "Browsing", "keyboard", "Space and arrow keys control videos",
+            "After clicking a video, use Space to play or pause and the arrow keys to skip five seconds", "video keyboard space bar spacebar seek",
+            p => p.VideoKeys, (p, on) => p.VideoKeys = on),
+        new("pages.capture", "pages.capture", "Browsing", "camera.viewfinder", "Capture pages",
+            "Choose Capture to copy an area or the whole page", "screen shot capture selection image screenshot",
+            p => p.CapturesPages, (p, on) => p.CapturesPages = on),
+        new("pins.keep", "pins.keep", "Spaces & Pins", "pin", "Pins keep their site",
+            "Links elsewhere open over the pin, and Ctrl+W takes it back home", "pins.home pins.peek pinned tabs go home reset pin",
+            p => p.PinsGoHome || p.PinsPeek, (p, on) => p.PinsGoHome = p.PinsPeek = on),
+        new("pins.preview", "pins.preview", "Spaces & Pins", "rectangle.on.rectangle", "Preview pins on hover",
+            "Rest the pointer on a sidebar pin to see a picture and its unread count", "hover card glance peek thumbnail pinned gmail unread calendar arc",
+            p => p.PinPreviews, (p, on) => p.PinPreviews = on),
+        new("pins.folders", "pins.folders", "Spaces & Pins", "folder", "Folders in pinned rows",
+            "Organize pinned rows with folders and subfolders", "arc nested pinned folder pinned tabs live folder feed rss atom color colour",
+            p => p.PinFolders, (p, on) => p.PinFolders = on),
+        new("newtab.recent", "newtab.recent", "Spaces & Pins", "clock.arrow.circlepath", "Recent places in the new tab",
+            "Use the down arrow in the Ctrl+T field for up to three recent places", "recent history suggestions cmd t last visited",
+            p => p.RecentInNewTab, (p, on) => p.RecentInNewTab = on),
+        new("commandbar", "commandbar", "Spaces & Pins", "terminal", "Address bar commands",
+            "Type part of a command name to find it in the address field", "commands command palette",
+            p => p.AddressBarCommands, (p, on) => p.AddressBarCommands = on),
+        new("swipe.history", "swipe.history", "Keyboard & Mouse", "hand.draw", "Hold a swipe to pick from history",
+            "Keep your fingers down after swiping back or forward, then move up or down to pick a page", "gesture trackpad touchpad",
+            p => p.HoldsSwipeHistory, (p, on) => p.HoldsSwipeHistory = on),
+        new("updates.notice", "update.notice", "About", "arrow.down.circle", "Show when an update is ready",
+            "Find Update ready and Restart at the foot of the column or beside the tabs when a new version is available", "update.notice restart to update update notice new version notification",
+            p => p.ShowsUpdateReady, (p, on) => p.ShowsUpdateReady = on),
+        new("note.switcher", "switcher.keys", "Keyboard & Mouse", "rectangle.stack", "Keys in the tab switcher",
+            "Use Ctrl+W, Ctrl+R, Ctrl+M and Ctrl+O while holding Ctrl+Tab", "switcher.keys ctrl tab close reload mute keep",
+            p => p.SwitcherKeys, (p, on) => p.SwitcherKeys = on)
+    ];
 
     // Find-only entries describe existing gestures and commands. The release
     // collects them in a separate card after the matching settings.
@@ -255,6 +328,12 @@ internal sealed partial class WpfSettings
         var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var notes = new StackPanel();
         var split = ShortcutValue(browser.Shortcuts.First(item => item.Id == "split"));
+        foreach (var choice in BuiltIns)
+            if (choice.Id != "note.switcher") AddChoiceNote(choice);
+
+        void AddChoiceNote(BuiltInChoice choice) =>
+            Note(choice.Category, choice.Id, choice.Title, choice.Icon, choice.Detail, $"{choice.Key} {choice.Words}");
+
         Note("Appearance", "note.split", "Split View", "rectangle.split.2x1",
             "Alt-click a tab or drag a tab onto a page" + (split.Length > 0 ? $", or press {split}" : ""),
             "splitView window side by side tile two pages split tabs");
@@ -267,6 +346,9 @@ internal sealed partial class WpfSettings
         Note("Browsing", "note.translate", "Translate pages on this device", "translate",
             "Right-click a page and choose Translate Page. Translation uses the language models already available on this device.",
             "translate.pages language offline local privacy");
+        Note("Extensions", "extensions.sites", "Where an extension runs", "globe",
+            "Review requested sites in the extension’s details. Disable an extension to stop it on all sites.",
+            "site access permissions host on click activetab memory extension native messaging");
         Note("Tabs", "note.awake", "Keep selected sites awake", "sun.max",
             "Choose Keep this site awake on the site’s card or in the tab’s menu",
             "tabs.keepAwake sleep standby kept awake ring pins pinned loaded notifications");
@@ -277,19 +359,12 @@ internal sealed partial class WpfSettings
             "spaces.gradient theme color tint grain arc");
         Note("Spaces & Pins", "note.sharedpins", "Pins in every space", "pin",
             "Right-click a tab and choose Pin in every space", "pins.shared shared pins favourites favorites");
-        Note("Spaces & Pins", "pins.preview", PinPreviewTitle, "rectangle.on.rectangle",
-            "Rest the pointer on a sidebar pin to see a picture and its unread count",
-            "hover card glance peek thumbnail pinned gmail unread calendar arc");
         Note("Spaces & Pins", "note.pinback", "A pin's number again goes back", "arrow.uturn.backward",
             $"Press a pin’s number again with {(TabNumberModifiers == ModifierKeys.Control ? "Ctrl" : "Ctrl+Alt")} to go back, unless number shortcuts always stay on the tab",
             "pins.numberBack ctrl 1 toggle");
-        Note("Keyboard & Mouse", "note.switcher", SwitcherKeysTitle, "rectangle.stack",
-            "Use Ctrl+W, Ctrl+R, Ctrl+M and Ctrl+O while holding Ctrl+Tab", "switcher.keys ctrl tab close reload mute keep");
+        AddChoiceNote(BuiltIns.Single(choice => choice.Id == "note.switcher"));
         Note("Browsing", "note.links", "Show where links go", "link",
             "Rest the pointer on a link to see its address at the bottom of the page", "links.show hover status bar");
-        Note("Keyboard & Mouse", Swipe.HistoryKey, SwipeHistoryTitle, "hand.draw",
-            "Keep your fingers down after swiping back or forward, then move up or down to pick a page",
-            "gesture trackpad touchpad");
         Note("Browsing", "note.flick", "Flick the floating video to a corner", "hand.raised.fingers.spread",
             "Two fingers send the floating video to the corner they point at", "float.flicks gesture trackpad touchpad");
         if (notes.Children.Count == 0) return;
@@ -1204,11 +1279,6 @@ internal sealed partial class WpfSettings
                 More: $"Applies to Search regardless of the Windows animation effects setting. {tabKeys} highlights the tab and shows its page at once.")
         ]);
 
-        var energy = new TabSettingLine("motion.light", EnergySaverTitle, Prefs.SavePower, value => Prefs.SavePower = value,
-            "battery animations motion light low power mode sleep sooner",
-            More: "Applies while Windows Energy Saver is on. Pages are left as they are.");
-        if (query.Length == 0 || found($"{energy.Title} {RowPresentation(energy.Title).Detail} {energy.Key} {energy.Words} {energy.More}"))
-            Row(energy.Title, TabLineToggle(energy), help: energy.More);
     }
 
     private void AddTabCloseSettings(string query, Func<string, bool> found)

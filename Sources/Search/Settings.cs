@@ -36,9 +36,7 @@ internal sealed partial class WpfSettings : UserControl
     private readonly TextBlock message = Design.Text("", "Muted", 12);
     private string current = "General";
     private string renderedQuery = "";
-    private readonly bool hasEarlierPinPreviewChoice;
-    private readonly bool hasEarlierSwipeHistoryChoice;
-    private readonly bool hasEarlierSwitcherKeysChoice;
+    private readonly BuiltInChoice[] earlierChoices;
     private readonly HashSet<string> expandedHelp = new();
     private Preferences Prefs => app.Prefs;
     private static readonly (string Name, string Icon)[] Categories =
@@ -54,9 +52,8 @@ internal sealed partial class WpfSettings : UserControl
     {
         this.app = app;
         this.browser = browser;
-        hasEarlierPinPreviewChoice = !Prefs.PinPreviews;
-        hasEarlierSwipeHistoryChoice = !Prefs.HoldsSwipeHistory;
-        hasEarlierSwitcherKeysChoice = !Prefs.SwitcherKeys;
+        // Keep a restored choice visible until this Settings view closes.
+        earlierChoices = BuiltIns.Where(choice => !choice.Read(Prefs)).ToArray();
         if (PageNames.Contains(Prefs.SettingsPage)) current = Prefs.SettingsPage;
         FontFamily = Design.SmallText;
         SnapsToDevicePixels = true;
@@ -505,23 +502,13 @@ internal sealed partial class WpfSettings : UserControl
                     Choice("Open Downloads", Prefs.DownloadsOpening, value => Prefs.DownloadsOpening = value);
                     Toggle("Preview Markdown files", Prefs.PreviewMarkdown, value => Prefs.PreviewMarkdown = value);
                     Section("Your earlier choices", "clock.arrow.circlepath");
-                    if (hasEarlierPinPreviewChoice && Found($"{PinPreviewTitle} earlier choices retired pins.preview"))
+                    foreach (var choice in earlierChoices)
                     {
-                        Row(PinPreviewTitle, TabLineToggle(new("earlier.pins.preview", PinPreviewTitle, Prefs.PinPreviews,
-                            value => Prefs.PinPreviews = value, "")),
-                            presentation: ("rectangle.on.rectangle", "On by default. Search keeps your earlier choice."));
-                    }
-                    if (hasEarlierSwitcherKeysChoice && Found($"{SwitcherKeysTitle} earlier choices retired switcher.keys"))
-                    {
-                        Row(SwitcherKeysTitle, TabLineToggle(new("earlier.switcher.keys", SwitcherKeysTitle,
-                            Prefs.SwitcherKeys, value => Prefs.SwitcherKeys = value, "")),
-                            presentation: ("rectangle.stack", "On by default. Search keeps your earlier choice."));
-                    }
-                    if (hasEarlierSwipeHistoryChoice && Found($"{SwipeHistoryTitle} earlier choices retired {Swipe.HistoryKey}"))
-                    {
-                        Row(SwipeHistoryTitle, TabLineToggle(new("earlier." + Swipe.HistoryKey, SwipeHistoryTitle,
-                            Prefs.HoldsSwipeHistory, value => Prefs.HoldsSwipeHistory = value, "")),
-                            presentation: ("hand.draw", "On by default. Search keeps your earlier choice."));
+                        if (!Found($"{choice.Title} earlier choices retired {choice.Id} {choice.Key} {choice.Words}")) continue;
+                        var line = new TabSettingLine("earlier." + choice.Key, choice.Title, choice.Read(Prefs),
+                            value => choice.Write(Prefs, value), choice.Words);
+                        Row(choice.Title, TabLineToggle(line),
+                            presentation: (choice.Icon, "On by default. Search keeps your earlier choice."));
                     }
                 });
                 break;
@@ -555,10 +542,6 @@ internal sealed partial class WpfSettings : UserControl
                 Section("Tabs", "\uE8D2");
                 if (sideTitles || query.Length != 0)
                     Toggle("Roomier tabs", Prefs.RoomyTabs, value => { Prefs.RoomyTabs = value; Render(); }, enabled: sideTitles);
-                if (sideTitles || query.Length != 0)
-                    Toggle("What's playing in tabs", Prefs.ShowsPlayer, value => Prefs.ShowsPlayer = value, "sidebar media music audio", sideTitles);
-                Toggle("Show counts on pins", Prefs.ShowPinCounts, value => Prefs.ShowPinCounts = value,
-                    "badge unread messages notifications pinned whatsapp");
                 Toggle("Bigger pinned squares", Prefs.RoomySquares, value => Prefs.RoomySquares = value,
                     "small smaller favorites arc laptop", Prefs.ShowsPinSquares && Prefs.RoomyTabs);
                 Choice("Pinned square corners", Prefs.PinCorner, value => Prefs.PinCorner = value, "boxy sharp round pin corners", Prefs.ShowsPinSquares);
@@ -638,11 +621,8 @@ internal sealed partial class WpfSettings : UserControl
                 break;
             case "Tabs":
                 Section("New tabs", "\uE710");
-                Toggle("Show the Home bookmarks on a new tab", Prefs.HomeBookmarks, value => Prefs.HomeBookmarks = value,
-                    "bookmarks grid blank tab", !Prefs.HomeTiles);
                 Toggle("Your sites on a new tab", Prefs.HomeTiles, value => { Prefs.HomeTiles = value; Render(); },
                     "tiles favorite sites blank page");
-                Toggle("Open sized pop-ups in small windows", Prefs.PopupWindows, value => Prefs.PopupWindows = value, "popup window");
                 Edit("Open this address in new tabs", Prefs.HomePage, value =>
                 {
                     if (value.Length != 0 && !Address.TryNavigate(value, out _) && Address.LocalFile(value) == null)
@@ -662,18 +642,7 @@ internal sealed partial class WpfSettings : UserControl
                     "lazy load wait until selected");
                 Toggle("Group Ctrl-clicked links", Prefs.GroupControlLinks, value => Prefs.GroupControlLinks = value,
                     "command click cmd click tab groups dia");
-                Toggle("Links opened in front go beside their page", Prefs.FrontLinksBeside, value => Prefs.FrontLinksBeside = value,
-                    "target blank new tab order next to opener", Prefs.NewTabPosition == NewTabPlacement.BesideCurrent);
                 Section("Closing and switching", "\uE8BB");
-                if (query.Length > 0)
-                {
-                    if (Found("Leave a new tab when the last tab closes tabs.newAfterLast"))
-                        Row("Leave a new tab when the last tab closes", Design.Text(Prefs.NewTabAfterLast ? "On" : "Off", "Muted"));
-                    if (Found("Ctrl+Z reopens a closed tab undo reopen closed tab cmd z restore tabs.undoReopens move folder group selection page undo"))
-                        Row("Ctrl+Z reopens a closed tab", Design.Text(Prefs.UndoReopensTab ? "On" : "Off", "Muted"));
-                }
-                Toggle("Swipe back closes a tab a link opened", Prefs.SwipeBackCloses, value => Prefs.SwipeBackCloses = value,
-                    "gesture trackpad previous page history");
                 Toggle("Closing a tab goes back to the one before", Prefs.CloseToPreviousTab, value => Prefs.CloseToPreviousTab = value);
                 Section("The Ctrl+Tab switcher", "\uE8A7");
                 Toggle("Ctrl+Tab goes to a link opened behind", Prefs.SwitcherBehindFirst,
@@ -769,9 +738,7 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Float video when Search is minimized", Prefs.FloatsAway, value => Prefs.FloatsAway = value,
                     "hidden out of sight video");
                 Toggle("Show YouTube’s Skip Ad in floating video", Prefs.FloatYouTubeSkipAd, value => Prefs.FloatYouTubeSkipAd = value);
-                Toggle("Minimize the floating video", Prefs.FloatMinimizes, value => Prefs.FloatMinimizes = value);
-                Toggle("Google Meet mini window", Prefs.MeetPiP, value => Prefs.MeetPiP = value);
-                Toggle("Space and arrow keys control videos", Prefs.VideoKeys, value => Prefs.VideoKeys = value, "video keyboard spacebar seek");
+
                 Section("Pages", "\uE7C3");
                 if (Found("Page zoom default size scale")) PageZoomSetting();
                 Toggle("Correct spelling as you type", Prefs.Autocorrect, value =>
@@ -783,8 +750,6 @@ internal sealed partial class WpfSettings : UserControl
                     Row("Show inline predictions", Design.Button(Design.Text("Typing settings…"), "Open Windows typing settings",
                         () => App.OpenSystem(Typing.WindowsSettingsUri)));
                 AddTranslationSettings(Found);
-                Toggle("Capture pages", Prefs.CapturesPages, value => { Prefs.CapturesPages = value; Render(); },
-                    "screen shot capture selection image");
                 if (Found("Your own style for a site boost boosts CSS stylesheet customize custom CSS Arc theme"))
                     SiteStyleSettings();
                 Toggle("Full screen in this window", Prefs.FullScreenInWindow,
@@ -794,7 +759,6 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Press Esc twice to leave full screen", Prefs.EscapeTwice,
                     value => Prefs.EscapeTwice = value, "escape fullscreen");
                 Section("Reading mode", "\uE736");
-                Toggle("Reading mode follows light and dark", Prefs.ReaderFollowsLook, value => Prefs.ReaderFollowsLook = value);
                 Toggle("Read the site's own Markdown", Prefs.ReadsTwins, value => Prefs.ReadsTwins = value,
                     "reading mode original article twin");
                 Edit("Reading mode text size", Prefs.ReaderFontSize.ToString(CultureInfo.InvariantCulture),
@@ -825,17 +789,11 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Pinned rows", Prefs.ListPins, value => { Prefs.ListPins = value; Render(); },
                     "arc back to pinned page reset pin favicon go home", Prefs.Layout == TabLayout.Sidebar);
                 Toggle("Listed pins as tiles", Prefs.ListedPinTiles, value => Prefs.ListedPinTiles = value, "zen essentials bare tile", Prefs.ShowsPinRows);
-                Toggle("Folders in pinned rows", Prefs.PinFolders, value => Prefs.PinFolders = value, enabled: Prefs.ShowsPinRows);
                 Button("New folder in pinned rows", "New Folder", () => browser.CreatePinFolder());
                 Button("New live folder from an RSS or Atom feed", "New Live Folder", () => browser.AskForFeed());
-                Toggle("Pins keep their site", Prefs.PinsGoHome || Prefs.PinsPeek,
-                    value => Prefs.PinsGoHome = Prefs.PinsPeek = value, "pins.keep home peek different sites");
                 Button("Shared pins", "Manage shared pins", browser.ShowSharedPins);
                 Toggle("New tab in a floating field", Prefs.FloatingNewTab, value => { Prefs.FloatingNewTab = value; Render(); },
                     "Ctrl+T float the address field in new tabs Arc");
-                Toggle("Recent places in the new tab", Prefs.RecentInNewTab, value => Prefs.RecentInNewTab = value,
-                    "history last visited Ctrl+T", Prefs.FloatingNewTab);
-                Toggle("Address bar commands", Prefs.AddressBarCommands, value => Prefs.AddressBarCommands = value);
                 Section("Space options", "square.stack");
                 Choice("When Search opens", Prefs.StartupMode, value => Prefs.StartupMode = value,
                     "restore session startup fresh window continue where you left off new tab page", Prefs.RestoreSession);
@@ -1001,13 +959,6 @@ internal sealed partial class WpfSettings : UserControl
                         Row("Extensions paused while using a proxy", Design.Button("Privacy", "Proxy settings", () => SwitchTo("Privacy"), "Tile"));
                     break;
                 }
-                if (Found("Where an extension runs site access permissions extensions.sites native messaging"))
-                {
-                    var hint = Design.Text("See requested sites in each extension’s details. Disable an extension to stop it on all sites.", "Muted", 12);
-                    hint.TextWrapping = TextWrapping.Wrap;
-                    hint.MaxWidth = 250;
-                    Row("Where an extension runs", hint);
-                }
                 Button("Install from the Chrome Web Store", "Add extension…", browser.OpenExtensionStore);
                 Button("Bring extensions from another browser", "Bring Extensions Over…", () => browser.BringThingsOver(true));
                 Button("Install a trusted unpacked Chromium extension", "Load unpacked", () => _ = LoadExtension());
@@ -1033,12 +984,6 @@ internal sealed partial class WpfSettings : UserControl
                 if (app.Updates.SupportsAutomaticInstall)
                     Toggle("Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,
                         "updates.auto automatic");
-                if (app.Updates.HasProvider)
-                    Toggle("Show when an update is ready", Prefs.ShowsUpdateReady, value =>
-                    {
-                        Prefs.ShowsUpdateReady = value;
-                        Render();
-                    }, "updates.notice notification");
                 Section("Developer", "\uE943");
                 Toggle("Enable Chromium developer tools", Prefs.EnableDeveloperTools, value => Prefs.EnableDeveloperTools = value);
                 Toggle("Developer Mode for local sites", Prefs.DeveloperLocal, value => Prefs.DeveloperLocal = value,

@@ -354,11 +354,11 @@
     ],
     "Sources/Search/Vault.swift": [
       "Partial",
-      "WindowsSavedLoginStore uses current-user DPAPI per logical profile and HTTPS origin. SignInSettings.WindowsTests.cs checks saving, replacement, reopening and clearing synthetic entries. Broader account and import support remain."
+      "WindowsSavedLoginStore uses current-user DPAPI per logical profile and HTTPS origin. SignInSettings.WindowsTests.cs checks multiple accounts, legacy credentials, reopening and clearing entries. Native credential store integration differs."
     ],
     "Sources/Search/Passwords.swift": [
       "Partial",
-      "Passwords.cs and PasswordProof.Windows.cs provide explicit add, replace, fill and remove actions for one login per profile and HTTPS origin. Search-managed filling can require Windows Hello. Account lists and import remain."
+      "Passwords.cs and PasswordProof.Windows.cs support multiple accounts, a saved logins manager, CSV import, and optional Windows Hello proof. Inline suggestions and automatic saving remain partial."
     ],
     "Sources/Search/Passkeys.swift": [
       "Partial",
@@ -2035,6 +2035,14 @@
     "Tests/SearchTests/SharedPinSplitTests.swift": [
       "Verified",
       "SharedPinSplitTests.cs and SharedPinSplit.WindowsTests.cs exercise both initiating panes, order, local selection, parked spaces, synchronized dividers, separate stores, unpinning, removing panes and restoring split geometry."
+    ],
+    "Tests/SearchTests/SettingsIndexTests.swift": [
+      "Partial",
+      "SettingsParity.WindowsTests.cs exercises search-only help, group order, gated controls, tab layout choices and advanced bookmarks. Some search synonyms and release-specific behavior still need checks."
+    ],
+    "Tests/SearchTests/DefaultsOnTests.swift": [
+      "Partial",
+      "DefaultsOnTests.cs checks 34 defaults and round-trips the opposite saved choices. Legacy sync and platform typing defaults still need coverage."
     ]
   },
   "settings": {
@@ -2416,7 +2424,7 @@
     ],
     "passwords.fill": [
       "Partial",
-      "Fill saved login targets a focused password field on a same-origin HTTPS sign-in form. PasswordProof.WindowsTests.cs covers field and origin changes. Multiple accounts and inline suggestions remain."
+      "PasswordProof.WindowsTests.cs exercises same-origin HTTPS fields, account choice, stale accounts and origin changes. Inline suggestions remain."
     ],
     "contacts.fill": [
       "Partial",
@@ -3318,7 +3326,7 @@
     ],
     "Password management and browser-export import": [
       "Partial",
-      "WebView2 saving, strong password generation, protected Search logins and optional Windows Hello proof are available. Import, multiple accounts and live biometric verification remain."
+      "SavedPasswords.WindowsTests.cs, SignInSettings.WindowsTests.cs and PasswordProof.WindowsTests.cs check the manager, multiple accounts, CSV import and origin checks. Automatic saving and live biometric verification remain."
     ],
     "Passkeys and verification codes": [
       "Partial",

@@ -47,6 +47,7 @@ internal static partial class SmokeTest
                 window.Show();
                 try
                 {
+                    p.ShowsUpdateReady = false;
                     window.ShowSettingsCategory("About");
                     await Idle(window, token);
                     Border? Notice() => VisualChildren(window).OfType<Border>().SingleOrDefault(item =>
@@ -78,7 +79,18 @@ internal static partial class SmokeTest
                         Check(pixels.Count(pixel => pixel != 0) > 40, "Update notice draws a visible control.");
                         return b;
                     }
-                    Check(Notice() == null, "No update notice before the check.");
+                    async Task ChangeNotice()
+                    {
+                        var view = VisualChildren(window).OfType<WpfSettings>().Single();
+                        var find = Named<TextBox>("Find a setting");
+                        find.Text = "updates.notice";
+                        await WaitForSettingsSearch(window, view, find.Text, token);
+                        await Toggle("Show when an update is ready");
+                        view.SwitchTo("About");
+                        await Idle(window, token);
+                    }
+                    await ChangeNotice();
+                    Check(p.ShowsUpdateReady && Notice() == null, "An earlier opt-out can be restored before the check.");
                     Press("Check for updates");
                     var first = await Expect("UpdateCard", "Update available");
                     Check(updater.State.LastChecked != null && installs.Count == 0, "Manual updates wait for Install.");
@@ -92,9 +104,9 @@ internal static partial class SmokeTest
                     stale.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     Check(installs.Count == 0, "An old menu cannot install a different build.");
                     await Expect("UpdateCard", "Update available");
-                    await Toggle("Show when an update is ready");
+                    await ChangeNotice();
                     Check(!p.ShowsUpdateReady && Notice() == null, "Update notice switch hides the card.");
-                    await Toggle("Show when an update is ready");
+                    await ChangeNotice();
                     p.Sidebar = SidebarState.Icons;
                     window.RefreshPreferences();
                     await Expect("UpdateTile", "Update available");

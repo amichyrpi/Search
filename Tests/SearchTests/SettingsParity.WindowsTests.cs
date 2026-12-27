@@ -159,6 +159,17 @@ internal static partial class SmokeTest
                 .SequenceEqual(["note.split", "note.groups", "note.panel", "note.translate", "note.awake", "note.sitesearch",
                     "note.spaceGradient", "note.sharedpins", "note.pinback", "note.switcher", "note.links", "note.flick"]) && !VisualChildren(notes).OfType<CheckBox>().Any(),
                 "Search-only notes follow the controls in a single card without editable switches.");
+            foreach (var id in new[] { "sidebar.player", "tabs.undoReopens", "meet.pip", "video.keys", "pins.keep",
+                         "commandbar", "updates.notice", "newtab.recent", "tabs.newAfterLast", "tabs.frontBeside",
+                         "pins.folders", "tabs.pinCounts", "tabs.swipeBackCloses", "home.grid", "float.minimize",
+                         "tabs.popupWindows", "reader.follows", "pages.capture", "extensions.sites" })
+            {
+                search.Text = id;
+                await WaitForSettingsSearch(window, view, id, token);
+                var helpCard = WithId<StackPanel>("AlwaysOnNotes");
+                Check(VisualChildren(helpCard).OfType<Border>().Count(item => AutomationProperties.GetAutomationId(item) == id) == 1
+                    && !VisualChildren(helpCard).OfType<CheckBox>().Any(), $"Expected a single read-only help entry for {id}.");
+            }
             search.Text = "pins.numberBack";
             await WaitForSettingsSearch(window, view, search.Text, token);
             Check(Shows("A pin's number again goes back") && !Shows("Pins in every space"), "A precise pin query shows its own note.");

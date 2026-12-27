@@ -189,7 +189,7 @@ let package = Package(
             dependencies: ["Search", "NoWindows"],
             path: "Tests/SearchTests",
             exclude: ["AddressCommandTests.cs", "DownloadFoldersTests.cs", "DownloadTwiceTests.cs",
-                      "ExtensionPackageTests.cs", "ImportSidebarTests.cs", "SpacesExportTests.cs", "SpaceGradientTests.cs", "WindowRoomTests.cs",
+                      "ExtensionPackageTests.cs", "ImportSidebarTests.cs", "SpacesExportTests.cs", "SpaceGradientTests.cs", "WindowRoomTests.cs", "DefaultsOnTests.cs",
                       "SpaceButtonsDragTests.cs", "SpaceButtonsEveryProfileTests.cs", "SharedPinsTests.cs",
                       "SharedPinSplitTests.cs", "SharedPinSplit.WindowsTests.cs",
                       "PinLinkWayTests.cs", "PinLookTests.cs", "ListedPinsTilesTests.cs", "PinLooksAwakeTests.cs",
