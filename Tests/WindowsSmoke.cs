@@ -41,6 +41,15 @@ internal static partial class SmokeTest
 
     internal static async Task Run(App app)
     {
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_BOOKMARK_DRAG") is { Length: > 0 } desktop)
+        {
+            using var bookmarks = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            await ExerciseNativeBookmarkDrag(app, desktop, bookmarks.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                "PASS native Win32 bookmark drag reorder, move into a folder, and Escape cancellation.");
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_BOOKMARKS") == "1")
         {
             using var bookmarks = new CancellationTokenSource(TimeSpan.FromMinutes(2));

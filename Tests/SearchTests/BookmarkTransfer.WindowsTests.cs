@@ -243,10 +243,7 @@ internal static partial class SmokeTest
 
         internal BookmarkDialogs()
         {
-            var desktop = GetThreadDesktop(thread);
-            var name = new StringBuilder(256);
-            Check(desktop != 0 && GetUserObjectInformationW(desktop, 2, name, (uint)name.Capacity * 2, out _) &&
-                name.ToString().StartsWith("SearchBookmarkSmoke-", StringComparison.Ordinal),
+            Check(BookmarkDesktopName(GetThreadDesktop(thread))?.StartsWith("SearchBookmarkSmoke-", StringComparison.Ordinal) == true,
                 "The bookmark smoke test requires its disposable desktop.");
         }
 
@@ -369,10 +366,6 @@ internal static partial class SmokeTest
         }
 
         private delegate bool EnumerateWindow(nint window, nint parameter);
-        [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
-        [DllImport("user32.dll")] private static extern nint GetThreadDesktop(uint thread);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-        private static extern bool GetUserObjectInformationW(nint handle, int index, StringBuilder value, uint bytes, out uint needed);
         [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint thread, EnumerateWindow callback, nint parameter);
         [DllImport("user32.dll")] private static extern bool EnumChildWindows(nint window, EnumerateWindow callback, nint parameter);
         [DllImport("user32.dll")] private static extern bool IsWindow(nint window);
