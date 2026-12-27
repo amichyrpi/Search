@@ -225,7 +225,7 @@ let package = Package(
                       "TidyTitlesSearchTests.cs", "TidyTitles.WindowsTests.cs",
                       "PullRequestStatusTests.cs", "PullRequestStatus.WindowsTests.cs",
                       "StartupModeTests.cs", "FreshAgainTests.cs",
-                      "SwipeBackClosesTests.cs", "Swipe.WindowsTests.cs",
+                      "SwipeBackClosesTests.cs", "Swipe.WindowsTests.cs", "SwipeVerticalScrollTests.WindowsTests.cs",
                       "SideIcons.WindowsTests.cs", "DevModeTests.cs", "DevMode.WindowsTests.cs",
                       "BlockedPopupsTests.generated.cs", "CaptivePortal.WindowsTests.cs", "CaptivePortalTests.cs",
                       "DevModeTests.generated.cs", "EmailTypoTests.generated.cs", "FrameRate.WindowsTests.cs",

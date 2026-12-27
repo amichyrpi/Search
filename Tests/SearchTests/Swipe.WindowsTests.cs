@@ -57,6 +57,7 @@ internal static partial class SmokeTest
             Border? Overlay() => VisualChildren(page.View).OfType<Border>().SingleOrDefault(item =>
                 AutomationProperties.GetAutomationId(item) == "SwipeHistoryOverlay" && item.IsVisible);
 
+            await ExerciseSwipeVerticalScroll(page, point, Overlay, token);
             page.StartSwipe(point, taps.Add);
             page.MoveSwipe(96, 0, 1);
             while (Overlay() == null) await Task.Delay(20, token);
