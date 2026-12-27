@@ -44,7 +44,7 @@ internal static partial class SmokeTest
                 view.SwitchTo("Tabs");
                 await Idle(window, token);
                 var button = VisualChildren(view).OfType<CheckBox>()
-                    .Single(item => AutomationProperties.GetName(item) == "Keys in the tab switcher");
+                    .Single(item => AutomationProperties.GetName(item) == "The Ctrl+Tab switcher leaves out pinned tabs");
                 var track = (Border)button.Template.FindName("Track", button);
                 var knob = (Border)button.Template.FindName("Knob", button);
                 Check(track.RenderSize == new Size(30, 18) && knob.RenderSize == new Size(14, 14),

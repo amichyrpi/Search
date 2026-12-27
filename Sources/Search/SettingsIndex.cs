@@ -244,6 +244,7 @@ internal sealed partial class WpfSettings
     private const string PinPreviewTitle = "Preview pins on hover";
     private const string MouseHabitsTitle = "Mouse and key habits";
     private const string ContextMenuTitle = "In the right-click menu";
+    private const string SwitcherKeysTitle = "Keys in the tab switcher";
     private const string SwipeHistoryTitle = "Hold a swipe to pick from history";
     private const string SwipeTapsTitle = "Trackpad taps on back and forward swipes";
 
@@ -256,21 +257,24 @@ internal sealed partial class WpfSettings
         var split = ShortcutValue(browser.Shortcuts.First(item => item.Id == "split"));
         Note("Appearance", "note.split", "Split View", "rectangle.split.2x1",
             "Alt-click a tab or drag a tab onto a page" + (split.Length > 0 ? $", or press {split}" : ""),
-            "window side by side tile two pages split tabs");
+            "splitView window side by side tile two pages split tabs");
         Note("Tabs", "note.groups", "Tab groups", "folder",
             "Right-click a tab and choose Group tab… to name a new group or use an existing one",
             "tabs.groups move to group folder new group");
         Note("Browsing", "note.panel", "Websites in the side panel", "sidebar.right",
             "Choose Side Panel from the main menu or right-click a tab. Use Keep This Page in Side Panel to add your own sites.",
-            "Claude ChatGPT Gemini Perplexity add site custom");
+            "panel.sites Claude ChatGPT Gemini Perplexity add site custom");
         Note("Browsing", "note.translate", "Translate pages on this device", "translate",
             "Right-click a page and choose Translate Page. Translation uses the language models already available on this device.",
-            "language offline local privacy");
+            "translate.pages language offline local privacy");
         Note("Tabs", "note.awake", "Keep selected sites awake", "sun.max",
             "Choose Keep this site awake on the site’s card or in the tab’s menu",
             "tabs.keepAwake sleep standby kept awake ring pins pinned loaded notifications");
         Note("Browsing", "note.sitesearch", "Search a site from the address field", "arrow.right",
             "Type a site keyword and press Tab to search that site", "search.sites tab to search site search reddit");
+        Note("Spaces & Pins", "note.spaceGradient", "A space's colour or gradient", "paintpalette",
+            "Choose Colour in the space's menu to use one colour or a gradient",
+            "spaces.gradient theme color tint grain arc");
         Note("Spaces & Pins", "note.sharedpins", "Pins in every space", "pin",
             "Right-click a tab and choose Pin in every space", "pins.shared shared pins favourites favorites");
         Note("Spaces & Pins", "pins.preview", PinPreviewTitle, "rectangle.on.rectangle",
@@ -279,6 +283,8 @@ internal sealed partial class WpfSettings
         Note("Spaces & Pins", "note.pinback", "A pin's number again goes back", "arrow.uturn.backward",
             $"Press a pin’s number again with {(TabNumberModifiers == ModifierKeys.Control ? "Ctrl" : "Ctrl+Alt")} to go back, unless number shortcuts always stay on the tab",
             "pins.numberBack ctrl 1 toggle");
+        Note("Keyboard & Mouse", "note.switcher", SwitcherKeysTitle, "rectangle.stack",
+            "Use Ctrl+W, Ctrl+R, Ctrl+M and Ctrl+O while holding Ctrl+Tab", "switcher.keys ctrl tab close reload mute keep");
         Note("Browsing", "note.links", "Show where links go", "link",
             "Rest the pointer on a link to see its address at the bottom of the page", "links.show hover status bar");
         Note("Keyboard & Mouse", Swipe.HistoryKey, SwipeHistoryTitle, "hand.draw",

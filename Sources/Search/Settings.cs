@@ -38,6 +38,7 @@ internal sealed partial class WpfSettings : UserControl
     private string renderedQuery = "";
     private readonly bool hasEarlierPinPreviewChoice;
     private readonly bool hasEarlierSwipeHistoryChoice;
+    private readonly bool hasEarlierSwitcherKeysChoice;
     private readonly HashSet<string> expandedHelp = new();
     private Preferences Prefs => app.Prefs;
     private static readonly (string Name, string Icon)[] Categories =
@@ -55,6 +56,7 @@ internal sealed partial class WpfSettings : UserControl
         this.browser = browser;
         hasEarlierPinPreviewChoice = !Prefs.PinPreviews;
         hasEarlierSwipeHistoryChoice = !Prefs.HoldsSwipeHistory;
+        hasEarlierSwitcherKeysChoice = !Prefs.SwitcherKeys;
         if (PageNames.Contains(Prefs.SettingsPage)) current = Prefs.SettingsPage;
         FontFamily = Design.SmallText;
         SnapsToDevicePixels = true;
@@ -509,6 +511,12 @@ internal sealed partial class WpfSettings : UserControl
                             value => Prefs.PinPreviews = value, "")),
                             presentation: ("rectangle.on.rectangle", "On by default. Search keeps your earlier choice."));
                     }
+                    if (hasEarlierSwitcherKeysChoice && Found($"{SwitcherKeysTitle} earlier choices retired switcher.keys"))
+                    {
+                        Row(SwitcherKeysTitle, TabLineToggle(new("earlier.switcher.keys", SwitcherKeysTitle,
+                            Prefs.SwitcherKeys, value => Prefs.SwitcherKeys = value, "")),
+                            presentation: ("rectangle.stack", "On by default. Search keeps your earlier choice."));
+                    }
                     if (hasEarlierSwipeHistoryChoice && Found($"{SwipeHistoryTitle} earlier choices retired {Swipe.HistoryKey}"))
                     {
                         Row(SwipeHistoryTitle, TabLineToggle(new("earlier." + Swipe.HistoryKey, SwipeHistoryTitle,
@@ -671,8 +679,6 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Ctrl+Tab goes to a link opened behind", Prefs.SwitcherBehindFirst,
                     value => Prefs.SwitcherBehindFirst = value, "tab switcher background most recent");
                 Toggle("The Ctrl+Tab switcher leaves out pinned tabs", Prefs.SwitcherLeavesOutPins, value => Prefs.SwitcherLeavesOutPins = value);
-                Toggle("Keys in the tab switcher", Prefs.SwitcherKeys, value => Prefs.SwitcherKeys = value,
-                    "ctrl tab close reload mute keep note.switcher");
                 Choice("Pins counted by Next Tab, Previous Tab and number shortcuts", Prefs.TabKeyPins, value => Prefs.TabKeyPins = value);
                 Toggle("Number shortcuts always stay on the tab", Prefs.TabNumberStays, value => Prefs.TabNumberStays = value,
                     "Ctrl 1 toggle pin number again goes back");

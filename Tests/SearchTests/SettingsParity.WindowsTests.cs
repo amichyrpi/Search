@@ -157,7 +157,7 @@ internal static partial class SmokeTest
             Check(Shows("ALWAYS ON, NOTHING TO SET") && VisualChildren(notes).OfType<Border>()
                 .Select(AutomationProperties.GetAutomationId).Where(id => id.StartsWith("note.", StringComparison.Ordinal))
                 .SequenceEqual(["note.split", "note.groups", "note.panel", "note.translate", "note.awake", "note.sitesearch",
-                    "note.sharedpins", "note.pinback", "note.links"]) && !VisualChildren(notes).OfType<CheckBox>().Any(),
+                    "note.spaceGradient", "note.sharedpins", "note.pinback", "note.switcher", "note.links", "note.flick"]) && !VisualChildren(notes).OfType<CheckBox>().Any(),
                 "Search-only notes follow the controls in a single card without editable switches.");
             search.Text = "pins.numberBack";
             await WaitForSettingsSearch(window, view, search.Text, token);

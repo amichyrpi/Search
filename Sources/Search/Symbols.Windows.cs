@@ -11,6 +11,14 @@ internal static class Symbols
     // The paths share a 12 DIP drawing area. Each shape has its own optical margins.
     private static readonly IReadOnlyDictionary<string, Shape> Shapes = new Dictionary<string, Shape>(StringComparer.Ordinal)
     {
+        ["paintpalette"] = Outline("""
+            M6,1.1 C3.1,1.1 1,3.3 1,6.1 S3.2,10.9 5.3,10.9 Q6.7,10.9 6.1,9.5
+            Q5.2,7.2 7.7,7.8 C12.8,9 11.6,1.1 6,1.1 Z
+            M3.1,6.6 h.35 M4,4.2 h.35 M6.2,3.35 h.35 M8.35,4.6 h.35
+            """),
+        ["rectangle.stack"] = Outline("M3.3,1.2 H8.7 M2.2,3.1 H9.8 M2,5 H10 Q11,5 11,6 V9.8 Q11,10.8 10,10.8 H2 Q1,10.8 1,9.8 V6 Q1,5 2,5 Z"),
+        ["rectangle.on.rectangle"] = Outline("M2.6,8 H2 Q1,8 1,7 V2.5 Q1,1.5 2,1.5 H8 Q9,1.5 9,2.5 M4,4 H10 Q11,4 11,5 V9.5 Q11,10.5 10,10.5 H4 Q3,10.5 3,9.5 V5 Q3,4 4,4 Z"),
+        ["hand.draw"] = Outline("M1,3 H5 M2.6,1.5 L1,3 2.6,4.5 M4.5,10.8 L2.1,7.8 Q1.7,6.5 3,6.9 L4.6,8 V4.6 Q5.4,3.1 6.1,4.6 V6 L9.8,6.9 Q10.8,7.1 10.1,9.3 L9.5,10.8 M7,3 H11 M9.4,1.5 L11,3 9.4,4.5"),
         ["person.2"] = Outline("M1.1,10 C1.1,6 7.3,6 7.3,10 Z M4.2,2 A1.95,1.95 0 1 1 4.2,5.9 A1.95,1.95 0 1 1 4.2,2 M7.6,2.4 A1.85,1.85 0 0 1 7.6,6 M8,7.2 Q10.8,7.2 10.8,10 H9"),
         ["square.and.arrow.down"] = Outline("M1.6,5.2 V9.7 Q1.6,10.6 2.5,10.6 H9.5 Q10.4,10.6 10.4,9.7 V5.2 M6,1 V7.5 M3.8,5.3 L6,7.5 L8.2,5.3"),
         ["wand.and.stars"] = Outline("M3.3,4.35 L4.35,3.3 L10.6,9.55 L9.55,10.6 Z M5,6 L6,5 M8.7,1.2 V3.9 M7.35,2.55 H10.05 M2.3,7.25 V9.65 M1.1,8.45 H3.5"),
@@ -203,6 +211,7 @@ internal static class Symbols
 
     private static readonly IReadOnlyDictionary<string, string> Aliases = new Dictionary<string, string>(StringComparer.Ordinal)
     {
+        ["hand.raised.fingers.spread"] = "hand.raised",
         ["\uE192"] = "key",
         ["\uE70D"] = "chevron.down",
         ["\uE70E"] = "chevron.up",

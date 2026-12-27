@@ -7,11 +7,11 @@ internal static partial class SmokeTest
     private static async Task ExerciseGestureSettings(App app, CancellationToken token)
     {
         var prefs = app.Prefs;
-        var before = (prefs.SwipeTaps, prefs.HoldsSwipeHistory, prefs.FloatFlicks, prefs.SettingsPage);
+        var before = (prefs.SwipeTaps, prefs.HoldsSwipeHistory, prefs.FloatFlicks, prefs.SwitcherKeys, prefs.SettingsPage);
         var window = OpenFixture();
         try
         {
-            prefs.HoldsSwipeHistory = prefs.FloatFlicks = prefs.SwipeTaps = true;
+            prefs.HoldsSwipeHistory = prefs.FloatFlicks = prefs.SwitcherKeys = prefs.SwipeTaps = true;
             window.ShowSettingsCategory("Keyboard & Mouse");
             await Idle(window, token);
             var view = VisualChildren(window).OfType<WpfSettings>().Single();
@@ -41,6 +41,11 @@ internal static partial class SmokeTest
             Check(!prefs.SwipeTaps && prefs.HoldsSwipeHistory && prefs.FloatFlicks,
                 "Switching off touchpad taps leaves held history and video flick enabled.");
 
+            await Find("switcher.keys");
+            Check(WithId<Border>(view, "note.switcher").IsVisible && !HasSwitch("Keys in the tab switcher"),
+                "Switcher shortcuts appear as help on new installations.");
+            await Find("spaces.gradient");
+            Check(WithId<Border>(view, "note.spaceGradient").IsVisible, "Space colour help is searchable by its release key.");
             await Find("swipe.history");
             Check(WithId<Border>(WithId<StackPanel>(view, "AlwaysOnNotes"), Swipe.HistoryKey).IsVisible &&
                 !HasSwitch("Hold a swipe to pick from history"), "The history search result is gesture help for new installs.");
@@ -53,7 +58,7 @@ internal static partial class SmokeTest
             Check(WithId<Border>(WithId<StackPanel>(view, "AlwaysOnNotes"), "note.flick").IsVisible && !prefs.FloatFlicks,
                 "The video gesture is discoverable by its preference key and keeps an earlier off choice.");
 
-            prefs.HoldsSwipeHistory = false;
+            prefs.HoldsSwipeHistory = prefs.SwitcherKeys = false;
             var host = OpenFixture();
             try
             {
@@ -62,6 +67,12 @@ internal static partial class SmokeTest
                 var earlier = VisualChildren(host).OfType<WpfSettings>().Single();
                 var legacyFind = VisualChildren(earlier).OfType<TextBox>()
                     .Single(box => AutomationProperties.GetName(box) == "Find a setting");
+                legacyFind.Text = "switcher.keys";
+                await WaitForSettingsSearch(host, earlier, legacyFind.Text, token);
+                var keys = WithId<CheckBox>(earlier, "earlier.switcher.keys");
+                Check(keys.IsChecked == false, "Earlier installs keep disabled switcher shortcuts.");
+                Set(keys, true);
+                Check(prefs.SwitcherKeys, "Earlier installs can enable the shortcuts.");
                 legacyFind.Text = "swipe.history";
                 await WaitForSettingsSearch(host, earlier, legacyFind.Text, token);
                 var old = WithId<CheckBox>(earlier, "earlier." + Swipe.HistoryKey);
@@ -81,7 +92,7 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (prefs.SwipeTaps, prefs.HoldsSwipeHistory, prefs.FloatFlicks, prefs.SettingsPage) = before;
+            (prefs.SwipeTaps, prefs.HoldsSwipeHistory, prefs.FloatFlicks, prefs.SwitcherKeys, prefs.SettingsPage) = before;
         }
 
         BrowserWindow OpenFixture()
