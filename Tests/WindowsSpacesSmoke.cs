@@ -648,7 +648,8 @@ internal static partial class SmokeTest
             var menuItem = new MenuItemAutomationPeer(items[spaces.Count - 1]);
             ((IInvokeProvider)menuItem.GetPattern(PatternInterface.Invoke)).Invoke();
             await Layout();
-            Check(window.ActiveProfileSpace == spaces[^1] && !popup.IsOpen, "Selecting an overflow item closes the menu and switches to that space.");
+            Check(window.ActiveProfileSpace == spaces[^1] && !popup.IsOpen,
+                $"Selecting an overflow item closes the menu and switches to that space. Active={window.ActiveProfileSpace.Name}, expected={spaces[^1].Name}, open={popup.IsOpen}.");
             window.ExecuteCommand("spaces.next");
             await Layout();
             Check(window.ActiveProfileSpace == spaces[0], "The enabled wrap setting takes Next Space from the final space to the first.");

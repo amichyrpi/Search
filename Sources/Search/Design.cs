@@ -568,7 +568,13 @@ internal static class Design
                 continue;
             }
             var item = new MenuItem { Header = name };
-            item.Click += (_, _) => run();
+            item.Click += (_, _) =>
+            {
+                // UI Automation can invoke an item without mouse capture. Close
+                // before an action replaces the placement target (e.g. Spaces).
+                if (!item.StaysOpenOnClick) menu.IsOpen = false;
+                run();
+            };
             menu.Items.Add(item);
         }
         return menu;

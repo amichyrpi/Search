@@ -60,8 +60,17 @@ internal static partial class SmokeTest
                 })()
                 """);
             await Poll(() => page.SleepState != active ? page : null, token, "The iframe reported the call ending.");
-            Check(await window.PutToSleep(tab) == null && page.Core?.IsSuspended == true,
-                "A tab can sleep once its call ends.");
+            // The renderer reports idle before Chromium finishes closing its
+            // peer connection. Retry only a declined native suspend, never a
+            // positive call check, navigation or a change of document.
+            var reason = await window.PutToSleep(tab);
+            for (var n = 0; n < 20 && reason == "the page is still busy"; n++)
+            {
+                await Task.Delay(50, token);
+                reason = await window.PutToSleep(tab);
+            }
+            Check(reason == null && page.Core?.IsSuspended == true,
+                $"A tab can sleep once its call ends. Reason: {reason}, suspended: {page.Core?.IsSuspended}.");
             await window.CloseLeftAlone(DateTimeOffset.UtcNow);
             Check(!space.Tabs.Contains(tab), "Once the call ends an idle tab can retire.");
         }

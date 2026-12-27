@@ -93,6 +93,8 @@ internal static partial class SmokeTest
 
             fallback = Find<Button>(settings, "RoutingFallbackPicker");
             SelectMenu(fallback, targetName);
+            // Let the picker release focus before the next external activation.
+            await Idle(window, token);
             Check(prefs.SpaceForOtherLinks == work.Space && Status(fallback) == targetName,
                 "The external fallback can select a space in another profile.");
             prefs.AsksSpaceForLinks = true;
