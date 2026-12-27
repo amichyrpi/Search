@@ -50,7 +50,7 @@
     <Compile Include="SettingsIndex.cs;SettingsIndex.generated.cs;Profiles.cs" />
     <Compile Include="Twins.Windows.cs;LivePages.cs;Proxy.Windows.cs;ExtensionSiteAccess.Windows.cs;SearchRequests.Windows.cs" />
     <Compile Include="DeveloperLite.Windows.cs;../DevToolsShared/LighthouseScripts.cs;../DevToolsShared/Recorder.Windows.cs;../DevToolsShared/RecorderScripts.Windows.cs;BrowserImport.Windows.cs" />
-    <Compile Include="CardEdge.Windows.cs;Symbols.Windows.cs;Symbols.SettingsAL.cs" />
+    <Compile Include="CardEdge.Windows.cs;Symbols.Windows.cs;Symbols.SettingsAL.cs;Symbols.SettingsMZ.cs" />
     <Compile Include="MenuBarOverPage.Windows.cs;Typing.Windows.cs;StrongPasswords.Windows.cs;Updater.Windows.cs;UpdateNotice.cs;LocalAutomation.Windows.cs" />
     <Compile Include="../../Tests/SearchTests/SitePanelFrameRateTests.cs" Link="SitePanelFrameRateTests.cs" />
     <Compile Include="WebMIDI.Windows.cs;WebMIDIScript.cs;WebMIDI.Input.Windows.cs" />

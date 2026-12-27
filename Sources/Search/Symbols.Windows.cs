@@ -249,6 +249,7 @@ internal static partial class Symbols
     static Symbols()
     {
         AddSettingsAL(Shapes);
+        AddSettingsMZ(Shapes);
     }
 
     internal static IEnumerable<string> ShapeNames => Shapes.Keys;
