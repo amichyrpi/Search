@@ -292,6 +292,7 @@ internal sealed partial class BrowserWindow : Window
         feedTimer.Stop();
         feedRequests.Cancel();
         feedRequests.Dispose();
+        searchRequests.Dispose();
         statusTimer.Stop();
         downloadPulse.Stop();
         app.Fetches.Changed -= DownloadsChanged;

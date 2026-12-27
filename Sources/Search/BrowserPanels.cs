@@ -361,13 +361,15 @@ internal sealed partial class BrowserWindow
         return await StoreProfileAsync(CurrentSignInStore);
     }
 
+    private readonly SearchRequestsWindows searchRequests = new();
+
     internal SearchFetch SearchRequests(string profile, Func<bool> isCurrent)
     {
         return (target, accept, limit, token) => !Allowed() ? Task.FromResult<SearchResponse?>(null) :
-            SearchRequestsWindows.Get(app.Runtime, new WindowInteropHelper(this).EnsureHandle(), profile,
+            searchRequests.Get(app.Runtime, new WindowInteropHelper(this).EnsureHandle(), profile,
                 target, accept, limit, token, Allowed);
 
-        bool Allowed() => !IsClosed && !app.IsExiting && isCurrent();
+        bool Allowed() => !IsClosed && !app.IsExiting && !app.IsRetiredProfileStore(profile) && isCurrent();
     }
 
     private async Task<CoreWebView2Profile> StoreProfileAsync(string profile)

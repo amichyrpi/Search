@@ -13,6 +13,7 @@ internal static class SearchRequestsFixture
 {
     internal static async Task Run(string directory, CancellationToken token)
     {
+        using var requests = new SearchRequestsWindows();
         using var origin = new Server("direct");
         using var proxy = new Server("profile proxy");
         using var host = new HwndSource(new HwndSourceParameters("Search request fixture"));
@@ -91,12 +92,14 @@ internal static class SearchRequestsFixture
             var compressed = await Fetch("Routed", "/gzip");
             Require(compressed is { Status: 200 } && Encoding.UTF8.GetString(compressed.Body) == "profile proxy",
                 "A compressed provider body is decoded before parsing.");
+            var before = requests.ControllersCreated;
             var answer = await EngineSuggest.Ask(new Uri(target, "/engine?q=coffee"), "coffee",
-                (url, accept, limit, pending) => SearchRequestsWindows.Get(environment, host.Handle, "Routed", url, accept, limit, pending),
+                (url, accept, limit, pending) => requests.Get(environment, host.Handle, "Routed", url, accept, limit, pending),
                 token, testing: true);
+            Require(before == requests.ControllersCreated, "Typing another query reuses the idle same-origin controller.");
             Require(answer?.SequenceEqual(["café near me"]) == true,
                 "A profile-routed suggestion is parsed within the field's request deadline.");
-            Require(await SearchRequestsWindows.Get(environment, host.Handle, "Routed", new Uri(target, "/stale"), null,
+            Require(await requests.Get(environment, host.Handle, "Routed", new Uri(target, "/stale"), null,
                 64 * 1024, token, () => false) == null && proxy.Requests.All(request => !request.Line.Contains("/stale")),
                 "A superseded request cannot leave the profile while its helper starts.");
         }
@@ -106,7 +109,7 @@ internal static class SearchRequestsFixture
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(8));
-            return await SearchRequestsWindows.Get(environment, host.Handle, name, new Uri(target, path),
+            return await requests.Get(environment, host.Handle, name, new Uri(target, path),
                 "application/json", limit, timeout.Token);
         }
     }

@@ -359,6 +359,7 @@ internal sealed partial class BrowserWindow
 
     internal async Task ReleaseProfileSettings(string profile)
     {
+        searchRequests.Reset();
         foreach (var key in settingsProfiles.Keys.Where(key => string.Equals(key, profile, StringComparison.OrdinalIgnoreCase)).ToArray())
         {
             if (!settingsProfiles.Remove(key, out var initializer)) continue;
