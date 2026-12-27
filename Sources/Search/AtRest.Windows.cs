@@ -13,6 +13,7 @@ internal sealed class AtRestLabel : Control
     private string words = "";
     private AtRest? rest;
     private bool compact;
+    private bool preserveEnd;
 
     private Brush Muted => (Brush)GetValue(MutedProperty);
     private bool ShowsWarning => rest?.PageKind == AtRest.Kind.NotSecure;
@@ -38,12 +39,13 @@ internal sealed class AtRestLabel : Control
         protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Text;
     }
 
-    internal void SetText(string text, AtRest? site = null, bool compact = false)
+    internal void SetText(string text, AtRest? site = null, bool compact = false, bool preserveEnd = false)
     {
-        if (text == words && site == rest && this.compact == compact) return;
+        if (text == words && site == rest && this.compact == compact && this.preserveEnd == preserveEnd) return;
         words = text;
         rest = site;
         this.compact = compact;
+        this.preserveEnd = preserveEnd;
         var spoken = Segmented ? rest!.Text : (ShowsWarning ? AtRest.NotSecure + " — " : "") + words;
         AutomationProperties.SetName(this, spoken);
         ToolTip = ShowsWarning ? spoken : null;
@@ -78,7 +80,7 @@ internal sealed class AtRestLabel : Control
         var tail = TextWidth(Tail) + Math.Min(nameRoom, room) <= room ? Tail : "";
         room -= TextWidth(tail);
         var lead = AddressLine.Truncate(Lead, preserveEnd: true, Math.Max(0, room - nameRoom), text => TextWidth(text));
-        var name = AddressLine.Truncate(NameText, preserveEnd: false, Math.Max(0, room - TextWidth(lead)),
+        var name = AddressLine.Truncate(NameText, preserveEnd, Math.Max(0, room - TextWidth(lead)),
             text => TextWidth(text, main: true));
         return (useLock, lead, name, tail);
     }

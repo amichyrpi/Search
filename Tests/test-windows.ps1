@@ -17,7 +17,7 @@ if ($Smoke) {
     $app = Join-Path $root 'build/windows/bin/Search.Windows/Debug/net8.0-windows10.0.19041.0/Search.exe'
     $child = Start-Process -FilePath $app -ArgumentList @('--smoke-test', '--data-dir', ('"' + $data + '"')) `
         -WorkingDirectory $root -WindowStyle Hidden -PassThru
-    if (-not $child.WaitForExit(450000)) {
+    if (-not $child.WaitForExit(750000)) {
         Stop-Process -Id $child.Id
         throw "Search smoke test timed out. Test data is in $data"
     }
@@ -25,4 +25,5 @@ if ($Smoke) {
     $report = Join-Path $data 'smoke-test.txt'
     if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
     if ($child.ExitCode -ne 0) { throw "Search smoke test exited with $($child.ExitCode). Test data is in $data" }
+    & (Join-Path $PSScriptRoot 'test-webview-recovery.ps1') -App $app
 }

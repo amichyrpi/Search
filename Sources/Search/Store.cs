@@ -14,6 +14,16 @@ public sealed class Store(string directory)
         Converters = { new JsonStringEnumConverter() }
     };
 
+    public Preferences ReadPreferences()
+    {
+        var preferences = Read("preferences", Preferences.FreshInstall);
+        // Existing profiles that predate a saved placement keep the original top strip.
+        if (!preferences.HasTabLayout && (preferences.Welcomed ||
+            new[] { "session.json", "windows.json", "pins.json" }.Any(name => File.Exists(Path.Combine(DirectoryPath, name)))))
+            preferences.Layout = TabLayout.AcrossTop;
+        return preferences;
+    }
+
     public T Read<T>(string name, Func<T> fallback)
     {
         var path = Path.Combine(DirectoryPath, name + ".json");
@@ -36,6 +46,19 @@ public sealed class Store(string directory)
         }
 
         return fallback();
+    }
+
+    public T ReadBackup<T>(string name, Func<T> fallback)
+    {
+        try
+        {
+            using var stream = File.OpenRead(Path.Combine(DirectoryPath, name + ".json.bak"));
+            return JsonSerializer.Deserialize<T>(stream, Options) ?? fallback();
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or JsonException)
+        {
+            return fallback();
+        }
     }
 
     public void Write<T>(string name, T value, bool keepBackup = true)

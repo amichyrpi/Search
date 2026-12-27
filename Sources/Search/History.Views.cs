@@ -50,8 +50,8 @@ internal sealed partial class App
             IEnumerable<Guid> spaces = space.SeparateSignIns ? [space.Id] :
                 ProfileSpaces(profile).Where(item => !item.SeparateSignIns).Select(item => item.Id);
             Prefs.LinkChoices = LinkChooser.Cleared(Prefs.LinkChoices, spaces);
-            TileIcons.Forget(profile);
             var library = Library(profile);
+            TileIcons.Forget(profile, library);
             library.LearnedSearches = [];
             Loot.ForgetAddresses(library.Downloads);
             Fetches.ForgetAddresses(profile);
@@ -63,9 +63,7 @@ internal sealed partial class App
     {
         var library = Library(profile);
         Loot.ForgetAddresses(library.Downloads, cutoff);
-        foreach (var item in Fetches.Listed(profile))
-            if (item.Record.At >= cutoff) item.Record = item.Record with { Url = "" };
-        Fetches.Refresh(profile);
+        Fetches.ForgetAddresses(profile, cutoff);
     }
 
     internal void SaveHistoryRemoval(string profile, bool forgetSessionBackup = false)
@@ -76,12 +74,13 @@ internal sealed partial class App
         Save();
     }
 
-    private IEnumerable<Workspace> ProfileSpaces(string profile) => windows
+    internal IEnumerable<Workspace> ProfileSpaces(string profile) => windows
         .Where(window => !window.PrivateWindow && !window.Transient && !window.IsClosed)
         .SelectMany(window => window.SpaceRows)
         .Concat(closedWindows.Concat(RecentlyClosedWindows.Entries.Select(entry => entry.Session))
             .SelectMany(OneWindow.Members).SelectMany(window => window.Spaces))
-        .Where(space => ProfileName(space.Profile) == profile);
+        .Where(space => ProfileName(space.Profile) == profile)
+        .DistinctBy(space => space.Id);
 
     internal string[] BrowsingDataStores(string profile) => ProfileSpaces(profile)
         .Select(space => space.SignInStore(profile)).Prepend(profile).Distinct(StringComparer.Ordinal).ToArray();
@@ -407,6 +406,7 @@ internal sealed partial class BrowserWindow
 
     private async Task ClearBrowsingStoresAsync(string profile, CoreWebView2BrowsingDataKinds kinds)
     {
+        if (closed || app.IsRetiredProfile(profile)) return;
         if (PrivateWindow || Transient)
         {
             await app.RegularWindow(profile).ClearBrowsingStoresAsync(profile, kinds);
@@ -418,7 +418,7 @@ internal sealed partial class BrowserWindow
             var target = await StoreProfileAsync(name);
             if (target.IsInPrivateModeEnabled || !target.ProfileName.Equals(name, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The selected browsing data store changed.");
-            await target.ClearBrowsingDataAsync(kinds);
+            await app.ClearSessionSignIn(target, kinds);
         }));
     }
 
@@ -853,9 +853,7 @@ internal sealed partial class BrowserWindow
         DockPanel.SetDock(clear, Dock.Right);
         search.Children.Add(clear);
         var input = new Grid();
-        var placeholder = Design.Text(prompt, "Muted", 13);
-        placeholder.IsHitTestVisible = false;
-        input.Children.Add(placeholder);
+        input.Children.Add(Design.Placeholder(field, prompt));
         input.Children.Add(field);
         search.Children.Add(input);
         var ground = new Border
@@ -867,10 +865,7 @@ internal sealed partial class BrowserWindow
         DockPanel.SetDock(ground, Dock.Top);
         panel.Children.Add(ground);
         field.TextChanged += (_, _) =>
-        {
             clear.Visibility = field.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            placeholder.Visibility = field.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        };
         field.Loaded += (_, _) => _ = field.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             if (field.IsVisible && Window.GetWindow(field)?.IsActive == true) field.Focus();

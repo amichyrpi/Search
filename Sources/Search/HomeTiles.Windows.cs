@@ -221,8 +221,8 @@ internal sealed partial class BrowserWindow
         var highContrast = SystemParameters.HighContrast;
         var litText = highContrast ? SystemColors.HighlightTextBrush : ink;
         var quietText = add ? muted : highContrast ? ink : HomeSiteBrush("Ink", .78);
-        var quietFill = highContrast ? Brushes.Transparent : HomeSiteBrush("Ink", add ? .02 : .035);
-        var litFill = highContrast ? SystemColors.HighlightBrush : HomeSiteBrush("Ink", .07);
+        var quietFill = highContrast || add ? Brushes.Transparent : HomeSiteBrush("Ink", .035);
+        var litFill = highContrast ? SystemColors.HighlightBrush : add ? Brushes.Transparent : HomeSiteBrush("Ink", .07);
         var strip = new StackPanel
         {
             Orientation = Orientation.Horizontal, Margin = new Thickness(HomeTiles.Padding, 0, HomeTiles.Padding, 0),
@@ -274,7 +274,13 @@ internal sealed partial class BrowserWindow
         button.Height = HomeTiles.ChipHeight;
         button.Padding = new Thickness(0);
         button.Cursor = Cursors.Hand;
-        (button.Background, button.BorderBrush) = HomeSiteBacking(launching && sites.Field != null);
+        if (add)
+        {
+            // The address surface may acquire its theme and clarity after layout.
+            button.SetBinding(Control.BackgroundProperty, new Binding(nameof(Background)) { Source = sites.Surface });
+            Design.Use(button, Control.BorderBrushProperty, "FieldEdge");
+        }
+        else (button.Background, button.BorderBrush) = HomeSiteBacking(launching && sites.Field != null);
         FrameworkElement hoverArea = frame is null ? button : frame;
         void Paint()
         {
@@ -584,12 +590,7 @@ internal sealed partial class BrowserWindow
         input.MinHeight = 0;
         input.FontSize = 12;
         input.Padding = new Thickness(8, 0, 8, 0);
-        var hint = Design.Text(prompt, "Muted", 12);
-        hint.IsHitTestVisible = false;
-        hint.Margin = new Thickness(8, 0, 8, 0);
-        void ShowHint() => hint.Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        input.TextChanged += (_, _) => ShowHint();
-        ShowHint();
+        var hint = Design.Placeholder(input, prompt);
         var layers = new Grid();
         layers.Children.Add(input);
         layers.Children.Add(hint);

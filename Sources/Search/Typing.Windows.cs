@@ -7,12 +7,19 @@ internal sealed partial class App
 {
     private readonly List<WeakReference<WebTyping>> webTyping = [];
 
-    internal Task AttachWebTyping(CoreWebView2 core)
+    internal async Task AttachWebTyping(CoreWebView2 core)
     {
         var target = new WebTyping(core, () => Prefs.Autocorrect);
         webTyping.RemoveAll(reference => !reference.TryGetTarget(out _));
         webTyping.Add(new(target));
-        return target.ApplyPreference();
+        // Keep the IME guard alive across preference changes, including in child frames.
+        try
+        {
+            await core.CallDevToolsProtocolMethodAsync("Page.addScriptToEvaluateOnNewDocument",
+                System.Text.Json.JsonSerializer.Serialize(new { worldName = "Search.Input", source = CompositionReturn.Script }));
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException) { }
+        await target.ApplyPreference();
     }
 
     internal Task ApplyWebTypingPreference()

@@ -73,7 +73,7 @@ internal static partial class SmokeTest
     {
         (BrowserWindow Window, Tab Pin) OpenPinPeer()
         {
-            var otherPin = new Tab { Url = pin.PinHome!, LivePinId = pin.Id };
+            var otherPin = new Tab { Url = pin.PinHome!, LivePinId = pin.LivePinId ?? pin.Id };
             otherPin.SetPin(true);
             var blank = new Tab();
             var row = new Workspace { Id = space.Id, Profile = space.Profile, Tabs = [otherPin, blank], ActiveId = blank.Id };

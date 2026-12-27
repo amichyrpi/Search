@@ -132,13 +132,14 @@ public sealed partial class ChromeExtensionPackage
         }
     }
 
+    public static bool IsManagedInstall(string root, string folder) =>
+        string.Equals(Path.GetDirectoryName(Path.GetFullPath(folder)), Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase) &&
+        ExtractedName().IsMatch(Path.GetFileName(folder));
+
     public static void RemoveInstall(string root, string folder)
     {
-        var normalizedRoot = Path.GetFullPath(root);
         var path = Path.GetFullPath(folder);
-        if (!string.Equals(Path.GetDirectoryName(path), normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
-            !ExtractedName().IsMatch(Path.GetFileName(path)) || !Directory.Exists(path) ||
-            File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+        if (!IsManagedInstall(root, path) || !Directory.Exists(path) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
             return;
         try { Directory.Delete(path, recursive: true); }
         catch (IOException) { }

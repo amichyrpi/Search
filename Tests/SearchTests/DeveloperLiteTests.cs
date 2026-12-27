@@ -7,6 +7,32 @@ namespace Search.Tests;
 public sealed class DeveloperLiteTests
 {
     [Fact]
+    public void FreshProfilesOptInAndExistingChoicesRoundTrip()
+    {
+        var fresh = Preferences.FreshInstall();
+        Assert.True(fresh.EnableDeveloperTools);
+        Assert.False(fresh.DeveloperToolsLite);
+
+        var earlier = JsonSerializer.Deserialize<Preferences>("""{"EnableDeveloperTools":false}""")!;
+        Assert.False(earlier.EnableDeveloperTools);
+        Assert.True(earlier.DeveloperToolsLite);
+
+        var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(fresh))!;
+        Assert.False(restored.DeveloperToolsLite);
+    }
+
+    [Fact]
+    public void LegacyChromiumContextChoiceDoesNotAffectOtherDeveloperPreferences()
+    {
+        var saved = JsonSerializer.Deserialize<Preferences>(
+            """{"devtools.chromiumContext":true,"devtools.lite":false,"EnableDeveloperTools":true,"inspector.dark":true}""")!;
+        Assert.True(saved.EnableDeveloperTools);
+        Assert.True(saved.InspectorDark);
+        Assert.False(saved.DeveloperToolsLite);
+        Assert.DoesNotContain("devtools.chromiumContext", JsonSerializer.Serialize(saved));
+    }
+
+    [Fact]
     public void PresetRotationUsesCssPixelsAndFitsWithoutUpscaling()
     {
         var preset = Assert.Single(LiteDevice.Presets, device => device.Name == "iPhone 16");

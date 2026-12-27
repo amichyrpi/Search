@@ -1,0 +1,319 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Windows.Automation;
+using System.Windows.Data;
+
+namespace Search.Windows;
+
+internal static partial class SmokeTest
+{
+    private static async Task ExerciseDeveloperNetwork(App app, CancellationToken token)
+    {
+        Check(app.IsTest, "The Developer Tools fixture requires a disposable smoke-test profile.");
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        lifetime.CancelAfter(TimeSpan.FromSeconds(45));
+        token = lifetime.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+        var releaseSlow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server = ServeDeveloperNetwork(listener, releaseSlow.Task, token);
+        var prefs = app.Prefs;
+        var saved = (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.PrivateTabsInSeparateWindow);
+        prefs.EnableDeveloperTools = prefs.Welcomed = true;
+        prefs.PrivateTabsInSeparateWindow = false;
+        var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
+        var window = app.OpenWindow(new WindowSession { Width = 1080, Height = 720, SpaceId = space.Id, Spaces = [space] }, show: false);
+
+        try
+        {
+            window.ShowActivated = false;
+            window.Show();
+            var regular = window.OpenTab(origin + "/developer-start");
+            var page = window.GetPage(regular);
+            await WaitFor(page, "/developer-start", token);
+            var inspector = Dock(page, InspectorTool.Network);
+            var list = Element<ListView>(inspector, "WebInspectorNetworkRequests");
+            var query = Element<TextBox>(inspector, "WebInspectorNetworkFilter");
+            var details = Element<TextBox>(inspector, "WebInspectorNetworkDetails");
+
+            await page.Execute("""
+                fetch('/developer-slow').then(response => response.text()); void 0;
+                """);
+            query.Text = "is:running /developer-slow/";
+            await Until(() => list.Items.Count == 1, "Network did not show the pending fetch.");
+            query.Text = "/developer-slow/ -is:running";
+            Check(list.Items.Count == 0, "A pending request is excluded by a negated running filter.");
+            releaseSlow.SetResult();
+            await Until(() => list.Items.Count == 1, "The pending fetch did not become a completed row.");
+            Check(NetworkCell(list.Items[0], "Size").Length > 0 && NetworkCell(list.Items[0], "Time").Length > 0,
+                "A completed fetch displays its transfer size and duration.");
+
+            await page.Execute("""
+                (async () => {
+                    const read = async (path, options) => (await fetch(path, options)).text();
+                    await read('/developer-redirect', {headers: {'X-Request-Fixture': 'bravo'}});
+                    await read('/developer-post', {method: 'POST', body: 'fixture-post-body',
+                        headers: {'Authorization': 'Bearer fixture-only', 'X-Request-Fixture': 'alpha'}});
+                    await read('/developer-cache');
+                    await read('/developer-cache', {cache: 'no-cache'});
+                    await read('/developer-fresh-cache');
+                    await read('/developer-fresh-cache');
+                    try { await read('/developer-failed'); } catch {}
+                })(); void 0;
+                """);
+            query.Text = "developer-redirect status-code:302 has-response-header:location";
+            await Until(() => list.Items.Count == 1, "Network did not show the redirect hop and its wire status.");
+            list.SelectedIndex = 0;
+            Check(details.Text.Contains("X-Hop: redirect") && !details.Text.Contains("X-Hop: final"),
+                "The redirect details contain that hop's headers.");
+            query.Text = "developer-final method:GET status-code:200 has-request-header:x-request-fixture set-cookie-name:devtools";
+            await Until(() => list.Items.Count == 1, "The final hop did not receive its own response and cookie headers.");
+            list.SelectedIndex = 0;
+            Check(details.Text.Contains("X-Hop: final") && details.Text.Contains("X-Request-Fixture: bravo") &&
+                !details.Text.Contains("X-Hop: redirect"), "The final hop shows the actual request and response headers.");
+
+            query.Text = "developer-post method:POST status-code:201 cookie-name:devtools cookie-value:fixture-cookie";
+            await Until(() => list.Items.Count == 1, "The POST did not show the cookie sent by WebView2.");
+            list.SelectedIndex = 0;
+            Check(details.Text.Contains("Authorization: Bearer fixture-only", StringComparison.OrdinalIgnoreCase) &&
+                !details.Text.Contains("fixture-post-body"), "Network shows the inspected request headers without retaining the POST payload.");
+
+            query.Text = "developer-cache status-code:304 has-response-header:x-revalidated";
+            await Until(() => list.Items.Count == 1, "The revalidated request did not show its 304 status and wire headers.");
+            list.SelectedIndex = 0;
+            Check(!details.Text.Contains("304 OK"), "A revalidated request does not combine status and text from different responses.");
+            query.Text = "developer-fresh-cache is:from-cache";
+            await Until(() => list.Items.Count == 1, "A fresh cache hit did not match the cache filter.");
+            query.Text = "developer-failed -is:running";
+            await Until(() => list.Items.Count == 1, "The failed fetch did not complete as a failed row.");
+            list.SelectedIndex = 0;
+            Check(details.Text.Contains("net::ERR_EMPTY_RESPONSE"), "The failed row shows WebView2's network error.");
+
+            query.Text = "has-request-header:x-request-fixture";
+            Check(list.Items.Count == 3, "The header filter matches both redirect hops and the POST.");
+            var invert = VisualChildren(inspector).OfType<CheckBox>().Single(box => AutomationProperties.GetName(box) == "Invert");
+            invert.IsChecked = true;
+            Check(list.Items.Cast<object>().All(row => !new[] { "developer-post", "developer-redirect", "developer-final" }
+                .Contains(NetworkCell(row, "Name"))), "Invert excludes matching rows.");
+            invert.IsChecked = false;
+            var columns = (GridView)list.View;
+            var menu = columns.ColumnHeaderContextMenu;
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            var requestHeaders = (MenuItem)menu.Items[0];
+            var headerChoice = requestHeaders.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "x-request-fixture"));
+            headerChoice.IsChecked = true;
+            headerChoice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var header = (GridViewColumnHeader)columns.Columns[^1].Header;
+            Check(Equals(header.Content, "x-request-fixture"), "The header menu adds a request-header column.");
+            header.RaiseEvent(new RoutedEventArgs(GridViewColumnHeader.ClickEvent));
+            Check(NetworkCell(list.Items[0], "x-request-fixture") == "alpha", "The header column sorts and displays wire values.");
+            header.RaiseEvent(new RoutedEventArgs(GridViewColumnHeader.ClickEvent));
+            Check(NetworkCell(list.Items[^1], "x-request-fixture") == "alpha", "Clicking the header reverses its sort.");
+
+            query.Text = "";
+            Click(inspector, "Clear network requests");
+            Check(list.Items.Count == 0 && details.Text == "", "Clear removes the Network rows and selected details.");
+            await page.Execute("fetch('/developer-before-navigation'); void 0");
+            query.Text = "developer-before-navigation status-code:200";
+            await Until(() => list.Items.Count == 1, "Network did not resume capture after Clear.");
+            Check(NetworkCell(list.Items[0], "#") == "1", "Clear restarts request numbering.");
+            query.Clear();
+
+            inspector.ShowTool(InspectorTool.Console);
+            var console = Element<ListBox>(inspector, "WebInspectorConsole");
+            var prompt = Element<TextBox>(inspector, "WebInspectorPrompt");
+            var consoleFilter = Element<TextBox>(inspector, "WebInspectorFilter");
+            Submit(prompt, "{fixture: 27, label: 'ready'}");
+            await Until(() => console.Items.Contains("{fixture: 27, label: \"ready\"}"), "Console did not preview an object literal.");
+            const string historyCommand = "await Promise.resolve('fixture-promise')";
+            Submit(prompt, historyCommand);
+            await Until(() => console.Items.Contains("fixture-promise"), "Console did not await the promise.");
+            prompt.Text = "fixture draft";
+            KeyDown(prompt, Key.Up);
+            Check(prompt.Text == historyCommand, "Console Up recalls the latest command.");
+            KeyDown(prompt, Key.Down);
+            Check(prompt.Text == "fixture draft", "Console Down restores the unsent draft.");
+            await page.Execute("console.warn('fixture-warning'); setTimeout(() => { throw new Error('fixture-async-error'); }, 0)");
+            await Until(() => console.Items.Contains("[warning] fixture-warning") &&
+                console.Items.Cast<string>().Any(line => line.StartsWith("Error: Error: fixture-async-error", StringComparison.Ordinal)),
+                "Console did not capture the page warning and uncaught error.");
+            consoleFilter.Text = "FIXTURE-WARNING";
+            Check(console.Items.Cast<string>().SequenceEqual(["[warning] fixture-warning"]), "Console filters output without regard to case.");
+            consoleFilter.Clear();
+            await page.Execute("console.clear(); console.log('fixture-after-console-clear')");
+            await Until(() => console.Items.Cast<string>().SequenceEqual(["[log] fixture-after-console-clear"]),
+                "Page-side Console Clear did not remove prior output.");
+
+            prompt.Text = "unsent fixture draft from the old document";
+            window.Navigate(origin + "/developer-document-redirect");
+            await WaitFor(page, "/developer-next-document", token);
+            Check(!console.Items.Contains("[log] fixture-after-console-clear") && prompt.Text == "",
+                "A new document clears the old console output and unsent prompt.");
+            inspector.ShowTool(InspectorTool.Network);
+            await Until(() => list.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-next-document"),
+                "Network did not retain the new document request when navigation committed.");
+            Check(list.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-document-redirect"),
+                "Network keeps the redirect chain for the new document.");
+            Check(list.Items.Cast<object>().All(row => NetworkCell(row, "Name") != "developer-before-navigation"),
+                "Network dropped the previous document's requests on navigation.");
+            await page.Execute("const frame = document.createElement('iframe'); frame.src = '/developer-frame'; document.body.append(frame); void 0");
+            await Until(() => list.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-frame" &&
+                NetworkCell(row, "Status") == "200"), "Network did not capture the iframe document.");
+            Check(list.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-next-document"),
+                "An iframe commit keeps its parent document's requests.");
+
+            var secret = window.OpenTab(origin + "/developer-private-document", isPrivate: true);
+            var secretPage = window.GetPage(secret);
+            await WaitFor(secretPage, "/developer-private-document", token);
+            Check(secretPage.Core!.Profile.IsInPrivateModeEnabled, "The private test tab uses an InPrivate WebView2 controller.");
+            var secretInspector = Dock(secretPage, InspectorTool.Console);
+            var privatePrompt = Element<TextBox>(secretInspector, "WebInspectorPrompt");
+            var privateConsole = Element<ListBox>(secretInspector, "WebInspectorConsole");
+            KeyDown(privatePrompt, Key.Up);
+            Check(privatePrompt.Text == "", "The private console cannot recall regular commands.");
+            Submit(privatePrompt, "'fixture-private-command'");
+            await Until(() => privateConsole.Items.Contains("fixture-private-command"), "The private console did not evaluate its command.");
+            await secretPage.Execute("fetch('/developer-private-fetch'); void 0");
+            secretInspector.ShowTool(InspectorTool.Network);
+            var privateList = Element<ListView>(secretInspector, "WebInspectorNetworkRequests");
+            await Until(() => privateList.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-private-fetch"),
+                "The private inspector did not capture its own request.");
+            Check(privateList.Items.Cast<object>().All(row => NetworkCell(row, "Name") != "developer-next-document"),
+                "The private Network view cannot see the regular page's request.");
+
+            window.Select(regular, focus: false);
+            Check(page.Inspector == inspector && list.Items.Cast<object>().All(row => NetworkCell(row, "Name") != "developer-private-fetch"),
+                "Returning to the regular tab keeps its own Network inspector without private traffic.");
+            inspector.ShowTool(InspectorTool.Console);
+            KeyDown(prompt, Key.Up);
+            Check(prompt.Text == historyCommand && !console.Items.Contains("fixture-private-command"),
+                "The regular console cannot recall or show private commands.");
+            window.Select(secret, focus: false);
+            Check(window.CloseWebInspector() && !secretPage.WebInspectorOpen, "Closing detaches the private inspector.");
+            var reopened = Dock(secretPage, InspectorTool.Console);
+            var reopenedPrompt = Element<TextBox>(reopened, "WebInspectorPrompt");
+            KeyDown(reopenedPrompt, Key.Up);
+            Check(reopenedPrompt.Text == "", "Reopening starts with empty private command history.");
+            reopened.ShowTool(InspectorTool.Network);
+            Check(Element<ListView>(reopened, "WebInspectorNetworkRequests").Items.Count == 0,
+                "Reopening starts with an empty private Network log.");
+
+            InspectorView Dock(TabPage target, InspectorTool tool)
+            {
+                Check(window.CanInspectPage(target), "The inspector target is the selected loopback page.");
+                var view = target.OpenWebInspector() ?? throw new InvalidOperationException("Web Inspector did not open.");
+                window.ArrangeWebInspector();
+                view.ShowTool(tool);
+                return view;
+            }
+
+            string NetworkCell(object row, string name)
+            {
+                var column = ((GridView)list.View).Columns.Single(entry => Equals(((GridViewColumnHeader)entry.Header).Content, name));
+                var cell = new TextBlock { DataContext = row };
+                cell.SetBinding(TextBlock.TextProperty, (BindingBase)column.DisplayMemberBinding);
+                return cell.Text;
+            }
+        }
+        finally
+        {
+            window.Close();
+            (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.PrivateTabsInSeparateWindow) = saved;
+            lifetime.Cancel();
+            await server;
+        }
+
+        async Task Until(Func<bool> done, string reason)
+        {
+            for (var attempt = 0; attempt < 160; attempt++)
+            {
+                if (done()) return;
+                await Task.Delay(25, token);
+            }
+            throw new InvalidOperationException(reason);
+        }
+
+        static T Element<T>(InspectorView view, string id) where T : FrameworkElement => VisualChildren(view).OfType<T>()
+            .Single(element => AutomationProperties.GetAutomationId(element) == id);
+
+        static void Click(InspectorView view, string name) => VisualChildren(view).OfType<Button>()
+            .Single(button => AutomationProperties.GetName(button) == name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        void Submit(TextBox field, string expression)
+        {
+            field.Text = expression;
+            KeyDown(field, Key.Enter);
+        }
+
+        void KeyDown(TextBox field, Key key) => field.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(window)!, Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+    }
+
+    private static async Task ServeDeveloperNetwork(TcpListener listener, Task releaseSlow, CancellationToken token)
+    {
+        var connections = new List<Task>();
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                var client = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
+                connections.Add(Respond(client));
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { await Task.WhenAll(connections).ConfigureAwait(false); }
+
+        async Task Respond(TcpClient client)
+        {
+            using (client)
+            using (var stream = client.GetStream())
+            using (var reader = new StreamReader(stream, Encoding.ASCII))
+            {
+                try
+                {
+                    var request = await reader.ReadLineAsync(token).ConfigureAwait(false);
+                    if (request?.Split(' ') is not [_, var path, _]) return;
+                    var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    while (await reader.ReadLineAsync(token).ConfigureAwait(false) is { Length: > 0 } line)
+                    {
+                        var colon = line.IndexOf(':');
+                        if (colon > 0) headers[line[..colon]] = line[(colon + 1)..].Trim();
+                    }
+                    var payload = "";
+                    if (headers.TryGetValue("Content-Length", out var length) && int.TryParse(length, out var bytes) && bytes is > 0 and <= 256)
+                    {
+                        var buffer = new char[bytes];
+                        var count = await reader.ReadBlockAsync(buffer, token).ConfigureAwait(false);
+                        payload = new string(buffer, 0, count);
+                    }
+                    if (path == "/developer-failed") return;
+                    if (path == "/developer-slow") await releaseSlow.WaitAsync(token).ConfigureAwait(false);
+
+                    var (status, extra) = path switch
+                    {
+                        "/developer-redirect" => ("302 Found", "Location: /developer-final\r\nX-Hop: redirect\r\n"),
+                        "/developer-final" => ("200 OK", "X-Hop: final\r\nSet-Cookie: devtools=fixture-cookie; Path=/; HttpOnly\r\n"),
+                        "/developer-post" => (payload == "fixture-post-body" ? "201 Created" : "400 Bad Request", ""),
+                        "/developer-cache" when headers.ContainsKey("If-None-Match") => ("304 Not Modified", "X-Revalidated: yes\r\n"),
+                        "/developer-document-redirect" => ("302 Found", "Location: /developer-next-document\r\n"),
+                        _ => ("200 OK", "")
+                    };
+                    var body = status.StartsWith("304", StringComparison.Ordinal) ? "" : "<!doctype html><title>Developer Tools fixture</title>";
+                    var cache = path switch
+                    {
+                        "/developer-cache" => "Cache-Control: no-cache\r\nETag: \"fixture\"\r\n",
+                        "/developer-fresh-cache" => "Cache-Control: max-age=600\r\n",
+                        _ => "Cache-Control: no-store\r\n"
+                    };
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nConnection: close\r\n" +
+                        $"Content-Type: text/html; charset=utf-8\r\nContent-Length: {body.Length}\r\n{cache}{extra}\r\n{body}"), token)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (IOException) { } // WebView2 may preconnect or cancel its fetch during navigation.
+            }
+        }
+    }
+}

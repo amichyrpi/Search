@@ -22,10 +22,11 @@ internal static partial class SmokeTest
         var before = (prefs.HomeBookmarks, prefs.HomeTiles, prefs.HomeTheme, prefs.HomeTuning, prefs.HomeThemeBehindSidebar,
             prefs.FloatingNewTab, prefs.NewTabsPrivate, prefs.PrivateTabsInSeparateWindow, prefs.ShowBookmarksBar,
             prefs.NewTabFieldHigh, prefs.SearchSuggestions, prefs.HomeImage, prefs.HomeColor,
-            prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover);
+            prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover, prefs.PageCard, prefs.SidebarOnRight);
         prefs.HomeImage = prefs.HomeColor = "";
         prefs.Layout = TabLayout.Sidebar;
         prefs.Sidebar = SidebarState.Full;
+        prefs.PageCard = true;
         prefs.HideSidebarUntilHover = false;
         prefs.HomeBookmarks = prefs.HomeThemeBehindSidebar = true;
         prefs.HomeTiles = prefs.NewTabsPrivate = prefs.PrivateTabsInSeparateWindow = prefs.NewTabFieldHigh = false;
@@ -68,6 +69,30 @@ internal static partial class SmokeTest
                 Check(Find("New tab field")?.Height == 62.5 && window.HomeWall() is LinearGradientBrush,
                     "The larger themed field is scaled on a gradient.");
                 Check(TintedBar(), "The Home wall lies behind the tinted sidebar.");
+                foreach (var right in new[] { false, true })
+                {
+                    prefs.SidebarOnRight = right;
+                    window.RefreshPreferences();
+                    await Layout();
+                    var sheet = VisualChildren(window).OfType<CardEdge>().Single(item =>
+                        AutomationProperties.GetAutomationId(item) == "PageCard");
+                    var frame = VisualChildren(window).OfType<Border>().Single(item =>
+                        AutomationProperties.GetAutomationId(item) == "HomeChromeTint");
+                    var corner = sheet.TranslatePoint(new Point(), frame);
+                    Check(sheet.HasCard && sheet.Child?.Clip != null && frame.Clip is { } mask &&
+                        mask.FillContains(corner + new Vector(1, 1)) &&
+                        mask.FillContains(corner + new Vector(40, -3)) &&
+                        !mask.FillContains(corner + new Vector(40, 40)),
+                        "The tinted frame surrounds the card and its rounded corners without darkening the wallpaper inside.");
+                }
+                prefs.PageCard = false;
+                window.RefreshPreferences();
+                await Layout();
+                Check(TintedBar() && !VisualChildren(window).OfType<CardEdge>().Any(item =>
+                    AutomationProperties.GetAutomationId(item) == "PageCard" && item.HasCard),
+                    "Edge to edge keeps the tinted sidebar and removes the Home card.");
+                prefs.PageCard = true;
+                prefs.SidebarOnRight = false;
                 prefs.HomeThemeBehindSidebar = false;
                 window.RefreshPreferences();
                 await Layout();
@@ -159,9 +184,38 @@ internal static partial class SmokeTest
             window.RefreshPreferences();
             await Layout();
 
-            window.FocusAddress(true);
+            restingField = Find("New tab field")!;
+            addChip = Find("Add a site")!;
+            var restAt = ((TextBlock)restingField.Content).TranslatePoint(new Point(), window);
+            var addAt = Y(addChip);
+            Check(addChip.Background == restingField.Background &&
+                (SystemParameters.HighContrast || ((Border)addChip.Content).Background == Brushes.Transparent),
+                "Add uses the resting field's fill and clarity without a second tint.");
+            Click("New tab field");
             await Layout();
             var field = AddressEditor(window);
+            var surface = VisualChildren(window).OfType<Border>().Single(border =>
+                AutomationProperties.GetAutomationId(border) == "FloatingAddressField");
+            var prompt = VisualChildren(surface).OfType<TextBlock>().Single(label => label.Text == "Enter a web address");
+            var activeAt = prompt.TranslatePoint(new Point(), window);
+            addChip = Find("Add a site")!;
+            Check(Math.Abs(activeAt.X - restAt.X) <= 1 && Math.Abs(activeAt.Y - restAt.Y) <= 1 &&
+                Math.Abs(Y(addChip) - addAt) <= 1 && addChip.Background == surface.Background,
+                "Focusing Home keeps the hint and Add in place and preserves the matching fill.");
+            Check(field.CaretBrush == field.Foreground && prompt.TranslatePoint(new Point(), field).X >
+                field.GetRectFromCharacterIndex(0).X + SystemParameters.CaretWidth,
+                "The address caret uses the text colour and leaves the first hint letter clear.");
+            Check(window.RunShortcut(Key.Escape, ModifierKeys.None), "Escape returns to the resting Home field.");
+            await Layout();
+            var composition = new TextComposition(InputManager.Current, window, "\u00e9x");
+            window.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition) { RoutedEvent = UIElement.TextInputEvent });
+            await Layout();
+            field = AddressEditor(window);
+            Check(field.IsKeyboardFocused && field.Text == composition.Text && field.Text == first.Draft &&
+                field.CaretIndex == field.Text.Length && field.SelectionLength == 0,
+                "Typing without clicking preserves the first composed text and continues at the end of the draft.");
+            field.Clear();
+            await Layout();
             Check(Find("Saved site") != null, "The empty address field shows Home sites.");
             Check(window.AddressKey(Key.Down) && window.AddressKey(Key.Up) &&
                 window.AddressKey(Key.Tab, ModifierKeys.Shift) && window.AddressKey(Key.Right) &&
@@ -275,7 +329,7 @@ internal static partial class SmokeTest
             (prefs.HomeBookmarks, prefs.HomeTiles, prefs.HomeTheme, prefs.HomeTuning, prefs.HomeThemeBehindSidebar,
                 prefs.FloatingNewTab, prefs.NewTabsPrivate, prefs.PrivateTabsInSeparateWindow, prefs.ShowBookmarksBar,
                 prefs.NewTabFieldHigh, prefs.SearchSuggestions, prefs.HomeImage, prefs.HomeColor,
-                prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover) = before;
+                prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover, prefs.PageCard, prefs.SidebarOnRight) = before;
         }
     }
 }

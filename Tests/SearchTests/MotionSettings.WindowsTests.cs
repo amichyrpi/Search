@@ -40,6 +40,7 @@ internal static partial class SmokeTest
                     prefs.SavePower = true;
                 }
             }
+            prefs.SavePower = false;
             window.ShowSettingsCategory("Appearance");
             await Idle(window, token);
             var view = VisualChildren(window).OfType<WpfSettings>().Single();
@@ -116,11 +117,15 @@ internal static partial class SmokeTest
                 "Reduce animations suppresses motion and keeps the individual choices editable and saved.");
 
             await SearchFor("low power mode");
-            Check(ById<CheckBox>(energy) is { IsChecked: true, IsEnabled: true } &&
+            var earlier = ById<CheckBox>("earlier." + energy)!;
+            Check(earlier is { IsChecked: false, IsEnabled: true } && ById<Border>(energy) != null,
+                "Searching for Low Power Mode finds both the note and the existing opt-out.");
+            Switch(earlier!, true);
+            Check(prefs.SavePower &&
                 Sleep.Wait(prefs, energySaver: true) == TimeSpan.FromMinutes(10) &&
                 Sleep.Wait(prefs, energySaver: false) == TimeSpan.FromMinutes(30),
                 "The Windows Energy Saver switch is findable by the release name and limits the sleep interval during Energy Saver.");
-            Switch(ById<CheckBox>(energy)!, false);
+            Switch(earlier!, false);
             Check(Sleep.Wait(prefs, energySaver: true) == TimeSpan.FromMinutes(30),
                 "Turning off the Energy Saver switch restores the regular sleep interval.");
 

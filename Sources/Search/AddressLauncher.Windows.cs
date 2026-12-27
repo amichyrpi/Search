@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
 using System.Windows.Data;
@@ -5,6 +7,124 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 
 namespace Search.Windows;
+
+internal static class AddressFieldMenu
+{
+    internal static void DeleteToStart(TextBox field)
+    {
+        var end = field.SelectionStart + field.SelectionLength;
+        if (end == 0) return;
+        field.Select(0, end);
+        field.SelectedText = "";
+    }
+
+    private const string InternetShortcut = "UniformResourceLocatorW";
+
+    internal static void Attach(TextBox field, Func<bool> isCurrent, Action<Uri> go, Func<IDataObject?>? read = null)
+    {
+        var menu = SearchMenu.Create();
+        var pasteAndGo = new MenuItem { Header = "Paste and Go", Visibility = Visibility.Collapsed };
+        menu.Opened += (_, _) => pasteAndGo.Visibility =
+            Target() != null ? Visibility.Visible : Visibility.Collapsed;
+        pasteAndGo.Click += (_, _) =>
+        {
+            if (Target() is { } target) go(target);
+        };
+        foreach (var command in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
+            menu.Items.Add(new MenuItem { Command = command, CommandTarget = field });
+        menu.Items.Add(pasteAndGo);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem { Command = ApplicationCommands.SelectAll, CommandTarget = field });
+        field.ContextMenu = menu;
+
+        Uri? Target()
+        {
+            if (!isCurrent() || FocusManager.GetFocusedElement(FocusManager.GetFocusScope(field)) != field)
+                return null;
+            return Address.Pasted(Read(read ?? Clipboard.GetDataObject, preferLink: true));
+        }
+    }
+
+    internal static string? Read(Func<IDataObject?> read, bool preferLink)
+    {
+        try
+        {
+            var data = read();
+            if (data == null) return null;
+            if (preferLink && ReadLink(data) is { } link) return link;
+            return data.GetData(DataFormats.UnicodeText) as string ?? ReadLink(data);
+        }
+        catch (ExternalException) { return null; }
+    }
+
+    private static string? ReadLink(IDataObject data) => data.GetData(InternetShortcut, autoConvert: false) switch
+    {
+        string address => address.TrimEnd('\0'),
+        MemoryStream bytes when bytes.Length is > 0 and <= 8192 && bytes.Length % 2 == 0 =>
+            Encoding.Unicode.GetString(bytes.ToArray()).TrimEnd('\0'),
+        _ => null
+    };
+
+    internal static DataObject? DraggedLink(Uri? address, string? title)
+    {
+        if (address is not { IsAbsoluteUri: true, Scheme: "https" or "http" } || address.Host.Length == 0) return null;
+        var url = Address.ForCopy(address);
+        var data = LinkData(address);
+        // Supply Explorer a virtual Internet Shortcut. Cancelling leaves no file
+        // or browsing record on disk, including when dragging from a private tab.
+        var contents = Encoding.ASCII.GetBytes("[InternetShortcut]\r\nURL=" + url + "\r\n");
+        var name = ShortcutName(title, address.IdnHost);
+        var descriptor = new MemoryStream();
+        using (var writer = new BinaryWriter(descriptor, Encoding.Unicode, leaveOpen: true))
+        {
+            writer.Write(1);                    // FILEGROUPDESCRIPTORW.cItems
+            writer.Write(0x04 | 0x40);          // FD_ATTRIBUTES | FD_FILESIZE
+            writer.Write(new byte[32]);         // clsid, sizel, pointl
+            writer.Write((int)FileAttributes.Normal);
+            writer.Write(new byte[24]);         // creation, access and write times
+            writer.Write(0);                    // nFileSizeHigh
+            writer.Write(contents.Length);
+            writer.Write(Encoding.Unicode.GetBytes(name.PadRight(260, '\0')));
+        }
+        descriptor.Position = 0;
+        data.SetData("FileGroupDescriptorW", descriptor, autoConvert: false);
+        data.SetData("FileContents", new MemoryStream(contents, writable: false), autoConvert: false);
+        return data;
+    }
+
+    private static string ShortcutName(string? title, string host)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var text = Address.Clean(title ?? "").Trim().TrimEnd('.', ' ');
+        if (text.Length == 0) text = host;
+        var name = new StringBuilder();
+        var bytes = 0;
+        var elements = StringInfo.GetTextElementEnumerator(text);
+        while (elements.MoveNext())
+        {
+            var part = elements.GetTextElement();
+            if (part.IndexOfAny(invalid) >= 0) part = "-";
+            bytes += Encoding.UTF8.GetByteCount(part);
+            if (bytes > 255 || name.Length + part.Length > 193) break;
+            name.Append(part);
+        }
+        var stem = name.ToString().TrimEnd('.', ' ');
+        if (stem.Length == 0) stem = "Website";
+        var first = stem.Split('.')[0].TrimEnd().ToUpperInvariant();
+        if (first is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
+            first.Length == 4 && first[..3] is "COM" or "LPT" && "0123456789¹²³".Contains(first[3]))
+            stem = "_" + stem;
+        return stem + ".url";
+    }
+
+    internal static DataObject LinkData(Uri address)
+    {
+        var url = Address.ForCopy(address);
+        var data = new DataObject(DataFormats.UnicodeText, url);
+        data.SetData(InternetShortcut, new MemoryStream(Encoding.Unicode.GetBytes(url + "\0"), writable: false));
+        return data;
+    }
+}
 
 internal sealed partial class BrowserWindow
 {
@@ -51,6 +171,7 @@ internal sealed partial class BrowserWindow
         private string address = "";
         private Point? dragFrom;
         private Tab? Target => pane ?? owner.peek?.Tab ?? owner.Active;
+        internal bool CardAtEnd => !inColumn;
 
         internal RestingAddressButton(BrowserWindow owner, bool inColumn, double height, Tab? pane)
         {
@@ -79,7 +200,7 @@ internal sealed partial class BrowserWindow
             settings = IconButton("sliders", "Site Settings", () =>
             {
                 if (pane != null) owner.FocusPane(pane);
-                owner.ShowSiteCard(pane == null ? this : owner.PaneAddressAnchor ?? this, !inColumn);
+                owner.ShowSiteCard(pane == null ? this : owner.PaneAddressAnchor ?? this);
             });
             settings.Margin = new Thickness(6, 0, 0, 0);
             DockPanel.SetDock(settings, Dock.Right);
@@ -104,16 +225,16 @@ internal sealed partial class BrowserWindow
         internal void Refresh()
         {
             var url = owner.RestAddress(Target);
-            address = url == null ? Address.Blank : Address.WithoutCredentials(url).AbsoluteUri;
+            address = url == null ? Address.Blank : Address.ForCopy(url);
             web = url?.Scheme is "http" or "https";
             siteOnly = web && !owner.Prefs.ShowFullAddress;
-            var usePill = AddressLine.Look(siteOnly, owner.Prefs.ArcSidebar, inColumn) == AddressLine.Style.Pill;
+            var usePill = AddressLine.Look(siteOnly, owner.ArcColumn, inColumn) == AddressLine.Style.Pill;
             var rest = AtRest.Of(url);
             var shown = url != null && address != Address.Blank ? Address.Displayed(url, siteOnly) : "";
             label.FontSize = siteOnly ? 13 : 12;
             Design.Use(label, Control.ForegroundProperty, shown.Length == 0 ? "Faint" :
                 siteOnly || rest?.Warns == true || owner.Prefs.HighContrastTabs ? "Ink" : "Muted");
-            label.SetText(shown.Length == 0 ? "Search or enter address" : shown, rest);
+            label.SetText(shown.Length == 0 ? "Search or enter address" : shown, rest, preserveEnd: siteOnly);
             AutomationProperties.SetHelpText(this, AutomationProperties.GetName(label));
             settings.Visibility = web ? Visibility.Visible : Visibility.Collapsed;
             ((DockPanel)labelRoom.Parent).Margin = new Thickness(10, 0, web ? 4 : 10, 0);
@@ -204,11 +325,8 @@ internal sealed partial class BrowserWindow
                 Math.Abs(at.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
             dragFrom = null;
             ReleaseMouseCapture();
-            var url = Address.WithoutCredentials(new Uri(address)).AbsoluteUri;
-            var data = new DataObject(DataFormats.UnicodeText, url);
-            using var internetShortcut = new MemoryStream(Encoding.Unicode.GetBytes(url + "\0"), writable: false);
-            data.SetData("UniformResourceLocatorW", internetShortcut);
-            DragDrop.DoDragDrop(this, data, DragDropEffects.Copy | DragDropEffects.Link);
+            if (AddressFieldMenu.DraggedLink(new Uri(address), Target?.OwnTitle) is { } data)
+                DragDrop.DoDragDrop(this, data, DragDropEffects.Copy | DragDropEffects.Link);
         }
 
         private static Button IconButton(string glyph, string title, Action run)
@@ -332,8 +450,8 @@ internal sealed partial class BrowserWindow
                 CornerRadius = new CornerRadius(3),
                 Background = new ImageBrush(cached) { Stretch = Stretch.Uniform }
             });
-        else if (kind is OfferKind.Search or OfferKind.Command)
-            mark.Children.Add(AddressMotion.Glyph(kind == OfferKind.Search ? "search" : "command", 10));
+        else if (kind is OfferKind.Search or OfferKind.Suggested or OfferKind.Command)
+            mark.Children.Add(AddressMotion.Glyph(kind == OfferKind.Command ? "command" : "search", 10));
         else if (kind is OfferKind.Blank or OfferKind.Extension or OfferKind.Searched)
         {
             var glyph = kind == OfferKind.Blank ? "return" : kind == OfferKind.Extension ?
@@ -491,7 +609,7 @@ internal sealed partial class BrowserWindow
             }
             var scale = input.FontSize / Omnibox.FieldFontSize;
             field.Height = Omnibox.FieldHeight * scale;
-            field.Padding = new Thickness(18 * scale, 0, 18 * scale, 0);
+            field.Padding = AddressFieldPadding(scale);
             if (addressOffers != null)
                 addressOffers.MaxHeight = Math.Clamp(height - y - field.Height - Omnibox.SuggestionGap - 22 -
                     (siteOffer != null ? siteButton?.ActualHeight ?? 0 : 0), 0, 330);
@@ -516,7 +634,7 @@ internal sealed partial class BrowserWindow
             sidebar.SizeChanged += Resize;
             stage.SizeChanged += Resize;
             if (siteButton != null) siteButton.SizeChanged += Resize;
-            AddressMotion.Appear(field, Prefs);
+            if (switchMode || Active?.Url != Address.Blank) AddressMotion.Appear(field, Prefs);
         };
         var site = siteButton;
         stack.Unloaded += (_, _) =>
@@ -606,6 +724,30 @@ internal sealed partial class BrowserWindow
 internal static class AddressMotion
 {
     internal static bool Animates(Preferences prefs) => !prefs.InstantMotion && SystemParameters.ClientAreaAnimation;
+
+    // Keep room for an outgoing action until the last frame. Re-entering
+    // replaces the animation and makes the action clickable immediately.
+    internal static void RevealAction(FrameworkElement element, bool show, Preferences prefs, Action<bool> reserve)
+    {
+        if (show) reserve(true);
+        element.IsHitTestVisible = show;
+        var from = element.Opacity;
+        var to = show ? 1d : 0d;
+        element.Opacity = to;
+        if (!element.IsLoaded || !Animates(prefs) || from == to)
+        {
+            element.BeginAnimation(UIElement.OpacityProperty, null);
+            if (!show) reserve(false);
+            return;
+        }
+
+        var fade = Tween(from, to);
+        if (!show) fade.Completed += (_, _) =>
+        {
+            if (!element.IsHitTestVisible) reserve(false);
+        };
+        element.BeginAnimation(UIElement.OpacityProperty, fade);
+    }
 
     internal static void Fade(UIElement element, double opacity, Preferences prefs)
     {

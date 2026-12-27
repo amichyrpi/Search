@@ -10,7 +10,7 @@ internal static class PageScripts
     internal const string BrowserSheetMarker = BrowserSheetSelector + " {}";
 
     internal static string DocumentStart(Preferences prefs, Library library, string privateHost,
-        SitePreferences? privateSite, string channel, bool peekWindow = false, bool privateBrowsing = false)
+        SitePreferences? privateSite, string channel, bool peekWindow = false)
     {
         var siteMap = privateSite is null && privateHost.Length == 0 ? library.Sites :
             privateSite is null ? new Dictionary<string, SitePreferences>() :
@@ -22,9 +22,9 @@ internal static class PageScripts
                 shield = entry.Value.BlockAds
             }),
             shield = prefs.Shield, paused = prefs.PausedShieldSites, slots = Shield.Cosmetics,
+            youtubeSlots = Shield.YouTubeCosmetics, youtubeAdFreeRequests = prefs.YouTubeAdFreeRequests,
             peek = prefs.PeekLinks, modifier = LinkModifier(prefs.PeekModifier), peekWindow,
-            split = !peekWindow && prefs.AltClickSplits,
-            globalPrivacyControl = prefs.GlobalPrivacyControl || privateBrowsing
+            split = !peekWindow && prefs.AltClickSplits
         });
         return StartWithScroll.Replace("__SEARCH_OPTIONS__", options, StringComparison.Ordinal);
     }
@@ -34,7 +34,25 @@ internal static class PageScripts
         LinkPeekKey.Alt => "altKey", LinkPeekKey.Control => "ctrlKey", _ => "shiftKey"
     };
 
+    internal static string CustomFilterStyles(Uri address, IReadOnlyList<string> selectors) => $$"""
+        (() => {
+          if (location.href !== {{JsonSerializer.Serialize(address.AbsoluteUri)}}) return;
+          const next = document.adoptedStyleSheets.filter(sheet => !sheet.__searchCustomFilters);
+          const selectors = {{JsonSerializer.Serialize(selectors)}};
+          if (selectors.length) {
+            const sheet = new CSSStyleSheet();
+            sheet.__searchCustomFilters = true;
+            for (const selector of selectors) {
+              try { sheet.insertRule(selector + '{display:none!important}', sheet.cssRules.length); } catch {}
+            }
+            next.push(sheet);
+          }
+          document.adoptedStyleSheets = next;
+        })()
+        """;
+
     private static readonly string StartWithScroll = Start.Replace("__SEARCH_BROWSER_SHEET__", BrowserSheetMarker, StringComparison.Ordinal)
+        .Replace("__SEARCH_YOUTUBE_SHIELD__", WebShield.YouTubePlayer, StringComparison.Ordinal)
         .Replace("__SEARCH_KEPT_SCROLL__", KeptScroll.Script, StringComparison.Ordinal)
         .Replace("__SEARCH_READING_PROGRESS__", ReadingProgress, StringComparison.Ordinal)
         .Replace("__SEARCH_POPUP_GESTURE__", PopupGestureRelay.Script, StringComparison.Ordinal);
@@ -88,23 +106,32 @@ internal static class PageScripts
         (() => {
           "use strict";
           const config = __SEARCH_OPTIONS__;
-          const webDocument = /^https?:$/.test(location.protocol);
-          // WebView2 can run document-start scripts before an iframe's URL leaves about:blank.
-          if (config.globalPrivacyControl && (webDocument || location.href === 'about:blank')) {
-            Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true, configurable: true });
-          }
-          if (!webDocument || window !== window.top) return;
+          if (!/^https?:$/.test(location.protocol)) return;
           const host = location.hostname.toLowerCase();
+          const mainFrame = window === window.top;
+          function shieldEnabled(siteHost) {
+            const cleanHost = siteHost.replace(/^\.+|\.+$/g, '');
+            const paused = config.paused.some(s => s === cleanHost || (s.includes('.') && cleanHost.endsWith('.' + s)));
+            const site = Object.hasOwn(config.sites, siteHost) ? config.sites[siteHost] : null;
+            return !paused && (site?.shield ?? config.shield);
+          }
+          const youtubeHosts = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com',
+            'youtube-nocookie.com', 'www.youtube-nocookie.com'];
+          if (youtubeHosts.includes(host)) {
+            const outerOrigin = location.ancestorOrigins[location.ancestorOrigins.length - 1];
+            const topHost = mainFrame ? host : /^https?:\/\//.test(outerOrigin) ? new URL(outerOrigin).hostname : null;
+            if (topHost && shieldEnabled(topHost)) {
+              __SEARCH_YOUTUBE_SHIELD__
+            }
+          }
+          if (!mainFrame) return;
           __SEARCH_KEPT_SCROLL__
-          const site = Object.hasOwn(config.sites, host) ? config.sites[host] : {};
           const sheet = new CSSStyleSheet();
           sheet.insertRule('__SEARCH_BROWSER_SHEET__');
           const hide = selector => {
             try { sheet.insertRule(selector + '{display:none!important}', sheet.cssRules.length); } catch { }
           };
-          const cleanHost = host.replace(/^\.+|\.+$/g, '');
-          const paused = config.paused.some(s => s === cleanHost || (s.includes('.') && cleanHost.endsWith('.' + s)));
-          if (!paused && (site.shield ?? config.shield)) {
+          if (shieldEnabled(host)) {
             for (const selector of config.slots) hide(selector);
             const matches = domain => host === domain || host.endsWith('.' + domain);
             if (matches('reddit.com')) hide('shreddit-ad-post, shreddit-comments-page-ad, shreddit-sidebar-ad, shreddit-dynamic-ad-link, comment-tree-ad, .promotedlink');
@@ -114,6 +141,7 @@ internal static class PageScripts
             if (matches('cnn.com')) hide('.ad-slot-header__wrapper');
             if (matches('albumoftheyear.org')) hide('.headerAd, .homePageAdSquare');
             if (matches('soundcloud.com')) hide('.bannerAd');
+            if (matches('youtube.com')) for (const selector of config.youtubeSlots) hide(selector);
           }
           document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
           const send = chrome.webview.postMessage.bind(chrome.webview);

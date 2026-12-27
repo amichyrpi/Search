@@ -11,11 +11,11 @@ internal static partial class SmokeTest
         Check(label.FontFamily == Design.SmallText && field.FontFamily == label.FontFamily &&
             pill.FontFamily == label.FontFamily && ((TextBlock)pill.Content).FontFamily == label.FontFamily &&
             heading.FontFamily == Design.DisplayText && Design.Icon("\uE700").FontFamily == Design.Symbols,
-            "The field, button, small label and heading use the matching optical sizes and leave symbols alone.");
+            "The field, button, small label and heading use the same UI family and leave symbols alone.");
         var normal = Face(label.FontFamily, FontWeights.Regular);
         var title = Face(heading.FontFamily, FontWeights.Bold);
-        Check(normal.Weight == FontWeights.Regular && normal.FamilyNames.Values.Any(n => n is "SF Pro Text" or "SF Pro" or "Segoe UI") &&
-            title.FamilyNames.Values.Any(n => n is "SF Pro Display" or "SF Pro Text" or "SF Pro" or "Segoe UI"),
+        Check(normal.Weight == FontWeights.Regular && label.FontFamily == heading.FontFamily &&
+            normal.FamilyNames.Values.Contains("Segoe UI") && title.FamilyNames.Values.Contains("Segoe UI"),
             "Chrome fonts resolve to installed faces without packaged font resources.");
 
         static GlyphTypeface Face(FontFamily family, FontWeight weight)

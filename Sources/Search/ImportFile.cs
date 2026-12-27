@@ -65,7 +65,13 @@ public static class ImportFile
         catch (Exception error) when (Unreadable(error)) { return null; }
     }
 
-    public static IReadOnlyList<Bookmark> BrowserBookmarks(string path)
+    public static IReadOnlyList<Bookmark> BrowserBookmarks(string path) =>
+        Library.Pages(BrowserBookmarkTree(path)).ToArray();
+
+    public static IReadOnlyList<BookmarkNode> BrowserBookmarkTree(string path)
+        => ReadBrowserBookmarks(path).Nodes;
+
+    internal static (IReadOnlyList<BookmarkNode> Nodes, bool Complete) ReadBrowserBookmarks(string path)
     {
         var extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension is ".sqlite" or ".db") return WithDatabase(path, GeckoBookmarks);
@@ -73,60 +79,102 @@ public static class ImportFile
         var roots = ImportArc.Get(document.RootElement, "roots");
         if (roots.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Choose the Bookmarks file from a Chromium profile or Firefox's places.sqlite.");
-        var results = new List<Bookmark>();
-        void Walk(JsonElement folder, string prefix, int depth)
+        var root = new BookmarkNode("", "");
+        var keys = new Library.FolderKeys();
+        var seen = 0;
+        var recognized = false;
+        var complete = true;
+        void Walk(JsonElement folder, BookmarkNode parent, int depth)
         {
-            if (depth >= 64) return;
-            foreach (var child in ImportArc.Array(ImportArc.Get(folder, "children")))
+            var children = ImportArc.Get(folder, "children");
+            if (children.ValueKind != JsonValueKind.Array) complete = false;
+            foreach (var child in ImportArc.Array(children))
             {
-                if (results.Count >= 200000) return;
+                if (++seen > 200000) { complete = false; return; }
                 var name = ImportArc.Text(child, "name");
                 switch (ImportArc.Text(child, "type"))
                 {
                     case "folder":
-                        Walk(child, Join(prefix, name), depth + 1);
+                        var target = depth < Library.FolderDepth ? BrowserFolder(parent, name, keys) : parent;
+                        Walk(child, target, depth + 1);
                         break;
                     case "url":
-                        if (ImportArc.Page(ImportArc.Text(child, "url", 32768)) is { } url)
-                            results.Add(new Bookmark(name ?? url.IdnHost, url.AbsoluteUri, prefix));
+                        if (BrowserBookmarkPage(ImportArc.Text(child, "url", 32768), ref complete) is { } url)
+                            parent.Items.Add(BookmarkNode.Page(new Bookmark(name ?? url.IdnHost, url.AbsoluteUri, parent.Path)));
+                        break;
+                    default:
+                        complete = false;
                         break;
                 }
             }
         }
-        Walk(ImportArc.Get(roots, "bookmark_bar"), "", 0);
-        Walk(ImportArc.Get(roots, "other"), "Other", 0);
-        Walk(ImportArc.Get(roots, "synced"), "Mobile", 0);
-        return results;
+        foreach (var (name, label) in new[] { ("bookmark_bar", ""), ("other", "Other"), ("synced", "Mobile") })
+        {
+            if (!roots.TryGetProperty(name, out var item)) continue;
+            recognized = true;
+            var folder = label.Length == 0 ? root : BrowserFolder(root, label, keys);
+            Walk(item, folder, folder == root ? 0 : 1);
+            if (folder != root && folder.Children.Count == 0) root.Items.Remove(folder);
+        }
+        return (root.Children, recognized && complete);
     }
 
-    private static string Join(string parent, string? name) =>
-        (parent.Length > 0 ? parent + " / " : "") + (name ?? "Folder");
+    private static BookmarkNode BrowserFolder(BookmarkNode parent, string? name, Library.FolderKeys keys)
+    {
+        var label = Library.FolderName(name ?? "");
+        if (label.Length == 0) label = "Folder";
+        var folder = new BookmarkNode(label, keys.Claim(parent.Path, label));
+        parent.Items.Add(folder);
+        return folder;
+    }
 
-    private static IReadOnlyList<Bookmark> GeckoBookmarks(Database database)
+    private static Uri? BrowserBookmarkPage(string? address, ref bool complete)
+    {
+        var page = ImportArc.Page(address);
+        // A valid non-web bookmark is deliberately outside this import. A malformed
+        // bookmark means the file cannot establish what should be withdrawn.
+        if (page == null && (!Uri.TryCreate(address, UriKind.Absolute, out var other) || other.Scheme is "http" or "https"))
+            complete = false;
+        return page;
+    }
+
+    private static (IReadOnlyList<BookmarkNode> Nodes, bool Complete) GeckoBookmarks(Database database)
     {
         var items = database.Rows("""
             SELECT b.id, b.type, b.parent, b.title, p.url, b.guid
             FROM moz_bookmarks b LEFT JOIN moz_places p ON b.fk = p.id
-            WHERE b.type IN (1, 2) ORDER BY b.position ASC LIMIT 200000
+            WHERE b.type IN (1, 2) ORDER BY b.position ASC LIMIT 200001
             """);
-        var children = items.ToLookup(row => row.Integer("parent"));
+        var children = items.Take(200000).ToLookup(row => row.Integer("parent"));
         var folders = new HashSet<long>();
-        var results = new List<Bookmark>();
-        void Walk(long folder, string prefix, int depth)
+        var root = new BookmarkNode("", "");
+        var keys = new Library.FolderKeys();
+        var recognized = false;
+        var complete = items.Count <= 200000;
+        void Walk(long folder, BookmarkNode parent, int depth)
         {
-            if (depth >= 64 || !folders.Add(folder)) return;
+            if (depth > Library.FolderDepth || !folders.Add(folder)) return;
             foreach (var row in children[folder])
             {
                 var name = ImportArc.Named(row["title"]);
                 if (row.Integer("type") == 2 && row["guid"] != "tags________")
-                    Walk(row.Integer("id"), Join(prefix, name), depth + 1);
-                else if (row.Integer("type") == 1 && ImportArc.Page(row["url"]) is { } url)
-                    results.Add(new Bookmark(name ?? url.IdnHost, url.AbsoluteUri, prefix));
+                {
+                    if (depth >= Library.FolderDepth || folders.Contains(row.Integer("id"))) complete = false;
+                    else Walk(row.Integer("id"), BrowserFolder(parent, name, keys), depth + 1);
+                }
+                else if (row.Integer("type") == 1 && BrowserBookmarkPage(row["url"], ref complete) is { } url)
+                    parent.Items.Add(BookmarkNode.Page(new Bookmark(name ?? url.IdnHost, url.AbsoluteUri, parent.Path)));
             }
         }
         foreach (var (guid, name) in new[] { ("toolbar_____", ""), ("menu________", ""), ("unfiled_____", "Other"), ("mobile______", "Mobile") })
-            if (items.FirstOrDefault(row => row["guid"] == guid) is { } root) Walk(root.Integer("id"), name, 0);
-        return results;
+        {
+            if (items.Take(200000).FirstOrDefault(row => row["guid"] == guid) is not { } browserRoot) continue;
+            recognized = true;
+            var target = name.Length == 0 ? root : BrowserFolder(root, name, keys);
+            Walk(browserRoot.Integer("id"), target, name.Length == 0 ? 0 : 1);
+            if (target != root && target.Children.Count == 0) root.Items.Remove(target);
+        }
+        return (root.Children, recognized && complete);
     }
 
     public static int MergeBookmarks(IReadOnlyList<Bookmark> imported, List<Bookmark> bookmarks)
@@ -148,7 +196,11 @@ public static class ImportFile
             var copy = Path.Combine(folder.FullName, "places.sqlite");
             foreach (var suffix in new[] { "", "-wal", "-shm" })
             {
-                if (suffix.Length != 0 && !File.Exists(path + suffix)) continue;
+                if (suffix.Length != 0)
+                {
+                    try { _ = File.GetAttributes(path + suffix); }
+                    catch (FileNotFoundException) { continue; }
+                }
                 using var input = Open(path + suffix, 2L << 30);
                 using var target = new FileStream(copy + suffix, FileMode.CreateNew, FileAccess.Write);
                 var remaining = input.Length;
@@ -209,6 +261,16 @@ public static class ImportFile
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport(Sqlite, CallingConvention = CallingConvention.Cdecl)]
         private static extern int sqlite3_column_bytes(nint statement, int index);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Sqlite, CallingConvention = CallingConvention.Cdecl)]
+        private static extern nint sqlite3_column_blob(nint statement, int index);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Sqlite, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int sqlite3_bind_text(nint statement, int index,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string value, int size, nint destroy);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Sqlite, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int sqlite3_reset(nint statement);
 
         private readonly nint database;
         private int budget = SessionLimit;
@@ -285,6 +347,37 @@ public static class ImportFile
                 return output;
             }
             finally { sqlite3_finalize(statement); }
+        }
+
+        internal List<byte[]?> Blobs(string sql, IEnumerable<(string Exact, string Root)> keys, int maximumBytes)
+        {
+            if (sqlite3_prepare_v2(database, sql, -1, out var statement, 0) != 0)
+                throw new InvalidDataException("This database does not contain the expected browser tables.");
+            try
+            {
+                var blobs = new List<byte[]?>();
+                foreach (var (exact, root) in keys)
+                    blobs.Add(Find(exact) ?? (exact != root ? Find(root) : null));
+                return blobs;
+            }
+            finally { sqlite3_finalize(statement); }
+
+            byte[]? Find(string key)
+            {
+                if (maximumBytes <= 0) return null;
+                if (sqlite3_reset(statement) != 0 || sqlite3_bind_text(statement, 1, key, -1, -1) != 0)
+                    throw new InvalidDataException("The browser database lookup could not be prepared.");
+                var step = sqlite3_step(statement);
+                if (step == Done) return null;
+                if (step != Row) throw new InvalidDataException("The browser database lookup could not be read.");
+                var raw = sqlite3_column_blob(statement, 0);
+                var size = sqlite3_column_bytes(statement, 0);
+                if (raw == 0 || size == 0 || size > maximumBytes) return null;
+                var bytes = new byte[size];
+                Marshal.Copy(raw, bytes, 0, size);
+                maximumBytes -= size;
+                return bytes;
+            }
         }
     }
 }

@@ -105,12 +105,21 @@ internal static partial class SmokeTest
             "The Downloads tab is omitted from session restoration.");
         await Poll(() => VisualChildren(window).OfType<TextBlock>().FirstOrDefault(text => text.Text.Contains("/s")),
             token, "The active row did not display its live transfer speed.");
-        var pause = VisualChildren(window).OfType<Button>().Single(button => button.IsVisible && AutomationProperties.GetName(button) == "Pause");
-        Check(pause.Content is TextBlock glyph && glyph.FontFamily == Design.Symbols,
-            "The icon setting uses a glyph and keeps the Pause automation name.");
+        Button TransferButton(string name) => VisualChildren(window).OfType<DownloadsPanel>().SelectMany(list =>
+            VisualChildren(list).OfType<Button>()).Single(button => button.IsVisible && AutomationProperties.GetName(button) == name);
+        Check(TransferButton("Pause").Content is TextBlock { Text: "Pause" } &&
+            TransferButton("Cancel").Content is TextBlock { Text: "Cancel" },
+            "The icon setting leaves Pause and Cancel as words while the download is running.");
         Invoke(window, "Pause");
         await Poll(() => transfer.IsPaused ? transfer : null, token, "Pausing did not leave the live download paused.");
         Check(transfer.CanResume, "The paused transfer is resumable.");
+        await Idle(window, token);
+        var resume = TransferButton("Resume");
+        Check(resume.Content is FrameworkElement { Width: 12, Height: 12 } && resume.Width == 24 &&
+            resume.Parent is WrapPanel pausedActions && DockPanel.GetDock(pausedActions) == Dock.Right &&
+            pausedActions.Children.OfType<Button>().Any(button => AutomationProperties.GetName(button) == "Remove" &&
+                button.Content is FrameworkElement { Width: 12, Height: 12 }),
+            "Paused downloads show accessible Resume and Remove symbols beside the filename.");
         app.ClearHistory(window.CurrentProfile);
         Check(transfer.Record.Url == "" && window.Library.Downloads.All(item => item.Url == ""),
             "Clearing history removes addresses from saved and paused transfers.");

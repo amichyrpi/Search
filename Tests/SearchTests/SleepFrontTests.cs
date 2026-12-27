@@ -10,6 +10,9 @@ internal static partial class SmokeTest
         var prefs = app.Prefs;
         var previous = (prefs.SleepTabs, prefs.SleepAfterMinutes, prefs.SavePower, prefs.CloseAfterHours,
             prefs.KeepsSitesAwake, prefs.AwakeSites, prefs.SiteNotifications);
+        const string sleepCommand = "tabs.sleep";
+        var priorShortcut = prefs.Shortcuts.GetValueOrDefault(sleepCommand);
+        prefs.Shortcuts.Remove(sleepCommand);
         prefs.SleepTabs = true;
         prefs.SleepAfterMinutes = 120;
         prefs.SavePower = prefs.KeepsSitesAwake = prefs.SiteNotifications = true;
@@ -50,9 +53,15 @@ internal static partial class SmokeTest
                 front.Pinned = false;
                 front.LetGo = null;
             }
-            var reason = await window.PutToSleep(front, manual: true, leaveFront: true);
-            Check(reason == null && window.Active == before && core.IsSuspended && space.Tabs.Contains(front),
-                "Put Tab to Sleep should leave the front page for the previous one. " + reason);
+            var command = window.Shortcuts.Single(item => item.Id == sleepCommand);
+            Check(command.Title == "Put Tab to Sleep" && command.Key == Key.None && command.Default == "",
+                "Put Tab to Sleep starts without a shortcut.");
+            prefs.Shortcuts[sleepCommand] = "Ctrl+Shift+F9";
+            Check(window.RunShortcut(Key.F9, ModifierKeys.Control | ModifierKeys.Shift),
+                "The assigned Windows shortcut invokes Put Tab to Sleep.");
+            await Poll(() => core.IsSuspended ? page : null, token, "The shortcut did not suspend the front page.");
+            Check(window.Active == before && space.Tabs.Contains(front),
+                "The shortcut leaves the front page for the previous one and keeps its tab row.");
             Check(await window.TabMemory(front) == null && core.IsSuspended, "Hover cannot wake a sleeping page.");
             window.Select(front);
             await Idle(window, token);
@@ -95,6 +104,16 @@ internal static partial class SmokeTest
             Check(declined == "cancelled" && window.Active == front && !core.IsSuspended,
                 "Declining the sleep warning leaves the draft in front. " + declined);
 
+            window.ConfirmDraftSleepForTest = () => true;
+            Check(window.RunShortcut(Key.F9, ModifierKeys.Control | ModifierKeys.Shift),
+                "The assigned sleep command can request confirmation for the draft.");
+            await Poll(() => core.IsSuspended ? page : null, token, "Approving the draft warning should suspend the page.");
+            Check(window.Active == before, "The confirmed command returns to the preceding tab.");
+            window.Select(front);
+            await Idle(window, token);
+            Check(await page.Execute("document.getElementById('draft').value") == "\"keep this draft\"",
+                "The same draft is available when the approved tab wakes.");
+
             window.Select(before);
             await Idle(window, token);
             var age = DateTimeOffset.UtcNow.AddDays(-2);
@@ -136,11 +155,17 @@ internal static partial class SmokeTest
         }
         finally
         {
+            if (priorShortcut == null) prefs.Shortcuts.Remove(sleepCommand);
+            else prefs.Shortcuts[sleepCommand] = priorShortcut;
             (prefs.SleepTabs, prefs.SleepAfterMinutes, prefs.SavePower, prefs.CloseAfterHours,
                 prefs.KeepsSitesAwake, prefs.AwakeSites, prefs.SiteNotifications) = previous;
             app.Fetches.ForgetFolder(space.Id);
             window.CloseRequested();
         }
         await ExerciseSleepActivity(app, origin, token);
+        await ExerciseParkedPinSleep(app, origin, token);
+        await ExerciseTypedSleep(app, origin, token);
+        await ExerciseSleepingWindows(app, origin, token);
+        await ExerciseHiddenSleep(app, origin, token);
     }
 }

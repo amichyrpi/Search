@@ -48,6 +48,7 @@ internal sealed partial class App
 
     internal void FromLauncher(string profile, string url)
     {
+        if (IsRetiredProfile(profile)) return;
         if (!Address.IsInternal(url) && Prefs.LauncherLittle)
         {
             OpenLittle(url, profile);
@@ -74,6 +75,7 @@ internal sealed class Launcher : Window
     private const double ScreenInset = .18;
     private readonly App app;
     private readonly string profile;
+    internal string Profile => profile;
     private readonly Library? visitLibrary;
     private readonly nint previous;
     private readonly uint previousProcess;
@@ -83,10 +85,8 @@ internal sealed class Launcher : Window
         Focusable = false, IsTabStop = false
     };
     private readonly TextBox input;
-    private readonly TextBlock placeholder;
     private readonly Border field;
     private readonly Border list;
-    private readonly MenuItem pasteAndGo;
     private readonly TranslateTransform shake = new();
     private readonly record struct Offer(string Preview, Action Choose);
     private static readonly Lazy<ControlTemplate> RowFace = new(MakeRowFace);
@@ -168,9 +168,8 @@ internal sealed class Launcher : Window
             input.SelectionTextBrush = SystemColors.HighlightTextBrush;
         }
         else Design.Use(input, TextBox.SelectionBrushProperty, "Ink");
-        placeholder = Design.Text("Search or enter a web address", "Ink", input.FontSize);
+        var placeholder = Design.Placeholder(input, "Search or enter a web address", "Ink");
         placeholder.Opacity = SystemParameters.HighContrast ? 1 : .3;
-        placeholder.IsHitTestVisible = false;
         var line = new Grid { ClipToBounds = true, Height = 22 };
         line.Children.Add(input);
         line.Children.Add(placeholder);
@@ -189,19 +188,7 @@ internal sealed class Launcher : Window
         AutomationProperties.SetAutomationId(list, "LauncherSuggestions");
         panel.Children.Add(list);
 
-        pasteAndGo = new MenuItem { Header = "Paste and Go" };
-        pasteAndGo.Click += (_, _) =>
-        {
-            if (ClipboardTarget() is { } target) Go(target.AbsoluteUri);
-        };
-        var menu = SearchMenu.Create();
-        foreach (var command in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
-            menu.Items.Add(new MenuItem { Command = command, CommandTarget = input });
-        menu.Items.Add(pasteAndGo);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(new MenuItem { Command = ApplicationCommands.SelectAll, CommandTarget = input });
-        input.ContextMenu = menu;
-        input.ContextMenuOpening += (_, _) => pasteAndGo.IsEnabled = ClipboardTarget() != null;
+        AddressFieldMenu.Attach(input, () => !closing && IsActive, target => Go(Address.ForCopy(target)));
         input.TextChanged += (_, _) =>
         {
             if (syncing) return;
@@ -239,19 +226,13 @@ internal sealed class Launcher : Window
         };
         Deactivated += (_, _) =>
         {
-            if (!closing && !menu.IsOpen) Dismiss(false);
+            if (!closing && input.ContextMenu.IsOpen == false) Dismiss(false);
         };
         Closing += (_, _) => closing = true;
         Type(draft);
     }
 
     internal void RefreshLook() => Design.Apply(this, app.Prefs.Look);
-
-    private static Uri? ClipboardTarget()
-    {
-        try { return Address.TryNavigate(Clipboard.GetText(), out var target) ? target : null; }
-        catch (COMException) { return null; }
-    }
 
     internal void Type(string text)
     {
@@ -268,7 +249,6 @@ internal sealed class Launcher : Window
         var old = input.Text;
         var caret = input.CaretIndex;
         var completed = Completed;
-        placeholder.Visibility = completed.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (completed == old) return;
         syncing = true;
         try
@@ -300,7 +280,7 @@ internal sealed class Launcher : Window
         }
         rows.Items.Clear();
         var exact = app.Prefs.AddressBarCommands ? AddressCommands.Exact(typed, app.Prefs.UsesSpaces) : null;
-        if (exact != null) Add(exact.Title, "", new(typed, () => Run(exact.Id)), "command");
+        if (exact != null) Add(exact.Title, "", new(typed, () => Run(exact)), "command");
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var terms = Fuzzy.Words(typed.Trim());
         foreach (var (window, tab) in app.VisibleTabs(profile)
@@ -326,10 +306,15 @@ internal sealed class Launcher : Window
             rows.SelectedIndex = 0;
             pickedByTyping = true;
         }
-        if (!isAddress) Add(typed, app.Prefs.Engine.Name, new(typed, SubmitWords), "search",
-            url: SearchEngine.Expand(app.Prefs.Engine.Template, typed)?.AbsoluteUri);
+        if (!isAddress)
+        {
+            var keyword = Keyword.Match(typed.Trim(), Library.SiteSearches);
+            var name = keyword is { } site ? SiteSearch.BareHost(site.Template) ?? site.Template : app.Prefs.Engine.Name;
+            var url = SearchEngine.Expand(keyword?.Template ?? app.Prefs.Engine.Template, keyword?.Words ?? typed);
+            Add(typed, name, new(typed, SubmitWords), "search", url: url?.AbsoluteUri);
+        }
         if (app.Prefs.AddressBarCommands && AddressCommands.Near(typed, app.Prefs.UsesSpaces) is { } near)
-            Add(near.Title, "", new(near.Title, () => Run(near.Id)), "command");
+            Add(near.Title, "", new(near.Title, () => Run(near)), "command");
         SetListVisible(rows.Items.Count != 0);
 
         static string Editable(string address) => Uri.TryCreate(address, UriKind.Absolute, out var uri)
@@ -472,6 +457,11 @@ internal sealed class Launcher : Window
             Type(typed);
             deleting = true;
         }
+        if (key == Key.Back && modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            AddressFieldMenu.DeleteToStart(input);
+            return true;
+        }
         if (key != Key.Enter) return false;
         if (string.IsNullOrWhiteSpace(typed)) return true;
         if (modifiers == ModifierKeys.Shift && app.Prefs.AlternateSearchEngine is { } shift)
@@ -480,7 +470,7 @@ internal sealed class Launcher : Window
             else RefuseSearch();
         }
         else if (rows.SelectedItem is ListBoxItem { Tag: Offer row }) row.Choose();
-        else if (app.Prefs.AddressBarCommands && AddressCommands.Exact(typed, app.Prefs.UsesSpaces) is { } exact) Run(exact.Id);
+        else if (app.Prefs.AddressBarCommands && AddressCommands.Exact(typed, app.Prefs.UsesSpaces) is { } exact) Run(exact);
         else if (FinishedPlace is { } finished) Go(finished);
         else SubmitWords();
         return true;
@@ -519,10 +509,10 @@ internal sealed class Launcher : Window
         else Go(app.Prefs.Engine.Search(value).AbsoluteUri);
     }
 
-    private void Run(string command)
+    private void Run(AddressCommands.Alias command)
     {
         Finish();
-        app.RegularWindow(profile).ExecuteCommand(command);
+        if (!app.IsRetiredProfile(profile)) app.RegularWindow(profile).ExecuteAddressAlias(command);
     }
 
     private void Go(string url)

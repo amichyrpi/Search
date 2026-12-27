@@ -93,6 +93,22 @@ public sealed class CaptureGeometryTests
         Assert.Equal(7.5, plan.OutputHeight / plan.OutputWidth, 6);
     }
 
+    [Theory]
+    [InlineData(24_000, false)]
+    [InlineData(24_001, true)]
+    public void WholePageCropUsesTheDocumentHeightAtPageZoom(double height, bool cropped)
+    {
+        var metrics = new CaptureMetrics(800, height, ScrollX: .25, ScrollY: 123.25,
+            OffsetX: .5, OffsetY: 2.5, Scale: 1.4);
+        var plan = CaptureGeometry.Plan(CaptureKind.Page, default, metrics, zoom: 1.25, backing: 1)!.Value;
+
+        Assert.Equal(cropped, plan.Cropped);
+        Assert.Equal(new CaptureRect(0, 0, 800, 24_000), plan.Document);
+        Assert.Equal(1000, plan.OutputWidth);
+        Assert.Equal(30_000, plan.OutputHeight);
+        Assert.Equal(1, plan.ClipScale);
+    }
+
     [Fact]
     public void EmptyDocumentFallsBackToTheReportedArea()
     {

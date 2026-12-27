@@ -6,6 +6,51 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseSharedSignInsEntryPoint(BrowserWindow window, string site, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        window.OpenTab(Address.Settings);
+        var settings = await Poll(() => VisualChildren(window).OfType<WpfSettings>().SingleOrDefault(view => view.IsVisible),
+            limit.Token, "The fixture opens Settings in the current space.");
+        var search = SignInElements(settings).OfType<Border>().Single(element =>
+            AutomationProperties.GetAutomationId(element) == "SettingsSearch");
+        SignInElements(search).OfType<TextBox>().Single().Text = "signins.manage";
+        var manage = await Poll(() => SignInElements(settings).OfType<Button>().SingleOrDefault(button =>
+            AutomationProperties.GetAutomationId(button) == "signins.manage"), limit.Token,
+            "Settings search finds the Shared sign-ins action.");
+        Invoke(manage);
+        var dialog = await Poll(() => window.OwnedWindows.OfType<Window>().SingleOrDefault(child =>
+            child.IsVisible && child.Content is SharedSignInsSettings), limit.Token,
+            "The Settings action opens sign-in management for the visible profile.");
+        try
+        {
+            var toggle = await Poll(() => SignInElements(dialog).OfType<CheckBox>().SingleOrDefault(control =>
+                AutomationProperties.GetName(control) == $"Share sign-in for {site} across spaces"), limit.Token,
+                "The management dialog lists the synthetic shared site.");
+            Check(toggle.IsChecked == true, "The management dialog reflects the saved choice.");
+            _ = dialog.Dispatcher.BeginInvoke(() => ((IToggleProvider)new CheckBoxAutomationPeer(toggle)).Toggle());
+            var prompt = await Poll(() => dialog.OwnedWindows.OfType<Window>().SingleOrDefault(child => child.IsVisible),
+                limit.Token, "Disabling sharing offers the release's two actions.");
+            try
+            {
+                var choices = SignInElements(prompt).OfType<Button>().Select(AutomationProperties.GetName).ToArray();
+                Check(choices.SequenceEqual(["Cancel", "Stop Sharing", "Separate Spaces"]) &&
+                    SignInElements(prompt).OfType<TextBlock>().Any(label => label.Text.Contains("Studio", StringComparison.Ordinal)),
+                    "The prompt names the keeper and offers Stop Sharing and Separate Spaces.");
+                Invoke(SignInElements(prompt).OfType<Button>().Single(button => button.IsCancel));
+                await Poll(() => !prompt.IsVisible ? dialog : null, limit.Token, "Cancel closes the confirmation.");
+            }
+            finally { if (prompt.IsVisible) prompt.Close(); }
+            Check((await window.SignInSitesAsync()).Single(row => row.Site == site).Shared,
+                "Canceling separation leaves the sharing choice in place.");
+        }
+        finally { if (dialog.IsVisible) dialog.Close(); }
+
+        static void Invoke(Button button) =>
+            ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+    }
+
     internal static async Task ExerciseSharedSignInsSettings(App app, CancellationToken token)
     {
         const string alpha = "alpha.example";
@@ -21,10 +66,11 @@ internal static partial class SmokeTest
             new("invisible.example", 0, [], false)
         ];
         var asked = new List<(string Site, bool Share)>();
-        var saved = new List<(string Site, bool Share)>();
+        var saved = new List<(string Site, SignInChange Change)>();
         var approve = false;
         var reads = 0;
         var failRead = false;
+        string? keepStore = null;
         TaskCompletionSource<bool>? pendingSave = null;
         var view = new SharedSignInsSettings(
             () =>
@@ -32,12 +78,16 @@ internal static partial class SmokeTest
                 reads++;
                 return failRead ? Task.FromException<IReadOnlyList<SignInSite>>(new IOException()) : Task.FromResult(data);
             },
-            (site, share) => { asked.Add((site, share)); return approve; },
-            async (site, share) =>
+            (site, share) =>
             {
-                saved.Add((site, share));
+                asked.Add((site, share));
+                return Task.FromResult<SignInChange?>(approve ? new(share, keepStore) : null);
+            },
+            async (site, change) =>
+            {
+                saved.Add((site, change));
                 if (pendingSave != null && !await pendingSave.Task.WaitAsync(token)) return false;
-                data = data.Select(item => item.Site == site ? item with { Shared = share } : item).ToArray();
+                data = data.Select(item => item.Site == site ? item with { Shared = change.Share } : item).ToArray();
                 return true;
             }, () => { });
 
@@ -83,7 +133,7 @@ internal static partial class SmokeTest
         approve = true;
         pendingSave = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Toggle(SwitchFor(alpha));
-        Check(saved.SequenceEqual(new[] { (alpha, true) }) && SwitchFor(alpha).IsChecked == false && !SwitchFor(zeta).IsEnabled,
+        Check(saved.SequenceEqual(new[] { (alpha, new SignInChange(true)) }) && SwitchFor(alpha).IsChecked == false && !SwitchFor(zeta).IsEnabled,
             "Confirmation writes only the selected site and waits for completion before showing the change.");
         pendingSave.SetResult(true);
         await WaitForWrite();
@@ -105,10 +155,15 @@ internal static partial class SmokeTest
         pendingSave = null;
         failRead = true;
         Toggle(SwitchFor(alpha));
-        Check(saved.SequenceEqual(new[] { (alpha, true), (alpha, false), (alpha, false) }) &&
+        Check(saved.SequenceEqual(new[] { (alpha, new SignInChange(true)), (alpha, new SignInChange(false)),
+            (alpha, new SignInChange(false)) }) &&
             SwitchFor(alpha).IsChecked == false && Shows("Couldn't read sites. Select Refresh to try again."),
             "A successful stop remains visible if refreshing the site metadata fails.");
         failRead = false;
+        keepStore = "Space-fixture";
+        Toggle(SwitchFor(shared));
+        Check(saved.Last() == (shared, new SignInChange(false, keepStore)) && SwitchFor(shared).IsChecked == false,
+            "Separate Spaces passes the confirmed keeper store and refreshes the site list.");
         data = [];
         await view.RefreshAsync();
         Check(!Switches().Any() && Shows("No sites with cookies yet. Open a site, then select Refresh."),

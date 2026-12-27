@@ -245,7 +245,7 @@ internal sealed partial class BrowserWindow
         SizeChanged += (_, _) => RememberLittleFrame();
         Closing += (_, args) =>
         {
-            if (args.Cancel) return;
+            if (args.Cancel || discardingProfile) return;
             RememberLittleFrame();
             if (!app.IsExiting && !LittleTransferred)
             {
@@ -754,7 +754,7 @@ internal sealed partial class BrowserWindow
                 return true;
             case "closeTab": case "closeWindow": case "quit": case "back": case "forward": case "copy":
             case "file.share": case "tabs.copyMarkdown": case "edit.copyCleanLink": case "reload": case "reloadOrigin":
-            case "view.dusk": case "view.duskPause":
+            case SiteDataReload.Command: case "view.dusk": case "view.duskPause":
             case "bookmark": case "reader": case "print": case "zoomIn": case "zoomOut": case "zoomReset":
                 return false;
             default:

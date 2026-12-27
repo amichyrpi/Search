@@ -13,12 +13,14 @@ public sealed record Download(string Name, string Url, string Path, string Statu
 // or headers in Downloads, or replay a form submission as a second purchase.
 public sealed record DownloadRequest(Uri Address, string Method)
 {
+    public static bool IsReplayable(string? method, bool hasBody) =>
+        !hasBody && method?.ToUpperInvariant() is "GET" or "HEAD";
+
     public static DownloadRequest? ForRetry(string? source, string? method, bool hasBody)
     {
-        var verb = method?.ToUpperInvariant();
-        return !hasBody && verb is "GET" or "HEAD" &&
+        return IsReplayable(method, hasBody) &&
             Uri.TryCreate(source, UriKind.Absolute, out var address) &&
-            address.Scheme is "http" or "https" && address.UserInfo.Length == 0 ? new(address, verb) : null;
+            address.Scheme is "http" or "https" && address.UserInfo.Length == 0 ? new(address, method!.ToUpperInvariant()) : null;
     }
 }
 
@@ -121,6 +123,46 @@ public static partial class Loot
         if (clean.Length == 0) return "Download";
         if (DeviceName().IsMatch(clean.Split('.', 2)[0].TrimEnd())) clean = "_" + clean;
         return clean.Length > 190 ? clean[..190].TrimEnd(' ', '.') : clean;
+    }
+
+    // A Chromium extension may request photos/2026/a.jpg. WebView2 supplies
+    // an absolute suggestion rooted at its default folder. Only carry the
+    // validated relative components into Search's per-space destination.
+    public static string[] DownloadFolders(string relative)
+    {
+        if (relative.StartsWith('~')) return [];
+        var parts = relative.Split('/', '\\');
+        if (parts.Length < 2 || parts.Length > 65 || parts[^1] is "" or "." or "..") return [];
+        foreach (var part in parts[..^1])
+            if (part.Length == 0 || part is "." or ".." || part != FileName(part)) return [];
+        return parts[..^1];
+    }
+
+    public static string SuggestedFolder(string destination, string? defaultFolder, string suggested)
+    {
+        if (string.IsNullOrEmpty(defaultFolder) || !Path.IsPathFullyQualified(defaultFolder)) return destination;
+        var prefix = Path.EndsInDirectorySeparator(defaultFolder) ? defaultFolder : defaultFolder + Path.DirectorySeparatorChar;
+        if (!suggested.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return destination;
+        var folders = DownloadFolders(suggested[prefix.Length..]);
+        if (folders.Length == 0) return destination;
+        var folder = destination;
+        try
+        {
+            foreach (var part in folders)
+            {
+                var child = new DirectoryInfo(Path.Combine(folder, part));
+                if (child.LinkTarget != null) return destination;
+                if (!child.Exists) child.Create();
+                child.Refresh();
+                if (!child.Exists || child.Attributes.HasFlag(FileAttributes.ReparsePoint)) return destination;
+                folder = child.FullName;
+            }
+            return CanWriteTo(folder) ? folder : destination;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return destination;
+        }
     }
 
     public static string AvailablePath(string folder, string name, Func<string, bool>? reserved = null)

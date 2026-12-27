@@ -36,20 +36,8 @@ internal sealed partial class TabPage
         };
         core.GetDevToolsProtocolEventReceiver("Runtime.executionContextsCleared").DevToolsProtocolEventReceived += (_, _) =>
             messageCodeContexts.Clear();
-        core.GetDevToolsProtocolEventReceiver("Security.visibleSecurityStateChanged").DevToolsProtocolEventReceived += (_, args) =>
-        {
-            using var json = JsonDocument.Parse(args.ParameterObjectAsJson);
-            var state = json.RootElement.GetProperty("visibleSecurityState");
-            var level = state.GetProperty("securityState").GetString();
-            // Locally intercepted test documents have an HTTPS URL without a real TLS connection.
-            messageCodeSecurePage = state.GetProperty("securityStateIssueIds").GetArrayLength() == 0 &&
-                (level == "secure" || level == "neutral" && app.IsTest && Source?.IsLoopback == true);
-            if (!messageCodeSecurePage) messageCodeMenu++;
-        };
         try
         {
-            await core.CallDevToolsProtocolMethodAsync("Security.enable", "{}");
-            if (disposed) return;
             await core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
             if (disposed) return;
             await core.CallDevToolsProtocolMethodAsync("Page.addScriptToEvaluateOnNewDocument",

@@ -7,13 +7,21 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
+internal sealed partial class App
+{
+    internal void ApplyPasswordSaving(CoreWebView2Profile profile)
+    {
+        profile.IsPasswordAutosaveEnabled = !profile.IsInPrivateModeEnabled && Prefs.SavePasswords;
+    }
+}
+
 internal sealed partial class BrowserWindow
 {
     internal void ManageSavedLoginForCurrentTab()
     {
         if (app.IsTest || !IsActive) return;
         if (ActivePage is { } page) page.ManageSavedLogin();
-        else Status("Open a regular HTTPS tab to manage its saved login.");
+        else Status("Open a regular HTTPS tab to manage its saved logins.");
     }
 
     internal async void FillSavedLoginForCurrentTab()
@@ -82,11 +90,14 @@ internal sealed partial class TabPage
             if (disposed) return;
             core.NavigationStarting += (_, args) =>
             {
+                DismissLoginOffer();
                 if (!args.IsRedirected) passwordCertificateError = false;
                 passwordDocumentRevision++;
             };
-            core.SourceChanged += (_, _) => passwordDocumentRevision++;
-            control.IsVisibleChanged += (_, _) => passwordDocumentRevision++;
+            core.SourceChanged += (_, _) => { DismissLoginOffer(); passwordDocumentRevision++; };
+            control.IsVisibleChanged += (_, _) => { DismissLoginOffer(); passwordDocumentRevision++; };
+            control.SizeChanged += (_, _) => DismissLoginOffer();
+            control.ZoomFactorChanged += (_, _) => DismissLoginOffer();
             core.ServerCertificateErrorDetected += (_, _) =>
             {
                 passwordCertificateError = true;
@@ -98,6 +109,7 @@ internal sealed partial class TabPage
                 if (args.NavigationId == currentNavigationId)
                     passwordLoadedNavigation = args.IsSuccess && !passwordCertificateError ? args.NavigationId : null;
             };
+            await InstallLoginOffers(core);
         }
         catch (Exception error) when (SavedLoginUnavailable(error)) { }
     }
@@ -105,35 +117,17 @@ internal sealed partial class TabPage
     internal void ManageSavedLogin()
     {
         if (app.IsTest) return;
-        var window = owner;
         if (PasswordDocument() is not { } target)
         {
-            window.Status("Open a regular HTTPS tab to manage its saved login.");
+            owner.Status("Open a regular HTTPS tab to manage its saved logins.");
             return;
         }
-
-        var store = new WindowsSavedLoginStore(app.DataPath);
-        SavedLoginDialog.Show(window, target.Site.Origin, store.Contains(target.Site), login =>
-        {
-            if (PasswordDocument() != target) return "The tab changed. Open this command again for the current site.";
-            try
-            {
-                if (login is null) store.Remove(target.Site);
-                else store.Save(target.Site, login);
-                PasswordProofWindows.Shared.Proof.Invalidate();
-                window.Status(login is null ? "Saved login removed." : "Login saved in Search.");
-                return null;
-            }
-            catch (Exception error) when (SavedLoginUnavailable(error))
-            {
-                return login is null ? "Search couldn’t remove this login." : "Search couldn’t save this login.";
-            }
-        });
+        owner.OpenPasswordsForSite(target.Site);
     }
 
     internal async Task FillSavedLogin()
     {
-        if (app.IsTest || fillingSavedLogin) return;
+        if (app.IsTest || fillingSavedLogin || !app.Prefs.FillsPasswords) return;
         var window = owner;
         if (PasswordDocument() is not { } target)
         {
@@ -146,14 +140,15 @@ internal sealed partial class TabPage
         {
             var store = new WindowsSavedLoginStore(app.DataPath);
             var result = await FillSavedLogin(target, PasswordProofWindows.Shared.Proof, store,
+                (site, choices) => SavedLoginPicker.Show(window, site, choices),
                 isCurrent => PasswordProofWindows.Verify(window, target.Site.Origin, isCurrent));
-            if (window.IsClosed || window.Active != target.Tab) return;
+            if (result == SavedLoginFillResult.Cancelled || window.IsClosed || window.Active != target.Tab) return;
             window.Status(result switch
             {
                 SavedLoginFillResult.Filled => "Saved login filled.",
                 SavedLoginFillResult.VerificationFailed => "Windows Hello didn’t verify this fill.",
                 SavedLoginFillResult.SiteChanged => "The page changed while Search was preparing to fill.",
-                SavedLoginFillResult.Unavailable => "Use Manage saved login for this site to add a login.",
+                SavedLoginFillResult.Unavailable => "No saved login is available to fill for this site.",
                 _ => "Focus the password field in a sign-in form for this site and check that its fields are empty."
             });
         }
@@ -167,14 +162,16 @@ internal sealed partial class TabPage
         }
     }
 
-    internal Task<SavedLoginFillResult> FillSavedLoginForSmoke(PasswordProof proof, ISavedLoginStore store, Func<Task<bool>> verify) =>
+    internal Task<SavedLoginFillResult> FillSavedLoginForSmoke(PasswordProof proof, WindowsSavedLoginStore store,
+        Func<SavedLoginSite, IReadOnlyList<SavedPasswordEntry>, SavedPasswordEntry?> choose, Func<Task<bool>> verify) =>
         app.IsTest && PasswordDocument() is { } target
-            ? FillSavedLogin(target, proof, store, _ => verify())
+            ? FillSavedLogin(target, proof, store, choose, _ => verify())
             : Task.FromResult(SavedLoginFillResult.SiteChanged);
 
     private SavedLoginDocument? PasswordDocument()
     {
         if (disposed || !visible || !control.IsVisible || Loading || IsPeek || Tab.Private || owner.PrivateWindow ||
+            Profile != owner.CurrentProfile || app.IsRetiredProfile(Profile) ||
             owner.IsClosed || !owner.IsVisible || owner.WindowState == WindowState.Minimized ||
             owner.WebsitePopup || owner.LittlePreview || owner.Active != Tab ||
             passwordLoadedNavigation != currentNavigationId || Core is not { } core ||
@@ -185,27 +182,37 @@ internal sealed partial class TabPage
     }
 
     private async Task<SavedLoginFillResult> FillSavedLogin(SavedLoginDocument target, PasswordProof proof,
-        ISavedLoginStore store, Func<Func<bool>, Task<bool>> verify)
+        WindowsSavedLoginStore store, Func<SavedLoginSite, IReadOnlyList<SavedPasswordEntry>, SavedPasswordEntry?> choose,
+        Func<Func<bool>, Task<bool>> verify, string offer = "")
     {
-        if (!store.Contains(target.Site)) return SavedLoginFillResult.Unavailable;
+        if (!app.Prefs.FillsPasswords) return SavedLoginFillResult.Unavailable;
+        var revision = app.Prefs.PasswordFillRevision;
         var requireProof = app.Prefs.ProvePasswordFill;
+        var choices = store.List(target.Site).OrderBy(entry => entry.UserName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => entry.UserName, StringComparer.Ordinal).ToArray();
+        if (choices.Length == 0) return SavedLoginFillResult.Unavailable;
         var token = Guid.NewGuid().ToString("N");
         var core = target.Core;
         var origin = target.Site.Origin;
         var context = await PasswordFillContext(core).WaitAsync(TimeSpan.FromSeconds(2));
         if (!StillHere()) return SavedLoginFillResult.SiteChanged;
         if (context is null || !await PasswordFillCall(core, context,
-            "function (token, origin) { return globalThis.searchSavedLogins?.prepare(token, origin) === true; }",
-            token, origin).WaitAsync(TimeSpan.FromSeconds(2))) return SavedLoginFillResult.FieldsChanged;
+            "function (token, origin, offer) { return globalThis.searchSavedLogins?.prepare(token, origin, offer) === true; }",
+            token, origin, offer).WaitAsync(TimeSpan.FromSeconds(2))) return SavedLoginFillResult.FieldsChanged;
 
-        return await proof.FillAsync(target.Site, target.Window, requireProof, StillHere,
-            () => verify(StillHere), store, login => PasswordFillCall(core, context,
+        if (!StillHere()) return SavedLoginFillResult.SiteChanged;
+        if (choose(target.Site, choices) is not { } selected) return SavedLoginFillResult.Cancelled;
+        if (!choices.Contains(selected)) return SavedLoginFillResult.Unavailable;
+
+        return await proof.FillAsync(target.Window, requireProof, StillHere, () => verify(StillHere),
+            () => store.Contains(selected), () => store.Read(selected), login => PasswordFillCall(core, context,
                 "function (token, origin, sentAt, name, password) { " +
                 "return globalThis.searchSavedLogins?.fill(token, origin, sentAt, name, password) === true; }",
                 token, origin, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture),
                 login.UserName, login.Password).WaitAsync(TimeSpan.FromSeconds(2)));
 
-        bool StillHere() => app.Prefs.ProvePasswordFill == requireProof && PasswordDocument() == target;
+        bool StillHere() => app.Prefs.FillsPasswords && app.Prefs.PasswordFillRevision == revision &&
+            app.Prefs.ProvePasswordFill == requireProof && PasswordDocument() == target;
     }
 
     private async Task<string?> PasswordFillContext(CoreWebView2 core)
@@ -260,7 +267,7 @@ internal sealed partial class TabPage
           function canFill(box) {
             return box.getRootNode() === document && !box.hasAttribute('is') &&
               !box.matches(':disabled, :autofill') && !box.readOnly &&
-              !box.closest('[inert], [aria-hidden="true"]') &&
+              !box.closest('[hidden], [inert], [aria-hidden="true" i]') &&
               box.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
               box.getBoundingClientRect().width > 3 && box.getBoundingClientRect().height > 3;
           }
@@ -279,8 +286,8 @@ internal sealed partial class TabPage
             return probe.validity.valid;
           }
 
-          function signIn(password) {
-            if (!(password instanceof HTMLInputElement) || password !== document.activeElement ||
+          function signIn(password, focused) {
+            if (!(password instanceof HTMLInputElement) || focused !== document.activeElement ||
                 password.type !== 'password' || !['', 'on', 'off', 'current-password'].includes(autocomplete(password)) ||
                 !canFill(password) || !password.form) return null;
             const form = password.form;
@@ -300,17 +307,79 @@ internal sealed partial class TabPage
             const explicitNames = textFields.filter(box => autocomplete(box) === 'username');
             const names = explicitNames.length ? explicitNames : textFields.filter(box =>
               ['', 'on', 'off', 'email'].includes(autocomplete(box)));
-            return { form, name: names.length === 1 ? names[0] : null };
+            const name = names.length === 1 ? names[0] : null;
+            if (focused !== password && focused !== name) return null;
+            return { form, name };
           }
 
+          const contacts = (() => {
+        """ + "\n" + ContactForms.Script + "\n" + """
+            return Object.freeze({ contactBox, fillContact, boxId, seen });
+          })();
+
+          // Only a trusted click can ask the native view to display account names.
+          // Keep the offer tied to the exact controls, including across DOM replacement.
+          let offered, serial = 0;
+          function dismiss(event) {
+            if (!offered || (event?.key === 'Shift' && offered.id.startsWith('contact:'))) return;
+            offered = null;
+            globalThis.__searchLoginOffer?.('');
+          }
+          addEventListener('click', event => {
+            if (!event.isTrusted) return;
+            dismiss();
+            const focused = document.activeElement;
+            if (event.button !== 0 || event.target !== focused || !navigator.userActivation.isActive ||
+                !(focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) ||
+                !globalThis.__searchLoginOffer) return;
+            const rect = focused.getBoundingClientRect();
+            if (focused.type === 'password' && /(?:^|\s)new-password$/i.test(focused.autocomplete)) {
+              offered = { id: 'generate', focused };
+              globalThis.__searchLoginOffer(JSON.stringify([offered.id, rect.left, rect.top, rect.bottom, rect.width]));
+              return;
+            }
+            const password = focused.form && Array.from(formElements.call(focused.form)).find(box =>
+              box instanceof HTMLInputElement && box.type === 'password');
+            if (password) {
+              const fields = signIn(password, focused);
+              if (!fields || !emptyCopy(password) || (fields.name && !emptyCopy(fields.name))) return;
+              offered = { id: String(++serial), focused, password, ...fields };
+            } else {
+              // Classification is requested by the native view only if the user opted in.
+              if (!['text', 'email', 'tel', 'textarea'].includes(focused.type)) return;
+              offered = { id: 'contact:' + (++serial), focused, form: focused.form, href: location.href };
+            }
+            const id = offered.id;
+            globalThis.__searchLoginOffer(JSON.stringify([id, rect.left, rect.top, rect.bottom, rect.width]));
+          }, true);
+          for (const event of ['focusout', 'input', 'keydown', 'scroll', 'resize', 'pagehide', 'pointerdown'])
+            addEventListener(event, dismiss, true);
+
+          function contactKind(id) {
+            if (!id.startsWith('contact:') || offered?.id !== id || offered.href !== location.href ||
+                offered.focused !== document.activeElement || offered.focused.form !== offered.form ||
+                !canFill(offered.focused) || !contacts.seen(offered.focused)) return null;
+            return contacts.contactBox(offered.focused);
+          }
           globalThis.searchSavedLogins = Object.freeze({
-            prepare(token, origin) {
+            contactKind,
+            contact(id, kind, data, alone) {
+              if (!kind || contactKind(id) !== kind) return false;
+              const box = contacts.boxId(offered.focused);
+              offered = null;
+              return contacts.fillContact(JSON.parse(data), alone === '1', box, 'rgba(86,156,255,0.28)') > 0;
+            },
+            prepare(token, origin, offer) {
               selected = null;
               if (location.origin !== origin) return false;
-              const password = document.activeElement;
-              const fields = signIn(password);
+              const focused = document.activeElement;
+              const password = offer ? offered?.password : focused;
+              const fields = signIn(password, focused);
               if (!fields || !emptyCopy(password)) return false;
-              selected = { token, href: location.href, password: new WeakRef(password),
+              if (offer && (offered?.id !== offer || offered.focused !== focused ||
+                  fields.name !== offered.name || fields.form !== offered.form)) return false;
+              offered = null;
+              selected = { token, href: location.href, focused: new WeakRef(focused), password: new WeakRef(password),
                 form: new WeakRef(fields.form), name: fields.name ? new WeakRef(fields.name) : null };
               return true;
             },
@@ -322,7 +391,7 @@ internal sealed partial class TabPage
                   picked.token !== token || picked.href !== location.href || location.origin !== origin)
                 return false;
               const box = picked.password.deref();
-              const fields = signIn(box);
+              const fields = signIn(box, picked.focused.deref());
               if (!fields || fields.form !== picked.form.deref() || !accepts(box, password)) return false;
               const nameBox = fields.name;
               if (name && (!nameBox || nameBox !== picked.name?.deref() || !accepts(nameBox, name))) return false;
@@ -336,81 +405,39 @@ internal sealed partial class TabPage
         """;
 }
 
-internal static class SavedLoginDialog
+internal static class SavedLoginPicker
 {
-    internal static void Show(Window owner, string origin, bool exists, Func<SavedLogin?, string?> change)
+    internal static SavedPasswordEntry? Show(Window owner, SavedLoginSite site, IReadOnlyList<SavedPasswordEntry> choices)
     {
-        var title = exists ? "Manage saved login" : "Add saved login";
         var panel = new StackPanel { Margin = new Thickness(22) };
         var dialog = new Window
         {
-            Owner = owner, Title = title, ShowInTaskbar = false, Content = panel, Width = 440,
+            Owner = owner, Title = "Choose a saved login", ShowInTaskbar = false, Content = panel, Width = 440,
             SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
-        panel.Children.Add(new TextBlock { Text = origin, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
         panel.Children.Add(new TextBlock
         {
-            Text = exists ? "Enter a new login to replace the saved one." : "Enter a login to save in this Search profile.",
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 14)
+            Text = site.Origin, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold
         });
-
-        var name = new TextBox { MaxLength = 512, MinHeight = 28, VerticalContentAlignment = VerticalAlignment.Center };
-        var password = new PasswordBox { MaxLength = 4096, MinHeight = 28, VerticalContentAlignment = VerticalAlignment.Center };
-        AddField("_Username (optional)", name);
-        AddField("_Password", password);
-        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
-        AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
-        panel.Children.Add(message);
-
+        var list = new ListBox
+        {
+            ItemsSource = choices, DisplayMemberPath = nameof(SavedPasswordEntry.AccountLabel),
+            MaxHeight = 240, Margin = new Thickness(0, 12, 0, 12)
+        };
+        AutomationProperties.SetName(list, "Saved accounts");
+        panel.Children.Add(list);
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
         panel.Children.Add(actions);
-        if (exists)
-            AddButton("_Remove login", () =>
-            {
-                if (MessageBox.Show(dialog, "Remove the saved Search login for " + origin + "?", title,
-                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
-                    Complete(null);
-            });
-        AddButton("Cancel", () => dialog.Close()).IsCancel = true;
-        AddButton(exists ? "Replace login" : "Save login", () =>
+        actions.Children.Add(new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(12, 4, 12, 4) });
+        var fill = new Button
         {
-            var login = new SavedLogin(name.Text, password.Password);
-            if (login.IsValid) Complete(login);
-            else SetMessage("Enter a password to save this login.");
-        }).IsDefault = true;
-        dialog.Loaded += (_, _) => name.Focus();
-        dialog.Closed += (_, _) => password.Clear();
-        dialog.ShowDialog();
-
-        void Complete(SavedLogin? login)
-        {
-            if (change(login) is { } failure) SetMessage(failure);
-            else dialog.Close();
-        }
-
-        void SetMessage(string text)
-        {
-            message.Text = text;
-            System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(message)?
-                .RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
-        }
-
-        void AddField(string caption, Control input)
-        {
-            var label = new Label { Content = caption, Target = input, Padding = new Thickness(0, 0, 0, 4) };
-            AutomationProperties.SetLabeledBy(input, label);
-            panel.Children.Add(label);
-            input.Margin = new Thickness(0, 0, 0, 10);
-            panel.Children.Add(input);
-        }
-
-        Button AddButton(string label, Action click)
-        {
-            var button = new Button { Content = label, Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(5, 0, 0, 0) };
-            button.Click += (_, _) => click();
-            actions.Children.Add(button);
-            return button;
-        }
+            Content = "Fill login", IsDefault = true, IsEnabled = false, Padding = new Thickness(12, 4, 12, 4),
+            Margin = new Thickness(5, 0, 0, 0)
+        };
+        actions.Children.Add(fill);
+        list.SelectionChanged += (_, _) => fill.IsEnabled = list.SelectedItem is SavedPasswordEntry;
+        fill.Click += (_, _) => { if (list.SelectedItem is SavedPasswordEntry) dialog.DialogResult = true; };
+        return dialog.ShowDialog() == true ? list.SelectedItem as SavedPasswordEntry : null;
     }
 }

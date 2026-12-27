@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows.Automation;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
@@ -16,7 +17,7 @@ internal sealed partial class WpfSettings : UserControl
     private readonly BrowserWindow browser;
     private readonly TextBox search = Design.Entry("Find a setting");
     private readonly StackPanel pages = new();
-    private readonly Dictionary<string, (Button Button, FrameworkElement Icon, TextBlock Label, Border Badge, TextBlock Count)> pageButtons = new();
+    private readonly Dictionary<string, (Button Button, FrameworkElement Icon, TextBlock Label, Border Badge, TextBlock Count, Border Unread)> pageButtons = new();
     private const double RailWidth = 196;
     private readonly TranslateTransform selectionOffset = new();
     private readonly Border selection = new()
@@ -36,6 +37,7 @@ internal sealed partial class WpfSettings : UserControl
     private readonly TextBlock message = Design.Text("", "Muted", 12);
     private string current = "General";
     private string renderedQuery = "";
+    private readonly BuiltInChoice[] earlierChoices;
     private readonly HashSet<string> expandedHelp = new();
     private Preferences Prefs => app.Prefs;
     private static readonly (string Name, string Icon)[] Categories =
@@ -51,6 +53,8 @@ internal sealed partial class WpfSettings : UserControl
     {
         this.app = app;
         this.browser = browser;
+        // Keep a restored choice visible until this Settings view closes.
+        earlierChoices = BuiltIns.Where(choice => !choice.Read(Prefs)).ToArray();
         if (PageNames.Contains(Prefs.SettingsPage)) current = Prefs.SettingsPage;
         FontFamily = Design.SmallText;
         SnapsToDevicePixels = true;
@@ -100,10 +104,7 @@ internal sealed partial class WpfSettings : UserControl
         magnifier.Margin = new Thickness(9, 0, 0, 0);
         magnifier.IsHitTestVisible = false;
         searchBox.Children.Add(magnifier);
-        var hint = Design.Text("Find a setting", "Muted", 12.5);
-        hint.IsHitTestVisible = false;
-        hint.Margin = new Thickness(27, 0, 33, 0);
-        searchBox.Children.Add(hint);
+        searchBox.Children.Add(Design.Placeholder(search, "Find a setting", trailing: 33));
         var key = Design.Text("Ctrl+F", "Muted", 10.5);
         key.HorizontalAlignment = HorizontalAlignment.Right;
         key.Margin = new Thickness(0, 0, 9, 0);
@@ -132,6 +133,7 @@ internal sealed partial class WpfSettings : UserControl
         AddressMotion.HoverField(searchFrame, "Hairline");
         DockPanel.SetDock(searchFrame, Dock.Top);
         nav.Children.Add(searchFrame);
+        selection.IsHitTestVisible = false;
         selection.RenderTransform = selectionOffset;
         AutomationProperties.SetAutomationId(selection, "SettingsSelection");
         Design.Use(selection, Border.BackgroundProperty, "Ground");
@@ -209,7 +211,7 @@ internal sealed partial class WpfSettings : UserControl
         search.TextChanged += (_, _) =>
         {
             var empty = search.Text.Length == 0;
-            hint.Visibility = key.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+            key.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             clear.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
             searchSettle.Stop();
             if (string.IsNullOrWhiteSpace(search.Text)) Render();
@@ -298,7 +300,7 @@ internal sealed partial class WpfSettings : UserControl
             var content = new DockPanel();
             var icon = new Grid { Width = 16 };
             icon.Resources["PageInk"] = Brushes.Transparent;
-            icon.Children.Add(Symbols.Draw(category.Icon, "PageInk", 13));
+            icon.Children.Add(Symbols.Draw(category.Icon, "PageInk", 12));
             var number = Design.Text("", "Ink", 10.5);
             number.FontWeight = FontWeights.Medium;
             var pill = new Border
@@ -309,19 +311,59 @@ internal sealed partial class WpfSettings : UserControl
             Design.Use(pill, Border.BackgroundProperty, "Ground");
             DockPanel.SetDock(pill, Dock.Right);
             content.Children.Add(pill);
+            var unread = new Border
+            {
+                Width = 6, Height = 6, CornerRadius = new CornerRadius(3),
+                VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetName(unread, "New");
+            Design.Use(unread, Border.BackgroundProperty, "Ink");
+            DockPanel.SetDock(unread, Dock.Right);
+            content.Children.Add(unread);
             content.Children.Add(icon);
             var text = Design.Text(name, "Muted", 13);
-            text.Margin = new Thickness(8, 0, 0, 0);
+            text.Margin = new Thickness(9, 0, 0, 0);
             content.Children.Add(text);
             var button = Design.Button(content, name, () => SwitchTo(name));
-            pageButtons.Add(name, (button, icon, text, pill, number));
+            pageButtons.Add(name, (button, icon, text, pill, number, unread));
+            button.MouseEnter += (_, _) => UpdateRailInk(name, true);
+            button.MouseLeave += (_, _) => UpdateRailInk(name, true);
             button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.Height = 30;
-            button.Padding = new Thickness(9, 0, 9, 0);
+            button.Padding = new Thickness(10, 0, 10, 0);
             button.Margin = new Thickness(0, 0, 0, 2);
             pages.Children.Add(button);
         }
     }
+
+    private void UpdateRailInk(string name, bool animate)
+    {
+        var (button, icon, label, _, _, _) = pageButtons[name];
+        var selected = renderedQuery.Length == 0 && name == current;
+        var hover = !selected && button.IsMouseOver && !SystemParameters.HighContrast;
+        var tone = ((SolidColorBrush)FindResource(selected || hover ? "Ink" : "Muted")).Color;
+        if (hover) tone.A = (byte)Math.Round(tone.A * .75);
+
+        // Text and symbol share one brush. Keep the palette immutable and pick
+        // up the current interpolated colour on rapid changes of direction.
+        var previous = icon.Resources["PageInk"] as SolidColorBrush;
+        if (previous?.GetAnimationBaseValue(SolidColorBrush.ColorProperty) is Color target &&
+            target == tone && (animate || !previous.HasAnimatedProperties)) return;
+        var brush = new SolidColorBrush(tone);
+        if (animate && previous != null && button.IsVisible && Design.MotionAllowed && !SystemParameters.HighContrast)
+            brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(previous.Color, tone,
+                TimeSpan.FromMilliseconds(150))
+            {
+                FillBehavior = FillBehavior.Stop, EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            });
+        icon.Resources["PageInk"] = label.Foreground = brush;
+    }
+
+    private static DoubleAnimation QuickFade(double from, double to) => new(from, to, TimeSpan.FromMilliseconds(140))
+    {
+        FillBehavior = FillBehavior.Stop,
+        EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+    };
 
     private void Render()
     {
@@ -360,8 +402,15 @@ internal sealed partial class WpfSettings : UserControl
             AddPageContent(current, "");
             destination = null;
         }
-        var wasVisible = selection.IsVisible;
-        selection.Visibility = searching ? Visibility.Hidden : Visibility.Visible;
+        var wasVisible = selection.IsVisible && selection.GetAnimationBaseValue(OpacityProperty) is 1d;
+        var opacity = searching ? 0d : 1d;
+        if (selection.GetAnimationBaseValue(OpacityProperty) is double goal && goal != opacity)
+        {
+            var from = selection.Opacity;
+            selection.Opacity = opacity;
+            selection.BeginAnimation(OpacityProperty, selection.IsVisible && Design.MotionAllowed
+                ? QuickFade(from, opacity) : null);
+        }
         var y = 0d;
         foreach (FrameworkElement entry in pages.Children)
         {
@@ -371,15 +420,15 @@ internal sealed partial class WpfSettings : UserControl
                 continue;
             }
             var name = AutomationProperties.GetName(button);
-            var (_, icon, text, badge, count) = pageButtons[name];
+            var (_, _, text, badge, count, unread) = pageButtons[name];
             var selected = !searching && name == current;
             if (selected) Design.Slide(selectionOffset, TranslateTransform.YProperty, y, glide: true, animate: wasVisible);
             if (selected) button.Resources["Hover"] = Brushes.Transparent;
             else button.Resources.Remove("Hover");
-            icon.Resources["PageInk"] = FindResource(selected ? "Ink" : "Muted");
-            Design.Use(text, TextBlock.ForegroundProperty, selected ? "Ink" : "Muted");
-            text.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
-            text.Text = name == WhatsNewPage && app.HasUnreadWhatsNew ? name + " •" : name;
+            UpdateRailInk(name, wasVisible && !searching);
+            text.FontWeight = selected ? FontWeights.Medium : FontWeights.Normal;
+            unread.Visibility = name == WhatsNewPage && !searching && app.HasUnreadWhatsNew
+                ? Visibility.Visible : Visibility.Collapsed;
             var matches = counts.GetValueOrDefault(name);
             badge.Visibility = matches > 0 ? Visibility.Visible : Visibility.Collapsed;
             count.Text = matches.ToString(CultureInfo.CurrentCulture);
@@ -403,46 +452,49 @@ internal sealed partial class WpfSettings : UserControl
             return terms.All(term => term.Length == 1 ? Fuzzy.StartsWord(term, text) :
                 text.Contains(term, StringComparison.OrdinalIgnoreCase));
         }
-        bool MatchRow(string title, string words = "") => terms.Length == 0 ||
-            Found($"{title} {RowPresentation(title).Detail} {words}");
+        bool MatchRow(string title, string words = "")
+        {
+            if (terms.Length == 0) return true;
+            // Windows presents some merged release rows as sections. Searching
+            // by the parent preference key should reveal their child controls.
+            if (sectionTitle != null && Index.ByName.TryGetValue(sectionTitle, out var section) &&
+                query.Equals(section.Id, StringComparison.OrdinalIgnoreCase)) return true;
+            if (Index.ByName.TryGetValue(title, out var row))
+            {
+                if (title == row.Label && title != "Spaces")
+                    return row.Matches(terms, $"{sectionTitle} {(renderingAdvanced ? "advanced" : "")} {words}");
+                return Found($"{title} {RowPresentation(title).Detail} {row.Text} {words}");
+            }
+            return Found($"{title} {RowPresentation(title).Detail} {Explanation(title)} {words}");
+        }
         switch (category)
         {
             case WhatsNewPage:
                 RenderWhatsNew(query);
                 break;
             case "General":
-                Section("Your browser", "\uE774");
+                Section("Your browser", "globe.desk");
                 DefaultAction("Open links from other apps", mail: false);
                 Choice("Email links open in", Prefs.EmailLinks, value => Prefs.EmailLinks = value,
                     "mailto webmail default mail app Gmail Outlook Fastmail Proton Mail");
-                if (Prefs.EmailLinks != Webmail.WindowsDefault)
+                if (Prefs.EmailLinks != Webmail.WindowsDefault || query.Length != 0)
                     DefaultAction("Make Search open email links", mail: true);
-                Button("Bring things over", "Bring Things Over…", () => { search.Text = "import"; FocusSearch(); });
-                if (Found("Page refresh rate Pages at 120 Hz Never On power Always display pages.120"))
+                if (MatchRow("Bring things over", "general.import import browser migrate chrome firefox arc zen open tabs extensions export settings"))
                 {
-                    var mode = Design.Segmented(FrameRate.Title, ["Never", "On power", "Always"],
-                        Math.Clamp((int)Prefs.FastPages, 0, 2), index =>
-                        {
-                            Prefs.FastPages = (FastPages)index;
-                            app.RefreshFrameRate();
-                            app.Dirty();
-                            message.Text = "Saved";
-                        });
-                    var status = FrameRateWindows.Read(new System.Windows.Interop.WindowInteropHelper(browser).Handle);
-                    mode.IsEnabled = FrameRateWindows.Supported;
-                    Row(FrameRate.Title, mode, presentation: ("speedometer", mode.IsEnabled
-                        ? FrameRate.Describe(status) + " Allow full refresh on fast displays."
-                        : "The installed WebView2 control manages refresh automatically."));
+                    var bring = Design.Button(Design.Text("Bring Things Over…"), "Bring Things Over…",
+                        browser.BringThingsOver, "Tile");
+                    AutomationProperties.SetAutomationId(bring, "general.import");
+                    Row("Bring things over", bring);
                 }
                 Section("Sync and other devices", "\uE753");
-                if (Found("Sync devices through a folder shared folder bookmarks spaces pins settings"))
+                if (MatchRow("Sync devices through a folder", "shared folder bookmarks spaces pins settings"))
                     AddFolderSyncSettings();
-                Section("Downloads", "\uE896");
+                Section("Downloads", "arrow.down.circle");
                 Button("Download folder", "Change…", ChooseDownloads);
                 if (!browser.PrivateWindow)
                 {
-                    if (Found("Profile download folder save to")) DestinationRow(false);
-                    if (Prefs.UsesSpaces && Found("Space download folder save to")) DestinationRow(true);
+                    if (MatchRow("Profile download folder", "save to " + ReleaseWords("downloads.folder"))) DestinationRow(false);
+                    if (Prefs.UsesSpaces && MatchRow("Space download folder", "save to " + ReleaseWords("downloads.folder"))) DestinationRow(true);
                 }
                 Toggle("Ask where to save each download", Prefs.AskToSaveDownloads, value => { Prefs.AskToSaveDownloads = value; Render(); });
                 Advanced(category, query, () =>
@@ -465,17 +517,21 @@ internal sealed partial class WpfSettings : UserControl
                     Toggle("Always show the downloads button", Prefs.AlwaysShowDownloads, value => Prefs.AlwaysShowDownloads = value);
                     Toggle("Show download speed", Prefs.ShowDownloadSpeed, value => Prefs.ShowDownloadSpeed = value);
                     Toggle("Icons for a download's buttons", Prefs.DownloadIcons, value => Prefs.DownloadIcons = value);
-                    Toggle("Show screenshots in Downloads", Prefs.ScreenshotsInDownloads,
-                        value => Prefs.ScreenshotsInDownloads = value, rerender: true);
-                    if ((Prefs.ScreenshotsInDownloads || query.Length != 0) && Found("Screenshots folder capture directory"))
+                    const string screenshotTitle = "Show screenshots in Downloads";
+                    const string screenshotKeywords = Screenshots.SettingKey + " screen shot capture library drag upload image Snipping Tool";
+                    Toggle(screenshotTitle, Prefs.ScreenshotsInDownloads, value => Prefs.ScreenshotsInDownloads = value,
+                        keywords: screenshotKeywords, rerender: true);
+                    if ((Prefs.ScreenshotsInDownloads || query.Length != 0) &&
+                        (MatchRow(screenshotTitle, screenshotKeywords) || Found("Screenshots folder capture directory")))
                     {
                         var folder = app.ScreenshotDownloadsFolder(Prefs.ScreenshotFolder);
                         var choices = new StackPanel { Orientation = Orientation.Horizontal };
                         choices.Children.Add(Design.ActionPill("Change…", "Change Screenshots folder", () =>
                         {
-                            using var picker = new Forms.FolderBrowserDialog { Description = "Screenshots folder", SelectedPath = folder };
-                            if (picker.ShowDialog() != Forms.DialogResult.OK) return;
-                            Prefs.ScreenshotFolder = picker.SelectedPath;
+                            if (app.IsTest) return;
+                            var picker = new OpenFolderDialog { Title = "Screenshots folder", InitialDirectory = folder };
+                            if (picker.ShowDialog(browser) != true) return;
+                            Prefs.ScreenshotFolder = picker.FolderName;
                             Changed();
                             Render();
                         }));
@@ -487,10 +543,30 @@ internal sealed partial class WpfSettings : UserControl
                                 Render();
                             }));
                         if (choices.Children.Count > 1) ((Button)choices.Children[1]).Margin = new Thickness(8, 0, 0, 0);
-                        Row("Screenshots folder", choices, subrow: app.ScreenshotWatchError ?? folder);
+                        var status = Design.Text("", "Muted", 11.5);
+                        status.TextWrapping = TextWrapping.Wrap;
+                        AutomationProperties.SetAutomationId(status, "ScreenshotFolderStatus");
+                        void RefreshStatus()
+                        {
+                            status.Text = app.ScreenshotWatchError ?? "";
+                            status.Visibility = status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                        }
+                        status.Loaded += (_, _) => { app.ScreenshotWatchStatusChanged += RefreshStatus; RefreshStatus(); };
+                        status.Unloaded += (_, _) => app.ScreenshotWatchStatusChanged -= RefreshStatus;
+                        RefreshStatus();
+                        Row("Screenshots folder", choices, subrow: folder, below: status);
                     }
                     Choice("Open Downloads", Prefs.DownloadsOpening, value => Prefs.DownloadsOpening = value);
                     Toggle("Preview Markdown files", Prefs.PreviewMarkdown, value => Prefs.PreviewMarkdown = value);
+                    Section("Your earlier choices", "clock.arrow.circlepath");
+                    foreach (var choice in earlierChoices)
+                    {
+                        if (!Found($"{choice.Title} earlier choices retired {choice.Id} {choice.Key} {choice.Words}")) continue;
+                        var line = new TabSettingLine("earlier." + choice.Key, choice.Title, choice.Read(Prefs),
+                            value => choice.Write(Prefs, value), choice.Words);
+                        Row(choice.Title, TabLineToggle(line),
+                            presentation: (choice.Icon, "On by default. Search keeps your earlier choice."));
+                    }
                 });
                 break;
             case "Appearance":
@@ -517,20 +593,24 @@ internal sealed partial class WpfSettings : UserControl
                         value => { Prefs.HideSidebarUntilHover = value; Render(); }, "auto hide sidebar", sideLayout);
                 Toggle("Loading line along the page's top", Prefs.ShowLoadingLine, value => Prefs.ShowLoadingLine = value,
                     "progress bar spinner indicator load hidden sidebar folded arc");
-                if ((sideLayout || query.Length != 0) && Found("The page as a rounded card edge to edge margin"))
+                if ((sideLayout || query.Length != 0) && MatchRow("The page as a card", "rounded edge to edge margin"))
                     AddPageCards(sideLayout);
                 AddGlassSettings(query, Found);
-                Section("Tabs", "\uE8D2");
-                if (sideTitles || query.Length != 0)
-                    Toggle("Roomier tabs", Prefs.RoomyTabs, value => { Prefs.RoomyTabs = value; Render(); }, enabled: sideTitles);
-                if (sideTitles || query.Length != 0)
-                    Toggle("What's playing in tabs", Prefs.ShowsPlayer, value => Prefs.ShowsPlayer = value, "sidebar media music audio", sideTitles);
-                Toggle("Show counts on pins", Prefs.ShowPinCounts, value => Prefs.ShowPinCounts = value,
-                    "badge unread messages notifications pinned whatsapp");
+                Section("Tabs", "textformat.size");
+                const string columnTitles = "Only with titles in the column";
+                Toggle("Roomier tabs", Prefs.RoomyTabs, value => Prefs.RoomyTabs = value,
+                    enabled: sideTitles, rerender: true, requirement: columnTitles);
                 Toggle("Bigger pinned squares", Prefs.RoomySquares, value => Prefs.RoomySquares = value,
-                    "small smaller favorites arc laptop", Prefs.ShowsPinSquares && Prefs.RoomyTabs);
-                Choice("Pinned square corners", Prefs.PinCorner, value => Prefs.PinCorner = value, "boxy sharp round pin corners", Prefs.ShowsPinSquares);
-                Choice("Pinned square size", Prefs.PinSize, value => Prefs.PinSize = value, "large compact zen tiles essentials", Prefs.ShowsPinSquares);
+                    "small smaller favorites arc laptop", sideTitles && Prefs.RoomyTabs,
+                    requirement: "Only with Roomier tabs on and titles in the column");
+                if ((sideTitles || query.Length != 0) && MatchRow("Pinned square corners", "sharp boxy rounded round pin corners"))
+                {
+                    var corners = SettingSegments("Pinned square corners", Enum.GetNames<PinCorner>(),
+                        (int)Prefs.PinCorner, index => { Prefs.PinCorner = (PinCorner)index; Changed(); });
+                    ChoiceRow("Pinned square corners", corners, sideTitles, columnTitles);
+                }
+                Pair("Pinned square size", "Compact", "Large", Prefs.PinSize == PinSize.Large,
+                    large => Prefs.PinSize = large ? PinSize.Large : PinSize.Compact, "zen tiles essentials", sideTitles, columnTitles);
                 Toggle("High contrast tab titles", Prefs.HighContrastTabs, value => Prefs.HighContrastTabs = value);
                 Toggle("Show how far you've read", Prefs.ShowsReading, value => Prefs.ShowsReading = value,
                     "tabs.reading reading progress scroll fill grey");
@@ -539,31 +619,36 @@ internal sealed partial class WpfSettings : UserControl
                 Section("Address bar", "\uE721");
                 Toggle("Always show the address bar", Prefs.AlwaysShowAddress, value => { Prefs.AlwaysShowAddress = value; Render(); });
                 Toggle("Ctrl+L opens the floating address field", Prefs.FloatingAddressOnCommand,
-                    value => Prefs.FloatingAddressOnCommand = value, "address bar command", Prefs.AlwaysShowAddress);
+                    value => Prefs.FloatingAddressOnCommand = value, "address bar command", Prefs.AlwaysShowAddress,
+                    requirement: "Only with Always show the address bar on");
                 Toggle("A click on the address bar opens the floating field", Prefs.FloatingAddressOnClick,
-                    value => Prefs.FloatingAddressOnClick = value, "floating address", Prefs.AlwaysShowAddress);
+                    value => Prefs.FloatingAddressOnClick = value, "floating address", Prefs.AlwaysShowAddress,
+                    requirement: "Only with Always show the address bar on");
                 Pair("Address bar position", "Sidebar", "Above the page", Prefs.AddressAbovePage,
                     value => { Prefs.AddressAbovePage = value; Render(); }, "place the address bar above the page",
-                    Prefs.AlwaysShowAddress && Prefs.Layout == TabLayout.Sidebar);
-                if (Prefs.Toolbar || query.Length != 0)
-                    Toggle("A toolbar on each page in Split View", Prefs.PaneToolbars, value => Prefs.PaneToolbars = value,
-                        "split addresses navigation pane toolbars", Prefs.Toolbar);
+                    Prefs.AlwaysShowAddress && sideLayout, "Only with the tabs down a side and Always show the address bar on");
+                Toggle("A toolbar on each page in Split View", Prefs.PaneToolbars, value => Prefs.PaneToolbars = value,
+                    "split addresses navigation pane toolbars", Prefs.Toolbar,
+                    requirement: "Only with Split View on and the address bar above the page");
                 Toggle("A toolbar for the page beside the Side Panel", Prefs.PanelBeside,
-                    value => { Prefs.PanelBeside = value; Render(); }, "address bar side panel websites", Prefs.Toolbar);
+                    value => { Prefs.PanelBeside = value; Render(); }, "address bar side panel websites", Prefs.Toolbar,
+                    requirement: "Only with the address bar above the page");
                 Toggle("Show Side Panel's toolbar", Prefs.PanelToolbar, value => Prefs.PanelToolbar = value,
-                    "address bar side panel websites", Prefs.Toolbar && Prefs.PanelBeside);
+                    "address bar side panel websites", Prefs.Toolbar && Prefs.PanelBeside,
+                    requirement: "Only with A toolbar for the page beside the Side Panel on");
                 Toggle("Show only the site in the address bar", !Prefs.ShowFullAddress, value => Prefs.ShowFullAddress = !value,
                     "domain hide full address", Prefs.AlwaysShowAddress);
                 Toggle("The address bar in the page's colour", Prefs.PageColourAddress, value => Prefs.PageColourAddress = value,
                     "toolbar colour color tint blend theme page colour dark Safari", Prefs.AlwaysShowAddress);
                 Pair("Address width", "Small", "Medium", Prefs.AddressWidth == AddressWidth.Medium,
                     value => Prefs.AddressWidth = value ? AddressWidth.Medium : AddressWidth.Small,
-                    "address bar url width wide", Prefs.AlwaysShowAddress && Prefs.Layout == TabLayout.AcrossTop);
+                    "address bar url width wide", Prefs.AlwaysShowAddress && !sideLayout,
+                    "Only with the tabs across the top and Always show the address bar on");
                 Section("Bookmarks and navigation", "\uE8A4");
                 Toggle("Show the bookmarks bar", Prefs.ShowBookmarksBar, value => { Prefs.ShowBookmarksBar = value; Render(); });
                 Toggle("Show the bookmarks bar in the sidebar", Prefs.BookmarksInSidebar,
                     value => { Prefs.BookmarksInSidebar = value; Render(); }, "bookmarks folders open inline",
-                    Prefs.ShowBookmarksBar && Prefs.Layout == TabLayout.Sidebar);
+                    Prefs.ShowBookmarksBar && sideLayout, requirement: "Only with the bookmarks bar shown and the tabs down a side");
                 Advanced(category, query, () =>
                 {
                     AddSwitchPanel("inspector.colors", InspectorTitle, query, Found,
@@ -575,7 +660,7 @@ internal sealed partial class WpfSettings : UserControl
                     ]);
                     AddColumnSettings(query, Found);
 
-                    Section("Window", "\uE8A7");
+                    Section("Window", "macwindow");
                     AddExtensionPosition(Found);
                     Toggle(Scrollbars.Title, Prefs.ScrollbarsFade, value => Prefs.ScrollbarsFade = value,
                         "scrollbars.fade overlay hide auto hide when scrolling");
@@ -605,12 +690,9 @@ internal sealed partial class WpfSettings : UserControl
                 HomeThemeSettings();
                 break;
             case "Tabs":
-                Section("New tabs", "\uE710");
-                Toggle("Show the Home bookmarks on a new tab", Prefs.HomeBookmarks, value => Prefs.HomeBookmarks = value,
-                    "bookmarks grid blank tab", !Prefs.HomeTiles);
+                Section("New tabs", "plus.square");
                 Toggle("Your sites on a new tab", Prefs.HomeTiles, value => { Prefs.HomeTiles = value; Render(); },
                     "tiles favorite sites blank page");
-                Toggle("Open sized pop-ups in small windows", Prefs.PopupWindows, value => Prefs.PopupWindows = value, "popup window");
                 Edit("Open this address in new tabs", Prefs.HomePage, value =>
                 {
                     if (value.Length != 0 && !Address.TryNavigate(value, out _) && Address.LocalFile(value) == null)
@@ -620,7 +702,8 @@ internal sealed partial class WpfSettings : UserControl
                 });
                 Choice("Open new tabs", Prefs.NewTabPosition, value => Prefs.NewTabPosition = value);
                 Toggle("Ctrl+T opens after current too", Prefs.NewTabAfterCurrent, value => Prefs.NewTabAfterCurrent = value,
-                    "new tab next to beside position order", Prefs.NewTabPosition == NewTabPlacement.BesideCurrent);
+                    "new tab next to beside position order", Prefs.NewTabPosition == NewTabPlacement.BesideCurrent,
+                    requirement: "Only with New tab position on After current");
                 Toggle("Ctrl+T always opens another tab", Prefs.NewTabEveryTime, value => Prefs.NewTabEveryTime = value,
                     "empty blank reuse safari");
                 Toggle("Open private tabs in a separate window", Prefs.PrivateTabsInSeparateWindow,
@@ -630,33 +713,20 @@ internal sealed partial class WpfSettings : UserControl
                     "lazy load wait until selected");
                 Toggle("Group Ctrl-clicked links", Prefs.GroupControlLinks, value => Prefs.GroupControlLinks = value,
                     "command click cmd click tab groups dia");
-                Toggle("Links opened in front go beside their page", Prefs.FrontLinksBeside, value => Prefs.FrontLinksBeside = value,
-                    "target blank new tab order next to opener", Prefs.NewTabPosition == NewTabPlacement.BesideCurrent);
-                Section("Closing and switching", "\uE8BB");
-                if (query.Length > 0)
-                {
-                    if (Found("Leave a new tab when the last tab closes tabs.newAfterLast"))
-                        Row("Leave a new tab when the last tab closes", Design.Text(Prefs.NewTabAfterLast ? "On" : "Off", "Muted"));
-                    if (Found("Ctrl+Z reopens a closed tab undo reopen closed tab cmd z restore tabs.undoReopens move folder group selection page undo"))
-                        Row("Ctrl+Z reopens a closed tab", Design.Text(Prefs.UndoReopensTab ? "On" : "Off", "Muted"));
-                }
-                Toggle("Swipe back closes a tab a link opened", Prefs.SwipeBackCloses, value => Prefs.SwipeBackCloses = value,
-                    "gesture trackpad previous page history");
+                Section("Closing and switching", "xmark.square");
                 Toggle("Closing a tab goes back to the one before", Prefs.CloseToPreviousTab, value => Prefs.CloseToPreviousTab = value);
                 Section("The Ctrl+Tab switcher", "\uE8A7");
                 Toggle("Ctrl+Tab goes to a link opened behind", Prefs.SwitcherBehindFirst,
                     value => Prefs.SwitcherBehindFirst = value, "tab switcher background most recent");
                 Toggle("The Ctrl+Tab switcher leaves out pinned tabs", Prefs.SwitcherLeavesOutPins, value => Prefs.SwitcherLeavesOutPins = value);
-                Toggle("Keys in the tab switcher", Prefs.SwitcherKeys, value => Prefs.SwitcherKeys = value,
-                    "ctrl tab close reload mute keep note.switcher");
                 Choice("Pins counted by Next Tab, Previous Tab and number shortcuts", Prefs.TabKeyPins, value => Prefs.TabKeyPins = value);
                 Toggle("Number shortcuts always stay on the tab", Prefs.TabNumberStays, value => Prefs.TabNumberStays = value,
                     "Ctrl 1 toggle pin number again goes back");
-                Section("Memory", "\uE708");
+                Section("Memory", "moon.zzz");
                 AddSleepSettings(query, Found);
-                Section("In the tab bar", "\uE8EF");
+                Section("In the tab bar", "number");
                 Toggle("Show the address on the tab you're on", Prefs.ShowAddressOnActiveTab, value => Prefs.ShowAddressOnActiveTab = value);
-                Section("Windows", "\uE8A7");
+                Section("Windows", "macwindow.on.rectangle");
                 Toggle("Same tabs in every window", Prefs.MirrorsTabs, value => { Prefs.MirrorsTabs = value; Render(); },
                     "mirrored tabs tabs.mirror");
                 Toggle("Move the page to the window you're using", Prefs.MovesLivePages, value => Prefs.MovesLivePages = value,
@@ -671,44 +741,49 @@ internal sealed partial class WpfSettings : UserControl
                 });
                 break;
             case "Browsing":
-                Section("Searching", "\uE721");
-                if (Found("Search engine"))
+                Section("Searching", "magnifyingglass");
+                if (MatchRow("Search engine"))
                 {
-                    var all = SearchEngine.BuiltIn.ToList();
-                    if (!all.Any(engine => engine == Prefs.Engine)) all.Add(Prefs.Engine);
-                    Row("Search engine", Picker("Search engine", Prefs.Engine.Name,
-                        all.Select<SearchEngine, (string, Action?)>(engine =>
-                            (engine.Name, () => { Prefs.Engine = engine; Changed(); Render(); }))));
+                    var options = SearchEngine.BuiltIn.Select<SearchEngine, (string, Action?)>(engine =>
+                        (engine.Name, () => { Prefs.ChooseSearchEngine(engine); Changed(); Render(); })).ToList();
+                    options.Add(("Custom", () => { Prefs.ChooseSearchEngine(Prefs.CustomEngine()); Changed(); Render(); }));
+                    Row("Search engine", Picker("Search engine", Prefs.Engine.IsCustom() ? "Custom" : Prefs.Engine.Name, options));
                 }
-                Edit("Custom search URL with %s", Prefs.Engine.Template, value =>
+                var customEngine = Prefs.CustomEngine();
+                Edit("Custom search URL with %s", customEngine.Name == "Custom" ? "" : customEngine.Template, value =>
                 {
-                    if (SearchEngine.Custom(value) is not { } custom) { message.Text = "Use an HTTP or HTTPS URL containing %s."; return false; }
-                    Prefs.Engine = custom;
+                    var custom = value.Length == 0 ? SearchEngine.NewCustom() : SearchEngine.Custom(value);
+                    if (custom == null) { message.Text = "Use an HTTP or HTTPS URL containing %s."; return false; }
+                    Prefs.ChooseSearchEngine(custom with { Suggestions = Prefs.CustomEngine().Suggestions });
+                    Render();
                     return true;
                 });
-                Edit("Custom suggestion URL with %s", Prefs.Engine.Suggestions ?? "", value =>
+                Edit("Custom suggestion URL with %s", customEngine.Suggestions ?? "", value =>
                 {
                     value = SearchEngine.Written(value);
-                    if (value.Length > 0 && SearchEngine.Expand(value, "search")?.Scheme != "https")
+                    if (value.Length > 0 && EngineSuggest.Url("search", value) == null)
                     { message.Text = "Use an HTTPS URL containing %s."; return false; }
-                    Prefs.Engine = Prefs.Engine with { Suggestions = value.Length == 0 ? null : value };
+                    Prefs.ChooseSearchEngine(Prefs.CustomEngine() with { Suggestions = value.Length == 0 ? null : value });
+                    Render();
                     return true;
                 });
-                if (Found("Shift+Enter searches with an alternate search engine"))
+                if (MatchRow("Shift+Enter searches with", "an alternate search engine"))
                 {
-                    var alternate = SearchEngine.BuiltIn.ToList();
-                    if (Prefs.AlternateSearchEngine is { } custom && !alternate.Contains(custom)) alternate.Add(custom);
-                    var options = alternate.Select<SearchEngine, (string, Action?)>(engine =>
-                        (engine.Name, () => { Prefs.AlternateSearchEngine = engine; Changed(); Render(); })).ToList();
+                    var options = SearchEngine.BuiltIn.Select<SearchEngine, (string, Action?)>(engine =>
+                        (engine.Name, () => { Prefs.ChooseAlternateSearchEngine(engine); Changed(); Render(); })).ToList();
+                    options.Add(("Custom", () => { Prefs.ChooseAlternateSearchEngine(Prefs.CustomEngine(alternate: true)); Changed(); Render(); }));
                     options.Insert(0, ("", null));
-                    options.Insert(0, ("Off", () => { Prefs.AlternateSearchEngine = null; Changed(); Render(); }));
-                    Row("Shift+Enter searches with", Picker("Alternate search engine", Prefs.AlternateSearchEngine?.Name ?? "Off", options));
+                    options.Insert(0, ("Off", () => { Prefs.ChooseAlternateSearchEngine(null); Changed(); Render(); }));
+                    var active = Prefs.AlternateSearchEngine;
+                    Row("Shift+Enter searches with", Picker("Alternate search engine", active?.IsCustom() == true ? "Custom" : active?.Name ?? "Off", options));
                 }
-                Edit("Custom Shift+Enter search URL with %s", Prefs.AlternateSearchEngine?.Template ?? "", value =>
+                var customAlternate = Prefs.CustomEngine(alternate: true);
+                Edit("Custom Shift+Enter search URL with %s", customAlternate.Name == "Custom" ? "" : customAlternate.Template, value =>
                 {
-                    if (value.Length == 0) { Prefs.AlternateSearchEngine = null; return true; }
-                    if (SearchEngine.Custom(value) is not { } custom) { message.Text = "Use an HTTP or HTTPS URL containing %s."; return false; }
-                    Prefs.AlternateSearchEngine = custom;
+                    var custom = value.Length == 0 ? SearchEngine.NewCustom() : SearchEngine.Custom(value);
+                    if (custom == null) { message.Text = "Use an HTTP or HTTPS URL containing %s."; return false; }
+                    Prefs.ChooseAlternateSearchEngine(custom);
+                    Render();
                     return true;
                 });
                 Toggle("Suggestions from your search engine", Prefs.SearchSuggestions, value => Prefs.SearchSuggestions = value);
@@ -717,15 +792,15 @@ internal sealed partial class WpfSettings : UserControl
                 Button("Site shortcuts", "Add keyword", () => EditSiteSearch());
                 foreach (var key in browser.Library.SiteSearches.Keys.ToList())
                     Button($"Site shortcut · {key}", "Edit " + key, () => EditSiteSearch(key));
-                Section("Links", "\uE71B");
-                if (Found("Open links from other apps in external small window quick look browser tab"))
+                Section("Links", "link");
+                if (MatchRow("Open links from other apps in", "external small window quick look browser tab"))
                     Row("Open links from other apps in", Picker("Open links from other apps in",
                         Prefs.OpenLinksInLittle ? "A small window" : "A browser tab",
                         [("A small window", () => { Prefs.OpenLinksInLittle = true; Changed(); Render(); }),
                          ("A browser tab", () => { Prefs.OpenLinksInLittle = false; Changed(); Render(); })]));
                 Toggle("Go to a tab that has the page", Prefs.LinksFindTabs, value => Prefs.LinksFindTabs = value,
                     "switch to tab already open duplicate existing tab");
-                Section("Video", "\uE714");
+                Section("Video", "play.rectangle");
                 Choice("Auto-play", Prefs.Autoplay, value => Prefs.Autoplay = value, "autoplay sound videos");
                 Pair("The floating video", "Search’s window", "Picture in picture", Prefs.FloatStyle == FloatStyle.System,
                     value => Prefs.FloatStyle = value ? FloatStyle.System : FloatStyle.Search, "picture in picture");
@@ -734,12 +809,9 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Float video when Search is minimized", Prefs.FloatsAway, value => Prefs.FloatsAway = value,
                     "hidden out of sight video");
                 Toggle("Show YouTube’s Skip Ad in floating video", Prefs.FloatYouTubeSkipAd, value => Prefs.FloatYouTubeSkipAd = value);
-                Toggle("Minimize the floating video", Prefs.FloatMinimizes, value => Prefs.FloatMinimizes = value);
-                Toggle("Flick the floating video to a corner", Prefs.FloatFlicks, value => Prefs.FloatFlicks = value);
-                Toggle("Google Meet mini window", Prefs.MeetPiP, value => Prefs.MeetPiP = value);
-                Toggle("Space and arrow keys control videos", Prefs.VideoKeys, value => Prefs.VideoKeys = value, "video keyboard spacebar seek");
-                Section("Pages", "\uE7C3");
-                if (Found("Page zoom default size scale")) PageZoomSetting();
+
+                Section("Pages", "doc.richtext");
+                if (MatchRow("Page zoom", "default size scale")) PageZoomSetting();
                 Toggle("Correct spelling as you type", Prefs.Autocorrect, value =>
                 {
                     Prefs.Autocorrect = value;
@@ -749,55 +821,74 @@ internal sealed partial class WpfSettings : UserControl
                     Row("Show inline predictions", Design.Button(Design.Text("Typing settings…"), "Open Windows typing settings",
                         () => App.OpenSystem(Typing.WindowsSettingsUri)));
                 AddTranslationSettings(Found);
-                Toggle("Capture pages", Prefs.CapturesPages, value => { Prefs.CapturesPages = value; Render(); },
-                    "screen shot capture selection image");
-                if (Found("Your own style for a site boost boosts CSS stylesheet customize custom CSS Arc theme"))
+                if (MatchRow("Your own style for a site", "boost boosts CSS stylesheet customize custom CSS Arc theme"))
                     SiteStyleSettings();
-                Toggle("Full screen in this window", Prefs.FullScreenInWindow,
-                    value => { Prefs.FullScreenInWindow = value; Render(); }, "fullscreen video");
-                Toggle("Keep browsing in a separate window", Prefs.KeepsWindow,
-                    value => { Prefs.KeepsWindow = value; Render(); }, "fullscreen video");
-                Toggle("Press Esc twice to leave full screen", Prefs.EscapeTwice,
-                    value => Prefs.EscapeTwice = value, "escape fullscreen");
-                Section("Reading mode", "\uE736");
-                Toggle("Reading mode follows light and dark", Prefs.ReaderFollowsLook, value => Prefs.ReaderFollowsLook = value);
+                Section("Reading mode", "doc.plaintext");
                 Toggle("Read the site's own Markdown", Prefs.ReadsTwins, value => Prefs.ReadsTwins = value,
                     "reading mode original article twin");
                 Edit("Reading mode text size", Prefs.ReaderFontSize.ToString(CultureInfo.InvariantCulture),
                     value => SetNumber(value, 12, 32, number => Prefs.ReaderFontSize = number));
-                Advanced(category, query, () => AddPageExtras(query, Found));
+                Advanced(category, query, () =>
+                {
+                    Section("Pages", "doc.richtext");
+                    if (MatchRow("Pages at 120 Hz", "Page refresh rate Never On power Always display pages.120"))
+                    {
+                        var mode = SettingSegments(FrameRate.Title, ["Never", "On power", "Always"],
+                            Math.Clamp((int)Prefs.FastPages, 0, 2), index =>
+                            {
+                                Prefs.FastPages = (FastPages)index;
+                                app.RefreshFrameRate();
+                                app.Dirty();
+                                message.Text = "Saved";
+                            });
+                        var status = FrameRateWindows.Read(new System.Windows.Interop.WindowInteropHelper(browser).Handle);
+                        mode.IsEnabled = FrameRateWindows.Supported;
+                        mode.ToolTip = FrameRate.Describe(status);
+                        Row(FrameRate.Title, mode, presentation: ("speedometer", mode.IsEnabled
+                            ? "Smoother scrolling on supported displays. On power saves battery."
+                            : "The installed WebView2 control manages refresh automatically."));
+                    }
+                    AddPageExtras(query, Found);
+                    AddSwitchPanel("fullscreen.extras", "Full screen", query, Found,
+                    [
+                        new("fullscreen.inWindow", "Full screen in this window", Prefs.FullScreenInWindow,
+                            value => { Prefs.FullScreenInWindow = value; Render(); }, "fullscreen video"),
+                        new("fullscreen.keepsWindow", "Keep browsing in a separate window", Prefs.KeepsWindow,
+                            value => Prefs.KeepsWindow = value, "fullscreen video",
+                            Prefs.FullScreenInWindow ? "Only when Full screen in this window is off" : null),
+                        new("fullscreen.escapeTwice", "Press Esc twice to leave full screen", Prefs.EscapeTwice,
+                            value => Prefs.EscapeTwice = value, "escape fullscreen")
+                    ]);
+                });
                 break;
             case "Spaces & Pins":
-                Section("Coming from Arc?", "square.and.arrow.down");
-                if (Found("Set Up Like Arc auto archive tabs after 12 hours floating new tab peek swipe back video pinned rows"))
+                Section("Coming from Arc?", "arrow.down.forward.square");
+                if (MatchRow("Set Up Like Arc", "auto archive tabs after 12 hours floating new tab peek swipe back video pinned rows"))
                     ArcSetupRow();
-                if (Found("Bring Arc's spaces and pins over import Arc sidebar"))
+                if (MatchRow("Bring Arc's spaces and pins over", "import Arc sidebar"))
                     Row("Bring Arc's spaces and pins over", Design.Button(Design.Text("Bring Over…"),
                         "Import Arc sidebar", () => browser.ImportSpaces(false)));
                 Section("Spaces and profiles", "rectangle.3.group");
-                Toggle("Spaces", Prefs.UsesSpaces, on => { Prefs.UsesSpaces = on; Render(); }, "workspaces profiles");
-                if (Found("Profiles new profile space rename order history sign-ins bookmarks")) ProfileRows();
+                Toggle("Spaces", Prefs.UsesSpaces, app.SetSpacesEnabled, "workspaces profiles", rerender: true);
+                var profilesFound = MatchRow("Profiles", "new space history sign-ins bookmarks");
+                var separationFound = Found("Separate extensions by profile profiles.extensions password manager work personal webview2");
+                var multipleProfiles = MultipleExtensionProfiles;
+                var separationInProfiles = multipleProfiles && (separationFound || terms.Length == 0);
+                if (profilesFound) ProfileRows(separationInProfiles);
+                if (terms.Length > 0 && separationFound && (!profilesFound || !separationInProfiles)) ProfileExtensionsRow(multipleProfiles);
                 if (Found("Shared sign-ins signins.manage cookies sessions spaces")) SharedSignInsRow();
                 Toggle("Send links to a space", Prefs.SendsLinksToSpaces, on => { Prefs.SendsLinksToSpaces = on; Render(); },
                     "air traffic control open in space routing default space everything else", Prefs.UsesSpaces);
                 if (Prefs.UsesSpaces && Prefs.SendsLinksToSpaces) RoutingSettings(Found);
-                Section("Pins", "\uE718");
+                Section("Pins", "pin");
                 Toggle("Pinned rows", Prefs.ListPins, value => { Prefs.ListPins = value; Render(); },
                     "arc back to pinned page reset pin favicon go home", Prefs.Layout == TabLayout.Sidebar);
-                Toggle("Preview pins on hover", Prefs.PinPreviews, value => { Prefs.PinPreviews = value; Render(); },
-                    "hover card glance peek thumbnail pinned gmail unread calendar arc");
                 Toggle("Listed pins as tiles", Prefs.ListedPinTiles, value => Prefs.ListedPinTiles = value, "zen essentials bare tile", Prefs.ShowsPinRows);
-                Toggle("Folders in pinned rows", Prefs.PinFolders, value => Prefs.PinFolders = value, enabled: Prefs.ShowsPinRows);
                 Button("New folder in pinned rows", "New Folder", () => browser.CreatePinFolder());
                 Button("New live folder from an RSS or Atom feed", "New Live Folder", () => browser.AskForFeed());
-                Toggle("Pins keep their site", Prefs.PinsGoHome || Prefs.PinsPeek,
-                    value => Prefs.PinsGoHome = Prefs.PinsPeek = value, "pins.keep home peek different sites");
                 Button("Shared pins", "Manage shared pins", browser.ShowSharedPins);
                 Toggle("New tab in a floating field", Prefs.FloatingNewTab, value => { Prefs.FloatingNewTab = value; Render(); },
                     "Ctrl+T float the address field in new tabs Arc");
-                Toggle("Recent places in the new tab", Prefs.RecentInNewTab, value => Prefs.RecentInNewTab = value,
-                    "history last visited Ctrl+T", Prefs.FloatingNewTab);
-                Toggle("Address bar commands", Prefs.AddressBarCommands, value => Prefs.AddressBarCommands = value);
                 Section("Space options", "square.stack");
                 Choice("When Search opens", Prefs.StartupMode, value => Prefs.StartupMode = value,
                     "restore session startup fresh window continue where you left off new tab page", Prefs.RestoreSession);
@@ -810,7 +901,7 @@ internal sealed partial class WpfSettings : UserControl
                 Button("Use a named space for related tabs", "New space", () => browser.CreateSpace(false));
                 Button("Start signed out with separate cookies", "New space with separate sign-ins", () => browser.CreateSpace(false, true));
                 Section("Import and export", "\uE8B7");
-                Button("Bring Zen's spaces, pins and open tabs", "Import Zen session", () => browser.ImportSpaces(true));
+                Button("Bring Zen's spaces, pins and open tabs", "Import Zen session", browser.ImportZenSession);
                 Button("Bring Ardia's spaces and pins", "Import Ardia session", browser.ImportArdia);
                 Button("Bring Yab's spaces and pins", "Import Yab spaces", browser.ImportYab);
                 Button("Bring Dia's spaces and pins", "Import Dia SQLite export", browser.ImportDia);
@@ -828,22 +919,44 @@ internal sealed partial class WpfSettings : UserControl
                 });
                 break;
             case "Passwords":
-                Section("Passwords and forms", "\uE192");
-                Toggle("Offer to save sign-ins", Prefs.SavePasswords, value => Prefs.SavePasswords = value);
-                Toggle("Suggest strong passwords", Prefs.GeneratesPasswords, value => Prefs.GeneratesPasswords = value,
-                    "passwords.generate generate new password sign up");
+                Section("Your passwords", "key");
+                if (Found("Your passwords Open passwords.open saved logins password manager"))
+                    Row("Your passwords", Design.Button(Design.Text("Open…"), "Open saved passwords", browser.OpenPasswords, "Tile"));
+                Toggle("Offer to save sign-ins", Prefs.SavePasswords, value => Prefs.SavePasswords = value, rerender: true);
+                Toggle("Fill in sign-ins", Prefs.FillsPasswords, value => Prefs.FillsPasswords = value,
+                    "passwords.fill", rerender: true);
                 PasswordProofSetting(Found);
                 Toggle("Offer codes from Messages", Prefs.OffersMessageCodes, value => Prefs.OffersMessageCodes = value,
                     "passwords.messages paste copied verification code SMS Phone Link OTP 2FA");
-                Toggle("Offer to fill addresses and other form fields", Prefs.NativeAutofill, value => Prefs.NativeAutofill = value);
+                if (MatchRow("Offer passkeys"))
+                {
+                    var manage = Design.Button(Design.Text("Manage…"), "Manage Windows passkeys", () =>
+                    {
+                        try { App.OpenSystem("ms-settings:savedpasskeys"); }
+                        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+                        {
+                            message.Text = "Open Accounts in Windows Settings to manage passkeys.";
+                        }
+                    });
+                    // Windows 11 added saved passkey management with the 22H2 Moment 4 update.
+                    manage.IsEnabled = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22631) ||
+                        (Environment.OSVersion.Version.Build == 22621 && Environment.OSVersion.Version.Revision >= 2361);
+                    Row("Offer passkeys", manage, presentation: manage.IsEnabled ? null :
+                        ("person.badge.key", "Windows handles sign-in. Managing saved passkeys requires a newer version of Windows."));
+                }
+                Toggle("Suggest strong passwords", Prefs.GeneratesPasswords, value => Prefs.GeneratesPasswords = value,
+                    "passwords.generate generate new password sign up", Prefs.FillsPasswords && Prefs.SavePasswords);
+                Section("Filling in forms", "character.cursor.ibeam");
+                Toggle("Addresses saved in Search", Prefs.FillsSavedAddresses, value => Prefs.FillsSavedAddresses = value,
+                    "cards.fill checkout shipping billing address", rerender: true);
+                if (Prefs.FillsSavedAddresses)
+                    Button("Saved addresses", "Manage addresses…", () => SavedAddresses.Edit(browser, app.DataPath));
+                Toggle("Use WebView2 form autofill", Prefs.NativeAutofill, value => Prefs.NativeAutofill = value,
+                    "Offer to fill addresses and other form fields");
                 Button("Clear saved passwords in this profile", "Clear passwords", () => _ = ClearPasswords());
                 break;
             case "Privacy":
-                Section("Network", "\uE774");
-                if (Found("Proxy HTTP SOCKS5 network.proxy server port")) AddProxySettings();
-                Toggle("Let sites ask to read a MIDI keyboard", Prefs.WebMIDI, value => Prefs.WebMIDI = value,
-                    "sites.midi music instrument permission input");
-                Section("Tracking and filters", "\uEA18");
+                Section("Blocking", "shield");
                 Toggle("Block ads and trackers", Prefs.Shield, value => Prefs.Shield = value);
                 ShieldSites(Found);
                 Toggle("Use my own filters", Prefs.UsesCustomFilters, on =>
@@ -852,15 +965,23 @@ internal sealed partial class WpfSettings : UserControl
                     Render();
                 }, "custom filters uBlock Origin Adblock Plus subscriptions My filters");
                 if (Prefs.UsesCustomFilters) ShieldFilters(Found);
-                Section("Site permissions", "\uE72E");
-                Toggle("Block automatic pop-ups", Prefs.BlockPopups, value => Prefs.BlockPopups = value);
+                Toggle("Stop trackers following you between sites", !Prefs.KeepsSignIns, value => Prefs.KeepsSignIns = !value,
+                    "private tabs cookies tracking cross-site intelligent tracking prevention itp");
+                Toggle("Remove click trackers from links", Prefs.StripTracking, value => Prefs.StripTracking = value,
+                    "privacy.clickIDs click id link tracking tracking parameters campaign fbclid gclid");
+                Toggle("Send Global Privacy Control", Prefs.GlobalPrivacyControl, value => Prefs.GlobalPrivacyControl = value,
+                    "privacy.gpc gpc do not sell do not track dnt global privacy control");
                 Toggle("Try HTTPS first", Prefs.TriesHTTPSFirst, value => Prefs.TriesHTTPSFirst = value,
                     "secure web connections privacy.httpsFirst");
                 Toggle("Notice Wi-Fi sign-ins", Prefs.DetectsCaptivePortals, value => Prefs.DetectsCaptivePortals = value,
                     "captive portal network.captivePortal privacy.httpsFirst");
+                Section("Site permissions", "checkmark.shield");
+                Toggle("Block automatic pop-ups", Prefs.BlockPopups, value => Prefs.BlockPopups = value);
                 Toggle("Let sites ask to send notifications", Prefs.SiteNotifications, value => Prefs.SiteNotifications = value,
                     "alerts push");
-                if (Found("Camera, microphone, location and notifications permissions reset"))
+                Toggle("Let sites ask to read a MIDI keyboard", Prefs.WebMIDI, value => Prefs.WebMIDI = value,
+                    "sites.midi music instrument permission input");
+                if (MatchRow("Camera, microphone, location and notifications", "permissions reset"))
                 {
                     var records = new StackPanel();
                     Row("Camera, microphone, location and notifications", records, wide: true);
@@ -873,14 +994,11 @@ internal sealed partial class WpfSettings : UserControl
                         Changed();
                         Render();
                     });
+                Section("Network", "\uE774");
+                if (Found("Proxy HTTP SOCKS5 network.proxy server port")) AddProxySettings();
                 Section("Privacy and history", "\uEA18");
-                Toggle("Remove click trackers from links", Prefs.StripTracking, value => Prefs.StripTracking = value,
-                    "privacy.clickIDs tracking parameters copied addresses campaign fbclid gclid");
-                Toggle("Send Global Privacy Control", Prefs.GlobalPrivacyControl, value => Prefs.GlobalPrivacyControl = value);
-                Toggle("Stop trackers following you between sites", !Prefs.KeepsSignIns, value => Prefs.KeepsSignIns = !value,
-                    "private tabs cookies tracking cross-site intelligent tracking prevention itp");
                 Toggle("Remember browsing history", Prefs.SaveHistory, value => Prefs.SaveHistory = value);
-                Section("Clear", "\uE74D");
+                Section("Clear", "trash");
                 Button("Clear browsing history", "Clear History…", browser.ShowClearHistory);
                 Button("Cookies and sign-ins", "Clear cookies", () => _ = ClearCookies());
                 Button("Cache", "Clear cache", () => _ = ClearCache());
@@ -888,22 +1006,19 @@ internal sealed partial class WpfSettings : UserControl
                 Button("Reset all site permissions", "Reset permissions", () => _ = ResetPermissions());
                 break;
             case "Keyboard & Mouse":
-                Section("Touchpad", "\uE815");
-                Toggle("Hold a swipe to pick from history", Prefs.HoldsSwipeHistory, value => Prefs.HoldsSwipeHistory = value,
-                    "gesture trackpad touchpad back forward");
-                Section("Mouse and trackpad", "\uE962");
+                Section("Mouse and trackpad", "computermouse");
                 Toggle("Peek at a link", Prefs.PeekLinks, value => { Prefs.PeekLinks = value; Render(); },
                     "peek at links preview shift click middle click");
                 if (Prefs.PeekLinks || query.Length != 0)
                     Choice("Peek at link modifier", Prefs.PeekModifier, value => Prefs.PeekModifier = value, enabled: Prefs.PeekLinks);
-                Section("From any app", "\uE8A7");
+                Section("From any app", "macwindow.on.rectangle");
                 Toggle("Open the address field from any app", Prefs.GlobalLauncher, value =>
                 {
                     Prefs.GlobalLauncher = value;
                     Prefs.LauncherShortcut ??= "";
                     Render();
                 }, "launcher global hotkey shortcut");
-                if (Found("Launcher key hotkey global shortcut from any app"))
+                if ((Prefs.GlobalLauncher || query.Length != 0) && MatchRow("launcher.key", "Launcher key hotkey global shortcut from any app"))
                 {
                     var current = Prefs.LauncherShortcut;
                     var change = Design.Button(Design.Text(string.IsNullOrEmpty(current) ? "Choose shortcut…" : current), "Launcher key", () =>
@@ -919,11 +1034,11 @@ internal sealed partial class WpfSettings : UserControl
                         Changed();
                         Render();
                     }, "Tile");
-                    change.IsEnabled = Prefs.GlobalLauncher;
-                    Row("Launcher key", change);
+                    ChoiceRow("Launcher key", change, Prefs.GlobalLauncher, "Only with the address field from any app on");
                 }
                 Toggle("Also with Search in front", Prefs.LauncherInSearch, value => Prefs.LauncherInSearch = value,
-                    "launcher hotkey global shortcut", Prefs.GlobalLauncher);
+                    "launcher hotkey global shortcut", Prefs.GlobalLauncher,
+                    requirement: "Only with the address field from any app on");
                 Toggle("Open in a small window", Prefs.LauncherLittle, value => Prefs.LauncherLittle = value,
                     "launcher little window quick look", Prefs.GlobalLauncher);
                 Section("Shortcuts", "keyboard");
@@ -963,45 +1078,56 @@ internal sealed partial class WpfSettings : UserControl
                         Row("Extensions paused while using a proxy", Design.Button("Privacy", "Proxy settings", () => SwitchTo("Privacy"), "Tile"));
                     break;
                 }
-                if (Found("Where an extension runs site access permissions extensions.sites native messaging"))
+                if (!browser.ExtensionsAvailable)
                 {
-                    var hint = Design.Text("See requested sites in each extension’s details. Disable an extension to stop it on all sites.", "Muted", 12);
-                    hint.TextWrapping = TextWrapping.Wrap;
-                    hint.MaxWidth = 250;
-                    Row("Where an extension runs", hint);
+                    BeginSection();
+                    var unavailable = Design.Text("Open a regular tab to manage extensions.", "Muted");
+                    unavailable.Margin = new Thickness(13, 10, 13, 10);
+                    rows.Children.Add(unavailable);
+                    break;
                 }
-                Button("Install from the Chrome Web Store", "Add extension…", browser.OpenExtensionStore);
-                Button("Install a trusted unpacked Chromium extension", "Load unpacked", () => _ = LoadExtension());
+                if (terms.Length == 0 && MultipleExtensionProfiles)
+                    ProfileExtensionsRow(true);
+                if (Found("Add from the Chrome Web Store install extension link id"))
+                    AddStoreCard();
+                Section("", "puzzlepiece.extension");
+                if (browser.CanInstallFromPersonal && Found("Install from Personal copy extensions profiles"))
+                    AddPersonalExtensions();
+                Section("", "puzzlepiece.extension");
+                if (MatchRow("From another browser", "Bring them over import extensions Chrome Arc Brave"))
+                    Row("From another browser", Design.ActionPill("Bring them over…", "Bring them over…", () => browser.BringThingsOver(true)));
                 if (Found("Installed extensions site access compatibility extensions.sites"))
                 {
-                    var host = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-                    Section("Installed", "puzzlepiece.extension");
-                    Row("Installed extensions", host, wide: true);
-                    _ = FillExtensions(host, browser.Library);
+                    var host = new StackPanel();
+                    AutomationProperties.SetAutomationId(host, "InstalledExtensions");
+                    Section("", "puzzlepiece.extension");
+                    BeginSection();
+                    rows.Children.Add(host);
+                    _ = FillExtensions(host, browser.CurrentExtensions);
                 }
+                Section("", "puzzlepiece.extension");
+                Button("Load an unpacked extension", "Load unpacked", () => _ = LoadExtension());
                 break;
             case "About":
                 if (query.Length == 0) AddAboutHeader();
                 Section("Search", "\uE946");
+                Button("Search Website", "Open Search Website", browser.OpenSearchWebsite);
                 Button("Search for Windows", "Open project", () => App.OpenSystem("https://github.com/amichyrpi/Search"));
                 RenderWhatsNewAbout(query);
-                if (Found("Found something wrong? Send Feedback bug report"))
+                if (MatchRow("Found something wrong?", "Send Feedback bug report"))
                     Row("Found something wrong?", Design.Button("Send Feedback", "Send Feedback", browser.WriteFeedback, "Tile"));
                 AddOptInSettings(Found);
-                Section("Updates", "\uE895");
-                if (Found("Windows updates update distribution available version check auto install updates.auto updates.notice"))
+                Section("Updates", "arrow.triangle.2.circlepath");
+                if (Found("Windows updates update distribution available version check auto install updates.version updates.auto updates.notice"))
                     AddUpdateSettings();
-                if (app.Updates.SupportsAutomaticInstall)
-                    Toggle("Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,
-                        "updates.auto automatic");
-                if (app.Updates.HasProvider)
-                    Toggle("Show when an update is ready", Prefs.ShowsUpdateReady, value =>
-                    {
-                        Prefs.ShowsUpdateReady = value;
-                        Render();
-                    }, "updates.notice notification");
-                Section("Developer", "\uE943");
-                Toggle("Enable Chromium developer tools", Prefs.EnableDeveloperTools, value => Prefs.EnableDeveloperTools = value);
+                Toggle("Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,
+                    "updates.auto automatic", app.Updates.SupportsAutomaticInstall,
+                    requirement: "Automatic installation is unavailable in this build");
+                Section("Developer", "hammer");
+                Toggle("Enable developer tools", Prefs.EnableDeveloperTools, value => Prefs.EnableDeveloperTools = value,
+                    "devtools F12 web inspector console elements network", rerender: true);
+                Toggle("Developer Tools Lite", Prefs.DeveloperToolsLite, value => Prefs.DeveloperToolsLite = value,
+                    "devtools device toolbar responsive emulation lighthouse audit performance recorder", Prefs.EnableDeveloperTools);
                 Toggle("Developer Mode for local sites", Prefs.DeveloperLocal, value => Prefs.DeveloperLocal = value,
                     "developer.local localhost .test cache inspector");
                 Toggle("Let coding agents use Search", app.AgentsEnabled, value =>
@@ -1027,27 +1153,42 @@ internal sealed partial class WpfSettings : UserControl
                 break;
         }
 
-        void Toggle(string title, bool value, Action<bool> set, string keywords = "", bool enabled = true, bool rerender = false)
+        // An unavailable dependent row is omitted from its page. Search still
+        // exposes the saved choice and tells the user how to enable it.
+        void ChoiceRow(string title, FrameworkElement control, bool enabled, string? requirement)
         {
+            control.IsEnabled = enabled;
+            if (!enabled && control is Border) control.Opacity = .45;
+            if (!enabled && requirement != null)
+            {
+                AutomationProperties.SetHelpText(control, requirement);
+                Row(title, control, presentation: (RowPresentation(title).Symbol, requirement));
+            }
+            else Row(title, control);
+        }
+
+        void Toggle(string title, bool value, Action<bool> set, string keywords = "", bool enabled = true,
+            bool rerender = false, string? requirement = null)
+        {
+            if (!enabled && requirement != null && terms.Length == 0) return;
             if (!MatchRow(title, keywords)) return;
             var control = Design.Toggle(title, value);
-            control.IsEnabled = enabled;
             control.Click += (_, _) =>
             {
                 set(control.IsChecked == true);
                 Changed();
                 if (rerender) Render();
             };
-            Row(title, control);
+            ChoiceRow(title, control, enabled, requirement);
         }
 
-        void Pair(string title, string first, string second, bool right, Action<bool> set, string keywords, bool enabled = true)
+        void Pair(string title, string first, string second, bool right, Action<bool> set, string keywords,
+            bool enabled = true, string? requirement = null)
         {
+            if (!enabled && requirement != null && terms.Length == 0) return;
             if (!MatchRow(title, $"{first} {second} {keywords}")) return;
-            var control = Design.Segmented(title, first, second, right, value => { set(value); Changed(); });
-            control.IsEnabled = enabled;
-            control.Opacity = enabled ? 1 : .45;
-            Row(title, control);
+            var control = SettingSegments(title, first, second, right, value => { set(value); Changed(); });
+            ChoiceRow(title, control, enabled, requirement);
         }
 
         void Choice<T>(string title, T value, Action<T> set, string keywords = "", bool enabled = true) where T : struct, Enum
@@ -1062,23 +1203,37 @@ internal sealed partial class WpfSettings : UserControl
         void DefaultAction(string title, bool mail)
         {
             var name = mail ? "Make Search the default email handler" : "Make Search the default browser";
-            if (!MatchRow(title, name + " Make default Windows Default apps " + (mail ? DefaultBrowser.MailHandlerName : ""))) return;
-            bool IsDefault() => mail ? DefaultBrowser.IsMailDefault : DefaultBrowser.IsBrowserDefault;
-            var assigned = IsDefault();
+            (bool Assigned, string? Handler) Status()
+            {
+                var assigned = mail ? DefaultBrowser.IsMailDefault : DefaultBrowser.IsBrowserDefault;
+                return (assigned, mail && !assigned ? DefaultBrowser.MailHandlerName : null);
+            }
+            var needsWebmail = mail && Prefs.EmailLinks == Webmail.WindowsDefault;
+            var status = Status();
+            var (assigned, handler) = status;
+            var (icon, detail) = RowPresentation(title);
+            if (assigned) detail = mail ? "Email links from other apps open here" : "Search is the default browser on this PC";
+            else if (handler != null) detail = $"Email links from other apps go to {handler} now";
+            var words = mail ? "email mailto webmail Gmail Outlook Fastmail Proton Mail default email handler" : "default browser";
+            if (!Found($"{title} {detail} {ReleaseWords(title)} {name} Windows Default apps {words}")) return;
+            if (needsWebmail)
+            {
+                var action = Design.Button(Design.Text("Make default"), name, () => OpenDefaultApps(mail));
+                ChoiceRow(title, action, false, "Only with a webmail chosen for email links");
+                return;
+            }
             FrameworkElement control = assigned
                 ? new Border { Width = 24, Child = Symbols.Draw("checkmark", "Ink", 12) }
                 : Design.Button(Design.Text("Make default"), name, () => OpenDefaultApps(mail));
             if (assigned)
                 AutomationProperties.SetName(control, mail ? "Search is the default email handler" : "Search is the default browser");
-            // Windows owns the chooser. Re-read the association on return,
-            // including when the user closed Settings without making a change.
             void Activated(object? sender, EventArgs args)
             {
-                if (control.IsVisible && assigned != IsDefault()) Render();
+                if (control.IsVisible && status != Status()) Render();
             }
             control.Loaded += (_, _) => browser.Activated += Activated;
             control.Unloaded += (_, _) => browser.Activated -= Activated;
-            Row(title, control, primary: !assigned);
+            Row(title, control, primary: !assigned, presentation: (icon, detail));
         }
 
         void Button(string title, string name, Action action)
@@ -1136,10 +1291,7 @@ internal sealed partial class WpfSettings : UserControl
         {
             choices.Children.Add(LayoutPreview(label, layout, state, right, selected, () =>
             {
-                Prefs.Layout = layout;
-                Prefs.Sidebar = state;
-                Prefs.Narrowed = false;
-                Prefs.SidebarOnRight = right;
+                Prefs.ChooseTabPlacement(layout, state, right);
                 Changed();
                 Render();
             }));
@@ -1171,7 +1323,9 @@ internal sealed partial class WpfSettings : UserControl
         {
             Row(title, Design.Button(Design.Text("Undo"), "Undo Arc setup", () =>
             {
+                var spacesWereEnabled = Prefs.UsesSpaces;
                 if (!Prefs.UndoArc()) { Render(); return; }
+                app.ApplySpacesAvailability(spacesWereEnabled);
                 Changed();
                 Render();
                 message.Text = "Put back as it was";
@@ -1340,6 +1494,7 @@ internal sealed partial class WpfSettings : UserControl
     {
         var sync = app.FolderSync;
         var panel = new StackPanel { MaxWidth = 235 };
+        AutomationProperties.SetAutomationId(panel, "sync");
         var detail = Design.Text("", "Muted", 12);
         detail.TextWrapping = TextWrapping.Wrap;
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
@@ -1396,17 +1551,28 @@ internal sealed partial class WpfSettings : UserControl
         {
             var show = expandedHelp.Add(title);
             if (!show) expandedHelp.Remove(title);
-            ShowHelp(show);
-            if (show && AddressMotion.Animates(Prefs))
-                explanation.BeginAnimation(OpacityProperty, AddressMotion.Tween(0, 1));
+            ShowHelp(show, animate: Design.MotionAllowed && info.IsVisible);
         }
 
-        void ShowHelp(bool show)
+        void ShowHelp(bool show, bool animate = false)
         {
             info.Content = Symbols.Draw(show ? "info.circle.fill" : "info.circle", "Muted", 10.5);
             AutomationProperties.SetItemStatus(info, show ? "Expanded" : "Collapsed");
-            if (show) labels.Children.Add(explanation);
-            else labels.Children.Remove(explanation);
+            var attached = explanation.Parent == labels;
+            var from = attached ? explanation.Opacity : 0;
+            explanation.BeginAnimation(OpacityProperty, null);
+            if (show && !attached) labels.Children.Add(explanation);
+            if (!animate)
+            {
+                if (!show && attached) labels.Children.Remove(explanation);
+                return;
+            }
+            var fade = QuickFade(from, show ? 1 : 0);
+            if (!show) fade.Completed += (_, _) =>
+            {
+                if (!expandedHelp.Contains(title)) labels.Children.Remove(explanation);
+            };
+            explanation.BeginAnimation(OpacityProperty, fade);
         }
     }
 
@@ -1425,6 +1591,10 @@ internal sealed partial class WpfSettings : UserControl
         AutomationProperties.SetAutomationId(row, "SettingsRow");
         AutomationProperties.SetName(row, title);
         var (symbol, detail) = presentation ?? RowPresentation(title);
+        // Preserve the local presentation for Windows-only settings and for
+        // controls with no corresponding symbol in the release index.
+        var releaseIcon = ReleaseRow(title).Icon;
+        if (Symbols.HasShape(releaseIcon)) symbol = releaseIcon;
         if (subrow != null) detail = subrow;
         var layout = new Grid { Margin = new Thickness(13, 10, 13, 10) };
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
@@ -1437,6 +1607,7 @@ internal sealed partial class WpfSettings : UserControl
             Child = Symbols.Draw(symbol, "Ink", 12), Width = 26, Height = 26, CornerRadius = new CornerRadius(7),
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center
         };
+        if (!SystemParameters.HighContrast) plate.Child.Opacity = .78;
         AutomationProperties.SetAutomationId(plate, "SettingsRowIcon");
         Design.Use(plate, Border.BackgroundProperty, "SettingsIcon");
         if (subrow == null) layout.Children.Add(plate);
@@ -1462,6 +1633,11 @@ internal sealed partial class WpfSettings : UserControl
         {
             var summary = Design.Text(detail, "Muted", 11.5);
             summary.TextWrapping = TextWrapping.Wrap;
+            // Keep the compact two-line summary. The full text remains available at narrow widths.
+            summary.LineHeight = Math.Ceiling(summary.FontFamily.LineSpacing * summary.FontSize);
+            summary.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            summary.MaxHeight = 2 * summary.LineHeight;
+            summary.ToolTip = detail;
             summary.Margin = new Thickness(0, 2, 0, 0);
             labels.Children.Add(summary);
         }
@@ -1498,6 +1674,7 @@ internal sealed partial class WpfSettings : UserControl
             }
         }
         textAndControl.Children.Add(labels);
+        Design.ConnectSwitchRow(below == null ? row : textAndControl, control);
         if (below != null)
         {
             below.Margin = new Thickness(0, 8, 0, 0);
@@ -1505,9 +1682,25 @@ internal sealed partial class WpfSettings : UserControl
             Grid.SetColumn(below, 1);
             layout.Children.Add(below);
         }
-        if (!control.IsEnabled && !SystemParameters.HighContrast) plate.Opacity = labels.Opacity = .55;
+        if (!control.IsEnabled && !SystemParameters.HighContrast) plate.Opacity = labels.Opacity = .5;
         return row;
     }
+
+    // A preference change rebuilds the settings rows synchronously. Carry
+    // the previous segment through that render so the new thumb can slide.
+    private (string Name, int Index)? changingSegment;
+
+    private Border SettingSegments(string name, string first, string second, bool right, Action<bool> choose) =>
+        SettingSegments(name, [first, second], right ? 1 : 0, index => choose(index == 1));
+
+    private Border SettingSegments(string name, IReadOnlyList<string> options, int selected, Action<int> choose) =>
+        Design.Segmented(name, options, selected, index =>
+        {
+            changingSegment = (name, selected);
+            selected = index;
+            try { choose(index); }
+            finally { changingSegment = null; }
+        }, changingSegment is { } previous && previous.Name == name ? previous.Index : null);
 
     private void Changed()
     {
@@ -1587,6 +1780,9 @@ internal sealed partial class WpfSettings : UserControl
         {
             if (mail) DefaultBrowser.OpenMailPicker();
             else DefaultBrowser.OpenPicker();
+            if (!app.IsTest)
+                message.Text = mail ? "Choose Search for MAILTO in Windows Default apps." :
+                    "Choose Search for web links in Windows Default apps.";
         }
         catch (Exception error) when (error is UnauthorizedAccessException or IOException or
                                       InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -1602,17 +1798,7 @@ internal sealed partial class WpfSettings : UserControl
         try
         {
             var transfer = SettingsTransfer.ReadFile(picker.FileName);
-            var protections = transfer.ProtectionsTurnedOff(Prefs);
-            var notice = "Apply the appearance, tab, privacy and ad blocking choices in this file?";
-            if (transfer.CustomFilters != null) notice += "\n\nCustom rules in the file replace your current rules.";
-            if (protections.Count > 0) notice += "\n\nThis turns off " + string.Join(", ", protections) + ".";
-            if (!Confirm(notice)) return;
-            var subscriptions = transfer.NewSubscriptions(Prefs);
-            var add = subscriptions.Length > 0 && Confirm(
-                $"Also add {subscriptions.Length} filter subscription(s)? Search downloads rules from these providers when custom filters are enabled.\n\n" +
-                string.Join("\n", subscriptions.Take(8)) + (subscriptions.Length > 8 ? "\n…" : ""));
-            transfer.Apply(Prefs, add);
-            Changed();
+            if (!browser.ApplyImportedSettings(transfer, browser, () => !browser.IsClosed)) return;
             Render();
             message.Text = "Settings imported.";
         }
@@ -1624,12 +1810,9 @@ internal sealed partial class WpfSettings : UserControl
 
     private void ExportSettings()
     {
-        var picker = new SaveFileDialog { Filter = "Search settings JSON|*.json", FileName = "Search Settings.json", DefaultExt = ".json" };
-        if (picker.ShowDialog(browser) != true) return;
         try
         {
-            SettingsTransfer.Capture(Prefs).WriteFile(picker.FileName);
-            message.Text = "Settings exported.";
+            if (browser.ExportSettingsFile(browser)) message.Text = "Settings exported.";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -1704,41 +1887,181 @@ internal sealed partial class WpfSettings : UserControl
     private bool Confirm(string question) => MessageBox.Show(browser, question, "Search",
         MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
 
-    private async Task FillExtensions(StackPanel host, Library library)
+    private void AddPersonalExtensions()
+    {
+        var title = "Install from " + app.PersonalProfileName;
+        var choices = new StackPanel();
+        var list = new Expander { Header = title, Content = choices };
+        AutomationProperties.SetAutomationId(list, "InstallExtensionsFromPersonal");
+        var target = browser.CurrentExtensions;
+        bool StillHere() => list.IsVisible && list.IsExpanded && browser.CurrentExtensions == target;
+        list.Expanded += async (_, _) =>
+        {
+            try
+            {
+                if (await browser.BrowserProfile() is not { } profile || !StillHere()) return;
+                var installed = (await profile.GetBrowserExtensionsAsync()).Select(extension => extension.Id).ToHashSet();
+                if (!StillHere()) return;
+                choices.Children.Clear();
+                foreach (var source in browser.PersonalExtensions().Where(item => !installed.Contains(item.Id))
+                    .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var add = Design.ActionPill("Install…", "Install " + source.Name, () => _ = Install(source));
+                    choices.Children.Add(LabeledSettingLine(source.Name, add));
+                }
+                if (choices.Children.Count == 0)
+                    choices.Children.Add(Design.Text($"No new extensions to install from {app.PersonalProfileName}.", "Muted", 12));
+            }
+            catch (Exception error) when (error is InvalidOperationException or COMException)
+            {
+                if (StillHere()) message.Text = error.Message;
+            }
+        };
+        Row(title, list, wide: true, presentation: ("puzzlepiece.extension", "Each copy has its own data and permissions."));
+
+        async Task Install(BrowserWindow.PersonalExtension source)
+        {
+            choices.IsEnabled = false;
+            try
+            {
+                if (await browser.InstallFromPersonal(source, StillHere, Confirm, text => message.Text = text) && StillHere())
+                {
+                    Render();
+                    message.Text = source.Name + " installed.";
+                }
+            }
+            finally { choices.IsEnabled = true; }
+        }
+    }
+
+    private void AddStoreCard()
+    {
+        Section("", "puzzlepiece.extension");
+        BeginSection();
+        var body = new StackPanel { Margin = new Thickness(14) };
+        var head = new DockPanel();
+        var store = Design.ActionPill("Open the Store", "Open the Store", browser.OpenExtensionStore);
+        DockPanel.SetDock(store, Dock.Right);
+        head.Children.Add(store);
+        var title = Design.Text("Add from the Chrome Web Store");
+        title.TextWrapping = TextWrapping.Wrap;
+        title.Margin = new Thickness(0, 0, 8, 0);
+        head.Children.Add(title);
+        body.Children.Add(head);
+
+        const string hint = "Paste a link to an extension, or its id";
+        var line = new DockPanel { Margin = new Thickness(0, 10, 0, 10) };
+        var field = Design.Entry(hint);
+        field.FontSize = 12.5;
+        field.MinHeight = 0;
+        field.Padding = new Thickness(0);
+        field.Background = Brushes.Transparent;
+        field.BorderThickness = new Thickness(0);
+        var placeholder = Design.Placeholder(field, hint);
+        placeholder.Opacity = .8;
+        var entry = new Border
+        {
+            Padding = new Thickness(10, 7, 10, 7), CornerRadius = new CornerRadius(9),
+            Child = new Grid { Children = { field, placeholder } }
+        };
+        Design.Use(entry, Border.BackgroundProperty, "Wash");
+        var add = new Button { Content = Design.Text("Add") };
+        AutomationProperties.SetName(add, "Add extension from link");
+        Design.StyleActionPill(add, filled: true);
+        var busy = new Grid { Width = 12, Height = 12, Visibility = Visibility.Collapsed };
+        var action = new Grid { Margin = new Thickness(8, 0, 0, 0), Children = { add, busy } };
+        DockPanel.SetDock(action, Dock.Right);
+        line.Children.Add(action);
+        line.Children.Add(entry);
+        body.Children.Add(line);
+        const string guidance = "Or find it in the store and press Add to Search on its page.";
+        var note = Design.Text(guidance, "Muted", 11.5);
+        note.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetLiveSetting(note, AutomationLiveSetting.Polite);
+        body.Children.Add(note);
+        rows.Children.Add(body);
+        add.Click += (_, _) => _ = Add();
+        field.TextChanged += (_, _) => { note.Text = guidance; Update(); };
+        field.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key != Key.Enter) return;
+            args.Handled = true;
+            if (!args.IsRepeat && add.IsEnabled) _ = Add();
+        };
+        Update();
+
+        void Update()
+        {
+            add.IsEnabled = !field.IsReadOnly && ChromeExtensionPackage.StoreId(field.Text) != null;
+        }
+
+        async Task Add()
+        {
+            if (!add.IsEnabled || !body.IsVisible) return;
+            field.IsReadOnly = true;
+            Update();
+            add.Visibility = Visibility.Hidden;
+            busy.Children.Add(new Viewbox { Child = Design.LoadingRing(Prefs) });
+            busy.Visibility = Visibility.Visible;
+            try
+            {
+                if (await browser.InstallStoreLink(field.Text, () => body.IsVisible, text => note.Text = text))
+                {
+                    if (body.IsVisible) Render();
+                }
+                else if (note.Text == ExtensionStore.Downloading) note.Text = guidance;
+            }
+            catch (Exception error) when (error is InvalidOperationException or COMException)
+            { note.Text = error.Message; }
+            finally
+            {
+                field.IsReadOnly = false;
+                busy.Visibility = Visibility.Collapsed;
+                busy.Children.Clear();
+                add.Visibility = Visibility.Visible;
+                Update();
+            }
+        }
+    }
+
+    private async Task FillExtensions(StackPanel host, ExtensionCatalog library)
     {
         try
         {
+            if (!browser.ExtensionsAvailable) return;
             var profile = await browser.BrowserProfile();
-            if (profile is null) { host.Children.Add(Design.Text("Open a regular tab to manage extensions.", "Muted")); return; }
+            if (profile is not { IsInPrivateModeEnabled: false }) return;
             var installed = await profile.GetBrowserExtensionsAsync();
+            if (!browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
             host.Children.Clear();
-            if (installed.Count == 0) host.Children.Add(Design.Text("No extensions installed in this profile.", "Muted"));
+            if (installed.Count == 0)
+            {
+                var empty = Design.Text("No extensions yet.", "Muted");
+                empty.Margin = new Thickness(14);
+                host.Children.Add(empty);
+            }
             foreach (var extension in installed)
             {
-                var line = new DockPanel { Margin = new Thickness(0, 2, 0, 4) };
-                var remove = Design.ActionPill("Remove", "Remove extension", () => _ = ChangeExtension(extension, true, host, library));
-                remove.Margin = new Thickness(8, 0, 0, 0);
-                var enable = Design.ActionPill(extension.IsEnabled ? "Disable" : "Enable", "Toggle " + extension.Name,
-                    () => _ = ChangeExtension(extension, false, host, library));
-                DockPanel.SetDock(remove, Dock.Right);
-                DockPanel.SetDock(enable, Dock.Right);
-                line.Children.Add(remove);
-                line.Children.Add(enable);
-                line.Children.Add(Design.Text(extension.Name));
-                host.Children.Add(line);
-                AddExtensionSiteAccess(host, library, extension);
+                if (host.Children.Count > 0)
+                {
+                    var divider = Design.Line();
+                    divider.Margin = new Thickness(0);
+                    host.Children.Add(divider);
+                }
+                host.Children.Add(InstalledExtension(host, library, extension));
             }
         }
         catch (Exception error) when (error is InvalidOperationException or COMException) { message.Text = error.Message; }
     }
 
-    private async Task ChangeExtension(CoreWebView2BrowserExtension extension, bool remove, StackPanel host, Library library)
+    private async Task ChangeExtension(CoreWebView2BrowserExtension extension, bool remove, StackPanel host, ExtensionCatalog library)
     {
         try
         {
+            if (!browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
             if (remove)
             {
-                if (!Confirm($"Remove {extension.Name}?")) return;
+                if (!Confirm($"Remove {extension.Name}?") || !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
                 var id = extension.Id;
                 await extension.RemoveAsync();
                 library.ForgetExtension(id);
@@ -1764,6 +2087,8 @@ internal sealed partial class WpfSettings : UserControl
 
     private async Task LoadExtension()
     {
+        if (!browser.ExtensionsAvailable) return;
+        var library = browser.CurrentExtensions;
         using var dialog = new Forms.FolderBrowserDialog { Description = "Choose the extension folder containing manifest.json" };
         if (dialog.ShowDialog() != Forms.DialogResult.OK) return;
         if (!File.Exists(Path.Combine(dialog.SelectedPath, "manifest.json")))
@@ -1771,8 +2096,9 @@ internal sealed partial class WpfSettings : UserControl
         if (!Confirm("Load this extension? Its requested permissions can grant it access to pages and data in this profile.")) return;
         try
         {
-            if (await browser.BrowserProfile() is not { } profile) { message.Text = "Open a regular tab to manage extensions."; return; }
-            var library = browser.Library;
+            if (!browser.ExtensionsAvailable || browser.CurrentExtensions != library ||
+                await browser.BrowserProfile() is not { IsInPrivateModeEnabled: false } profile ||
+                !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
             var extension = await profile.AddBrowserExtensionAsync(dialog.SelectedPath);
             app.RegisterExtension(library, extension, dialog.SelectedPath);
             message.Text = extension.Name + " installed.";

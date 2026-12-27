@@ -1,7 +1,62 @@
+using System.Windows.Automation;
+
 namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
+    private static readonly Lazy<ControlTemplate> ArcPinTile = new(() =>
+        Design.ButtonTemplate(false, "PinHover", sidebar: true, hoverWash: false));
+
+    private void StyleArcPin(Button button, Border mark, bool live, bool picked, bool listed)
+    {
+        var coloured = live && PinSquareColours;
+        if (!live && !Prefs.HighContrastTabs && mark.Child is TextBlock)
+            ApplyHoverInk(button, "Muted", "PinHoverText");
+        if (!coloured)
+        {
+            button.Template = ArcPinTile.Value;
+            if (live) Design.Use(button, Control.BackgroundProperty, "PinLive");
+            else if (picked) Design.Use(button, Control.BackgroundProperty, "Wash");
+            else
+            {
+                void Rest()
+                {
+                    if (listed) button.Background = Brushes.Transparent;
+                    else Design.Use(button, Control.BackgroundProperty, "PinRest");
+                }
+                Rest();
+                button.MouseEnter += (_, _) => Design.Use(button, Control.BackgroundProperty, "PinHover");
+                button.MouseLeave += (_, _) => Rest();
+            }
+        }
+        if (picked)
+        {
+            AutomationProperties.SetItemStatus(button, "Selected");
+            var ink = ((Brush)FindResource("Ink")).Clone();
+            if (!SystemParameters.HighContrast) ink.Opacity = .35;
+            button.BorderBrush = ink;
+        }
+        if (SystemParameters.HighContrast) return;
+        var dark = Design.IsDark(Prefs.Look);
+        if (!picked && !coloured && (live || !listed))
+        {
+            button.BorderBrush = new SolidColorBrush(dark
+                ? Color.FromArgb(live ? (byte)41 : (byte)20, 255, 255, 255)
+                : Color.FromArgb(live ? (byte)20 : (byte)15, 0, 0, 0));
+            button.Loaded += (_, _) =>
+            {
+                if (button.Template.FindName("Edge", button) is Border edge) edge.BorderThickness = new Thickness(.5);
+            };
+        }
+        if (live)
+            button.Loaded += (_, _) =>
+            {
+                if (button.Template.FindName("Surface", button) is Border surface)
+                    surface.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                    { BlurRadius = 4, ShadowDepth = 1, Direction = 270, Opacity = dark ? .25 : .08 };
+            };
+    }
+
     private async void SleepDisplacedSharedPin(Tab tab)
     {
         // A space exchange finishes before any controller is hidden.
@@ -13,31 +68,50 @@ internal sealed partial class BrowserWindow
 
     internal void SharePin(Tab tab)
     {
+        if (browser.SharePinnedSplit(tab))
+        {
+            Draw();
+            return;
+        }
         if (tab.Private || !browser.Space.Tabs.Contains(tab) ||
+            browser.PinUnit(tab).Count > 1 ||
             ImportArc.Page(tab.PinHome ?? tab.Url) is not { } address)
         {
             Status("Only regular web pages can be pinned in every space.");
             return;
         }
         var home = address.AbsoluteUri;
-        if (!Library.SharedPins.Any(pin => pin.Url == home))
-            Library.SharedPins.Add(new(tab.Name ?? tab.PinTitle ?? tab.Label, home));
-        if (!browser.Space.Tabs.Any(other => other.SharedPinUrl == home))
+        var shared = Library.SharedPins.Find(pin => pin.Key == home);
+        if (shared == null)
+        {
+            shared = new(tab.Name ?? tab.PinTitle ?? tab.Label, home) { Letter = tab.PinLetter };
+            Library.SharedPins.Add(shared);
+            if (tab.Pinned)
+                (Library.SyncSharedPinIds ??= new(StringComparer.Ordinal))[home] = tab.SyncPinId ?? tab.LivePinId ?? tab.Id;
+        }
+        if (!browser.Space.Tabs.Any(other => other.SharedPinKey == home))
         {
             tab.SetPin(false);
             tab.SharedPinUrl = home;
+            tab.PinLetter = string.IsNullOrEmpty(shared.Letter) ? null : shared.Letter;
         }
         app.SpacesChanged();
     }
 
     internal void RemoveSharedPin(SpacesExport.Pin pin)
     {
+        if (pin.Id != null)
+        {
+            if (browser.TakeSharedPinOut(pin, keepHere: false)) Draw();
+            return;
+        }
         if (!Library.SharedPins.Remove(pin)) return;
         foreach (var space in SpaceRows.Concat(app.OtherSpaces(this)).Where(space => space.Profile == browser.Space.Profile))
         {
-            foreach (var tab in space.Tabs.Where(tab => tab.SharedPinUrl == pin.Url).ToArray())
+            foreach (var tab in space.Tabs.Where(tab => tab.SharedPinKey == pin.Key).ToArray())
             {
                 tab.SharedPinUrl = null;
+            tab.PinLetter = null;
                 if (tab.LastUsed == DateTimeOffset.MinValue && space.ActiveId != tab.Id &&
                     !space.Splits.Any(split => split.Contains(tab.Id))) space.Tabs.Remove(tab);
             }
@@ -52,71 +126,107 @@ internal sealed partial class BrowserWindow
             Status("Right-click a web tab and choose Pin in every space.");
             return;
         }
-        var menu = Design.Menu(Library.SharedPins.Select<SpacesExport.Pin, (string, Action?)>(
+        var menu = Design.Menu(SharedPinEntries.Select<SpacesExport.Pin, (string, Action?)>(
             pin => ("Unpin " + pin.Title, () => RemoveSharedPin(pin))));
         Design.ShowMenu(settings ?? (FrameworkElement)sidebar, menu);
     }
 
     private Tab? SharedPage(SpacesExport.Pin pin) =>
-        browser.Space.Tabs.Find(tab => !tab.Private && tab.SharedPinUrl == pin.Url);
+        browser.SharedPage(pin);
 
-    internal Tab OpenSharedPin(SpacesExport.Pin pin)
+    private SpacesExport.Pin[] SharedPinEntries => Library.SharedPins.Where(pin =>
+        SharedPage(pin) is not { } page || browser.PinUnit(page)[0] == page).ToArray();
+
+    private void KeepSharedPinHere(SpacesExport.Pin pin)
     {
-        if (!Library.SharedPins.Contains(pin) || ImportArc.Page(pin.Url) is null)
+        if (browser.TakeSharedPinOut(pin, keepHere: true)) Draw();
+    }
+
+    internal Tab OpenSharedPin(SpacesExport.Pin pin, bool focusPane = false)
+    {
+        if (!Library.SharedPins.Contains(pin) || Browser.SharedPinAddress(pin.Url, splitMember: pin.Id != null) is null)
             throw new ArgumentException("This pin is not in the current profile.", nameof(pin));
         if (SharedPage(pin) is { } existing)
         {
-            Select(existing);
-            return existing;
+            var target = focusPane || pin.Id == null ? existing : browser.SplitEntry(existing);
+            Select(target);
+            return target;
         }
-        var tab = browser.Open(pin.Url);
-        tab.Title = pin.Title;
-        tab.SharedPinUrl = pin.Url;
+        var tab = MakeSharedPinTab(pin);
         TakeLiveTwin(tab);
         Draw();
         app.Dirty();
         return tab;
     }
 
+    private Tab MakeSharedPinTab(SpacesExport.Pin pin, bool select = true)
+    {
+        var tab = browser.Open(pin.Url, select: select);
+        tab.Title = pin.Title;
+        tab.SharedPinUrl = pin.Url;
+        tab.SharedPinId = pin.Id;
+        tab.PinLetter = string.IsNullOrEmpty(pin.Letter) ? null : pin.Letter;
+        return tab;
+    }
+
     private Button SharedPinButton(SpacesExport.Pin pin)
     {
         var live = SharedPage(pin);
-        var shown = live ?? new Tab { Title = pin.Title, Url = pin.Url, SharedPinUrl = pin.Url };
+        var shown = live ?? new Tab
+        {
+            Title = pin.Title, Url = pin.Url, SharedPinUrl = pin.Url,
+            PinLetter = string.IsNullOrEmpty(pin.Letter) ? null : pin.Letter
+        };
+        var unit = live == null ? [shown] : browser.PinUnit(live);
         var mark = MakeTabBadge(shown, tile: true);
-        var selected = live != null && (live == Active || browser.Selection.Contains(live.Id));
+        var active = Active is { } current && unit.Contains(current);
+        var selected = active || live != null && browser.Selection.Contains(live.Id);
         if (!selected && !PinSquareColours && PinLooksAsleep(shown)) mark.Opacity = .45;
         var badge = WithUnreadBadge(shown, mark);
-        var icon = OpeningIcons && Prefs.OpenedIconPills ? badge : WithSpeaker(shown, badge, true);
-        var button = Design.Button(icon, pin.Title, () =>
+        FrameworkElement icon = OpeningIcons && Prefs.OpenedIconPills ? badge : WithSpeaker(shown, badge, true);
+        if (unit.Count > 1)
         {
-            if (Prefs.PinControlNewTab && Keyboard.Modifiers.HasFlag(Ctrl))
+            var panes = new System.Windows.Controls.Primitives.UniformGrid { Rows = unit.Count > 2 ? 2 : 1, Columns = 2 };
+            foreach (var pane in unit)
+                panes.Children.Add(new Viewbox { MaxWidth = 12, MaxHeight = 12, Child = MakeTabBadge(pane, tile: true) });
+            icon = panes;
+        }
+        var title = unit.Count == 1 ? pin.Title : string.Join(" / ", unit.Select(tab => tab.Label));
+        var button = Design.Button(icon, title, () =>
+        {
+            var modifiers = Keyboard.Modifiers;
+            if (Prefs.PinControlNewTab && modifiers.HasFlag(Ctrl))
             {
                 if (live is not null) ControlClickPin(live);
                 else OpenTab(pin.Url, foreground: false);
             }
+            else if (modifiers == Alt) PickSplitTab(live ?? MakeSharedPinTab(pin, select: false));
             else OpenSharedPin(pin);
-        }, live is not null && live == Active ? "Wash" : "Tile");
+        }, active ? "Wash" : "Tile");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(button, "SharedPin-" + pin.Key);
         if (!top && !OpeningIcons)
         {
-            var active = live != null && live == Active;
             Design.Use(button, Control.BackgroundProperty, active ? "PinLive" : "PinRest");
             button.Template = (active ? Design.SidebarSelection : Design.SidebarPin).Value;
         }
-        shortcutRows[pin.Url] = button;
+        shortcutRows[pin.Key] = button;
+        foreach (var pane in unit.Skip(1)) shortcutRows[pane.SharedPinKey!] = button;
         AttachPreview(button, shown);
         button.Margin = new Thickness(1);
         button.Padding = new Thickness(4);
         button.Height = Prefs.RoomyTabs && !icons ? 38 : 32;
         if (!Prefs.ArcSidebar || top || icons) button.Width = icons ? 32 : Prefs.RoomyTabs ? 42 : 34;
         MarkKeptAwake(button, mark, shown, selected, square: true);
-        if (live != null && live == Active && PinSquareColours) ColourPin(button, mark);
+        if (active && PinSquareColours) ColourPin(button, mark);
+        if (ArcColumn)
+            StyleArcPin(button, mark, active, unit.Any(tab => browser.Selection.Contains(tab.Id)), listed: false);
         if (top) SizeStripPin(button);
-        if (OpeningIcons) ConfigureOpenedIconRow(button, shown, icon, live != null && live == Active, true);
+        if (OpeningIcons) ConfigureOpenedIconRow(button, shown, icon, active, true);
         button.PreviewMouseLeftButtonDown += (_, args) =>
         {
             if (live is not null && !OnTileControl(args.OriginalSource)) PinPress(live, args);
         };
-        button.ContextMenu = Design.Menu([
+        button.ContextMenu = live is { SharedPinId: not null } ? new ContextMenu { Tag = (Func<ContextMenu>)(() => TabMenu(live)) } : Design.Menu([
             ("Open in new tab", () => OpenTab(pin.Url)),
             ("Rename pin", () =>
             {
@@ -129,14 +239,15 @@ internal sealed partial class BrowserWindow
             ("Unpin from every space", () => RemoveSharedPin(pin)),
             ("Close page", () => { if (SharedPage(pin) is { } page) CloseTab(page, single: true); })
         ]);
+        if (live is { SharedPinId: not null }) button.ContextMenuOpening += (_, _) => PrepareTabMenu(button);
         return button;
     }
 
     private IEnumerable<Tab> LocalTabs()
     {
         if (browser.HidesPins) return browser.DrawnTabs;
-        var shared = Library.SharedPins.Select(pin => pin.Url).ToHashSet(StringComparer.Ordinal);
-        return browser.Space.Tabs.Where(tab => tab.SharedPinUrl is null || !shared.Contains(tab.SharedPinUrl));
+        var shared = Library.SharedPins.Select(pin => pin.Key).ToHashSet(StringComparer.Ordinal);
+        return browser.Space.Tabs.Where(tab => tab.SharedPinKey is not { } key || !shared.Contains(key));
     }
 
     private bool SelectNumberedTab(int index)
@@ -147,7 +258,7 @@ internal sealed partial class BrowserWindow
         if (slot < 0) return false;
         if (slot < sharedCount)
         {
-            var pin = Library.SharedPins[slot];
+            var pin = SharedPinEntries[slot];
             if (SharedPage(pin) is { } live && browser.PreviousForNumber(live) is { } prior) Select(prior);
             else OpenSharedPin(pin);
         }
@@ -182,7 +293,9 @@ internal sealed partial class BrowserWindow
     private void EditPinLetter(Tab tab)
     {
         if (AskText("Change pin letter", tab.PinLetter ?? "") is not { } value) return;
-        tab.PinLetter = value.Length == 0 ? null : System.Globalization.StringInfo.GetNextTextElement(value);
+        var letter = value.Length == 0 ? null : System.Globalization.StringInfo.GetNextTextElement(value);
+        tab.PinLetter = letter;
+        browser.UpdateSharedPin(tab, pin => pin with { Letter = letter ?? (pin.Id == null ? "" : null) });
         DrawChrome();
         app.Dirty();
     }
@@ -198,7 +311,8 @@ internal sealed partial class BrowserWindow
     private void PickTab(Tab tab)
     {
         var modifiers = Keyboard.Modifiers;
-        if (tab.IsPin && Prefs.PinControlNewTab && modifiers == Ctrl) ControlClickPin(tab);
+        if (modifiers == Alt) PickSplitTab(tab);
+        else if (tab.IsPin && Prefs.PinControlNewTab && modifiers == Ctrl) ControlClickPin(tab);
         else if (modifiers is Ctrl or Shift || modifiers == (Ctrl | Shift))
         {
             browser.ExtendSelection(tab, modifiers.HasFlag(Shift), modifiers.HasFlag(Ctrl));
@@ -208,6 +322,83 @@ internal sealed partial class BrowserWindow
         else Select(tab);
     }
 
+    private void AddTabPinCommands(ContextMenu menu, Tab tab, Tab[] picked)
+    {
+        var slot = 0;
+        MenuItem Add(string name, Action run)
+        {
+            var item = SectionMenuItem(name, run);
+            menu.Items.Insert(slot++, item);
+            return item;
+        }
+        if (picked.Length < 2)
+        {
+            Tab[] single = [tab];
+            if (!tab.IsPin)
+            {
+                var split = browser.CanPinSplit(tab);
+                var canPin = browser.CanChangePins(single, pinned: true);
+                Add(split ? "Pin Split View" : "Pin tab", () => SetPins(single, pinned: true)).IsEnabled = canPin;
+                if (Prefs.ShowsPinRows && !split)
+                    Add("Pin as Row", () => SetPins(single, pinned: true, listed: true)).IsEnabled = canPin;
+            }
+            else if (tab.Pinned)
+            {
+                Add("Unpin tab", () => SetPins(single, pinned: false)).IsEnabled = browser.CanChangePins(single, pinned: false);
+                if (browser.CanChangePinDisplay(tab))
+                {
+                    var listed = !tab.PinnedAsRow;
+                    Add(listed ? "Show as Row" : "Show as Square", () =>
+                    {
+                        if (browser.ChangePinDisplay(tab, listed)) FolderChanged();
+                    });
+                }
+                if (Prefs.ShowsPinRows && Prefs.PinFolders)
+                {
+                    var fileable = browser.CanFilePinRows(single);
+                    var parent = fileable ? browser.Space.Groups.Find(folder => folder.Id == tab.GroupId && folder.PinFolder) : null;
+                    Add("New Live Folder…", () => AskForFeed(parent));
+                    if (fileable) AddFolderCommands(single, "New Folder");
+                }
+            }
+            if (tab.SharedPinId != null && Library.SharedPins.Find(pin => pin.Key == tab.SharedPinKey) is { } shared)
+            {
+                Add("Only in This Space", () => KeepSharedPinHere(shared));
+                Add("Unpin", () => RemoveSharedPin(shared));
+                Add("Delete", () => CloseTab(tab, single: true, deletePin: true));
+            }
+            else if (tab.Pinned && browser.CanSharePinnedSplit(tab))
+                Add("Keep in Every Space", () => SharePin(tab));
+            else if (browser.PinUnit(tab).Count == 1 && tab.SharedPinUrl == null)
+                Add(Prefs.UsesSpaces && tab.Pinned ? "Keep in Every Space" : "Pin in every space", () => SharePin(tab));
+            return;
+        }
+
+        if (browser.CanChangePins(picked, pinned: true))
+        {
+            Add($"Pin {picked.Length} Tabs", () => SetPins(picked, pinned: true));
+            if (Prefs.ShowsPinRows) Add($"Pin {picked.Length} Tabs as Rows", () => SetPins(picked, pinned: true, listed: true));
+        }
+        else if (browser.CanChangePins(picked, pinned: false))
+        {
+            Add($"Unpin {picked.Length} Tabs", () => SetPins(picked, pinned: false));
+        }
+        if (browser.CanFilePinRows(picked)) AddFolderCommands(picked, $"New Folder with {picked.Length} Pins");
+
+        void AddFolderCommands(Tab[] tabs, string name)
+        {
+            Add(name, () => CreateFolderWithPinRows(tabs));
+            if (PinRowFolderMenu(tabs) is { } folders) menu.Items.Insert(slot++, folders);
+        }
+
+        void SetPins(Tab[] tabs, bool pinned, bool listed = false)
+        {
+            if (!browser.SetPins(tabs, pinned, listed)) return;
+            Draw();
+            app.Dirty();
+        }
+    }
+
     private FrameworkElement PinGrid(IReadOnlyList<Button> buttons, bool listed)
     {
         var grid = new Canvas
@@ -215,7 +406,9 @@ internal sealed partial class BrowserWindow
             Margin = new Thickness(0, 0, 0, listed ? Metrics.tabGap : ArcColumn ? 12 : 10), HorizontalAlignment = HorizontalAlignment.Stretch,
             AllowDrop = true, Background = Brushes.Transparent
         };
+        AutomationProperties.SetAutomationId(grid, listed ? "ListedPinGrid" : "PinGrid");
         var ghost = new Border { IsHitTestVisible = false, Opacity = .65, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(ghost, "PinDropSlot");
         Design.Use(ghost, Border.BackgroundProperty, "Hover");
         Design.Use(ghost, Border.BorderBrushProperty, "Muted");
         ghost.BorderThickness = new Thickness(1);
@@ -226,18 +419,36 @@ internal sealed partial class BrowserWindow
             grid.Children.Add(button);
         }
         grid.Children.Add(ghost);
+        Button? carried = null;
+        int? opening = null;
+
+        CornerRadius Corners(PinCell cell) => new(ArcColumn ? 12 : PinDrop.Radius(Prefs.PinCorner, Math.Min(cell.Width, cell.Height)));
+
+        static void Place(FrameworkElement tile, PinCell cell)
+        {
+            Canvas.SetLeft(tile, cell.X);
+            Canvas.SetTop(tile, cell.Y);
+            tile.Width = cell.Width;
+            tile.Height = cell.Height;
+        }
+
         void Arrange(double width)
         {
-            var cells = PinDrop.Cells(buttons.Count, Math.Max(20, width), Prefs, listed);
-            for (var i = 0; i < buttons.Count; i++)
+            var cells = PinDrop.Cells(buttons.Count + (opening.HasValue && carried == null ? 1 : 0), Math.Max(20, width), Prefs, listed);
+            var index = 0;
+            foreach (var button in buttons)
             {
-                var button = buttons[i];
-                var cell = cells[i];
-                Canvas.SetLeft(button, cell.X);
-                Canvas.SetTop(button, cell.Y);
-                button.Width = cell.Width;
-                button.Height = cell.Height;
-                button.Tag = new CornerRadius(ArcColumn && !listed ? 12 : PinDrop.Radius(Prefs.PinCorner, Math.Min(cell.Width, cell.Height)));
+                if (button == carried) continue;
+                if (index == opening) index++;
+                var cell = cells[index++];
+                Place(button, cell);
+                button.Tag = Corners(cell);
+            }
+            if (opening is int slot)
+            {
+                var cell = cells[slot];
+                Place(ghost, cell);
+                ghost.CornerRadius = Corners(cell);
             }
             grid.Height = cells[^1].Y + cells[^1].Height;
         }
@@ -245,24 +456,45 @@ internal sealed partial class BrowserWindow
         grid.SizeChanged += (_, args) => { if (args.WidthChanged) Arrange(args.NewSize.Width); };
         grid.PreviewDragOver += (_, args) => Locate(args, drop: false);
         grid.PreviewDrop += (_, args) => Locate(args, drop: true);
-        grid.DragLeave += (_, _) => ghost.Visibility = Visibility.Collapsed;
+        grid.PreviewDragLeave += (_, args) =>
+        {
+            if (!new Rect(grid.RenderSize).Contains(args.GetPosition(grid))) Clear();
+        };
+        grid.Unloaded += (_, _) => Clear();
         return grid;
+
+        void Clear()
+        {
+            if (clearSidebarDrop == Clear) clearSidebarDrop = null;
+            if (!opening.HasValue) return;
+            if (carried != null) carried.Visibility = Visibility.Visible;
+            carried = null;
+            opening = null;
+            ghost.Child = null;
+            ghost.Visibility = Visibility.Collapsed;
+            Arrange(grid.ActualWidth);
+        }
 
         void Locate(DragEventArgs args, bool drop)
         {
-            if (DraggedTab(args) is not { } moved || moved.Private || Address.IsInternal(moved.Url)) return;
-            var here = moved.Pinned && (listed ? moved.PinnedAsRow && moved.GroupId is null :
-                !Prefs.ShowsPinRows || !moved.PinnedAsRow);
-            var cells = PinDrop.Cells(buttons.Count + (here ? 0 : 1), grid.ActualWidth, Prefs, listed);
+            if (DraggedTab(args) is not { } moved || moved.Private || moved.SharedPinUrl != null ||
+                !moved.Pinned && Address.IsInternal(moved.Url))
+            {
+                Clear();
+                return;
+            }
+            var icon = shortcutRows.GetValueOrDefault(browser.PinUnit(moved)[0].Id);
+            var source = icon is Button tile && buttons.Contains(tile) ? tile : null;
+            var cells = PinDrop.Cells(buttons.Count + (source == null ? 1 : 0), Math.Max(20, grid.ActualWidth), Prefs, listed);
             var point = args.GetPosition(grid);
-            var sharedCount = listed ? 0 : Library.SharedPins.Count;
+            var sharedCount = listed ? 0 : SharedPinEntries.Count(pin => !ShowsSharedPinAsRow(pin));
             var slot = PinDrop.LocalSlot(PinDrop.GridSlot(point.X, point.Y, cells), cells.Length, sharedCount);
             if (slot >= cells.Length) return;
             args.Handled = true;
             args.Effects = DragDropEffects.Move;
             if (drop)
             {
-                ghost.Visibility = Visibility.Collapsed;
+                Clear();
                 if (browser.DropTab(moved, listed ? DropZone.Listed : DropZone.Squares, slot - sharedCount))
                 {
                     Draw();
@@ -270,14 +502,18 @@ internal sealed partial class BrowserWindow
                 }
                 return;
             }
-            var cell = cells[slot];
-            Canvas.SetLeft(ghost, cell.X);
-            Canvas.SetTop(ghost, cell.Y);
-            ghost.Width = cell.Width;
-            ghost.Height = cell.Height;
-            ghost.CornerRadius = new CornerRadius(ArcColumn && !listed ? 12 : PinDrop.Radius(Prefs.PinCorner, Math.Min(cell.Width, cell.Height)));
-            if (ghost.Visibility != Visibility.Visible) ghost.Child = MakeTabBadge(moved);
-            ghost.Visibility = Visibility.Visible;
+            if (opening == slot && carried == source) return;
+            if (!opening.HasValue)
+            {
+                clearSidebarDrop?.Invoke();
+                clearSidebarDrop = Clear;
+                ghost.Child = MakeTabBadge(moved, tile: true, listed: listed);
+                ghost.Visibility = Visibility.Visible;
+                carried = source;
+                if (carried != null) carried.Visibility = Visibility.Hidden;
+            }
+            opening = slot;
+            Arrange(grid.ActualWidth);
         }
     }
 

@@ -48,7 +48,7 @@ internal static partial class SmokeTest
 
             // Twenty seconds of unsigned 8-bit PCM silence. A finite local media duration
             // lets the keyboard test check actual seeking without a network or recordings.
-            await page.Execute("""
+            static string SilentTrack(bool muted) => $$"""
                 (() => {
                   const size = 160000, data = new Uint8Array(44 + size), header = new DataView(data.buffer);
                   function bytes(at, text) { for (const c of text) data[at++] = c.charCodeAt(0); }
@@ -58,19 +58,31 @@ internal static partial class SmokeTest
                   header.setUint16(32, 1, true); header.setUint16(34, 8, true);
                   bytes(36, 'data'); header.setUint32(40, size, true); data.fill(128, 44);
                   const audio = window.media = document.createElement('audio');
-                  audio.controls = true; audio.tabIndex = 0; audio.muted = true;
+                  audio.controls = true; audio.tabIndex = 0; audio.muted = {{(muted ? "true" : "false")}};
                   audio.src = URL.createObjectURL(new Blob([data], {type:'audio/wav'}));
                   audio.addEventListener('pause', () => window.sawPause = true);
                   document.body.prepend(audio);
                   audio.play().catch(() => {});
                 })();
-                """);
+                """;
+            await page.Execute(SilentTrack(muted: true));
             await Expect("!!window.sawPause && media.paused && media.duration === 20", "Never Auto-Play stops a muted start.");
             prefs.Autoplay = AutoplayChoice.Muted;
             window.RefreshPreferences();
             await Idle(window, token);
             await page.Execute("media.play().catch(() => {})");
             await Expect("!media.paused", "Stop Media with Sound permits muted media.");
+            await page.Execute("window.sawPause=false; media.muted=false");
+            await Expect("media.paused && sawPause", "Unmuting without a gesture stops the player.");
+            prefs.Autoplay = AutoplayChoice.All;
+            window.RefreshPreferences();
+            await Idle(window, token);
+            await page.Execute("media.play().catch(() => {})");
+            await Expect("!media.paused && media.currentTime > 0.1", "Allow All permits a fresh start with sound.");
+            prefs.Autoplay = AutoplayChoice.Muted;
+            window.RefreshPreferences();
+            await Idle(window, token);
+            await page.Execute("media.muted=true");
 
             await page.Execute("""
                 media.pause(); media.currentTime = 2; media.focus();
@@ -136,6 +148,37 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(library.Sites.GetValueOrDefault(host)?.AllowAutoplay == true,
                 "The site card remembers an auto-play exception for the current host.");
+            async Task CheckStart(bool allowed, string message)
+            {
+                await page.Execute(SilentTrack(muted: false));
+                await Expect(allowed ? "!media.paused && media.currentTime > 0.1" : "media.paused && sawPause", message);
+            }
+
+            // Start each track in a fresh document before any user interaction.
+            page = window.GetPage(window.OpenTab(origin + "/media-allowed"));
+            await WaitFor(page, "/media-allowed", token);
+            await CheckStart(true, "A new page honors the host exception.");
+            await page.Execute("media.pause()");
+            var otherHost = new UriBuilder(origin) { Host = "localhost", Path = "/media-other" }.Uri;
+            page.Navigate(otherHost);
+            await WaitFor(page, "/media-other", token);
+            await CheckStart(false, "An exception does not follow a reused tab to another host.");
+            var exception = library.Sites[host];
+            exception.AllowAutoplay = false;
+            app.AutoplayChanged(page.Profile, host);
+            await page.Execute("location.href=" + JsonSerializer.Serialize(origin + "/media-return"));
+            await WaitFor(page, "/media-return", token);
+            await CheckStart(false, "Returning to the site after revocation cannot reuse the old permission.");
+            exception.AllowAutoplay = true;
+            app.AutoplayChanged(page.Profile, host);
+            page = window.GetPage(window.OpenTab(origin + "/media-private", isPrivate: true));
+            await WaitFor(page, "/media-private", token);
+            await CheckStart(false, "A private page ignores the host exception.");
+            prefs.Autoplay = AutoplayChoice.Never;
+            window.RefreshPreferences();
+            page = window.GetPage(window.OpenTab(origin + "/media-never"));
+            await WaitFor(page, "/media-never", token);
+            await CheckStart(false, "Never overrides a saved exception.");
         }
         finally
         {

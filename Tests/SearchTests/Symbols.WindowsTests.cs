@@ -25,7 +25,12 @@ internal static partial class SmokeTest
         var host = new Grid();
         var categoryRasters = new HashSet<string>();
         Design.Apply(host, Look.Light);
-        foreach (var name in categories.Concat(controls))
+        Check(WpfSettings.ReleaseRow("Bring things over").Icon == "square.and.arrow.down.on.square" &&
+            WpfSettings.ReleaseRow("Enable developer tools").Icon == "hammer" &&
+            WpfSettings.ReleaseRow("pages.120").Icon == "speedometer" &&
+            WpfSettings.ReleaseRow("contacts.fill").Icon == "" && WpfSettings.ReleaseRow("news.iphone").Icon == "",
+            "Release icons survive Windows title changes and exclude removed settings.");
+        foreach (var name in categories.Concat(controls).Concat(Symbols.ShapeNames).Distinct())
         {
             var icon = Symbols.Draw(name);
             host.Children.Add(icon);

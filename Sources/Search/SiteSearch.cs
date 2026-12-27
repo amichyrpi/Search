@@ -15,16 +15,12 @@ public static partial class SiteSearch
 {
     public const int MaximumLearned = 40;
     private const int DescriptionLimit = 64 * 1024;
-    private static readonly HttpClient Descriptions = new(new HttpClientHandler
-    {
-        AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false
-    }) { MaxResponseContentBufferSize = DescriptionLimit, Timeout = TimeSpan.FromSeconds(10) };
 
-    public static bool SameSite(string host, Uri link) => link.Scheme is "http" or "https" && link.UserInfo.Length == 0 &&
+    public static bool SameSite(string host, Uri link) => link.IsAbsoluteUri && link.Scheme is "http" or "https" && link.UserInfo.Length == 0 &&
         Registrable.SameSite(Bare(host.Split('/')[0]), Bare(link.IdnHost), Registrable.PublicSuffix);
 
     public static bool CanDiscover(Uri page, IEnumerable<SearchSite> learned) =>
-        page.Scheme == "https" && page.UserInfo.Length == 0 && page.AbsolutePath == "/" &&
+        page.IsAbsoluteUri && page.Scheme == "https" && page.UserInfo.Length == 0 && page.AbsolutePath == "/" &&
         !BuiltIn.Any(site => SameSite(site.Host, page)) && !learned.Any(site => site.Host == Bare(page.IdnHost));
 
     public static SearchSite? Adopt(string host, string template)
@@ -62,21 +58,19 @@ public static partial class SiteSearch
     [GeneratedRegex(@"\{[^{}]*\?\}", RegexOptions.NonBacktracking)]
     private static partial Regex OptionalParameter();
 
-    public static async Task<SearchSite?> Discover(Uri page, Uri description, CancellationToken token,
-        HttpClient? client = null)
+    public static async Task<SearchSite?> Discover(Uri page, Uri description, SearchFetch fetch, CancellationToken token)
     {
         if (!CanDiscover(page, [])) return null;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(10));
-        for (var hop = 0; hop <= 5 && description.Scheme == "https" && SameSite(page.IdnHost, description); hop++)
+        for (var hop = 0; hop <= 5 && SameSite(page.IdnHost, description) && description.Scheme == "https"; hop++)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, description);
-            request.Headers.CacheControl = new() { NoCache = true, NoStore = true };
-            using var response = await (client ?? Descriptions).SendAsync(request, limit.Token);
-            if (response.StatusCode == HttpStatusCode.OK)
-                return ParseDescription(page, await response.Content.ReadAsByteArrayAsync(limit.Token));
-            if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308) ||
-                response.Headers.Location is not { } location || !Uri.TryCreate(description, location, out var next))
+            limit.Token.ThrowIfCancellationRequested();
+            var response = await fetch(description, null, DescriptionLimit, limit.Token);
+            if (limit.IsCancellationRequested || response == null) return null;
+            if (response.Status == 200) return ParseDescription(page, response.Body);
+            if (response.Status is not (301 or 302 or 303 or 307 or 308) ||
+                response.Location is not { } location || !Uri.TryCreate(description, location, out var next))
                 return null;
             description = next;
         }
@@ -162,7 +156,8 @@ public static partial class SiteSearch
             result = Uri.UnescapeDataString(encoded);
         }
         var words = result?.Trim();
-        return words is { Length: > 0 and <= 200 } && !words.Any(char.IsControl) ? words : null;
+        return words is { Length: > 0 } && new StringInfo(words).LengthInTextElements <= 200 &&
+            !words.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029') ? words : null;
     }
 
     private static IEnumerable<(string Key, string Value)> Query(Uri url)

@@ -1,4 +1,6 @@
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 
 namespace Search.Windows;
 
@@ -45,7 +47,7 @@ internal static partial class SmokeTest
         var alternate = prefs.AlternateSearchEngine;
         var buttons = (prefs.ShowBack, prefs.ShowForward, prefs.ShowReload, prefs.HideBookmarksButton);
         var column = (prefs.HideSidebarUntilHover, prefs.FoldToIcons, prefs.PageCard,
-            prefs.NarrowsToIcons, prefs.Narrowed, prefs.ShowsSpotifyPlayer, prefs.ShowsReading);
+            prefs.NarrowsToIcons, prefs.Narrowed, prefs.ShowsSpotifyPlayer, prefs.SpotifyRowStyle, prefs.ShowsReading, prefs.RoomyTabs);
         var window = app.OpenWindow(new WindowSession { Width = 1280, Height = 680 }, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -75,6 +77,8 @@ internal static partial class SmokeTest
             Check(rail.ActualWidth == 196 && searchFrame.ActualHeight == 28 && searchFrame.CornerRadius == new CornerRadius(8) &&
                 VisualChildren(heading).OfType<TextBlock>().Single().FontSize == 17, "The Settings rail, field and page title use the release measurements.");
             Check(card.CornerRadius == new CornerRadius(11) && card.BorderThickness == new Thickness(1) &&
+                tile.Child is FrameworkElement { Width: 12, Height: 12 } rowGlyph && rowGlyph is not TextBlock &&
+                (SystemParameters.HighContrast || rowGlyph.Opacity == .78) &&
                 tile.RenderSize == new Size(26, 26) && tile.CornerRadius == new CornerRadius(7) &&
                 VisualChildren(card).OfType<Grid>().Count(row => AutomationProperties.GetAutomationId(row) == "SettingsRow") > 1,
                 "Adjacent settings share a rounded card, and their icons sit in 26-point tiles.");
@@ -103,8 +107,16 @@ internal static partial class SmokeTest
             }
 
             await Idle(window, token);
+            RotateTransform AdvancedArrow()
+            {
+                var parts = (StackPanel)Named<Button>("Advanced General settings").Content;
+                return (RotateTransform)parts.Children[0].RenderTransform;
+            }
+            Check(AdvancedArrow().Angle == 0, "The closed Advanced disclosure points right.");
             Named<Button>("Advanced General settings").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Idle(window, token);
+            Check((double)AdvancedArrow().GetAnimationBaseValue(RotateTransform.AngleProperty) == 90,
+                "The open Advanced disclosure turns down.");
             Check(Shows("DOWNLOADS AND LOCAL FILES") && Named<CheckBox>("Show screenshots in Downloads").IsEnabled &&
                 Named<CheckBox>("Show download speed").IsEnabled && Named<CheckBox>("Preview Markdown files").IsEnabled,
                 "Advanced General groups file previews, screenshots and download choices.");
@@ -134,7 +146,14 @@ internal static partial class SmokeTest
                 WithId<TextBlock>("SettingExplanation").ActualHeight > 0 && prefs.Layout == TabLayout.Sidebar,
                 "The info button explains the layout in place without selecting a different layout.");
             aboutTabs.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(Status(aboutTabs) == "Collapsed" && !Shows(help), "The second press closes the explanation.");
+            aboutTabs.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(180, token);
+            Check(Status(aboutTabs) == "Expanded" && WithId<TextBlock>("SettingExplanation").Opacity == 1,
+                "Reopening an explanation interrupts its dismissal without adding a second copy.");
+            aboutTabs.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(180, token);
+            await Idle(window, token);
+            Check(Status(aboutTabs) == "Collapsed" && !Shows(help), "Closing removes the explanation after the transition.");
             Check(!Shows("Keep the Web Inspector dark") && VisualChildren(WithId<StackPanel>("tabs.layout"))
                 .OfType<CheckBox>().Count() == (prefs.NarrowsToIcons ? 2 : 0),
                 "Icon-only close options live below the four layouts and the inspector starts under Advanced.");
@@ -157,11 +176,66 @@ internal static partial class SmokeTest
             Check(Shows("ALWAYS ON, NOTHING TO SET") && VisualChildren(notes).OfType<Border>()
                 .Select(AutomationProperties.GetAutomationId).Where(id => id.StartsWith("note.", StringComparison.Ordinal))
                 .SequenceEqual(["note.split", "note.groups", "note.panel", "note.translate", "note.awake", "note.sitesearch",
-                    "note.sharedpins", "note.pinback", "note.links"]) && !VisualChildren(notes).OfType<CheckBox>().Any(),
+                    "note.spaceGradient", "note.sharedpins", "note.pinback", "note.switcher", "note.links", "note.flick"]) && !VisualChildren(notes).OfType<CheckBox>().Any(),
                 "Search-only notes follow the controls in a single card without editable switches.");
+            foreach (var id in new[] { "sidebar.player", "tabs.undoReopens", "meet.pip", "video.keys", "pins.keep",
+                         "commandbar", "updates.notice", "newtab.recent", "tabs.newAfterLast", "tabs.frontBeside",
+                         "pins.folders", "tabs.pinCounts", "tabs.swipeBackCloses", "home.grid", "float.minimize",
+                         "tabs.popupWindows", "reader.follows", "pages.capture", "extensions.sites" })
+            {
+                search.Text = id;
+                await WaitForSettingsSearch(window, view, id, token);
+                var helpCard = WithId<StackPanel>("AlwaysOnNotes");
+                Check(VisualChildren(helpCard).OfType<Border>().Count(item => AutomationProperties.GetAutomationId(item) == id) == 1
+                    && !VisualChildren(helpCard).OfType<CheckBox>().Any(), $"Expected a single read-only help entry for {id}.");
+            }
+            foreach (var (query, label) in new[]
+            {
+                ("tabs.numberStays", "Number shortcuts always stay on the tab"),
+                ("WebAuthn", "Offer passkeys"), ("passkeys Windows Hello", "Offer passkeys"),
+                ("Ctrl+Shift+D", "Darken pages that stay light"),
+                ("sync.folder", "Sync devices through a folder"),
+                ("reorder", "Spaces"), ("arrange", "Spaces"), ("order", "Spaces"),
+                ("delete profile", "Profiles"), ("remove profile", "Profiles"),
+                ("rename profile", "Profiles"), ("manage profiles", "Profiles"),
+                ("bandwidth", "Show download speed"), ("transfer rate", "Show download speed"),
+                ("force touch", "Trackpad taps on back and forward swipes"),
+                ("swipe feedback", "Trackpad taps on back and forward swipes")
+            })
+            {
+                search.Text = query;
+                await WaitForSettingsSearch(window, view, query, token);
+                Check(Shows(label), $"Expected {label} for the release search term '{query}'.");
+            }
             search.Text = "pins.numberBack";
             await WaitForSettingsSearch(window, view, search.Text, token);
             Check(Shows("A pin's number again goes back") && !Shows("Pins in every space"), "A precise pin query shows its own note.");
+            prefs.RoomyTabs = false;
+            search.Text = "bigger pinned";
+            await WaitForSettingsSearch(window, view, search.Text, token);
+            Check(Shows("Roomier tabs") && Shows("Bigger pinned squares") &&
+                !Named<CheckBox>("Bigger pinned squares").IsEnabled &&
+                Shows("Only with Roomier tabs on and titles in the column"),
+                "A search for bigger pins includes the prerequisite and the dependent switch.");
+
+            search.Text = "Pinned square corners";
+            await WaitForSettingsSearch(window, view, search.Text, token);
+            var prior = prefs.PinCorner;
+            try
+            {
+                var next = prior == PinCorner.Round ? PinCorner.Sharp : PinCorner.Round;
+                var picker = Named<Border>("Pinned square corners");
+                VisualChildren(picker).OfType<RadioButton>().Single(item =>
+                    AutomationProperties.GetName(item) == next.ToString()).IsChecked = true;
+                window.UpdateLayout();
+                var rendered = Named<Border>("Pinned square corners");
+                var thumb = (Border)((Grid)rendered.Child).Children[0];
+                Check(prefs.PinCorner == next && thumb.RenderTransform is TranslateTransform slide &&
+                    slide.HasAnimatedProperties == Design.MotionAllowed,
+                    "The selection survives a Settings redraw and slides when motion is enabled.");
+            }
+            finally { prefs.PinCorner = prior; }
+
             search.Text = "bookmarks bar";
             await WaitForSettingsSearch(window, view, search.Text, token);
             Check(Named<CheckBox>("Show icons only on the bookmarks bar").IsEnabled, "Search exposes the live bookmark extras.");
@@ -193,8 +267,17 @@ internal static partial class SmokeTest
             async Task Switch(string name)
             {
                 var toggle = Named<CheckBox>(name);
-                toggle.IsChecked = !toggle.IsChecked;
-                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var peer = UIElementAutomationPeer.CreatePeerForElement(toggle);
+                var provider = (IToggleProvider)peer.GetPattern(PatternInterface.Toggle);
+                provider.Toggle();
+                await Idle(window, token);
+            }
+            async Task ClickSwitchLabel(string name)
+            {
+                var label = VisualChildren(view).OfType<TextBlock>().Single(item => item.Text == name);
+                foreach (var route in new[] { Mouse.MouseDownEvent, Mouse.MouseUpEvent })
+                    label.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = route });
                 await Idle(window, token);
             }
             var reading = prefs.ShowsReading;
@@ -202,8 +285,9 @@ internal static partial class SmokeTest
             await Switch(readingTitle);
             Check(prefs.ShowsReading != reading && Shows("The tab you're on fills with grey as you scroll down"),
                 "Appearance exposes reading progress independently of the page loading line.");
-            await Switch(readingTitle);
-            await Switch(foldIcons);
+            await ClickSwitchLabel(readingTitle);
+            Check(prefs.ShowsReading == reading, "The row label and the switch change the same reading preference.");
+            await ClickSwitchLabel(foldIcons);
             Check(prefs.FoldToIcons && Named<CheckBox>(pills).IsEnabled, "Icons-only folding reveals its pill setting.");
             await Switch(autoHide);
             Check(prefs.HideSidebarUntilHover && !Shows(foldIcons) && !Shows(stayHidden) && !Shows(pills),
@@ -213,6 +297,9 @@ internal static partial class SmokeTest
             var dimmed = WithId<CheckBox>("sidebar.icons.pills");
             Check(!dimmed.IsEnabled && AutomationProperties.GetHelpText(dimmed).Contains("automatic hiding off"),
                 "An unavailable column choice stays searchable with its requirement.");
+            var savedPills = prefs.OpenedIconPills;
+            await ClickSwitchLabel(pills);
+            Check(prefs.OpenedIconPills == savedPills, "A disabled setting cannot be toggled by clicking the label.");
             Named<Button>("Open Appearance at The column").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Idle(window, token);
             Check(search.Text.Length == 0 && WithId<StackPanel>("window.column").IsVisible && !Shows(pills),
@@ -223,10 +310,23 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(Shows("Float the hidden column as a card") && !Shows("Keep the card in full screen"),
                 "Switching the page layout immediately swaps the applicable card choices.");
+            search.Text = "full screen";
+            await WaitForSettingsSearch(window, view, search.Text, token);
+            Check(!WithId<CheckBox>("layout.cardsFullScreen").IsEnabled &&
+                Shows("Only with the tabs down a side and The page as a card on"),
+                "Full-screen card search explains both requirements in edge-to-edge mode.");
+            Named<Button>("Open Appearance at The column").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle(window, token);
             await Switch("Spotify in the sidebar");
-            Check(VisualChildren(WithId<StackPanel>("window.column")).OfType<Button>()
-                .Any(button => AutomationProperties.GetAutomationId(button) == "sidebar.spotify.style" && button.IsEnabled),
-                "Turning on Spotify adds its row picker inside The column.");
+            var playerStyle = WithId<Border>("sidebar.spotify.style");
+            var playerChoices = VisualChildren(playerStyle).OfType<RadioButton>().ToArray();
+            Check(VisualChildren(WithId<StackPanel>("window.column")).Contains(playerStyle) && playerStyle.IsEnabled &&
+                playerChoices.Select(AutomationProperties.GetName).SequenceEqual(["Thin", "Album art"]),
+                "Turning on Spotify shows its two row styles inside The column.");
+            playerChoices[1].IsChecked = true;
+            Check(prefs.SpotifyRowStyle == SpotifyRowStyle.AlbumArt, "Album art selects the tall player.");
+            playerChoices[0].IsChecked = true;
+            Check(prefs.SpotifyRowStyle == SpotifyRowStyle.Thin, "Thin restores the compact player.");
             await Switch("Narrow to icons");
             Check(WithId<CheckBox>("sidebar.narrowIcons.helm").IsEnabled, "Narrowing reveals strip navigation.");
             prefs.Layout = TabLayout.AcrossTop;
@@ -270,7 +370,9 @@ internal static partial class SmokeTest
             Check(!WithId<CheckBox>("extensions.atTop").IsEnabled && prefs.ExtensionsAtTop != extensionPosition.ExtensionsAtTop,
                 "Moving all buttons up dims the individual option and preserves its choice.");
             await Switch("Buttons at the top");
-            Check(!Shows("A toolbar on each page in Split View"), "Pane toolbars require the address bar above the page.");
+            Check(!Shows("A toolbar on each page in Split View") && !Shows("A toolbar for the page beside the Side Panel") &&
+                !Shows("Show Side Panel's toolbar") && !Shows("Address width") && Shows("Address bar position"),
+                "Appearance shows the placement choice and omits unavailable toolbar and width choices.");
             prefs.AddressAbovePage = true;
             view.Refresh();
             Check(!WithId<CheckBox>("extensions.atTop").IsEnabled &&
@@ -335,7 +437,9 @@ internal static partial class SmokeTest
             Check(Named<CheckBox>("Mission Control for peeks").IsEnabled && Named<CheckBox>("Peek stays with its tab").IsEnabled,
                 "Pin peeks also enable the two dependent controls.");
 
-            Check(VisualChildren(WithId<StackPanel>("mouse.habits")).OfType<CheckBox>().Count() == 8 &&
+            var habits = WithId<StackPanel>("mouse.habits");
+            Check(VisualChildren(habits).OfType<CheckBox>().Count() == 11 &&
+                VisualChildren(habits).Contains(WithId<StackPanel>("bookmarks.fromMenu")) &&
                 VisualChildren(WithId<StackPanel>("bookmarks.fromMenu")).OfType<CheckBox>()
                     .Select(AutomationProperties.GetName).SequenceEqual(["Bookmark", "Go to selected address", "Open in another browser"]),
                 "The keyboard and mouse panel groups eight habits and the three contextual actions.");
@@ -363,7 +467,17 @@ internal static partial class SmokeTest
             Check(Status(Named<Button>("New tab shortcut")) == "Ctrl+T" &&
                 !VisualChildren(view).OfType<Button>().Any(button => AutomationProperties.GetName(button) == "New window shortcut"),
                 "The shortcut field narrows commands by the key as shown in the editor.");
+            bool BookmarkShortcutFound() => VisualChildren(view).OfType<Button>().Any(button =>
+                AutomationProperties.GetName(button) == "Bookmark this page shortcut");
+            foreach (var words in new[] { "bookm", "Bookmarks", "this page", "Ctrl + Shift + B" })
+            {
+                hunt.Text = words;
+                Check(BookmarkShortcutFound(), $"Shortcut search finds the bookmark command for {words}.");
+            }
+            hunt.Text = "reload";
+            Check(!BookmarkShortcutFound(), "Unrelated commands are filtered from shortcut results.");
             hunt.Clear();
+            Check(BookmarkShortcutFound(), "Clearing shortcut search restores all command sections.");
             void Record() => Named<Button>("New tab shortcut").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Record();
             var tabNumberMods = prefs.UsesSpaces && prefs.SpacesOnControl
@@ -436,7 +550,7 @@ internal static partial class SmokeTest
             (prefs.ButtonsAtTop, prefs.HideExtensionsButton, prefs.ExtensionsAtTop) = extensionPosition;
             (prefs.ShowBack, prefs.ShowForward, prefs.ShowReload, prefs.HideBookmarksButton) = buttons;
             (prefs.HideSidebarUntilHover, prefs.FoldToIcons, prefs.PageCard,
-                prefs.NarrowsToIcons, prefs.Narrowed, prefs.ShowsSpotifyPlayer, prefs.ShowsReading) = column;
+                prefs.NarrowsToIcons, prefs.Narrowed, prefs.ShowsSpotifyPlayer, prefs.SpotifyRowStyle, prefs.ShowsReading, prefs.RoomyTabs) = column;
             prefs.Shortcuts.Clear();
             foreach (var (command, key) in savedKeys) prefs.Shortcuts[command] = key;
             app.PreferencesChanged();

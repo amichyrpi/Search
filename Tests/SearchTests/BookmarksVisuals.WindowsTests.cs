@@ -86,11 +86,17 @@ internal static partial class SmokeTest
             Check(Equals(normal.ToolTip, titled.Url) && Equals(bare.ToolTip, unnamed.Url) &&
                 !VisualChildren(normal).OfType<Image>().Any(), "Named and unnamed marks expose their addresses without borrowing another profile's icon.");
             app.TileIcons.Keep(profile, new Uri(origin), icon);
-            await Layout(refresh: true);
-            bar = Named("Bookmarks bar");
-            normal = ButtonIn(bar, titled.Label);
-            Check(VisualChildren(normal).OfType<Image>().Any(mark => mark.Source == icon) && Math.Abs(normal.ActualWidth - normalWidth) < 1,
-                "The current profile's cached icon replaces the fallback in the same footprint.");
+            await Layout();
+            Check(ButtonIn(bar, titled.Label) == normal && VisualChildren(normal).OfType<Image>().Any(mark => mark.Source == icon) &&
+                Math.Abs(normal.ActualWidth - normalWidth) < 1,
+                "An arriving icon replaces the fallback on the already-visible bookmark without changing its layout.");
+            var folderIcons = await Open(folder);
+            var innerFolder = Item(folderIcons, "Inner");
+            innerFolder.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent));
+            Check(Item(folderIcons, story.Label).Icon is Border { Width: 16, Child: Image firstMark } && firstMark.Source == icon &&
+                Item(innerFolder, "Nested").Icon is Border { Child: Image nestedMark } && nestedMark.Source == icon,
+                "Folder menu items and nested items use the site icon at menu size.");
+            folderIcons.IsOpen = false;
             prefs.SiteIcons = false;
             await Layout(refresh: true);
             bar = Named("Bookmarks bar");
@@ -116,6 +122,22 @@ internal static partial class SmokeTest
                 "Overflow submenus defer building their children until opened.");
             nested.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent));
             Check(Item(nested, "Overflow child") != null, "The overflow folder exposes its own saved bookmark.");
+            nested.IsSubmenuOpen = true;
+            await Layout();
+            var child = Item(nested, "Overflow child");
+            child.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right)
+            {
+                RoutedEvent = UIElement.PreviewMouseRightButtonUpEvent
+            });
+            var actions = PresentationSource.CurrentSources.OfType<PresentationSource>()
+                .SelectMany(source => VisualChildren(source.RootVisual)).OfType<ContextMenu>()
+                .Single(action => action.IsOpen && action.PlacementTarget == child);
+            var move = Item(actions, "Move to");
+            move.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent));
+            Check(Item(move, "Top level").IsEnabled, "An overflow bookmark offers the same move to top level as the manager.");
+            Check(Item(actions, "Edit address…").IsEnabled && Item(actions, "Open in private tab").IsEnabled,
+                "The dropdown uses the shared bookmark commands.");
+            actions.IsOpen = false;
             menu.IsOpen = false;
             await Layout();
             Check(overflow.IsKeyboardFocused, "Closing overflow returns keyboard focus to its button.");
@@ -216,5 +238,6 @@ internal static partial class SmokeTest
                 prefs.HideSidebarUntilHover, prefs.InstantMotion, prefs.SiteIcons, prefs.Look, prefs.BookmarksFromMenu, prefs.LazyTabs) = saved;
             app.PreferencesChanged();
         }
+        await ExerciseBookmarkOutline(app, token);
     }
 }

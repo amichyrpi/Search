@@ -10,7 +10,7 @@ internal static partial class SmokeTest
     {
         Check(app.IsTest, "The command strip test uses an isolated offscreen window.");
         var prefs = app.Prefs;
-        var before = (prefs.MenuBarOverPage, prefs.LightsInFullScreen, prefs.FloatingNewTab, prefs.NewTabsPrivate, prefs.HomePage);
+        var before = (prefs.MenuBarOverPage, prefs.LightsInFullScreen, prefs.FloatingNewTab, prefs.NewTabsPrivate, prefs.HomePage, prefs.SettingsPage);
         prefs.MenuBarOverPage = prefs.LightsInFullScreen = prefs.FloatingNewTab = prefs.NewTabsPrivate = false;
         prefs.HomePage = "";
         var window = app.OpenWindow(new WindowSession(), show: false);
@@ -21,6 +21,20 @@ internal static partial class SmokeTest
         window.Show();
         try
         {
+            window.ShowSettingsCategory("Appearance");
+            await Idle(window, token);
+            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            var search = VisualChildren(settings).OfType<TextBox>().Single(box =>
+                AutomationProperties.GetName(box) == "Find a setting");
+            foreach (var query in new[] { "full screen menu bar", "overlay" })
+            {
+                search.Text = query;
+                await WaitForSettingsSearch(window, settings, query, token);
+                Check(VisualChildren(settings).OfType<CheckBox>().Any(box =>
+                    AutomationProperties.GetAutomationId(box) == "window.menuBarOver"),
+                    $"Settings search finds the full-screen menu option for '{query}'.");
+            }
+            search.Clear();
             var tab = window.OpenTab(origin + "/fullscreen-menu-bar", focus: false);
             var page = window.GetPage(tab);
             await WaitFor(page, "/fullscreen-menu-bar", token);
@@ -100,7 +114,7 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (prefs.MenuBarOverPage, prefs.LightsInFullScreen, prefs.FloatingNewTab, prefs.NewTabsPrivate, prefs.HomePage) = before;
+            (prefs.MenuBarOverPage, prefs.LightsInFullScreen, prefs.FloatingNewTab, prefs.NewTabsPrivate, prefs.HomePage, prefs.SettingsPage) = before;
         }
     }
 

@@ -125,6 +125,39 @@ internal sealed partial class BrowserWindow
             System.Windows.Automation.AutomationProperties.SetAutomationId(layer, "HomeChromeTint");
             return layer;
         }
+        if (stageCard.WallpaperPage)
+        {
+            // Keep the wallpaper continuous. Tint the frame up to the exact
+            // page contour, including the gutters and the corner cutouts.
+            var frame = TintLayer();
+            Grid.SetRowSpan(frame, 2);
+            Panel.SetZIndex(frame, -9);
+            chrome.Children.Insert(1, frame);
+            Rect previous = Rect.Empty;
+            Geometry? contour = null;
+            void UpdateFrame(object? sender, EventArgs e)
+            {
+                if (frame.Parent != chrome || cardBody.Clip is not { } edge) return;
+                var origin = stageCard.TranslatePoint(new Point(), frame);
+                var layout = new Rect(origin, frame.RenderSize);
+                if (previous == layout && contour == edge) return;
+                previous = layout;
+                contour = edge;
+                var hole = edge.Clone();
+                hole.Transform = new TranslateTransform(origin.X, origin.Y);
+                var mask = new GeometryGroup { FillRule = FillRule.EvenOdd };
+                mask.Children.Add(new RectangleGeometry(new Rect(frame.RenderSize)));
+                mask.Children.Add(hole);
+                mask.Freeze();
+                frame.Clip = mask;
+            }
+            frame.LayoutUpdated += UpdateFrame;
+            frame.Unloaded += (_, _) => frame.LayoutUpdated -= UpdateFrame;
+            // A toolbar inside the page sits in the cutout, outside the tint.
+            foreach (var panel in cardBody.Children.OfType<Panel>().Where(panel => DockPanel.GetDock(panel) == Dock.Top))
+                panel.Background = tint;
+            return;
+        }
         if (hasHeaderStrip) chrome.Children.Insert(1, TintLayer());
         if (sidebar.Parent == scene)
         {
@@ -134,7 +167,7 @@ internal sealed partial class BrowserWindow
             Panel.SetZIndex(column, -1);
             scene.Children.Add(column);
         }
-        foreach (var bar in cardBody.Children.OfType<Panel>().Where(panel => DockPanel.GetDock(panel) == Dock.Top))
+        foreach (var bar in cardBody.Children.OfType<Panel>().Concat(page.Children.OfType<Panel>()).Where(panel => DockPanel.GetDock(panel) == Dock.Top))
             bar.Background = tint;
     }
 

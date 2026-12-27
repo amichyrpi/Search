@@ -39,6 +39,29 @@ internal sealed partial class App
     }
 }
 
+internal sealed partial class BrowserWindow
+{
+    private void AddSpaceRouteCommand(ContextMenu menu, Workspace space, Tab tab)
+    {
+        if (!Prefs.UsesSpaces || !Prefs.SendsLinksToSpaces || PrivateWindow || tab.Private ||
+            Site() is not { } site) return;
+        var rule = new SpaceRoute(site, space.Id);
+        var remove = Prefs.SpaceRoutes.Contains(rule);
+        var title = remove ? $"Stop Opening {site} in {space.Name}" : $"Always Open {site} in {space.Name}";
+        menu.Items.Add(SectionMenuItem(title, () =>
+        {
+            if (!Prefs.UsesSpaces || !Prefs.SendsLinksToSpaces || !SpaceRows.Contains(space) ||
+                !space.Tabs.Contains(tab) || tab.Private || Site() != site) return;
+            if (remove) Prefs.SpaceRoutes.Remove(rule);
+            else SpaceRoutes.Set(Prefs, site, space.Id);
+            Draw();
+            app.Dirty();
+        }));
+
+        string? Site() => Uri.TryCreate(tab.Url, UriKind.Absolute, out var url) ? SpaceRoutes.Site(url) : null;
+    }
+}
+
 internal sealed partial class WpfSettings
 {
     private string routeSiteDraft = "";
@@ -86,9 +109,7 @@ internal sealed partial class WpfSettings
             input.BorderThickness = new Thickness(0);
             input.Background = Brushes.Transparent;
             input.Padding = new Thickness(10, 0, 10, 0);
-            var hint = Design.Text("notion.so", "Muted", 12.5);
-            hint.Margin = new Thickness(10, 0, 10, 0);
-            hint.IsHitTestVisible = false;
+            var hint = Design.Placeholder(input, "notion.so");
             var contents = new Grid();
             contents.Children.Add(hint);
             contents.Children.Add(input);
@@ -143,7 +164,6 @@ internal sealed partial class WpfSettings
             void UpdateDraft()
             {
                 routeSiteDraft = input.Text;
-                hint.Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
                 add.IsEnabled = selected != null && SpaceRoutes.Site(input.Text) != null;
             }
 

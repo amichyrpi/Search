@@ -1,6 +1,10 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using OleDataObject = System.Runtime.InteropServices.ComTypes.IDataObject;
 
 namespace Search.Windows;
 
@@ -24,11 +28,11 @@ internal sealed partial class BrowserWindow
     private void ShowDownloads(bool toggle)
     {
         var opening = Prefs.DownloadsOpening;
-        if (opening == DownloadsOpening.Tab && toggle) CloseSpacesSpread();
-        else if (TakeBySpacesSpread(SpreadPlace.Downloads)) return;
+        if (TakeBySpacesSpread(SpreadPlace.Downloads)) return;
 
         if (opening == DownloadsOpening.Tab)
         {
+            CloseSpacesSpread();
             OpenDownloadsTab();
             return;
         }
@@ -123,7 +127,7 @@ internal sealed partial class BrowserWindow
         var list = new DownloadsPanel(app, this, CurrentProfile, CloseDownloadsPopup, floating: true);
         var card = DownloadsCard(list);
         if (!SystemParameters.HighContrast)
-            card.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Direction = 270, Opacity = .12 };
+            card.Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 2, Direction = 270, Opacity = .12 };
         // The composition surface and its floating card share a window, so the page keeps its keyboard focus.
         var layer = new Canvas { ClipToBounds = true };
         layer.Children.Add(card);
@@ -168,7 +172,9 @@ internal sealed partial class BrowserWindow
                 bounds.Offset(-slide.X, 0);
             if (bounds.IntersectsWith(window)) button = bounds;
         }
-        var edge = top || little ? Dock.Bottom : Prefs.SidebarOnRight ? Dock.Left : Dock.Right;
+        // The small progress button at the window's edge is beside the card even in the top-tab layout.
+        var inTabStrip = (top || little) && downloadDoor?.Parent != downloadEdge;
+        var edge = inTabStrip ? Dock.Bottom : Prefs.SidebarOnRight ? Dock.Left : Dock.Right;
         var anchorPoint = button.IsEmpty ? new Point(window.Width / 2, window.Height / 2)
             : new Point(button.X + button.Width / 2, button.Y + button.Height / 2);
         var screenPoint = root.PointToScreen(anchorPoint);
@@ -316,13 +322,18 @@ internal sealed partial class BrowserWindow
         if (downloadDoor.Parent is Panel old) old.Children.Remove(downloadDoor);
         if (dock is { } place) DockPanel.SetDock(downloadDoor, place);
         PlaceDownloadDoor(panel == downloadEdge);
+        // The WPF theme supplies a visible default brush when the local value is cleared.
+        if (panel != downloadEdge) downloadDoor.BorderBrush = Brushes.Transparent;
+        downloadDoor.Margin = panel is WrapPanel ? new Thickness(0, 0, 2, 0)
+            : panel is StackPanel ? new Thickness(0, 2, 0, 0) : new Thickness(0);
         panel.Children.Add(downloadDoor);
         UpdateDownloadDoor();
+        SizeDownloadsSidePanel();
     }
 
     private void DownloadsChanged(string profile)
     {
-        if (closed || profile != CurrentProfile) return;
+        if (closed || !profile.Equals(CurrentProfile, StringComparison.OrdinalIgnoreCase)) return;
         UpdateDownloadDoor();
     }
 
@@ -438,19 +449,108 @@ internal sealed partial class BrowserWindow
         browser.Space.Panes.Select(id => web.GetValueOrDefault(id)).Append(peek).OfType<TabPage>()
             .Where(target => target.View.IsVisible);
 
-    internal void DragDownload(DependencyObject source, Download record)
+    internal void DragDownload(DependencyObject source, Download record, Action<DataObject>? dropForTest = null)
     {
         if (DownloadDragData(record) is not { } data) return;
         var pages = app.DownloadDropWindows().SelectMany(window => window.DownloadDropPages()).ToArray();
         try
         {
             foreach (var target in pages) target.AcceptFileDrop(true);
-            DragDrop.DoDragDrop(source, data, DragDropEffects.Copy);
+            if (app.IsTest && dropForTest != null) dropForTest(data);
+            else DragDrop.DoDragDrop(source, data, DragDropEffects.Copy);
         }
         finally
         {
             foreach (var target in pages) target.AcceptFileDrop(false);
         }
+    }
+}
+
+internal sealed partial class TabPage
+{
+    private static readonly PropertyInfo? NativeCompositionDrop =
+        typeof(CoreWebView2CompositionController).GetProperty("_nativeICoreWebView2CompositionController3", WebViewMembers);
+    private ICompositionDropTarget? downloadDropTarget;
+    private bool downloadDragEntered;
+
+    internal void AcceptFileDrop(bool enabled)
+    {
+        if (disposed) return;
+        if (enabled && Core != null && WebViewBase?.GetValue(control) is { } basis &&
+            WebViewController?.GetValue(basis) is CoreWebView2CompositionController controller)
+        {
+            try { downloadDropTarget = NativeCompositionDrop?.GetValue(controller) as ICompositionDropTarget; }
+            catch (Exception error) when (error is InvalidCastException or TargetInvocationException) { }
+        }
+        else
+        {
+            LeaveDownloadDrop();
+            downloadDropTarget = null;
+        }
+        control.AllowExternalDrop = control.AllowDrop = downloadDropTarget != null;
+    }
+
+    private void AttachDownloadDrops()
+    {
+        control.AllowExternalDrop = control.AllowDrop = false;
+        control.DragEnter += ForwardDownloadDrop;
+        control.DragOver += ForwardDownloadDrop;
+        control.Drop += ForwardDownloadDrop;
+        control.DragLeave += (_, _) => LeaveDownloadDrop();
+    }
+
+    private void ForwardDownloadDrop(object sender, DragEventArgs args)
+    {
+        if (downloadDropTarget is not { } target ||
+            args.Data is not OleDataObject data ||
+            !args.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        var position = args.GetPosition(control);
+        var dpi = VisualTreeHelper.GetDpi(control);
+        var point = new System.Drawing.Point((int)Math.Round(position.X * dpi.DpiScaleX),
+            (int)Math.Round(position.Y * dpi.DpiScaleY));
+        var keys = (uint)args.KeyStates;
+        // The native controller reads the source's allowed effects before returning its choice.
+        var effect = (uint)args.AllowedEffects;
+        args.Handled = true;
+        args.Effects = DragDropEffects.None;
+        try
+        {
+            if (args.RoutedEvent == DragDrop.DragEnterEvent)
+            {
+                target.Enter(data, keys, point, ref effect);
+                downloadDragEntered = true;
+            }
+            else if (downloadDragEntered && args.RoutedEvent == DragDrop.DragOverEvent)
+                target.Over(keys, point, ref effect);
+            else if (downloadDragEntered)
+            {
+                target.Drop(data, keys, point, ref effect);
+                downloadDragEntered = false;
+            }
+            else return;
+            args.Effects = (DragDropEffects)effect & args.AllowedEffects;
+        }
+        catch (COMException) { LeaveDownloadDrop(); }
+    }
+
+    private void LeaveDownloadDrop()
+    {
+        if (!downloadDragEntered) return;
+        downloadDragEntered = false;
+        try { downloadDropTarget?.Leave(); }
+        catch (COMException) { }
+    }
+
+    // The WPF composition control does not route file drops to WebView2.
+    // The managed SDK omits the IDataObject methods of this native interface.
+    [ComImport, Guid("9570570E-4D76-4361-9EE1-F04D0DBDFB1E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ICompositionDropTarget
+    {
+        void _VtblGap1_9();
+        void Enter(OleDataObject data, uint keys, System.Drawing.Point point, ref uint effect);
+        void Leave();
+        void Over(uint keys, System.Drawing.Point point, ref uint effect);
+        void Drop(OleDataObject data, uint keys, System.Drawing.Point point, ref uint effect);
     }
 }
 

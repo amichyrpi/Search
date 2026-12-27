@@ -11,6 +11,8 @@ internal static partial class SmokeTest
         Check(!new Preferences().OpenedIconPills, "Opened icon pills are off by default.");
         const string setting = "Opened icons as one pill per tab";
         var prefs = app.Prefs;
+        var savedButton = prefs.ShowSidebarButton;
+        prefs.ShowSidebarButton = true;
         var before = (prefs.OpenedIconPills, prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.FoldToIcons,
             prefs.FoldStaysPut, prefs.HideSidebarUntilHover, prefs.InstantMotion, prefs.IconCloseOnEveryTab,
             prefs.IconCloseInMiddle, prefs.PinPreviews, prefs.PageCard, prefs.FloatingColumn, prefs.ShowsPlayer);
@@ -123,6 +125,7 @@ internal static partial class SmokeTest
         finally
         {
             if (!window.IsClosed) window.CloseRequested();
+            prefs.ShowSidebarButton = savedButton;
             (prefs.OpenedIconPills, prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.FoldToIcons,
                 prefs.FoldStaysPut, prefs.HideSidebarUntilHover, prefs.InstantMotion, prefs.IconCloseOnEveryTab,
                 prefs.IconCloseInMiddle, prefs.PinPreviews, prefs.PageCard, prefs.FloatingColumn, prefs.ShowsPlayer) = before;
@@ -134,6 +137,12 @@ internal static partial class SmokeTest
             window.ShowEdgeColumn(true);
             await Idle(window, token);
             Check(window.IsFloatingColumn, "The test opens the folded icon overlay.");
+            var buttons = VisualChildren(window).OfType<Button>().Where(b => b.IsVisible).ToArray();
+            var minimize = buttons.Single(b => AutomationProperties.GetName(b) == "Minimize");
+            var close = buttons.Single(b => AutomationProperties.GetName(b) == "Close");
+            Check(Bounds(minimize).Right <= Bounds(close).Left &&
+                buttons.Any(b => AutomationProperties.GetName(b) == "Fold or show tabs (Ctrl+S)"),
+                "Opening the icon rail restores a horizontal caption and the requested sidebar button.");
         }
 
         async Task ChangeSwitch(bool enabled)

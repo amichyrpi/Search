@@ -4,6 +4,7 @@ namespace Search.Windows;
 
 internal sealed class Screenshots : IDisposable
 {
+    internal const string SettingKey = "downloads.screenshots";
     private static readonly string[] CapturePrefixes =
     [
         "Screenshot", "Screen Shot", "Capture d’écran", "Capture d'écran", "Bildschirmfoto", "Bildschirmaufnahme",
@@ -22,6 +23,7 @@ internal sealed class Screenshots : IDisposable
 
     internal string Folder { get; }
     internal string? WatchError { get; private set; }
+    internal event Action? StatusChanged;
 
     internal Screenshots(string folder, Dispatcher dispatcher, Action<string> add)
     {
@@ -34,20 +36,24 @@ internal sealed class Screenshots : IDisposable
     private void StartWatching()
     {
         StopWatching();
+        string? status;
         try
         {
             var parent = Path.GetDirectoryName(Folder);
             while (parent is not null && !Directory.Exists(parent)) parent = Path.GetDirectoryName(parent);
             if (parent is not null) WatchParent(parent);
             if (FolderExists()) WatchFiles();
-            WatchError = watch is null && parentWatch is null ? $"Can't find {Folder}." : null;
+            status = watch is null ? $"Can't find {Folder}." : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
             watch?.Dispose();
             watch = null;
-            WatchError = $"Can't watch {Folder}. {error.Message}";
+            status = $"Can't watch {Folder}. {error.Message}";
         }
+        if (WatchError == status) return;
+        WatchError = status;
+        StatusChanged?.Invoke();
     }
 
     private bool FolderExists()
@@ -161,16 +167,18 @@ internal sealed class Screenshots : IDisposable
         foreach (var prefix in CapturePrefixes)
         {
             if (!stem.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-            var suffix = stem[prefix.Length..].TrimStart();
-            if (suffix.Length >= 10 && suffix[4] == '-' && suffix[7] == '-' &&
-                Digits(suffix[..4]) && Digits(suffix[5..7]) && Digits(suffix[8..10])) return true;
-            if (suffix.Length >= 3 && suffix[0] == '(' && suffix[^1] == ')') suffix = suffix[1..^1];
+            var suffix = stem.AsSpan(prefix.Length);
+            if (suffix.IsEmpty || !(char.IsWhiteSpace(suffix[0]) || prefix is "屏幕截图" or "截屏" or "螢幕擷取畫面" or "螢幕快照")) continue;
+            suffix = suffix.TrimStart();
+            if (suffix.Length >= 5 && suffix[4] == '-' && Digits(suffix[..4])) return true;
+            if (suffix.Length >= 3 && suffix[0] == '(' && suffix[^1] == ')' && Digits(suffix[1..^1])) return true;
+            // Some Windows capture tools use a bare sequence number.
             if (Digits(suffix)) return true;
         }
         return false;
     }
 
-    private static bool Digits(string text) => text.Length != 0 && text.All(char.IsAsciiDigit);
+    private static bool Digits(ReadOnlySpan<char> text) => !text.IsEmpty && text.IndexOfAnyExceptInRange('0', '9') < 0;
 
     internal static Download Record(string path) =>
         new(Path.GetFileName(path), "", path, "Completed", DateTimeOffset.UtcNow) { IsScreenshot = true };
@@ -194,28 +202,49 @@ internal sealed class Screenshots : IDisposable
 internal sealed partial class App
 {
     internal string? ScreenshotWatchError => screenshots?.WatchError;
+    internal event Action? ScreenshotWatchStatusChanged;
 
     internal string ScreenshotDownloadsFolder(string? folderOverride = null)
     {
-        if (IsTest) return Path.Combine(DataPath, "screenshots");
         if (folderOverride is not null && Path.IsPathFullyQualified(folderOverride))
         {
-            try { return Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderOverride)); }
-            catch (Exception error) when (error is ArgumentException or IOException) { }
+            try
+            {
+                var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderOverride));
+                if (!IsTest || IsTestScreenshotFolder(folder)) return folder;
+            }
+            catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException) { }
         }
-        return Path.TrimEndingDirectorySeparator(WindowsFolders.Screenshots);
+        return IsTest ? Path.Combine(DataPath, "screenshots") :
+            Path.TrimEndingDirectorySeparator(WindowsFolders.Screenshots);
+    }
+
+    private bool IsTestScreenshotFolder(string folder)
+    {
+        var root = Path.TrimEndingDirectorySeparator(DataPath) + Path.DirectorySeparatorChar;
+        if (!folder.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return false;
+        for (var directory = new DirectoryInfo(folder); directory != null; directory = directory.Parent)
+        {
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(directory.FullName); }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { continue; }
+            if (attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+        }
+        return true;
     }
 
     private void ConfigureScreenshotDownloads(string? folderOverride = null)
     {
         if (!Prefs.ScreenshotsInDownloads)
         {
-            screenshots?.Dispose();
+            if (screenshots is null) return;
+            screenshots.Dispose();
             screenshots = null;
+            NotifyScreenshotWatchStatus();
             return;
         }
         var folder = ScreenshotDownloadsFolder(folderOverride);
-        if (screenshots is { WatchError: null } current && folder.Equals(current.Folder, StringComparison.OrdinalIgnoreCase)) return;
+        if (screenshots is { } current && folder.Equals(current.Folder, StringComparison.OrdinalIgnoreCase)) return;
         screenshots?.Dispose();
         screenshots = new Screenshots(folder, Dispatcher, path =>
         {
@@ -225,5 +254,9 @@ internal sealed partial class App
             Fetches.Refresh(profile);
             Dirty();
         });
+        screenshots.StatusChanged += NotifyScreenshotWatchStatus;
+        NotifyScreenshotWatchStatus();
     }
+
+    private void NotifyScreenshotWatchStatus() => ScreenshotWatchStatusChanged?.Invoke();
 }

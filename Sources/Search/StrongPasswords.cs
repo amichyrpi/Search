@@ -5,8 +5,18 @@ namespace Search.Core;
 
 public sealed partial class Preferences
 {
+    private bool generatesPasswords;
     [JsonPropertyName(StrongPasswords.Key)]
-    public bool GeneratesPasswords { get; set; }
+    public bool GeneratesPasswords
+    {
+        get => generatesPasswords;
+        set
+        {
+            if (generatesPasswords == value) return;
+            generatesPasswords = value;
+            PasswordGenerationRevision++;
+        }
+    }
 }
 
 public static class StrongPasswords

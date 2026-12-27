@@ -1,11 +1,13 @@
+using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using System.Windows.Media.Imaging;
+using SystemClipboard = Windows.ApplicationModel.DataTransfer.Clipboard;
 
 namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
-    private static async Task ExercisePageCapture(App app, string origin, CancellationToken token)
+    private static async Task ExercisePageCapture(App app, string origin, CancellationToken token, bool checkSystemClipboard = false)
     {
         Check(app.IsTest, "Page capture exercises only isolated test output.");
         var prefs = app.Prefs;
@@ -60,6 +62,7 @@ internal static partial class SmokeTest
                 document.body.style.cssText = "margin:0; width:100%; height:5200px; background:#00f";
                 document.body.innerHTML = '<a title="Capture target" href="/unexpected" ' +
                   'style="position:absolute;left:40px;top:80px;width:300px;height:150px;background:#00cc00"></a>' +
+                  '<div title="Clipped target" style="position:absolute;left:-35px;top:400px;width:100px;height:50px;background:#ff0"></div>' +
                   '<div style="position:absolute;left:0;top:5000px;width:100%;height:200px;background:#f00"></div>';
                 window.clicks = 0;
                 document.addEventListener("click", () => clicks++, true);
@@ -67,8 +70,10 @@ internal static partial class SmokeTest
                 """);
             await Idle(window, token);
             var backing = page.CaptureBacking;
-            var options = BrowserWindow.CaptureOptions(true);
-            Check(!options.IsAllowedInHistory && !options.IsRoamable && !BrowserWindow.CaptureOptions(false).IsRoamable,
+            var privateOptions = BrowserWindow.CaptureOptions(true);
+            var regularOptions = BrowserWindow.CaptureOptions(false);
+            Check(!privateOptions.IsAllowedInHistory && !privateOptions.IsRoamable &&
+                regularOptions.IsAllowedInHistory && !regularOptions.IsRoamable,
                 "Private captures exclude clipboard history and all captures stay local.");
 
             var cancelled = await Begin();
@@ -105,12 +110,27 @@ internal static partial class SmokeTest
             Check(box.Copied && box.Path != null && File.ReadAllBytes(box.Path).SequenceEqual(box.Page.Png) &&
                 Path.GetDirectoryName(box.Path) == folder && Path.GetFileName(box.Path).StartsWith("Capture ", StringComparison.Ordinal),
                 "A copied bitmap and an identical, timestamped PNG are produced inside the test directory.");
+            if (checkSystemClipboard) await CheckCaptureClipboard(box.Page);
             Check(Math.Abs(box.Page.Width - 300 * backing) <= 1 && Math.Abs(box.Page.Height - 150 * backing) <= 1 &&
                 Pixel(box.Page, 4, 4) is { G: > 150, R: < 50, B: < 50 }, "The capture contains the target with no outline.");
             Check(await page.Execute("window.clicks") == "0" && tab.Url == origin + "/capture-test",
                 "The capture click never follows the link or reaches the page.");
 
             prefs.CopiesCapturesOnly = true;
+            var clipped = await Begin();
+            var edge = new Point(14, 425);
+            await clipped.Move(edge);
+            Check(clipped.OutlineText?.Contains("Clipped target", StringComparison.Ordinal) == true,
+                "Capture can pick the visible part of an element extending past the document edge.");
+            clipped.Press(edge);
+            await clipped.Release(edge);
+            var cropped = await clipped.Completion.WaitAsync(token);
+            Check(cropped is { Copied: true, Path: null } && Math.Abs(cropped.Page.Width - 65 * backing) <= 1 &&
+                Math.Abs(cropped.Page.Height - 50 * backing) <= 1 &&
+                Pixel(cropped.Page, 2, 2) is { R: > 200, G: > 200, B: < 50 } &&
+                Pixel(cropped.Page, cropped.Page.Width - 3, cropped.Page.Height - 3) is { R: > 200, G: > 200, B: < 50 },
+                "The element PNG contains the 65 points inside the document, from edge to edge.");
+
             var area = await Begin();
             area.Press(new Point(230, 330));
             await area.Move(new Point(30, 230));
@@ -193,13 +213,21 @@ internal static partial class SmokeTest
             Check(VisualChildren(extras).OfType<CheckBox>().Select(AutomationProperties.GetAutomationId)
                 .SequenceEqual(["pages.capture.copyOnly", "hiding.shapes", "sites.scripts", "find.center"]),
                 "Capture, Hide Elements, page scripts and Find share one card in the release order.");
-            var enabled = Toggle("Capture pages");
             var only = Toggle("Copy captures only");
-            Check(!only.IsEnabled && only.IsChecked == true &&
-                only.TranslatePoint(new Point(), window).Y > enabled.TranslatePoint(new Point(), window).Y,
-                "The copy-only setting sits below Capture pages and retains its value when unavailable.");
+            Check(!only.IsEnabled && only.IsChecked == true,
+                "Copy-only retains its value while an earlier choice disables capture.");
+            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            var find = VisualChildren(settings).OfType<TextBox>().Single(box =>
+                AutomationProperties.GetName(box) == "Find a setting");
+            find.Text = "pages.capture";
+            await WaitForSettingsSearch(window, settings, find.Text, token);
+            var enabled = Toggle("Capture pages");
+            Check(AutomationProperties.GetAutomationId(enabled) == "earlier.pages.capture",
+                "Capture can be restored under earlier choices.");
             enabled.IsChecked = true;
             enabled.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle(window, token);
+            settings.SwitchTo("Browsing");
             await Idle(window, token);
             only = Toggle("Copy captures only");
             Check(only.IsEnabled && prefs.CapturesPages, "Enabling page capture makes the copy-only setting available.");
@@ -207,9 +235,6 @@ internal static partial class SmokeTest
             only.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(!prefs.CopiesCapturesOnly, "Browsing settings switch copying and saving back on.");
 
-            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
-            var find = VisualChildren(settings).OfType<TextBox>().Single(box =>
-                AutomationProperties.GetName(box) == "Find a setting");
             foreach (var id in new[] { "pages.capture.copyOnly", "hiding.shapes", "sites.scripts", "find.center" })
             {
                 find.Text = id;
@@ -235,6 +260,47 @@ internal static partial class SmokeTest
             window.PageSelection?.Cancel();
             window.Close();
             (prefs.CapturesPages, prefs.CopiesCapturesOnly, prefs.DefaultZoom, prefs.Look, prefs.AltClickSplits) = before;
+        }
+    }
+
+    [DllImport("user32.dll")] private static extern uint CountClipboardFormats();
+    [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
+
+    private static async Task CheckCaptureClipboard(CapturedPage page)
+    {
+        var before = GetClipboardSequenceNumber();
+        Check(CountClipboardFormats() == 0 && GetClipboardSequenceNumber() == before,
+            "The opt-in clipboard test requires an empty clipboard.");
+        var copied = await BrowserWindow.CopyCapture(page.Png, isPrivate: true, useSystemClipboard: true);
+        var written = GetClipboardSequenceNumber();
+        try
+        {
+            Check(copied && written != before, "The controlled private capture was flushed to the Windows clipboard.");
+            var bitmap = await SystemClipboard.GetContent().GetBitmapAsync();
+            using var input = await bitmap.OpenReadAsync();
+            using var clipboardStream = input.AsStreamForRead();
+            using var png = new MemoryStream(page.Png);
+            var original = Decode(png);
+            Check(Matches(Decode(clipboardStream), original) && Matches(Clipboard.GetImage(), original),
+                "WinRT and WPF can both read the original capture pixels from the Windows clipboard.");
+        }
+        finally
+        {
+            if (copied && GetClipboardSequenceNumber() == written) SystemClipboard.Clear();
+        }
+        static BitmapFrame Decode(Stream stream) => BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+
+        static bool Matches(BitmapSource? copy, BitmapSource original)
+        {
+            if (copy == null || copy.PixelWidth != original.PixelWidth || copy.PixelHeight != original.PixelHeight) return false;
+            static byte[] Pixels(BitmapSource frame)
+            {
+                var stride = frame.PixelWidth * 4;
+                var bytes = new byte[stride * frame.PixelHeight];
+                new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0).CopyPixels(bytes, stride, 0);
+                return bytes;
+            }
+            return Pixels(copy).SequenceEqual(Pixels(original));
         }
     }
 }

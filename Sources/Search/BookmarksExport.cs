@@ -2,11 +2,12 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Search.Core;
 
 /// <summary>Profile-specific bookmark exports and recovery copies made immediately before replacement.</summary>
-public sealed class BookmarksExport
+public sealed partial class BookmarksExport
 {
     public const int MaximumCopies = 5;
     private const int ArchiveLimit = 256 * 1024 * 1024;
@@ -19,7 +20,7 @@ public sealed class BookmarksExport
     // Keep only bookmark state in an archive. Restoring one must never roll back history,
     // settings, downloads, or other information kept alongside bookmarks in a Library.
     private sealed record Snapshot(int Version, string Profile, List<Bookmark> Sites, List<BookmarkFolder> Folders,
-        string LastFolder, HashSet<string> Expanded, string? Source);
+        string LastFolder, HashSet<string> Expanded, string? Source, HashSet<string>? SideExpanded);
 
     private readonly string directory;
     private readonly string prefix;
@@ -44,9 +45,9 @@ public sealed class BookmarksExport
 
     public static int Write(Library library, string path)
     {
-        var bytes = Utf8.GetBytes(library.ExportBookmarks());
+        var bytes = Utf8.GetBytes(library.ExportBookmarks(out var count));
         WriteAtomically(Path.GetFullPath(path), bytes, overwrite: true);
-        return library.Bookmarks.Count;
+        return count;
     }
 
     public static string ReplacingDetail(int dropped)
@@ -82,10 +83,14 @@ public sealed class BookmarksExport
         finally { File.Delete(temporary); }
     }
 
-    public static Import Read(string path, CancellationToken cancellation = default, Action<int, int>? progress = null)
+    public static Import Read(string path, CancellationToken cancellation = default, Action<int, int>? progress = null,
+        bool htmlOnly = false)
     {
         cancellation.ThrowIfCancellationRequested();
         path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var fileExtension = Path.GetExtension(path).ToLowerInvariant();
+        const string replacementError = "Choose an HTML bookmarks file to replace bookmarks.";
+        if (htmlOnly && fileExtension is not (".html" or ".htm")) throw new InvalidDataException(replacementError);
         var roots = new List<BookmarkNode>();
         var remaining = ImportFile.SessionLimit;
         var dropped = 0;
@@ -94,17 +99,18 @@ public sealed class BookmarksExport
         {
             cancellation.ThrowIfCancellationRequested();
             remaining -= bytes.Length;
-            string html;
-            try { html = Utf8.GetString(bytes); }
-            catch (DecoderFallbackException) { html = Encoding.Latin1.GetString(bytes); }
+            var html = DecodeHtml(bytes);
+            // Safari archives and export folders can contain unrelated HTML files.
             if (!html.Contains("<DL", StringComparison.OrdinalIgnoreCase)) return;
+            var parsed = Library.ParseBookmarksHtml(html, out var skipped, out var recognized, cancellation, progress);
+            if (!recognized) return;
             found = true;
-            roots.AddRange(Library.ParseBookmarksHtml(html, out var skipped, cancellation, progress));
+            roots.AddRange(parsed);
             dropped += skipped;
         }
 
         var source = Path.GetFileNameWithoutExtension(path);
-        if (Directory.Exists(path))
+        if (!htmlOnly && Directory.Exists(path))
         {
             source = Path.GetFileName(path);
             if (!ImportFile.Regular(path, directory: true)) throw new InvalidDataException("Choose a local export folder.");
@@ -141,7 +147,7 @@ public sealed class BookmarksExport
                 Parse(bytes);
             }
         }
-        else if (Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+        else if (fileExtension == ".zip")
         {
             // Safari localises filenames. Its history metadata identifies the source. Never
             // extract members to disk or import history or passwords as part of bookmarks.
@@ -173,10 +179,43 @@ public sealed class BookmarksExport
             }
         }
         else Parse(ImportFile.Read(path, remaining));
-        if (!found) throw new InvalidDataException("Choose a bookmarks HTML file or an export containing bookmarks.");
+        if (!found) throw new InvalidDataException(htmlOnly ? replacementError : "Choose a bookmarks HTML file or an export containing bookmarks.");
         cancellation.ThrowIfCancellationRequested();
         var count = roots.Sum(n => n.IsFolder ? n.Descendants().Count(row => row.Site != null) : 1);
         return new Import(roots, source, count, dropped);
+    }
+
+    [GeneratedRegex("""<!--.*?(?:-->|\z)|<meta\s+[^>]*?\bcharset\s*=\s*["']?\s*(?<charset>[a-z0-9_-]+)""",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex HtmlCharset();
+
+    private static string DecodeHtml(ReadOnlySpan<byte> bytes)
+    {
+        foreach (var encoding in new[] { Encoding.UTF8, Encoding.UTF32, new UTF32Encoding(true, true),
+            Encoding.Unicode, Encoding.BigEndianUnicode })
+        {
+            if (bytes.StartsWith(encoding.Preamble))
+                return encoding.GetString(bytes[encoding.Preamble.Length..]);
+        }
+
+        var head = Encoding.Latin1.GetString(bytes[..Math.Min(bytes.Length, 4096)]);
+        for (var match = HtmlCharset().Match(head); match.Success; match = match.NextMatch())
+        {
+            if (match.Groups["charset"].Value is not { Length: > 0 } name) continue;
+            // HTML treats ISO-8859-1 as Windows-1252, including its punctuation extensions.
+            if (name.Equals("iso-8859-1", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("latin1", StringComparison.OrdinalIgnoreCase))
+                name = "windows-1252";
+            try
+            {
+                var legacy = CodePagesEncodingProvider.Instance.GetEncoding(name);
+                if (legacy != null) return legacy.GetString(bytes);
+            }
+            catch (ArgumentException) { }
+            break;
+        }
+        try { return Utf8.GetString(bytes); }
+        catch (DecoderFallbackException) { return Encoding.Latin1.GetString(bytes); }
     }
 
     private static bool SafariMetadata(ZipArchiveEntry entry)
@@ -188,8 +227,17 @@ public sealed class BookmarksExport
             stream.ReadExactly(bytes);
             using var json = JsonDocument.Parse(bytes);
             var top = json.RootElement;
-            return ImportArc.Text(ImportArc.Get(top, "metadata"), "data_type") == "history" &&
-                ImportArc.Get(top, "history").ValueKind == JsonValueKind.Array;
+            var metadata = ImportArc.Get(top, "metadata");
+            if (ImportArc.Text(metadata, "data_type") != "history" ||
+                ImportArc.Get(top, "history").ValueKind != JsonValueKind.Array) return false;
+            return ImportArc.Text(metadata, "browser_name") switch
+            {
+                "Safari" or "Safari Technology Preview" => true,
+                // Older Safari-shaped archives lacked the browser name. Search's
+                // own history exports use a version field and must keep the ZIP's name.
+                null => ImportArc.Get(metadata, "version").ValueKind == JsonValueKind.Undefined,
+                _ => false
+            };
         }
         catch (Exception error) when (ImportFile.Unreadable(error)) { return false; }
     }
@@ -243,7 +291,8 @@ public sealed class BookmarksExport
             throw new InvalidDataException("Invalid bookmark backup timestamp.");
         var path = Path.Combine(directory, prefix + stamp.ToString(CultureInfo.InvariantCulture) + ".json");
         var data = JsonSerializer.SerializeToUtf8Bytes(new Snapshot(1, profile, library.Bookmarks,
-            library.BookmarkFolders, library.LastBookmarkFolder, library.ExpandedBookmarkFolders, library.BookmarkImportSource));
+            library.BookmarkFolders, library.LastBookmarkFolder, library.ExpandedBookmarkFolders, library.BookmarkImportSource,
+            library.SideExpandedBookmarkFolders));
         if (data.Length > ArchiveLimit) throw new InvalidDataException("The existing bookmarks are too large to back up.");
         WriteAtomically(path, data, overwrite: false);
         foreach (var old in copies.Skip(MaximumCopies - 1)) File.Delete(Path.Combine(directory, old.FileName));
@@ -278,7 +327,7 @@ public sealed class BookmarksExport
 
             var roots = new Library { Bookmarks = saved.Sites, BookmarkFolders = saved.Folders }.BookmarkTree();
             Preserve(library);
-            library.AdoptBookmarks(roots, saved.Source, saved.LastFolder, saved.Expanded);
+            library.AdoptBookmarks(roots, saved.Source, saved.LastFolder, saved.Expanded, saved.SideExpanded ?? saved.Expanded);
             return library.Bookmarks.Count;
         }
     }

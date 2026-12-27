@@ -8,79 +8,60 @@ namespace Search.Windows;
 internal sealed partial class BrowserWindow
 {
     private DeveloperLiteSession? dockedDeveloperLite;
+    private LiteDeviceBar? dockedDeviceToolbar;
 
-    private TabPage? DeveloperLiteTarget => !closed && !PrivateWindow && Prefs.EnableDeveloperTools &&
-        fullScreenPage is null && CurrentMarkdown is null && Active?.Private == false &&
-        (peek ?? ActivePage) is { SupportsDeveloperLite: true } target ? target : null;
+    private TabPage? DeveloperLiteTarget => !PrivateWindow && Active?.Private == false &&
+        WebInspectorTarget is { SupportsDeveloperLite: true } target ? target : null;
 
     internal bool CanUseDeveloperLite => DeveloperLiteTarget is not null;
     internal bool DeveloperLiteTargets(TabPage target) => DeveloperLiteTarget == target;
 
     internal void ToggleDeviceToolbar()
     {
-        if (DeveloperLiteTarget?.OpenDeveloperLite() is not { } session) return;
+        if (DeveloperLiteTarget is not { } target || OpenWebInspector(target) is null ||
+            target.OpenDeveloperLite() is not { } session) return;
         session.ToggleDevice();
-        RedockDeveloperLite();
+        ArrangeDeveloperLite();
     }
 
-    internal void ToggleLighthouse()
+    internal void ShowLighthouse()
     {
-        if (DeveloperLiteTarget?.OpenDeveloperLite() is not { } session) return;
-        session.ToggleAudit();
-        RedockDeveloperLite();
+        if (DeveloperLiteTarget is { } target)
+            OpenWebInspector(target, InspectorTool.Lighthouse)?.FocusTool();
     }
 
     internal void ArrangeDeveloperLite()
     {
         var next = DeveloperLiteTarget?.DeveloperLite;
-        if (dockedDeveloperLite != next) dockedDeveloperLite?.Attach(false);
-        dockedDeveloperLite = next;
-        if (next is null) return;
-
-        next.Attach(true);
-        if (next.Toolbar is { } toolbar)
+        if (dockedDeveloperLite != next)
+        {
+            dockedDeveloperLite?.Attach(false);
+            dockedDeveloperLite = next;
+            next?.Attach(true);
+        }
+        var toolbar = next?.Toolbar;
+        if (dockedDeviceToolbar is { } previous && previous != toolbar) cardBody.Children.Remove(previous);
+        dockedDeviceToolbar = toolbar;
+        if (toolbar is not null && !cardBody.Children.Contains(toolbar))
         {
             DockPanel.SetDock(toolbar, Dock.Top);
             cardBody.Children.Insert(cardBody.Children.Count - 1, toolbar);
         }
-        if (next.Audit is { } audit)
-        {
-            DockPanel.SetDock(audit, Dock.Bottom);
-            cardBody.Children.Insert(cardBody.Children.Count - 1, audit);
-        }
-    }
-
-    private void RedockDeveloperLite()
-    {
-        foreach (var child in cardBody.Children.OfType<FrameworkElement>()
-            .Where(item => item is LiteDeviceBar or LiteAuditPanel).ToArray())
-            cardBody.Children.Remove(child);
-
-        ArrangeDeveloperLite();
     }
 
     internal void RefreshDeveloperLite()
     {
-        if (!Prefs.EnableDeveloperTools)
+        if (Prefs.EnableDeveloperTools && Prefs.DeveloperToolsLite) return;
+        foreach (var target in web.Values.Concat(peekStacks.Values.SelectMany(stack => stack)))
         {
-            foreach (var target in web.Values) target.DeveloperLite?.Disable();
-            foreach (var target in peekStacks.Values.SelectMany(stack => stack)) target.DeveloperLite?.Disable();
+            target.ReleaseDeveloperLite();
+            target.Inspector?.UpdateLiteAvailability();
         }
-        RedockDeveloperLite();
     }
 
     internal void ForgetDeveloperLite(DeveloperLiteSession session)
     {
-        if (dockedDeveloperLite != session) return;
-        dockedDeveloperLite = null;
-        if (session.Toolbar is { } toolbar) cardBody.Children.Remove(toolbar);
-        if (session.Audit is { } audit) cardBody.Children.Remove(audit);
-    }
-
-    internal void UpdateDeveloperLiteTarget(DeveloperLiteSession session)
-    {
-        if (dockedDeveloperLite == session && DeveloperLiteTarget?.DeveloperLite != session)
-            RedockDeveloperLite();
+        if (dockedDeveloperLite == session) ArrangeDeveloperLite();
     }
 }
 
@@ -88,17 +69,23 @@ internal sealed partial class TabPage
 {
     private Task developerLiteReset = Task.CompletedTask;
     internal DeveloperLiteSession? DeveloperLite { get; private set; }
-    internal bool SupportsDeveloperLite => !disposed && !Tab.Private &&
+    internal bool SupportsDeveloperLite => app.Prefs.EnableDeveloperTools && app.Prefs.DeveloperToolsLite &&
+        !disposed && !Tab.Private &&
         Core is { IsSuspended: false, Profile.IsInPrivateModeEnabled: false } &&
         Source is { Scheme: "http" or "https" };
 
     internal bool IsDeveloperLiteTarget => owner.DeveloperLiteTargets(this);
     internal FrameworkElement DeveloperLiteSurface => container;
-    internal void DeveloperLiteSourceChanged(DeveloperLiteSession session) => owner.UpdateDeveloperLiteTarget(session);
-
-    internal DeveloperLiteSession? OpenDeveloperLite() =>
-        IsDeveloperLiteTarget && Core is { } core
-            ? DeveloperLite ??= new(this, core, developerLiteReset, owner.ToggleDeviceToolbar, owner.ToggleLighthouse) : null;
+    internal DeveloperLiteSession? OpenDeveloperLite()
+    {
+        if (Inspector is null || !IsDeveloperLiteTarget || Core is not { } core) return null;
+        if (DeveloperLite is null)
+        {
+            DeveloperLite = new(this, core, developerLiteReset, owner.ToggleDeviceToolbar);
+            owner.ArrangeDeveloperLite();
+        }
+        return DeveloperLite;
+    }
 
     internal void ReleaseDeveloperLite()
     {
@@ -133,7 +120,7 @@ internal sealed class DeveloperLiteSession : IDisposable
 
     private readonly CoreWebView2 core;
     private readonly Task previousReset;
-    private readonly Action toggleDevice, toggleAudit;
+    private readonly Action toggleDevice;
     private readonly HashSet<string> unavailableOptions = new(StringComparer.Ordinal);
     private LiteEmulation device = new();
     private Preview? requested, applied;
@@ -144,20 +131,18 @@ internal sealed class DeveloperLiteSession : IDisposable
     internal TabPage Target { get; }
     internal Task PreviewIdle { get; private set; }
     internal LiteDeviceBar? Toolbar { get; private set; }
-    internal LiteAuditPanel? Audit { get; private set; }
+    private LiteAuditPanel? audit;
 
-    internal DeveloperLiteSession(TabPage target, CoreWebView2 core, Task previousReset, Action toggleDevice, Action toggleAudit)
+    internal DeveloperLiteSession(TabPage target, CoreWebView2 core, Task previousReset, Action toggleDevice)
     {
         Target = target;
         this.core = core;
         this.previousReset = previousReset;
         PreviewIdle = previousReset;
         this.toggleDevice = toggleDevice;
-        this.toggleAudit = toggleAudit;
         target.DeveloperLiteSurface.SizeChanged += Resize;
         core.NavigationStarting += NavigationStarting;
         core.SourceChanged += SourceChanged;
-        core.ProcessFailed += ProcessFailed;
     }
 
     internal void ToggleDevice()
@@ -166,25 +151,13 @@ internal sealed class DeveloperLiteSession : IDisposable
         UpdatePreview();
     }
 
-    internal void ToggleAudit()
-    {
-        auditVersion++;
-        Audit = Audit is null ? new LiteAuditPanel(RunAudit, toggleAudit) : null;
-    }
+    internal LiteAuditPanel OpenAudit() => audit ??= new LiteAuditPanel(RunAudit);
 
     internal void Attach(bool value)
     {
         if (attached != value && !value) CancelRunningAudit();
         attached = value;
         UpdatePreview();
-    }
-
-    internal void Disable()
-    {
-        CancelRunningAudit();
-        Toolbar = null;
-        Audit = null;
-        Attach(false);
     }
 
     public void Dispose()
@@ -194,11 +167,20 @@ internal sealed class DeveloperLiteSession : IDisposable
         Target.DeveloperLiteSurface.SizeChanged -= Resize;
         core.NavigationStarting -= NavigationStarting;
         core.SourceChanged -= SourceChanged;
-        core.ProcessFailed -= ProcessFailed;
-        Disable();
+        Attach(false);
+        Toolbar = null;
+        audit = null;
     }
 
     private void Resize(object sender, SizeChangedEventArgs args) => UpdatePreview();
+
+    internal Task SetRecorderViewport(int width, int height)
+    {
+        if (Toolbar is not null && attached && !disposed)
+            ChangeDevice(device with { Device = null, Width = width, Height = height, Landscape = false });
+        return PreviewIdle;
+    }
+
     private void ChangeDevice(LiteEmulation value)
     {
         device = value;
@@ -210,27 +192,21 @@ internal sealed class DeveloperLiteSession : IDisposable
 
     private void SourceChanged(object? sender, CoreWebView2SourceChangedEventArgs args)
     {
+        if (disposed) return;
         ResetReport();
         UpdatePreview();
-        Target.DeveloperLiteSourceChanged(this);
-    }
-
-    private void ProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs args)
-    {
-        if (args.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.BrowserProcessExited)
-            Target.ReleaseDeveloperLite();
     }
 
     private void ResetReport()
     {
         auditVersion++;
-        Audit?.ResetReport();
+        audit?.ResetReport();
     }
 
     private void CancelRunningAudit()
     {
         auditVersion++;
-        if (Audit?.Running == true) Audit.End(AuditReady);
+        if (audit?.Running == true) audit.End(AuditReady);
     }
 
     private void UpdatePreview()
@@ -344,11 +320,11 @@ internal sealed class DeveloperLiteSession : IDisposable
 
     private async Task RunAudit(IReadOnlySet<LiteAuditCategory> categories)
     {
-        if (Audit is not { } panel || !Target.IsDeveloperLiteTarget || categories.Count == 0) return;
+        if (audit is not { } panel || !Target.IsDeveloperLiteTarget || categories.Count == 0) return;
         if (Target.Loading) { panel.End("Wait for the page to finish loading."); return; }
         var version = ++auditVersion;
         panel.Begin();
-        bool Current() => version == auditVersion && Audit == panel && Target.IsDeveloperLiteTarget;
+        bool Current() => version == auditVersion && audit == panel && Target.IsDeveloperLiteTarget;
         try
         {
             await PreviewIdle.WaitAsync(TimeSpan.FromSeconds(4));
@@ -388,7 +364,7 @@ internal sealed class LiteDeviceBar : Border
     private readonly TextBox height = Dimension("Viewport height", "DeviceHeight");
     private readonly TextBox ratio = Dimension("Device pixel ratio", "DevicePixelRatio");
     private readonly ComboBox presets = new() { MinWidth = 120, MaxWidth = 170 };
-    private readonly CheckBox touch = new() { Content = "Mobile touch", VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly CheckBox touch = Design.Tick("Mobile touch", false);
     private readonly TextBlock preview = Design.Text("");
     private readonly Action<LiteEmulation> change;
     private LiteEmulation state;
@@ -432,7 +408,6 @@ internal sealed class LiteDeviceBar : Border
         Add(rotate);
         touch.Checked += (_, _) => { if (!presenting) change(state with { MobileTouch = true }); };
         touch.Unchecked += (_, _) => { if (!presenting) change(state with { MobileTouch = false }); };
-        Design.Use(touch, Control.ForegroundProperty, "Ink");
         Add(touch);
         Add(Menu("Rendering", Rendering));
         Add(Menu("Sensors", Sensors));
@@ -560,40 +535,28 @@ internal sealed class LiteAuditPanel : Border
     internal bool Running { get; private set; }
     internal LiteAuditReport? Report { get; private set; }
 
-    internal LiteAuditPanel(Func<IReadOnlySet<LiteAuditCategory>, Task> start, Action close)
+    internal LiteAuditPanel(Func<IReadOnlySet<LiteAuditCategory>, Task> start)
     {
-        Height = 246;
         AutomationProperties.SetAutomationId(this, "LighthousePanel");
         AutomationProperties.SetName(this, "Lighthouse");
-        BorderThickness = new Thickness(0, 1, 0, 0);
         Design.Use(this, BackgroundProperty, "Ground");
-        Design.Use(this, BorderBrushProperty, "Hairline");
         var content = new DockPanel { Margin = new Thickness(10, 5, 10, 6) };
         Child = content;
 
         var actions = new WrapPanel();
         DockPanel.SetDock(actions, Dock.Top);
         content.Children.Add(actions);
-        var title = Design.Text("Lighthouse", size: 14);
-        title.FontWeight = FontWeights.SemiBold;
-        actions.Children.Add(title);
         run = Design.Button("Run checks", "Run local Lighthouse checks", () => _ = start(
             categories.Where(item => item.Value.IsChecked == true).Select(item => item.Key).ToHashSet()));
-        run.Margin = new Thickness(6, 0, 0, 0);
         AutomationProperties.SetAutomationId(run, "LighthouseRun");
         actions.Children.Add(run);
-        actions.Children.Add(Design.Button("Close", "Close Lighthouse", close));
 
         foreach (var category in Enum.GetValues<LiteAuditCategory>())
         {
-            var choice = new CheckBox
-            {
-                Content = new LiteAuditSection(category, null, []).Title, IsChecked = true,
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 3, 5, 3)
-            };
+            var choice = Design.Tick(new LiteAuditSection(category, null, []).Title, true);
+            choice.Margin = new Thickness(4, 3, 5, 3);
             choice.Checked += (_, _) => UpdateRunButton();
             choice.Unchecked += (_, _) => UpdateRunButton();
-            Design.Use(choice, Control.ForegroundProperty, "Ink");
             categories.Add(category, choice);
             actions.Children.Add(choice);
         }
@@ -604,6 +567,8 @@ internal sealed class LiteAuditPanel : Border
         content.Children.Add(status);
         content.Children.Add(new ScrollViewer { Content = checks, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
     }
+
+    internal void FocusRun() => run.Focus();
 
     internal void Begin()
     {

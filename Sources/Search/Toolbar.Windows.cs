@@ -108,12 +108,12 @@ internal sealed partial class BrowserWindow
             row.Children.Add(child);
         }
         if (Toolbar.KeepsFoldDoor(Prefs, barHidden))
-            Add(Design.Button(Symbols.Draw(Prefs.SidebarOnRight ? "sidebar.right" : "sidebar.left", size: 14), "Fold or show tabs (Ctrl+S)", Fold),
+            Add(Design.Button(Symbols.Draw(Prefs.SidebarOnRight ? "sidebar.right" : "sidebar.left", size: 14), "Fold or show tabs (Ctrl+S)", FoldFromButton),
                 Prefs.SidebarOnRight ? Dock.Right : Dock.Left);
         var navigation = MakeNav(false);
         if (navigation.Children.Count > 0) Add(navigation, Dock.Left);
-        if (ExtensionButtonsVisible && !Prefs.HideExtensionsButton) Add(ExtensionButton(), Dock.Right);
-        foreach (var button in PinnedExtensions()) Add(button, Dock.Right);
+        if (ShowExtensionDoor) Add(ExtensionButton(), Dock.Right);
+        if (PinnedExtensions() is { Length: > 0 } pins) Add(new ExtensionPinPanel(pins), Dock.Right);
         var addressLine = MakeRestingAddress();
         addressLine.Margin = new Thickness(8, 0, 8, 0);
         row.Children.Add(addressLine);

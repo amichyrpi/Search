@@ -68,6 +68,7 @@ internal static partial class SmokeTest
                         "The native corner preference follows the window state.");
             }
 
+            var glassAvailable = false;
             void CheckMaximized()
             {
                 var work = Forms.Screen.FromHandle(handle).WorkingArea;
@@ -75,25 +76,38 @@ internal static partial class SmokeTest
                 Check(GetClientRect(handle, out var client) && origin == new Point(work.Left, work.Top) &&
                     client.Right == work.Width && client.Bottom == work.Height,
                     $"The maximized client fills the monitor work area ({origin}, {client.Right}x{client.Bottom}, {work}).");
-                var close = VisualChildren(window).OfType<TrafficLightButton>().FirstOrDefault(button =>
+                var close = VisualChildren(window).OfType<CaptionButton>().FirstOrDefault(button =>
                     button.IsVisible && AutomationProperties.GetName(button) == "Close");
                 var surface = (Grid)window.Content;
-                Check(close != null && window.WindowState == WindowState.Maximized && !window.GlassActive &&
-                    surface.Background is SolidColorBrush brush && brush.Color.R is Design.DarkFrame or Design.DarkGround,
-                    "Maximized uses Search's caption controls and an opaque dark frame.");
+                Check(close != null && window.WindowState == WindowState.Maximized && window.GlassActive == glassAvailable &&
+                    surface.Background is SolidColorBrush brush &&
+                    (glassAvailable ? brush.Color.A == 0 : brush.Color.R is Design.DarkFrame or Design.DarkGround),
+                    "Maximizing preserves the available glass material or its opaque fallback and the caption controls.");
                 CheckFrame(rounded: false);
             }
 
-            async Task ClickGreen(string name, bool releaseInside = true)
+            async Task ClickCaption(string name, bool releaseInside = true)
             {
-                var button = VisualChildren(window).OfType<TrafficLightButton>().Single(item =>
+                var button = VisualChildren(window).OfType<CaptionButton>().Single(item =>
                     item.IsVisible && AutomationProperties.GetName(item) == name);
                 var center = button.PointToScreen(new Point(button.ActualWidth / 2, button.ActualHeight / 2));
                 static nint Pack(Point point) => (nint)((uint)(ushort)(short)point.X | (uint)(ushort)(short)point.Y << 16);
                 var release = releaseInside ? center : button.PointToScreen(new Point(button.ActualWidth + 4, button.ActualHeight + 4));
-                Check(SendMessage(handle, 0x0084, 0, Pack(center)) == 9, "The green light advertises its native Snap hit target.");
-                Check(PostCaptionMessage(handle, 0x00A1, 9, Pack(center)) && PostCaptionMessage(handle, 0x00A2, 9, Pack(release)),
-                    "Windows accepted the green light press and release messages.");
+                foreach (var target in ((CaptionButtons)button.Parent).Children.OfType<CaptionButton>())
+                {
+                    var screen = target.PointToScreen(new Point(target.ActualWidth / 2, target.ActualHeight / 2));
+                    var hit = SendMessage(handle, 0x0084, 0, Pack(screen));
+                    Check(hit == target.NativeHit, $"Windows hit testing recognizes {target.Action} at its custom position.");
+                    var surface = (Border)target.Template.FindName("Surface", target);
+                    var resting = surface.Background;
+                    SendMessage(handle, 0x00A0, hit, Pack(screen));
+                    Check(surface.Background != resting, "Non-client pointer entry highlights the button.");
+                    SendMessage(handle, 0x02A2, 0, 0);
+                    Check(surface.Background == resting, "Leaving the caption clears the hover state.");
+                }
+                Check(PostCaptionMessage(handle, 0x00A1, button.NativeHit, Pack(center)) &&
+                    PostCaptionMessage(handle, 0x00A2, button.NativeHit, Pack(release)),
+                    $"Windows accepted the {name} press and release messages.");
                 await Idle(window, token);
             }
 
@@ -110,14 +124,10 @@ internal static partial class SmokeTest
             Check(!window.HasSquareCorners, "Unfolding the column restores the original corner preference.");
             CheckFrame(rounded: true);
 
-            var snapAvailable = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
-            if (snapAvailable)
-            {
-                await ClickGreen("Maximize", releaseInside: false);
-                Check(window.WindowState == WindowState.Normal, "Releasing outside the green light cancels the click.");
-                await ClickGreen("Maximize");
-            }
-            else window.WindowState = WindowState.Maximized;
+            glassAvailable = window.GlassActive;
+            await ClickCaption("Maximize", releaseInside: false);
+            Check(window.WindowState == WindowState.Normal, "Releasing outside the maximize button cancels the click.");
+            await ClickCaption("Maximize");
             await Idle(window, token);
             CheckMaximized();
             window.ExecuteCommand("fullscreen");
@@ -129,11 +139,26 @@ internal static partial class SmokeTest
             window.ExecuteCommand("fullscreen");
             await Idle(window, token);
             CheckMaximized();
-            if (snapAvailable) await ClickGreen("Restore");
-            else window.WindowState = WindowState.Normal;
+            await ClickCaption("Restore");
             await Idle(window, token);
             Check(window.RestoreBounds == restored, "Restoring from maximize returns the normal window bounds.");
             CheckFrame(rounded: true);
+
+            p.Sidebar = SidebarState.Icons;
+            window.RefreshPreferences();
+            await Idle(window, token);
+            Check(VisualChildren(window).OfType<CaptionButtons>().Single(item => item.IsVisible).Orientation == Orientation.Vertical,
+                "The native hits follow the compact column.");
+            await ClickCaption("Close", releaseInside: false);
+            Check(window.IsVisible, "Sliding off Close cancels it.");
+            await ClickCaption("Minimize");
+            await Idle(window, token);
+            Check(window.WindowState == WindowState.Minimized, "The compact Minimize command reaches Windows.");
+            window.WindowState = WindowState.Normal;
+            await Idle(window, token);
+            await ClickCaption("Close");
+            await Idle(window, token);
+            Check(!window.IsVisible, "The compact Close command follows the configured close policy.");
         }
         finally
         {

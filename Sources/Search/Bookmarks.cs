@@ -7,6 +7,11 @@ namespace Search.Core;
 
 public record Bookmark(string Title, string Url, string Folder = "")
 {
+    // Local source keys. A bookmark shared by imported profiles survives until
+    // its last source is replaced. A pre-existing bookmark is never claimed.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BrowserImportProfiles { get; init; }
+
     [JsonIgnore] public bool Unnamed => string.IsNullOrWhiteSpace(Title);
     [JsonIgnore] public string Label => Unnamed ? Address.Pretty(Url) : Title;
     [JsonIgnore] public string Host => Uri.TryCreate(Url, UriKind.Absolute, out var address) && address.Host.Length != 0
@@ -16,6 +21,8 @@ public record Bookmark(string Title, string Url, string Folder = "")
 /// <summary>Position in the profile's list of sites. Consecutive empty folders can share a position.</summary>
 public sealed record BookmarkFolder(string Path, int Before,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Label = null);
+
+public enum BookmarkDropZone { Before, Inside, After, FirstChild }
 
 /// <summary>A snapshot for menus, drag targets and the bookmark manager. Site is null for a folder.</summary>
 public sealed class BookmarkNode
@@ -45,17 +52,27 @@ public sealed class BookmarkNode
     }
 }
 
-public sealed partial class Library
+public sealed partial class Library : IJsonOnDeserialized
 {
     private const string Separator = " / ";
-    private const int FolderDepth = 64;
+    internal const int FolderDepth = 64;
 
     // Keep the original profile format for sites. Markers capture the position of each folder,
     // including empty ones, without duplicating sites in the profile or in address suggestions.
     public List<Bookmark> Bookmarks { get; set; } = [];
     public List<BookmarkFolder> BookmarkFolders { get; set; } = [];
     public HashSet<string> ExpandedBookmarkFolders { get; set; } = [];
+    private HashSet<string>? sideExpandedBookmarkFolders;
+    public HashSet<string> SideExpandedBookmarkFolders
+    {
+        get => sideExpandedBookmarkFolders ??= [];
+        set => sideExpandedBookmarkFolders = value;
+    }
     public string? BookmarkImportSource { get; set; }
+
+    // Older profiles kept one set of open folders for both views.
+    void IJsonOnDeserialized.OnDeserialized() =>
+        sideExpandedBookmarkFolders ??= new HashSet<string>(ExpandedBookmarkFolders, StringComparer.Ordinal);
 
     private string lastBookmarkFolder = "";
     public string LastBookmarkFolder
@@ -86,7 +103,7 @@ public sealed partial class Library
     // A folder's picker path identifies it even when two siblings share a title. The marker
     // stores the original title when it differs, so neither the bar nor exports gain a suffix.
     // Keep an allocated path on sibling reorder or removal to preserve open and last-folder state.
-    private sealed class FolderKeys
+    internal sealed class FolderKeys
     {
         private readonly Dictionary<string, int> occupied = new(StringComparer.Ordinal);
 
@@ -110,7 +127,7 @@ public sealed partial class Library
     }
 
     private static int Depth(string path) => path.Length == 0 ? 0 : path.Split(Separator).Length;
-    private static string FolderName(string name) => Address.Clean(name).Trim();
+    internal static string FolderName(string name) => Address.Clean(name).Trim();
 
     // Legacy profiles and native browser imports have only site paths. Infer each folder at
     // the first occurrence of one of its links. Explicit positions keep a folder stable even
@@ -243,11 +260,12 @@ public sealed partial class Library
     private static BookmarkNode? FindFolder(BookmarkNode root, string path) =>
         path.Length == 0 ? root : root.Descendants().FirstOrDefault(n => n.IsFolder && n.Path == path);
 
-    public bool ToggleBookmarkFolder(string path)
+    public bool ToggleBookmarkFolder(string path, bool sidebar = false)
     {
         if (path.Length == 0 || FindFolder(MenuTree(), path) == null) return false;
-        if (ExpandedBookmarkFolders.Add(path)) return true;
-        ExpandedBookmarkFolders.Remove(path);
+        var expanded = sidebar ? SideExpandedBookmarkFolders : ExpandedBookmarkFolders;
+        if (expanded.Add(path)) return true;
+        expanded.Remove(path);
         return false;
     }
 
@@ -273,10 +291,15 @@ public sealed partial class Library
         MoveSyncBookmarkFolderIdentity(oldPath, newPath);
         string Change(string path) => newPath == null ? "" : newPath + path[oldPath.Length..];
         if (Within(lastBookmarkFolder, oldPath)) lastBookmarkFolder = Change(lastBookmarkFolder);
-        foreach (var path in ExpandedBookmarkFolders.Where(path => Within(path, oldPath)).ToArray())
+        Remap(ExpandedBookmarkFolders);
+        Remap(SideExpandedBookmarkFolders);
+        void Remap(HashSet<string> expanded)
         {
-            ExpandedBookmarkFolders.Remove(path);
-            if (newPath != null) ExpandedBookmarkFolders.Add(Change(path));
+            foreach (var path in expanded.Where(path => Within(path, oldPath)).ToArray())
+            {
+                expanded.Remove(path);
+                if (newPath != null) expanded.Add(Change(path));
+            }
         }
     }
 
@@ -312,15 +335,61 @@ public sealed partial class Library
             FindFolder(root, ParentFolder(path)) is not { } from || FindFolder(root, parent) is not { } to)
             return false;
         var destination = from == to ? path : new FolderKeys(to).Claim(parent, folder.Label);
-        var delta = Depth(destination) - Depth(path);
-        if (delta > 0 && (Depth(destination) > FolderDepth ||
-            folder.Descendants().Any(n => n.IsFolder && Depth(n.Path) + delta > FolderDepth))) return false;
+        if (!BookmarkFolderFits(folder, parent)) return false;
         Transfer(folder, from, to, index);
         folder.Path = destination;
         if (destination != path) UpdateFolderPaths(path, destination);
         Keep(root.Children);
         return true;
     }
+
+    private static bool BookmarkFolderFits(BookmarkNode folder, string parent)
+    {
+        var delta = Depth(parent) + 1 - Depth(folder.Path);
+        return delta <= 0 || Depth(parent) < FolderDepth &&
+            !folder.Descendants().Any(n => n.IsFolder && Depth(n.Path) + delta > FolderDepth);
+    }
+
+    public bool CanDropBookmark(BookmarkNode source, BookmarkNode? target, BookmarkDropZone zone)
+    {
+        if (source == target || zone == BookmarkDropZone.Inside && target is { IsFolder: false } ||
+            zone == BookmarkDropZone.FirstChild && target is not { IsFolder: true })
+            return false;
+        if (!source.IsFolder) return true;
+        var parent = BookmarkDropParent(target, zone);
+        return !Within(parent, source.Path) && BookmarkFolderFits(source, parent);
+    }
+
+    public bool DropBookmark(BookmarkNode source, BookmarkNode? target, BookmarkDropZone zone)
+    {
+        var root = MenuTree();
+        if (!CanDropBookmark(source, target, zone) ||
+            FindFolder(root, source.IsFolder ? ParentFolder(source.Path) : source.Path) is not { } origin ||
+            !origin.Children.Contains(source)) return false;
+        var parent = BookmarkDropParent(target, zone);
+        int? slot = null;
+        if (target != null)
+        {
+            var siblings = FindFolder(root, target.IsFolder ? ParentFolder(target.Path) : target.Path);
+            var index = siblings?.Items.IndexOf(target) ?? -1;
+            if (index < 0) return false;
+            slot = zone switch
+            {
+                BookmarkDropZone.Inside => null,
+                BookmarkDropZone.FirstChild => 0,
+                BookmarkDropZone.After => index + 1,
+                _ => index
+            };
+        }
+        return source.Site is { } site ? MoveBookmark(site, parent, slot) : MoveBookmarkFolder(source.Path, parent, slot);
+    }
+
+    private static string BookmarkDropParent(BookmarkNode? target, BookmarkDropZone zone) => target switch
+    {
+        null => "",
+        { IsFolder: true } when zone is BookmarkDropZone.Before or BookmarkDropZone.After => ParentFolder(target.Path),
+        _ => target.Path
+    };
 
     // Drop indices refer to the siblings before removal. A drop immediately below itself stays put.
     private static void Transfer(BookmarkNode node, BookmarkNode from, BookmarkNode to, int? index)
@@ -427,7 +496,7 @@ public sealed partial class Library
     public static IEnumerable<Bookmark> ImportBookmarks(string html) =>
         Pages(ParseBookmarksHtml(html));
 
-    private static IEnumerable<Bookmark> Pages(IEnumerable<BookmarkNode> nodes)
+    internal static IEnumerable<Bookmark> Pages(IEnumerable<BookmarkNode> nodes)
     {
         foreach (var node in nodes)
         {
@@ -439,13 +508,20 @@ public sealed partial class Library
     private const RegexOptions HtmlOptions = RegexOptions.IgnoreCase | RegexOptions.Singleline |
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
 
-    [GeneratedRegex(@"<h3\b(?<folder>[^>]*)>(?<name>.*?)</h3\s*>|<a\b(?<site>[^>]*)>(?<name>.*?)</a\s*>|<(?<close>/?)dl\b[^>]*>", HtmlOptions)]
+    private const string TagTail = """(?:[^<>"']|"[^"]*"|'[^']*')*>""";
+    [GeneratedRegex(
+        """<!--.*?(?:-->|\z)|<script(?:\s""" + TagTail + """|>).*?(?:</script\s*>|\z)|<style(?:\s""" + TagTail +
+        """|>).*?(?:</style\s*>|\z)|(?<doctype><!doctype\s+netscape-bookmark-file-1\s*>)|""" +
+        """<h3(?:(?<folder>\s""" + TagTail + """)|(?<folder>>))(?<name>.*?)</h3\s*>|""" +
+        """<a(?:(?<site>\s""" + TagTail + """)|(?<site>>))(?<name>.*?)</a\s*>|""" +
+        """<(?<close>/?)dl(?:\s""" + TagTail + """|>)|<(?<entry>dt|dd|hr)(?:\s""" + TagTail + """|>)|""" +
+        """</?[a-z][a-z0-9:-]*(?:\s""" + TagTail + """|/?>)""", HtmlOptions)]
     private static partial Regex BookmarkTokens();
 
     [GeneratedRegex("""(?:^|\s+)(?<key>[\w:-]+)\s*=\s*(?:"(?<value>[^"]*)"|'(?<value>[^']*)'|(?<value>[^\s>]+))""", HtmlOptions)]
     private static partial Regex BookmarkAttributes();
 
-    [GeneratedRegex(@"<[^>]*>", HtmlOptions)]
+    [GeneratedRegex("""<!--.*?(?:-->|\z)|</?[a-z][a-z0-9:-]*(?:\s""" + TagTail + """|/?>)""", HtmlOptions)]
     private static partial Regex BookmarkTags();
 
     private static string? Attribute(string attributes, string key)
@@ -461,6 +537,10 @@ public sealed partial class Library
     public static IReadOnlyList<BookmarkNode> ParseBookmarksHtml(string html) => ParseBookmarksHtml(html, out _);
 
     public static IReadOnlyList<BookmarkNode> ParseBookmarksHtml(string html, out int dropped,
+        CancellationToken cancellation = default, Action<int, int>? progress = null) =>
+        ParseBookmarksHtml(html, out dropped, out _, cancellation, progress);
+
+    internal static IReadOnlyList<BookmarkNode> ParseBookmarksHtml(string html, out int dropped, out bool recognized,
         CancellationToken cancellation = default, Action<int, int>? progress = null)
     {
         cancellation.ThrowIfCancellationRequested();
@@ -471,36 +551,58 @@ public sealed partial class Library
         var keys = new FolderKeys();
         string? pending = null;
         var toolbar = false;
+        var doctype = false;
+        var list = false;
+        var description = false;
         // MatchCollection retains every match on long files. Advance one tag at a time so
         // cancellation can stop a large parse and previous matches can be collected.
         for (var token = BookmarkTokens().Match(html); token.Success; token = token.NextMatch())
         {
             progress?.Invoke(token.Index + token.Length, html.Length);
             cancellation.ThrowIfCancellationRequested();
-            if (token.Groups["name"].Success)
+            if (token.Groups["doctype"].Success)
             {
+                doctype = true;
+            }
+            else if (token.Groups["entry"].Success)
+            {
+                description = token.Groups["entry"].Value.Equals("dd", StringComparison.OrdinalIgnoreCase);
+                if (!description)
+                {
+                    pending = null;
+                    toolbar = false;
+                }
+            }
+            else if (token.Groups["name"].Success)
+            {
+                if (description) continue;
                 var title = WebUtility.HtmlDecode(BookmarkTags().Replace(token.Groups["name"].Value, ""))
-                    .Replace('\u00a0', ' ').Trim();
+                    .Trim();
                 if (token.Groups["folder"].Success)
                 {
                     pending = FolderName(title);
                     toolbar = string.Equals(Attribute(token.Groups["folder"].Value, "personal_toolbar_folder"),
                         "true", StringComparison.OrdinalIgnoreCase);
                 }
-                else if (Attribute(token.Groups["site"].Value, "href") is { } href)
+                else if (stack.Count > 0 && Attribute(token.Groups["site"].Value, "href") is { } href)
                 {
+                    pending = null;
+                    toolbar = false;
                     if (ImportArc.Page(href) is not { } address) { dropped++; continue; }
                     var site = new Bookmark(Address.Clean(title), address.AbsoluteUri, parent.Path);
                     parent.Items.Add(BookmarkNode.Page(site));
                 }
             }
-            else if (token.Groups["close"].Length != 0)
+            else if (token.Groups["close"].Value == "/")
             {
+                pending = null;
+                toolbar = description = false;
                 if (stack.TryPop(out var previous)) parent = previous;
             }
-            else
+            else if (token.Groups["close"].Success)
             {
-                var wrap = (pending != null || stack.Count != 0 || root.Children.Count != 0) &&
+                list = true;
+                var wrap = (pending != null || stack.Count != 0) &&
                     !(toolbar && stack.Count <= 1) && Depth(parent.Path) < FolderDepth;
                 stack.Push(parent);
                 if (wrap)
@@ -511,11 +613,12 @@ public sealed partial class Library
                     parent = folder;
                 }
                 pending = null;
-                toolbar = false;
+                toolbar = description = false;
             }
         }
         progress?.Invoke(html.Length, html.Length);
         cancellation.ThrowIfCancellationRequested();
+        recognized = list && (doctype || dropped > 0 || root.Children.Count != 0);
         return root.Children;
     }
 
@@ -533,19 +636,82 @@ public sealed partial class Library
             return Bookmarks.Count;
         }
 
+        var topSource = BookmarkImportSource;
+        var added = MergeBookmarkTree(root, incoming, source, ref topSource);
+        Keep(root.Children);
+        BookmarkImportSource = topSource;
+        return added;
+    }
+
+    public bool CanReplaceBrowserBookmarks(IEnumerable<ImportBrowsers.Profile> profiles)
+    {
+        var keys = profiles.Select(profile => profile.BookmarkSourceKey).ToHashSet(StringComparer.Ordinal);
+        return keys.Count != 0 && Bookmarks.Any(site => site.BrowserImportProfiles?.Split(' ').Any(keys.Contains) == true);
+    }
+
+    public (int Added, int Removed, bool Kept) ImportBrowserBookmarks(string source,
+        IReadOnlyList<ImportBrowsers.BookmarkRead> incoming, bool replace)
+    {
+        var sources = incoming.ToDictionary(item => item.Profile.BookmarkSourceKey, StringComparer.Ordinal);
+        var prior = Bookmarks.Where(site => site.BrowserImportProfiles != null)
+            .SelectMany(site => site.BrowserImportProfiles!.Split(' ')).Where(sources.ContainsKey)
+            .ToHashSet(StringComparer.Ordinal);
+        var kept = replace && prior.Count != 0 && sources.Any(pair => pair.Value.Error != null ||
+            pair.Value.Nodes == null && prior.Contains(pair.Key));
+        if (incoming.All(item => item.Nodes is not { Count: > 0 }) && (!replace || kept || prior.Count == 0))
+            return (0, 0, kept);
+
+        var root = Root();
+        var removed = 0;
+        if (replace && !kept && prior.Count > 0) Withdraw(root);
+        var added = 0;
+        var top = BookmarkImportSource;
+        foreach (var (key, read) in sources)
+            if (read.Nodes is { Count: > 0 } nodes)
+            {
+                if (root.Children.Count == 0) top = source;
+                added += MergeBookmarkTree(root, nodes, source, ref top, key);
+            }
+        Keep(root.Children);
+        BookmarkImportSource = top;
+        return (added, removed, kept);
+
+        void Withdraw(BookmarkNode parent)
+        {
+            var children = parent.Items;
+            int write = 0;
+            for (int read = 0; read < children.Count; read++)
+            {
+                var child = children[read];
+                if (child.IsFolder) Withdraw(child);
+                else if (child.Site is { BrowserImportProfiles: { } owners } site)
+                {
+                    var remaining = string.Join(' ', owners.Split(' ').Where(key => !prior.Contains(key)));
+                    if (remaining.Length == 0) { removed++; continue; }
+                    if (remaining != owners) child = BookmarkNode.Page(site with { BrowserImportProfiles = remaining });
+                }
+                children[write++] = child;
+            }
+            children.RemoveRange(write, children.Count - write);
+        }
+    }
+
+    private static int MergeBookmarkTree(BookmarkNode root, IReadOnlyList<BookmarkNode> incoming, string? source,
+        ref string? topSource, string? profile = null)
+    {
         // Repeat imports from the browser that originally populated a profile go to the
         // top level. For old profiles without that setting, infer it from URL overlap.
         var destination = root;
         if (!string.IsNullOrWhiteSpace(source))
         {
-            if (BookmarkImportSource == null)
+            if (topSource == null)
             {
-                var ours = Bookmarks.Select(site => site.Url).ToHashSet(StringComparer.Ordinal);
+                var ours = Pages(root.Children).Select(site => site.Url).ToHashSet(StringComparer.Ordinal);
                 var theirs = Pages(incoming).ToArray();
                 if (theirs.Length != 0 && theirs.Count(page => ours.Contains(page.Url)) * 2 >= theirs.Length)
-                    BookmarkImportSource = source;
+                    topSource = source;
             }
-            if (BookmarkImportSource != source)
+            if (topSource != source)
             {
                 var name = FolderName(source);
                 destination = FindFolder(root, name) ?? NewFolder(root, name)
@@ -556,7 +722,9 @@ public sealed partial class Library
         int added = 0;
         void Merge(BookmarkNode target, IReadOnlyList<BookmarkNode> children)
         {
-            var known = target.Children.Where(n => n.Site != null).Select(n => n.Site!.Url).ToHashSet(StringComparer.Ordinal);
+            var known = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (int i = 0; i < target.Children.Count; i++)
+                if (target.Children[i].Site is { } existing) known.TryAdd(existing.Url, i);
             // Match repeated names by sibling occurrence so reimporting a pair of same-name
             // folders neither copies them twice nor combines their children.
             var folders = target.Children.Where(n => n.IsFolder).GroupBy(n => n.Label, StringComparer.Ordinal)
@@ -566,8 +734,15 @@ public sealed partial class Library
             {
                 if (node.Site is { } site)
                 {
-                    if (!known.Add(site.Url)) continue;
-                    target.Items.Add(BookmarkNode.Page(site with { Folder = target.Path }));
+                    if (!known.TryAdd(site.Url, target.Children.Count))
+                    {
+                        var index = known[site.Url];
+                        if (profile != null && target.Children[index].Site is { BrowserImportProfiles: { } owners } existing &&
+                            !owners.Split(' ').Contains(profile, StringComparer.Ordinal))
+                            target.Items[index] = BookmarkNode.Page(existing with { BrowserImportProfiles = owners + " " + profile });
+                        continue;
+                    }
+                    target.Items.Add(BookmarkNode.Page(site with { Folder = target.Path, BrowserImportProfiles = profile }));
                     added++;
                 }
                 else
@@ -582,37 +757,43 @@ public sealed partial class Library
             }
         }
         Merge(destination, incoming);
-        Keep(root.Children);
         return added;
     }
 
     public int ReplaceBookmarksHtml(string html, string? source = null)
     {
-        var incoming = ParseBookmarksHtml(html, out var dropped);
-        if (!html.Contains("<DL", StringComparison.OrdinalIgnoreCase) || incoming.Count == 0 &&
-            (dropped > 0 || !html.Contains("<!DOCTYPE NETSCAPE-Bookmark-file-1>", StringComparison.OrdinalIgnoreCase)))
+        var incoming = ParseBookmarksHtml(html, out var dropped, out var recognized);
+        if (!recognized || incoming.Count == 0 && dropped > 0)
             throw new InvalidDataException("Choose a bookmarks HTML export.");
         AdoptBookmarks(incoming, source);
         return Bookmarks.Count;
     }
 
     internal void AdoptBookmarks(IReadOnlyList<BookmarkNode> nodes, string? source,
-        string lastFolder = "", IEnumerable<string>? expanded = null)
+        string lastFolder = "", IEnumerable<string>? expanded = null, IEnumerable<string>? sideExpanded = null)
     {
         Keep(nodes);
         BookmarkImportSource = source;
         var known = BookmarkFolders.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
-        ExpandedBookmarkFolders = expanded == null ? [] : expanded.Where(known.Contains).ToHashSet(StringComparer.Ordinal);
+        ExpandedBookmarkFolders = Kept(expanded);
+        SideExpandedBookmarkFolders = Kept(sideExpanded);
         LastBookmarkFolder = known.Contains(lastFolder) ? lastFolder : "";
+
+        HashSet<string> Kept(IEnumerable<string>? paths) => paths == null ? [] : paths.Where(known.Contains).ToHashSet(StringComparer.Ordinal);
     }
 
     public static string ExportBookmarks(IEnumerable<Bookmark> bookmarks) =>
         new Library { Bookmarks = bookmarks.ToList() }.ExportBookmarks();
 
-    public string ExportBookmarks()
+    public string ExportBookmarks() => ExportBookmarks(out _);
+
+    internal string ExportBookmarks(out int count)
     {
         var output = new StringBuilder("""
             <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <!-- This is an automatically generated file.
+                 It will be read and overwritten.
+                 DO NOT EDIT! -->
             <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
             <TITLE>Bookmarks</TITLE>
             <H1>Bookmarks</H1>
@@ -621,6 +802,11 @@ public sealed partial class Library
                 <DL><p>
 
             """);
+        // Chromium's bookmark reader decodes only the basic HTML entities.
+        // Write other characters directly as UTF-8, like the browser exporters.
+        static string Escape(string value) => value.Replace("&", "&amp;").Replace("<", "&lt;")
+            .Replace(">", "&gt;").Replace("\"", "&quot;").Replace("'", "&#39;");
+        var written = 0;
         void Line(int depth, string text) => output.Append(' ', depth * 4).Append(text).Append('\n');
         void Write(IReadOnlyList<BookmarkNode> nodes, int depth)
         {
@@ -629,11 +815,14 @@ public sealed partial class Library
                 if (node.Site is { } site)
                 {
                     if (ImportArc.Page(site.Url) is { } address)
-                        Line(depth, $"<DT><A HREF=\"{WebUtility.HtmlEncode(address.AbsoluteUri)}\">{WebUtility.HtmlEncode(site.Title)}</A>");
+                    {
+                        Line(depth, $"<DT><A HREF=\"{Escape(address.AbsoluteUri)}\">{Escape(Address.Clean(site.Title))}</A>");
+                        written++;
+                    }
                 }
                 else
                 {
-                    Line(depth, $"<DT><H3>{WebUtility.HtmlEncode(node.Label)}</H3>");
+                    Line(depth, $"<DT><H3>{Escape(Address.Clean(node.Label))}</H3>");
                     Line(depth, "<DL><p>");
                     Write(node.Children, depth + 1);
                     Line(depth, "</DL><p>");
@@ -643,6 +832,7 @@ public sealed partial class Library
         Write(BookmarkTree(), 2);
         Line(1, "</DL><p>");
         Line(0, "</DL><p>");
+        count = written;
         return output.ToString();
     }
 }

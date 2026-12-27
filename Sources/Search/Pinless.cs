@@ -14,6 +14,51 @@ public sealed partial class WindowSession
     public bool Pinless { get; set; }
 }
 
+public sealed partial class Tab
+{
+    public Tab CopyWindowPin() => new()
+    {
+        LivePinId = LivePinId ?? Id, SyncPinId = SyncPinId, Url = PinHome ?? Url, Name = Name, Title = PinTitle ?? Title,
+        Pinned = true, PinnedAsRow = PinnedAsRow, PinHome = PinHome, PinTitle = PinTitle,
+        PinLetter = PinLetter, GroupId = GroupId, Muted = Muted
+    };
+}
+
+public sealed partial class Workspace
+{
+    public Workspace CopyWindowPins(Tab? except = null)
+    {
+        var row = new Workspace
+        {
+            Id = Id, Name = Name, Profile = Profile, Color = Color, SeparateSignIns = SeparateSignIns,
+            Icon = Icon, Gradient = Gradient, Strength = Strength, DefaultTwinSpace = DefaultTwinSpace,
+            LandHere = [.. LandHere],
+            Groups = Groups.Where(group => group.PinFolder).Select(group => new TabGroup
+            {
+                Id = group.Id, ParentId = group.ParentId, Name = group.Name, PinFolder = true,
+                Collapsed = group.Collapsed, FolderColour = group.FolderColour, FeedUrl = group.FeedUrl,
+                Items = group.Items?.ToList()
+            }).ToList()
+        };
+        var copiedIds = new Dictionary<Guid, Guid>();
+        foreach (var tab in Tabs.Where(tab => tab != except && tab.Pinned && !tab.Private))
+        {
+            var copy = tab.CopyWindowPin();
+            row.Tabs.Add(copy);
+            copiedIds.Add(tab.Id, copy.Id);
+        }
+        foreach (var split in Splits)
+        {
+            var kept = split.Where(copiedIds.ContainsKey).ToArray();
+            if (kept.Length < 2) continue;
+            var ids = kept.Select(id => copiedIds[id]).ToArray();
+            row.Splits.Add(ids.ToList());
+            row.SetSplitShape(ShapeFor(kept) with { Tabs = ids });
+        }
+        return row;
+    }
+}
+
 public sealed partial class Browser
 {
     public bool HidesPins => !Session.PrivateWindow && Session.Pinless;
@@ -21,6 +66,17 @@ public sealed partial class Browser
     public bool OffersPinless => !Session.PrivateWindow && (prefs.TabsOutPinless || HidesPins);
     public string PinlessTitle => HidesPins ? "Show Pins in This Window" : "Hide Pins in This Window";
     public IEnumerable<Tab> DrawnTabs => Space.Tabs.Where(tab => !Hides(tab));
+
+    // A window can give away its last page, but a lone blank belongs here
+    // unless the user is dropping it into a window that already exists.
+    public bool CanTearOff(ReadOnlySpan<Tab> moving, bool existingWindow)
+    {
+        if (moving.IsEmpty) return false;
+        if (existingWindow) return true;
+        foreach (var tab in moving)
+            if (tab.Url != Address.Blank) return true;
+        return DrawnTabs.Skip(moving.Length).Any();
+    }
 
     public void TogglePinless()
     {
@@ -40,16 +96,18 @@ public sealed partial class Browser
 
     public WindowSession NewWindowRecord(Tab moving, bool regular)
     {
-        var row = new Workspace
+        var keepsPins = regular && !Session.PrivateWindow;
+        var row = keepsPins ? Space.CopyWindowPins(moving) : new Workspace
         {
             Id = Space.Id, Name = Space.Name, Profile = Space.Profile, Color = Space.Color, SeparateSignIns = Space.SeparateSignIns,
-            Icon = Space.Icon, Gradient = Space.Gradient, Strength = Space.Strength,
-            Tabs = [moving], ActiveId = moving.Id
+            Icon = Space.Icon, Gradient = Space.Gradient, Strength = Space.Strength, DefaultTwinSpace = Space.DefaultTwinSpace
         };
+        row.Tabs.Add(moving);
+        row.ActiveId = moving.Id;
         return new WindowSession
         {
             MovingTab = true, PrivateWindow = Session.PrivateWindow,
-            Pinless = regular && !Session.PrivateWindow && prefs.TabsOutPinless,
+            Pinless = keepsPins && prefs.TabsOutPinless,
             Spaces = [row], SpaceId = row.Id
         };
     }

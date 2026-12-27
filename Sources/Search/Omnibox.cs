@@ -1,6 +1,6 @@
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Windows.Automation;
-using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
@@ -9,6 +9,8 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
+    internal Func<IDataObject?> AddressClipboard { get; set; } = Clipboard.GetDataObject;
+
     private CancellationTokenSource? addressLookup;
     private ListBox? addressOffers;
     private bool switchMode;
@@ -17,6 +19,8 @@ internal sealed partial class BrowserWindow
     private string launchDraft = "";
     private History.Ending? completion;
     private SearchSite? siteOffer, siteChip;
+    private (string Profile, SearchEngine Engine, string? Site)? suggestionSource;
+    private IReadOnlyList<string> engineWords = [];
     private Button? siteButton, siteBadge;
     private TextBlock? addressPrompt, switcherNote;
     private Border? addressSurface;
@@ -58,7 +62,7 @@ internal sealed partial class BrowserWindow
     internal bool FloatingAddressVisible => address != null && addressFloating;
     internal bool AddressEditorOpen => address != null;
     internal bool Launching => launching;
-    internal enum OfferKind { Place, Bookmark, Open, Pin, Search, Searched, Command, Blank, Extension }
+    internal enum OfferKind { Place, Bookmark, Open, Pin, Search, Searched, Suggested, Command, Blank, Extension }
     private record Offer(string Label, string Detail, Action Choose, OfferKind Kind = OfferKind.Place,
         string? Url = null, string? Preview = null);
 
@@ -71,11 +75,13 @@ internal sealed partial class BrowserWindow
         return RestAddress(peek?.Tab ?? Active) is { } link ? Address.Displayed(link) : "";
     }
 
-    internal void LaunchNewTab()
+    internal void LaunchNewTab() => LaunchNewTab(allowFloating: true);
+
+    private void LaunchNewTab(bool allowFloating)
     {
         if (launching) { DismissOverlay(); return; }
         var privateLaunch = Prefs.NewTabsPrivate && Active?.Private != true;
-        if (!Prefs.FloatingNewTab || privateLaunch || Active is not { Url: not Address.Blank } || peek != null)
+        if (!allowFloating || !Prefs.FloatingNewTab || privateLaunch || Active is not { Url: not Address.Blank } || peek != null)
         {
             var home = Prefs.HomePage.Length == 0 ? Address.Blank : Address.Resolve(Prefs.HomePage, Prefs.Engine).AbsoluteUri;
             var fromDraft = privateLaunch && WordsToCarry() == null ? launchDraft : "";
@@ -100,8 +106,7 @@ internal sealed partial class BrowserWindow
         switchMode = false;
         addressFloating = floating || !Prefs.AlwaysShowAddress || !Prefs.AddressAbovePage && (barHidden || icons) ||
             (PaneAddressAnchor ?? addressAnchor) is null;
-        OpenAddressBox("Search or enter an address", carry ?? FieldAddress());
-        peekInField = carry == null ? peek : null;
+        OpenAddressBox("Search or enter an address", carry ?? FieldAddress(), editingPeek: carry == null ? peek : null);
     }
 
     private void OpenSwitcher()
@@ -112,9 +117,11 @@ internal sealed partial class BrowserWindow
         OpenAddressBox("Switch tab", carry ?? "", switching: true);
     }
 
-    private void OpenAddressBox(string title, string initial, bool newTab = false, bool switching = false)
+    private void OpenAddressBox(string title, string initial, bool newTab = false, bool switching = false,
+        TabPage? editingPeek = null)
     {
         DismissOverlay();
+        peekInField = editingPeek;
         launching = newTab;
         switchMode = switching;
         addressDraft = initial;
@@ -127,9 +134,7 @@ internal sealed partial class BrowserWindow
         box.MinHeight = 0;
         box.FontSize = anchored ? 12 : Omnibox.FieldFontSize;
         box.FontFamily = Design.SmallText;
-        if (!anchored && !SystemParameters.HighContrast)
-            box.CaretBrush = new SolidColorBrush(Design.IsDark(Prefs.Look) ? Color.FromRgb(10, 132, 255) : Color.FromRgb(0, 122, 255));
-        box.Padding = new Thickness(2, 0, 4, 0);
+        box.Padding = AddressTextPadding;
         box.FlowDirection = FlowDirection.LeftToRight;
         box.SelectionOpacity = SystemParameters.HighContrast ? 1 : .15;
         if (SystemParameters.HighContrast)
@@ -165,7 +170,11 @@ internal sealed partial class BrowserWindow
                 args.DataObject.SetData(DataFormats.Text, original);
             }
         });
-        AddAddressContextMenu(box);
+        AddressFieldMenu.Attach(box, () => address == box && IsActive, target =>
+        {
+            if (switchMode && Active?.Url != Address.Blank) launching = true;
+            CommitAddress(Address.ForCopy(target), typed: true);
+        }, () => AddressClipboard());
         var stack = new StackPanel();
         addressStack = stack;
         var editor = new DockPanel { LastChildFill = true };
@@ -183,13 +192,8 @@ internal sealed partial class BrowserWindow
         var entry = new Grid { ClipToBounds = true };
         editor.Children.Add(entry);
         entry.Children.Add(box);
-        addressPrompt = Design.Text("", "Ink");
-        addressPrompt.FontFamily = box.FontFamily;
-        addressPrompt.Margin = new Thickness(2, 0, 4, 0);
+        addressPrompt = Design.Placeholder(box, "", "Ink");
         addressPrompt.Opacity = SystemParameters.HighContrast ? 1 : .3;
-        addressPrompt.VerticalAlignment = VerticalAlignment.Center;
-        addressPrompt.IsHitTestVisible = false;
-        addressPrompt.SetBinding(TextBlock.FontSizeProperty, new Binding(nameof(FontSize)) { Source = box });
         entry.Children.Add(addressPrompt);
 
         var suggestions = new StackPanel();
@@ -261,6 +265,7 @@ internal sealed partial class BrowserWindow
         {
             if (address != box || closed) return;
             box.Focus();
+            if (box.Text != initial) return;
             if (editing != null && initial == editing.Draft && initial.Length > 0) box.CaretIndex = box.Text.Length;
             else box.SelectAll();
         });
@@ -268,7 +273,7 @@ internal sealed partial class BrowserWindow
 
     private void TakeSiteOffer()
     {
-        if (siteOffer == null || address == null) return;
+        if (!Prefs.SearchesSites || siteOffer == null || address == null) return;
         siteChip = siteOffer;
         if (address.Text.Length == 0) _ = LoadOffers("");
         else address.Clear();
@@ -290,44 +295,14 @@ internal sealed partial class BrowserWindow
         addressPrompt.Text = siteChip is { } site ? "Search " + site.Name :
             switchMode ? "Switch to an open tab" : !addressFloating || Active?.Url == Address.Blank ? "Enter a web address" :
             launching ? "New tab: enter a web address" : "This tab: enter a web address";
-        addressPrompt.Visibility = address.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetItemStatus(address, addressPrompt.Text);
-    }
-
-    private void AddAddressContextMenu(TextBox box)
-    {
-        var menu = SearchMenu.Create();
-        var pasteAndGo = new MenuItem { Header = "Paste and Go" };
-        menu.Opened += (_, _) => pasteAndGo.Visibility =
-            address == box && ClipboardAddress() != null ? Visibility.Visible : Visibility.Collapsed;
-        pasteAndGo.Click += (_, _) =>
-        {
-            if (address != box || ClipboardAddress() is not { } target) return;
-            if (switchMode && Active?.Url != Address.Blank) launching = true;
-            CommitAddress(target.AbsoluteUri);
-        };
-        foreach (var command in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
-            menu.Items.Add(new MenuItem { Command = command, CommandTarget = box });
-        menu.Items.Add(pasteAndGo);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(new MenuItem { Command = ApplicationCommands.SelectAll, CommandTarget = box });
-        box.ContextMenu = menu;
-
-        static Uri? ClipboardAddress()
-        {
-            try
-            {
-                return Address.Pasted(Clipboard.GetText());
-            }
-            catch (System.Runtime.InteropServices.COMException) { return null; }
-        }
     }
 
     internal bool AddressKey(Key key, ModifierKeys modifiers = ModifierKeys.None)
     {
         if (address is not { } box || addressOffers is not { } offers) return false;
         if (FocusHomeSite(key, modifiers)) return true;
-        if (key == Key.Tab && modifiers == ModifierKeys.None && siteOffer != null) { TakeSiteOffer(); return true; }
+        if (key == Key.Tab && modifiers == ModifierKeys.None && Prefs.SearchesSites && siteOffer != null) { TakeSiteOffer(); return true; }
         if (key == Key.Back && box.Text.Length == 0 && siteChip != null)
         {
             ClearSiteSearch();
@@ -349,6 +324,14 @@ internal sealed partial class BrowserWindow
                 _ = LoadOffers(addressDraft);
                 return true;
             }
+        }
+        // Preserve Windows Ctrl+Backspace for a word. The shifted gesture
+        // removes the prefix, including any preview that we just rolled back.
+        if (key == Key.Back && modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            SetCompletion(null);
+            AddressFieldMenu.DeleteToStart(box);
+            return true;
         }
         if (completion is { } ending && box.SelectionLength == 0 && box.CaretIndex == box.Text.Length)
         {
@@ -373,7 +356,7 @@ internal sealed partial class BrowserWindow
             return true;
         else if (offers.SelectedItem is ListBoxItem { Tag: Offer item }) item.Choose();
         else if (completion != null && box.SelectionLength == 0 && box.CaretIndex == box.Text.Length)
-            CommitAddress(completion.Url);
+            CommitAddress(completion.Url, typed: true);
         else if (!switchMode) SubmitAddress(addressDraft, forceSearch: false);
         else if (string.IsNullOrWhiteSpace(addressDraft)) { DismissOverlay(); (peek ?? ActivePage)?.FocusPage(); }
         else SubmitSwitcherFallback(addressDraft);
@@ -401,7 +384,7 @@ internal sealed partial class BrowserWindow
         if (!aside && !switchMode && !forceSearch && Prefs.AddressBarCommands &&
             AddressCommands.Exact(value, Prefs.UsesSpaces) is { } command)
         {
-            RunAddressCommand(command.Id);
+            RunAddressAlias(command);
             return;
         }
         if (!forceSearch && Address.OtherApp(value, _ => true) is { } protocol)
@@ -411,8 +394,9 @@ internal sealed partial class BrowserWindow
         }
         var destination = forceSearch ? Address.Resolve(value, Prefs.Engine, true) :
             Address.Destination(value, Prefs.Engine, Library.SiteSearches);
-        CommitAddress(destination.AbsoluteUri, aside,
-            !forceSearch && HTTPSGuess.WasGuessed(value, destination) ? destination : null, front);
+        CommitAddress(Address.ForCopy(destination), aside,
+            !forceSearch && HTTPSGuess.WasGuessed(value, destination) ? destination : null, front,
+            typed: !forceSearch && Address.TryNavigate(value.Trim(), out _));
         (peek ?? ActivePage)?.FocusPage();
     }
 
@@ -427,7 +411,7 @@ internal sealed partial class BrowserWindow
         DismissOverlay();
     }
 
-    private void CommitAddress(string url, bool aside = false, Uri? guess = null, bool front = false)
+    private void CommitAddress(string url, bool aside = false, Uri? guess = null, bool front = false, bool typed = false)
     {
         if (Address.IsInternal(url))
         {
@@ -446,7 +430,7 @@ internal sealed partial class BrowserWindow
             peek.FocusPage();
             return;
         }
-        if (!launching && !aside) { Navigate(url, guess); return; }
+        if (!launching && !aside) { Navigate(url, guess, typed); return; }
         var newTab = launching;
         launching = false;
         launchDraft = "";
@@ -454,11 +438,12 @@ internal sealed partial class BrowserWindow
         DismissOverlay();
         if (aside && !newTab)
         {
-            OpenTab(url, isPrivate, foreground: front, guess: guess);
+            OpenTab(url, isPrivate, foreground: front, guess: guess, typed: typed);
             return;
         }
         var tab = browser.LaunchTab(url, isPrivate);
         if (guess != null) MarkHTTPSGuess(tab, guess);
+        SetTypedAddress(tab, url, typed);
         tab.Title = MarkdownFileName(url);
         Draw();
         app.Dirty();
@@ -467,7 +452,7 @@ internal sealed partial class BrowserWindow
     internal bool SubmitAlternateSearch(string input)
     {
         if (Prefs.AlternateSearchEngine is not { } alternate) return false;
-        if (SearchEngine.Expand(alternate.Template, input.Trim()) is not { } destination)
+        if (string.IsNullOrWhiteSpace(input) || SearchEngine.Expand(alternate.Template, input.Trim()) is not { } destination)
         {
             RefuseAddress("This search engine could not open the search.");
             return true;
@@ -489,9 +474,12 @@ internal sealed partial class BrowserWindow
         var token = cancellation.Token;
         try
         {
-            var visits = Active?.Private == true ? null : VisitLibrary;
-            siteOffer = switchMode || siteChip != null ? null : SiteSearch.Match(text, Library.SiteSearches,
+            var visits = AddressIsPrivate ? null : VisitLibrary;
+            siteOffer = !Prefs.SearchesSites || switchMode || siteChip != null ? null : SiteSearch.Match(text, Library.SiteSearches,
                 visits?.History, visits != null ? Library.LearnedSearches : null);
+            var question = switchMode || siteChip == null && Prefs.AddressBarCommands && text.TrimStart().StartsWith('>') ? null :
+                EngineSuggest.Question(text, Prefs, AddressIsPrivate, Library.SiteSearches, siteChip, app.IsTest);
+            if (question == null) ClearEngineWords();
             PaintAddressSite();
             if (siteChip is { } chip)
             {
@@ -505,23 +493,27 @@ internal sealed partial class BrowserWindow
                         if (chip.Url(past) is { } url)
                             offers.Add(new Offer(past, "", () => CommitAddress(url.AbsoluteUri), OfferKind.Searched, url.AbsoluteUri));
                 SetOffers(offers);
-                await SuggestWords(offers, text, token);
+                if (question != null) await SuggestWords(offers, text, question, token);
                 return;
             }
             if (!switchMode && Prefs.AddressBarCommands && text.TrimStart().StartsWith('>'))
             {
-                var terms = Fuzzy.Words(text.TrimStart()[1..].Trim());
-                var commands = AddressMenuEntries().Select(command => (Command: command,
+                var query = text.TrimStart()[1..].Trim();
+                var terms = Fuzzy.Words(query);
+                var commands = AddressMenuEntries().Concat(AddressSettingsEntries()).Select(command => (Command: command,
                         Rank: AddressCommands.MenuRank(terms, command.Title, command.Id, command.Keywords)))
-                    .Where(item => item.Rank >= 0).OrderByDescending(item => item.Rank).Take(12)
+                    .Where(item => item.Rank >= 0).OrderByDescending(item => item.Rank)
                     .Select(item => AddressCommandOffer(item.Command));
-                SetOffers(commands, selectFirst: true);
+                var offers = commands.Take(12).ToList();
+                SetOffers(offers, selectFirst: true);
+                await AddExtensionAddressOffers(offers, query, token, 12 - offers.Count, selectFirst: offers.Count == 0);
                 return;
             }
             if (switchMode)
             {
                 var words = text.Trim();
-                var tabs = browser.Session.Spaces.SelectMany(space => space.Tabs.Select(tab => (Space: space, Tab: tab)))
+                IEnumerable<Workspace> switchSpaces = Prefs.UsesSpaces ? browser.Session.Spaces : [browser.Space];
+                var tabs = switchSpaces.SelectMany(space => space.Tabs.Select(tab => (Space: space, Tab: tab)))
                     .Where(entry => entry.Tab != Active && entry.Tab.Url != Address.Blank &&
                         !browser.Hides(entry.Tab) && entry.Tab.Private == (Active?.Private == true) &&
                         MatchesSwitcher(entry.Tab, words))
@@ -530,10 +522,13 @@ internal sealed partial class BrowserWindow
                     .Select(entry => new Offer(entry.Tab.Label, Address.Pretty(entry.Tab.Url), () =>
                     {
                         DismissOverlay();
+                        if (!Prefs.UsesSpaces && entry.Space != browser.Space) return;
                         browser.SwitchSpace(entry.Space);
-                        TakeLiveTwin(entry.Tab);
-                        browser.Select(entry.Tab.SharedPinUrl is { } home
-                            ? entry.Space.Tabs.First(tab => tab.SharedPinUrl == home) : entry.Tab);
+                        var tab = entry.Tab.SharedPinKey is { } key
+                            ? entry.Space.Tabs.FirstOrDefault(tab => tab.SharedPinKey == key) : entry.Tab;
+                        if (tab == null) return;
+                        TakeLiveTwin(tab);
+                        browser.Select(tab);
                         Draw();
                         ActivePage?.FocusPage();
                         app.Dirty();
@@ -612,7 +607,11 @@ internal sealed partial class BrowserWindow
             if (Prefs.AddressBarCommands && (matches.Count != 0 || exact != null))
                 AddCommandOffers(matches, text, exact);
             SetOffers(matches, selectFirst: exact == null && pick);
-            if (exact == null) await SuggestWords(matches, text, token);
+            if (matches.Count != 0)
+                await AddExtensionAddressOffers(matches, text, token);
+            if (token.IsCancellationRequested) return;
+            if (exact == null && question != null) await SuggestWords(matches, text, question, token);
+            else ClearEngineWords();
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException) { }
         finally
@@ -630,31 +629,59 @@ internal sealed partial class BrowserWindow
     private Offer? MakeSwitcherFallback(string words)
     {
         var isAddress = Address.TryNavigate(words, out var link);
-        var target = isAddress ? link : SearchEngine.Expand(Prefs.Engine.Template, words);
+        var target = isAddress ? link : Keyword.Match(words, Library.SiteSearches) is { } keyword
+            ? SearchEngine.Expand(keyword.Template, keyword.Words) : SearchEngine.Expand(Prefs.Engine.Template, words);
         if (target == null) return null;
         var where = Active?.Url == Address.Blank ? "this tab" : "a new tab";
         return new Offer(Address.Clean(words), (isAddress ? "Open in " : "Search in ") + where, () => SubmitSwitcherFallback(words),
             isAddress ? OfferKind.Place : OfferKind.Search, target.AbsoluteUri);
     }
 
-    private async Task SuggestWords(List<Offer> matches, string text, CancellationToken token)
+    private async Task SuggestWords(List<Offer> matches, string text, Uri target, CancellationToken token)
     {
-        if (EngineSuggest.Question(text, Prefs, Active?.Private == true, Library.SiteSearches, siteChip, app.IsTest)
-            is not { } target) return;
-        var phrases = await EngineSuggest.Ask(target, text, token);
-        if (token.IsCancellationRequested || addressOffers is not { } current || addressDraft != text ||
-            phrases.Count == 0 || !Prefs.SearchSuggestions) return;
-        var shown = matches.Select(match => match.Label).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var phrase in phrases)
-            if (shown.Add(phrase))
+        if (addressOffers is not { } list) return;
+        var source = Source();
+        if (suggestionSource != source) ClearEngineWords();
+        suggestionSource = source;
+        var words = text.Trim();
+        Add(EngineSuggest.Continuing(engineWords, words));
+
+        var phrases = await EngineSuggest.Ask(target, words, SearchRequests(source.Profile, IsCurrent), token, app.IsTest);
+        if (phrases == null || !IsCurrent() || list.SelectedIndex >= matches.Count) return;
+        engineWords = phrases;
+        while (list.Items.Count > matches.Count) list.Items.RemoveAt(list.Items.Count - 1);
+        Add(phrases);
+
+        (string Profile, SearchEngine Engine, string? Site) Source()
+        {
+            var page = launching ? null : peekInField ?? ActivePage;
+            return (page?.RuntimeProfile ?? CurrentSignInStore, Prefs.Engine, siteChip?.Template);
+        }
+        bool IsCurrent() => !token.IsCancellationRequested && addressOffers == list && addressDraft == text &&
+            !switchMode && Source() == source &&
+            EngineSuggest.Question(text, Prefs, AddressIsPrivate, Library.SiteSearches, siteChip, app.IsTest) == target;
+
+        void Add(IEnumerable<string> phrases)
+        {
+            var shown = matches.Select(match => match.Label).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var phrase in phrases.Where(shown.Add))
             {
-                var targetUrl = siteChip is { } chip ? chip.Url(phrase) : SearchEngine.Expand(Prefs.Engine.Template, phrase);
+                var targetUrl = siteChip is { } chip ? chip.Url(phrase) : SearchEngine.Expand(source.Engine.Template, phrase);
                 if (targetUrl != null)
-                    current.Items.Add(MakeOfferRow(new Offer(Address.Clean(phrase), "",
-                        () => CommitAddress(targetUrl.AbsoluteUri), OfferKind.Search, targetUrl.AbsoluteUri)));
+                    list.Items.Add(MakeOfferRow(new Offer(Address.Clean(phrase), "",
+                        () => CommitAddress(targetUrl.AbsoluteUri), OfferKind.Suggested, targetUrl.AbsoluteUri)));
             }
-        current.Visibility = current.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            list.Visibility = list.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
     }
+
+    private void ClearEngineWords()
+    {
+        suggestionSource = null;
+        engineWords = [];
+    }
+
+    private bool AddressIsPrivate => PrivateWindow || Active?.Private == true || peekInField?.Tab.Private == true;
 
     private Offer Place(string title, string url, bool bookmarked = false)
     {
@@ -666,7 +693,7 @@ internal sealed partial class BrowserWindow
     private void AddSearchOffers(List<Offer> matches, string text)
     {
         var words = Address.Clean(text);
-        if (Keyword.Match(text, Library.SiteSearches) is { } keyword &&
+        if (Keyword.Match(text.Trim(), Library.SiteSearches) is { } keyword &&
             SearchEngine.Expand(keyword.Template, keyword.Words) is { } destination)
         {
             var prefix = text.TrimStart().Split((char[]?)null, 2)[0] + " ";
@@ -675,7 +702,7 @@ internal sealed partial class BrowserWindow
                 candidate.Aliases.Contains(name, StringComparer.OrdinalIgnoreCase)) ??
                 new SearchSite(name, SiteSearch.BareHost(keyword.Template) ?? name, keyword.Template);
             matches.Add(new Offer(words, site.Name, () => CommitAddress(destination.AbsoluteUri), OfferKind.Search, destination.AbsoluteUri));
-            if (Active?.Private == true) return;
+            if (AddressIsPrivate) return;
             foreach (var past in SiteSearch.Past(site, VisitLibrary.History).Where(word =>
                 word.StartsWith(keyword.Words, StringComparison.OrdinalIgnoreCase) &&
                 !word.Equals(keyword.Words, StringComparison.OrdinalIgnoreCase)).Take(3))
@@ -702,36 +729,84 @@ internal sealed partial class BrowserWindow
         if (known is not null)
         {
             var hint = Shortcuts.FirstOrDefault(shortcut => shortcut.Id == known.Id)?.Default ?? "";
-            var offer = new Offer(known.Title, Prefs.Shortcuts.GetValueOrDefault(known.Id, hint), () => RunAddressCommand(known.Id),
+            var offer = new Offer(known.Title, Prefs.Shortcuts.GetValueOrDefault(known.Id, hint), () => RunAddressAlias(known),
                 OfferKind.Command);
             if (exact is not null) items.Insert(0, offer); else items.Add(offer);
         }
         var commands = AddressMenuEntries().Where(command => !AddressCommands.RepresentsAlias(command.Id, known?.Id));
-        var pages = WpfSettings.PageNames.Select(page => new AddressMenuEntry("", page + " Settings", () => ShowSettingsCategory(page)));
-        items.AddRange(AddressCommands.Listed(text, commands.Concat(pages), item => item.Title, item => item.Id,
+        items.AddRange(AddressCommands.Listed(text, commands.Concat(AddressSettingsEntries()), item => item.Title, item => item.Id,
             keywords: item => item.Keywords).Select(AddressCommandOffer));
-        if (ExtensionButtonsVisible)
-        {
-            var library = Library;
-            foreach (var (id, entry) in AddressCommands.Extensions(text, library.ExtensionPages))
-            {
-                items.Add(new Offer("Open " + entry.Name, "", () =>
-                {
-                    if (!ExtensionButtonsVisible || Library != library || !entry.Enabled ||
-                        !ReferenceEquals(entry, library.ExtensionPages.GetValueOrDefault(id))) return;
-                    launching = false;
-                    DismissOverlay();
-                    OpenExtension(id, entry, null);
-                }, OfferKind.Extension));
-            }
-        }
-
     }
 
-    private Offer AddressCommandOffer(AddressMenuEntry command) => new(command.Title, command.Shortcut,
-        () => RunAddressCommand(command.Run), OfferKind.Command);
+    private IEnumerable<AddressMenuEntry> AddressSettingsEntries() =>
+        WpfSettings.PageNames.Select(page => new AddressMenuEntry("", page + " Settings", () => ShowSettingsCategory(page)));
+
+    private bool CanOfferAddressExtensions => !closed && Prefs.AddressBarCommands && !ProxyWindows.Active &&
+        ExtensionButtonsVisible && peek?.Tab.Private != true;
+
+    private async Task AddExtensionAddressOffers(List<Offer> offers, string text, CancellationToken token,
+        int room = 3, bool selectFirst = false)
+    {
+        if (room == 0 || !CanOfferAddressExtensions || addressOffers is not { } list) return;
+        var library = CurrentExtensions;
+        var matches = AddressCommands.Extensions(text, library.ExtensionPages, int.MaxValue, includeDisabled: true).ToArray();
+        if (matches.Length == 0) return;
+
+        var tab = Active;
+        var page = peek ?? ActivePage;
+        var source = page?.Source;
+        var draft = addressDraft;
+        bool InContext() => CanOfferAddressExtensions && CurrentExtensions == library && Active == tab &&
+            (peek ?? ActivePage) == page && page?.Source == source;
+        bool InField() => !token.IsCancellationRequested && addressOffers == list && addressDraft == draft && InContext();
+        try
+        {
+            if (await BrowserProfile() is not { IsInPrivateModeEnabled: false } profile || !InField()) return;
+            var installed = await profile.GetBrowserExtensionsAsync();
+            if (!InField()) return;
+            var enabled = installed.ToDictionary(extension => extension.Id, extension => extension.IsEnabled);
+            var remaining = Math.Min(3, room);
+            foreach (var (id, entry) in matches)
+            {
+                bool SameEntry() => ReferenceEquals(entry, library.ExtensionPages.GetValueOrDefault(id));
+                if (!SameEntry() || !enabled.TryGetValue(id, out var running)) continue;
+                entry.Enabled = running;
+                if (!running) continue;
+                var offer = new Offer("Open " + entry.Name, "", () =>
+                {
+                    if (!InField() || !SameEntry() || !entry.Enabled) return;
+                    RunAddressCommand(() => OpenExtension(id, entry, null,
+                        () => InContext() && address == null && SameEntry()));
+                }, OfferKind.Extension);
+                offers.Add(offer);
+                list.Items.Add(MakeOfferRow(offer));
+                if (--remaining == 0) break;
+            }
+            if (list.Items.Count == 0) return;
+            list.Visibility = Visibility.Visible;
+            if (selectFirst) list.SelectedIndex = 0;
+        }
+        catch (Exception error) when (error is InvalidOperationException or COMException or NotImplementedException) { }
+    }
+
+    private Offer AddressCommandOffer(AddressMenuEntry command) => new(command.Title, command.Shortcut, () =>
+    {
+        if (!Prefs.AddressBarCommands) return;
+        var current = command.Id.Length == 0 ? command : AddressMenuEntries().FirstOrDefault(entry =>
+            entry.Id == command.Id && entry.Title == command.Title);
+        if (current != null) RunAddressCommand(current.Run);
+    }, OfferKind.Command);
 
     private void RunAddressCommand(string id) => RunAddressCommand(() => ExecuteCommand(id));
+
+    private void RunAddressAlias(AddressCommands.Alias alias) => RunAddressCommand(() => ExecuteAddressAlias(alias));
+
+    internal void ExecuteAddressAlias(AddressCommands.Alias alias)
+    {
+        if (closed || !Prefs.AddressBarCommands || alias.Id == "newSpace" && !Prefs.UsesSpaces) return;
+        if (alias.Id == "newTab") LaunchNewTab(allowFloating: false);
+        else ExecuteCommand(alias.Id);
+    }
 
     private void RunAddressCommand(Action action)
     {
@@ -782,7 +857,7 @@ internal sealed partial class BrowserWindow
     }
 
     private void ShowCard(FrameworkElement content, FrameworkElement? anchor = null, double width = 400, bool dim = false,
-        bool trailing = false, double padding = 7)
+        bool? trailing = null, double padding = 7)
     {
         bookmarkRead?.Cancel();
         bookmarkRead = null;
@@ -803,15 +878,29 @@ internal sealed partial class BrowserWindow
         };
         Design.Use(card, Border.BackgroundProperty, "Ground");
         Design.Use(card, Border.BorderBrushProperty, "Hairline");
+        if (trailing != null) AutomationProperties.SetAutomationId(card, "SiteCard");
+        overlay.Children.Add(card);
         if (anchor?.IsLoaded == true && anchor.IsDescendantOf(root))
         {
-            var origin = anchor.TranslatePoint(new Point(trailing ? anchor.ActualWidth - card.Width : 0,
-                anchor.ActualHeight + 3), root);
+            if (trailing is { } alignAtEnd)
+            {
+                var room = SiteCardWorkArea(anchor);
+                if (room.Width <= 16 || room.Height <= 16) return;
+                card.Width = Math.Min(card.Width, room.Width - 16);
+                card.Margin = new Thickness();
+                card.Measure(new Size(card.Width, room.Height - 16));
+                var spot = new Rect(anchor.TranslatePoint(new Point(), root), anchor.RenderSize);
+                var frame = SiteCardPlacement(card.DesiredSize, spot, room, alignAtEnd);
+                card.HorizontalAlignment = HorizontalAlignment.Left;
+                card.MaxHeight = frame.Height;
+                card.Margin = new Thickness(frame.Left, frame.Top, 0, 0);
+                return;
+            }
+            var origin = anchor.TranslatePoint(new Point(0, anchor.ActualHeight + 3), root);
             card.HorizontalAlignment = HorizontalAlignment.Left;
             card.Margin = new Thickness(Math.Clamp(origin.X, 5, Math.Max(5, ActualWidth - card.Width - 8)),
                 Math.Clamp(origin.Y, 5, Math.Max(5, ActualHeight - 185)), 0, 0);
         }
-        overlay.Children.Add(card);
     }
 
     private void OutsideCard(object sender, MouseButtonEventArgs args)
@@ -843,6 +932,7 @@ internal sealed partial class BrowserWindow
         switchMode = false;
         cancelSpaceLook = null;
         addressLookup?.Cancel();
+        ClearEngineWords();
         cyclingRecent = false;
         if (address != null && hint != null) AdornerLayer.GetAdornerLayer(address)?.Remove(hint);
         hint = null;
@@ -874,8 +964,7 @@ internal sealed partial class BrowserWindow
             paneBorders.FirstOrDefault(pane => Equals(pane.Tag, tab.Id))?.Child is not Grid
                 { Tag: Button { Content: TextBlock label } resting }) return;
         resting.Visibility = FloatingAddressVisible ? Visibility.Hidden : Visibility.Visible;
-        label.Text = tab.Draft.Length > 0 ? tab.Draft : "Enter a web address";
-        label.Opacity = tab.Draft.Length > 0 || SystemParameters.HighContrast ? 1 : .3;
+        SetHomeLabel(label, tab.Draft);
         ShowRestingSites(tab, !FloatingAddressVisible);
     }
 

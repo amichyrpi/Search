@@ -13,7 +13,7 @@ internal sealed partial class BrowserWindow
     {
         if (ours == theirs || ours.Private || theirs.Private || ours.IsPin != theirs.IsPin) return false;
         if (!ours.IsPin) return ours.CanHaveTwin && theirs.CanHaveTwin && ours.TwinId is Guid id && id == theirs.TwinId;
-        if (ours.SharedPinUrl is { } home) return home == theirs.SharedPinUrl;
+        if (ours.SharedPinKey is { } key) return key == theirs.SharedPinKey;
         return ours.Pinned && theirs.Pinned && (ours.LivePinId ?? ours.Id) == (theirs.LivePinId ?? theirs.Id);
     }
 
@@ -171,7 +171,7 @@ internal sealed partial class TabPage
     {
         get
         {
-            if (disposed || popup || IsPeek || Loading || PermissionPending || WebInspectorOpen || protectingDevTools ||
+            if (disposed || popup || IsPeek || Loading || PermissionPending || WebInspectorOpen ||
                 InPicture || owner.IsFloating(this) || owner.PageFillsScreen(this)) return false;
             try { return Core is { IsSuspended: false }; }
             catch (Exception error) when (error is InvalidOperationException or COMException) { return false; }

@@ -14,7 +14,10 @@ public static class HTTPSFirst
     {
         if (!enabled || !url.IsAbsoluteUri || url.Scheme != "http" || url.UserInfo.Length != 0 || Local(url))
             return null;
-        return new UriBuilder(url) { Scheme = "https", Port = url.IsDefaultPort ? -1 : url.Port }.Uri;
+        return new UriBuilder(url)
+        {
+            Scheme = "https", Port = url.IsDefaultPort ? -1 : url.Port, Query = Address.EscapedQuery(url)
+        }.Uri;
     }
 }
 

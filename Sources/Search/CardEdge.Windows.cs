@@ -29,7 +29,19 @@ internal sealed class CardEdge : Border
         InvalidateVisual();
     }
 
-    // Home uses a transparent background when the wallpaper continues into the chrome.
+    // A continuous Home wallpaper needs the same clipping as an opaque page.
+    internal bool WallpaperPage
+    {
+        get => wallpaperPage;
+        set
+        {
+            if (wallpaperPage == value) return;
+            wallpaperPage = value;
+            InvalidateVisual();
+        }
+    }
+    private bool wallpaperPage;
+
     internal bool GlassPage
     {
         get => glassPage;
@@ -41,7 +53,7 @@ internal sealed class CardEdge : Border
         }
     }
     private bool glassPage;
-    internal bool HasCard => CornerRadius.TopLeft > 0 && (GlassPage ||
+    internal bool HasCard => CornerRadius.TopLeft > 0 && (GlassPage || WallpaperPage ||
         Background is { Opacity: > 0 } and not SolidColorBrush { Color.A: 0 });
 
     protected override int VisualChildrenCount => base.VisualChildrenCount + 1;

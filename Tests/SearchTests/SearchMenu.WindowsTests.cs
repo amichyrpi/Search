@@ -79,7 +79,11 @@ internal static partial class SmokeTest
                     Gray(submenu.Background, expected) && Fits(submenu, area) &&
                     Part<ScrollViewer>(section, "SubmenuScroll").ScrollableHeight > 0 &&
                     Part<Border>(section, "Row").Background is SolidColorBrush { Color.A: 255 },
-                    $"Right opens a themed submenu with room for its long list in {look} mode.");
+                    $"Right opens a themed submenu with room for its long list in {look} mode. " +
+                    $"open={section.IsSubmenuOpen}/{popup.IsOpen}, highlighted={section.IsHighlighted}, " +
+                    $"surface={(popup.Child as Border)?.Background}, scroll={Part<ScrollViewer>(section, "SubmenuScroll").ScrollableHeight}, " +
+                    $"bounds={(popup.Child is Border { IsVisible: true } frame ? frame.PointToScreen(new Point()) : default)} " +
+                    $"size={popup.Child.RenderSize} area={area}.");
                 Check(Part<FrameworkElement>(toggle, "Check").Visibility == (toggle.IsChecked ? Visibility.Visible : Visibility.Hidden) &&
                     Part<TextBlock>(toggle, "Gesture").Text == "Ctrl+T",
                     $"A lazily populated {look} submenu retains its checkmark and gesture text.");
@@ -108,9 +112,12 @@ internal static partial class SmokeTest
                 Check(invokes == (dark ? 2 : 1) && toggle.IsChecked == !dark && !menu.IsOpen,
                     $"Invoking the {look} checkable command toggles it once and dismisses its menu.");
 
-                tray.Show(new Drawing.Point(area.Right - 2, area.Bottom - 2));
+                // Keep the synthetic bottom-right anchor on its intended monitor.
+                tray.Show(new Drawing.Point(area.Right - 2, area.Bottom - 2), Forms.ToolStripDropDownDirection.AboveLeft);
                 Check(tray.Visible && tray.BackColor.R == expected && !tray.ShowImageMargin &&
-                    area.Contains(tray.Bounds), $"The {look} tray menu updates its palette on opening and fits on screen.");
+                    area.Contains(tray.Bounds), $"The {look} tray menu updates its palette and fits on screen. " +
+                    $"Visible={tray.Visible} palette={tray.BackColor.R}/{expected} " +
+                    $"margin={tray.ShowImageMargin} bounds={tray.Bounds} work area={area}.");
                 trayAction.Select();
                 Check(trayAction.Selected, "The tray renderer preserves item selection.");
                 trayAction.PerformClick();

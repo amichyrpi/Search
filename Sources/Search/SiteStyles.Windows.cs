@@ -1,5 +1,6 @@
 using System.Windows.Automation;
 using System.Windows.Controls.Primitives;
+using System.Windows.Markup;
 using System.Windows.Threading;
 
 namespace Search.Windows;
@@ -25,8 +26,8 @@ internal sealed partial class App
             foreach (var window in windows.ToArray()) window.CloseSiteStyleEditor();
         // Update the currently displayed host without reloading. Rearm every
         // live view for the next navigation, including peeks and parked tabs.
-        return Task.WhenAll(windows.SelectMany(window => window.CustomizablePages())
-            .Select(page => page.UpdateSiteStyle(host, live: true)));
+        return Task.WhenAll(windows.SelectMany(window => window.CustomizablePages()
+            .Select(page => page.UpdateSiteStyle(host, live: true)).Append(window.UpdateWebPanelStyle(host))));
     }
 }
 
@@ -55,6 +56,19 @@ internal sealed partial class TabPage
 
 internal sealed partial class BrowserWindow
 {
+    private static readonly Lazy<ControlTemplate> SiteStyleTextTemplate = new(() =>
+        (ControlTemplate)XamlReader.Parse("""
+        <ControlTemplate TargetType="TextBox"
+          xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+          <Border CornerRadius="10" Background="{TemplateBinding Background}">
+            <ScrollViewer x:Name="PART_ContentHost" Focusable="False" Padding="{TemplateBinding Padding}"
+              HorizontalScrollBarVisibility="{TemplateBinding HorizontalScrollBarVisibility}"
+              VerticalScrollBarVisibility="{TemplateBinding VerticalScrollBarVisibility}" />
+          </Border>
+        </ControlTemplate>
+        """));
+
     private TextBox? styleEditor;
 
     private void AddSiteStyleButton(Panel panel, TabPage target, Action<Action> run)
@@ -72,12 +86,12 @@ internal sealed partial class BrowserWindow
 
     internal void CloseSiteStyleEditor()
     {
-        if (styleEditor?.IsLoaded == true) DismissOverlay();
+        if (styleEditor?.IsDescendantOf(overlay) == true) DismissOverlay();
     }
 
     private void EditSiteStyle()
     {
-        if (styleEditor?.IsLoaded == true) { DismissOverlay(); return; }
+        if (styleEditor?.IsDescendantOf(overlay) == true) { Close(); return; }
         if (!Prefs.SitesStyles || (peek ?? ActivePage) is not { } target ||
             SiteStyles.Host(target.Source) is not { } host) return;
         if (target.Tab.Private || PrivateWindow) { Status("Not in a private tab"); return; }
@@ -86,58 +100,86 @@ internal sealed partial class BrowserWindow
         DismissOverlay();
         var profile = target.Profile;
         var saved = app.Styles.Written(host, app.Library(profile));
-        var size = StylePanelSize.Kept(Prefs).Pulled(0, 0, ActualWidth, ActualHeight);
-        var content = new StackPanel();
-        var heading = Design.Text(host, size: 15);
+        const string scope = "CSS for every page of this site";
+        const double inset = 22;
+        var size = StylePanelSize.Kept(Prefs);
+        var content = new Grid();
+        var sections = new StackPanel();
+        content.Children.Add(sections);
+        var body = new StackPanel { Margin = new Thickness(inset, 18, inset, 18) };
+        sections.Children.Add(body);
+
+        var heading = Design.Text(host, size: 17);
         heading.FontWeight = FontWeights.SemiBold;
-        content.Children.Add(heading);
-        var caption = Design.Text("CSS for every page of this site", "Muted", 12);
-        caption.Margin = new Thickness(0, 5, 0, 6);
-        content.Children.Add(caption);
+        body.Children.Add(heading);
+        var caption = Design.Text(scope, "Muted", 12);
+        caption.Margin = new Thickness(0, 14, 0, 6);
+        body.Children.Add(caption);
         var editor = styleEditor = Design.Entry("CSS for " + host, saved);
         editor.AcceptsReturn = true;
         editor.AcceptsTab = true;
-        editor.Height = size.Height;
         editor.VerticalContentAlignment = VerticalAlignment.Top;
         editor.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         editor.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
         editor.FontFamily = ChromeFonts.Mono;
         editor.FontSize = 12;
-        editor.Padding = new Thickness(8);
-        Design.Use(editor, Control.BackgroundProperty, "Wash");
-        content.Children.Add(editor);
+        editor.Padding = new Thickness(12, 10, 12, 10);
+        if (!SystemParameters.HighContrast)
+        {
+            editor.Template = SiteStyleTextTemplate.Value;
+            Design.Use(editor, Control.BackgroundProperty, "Wash");
+        }
+        body.Children.Add(editor);
 
-        var foot = new DockPanel { Margin = new Thickness(0, 6, 0, 0), LastChildFill = false };
+        var rule = new Border { Height = 1 };
+        Design.Use(rule, Border.BackgroundProperty, "Hairline");
+        sections.Children.Add(rule);
+        var foot = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(inset, 14, inset, 14) };
+        sections.Children.Add(foot);
         var grip = new Thumb
         {
-            Width = 22, Height = 22, Cursor = Cursors.SizeNESW, ToolTip = "Drag to resize", Focusable = false
+            Width = 22, Height = 22, Cursor = Cursors.SizeNESW, ToolTip = "Drag to resize", Focusable = false,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom
         };
+        var hit = new FrameworkElementFactory(typeof(Border));
+        hit.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         var glyph = new FrameworkElementFactory(typeof(TextBlock));
         glyph.SetValue(TextBlock.TextProperty, "⤢");
-        glyph.SetValue(TextBlock.FontSizeProperty, 16d);
+        glyph.SetValue(TextBlock.FontSizeProperty, 10d);
         glyph.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Center);
+        glyph.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
         glyph.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        grip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = glyph };
+        hit.AppendChild(glyph);
+        grip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = hit };
         AutomationProperties.SetName(grip, "Resize site style editor");
-        grip.DragDelta += (_, args) => Resize(size.Pulled(args.HorizontalChange, args.VerticalChange, ActualWidth, ActualHeight));
+        content.Children.Add(grip);
+
+        Point dragStart = default;
+        StylePanelSize shown = default, dragSize = default;
+        grip.DragStarted += (_, _) =>
+        {
+            dragStart = Mouse.GetPosition(overlay);
+            dragSize = shown;
+        };
+        grip.DragDelta += (_, _) =>
+        {
+            var delta = Mouse.GetPosition(overlay) - dragStart;
+            Resize(dragSize.Pulled(delta.X, delta.Y, ActualWidth, ActualHeight));
+        };
         grip.MouseDoubleClick += (_, args) =>
         {
-            Resize(StylePanelSize.First.Pulled(0, 0, ActualWidth, ActualHeight));
+            Resize(StylePanelSize.First);
             args.Handled = true;
         };
-        foot.Children.Add(grip);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var done = Design.ActionPill("Done", "Done editing site style", () =>
         {
-            if (Save()) DismissOverlay();
+            if (Save()) Close();
         }, filled: true);
-        DockPanel.SetDock(done, Dock.Right);
         foot.Children.Add(done);
         var clear = Design.ActionPill("Clear", "Clear site style", () => { editor.Clear(); Save(); });
-        clear.Margin = new Thickness(0, 0, 8, 0);
-        DockPanel.SetDock(clear, Dock.Right);
+        clear.Margin = new Thickness(8, 0, 0, 0);
         foot.Children.Add(clear);
-        content.Children.Add(foot);
         timer.Tick += (_, _) => Save();
         editor.TextChanged += (_, _) =>
         {
@@ -147,29 +189,52 @@ internal sealed partial class BrowserWindow
         };
         editor.Unloaded += (_, _) =>
         {
+            SizeChanged -= Refit;
             timer.Stop();
             if (ReferenceEquals(styleEditor, editor)) styleEditor = null;
             Save();
         };
         UpdateButtons();
-        ShowCard(content, width: size.Width);
+        ShowCard(content, width: size.Width, padding: 0);
+        if (content.Parent is not Border card) return;
+        card.HorizontalAlignment = HorizontalAlignment.Right;
+        card.CornerRadius = new CornerRadius(16);
+        AutomationProperties.SetAutomationId(card, "SiteStyleEditor");
+        SizeChanged += Refit;
+        Fit();
         editor.Focus();
+
+        void Refit(object? sender, SizeChangedEventArgs args) => Fit();
+
+        void Fit()
+        {
+            if (content.Parent is not Border frame) return;
+            var strip = top && Prefs.NarrowStrip ? 36 : 52;
+            frame.Margin = new Thickness(0, strip + 8, 14, 0);
+            shown = size.Pulled(0, 0, ActualWidth, ActualHeight);
+            frame.Width = shown.Width;
+            editor.Height = shown.Height;
+        }
 
         void Resize(StylePanelSize proposed)
         {
-            if (content.Parent is not Border card) return;
             size = proposed;
-            card.Width = size.Width;
-            editor.Height = size.Height;
+            Fit();
             size.Keep(Prefs);
             app.Dirty();
+        }
+
+        void Close()
+        {
+            DismissOverlay();
+            (peek ?? ActivePage)?.FocusPage();
         }
 
         void UpdateButtons()
         {
             clear.Visibility = editor.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             done.IsEnabled = SiteStyles.Valid(editor.Text);
-            caption.Text = done.IsEnabled ? "CSS for every page of this site" : "Site styles can contain up to 256 KB of CSS.";
+            caption.Text = done.IsEnabled ? scope : "Site styles can contain up to 256 KB of CSS.";
         }
 
         bool Save()

@@ -39,6 +39,42 @@ public sealed class BrowserRegistrationTests
     }
 
     [Fact]
+    public void RegistrationWritesPreserveDefaultChoicesAndKeepMailWorkingAfterAMove()
+    {
+        const string urlAssociations = @"Software\Clients\StartMenuInternet\SearchBrowser\Capabilities\URLAssociations";
+        const string mailCommand = @"Software\Classes\SearchBrowser.Mailto\shell\open\command";
+        const string browserCommand = @"Software\Classes\SearchBrowser.URL\shell\open\command";
+        const string htmlCommand = @"Software\Classes\SearchBrowser.HTML\shell\open\command";
+        const string userChoice = @"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\mailto\UserChoice";
+        const string moved = @"W:\New Copy\Search.exe";
+        var registry = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string? Read(string key, string name) => registry.GetValueOrDefault(key + "|" + name);
+        void Write(BrowserRegistration.Entry entry) => registry[entry.Key + "|" + entry.Name] = entry.Value;
+        Write(new(userChoice, "ProgId", "AnotherApp.Mailto"));
+        Write(new(userChoice, "Hash", "unchanged"));
+        Write(new(@"Software\RegisteredApplications", "Another App", @"Software\AnotherApp\Capabilities"));
+
+        BrowserRegistration.Write(Program, includeMail: false, Read, Write);
+        Assert.Null(Read(urlAssociations, "mailto"));
+        Assert.Null(Read(mailCommand, ""));
+        BrowserRegistration.Write(Program, includeMail: true, Read, entry =>
+        {
+            if (entry.Name == "mailto") Assert.Equal($"\"{Program}\" --open-url \"%1\"", Read(mailCommand, ""));
+            Write(entry);
+        });
+        Assert.Equal(BrowserRegistration.MailProtocol, Read(urlAssociations, "mailto"));
+        var count = registry.Count;
+
+        BrowserRegistration.Write(moved, includeMail: false, Read, Write);
+        foreach (var command in new[] { mailCommand, browserCommand, htmlCommand })
+            Assert.Equal($"\"{moved}\" --open-url \"%1\"", Read(command, ""));
+        Assert.Equal(count, registry.Count);
+        Assert.Equal("AnotherApp.Mailto", Read(userChoice, "ProgId"));
+        Assert.Equal("unchanged", Read(userChoice, "Hash"));
+        Assert.Equal(@"Software\AnotherApp\Capabilities", Read(@"Software\RegisteredApplications", "Another App"));
+    }
+
+    [Fact]
     public void ProtocolLaunchAcceptsOnlyOneSupportedTarget()
     {
         const string mail = "MAILTO:one@example.test,two@example.test?subject=Hello%20there";
@@ -51,6 +87,31 @@ public sealed class BrowserRegistrationTests
         Assert.Null(BrowserRegistration.LaunchTarget([flag, mail + "\r\n--data-dir"]));
         Assert.Null(BrowserRegistration.LaunchTarget(["--smoke-test", mail]));
         Assert.Null(BrowserRegistration.LaunchTarget([flag]));
+    }
+
+    [Fact]
+    public void DocumentLaunchAcceptsLocalHtmlPathsAndFileUrls()
+    {
+        var fixture = Directory.CreateTempSubdirectory("search-browser-registration-");
+        var html = Path.Combine(fixture.FullName, "local test.HTML");
+        var text = Path.ChangeExtension(html, ".txt");
+        try
+        {
+            File.WriteAllText(html, "<!doctype html><title>Local fixture</title>");
+            File.WriteAllText(text, "fixture");
+            var file = new Uri(html).AbsoluteUri;
+            var flag = BrowserRegistration.LaunchSwitch;
+            Assert.Equal(file, BrowserRegistration.LaunchTarget([flag, html]));
+            Assert.Equal(file, BrowserRegistration.LaunchTarget([flag, file]));
+            Assert.Null(BrowserRegistration.LaunchTarget([flag, new Uri(text).AbsoluteUri]));
+            Assert.Null(BrowserRegistration.LaunchTarget([flag, "file://example.test/share/local.html"]));
+        }
+        finally
+        {
+            File.Delete(html);
+            File.Delete(text);
+            fixture.Delete();
+        }
     }
 
     [Fact]

@@ -5,6 +5,20 @@ namespace Search.Tests;
 
 public sealed class PasswordProofTests
 {
+    [Fact]
+    public void FillPreferenceDefaultsOnAndKeepsVerificationIndependent()
+    {
+        Assert.True(Preferences.FreshInstall().FillsPasswords);
+        Assert.True(System.Text.Json.JsonSerializer.Deserialize<Preferences>("{}")!.FillsPasswords);
+        var prefs = new Preferences { ProvePasswordFill = true, FillsPasswords = false };
+        var json = System.Text.Json.JsonSerializer.Serialize(prefs);
+        Assert.Contains("passwords.fill", json);
+        Assert.DoesNotContain("PasswordFillRevision", json);
+        var restored = System.Text.Json.JsonSerializer.Deserialize<Preferences>(json)!;
+        Assert.False(restored.FillsPasswords);
+        Assert.True(restored.ProvePasswordFill);
+    }
+
     [Theory]
     [InlineData("https://WORK.example:443/a", "https://work.example")]
     [InlineData("https://work.example:444/a", "https://work.example:444")]
@@ -100,6 +114,33 @@ public sealed class PasswordProofTests
         Assert.Equal(SavedLoginFillResult.VerificationFailed, await filling);
         Assert.Equal(0, fixture.Store.Reads);
         Assert.Equal(SavedLoginFillResult.Filled, await fixture.Fill());
+    }
+
+    [Fact]
+    public async Task ManagementProofIsSeparateFromFillAndEndsOnSessionLock()
+    {
+        var fixture = new Fixture();
+        var actions = 0;
+        Action use = () => actions++;
+
+        Assert.Equal(SavedLoginFillResult.Filled, await fixture.Fill());
+        Assert.False(await fixture.Proof.ManageAsync(() => true, () => Task.FromResult(false), use));
+        Assert.Equal(0, actions);
+
+        var pending = new TaskCompletionSource<bool>();
+        var managing = fixture.Proof.ManageAsync(() => true, () => pending.Task, use);
+        Assert.Equal(SavedLoginFillResult.VerificationFailed, await fixture.Fill());
+        fixture.Proof.SetSessionAvailable(false);
+        pending.SetResult(true);
+        Assert.False(await managing);
+        Assert.Equal(0, actions);
+
+        fixture.Proof.SetSessionAvailable(true);
+        Assert.True(await fixture.Proof.ManageAsync(() => true, () => Task.FromResult(true), use));
+        Assert.Equal(1, actions);
+        fixture.Grant = false;
+        Assert.Equal(SavedLoginFillResult.VerificationFailed, await fixture.Fill());
+        Assert.Equal(2, fixture.Verifications);
     }
 
     private sealed class ManualTime : TimeProvider

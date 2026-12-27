@@ -122,6 +122,8 @@ internal static partial class SmokeTest
             Tool("Side panel forward").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitPanel(next);
 
+            Check(await Evaluate(web, "navigator.userActivation.isActive") == "false",
+                "Applying browser styles to the panel must not grant a script user activation.");
             await Evaluate(web, "window.open('/side-panel-unprompted', '_blank') === null");
             await Idle(window, token);
             Check(window.CurrentTabs.Count() == count, "A script cannot open an unsolicited tab from the panel.");

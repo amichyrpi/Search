@@ -1,4 +1,6 @@
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Media.Animation;
@@ -221,7 +223,8 @@ internal static class Design
                 ? AddressMotion.Tween(from, (double)args.NewValue) : null);
         }));
 
-    internal static ControlTemplate ButtonTemplate(bool close, string? hoverKey = "Hover", bool sidebar = false, bool pill = false, bool capsule = false, bool dimDisabled = true)
+    internal static ControlTemplate ButtonTemplate(bool close, string? hoverKey = "Hover", bool sidebar = false,
+        bool pill = false, bool capsule = false, bool dimDisabled = true, bool hoverWash = true, bool pressWash = true)
     {
         FrameworkElementFactory Shape(string name)
         {
@@ -266,13 +269,19 @@ internal static class Design
 
         // Animate a separate wash to preserve dynamic brushes (including image
         // brushes on pins), without resizing or replacing the content.
-        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(HighlightProperty, hoverKey == null ? .10 : 1d, "HoverFill"));
-        template.Triggers.Add(hover);
-        var press = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
-        press.Setters.Add(new Setter(HighlightProperty, .68, "HoverFill"));
-        press.Setters.Add(new Setter(UIElement.OpacityProperty, .72, "Label"));
-        template.Triggers.Add(press);
+        if (hoverWash)
+        {
+            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(HighlightProperty, hoverKey == null ? .10 : 1d, "HoverFill"));
+            template.Triggers.Add(hover);
+        }
+        if (pressWash)
+        {
+            var press = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
+            press.Setters.Add(new Setter(HighlightProperty, .68, "HoverFill"));
+            press.Setters.Add(new Setter(UIElement.OpacityProperty, .72, "Label"));
+            template.Triggers.Add(press);
+        }
         // WPF's focus adorner follows keyboard navigation. IsKeyboardFocused
         // is also true after a mouse click and leaves a rim on the last button.
         if (!dimDisabled) return template;
@@ -307,21 +316,44 @@ internal static class Design
         </ControlTemplate>
         """));
 
+    // WPF's text host adds a two-DIP inset. Leave room for the Windows
+    // caret width even while the caret blinks off, so hints stay still.
+    internal static double PlaceholderInset => 2 + SystemParameters.CaretWidth + 3;
+
+    internal static TextBlock Placeholder(TextBox field, string text, string brush = "Muted", double? trailing = null)
+    {
+        var label = Text(text, brush);
+        label.IsHitTestVisible = false;
+        label.Margin = new Thickness(field.BorderThickness.Left + field.Padding.Left + PlaceholderInset, 0,
+            trailing ?? field.BorderThickness.Right + field.Padding.Right, 0);
+        label.SetBinding(TextBlock.FontSizeProperty, new Binding(nameof(Control.FontSize)) { Source = field });
+        void Update() => label.Visibility = field.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        field.TextChanged += (_, _) => Update();
+        Update();
+        return label;
+    }
+
     internal static TextBox Entry(string label, string value = "")
     {
         var box = new TextBox
         {
-            FontFamily = SmallText, Text = value, MinHeight = 28, Padding = new Thickness(7, 4, 7, 4),
-            VerticalContentAlignment = VerticalAlignment.Center,
+            Text = value, MinHeight = 28, Padding = new Thickness(7, 4, 7, 4),
             BorderThickness = new Thickness(1), FontSize = 13
         };
-        if (!SystemParameters.HighContrast) box.Template = Field.Value;
+        StyleEntry(box);
         AutomationProperties.SetName(box, label);
+        return box;
+    }
+
+    internal static void StyleEntry(TextBox box)
+    {
+        if (!SystemParameters.HighContrast) box.Template = Field.Value;
+        box.FontFamily = SmallText;
+        box.VerticalContentAlignment = VerticalAlignment.Center;
         Use(box, Control.ForegroundProperty, "Ink");
         Use(box, Control.BackgroundProperty, "Ground");
         Use(box, Control.BorderBrushProperty, "Hairline");
         Use(box, TextBox.CaretBrushProperty, "Ink");
-        return box;
     }
 
     // Sample the response and damping used by Motion.settle and Motion.glide.
@@ -369,7 +401,7 @@ internal static class Design
     internal static Border Segmented(string name, string first, string second, bool useSecond, Action<bool> choose) =>
         Segmented(name, [first, second], useSecond ? 1 : 0, index => choose(index == 1));
 
-    internal static Border Segmented(string name, IReadOnlyList<string> options, int selected, Action<int> choose)
+    internal static Border Segmented(string name, IReadOnlyList<string> options, int selected, Action<int> choose, int? slideFrom = null)
     {
         var offset = new TranslateTransform();
         var chosen = new Border
@@ -394,7 +426,6 @@ internal static class Design
             choices.Children.Add(option);
             option.Checked += (_, _) => Select(index);
         }
-        choices.Loaded += (_, _) => Place(false);
         choices.SizeChanged += (_, _) => Place(false);
         return track;
 
@@ -442,8 +473,16 @@ internal static class Design
                 label.FontWeight = button == current ? FontWeights.Medium : FontWeights.Regular;
             }
             var width = chosen.Width;
+            if (slideFrom is int index && index != selected && (uint)index < choices.Children.Count)
+            {
+                var previous = (RadioButton)choices.Children[index];
+                width = previous.ActualWidth;
+                offset.X = previous.TranslatePoint(new Point(), choices).X;
+                animate = true;
+            }
+            slideFrom = null;
             chosen.Width = current.ActualWidth;
-            chosen.BeginAnimation(FrameworkElement.WidthProperty, animate ? Settle(width, chosen.Width) : null);
+            chosen.BeginAnimation(FrameworkElement.WidthProperty, animate ? Settle(width, current.ActualWidth) : null);
             Slide(offset, TranslateTransform.XProperty, current.TranslatePoint(new Point(), choices).X, animate: animate);
         }
     }
@@ -461,9 +500,9 @@ internal static class Design
             BorderThickness = new Thickness(1), Child = mark
         };
         var line = new StackPanel { Orientation = Orientation.Horizontal, Children = { face, label } };
-        var check = new CheckBox
+        var check = new ActionCheckBox
         {
-            Content = line, IsChecked = on,
+            Content = line, IsChecked = on, VerticalAlignment = VerticalAlignment.Center,
             Template = new ControlTemplate(typeof(CheckBox)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) }
         };
         AutomationProperties.SetName(check, title);
@@ -481,6 +520,50 @@ internal static class Design
             mark.Visibility = selected ? Visibility.Visible : Visibility.Hidden;
             line.Opacity = check.IsEnabled ? 1 : .55;
         }
+    }
+
+    // WPF's Toggle provider changes IsChecked without raising Click. Route automation
+    // through the same command path as Space and pointer input so the setting is saved.
+    private sealed class ActionCheckBox : CheckBox
+    {
+        protected override AutomationPeer OnCreateAutomationPeer() => new SwitchPeer(this);
+
+        internal void Activate() => OnClick();
+
+        private sealed class SwitchPeer(ActionCheckBox owner) : CheckBoxAutomationPeer(owner), IToggleProvider
+        {
+            void IToggleProvider.Toggle()
+            {
+                if (!IsEnabled()) throw new ElementNotEnabledException();
+                ((ActionCheckBox)Owner).OnClick();
+            }
+        }
+    }
+
+    // Give the label and the empty part of the row the switch's click behavior.
+    // The switch and any help button handle their own mouse input first.
+    internal static void ConnectSwitchRow(Panel row, FrameworkElement control)
+    {
+        if (control is not ActionCheckBox toggle) return;
+        row.Background ??= Brushes.Transparent;
+        var pressed = false;
+        row.MouseDown += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Left || !toggle.IsEnabled) return;
+            pressed = true;
+            e.Handled = true;
+        };
+        row.MouseLeave += (_, _) => pressed = false;
+        row.Unloaded += (_, _) => pressed = false;
+        row.MouseUp += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Left || !pressed) return;
+            pressed = false;
+            if (!toggle.IsEnabled) return;
+            e.Handled = true;
+            toggle.Focus();
+            toggle.Activate();
+        };
     }
 
     internal static CheckBox Toggle(string label, bool isChecked)
@@ -511,7 +594,7 @@ internal static class Design
         var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
         disabled.Setters.Add(new Setter(UIElement.OpacityProperty, .45, "Track"));
         template.Triggers.Add(disabled);
-        var toggle = new CheckBox { Template = template, IsChecked = isChecked, VerticalAlignment = VerticalAlignment.Center, ToolTip = label };
+        var toggle = new ActionCheckBox { Template = template, IsChecked = isChecked, VerticalAlignment = VerticalAlignment.Center, ToolTip = label };
         var transform = new TranslateTransform(isChecked ? 12 : 0, 0);
         toggle.Loaded += (_, _) =>
         {
@@ -524,6 +607,28 @@ internal static class Design
             toggle.IsChecked == true ? 12 : 0, animate: animate);
         AutomationProperties.SetName(toggle, label);
         return toggle;
+    }
+
+    internal static System.Windows.Shapes.Path LoadingRing(Preferences prefs)
+    {
+        var turn = new RotateTransform();
+        var ring = new System.Windows.Shapes.Path
+        {
+            Width = 15, Height = 15,
+            Data = Geometry.Parse("M7.5,1.25 A6.25,6.25 0 1 1 1.25,7.5"),
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+            StrokeThickness = 1.25, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
+            RenderTransform = turn, RenderTransformOrigin = new Point(.5, .5)
+        };
+        Use(ring, System.Windows.Shapes.Shape.StrokeProperty, "Muted");
+        AutomationProperties.SetName(ring, "Loading");
+        if (AddressMotion.Animates(prefs))
+        {
+            ring.Loaded += (_, _) => turn.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(0, 360, TimeSpan.FromSeconds(.8)) { RepeatBehavior = RepeatBehavior.Forever });
+            ring.Unloaded += (_, _) => turn.BeginAnimation(RotateTransform.AngleProperty, null);
+        }
+        return ring;
     }
 
     internal static Border Line()
@@ -564,7 +669,13 @@ internal static class Design
                 continue;
             }
             var item = new MenuItem { Header = name };
-            item.Click += (_, _) => run();
+            item.Click += (_, _) =>
+            {
+                // UI Automation can invoke an item without mouse capture. Close
+                // before an action replaces the placement target (e.g. Spaces).
+                if (!item.StaysOpenOnClick) menu.IsOpen = false;
+                run();
+            };
             menu.Items.Add(item);
         }
         return menu;

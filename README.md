@@ -22,23 +22,27 @@ Press `Alt+F` for the Search menu or `Ctrl+,` for Settings. The tray menu also o
 
 - **One field.** Search completes addresses from your history. Turn on **Settings › Browsing › Suggestions from your search engine** for live suggestions. Set a second engine for `Shift+Enter` if you use two.
 - **Tabs that stay out of the way.** Drag a tab into the pin grid. By default, pins show site icons. Choose **Letters** under **Appearance › Tabs show** to see initials instead. `Ctrl+K` finds an open tab by name.
-- **A narrow sidebar.** Drag the column inward for an icon strip. Back, Forward and Reload stack below the traffic lights. Older Windows profiles get these controls back once. To hide them, turn off **Back, forward and reload in the strip** in Settings. When the address bar is above the page, its navigation buttons stay there.
+- **A narrow sidebar.** Drag the column inward for an icon strip. Back, Forward and Reload stack below Search’s Windows-style caption controls. Older Windows profiles get these controls back once. To hide them, turn off **Back, forward and reload in the strip** in Settings. When the address bar is above the page, its navigation buttons stay there.
 - **Move a tab between windows.** Drag an unpinned tab outside Search to open it in a new window. Drop it back among the tabs of another window using the same sign-ins and privacy mode.
 - **Reading progress.** Turn on **Appearance › Show how far you've read** to fill the active tab as you scroll. It starts off.
-- **High-refresh displays.** Under **General › Pages at 120 Hz**, choose **On power** or **Always** to let WebView2 present every available frame. The default is **Never**. The actual frame rate depends on your display and PC.
+- **High-refresh displays.** Under **Browsing › Advanced › Pages at 120 Hz**, choose **On power** or **Always** to let WebView2 present every available frame. The default is **Never**. The actual frame rate depends on your display and PC.
 - **Keep an important site running.** Enable **Keep selected sites awake** in **Settings › Tabs**. Open the site card with `Ctrl+I` and choose **Keep this site awake**. Other tabs can sleep when idle.
 - **Up to four pages side by side.** Press `Ctrl+Alt+N` to open a blank pane beside the current page. To use pages you already have open, Ctrl-click two to four tabs first. Drag a divider to resize the panes or double-click it to give both sides equal room.
 - **Spaces and profiles.** Give each project its own tabs, pins and color. Spaces in one profile normally share sign-ins. Choose **New space with separate sign-ins…** when you need two accounts on the same site.
 - **Reading mode.** `Ctrl+Shift+R` puts the article on its own with controls for type size and appearance. Open a local Markdown file with `Ctrl+O` to read or edit it.
-- **Hide a distraction.** Press `Ctrl+Shift+H`, then click a banner or panel. Search remembers what you hid on that site. Press `Ctrl+Shift+U` to review it.
+- **Hide a distraction.** Press `Ctrl+Shift+H` and click a banner to hide it, or drag it to move it. Enable **Resize with Hide Elements** to pull its right or bottom edge. Search remembers changes for the site. Press `Ctrl+Shift+U` to review them.
+- **Style a site.** Open the site menu beside the address and choose **Edit Site Style…**. Preview your CSS as you type. **Done** keeps it and **Clear** removes it.
 - **Built-in blocking.** Shield blocks requests to known trackers and ad networks. It starts on. You can pause it for one site or add your own filters under **Privacy**.
 - **Video that follows you.** `Ctrl+Shift+P` floats a video above other windows. Choose Search’s own resizable player or picture-in-picture under **Browsing**.
-- **Saved sign-ins.** On a regular HTTPS page, choose **Manage saved login for this site…** from the Search menu. Search keeps one login per profile and site origin. Choose **Fill saved login** in an empty password field. On Windows 11 you can require Windows Hello before filling.
+- **Saved sign-ins.** On a regular HTTPS page, choose **Manage saved login for this site…** from the Search menu. Search keeps accounts separate by profile and site origin. Click an empty sign-in field to choose a saved account, or choose **Fill saved login** with the password field focused. On Windows 11 you can require Windows Hello before filling.
+- **Strong passwords.** Enable **Offer to save sign-ins** and **Fill in sign-ins**, then turn on **Suggest strong passwords**. Click an eligible new-password field on an HTTPS page to get a suggestion.
+- **Saved addresses.** In **Passwords**, turn on **Addresses saved in Search** and choose **Manage addresses…**. Search protects saved addresses with your Windows account. Choose a suggestion on a regular HTTPS page to fill related empty fields. Shift-click to fill just one field.
 - **Verification codes.** Enable **Passwords › Offer codes from Messages**. Copy a code from Phone Link or another messaging app, then right-click an eligible one-time-code field and choose **Paste copied verification code**.
-- **Light, dark or Windows’ own setting.** Pages open in a rounded card by default. Choose **Edge to edge** in **Appearance** to remove the gap. Turn on **Glass** to blur the desktop behind the tabs and frame.
+- **Light, dark or Windows’ own setting.** Pages open in a rounded card by default. Choose **Edge to edge** in **Appearance** to remove the gap. Turn on **Glass** to blur the desktop behind the tabs and frame. On supported Windows 11 systems, Windows draws the acrylic backdrop behind the browser. Turning off Windows transparency effects keeps the frame opaque.
 - **A background for new tabs.** Choose a solid color, a gradient or your own picture under **Themes**. A fresh profile starts with a plain background.
 - **Bookmarks, history and downloads.** Each has a searchable view. Press `Ctrl+Alt+B`, `Ctrl+Y` or `Ctrl+Shift+J`. Downloads can open in a floating list, a side panel or a tab.
-- **Extensions.** In **Settings › Extensions**, choose **Add extension…** to open the Chrome Web Store. Open a listing and choose **Add to Search**, or load an unpacked folder from Settings. Press `Ctrl+Alt+E` to open the extensions menu. Compatibility depends on which Chromium APIs WebView2 supports.
+- **Extensions.** In **Settings › Extensions**, choose **Open the Store** and select **Add to Search** on a listing. You can also paste a Chrome Web Store link or extension ID and choose **Add**, or choose **Load unpacked** for a local folder. Press `Ctrl+Alt+E` to open the extensions menu. Compatibility depends on which Chromium APIs WebView2 supports.
+- **Docked Web Inspector.** Turn on **Enable developer tools** in **Settings › About**. Press `F12` to open the inspector below the page. Use its menu to dock it on either side. Drag the divider to resize it. Search remembers the bottom height and side width separately. Use **Sources** to search the current file or all loaded resources. With **Developer Tools Lite** enabled, press `Ctrl+Shift+M` to try a device size.
 
 ## What it doesn't do
 
@@ -73,6 +77,7 @@ These are the Windows defaults. To change a command or assign one that starts wi
 | New window · Close window · Full screen | `Ctrl+N` · `Ctrl+Shift+W` · `F11` |
 | New tab · New private tab · Close tab · Reopen closed tab | `Ctrl+T` · `Ctrl+Shift+N` · `Ctrl+W` · `Ctrl+Shift+T` |
 | Focus the address · Switch tab by name · Duplicate tab | `Ctrl+L` · `Ctrl+K` · `Ctrl+D` |
+| Delete the previous word · Delete to the start of the address | `Ctrl+Backspace` · `Ctrl+Shift+Backspace` |
 | Next or previous tab in the switcher | `Ctrl+Tab` · `Ctrl+Shift+Tab` |
 | Previous or next tab by position | `Ctrl+Shift+[` · `Ctrl+Shift+]` |
 | Select a tab · Select a space when Spaces is on | `Ctrl+1` through `Ctrl+9` · `Ctrl+Alt+1` through `Ctrl+Alt+9` |
@@ -90,7 +95,8 @@ These are the Windows defaults. To change a command or assign one that starts wi
 | Open file · Print | `Ctrl+O` · `Ctrl+P` |
 | Zoom in · Zoom out · Actual size | `Ctrl+=` · `Ctrl+-` · `Ctrl+0` |
 | Web Inspector · Console · Inspect element | `Ctrl+Shift+I` · `Ctrl+Alt+J` · `Ctrl+Alt+C` |
-| Developer Mode for this site · Chromium developer tools | `Ctrl+Alt+Shift+I` · `F12` |
+| Developer Mode for this site · Toggle docked Web Inspector | `Ctrl+Alt+Shift+I` · `F12` |
+| Device Toolbar with Developer Tools Lite enabled | `Ctrl+Shift+M` |
 | Send feedback | `Ctrl+Shift+F` |
 
 Hold Ctrl while pressing Tab to keep the switcher open. While it’s open, `Ctrl+W` closes the selection, `Ctrl+R` reloads it and `Ctrl+M` toggles mute. Release Ctrl to switch. On a page, Tab moves between links and form fields.

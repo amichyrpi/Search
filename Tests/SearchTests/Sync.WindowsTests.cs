@@ -12,6 +12,8 @@ internal static partial class SmokeTest
         var sync = app.FolderSync;
         var library = app.Library("Default");
         var beforeLook = app.Prefs.Look;
+        var beforeEngine = app.Prefs.Engine;
+        var beforeCustom = app.Prefs.SavedCustomEngine;
         var beforeBookmarks = library.Bookmarks.ToList();
         var beforeFolders = library.BookmarkFolders.ToList();
         var beforeIdentities = library.SyncBookmarkIds;
@@ -32,7 +34,10 @@ internal static partial class SmokeTest
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000d;
             peer.Publish(peer.Read(appScope), new Dictionary<string, SyncEntry>
             {
-                ["set:look"] = new(SyncMerge.Text(remoteLook.ToString().ToLowerInvariant()), now, peer.Device)
+                ["set:look"] = new(SyncMerge.Text(remoteLook.ToString().ToLowerInvariant()), now, peer.Device),
+                ["set:search.engine"] = new("\"bing\"", now, peer.Device),
+                ["set:search.custom"] = new("\"https://fixture.test/find?q=%s\"", now, peer.Device),
+                ["set:search.customSuggest"] = new("\"https://suggest.fixture.test/?q=%s\"", now, peer.Device)
             }, now, token);
             var bookmark = Guid.NewGuid().ToString("D").ToUpperInvariant();
             var remoteAddress = origin + "/folder-sync-bookmark";
@@ -44,6 +49,9 @@ internal static partial class SmokeTest
             Check(await sync.EnableAsync(shared) && sync.Enabled && sync.LastSynced != null && sync.Problem == null,
                 "Selecting a folder immediately completes a real pass and reports its status.");
             Check(app.Prefs.Look == remoteLook, $"Expected peer appearance {remoteLook}, found {app.Prefs.Look}.");
+            Check(app.Prefs.Engine.Name == "Bing" && app.Prefs.CustomEngine().Template == "https://fixture.test/find?q=%s" &&
+                app.Prefs.CustomEngine().Suggestions == "https://suggest.fixture.test/?q=%s",
+                "Choose the incoming search engine and keep its separate custom settings available.");
             Check(library.Bookmarks.Any(site => site.Url == remoteAddress), "Add the remote bookmark on join.");
             Check(beforeBookmarks.All(site => library.Bookmarks.Contains(site)),
                 "Joining a peer keeps all previous bookmarks. Missing: " +
@@ -71,6 +79,8 @@ internal static partial class SmokeTest
         {
             if (sync.Enabled) await sync.DisableAsync();
             app.Prefs.Look = beforeLook;
+            app.Prefs.Engine = beforeEngine;
+            app.Prefs.SavedCustomEngine = beforeCustom;
             library.Bookmarks = beforeBookmarks;
             library.BookmarkFolders = beforeFolders;
             library.SyncBookmarkIds = beforeIdentities;

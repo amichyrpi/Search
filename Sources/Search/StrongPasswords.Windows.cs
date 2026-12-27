@@ -81,15 +81,17 @@ internal sealed partial class TabPage
         catch (Exception error) when (StrongPasswordUnavailable(error) || error is TimeoutException) { }
     }
 
-    private async Task<Func<Task<bool>>?> RequestStrongPasswordCommand(CoreWebView2 core, long menu, bool mainFrame)
+    private async Task<Func<Task<bool>>?> RequestStrongPasswordCommand(CoreWebView2 core, long menu, bool mainFrame, bool inline = false)
     {
         var window = owner;
         var tab = Tab;
         var nav = currentNavigationId;
+        var revision = app.Prefs.PasswordFillRevision;
+        var generation = app.Prefs.PasswordGenerationRevision;
         var page = Source;
         if (!StillHere() || page is null) return null;
         var token = Guid.NewGuid().ToString("N");
-        if (await ProbeStrongPassword(core, token, page.GetLeftPart(UriPartial.Authority))
+        if (await ProbeStrongPassword(core, token, page.GetLeftPart(UriPartial.Authority), inline)
                 .WaitAsync(TimeSpan.FromSeconds(1)) is not { } context || !StillHere()) return null;
 
         return async () =>
@@ -101,12 +103,15 @@ internal sealed partial class TabPage
 
         bool StillHere() => !disposed && visible && !IsPeek && !Loading && !window.IsClosed && window.IsVisible &&
             owner == window && Tab == tab && window.Active == tab &&
+            app.Prefs.FillsPasswords && app.Prefs.PasswordFillRevision == revision &&
+            app.Prefs.SavePasswords && generation == app.Prefs.PasswordGenerationRevision &&
+            (!inline || window.IsActive) &&
             StrongPasswords.CanOffer(app.Prefs.GeneratesPasswords, tab.Private || window.PrivateWindow, mainFrame, page) &&
             menu == strongPasswordMenu && nav == currentNavigationId &&
             nav == strongPasswordNavigation && Core == core && Source?.AbsoluteUri == page?.AbsoluteUri;
     }
 
-    private async Task<string?> ProbeStrongPassword(CoreWebView2 core, string token, string origin)
+    private async Task<string?> ProbeStrongPassword(CoreWebView2 core, string token, string origin, bool inline)
     {
         using var tree = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Page.getFrameTree", "{}"));
         var frameId = tree.RootElement.GetProperty("frameTree").GetProperty("frame").GetProperty("id").GetString();
@@ -115,7 +120,7 @@ internal sealed partial class TabPage
         if (!world.RootElement.TryGetProperty("executionContextId", out var id) ||
             !strongPasswordContexts.TryGetValue(id.GetInt32(), out var uniqueContextId)) return null;
         var expression = $"globalThis.searchStrongPasswords?.offer({JsonSerializer.Serialize(token)}, " +
-            $"{JsonSerializer.Serialize(origin)}, {StrongPasswords.Length}) === true";
+            $"{JsonSerializer.Serialize(origin)}, {StrongPasswords.Length}, {JsonSerializer.Serialize(inline)}) === true";
         return await StrongPasswordResult(core, "Runtime.evaluate", new { expression, uniqueContextId,
             returnByValue = true, silent = true }) ? uniqueContextId : null;
     }
@@ -154,7 +159,15 @@ internal sealed partial class TabPage
 
           const formElements = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get;
           const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-          let gesture, offer;
+          let gesture, click, offer;
+          window.addEventListener('click', event => {
+            if (!event.isTrusted || event.button !== 0) return;
+            const box = event.target;
+            click = box instanceof HTMLInputElement && box.type === 'password' && box === document.activeElement
+              ? { box: new WeakRef(box), when: performance.now() } : null;
+          }, true);
+          for (const event of ['pointerdown', 'input', 'keydown', 'focusout', 'pagehide'])
+            window.addEventListener(event, () => { click = null; }, true);
 
           window.addEventListener('contextmenu', event => {
             if (!event.isTrusted) return;
@@ -187,7 +200,7 @@ internal sealed partial class TabPage
           function accepts(box, length) {
             const bounds = box.getBoundingClientRect();
             if (box.hasAttribute('is') || box.matches(':disabled, :autofill') || box.readOnly ||
-                box.getRootNode() !== document || box.closest('[inert], [aria-hidden="true"]') ||
+                box.getRootNode() !== document || box.closest('[hidden], [inert], [aria-hidden="true" i]') ||
                 !box.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
                 bounds.width < 4 || bounds.height < 4 || box.minLength > length ||
                 (box.maxLength >= 0 && box.maxLength < length) || box.hasAttribute('passwordrules') ||
@@ -220,9 +233,10 @@ internal sealed partial class TabPage
           }
 
           globalThis.searchStrongPasswords = Object.freeze({
-            offer(token, origin, length) {
-              const picked = gesture;
-              gesture = offer = null;
+            offer(token, origin, length, inline) {
+              const picked = inline ? click : gesture;
+              if (inline) click = null;
+              else gesture = null;
               if (!picked || location.origin !== origin || performance.now() - picked.when > 1500) return false;
               const box = picked.box.deref();
               const fields = matches(box, length);

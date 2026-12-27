@@ -1,4 +1,6 @@
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls.Primitives;
 
 namespace Search.Windows;
@@ -28,9 +30,9 @@ internal static partial class SmokeTest
             var note = window.OwnedWindows.Cast<Window>().Single();
             Check(note.IsVisible && Labels(note).Contains(WhatsNew.CurrentWindowsRelease.Summary),
                 "An owned native update note opens over a loaded loopback browser page.");
-            var stop = VisualChildren(note).OfType<CheckBox>().Single(item => Equals(item.Content, WhatsNew.StopLabel));
-            stop.IsChecked = true;
-            Click(stop);
+            var stop = VisualChildren(note).OfType<CheckBox>().Single(item => AutomationProperties.GetName(item) == WhatsNew.StopLabel);
+            var peer = UIElementAutomationPeer.CreatePeerForElement(stop);
+            ((IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
             CheckActionPill(Button(note, WpfSettings.WhatsNewPage));
             CheckActionPill(Button(note, "Close"));
             Click(Button(note, "Close"));
@@ -63,6 +65,17 @@ internal static partial class SmokeTest
             Check(app.Prefs.UpdateNote, "The Settings switch can re-enable future notes.");
 
             settings.SwitchTo("About");
+            await Idle(window, token);
+            Check(VisualChildren(settings).OfType<OptInSettingsField>().Count() == 1 &&
+                Labels(settings).Contains("News by email"), "About offers one news signup.");
+            search.Text = "iphone beta";
+            await WaitForSettingsSearch(window, settings, search.Text, token);
+            Check(!VisualChildren(settings).OfType<OptInSettingsField>().Any(),
+                "Settings search offers no iPhone beta signup.");
+            search.Text = "newsletter";
+            await WaitForSettingsSearch(window, settings, search.Text, token);
+            Check(Labels(settings).Contains("News by email"), "Settings search finds the newsletter signup.");
+            search.Clear();
             await Idle(window, token);
             Click(Button(settings, "Release history"));
             await Idle(window, token);

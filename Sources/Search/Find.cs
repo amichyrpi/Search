@@ -32,6 +32,11 @@ internal sealed partial class BrowserWindow
     private void OpenFind()
     {
         if (Active?.Url == Address.Settings) { settings?.FocusSearch(); return; }
+        if (Active is { Url: Address.Passwords } passwords && passwordViews.TryGetValue(passwords, out var list))
+        {
+            list.FocusSearch();
+            return;
+        }
         if (FindTarget is not { IsVisible: true, CoreWebView2: not null }) return;
         DismissOverlay();
         if (findPill == null)
@@ -188,7 +193,7 @@ internal sealed partial class BrowserWindow
         private static readonly ControlTemplate PlainField = FieldTemplate();
         private readonly Preferences prefs;
         private readonly TextBlock status = Design.Text("", "Muted", 10);
-        private readonly TextBlock prompt = Design.Text("Find on page", "Ink", 12.5);
+        private readonly TextBlock prompt;
         private readonly Border outline = new() { IsHitTestVisible = false, CornerRadius = new(20), BorderThickness = new(1) };
         private readonly Border missOutline = new()
         {
@@ -207,6 +212,7 @@ internal sealed partial class BrowserWindow
         private double inset = RightInset;
         private bool presented;
         private bool nativeFallback;
+        private bool pdf;
         private bool missed;
         private bool red;
 
@@ -231,7 +237,6 @@ internal sealed partial class BrowserWindow
 
             Child = new Grid { Children = { line, outline, missOutline } };
             line.Children.Add(entry);
-            prompt.IsHitTestVisible = false;
             Field.MinHeight = 0;
             Field.VerticalAlignment = VerticalAlignment.Center;
             Field.Padding = Field.BorderThickness = new Thickness(0);
@@ -239,12 +244,12 @@ internal sealed partial class BrowserWindow
             Field.FontSize = 12.5;
             Field.Template = PlainField;
             AutomationProperties.SetHelpText(Field, "Type text to search this page. Press Enter to find the next match.");
+            prompt = Design.Placeholder(Field, "Find on page", "Ink");
             entry.Children.Add(prompt);
             entry.Children.Add(Field);
             Field.TextChanged += (_, _) =>
             {
                 browser.findTerm = Field.Text;
-                prompt.Visibility = Field.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
                 _ = browser.AskFind(null, showIndicator: true);
             };
             Field.PreviewKeyDown += (_, args) =>
@@ -293,7 +298,7 @@ internal sealed partial class BrowserWindow
             var ellipsis = new GeometryGroup();
             foreach (var x in new[] { 1.2, 5, 8.8 })
                 ellipsis.Children.Add(new EllipseGeometry(new Point(x, 5), .95, .95));
-            casing.ToolTip = "Match uppercase and lowercase letters exactly.";
+            casing.ToolTip = "Match uppercase and lowercase letters exactly. This option is unavailable for PDF pages.";
             words.ToolTip = "Match complete words. This option is unavailable for PDF pages.";
             menu.SetBinding(Control.BackgroundProperty, new Binding(nameof(Background)) { Source = this });
             menu.SetBinding(Control.ForegroundProperty, new Binding(nameof(Field.Foreground)) { Source = Field });
@@ -336,13 +341,15 @@ internal sealed partial class BrowserWindow
         internal void ResetAnswer()
         {
             nativeFallback = false;
+            pdf = false;
             PendingAnswer();
         }
 
         internal void Answer(PageFind.Result result)
         {
             nativeFallback = result.NativeFallback;
-            SetAnswer(result.Status(Field.Text, WholeWords), result.Missed(WholeWords));
+            pdf = result.IsPdf;
+            SetAnswer(result.Status(Field.Text, WholeWords, MatchCase), result.Missed(WholeWords, MatchCase));
         }
 
         private void SetAnswer(string? text, bool isMiss)
@@ -355,6 +362,7 @@ internal sealed partial class BrowserWindow
             missed = isMiss;
             ApplyFeedback();
             words.IsEnabled = !nativeFallback || WholeWords;
+            casing.IsEnabled = !pdf || MatchCase;
             Design.Use((GlyphPath)options.Content, GlyphPath.FillProperty, MatchCase || WholeWords ? "Ink" : "Muted");
             if (!double.IsNaN(paneWidth)) Fit();
             if (announce && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))

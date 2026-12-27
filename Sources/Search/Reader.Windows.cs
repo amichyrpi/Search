@@ -20,8 +20,8 @@ internal sealed partial class TabPage
     {
         if (reading != null) return reading.Close(readerControls?.IsKeyboardFocusWithin == true);
         if (openingReader != null) return openingReader;
-        if (Core is not { IsSuspended: false } core || Source is not { Scheme: "https" or "http" } source ||
-            !string.IsNullOrEmpty(source.UserInfo)) return Task.CompletedTask;
+        if (Core is not { IsSuspended: false } core || Source is not { } source ||
+            !MarkdownDocument.IsLink(source)) return Task.CompletedTask;
         var session = new ReaderSession(this, core, source, core.Source, ++readerGeneration);
         return openingReader = OpenReader(session);
     }
@@ -289,7 +289,7 @@ internal sealed partial class TabPage
             context = world.RootElement.GetProperty("executionContextId").GetInt32();
             var prefs = page.app.Prefs;
             object? twin = null;
-            if (Current && prefs.ReadsTwins)
+            if (Current && prefs.ReadsTwins && source.Scheme is "http" or "https")
             {
                 try { twin = await FindTwin(); }
                 catch (Exception error) when (ReaderError(error)) { }
@@ -411,7 +411,7 @@ internal sealed partial class TabPage
 
         // Keep the release proportions at 18px and scale the whole type hierarchy together.
         private const string Typography = """
-            #office-reader { overflow-wrap: anywhere; --office-reader-sans: "SF Pro Text", "SF Pro", "Segoe UI", system-ui, sans-serif }
+            #office-reader { overflow-wrap: anywhere; --office-reader-sans: "Segoe UI", system-ui, sans-serif }
             #office-reader :is(h1, h2, h3, h4, h5, h6, .office-from, .office-above, figcaption, table, .office-part) {
               font-family: var(--office-reader-sans);
               font-size: calc(var(--office-reader-base) * var(--office-reader-scale, 1));

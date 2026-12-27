@@ -80,4 +80,13 @@ public sealed class WhatsNewTests
         Assert.DoesNotContain(WhatsNew.CurrentWindowsRelease.Highlights,
             item => (item.Title + item.Detail).Contains("macOS", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void TheWindowsArchiveOmitsExpiredSignupCopy()
+    {
+        var archive = WhatsNew.UpstreamHistory.SelectMany(release =>
+            release.Added.Concat(release.Improved).Concat(release.Fixed).Append(release.Headline));
+        Assert.DoesNotContain(archive, line => line.Contains("iPhone", StringComparison.OrdinalIgnoreCase) &&
+            line.Contains("beta", StringComparison.OrdinalIgnoreCase));
+    }
 }

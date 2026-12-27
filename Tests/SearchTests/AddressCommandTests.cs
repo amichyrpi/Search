@@ -8,6 +8,7 @@ public sealed class AddressCommandTests
     [Theory]
     [InlineData("  Preferences ", "preferences")]
     [InlineData("private TAB", "private")]
+    [InlineData("sidebar", "layout")]
     [InlineData("open blank tab", null)]
     [InlineData("show back history", null)]
     [InlineData("show forward history", null)]
@@ -26,7 +27,7 @@ public sealed class AddressCommandTests
     [InlineData("dowloads", "download")]
     [InlineData("priv", "private")]
     [InlineData("setings", "preferences")]
-    [InlineData("side", "sidebar")]
+    [InlineData("side", "layout")]
     [InlineData("weather", null)]
     [InlineData("downlaods", "download")]
     [InlineData("do", null)]
@@ -50,7 +51,7 @@ public sealed class AddressCommandTests
         var commands = new (string Id, string Title)[]
         {
             ("zoomReset", "Reset Zoom"), ("zoomIn", "Zoom In"), ("zoomOut", "Zoom Out"),
-            ("view.style", "Edit Site Style…"), ("hide", "Hide Elements…"), ("developer", "Developer Tools"),
+            ("view.style", "Edit Site Style…"), ("hide", "Hide Elements…"), ("view.webInspector", "Web Inspector"),
             ("private", "New Private Tab"), ("pip", "Float Video"), ("bookmarks.bar", "Show Bookmarks Bar"),
             ("tabs.sleep", "Put Tab to Sleep")
         };
@@ -60,7 +61,7 @@ public sealed class AddressCommandTests
         Assert.Equal(["zoomIn", "zoomOut", "zoomReset"], List("zoom"));
         Assert.Equal(["hide"], List("hide el"));
         Assert.Equal(["hide"], List("zap"));
-        Assert.Equal(["developer"], List("devtools"));
+        Assert.Equal(["view.webInspector"], List("devtools"));
         Assert.Equal(["view.style"], List("CSS"));
         Assert.Equal(["view.style"], List("boost"));
         Assert.Equal(["bookmarks.bar"], List("bar bookm"));

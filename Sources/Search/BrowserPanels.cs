@@ -63,21 +63,12 @@ internal sealed partial class BrowserWindow
         if (kind == LibraryPage.Downloads) { ShowDownloads(); return; }
         if (TakeBySpacesSpread(kind == LibraryPage.History ? SpreadPlace.History : SpreadPlace.Bookmarks)) return;
         if (kind == LibraryPage.History) { OpenHistoryTab(); return; }
-        CloseDownloadsPopup();
-        DismissOverlay();
-        ClosePeek();
-        libraryPanel = kind;
-        var panel = BuildLibraryPanel(kind, () =>
-        {
-            libraryPanel = null;
-            accessory.Children.Clear();
-            accessory.Width = 0;
-        });
-        ShowAccessory(panel);
+        OpenBookmarksTab();
     }
 
     private DockPanel BuildLibraryPanel(LibraryPage kind, Action dismiss)
     {
+        if (kind == LibraryPage.Bookmarks) return BuildBookmarksPanel(dismiss);
         var panel = SidePanel();
         var header = new DockPanel { Margin = new Thickness(9, 6, 8, 3) };
         var close = Design.Button("×", "Close panel", dismiss);
@@ -88,36 +79,12 @@ internal sealed partial class BrowserWindow
         header.Children.Add(title);
         DockPanel.SetDock(header, Dock.Top);
         panel.Children.Add(header);
-        if (kind == LibraryPage.History)
-        {
-            ShowHistoryPanel(panel);
-            return panel;
-        }
-        var filter = Design.Entry("Search " + kind.ToString().ToLowerInvariant());
-        filter.Margin = new Thickness(9, 4, 9, 4);
-        DockPanel.SetDock(filter, Dock.Top);
-        panel.Children.Add(filter);
-        var tools = new WrapPanel { Margin = new Thickness(5, 0, 5, 3) };
-        tools.Children.Add(Design.ActionPill("Add bookmark", "Add bookmark", () => BookmarkEditor(tab: Active is { } tab && Address.IsBookmark(tab.Url) ? tab : null)));
-        tools.Children.Add(Design.ActionPill("New folder", "New folder", () => NewBookmarkFolder()));
-        tools.Children.Add(Design.ActionPill("All tabs", "Bookmark all tabs", BookmarkAllTabs));
-        tools.Children.Add(Design.ActionPill("Import", "Import bookmarks", ImportBookmarks));
-        tools.Children.Add(Design.ActionPill("Export", "Export bookmarks", ExportBookmarks));
-        Button? recovery = null;
-        recovery = Design.ActionPill("Restore", "Replace or restore bookmarks", () => BookmarkRecovery(recovery!));
-        tools.Children.Add(recovery);
-        foreach (Button action in tools.Children) action.Margin = new Thickness(4, 3, 4, 3);
-        DockPanel.SetDock(tools, Dock.Top);
-        panel.Children.Add(tools);
-        var list = new StackPanel { Margin = new Thickness(6, 2, 6, 5) };
-        var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        panel.Children.Add(scroll);
-        filter.TextChanged += (_, _) => FillBookmarks(list, filter.Text);
-        FillBookmarks(list, "");
+        ShowHistoryPanel(panel);
         return panel;
     }
 
     internal void ImportBookmarks() => ReadBookmarks(replace: false);
+    internal void ReplaceBookmarksFromFile() => ReadBookmarks(replace: true);
 
     private CancellationTokenSource? bookmarkRead;
 
@@ -126,6 +93,7 @@ internal sealed partial class BrowserWindow
     private async void ReadBookmarks(bool replace, bool folder = false)
     {
         if (PrivateWindow || Transient) { app.RegularWindow(CurrentProfile).ReadBookmarks(replace, folder); return; }
+        if (bookmarkRead != null) { Status("A bookmark import is already running."); return; }
         var library = Library;
         var archive = new BookmarksExport(app.DataPath, CurrentProfile);
         string path;
@@ -173,15 +141,25 @@ internal sealed partial class BrowserWindow
                     progress.Value = percent;
                 });
             }
-            var incoming = await Task.Run(() => BookmarksExport.Read(path, request.Token, Progress), request.Token);
+            var incoming = await Task.Run(() => BookmarksExport.Read(path, request.Token, Progress, htmlOnly: replace), request.Token);
             if (request.IsCancellationRequested || closed || Library != library) return;
             bookmarkRead = null;
             DismissOverlay();
-            if (incoming.Roots.Count == 0) { Status("No bookmarks or folders to import."); return; }
-            if (replace && (library.Bookmarks.Count > 0 || library.BookmarkFolders.Count > 0) &&
-                MessageBox.Show(this, $"Replace {BookmarkCount(library.Bookmarks.Count)} in this profile with {BookmarkCount(incoming.Count)} from the file?\n\n" +
+            if (incoming.Roots.Count == 0)
+            {
+                Status("No bookmarks or folders to import." +
+                    (incoming.Dropped == 0 ? "" : $" {incoming.Dropped:N0} links skipped."));
+                return;
+            }
+            if (replace && (library.Bookmarks.Count > 0 || library.BookmarkFolders.Count > 0))
+            {
+                var name = BookmarkProfileLabel();
+                var current = BookmarkCount(library.Bookmarks.Count);
+                var kept = name == null ? $"your {current}" : $"the {current} in {name}";
+                if (MessageBox.Show(this, $"Replace {kept} with {BookmarkCount(incoming.Count)} from the file?\n\n" +
                     BookmarksExport.ReplacingDetail(incoming.Dropped), "Replace bookmarks", MessageBoxButton.OKCancel,
                     MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+            }
             if (closed || Library != library) return;
             var count = replace ? archive.Replace(library, incoming) : library.MergeBookmarks(incoming.Roots, incoming.Source);
             BookmarksChanged();
@@ -240,19 +218,53 @@ internal sealed partial class BrowserWindow
     {
         if (PrivateWindow || Transient) { app.RegularWindow(CurrentProfile).ExportBookmarks(); return; }
         var library = Library;
-        var several = SpaceRows.Concat(app.OtherSpaces(this)).Any(space => App.ProfileName(space.Profile) != CurrentProfile);
-        var name = library.ProfileLabel ?? (CurrentProfile == "Default" ? "Personal" : browser.Space.Name);
+        var name = BookmarkProfileLabel();
         var dialog = new SaveFileDialog
         {
             Title = "Export Bookmarks", Filter = "Bookmarks HTML|*.html", InitialDirectory = app.Fetches.FolderFor(this),
-            FileName = BookmarksExport.FileName(name, several), DefaultExt = ".html"
+            FileName = BookmarksExport.FileName(name ?? "", name != null), DefaultExt = ".html"
         };
         if (dialog.ShowDialog(this) != true) return;
         try { Status($"{BookmarkCount(BookmarksExport.Write(library, dialog.FileName))} exported."); }
         catch (Exception error) when (BookmarkFileError(error)) { Status(error.Message); }
     }
 
-    private void ShowSiteCard() => ShowSiteCard(PaneAddressAnchor ?? addressAnchor, top || Prefs.Toolbar);
+    private string? BookmarkProfileLabel() => app.ManagedProfileSpaces().Any(space => App.ProfileName(space.Profile) != CurrentProfile)
+        ? AddressProfileName(CurrentProfile, browser.Space.Name) : null;
+
+    private void ShowSiteCard() => ShowSiteCard(PaneAddressAnchor ?? addressAnchor);
+
+    private void ShowSiteCard(FrameworkElement? anchor) =>
+        ShowSiteCard(anchor, anchor is RestingAddressButton { CardAtEnd: true });
+
+    internal static Rect SiteCardPlacement(Size size, Rect anchor, Rect work, bool trailing)
+    {
+        const double inset = 8, gap = 12;
+        var left = work.Left + inset;
+        var right = work.Right - inset;
+        var top = work.Top + inset;
+        var bottom = work.Bottom - inset;
+        var width = Math.Min(size.Width, right - left);
+        var x = trailing ? anchor.Right - width : anchor.Left - gap;
+        var below = Math.Clamp(anchor.Bottom + gap, top, bottom);
+        var above = Math.Clamp(anchor.Top - gap, top, bottom);
+        var belowRoom = bottom - below;
+        var aboveRoom = above - top;
+        var flip = size.Height > belowRoom && aboveRoom > belowRoom;
+        var height = Math.Min(size.Height, flip ? aboveRoom : belowRoom);
+        return new Rect(Math.Clamp(x, left, right - width), flip ? above - height : below, width, height);
+    }
+
+    private Rect SiteCardWorkArea(FrameworkElement anchor)
+    {
+        var point = anchor.PointToScreen(new Point(anchor.ActualWidth / 2, anchor.ActualHeight / 2));
+        var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)point.X, (int)point.Y));
+        var work = screen.WorkingArea;
+        var room = new Rect(root.PointFromScreen(new Point(work.Left, work.Top)),
+            root.PointFromScreen(new Point(work.Right, work.Bottom)));
+        room.Intersect(new Rect(root.RenderSize));
+        return room;
+    }
 
     private void ShowSiteCard(FrameworkElement? anchor, bool trailing)
     {
@@ -267,8 +279,8 @@ internal sealed partial class BrowserWindow
         url.Margin = new Thickness(SiteCardMenu.TextInset, 0, SiteCardMenu.TextInset, 0);
         url.Height = SiteCardMenu.RowHeight;
         panel.Children.Add(url);
-        panel.Children.Add(SiteCardMenu.Row(
-            uri.Scheme == "https" ? "HTTPS connection" : "Connection is not encrypted", "Muted"));
+        panel.Children.Add(SiteCardMenu.Command(target.Connection(uri).Title,
+            () => ShowConnection(target, uri, anchor, trailing), "›"));
         void Command(string title, Action invoke, string? id = null)
         {
             panel.Children.Add(SiteCardMenu.Command(title, () => Run(invoke), id is null ? "" : SiteCardShortcut(id)));
@@ -299,6 +311,12 @@ internal sealed partial class BrowserWindow
             },
             help: paused ? "Shield is paused in Privacy settings." : "Turn off here if the site breaks. The page reloads.",
             enabled: !paused);
+        AddSharedSignInChoice(panel, target, uri);
+        panel.Children.Add(SiteCardMenu.Command("Site Permissions", () =>
+        {
+            if (!target.IsDisposed && target.Source == uri && target == (peek ?? ActivePage))
+                ShowSitePermissions(target, uri, anchor, trailing);
+        }, "›"));
         AddAutoplayChoice(panel, target, uri);
         AddFloatChoice(panel, target, uri);
         if (target.CanDusk)
@@ -337,13 +355,32 @@ internal sealed partial class BrowserWindow
         return await StoreProfileAsync(CurrentSignInStore);
     }
 
-    private async Task<CoreWebView2Profile> StoreProfileAsync(string profile)
+    private readonly SearchRequestsWindows searchRequests = new();
+
+    internal SearchFetch SearchRequests(string profile, Func<bool> isCurrent)
     {
+        return (target, accept, limit, token) => !Allowed() ? Task.FromResult<SearchResponse?>(null) :
+            searchRequests.Get(app.Runtime, new WindowInteropHelper(this).EnsureHandle(), profile,
+                target, accept, limit, token, Allowed);
+
+        bool Allowed() => !IsClosed && !app.IsExiting && !app.IsRetiredProfileStore(profile) && isCurrent();
+    }
+
+    private async Task<CoreWebView2Profile> StoreProfileAsync(string profile) =>
+        (await StoreCoreAsync(profile)).Profile;
+
+    private async Task<CoreWebView2> StoreCoreAsync(string profile)
+    {
+        if (app.IsRetiredProfileStore(profile)) throw new InvalidOperationException("This profile is being deleted.");
         var existing = web.Values.FirstOrDefault(target => !target.Tab.Private && target.RuntimeProfile == profile && target.Core is not null);
-        if (existing?.Core is { } core) return core.Profile;
+        if (existing?.Core is { } core)
+        {
+            await app.RestoreSessionSignIn(core, profile);
+            return core;
+        }
         if (!settingsProfiles.TryGetValue(profile, out var initializer))
             settingsProfiles[profile] = initializer = CreateSettingsProfile(profile);
-        try { return (await initializer).CoreWebView2.Profile; }
+        try { return (await initializer).CoreWebView2; }
         catch
         {
             if (settingsProfiles.GetValueOrDefault(profile) == initializer) settingsProfiles.Remove(profile);
@@ -351,11 +388,14 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private async Task<CoreWebView2Controller> CreateSettingsProfile(string profile)
+    private async Task<CoreWebView2Controller> CreateSettingsProfile(string profile, bool composition = false)
     {
         var options = app.Runtime.CreateCoreWebView2ControllerOptions();
         options.ProfileName = profile;
-        var controller = await app.Runtime.CreateCoreWebView2ControllerAsync(new WindowInteropHelper(this).EnsureHandle(), options);
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        var controller = composition
+            ? await app.Runtime.CreateCoreWebView2CompositionControllerAsync(handle, options)
+            : await app.Runtime.CreateCoreWebView2ControllerAsync(handle, options);
         if (closed)
         {
             controller.Close();
@@ -363,13 +403,14 @@ internal sealed partial class BrowserWindow
         }
         controller.IsVisible = false;
         Tracking.Apply(controller.CoreWebView2.Profile, Prefs);
+        await app.RestoreSessionSignIn(controller.CoreWebView2, profile);
         return controller;
     }
 
     internal async Task ClearSiteData()
     {
         if (await BrowserProfile() is not { } profile) return;
-        await profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.AllSite | CoreWebView2BrowsingDataKinds.DiskCache);
+        await app.ClearSessionSignIn(profile, CoreWebView2BrowsingDataKinds.AllSite | CoreWebView2BrowsingDataKinds.DiskCache);
         Status("Site data and cache cleared.");
     }
 
@@ -402,8 +443,7 @@ internal static class SiteCardMenu
                 <Condition Property="IsMouseOver" Value="True" />
                 <Condition Property="IsEnabled" Value="True" />
               </MultiTrigger.Conditions>
-              <Setter TargetName="Surface" Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
-              <Setter TargetName="Surface" Property="TextElement.Foreground" Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}" />
+              <Setter TargetName="Surface" Property="Background" Value="{DynamicResource Hover}" />
             </MultiTrigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="Surface" Property="Opacity" Value=".55" />
@@ -420,7 +460,7 @@ internal static class SiteCardMenu
         return row;
     }
 
-    internal static void AddSwitch(Panel panel, string title, bool on, Action<CheckBox> change, FrameworkElement? hint = null,
+    internal static CheckBox AddSwitch(Panel panel, string title, bool on, Action<CheckBox> change, FrameworkElement? hint = null,
         string? help = null, bool enabled = true)
     {
         var toggle = Design.Toggle(title, on);
@@ -441,6 +481,7 @@ internal static class SiteCardMenu
         toggle.Checked += Changed;
         toggle.Unchecked += Changed;
         panel.Children.Add(row);
+        return toggle;
 
         void Changed(object sender, RoutedEventArgs args) => change(toggle);
     }

@@ -99,11 +99,18 @@ internal static class Veiling
           };
           // The things to check, read from the comments in the site's sheet.
           window.__officeGuard = function (css) {
+            var previous = guards;
             guards = [];
             var re = /\/\*office-guard (.*?)\*\//g, m;
             while ((m = re.exec(css))) {
               try { guards.push(JSON.parse(m[1])); } catch (e) {}
             }
+            previous.forEach(function (g) {
+              if (guards.some(function (next) { return next.k === g.k; })) return;
+              document.querySelectorAll('[data-office-veiled~="' + g.k + '"]').forEach(function (el) {
+                mark(el, g.k, false);
+              });
+            });
             if (guards.length && !seen) {
               seen = new MutationObserver(function () { if (guards.length) pass(); });
               seen.observe(document, { childList: true, subtree: true, characterData: true,
@@ -136,11 +143,10 @@ internal static class Veiling
           // 1195), as Arc's "Zap all related" does, and the outline says how
           // many that is before anything goes.
           var all = false;
-          // Moving and resizing on (Settings, off unless turned on): a press on
-          // the outlined thing waits for the button to come up, a click hiding
-          // it and a drag moving it, or resizing it from near its right or
-          // bottom edge. Off, a press hides at once, as it always has.
-          var shaping = false, press = null, EDGE = 10;
+          // A click hides the outlined thing and a drag moves it. With edge
+          // resizing enabled, a drag can also start on its right or bottom edge.
+          var resizing = false, press = null, EDGE = 10;
+          var previews = new WeakMap();
           // What the hand sets while it drags, put back as the page had it once
           // the site's stylesheet holds the change.
           var HELD = ['translate', 'width', 'height', 'max-width', 'min-width', 'max-height', 'min-height', 'flex', 'box-sizing'];
@@ -153,7 +159,7 @@ internal static class Veiling
               'border:2px solid rgba(23,23,23,.9);background:rgba(23,23,23,.07);' +
               'border-radius:4px;transition:all .07s ease-out;display:none';
             tag = document.createElement('div');
-            tag.style.cssText = 'position:absolute;font:500 11px "SF Pro Text","SF Pro","Segoe UI",system-ui,' +
+            tag.style.cssText = 'position:absolute;font:500 11px "Segoe UI",system-ui,' +
               'sans-serif;color:#fff;background:#171717;padding:2px 7px;' +
               'border-radius:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
             frame.appendChild(tag);
@@ -389,15 +395,16 @@ internal static class Veiling
 
           function onMove(e) {
             if (!live) return;
-            if (press) { e.preventDefault(); return drag(e); }
+            if (press) {
+              if (press.pointer === e.pointerId) { swallow(e); drag(e); }
+              return;
+            }
             all = e.altKey;
             // On the outlined thing's right or bottom edge: it stays outlined,
             // with the cursor that says it can be pulled.
-            if (shaping && target) {
-              var edge = edgeOf(target, e.clientX, e.clientY);
-              document.documentElement.style.cursor = cursorFor(edge);
-              if (edge) return place(target);
-            }
+            var edge = resizing && !all && target ? edgeOf(target, e.clientX, e.clientY) : null;
+            document.documentElement.style.cursor = cursorFor(edge);
+            if (edge) return place(target);
             var el = document.elementFromPoint(e.clientX, e.clientY);
             if (!el || el === frame || el === document.documentElement || el === document.body) return;
             // Still over the same thing: a wider choice made with ↑ stays,
@@ -452,31 +459,35 @@ internal static class Veiling
           function onPress(e) {
             if (!live) return;
             swallow(e);
+            if (e.button !== 0 || !e.isPrimary || press) return;
             // The pointer may have arrived without ever moving — a click on the
             // very first element under it, or a trackpad tap.
             var el = target || document.elementFromPoint(e.clientX, e.clientY);
             if (!el || el === frame || el === document.documentElement || el === document.body) return;
-            if (shaping && !e.altKey) {
-              press = { el: el, x: e.clientX, y: e.clientY, mode: edgeOf(el, e.clientX, e.clientY) || 'move',
-                        rect: el.getBoundingClientRect(), base: shift(el), moved: false, own: own(el) };
-              return;
-            }
-            take(el, e.altKey);
+            if (e.altKey) return take(el, true);
+            var preview = previews.get(el);
+            press = { el: el, pointer: e.pointerId, x: e.clientX, y: e.clientY,
+                      mode: (resizing && edgeOf(el, e.clientX, e.clientY)) || 'move',
+                      rect: el.getBoundingClientRect(), base: shift(el), moved: false,
+                      own: preview ? preview.own : own(el) };
+            try { chrome().setPointerCapture(e.pointerId); } catch (e) {}
           }
 
           // The button up after a press held for moving: a drag is kept as a
           // move or a resize, a press that never moved hides, as a click.
           function onUp(e) {
             swallow(e);
-            if (!live || !press) return;
+            if (!live || !press || press.pointer !== e.pointerId) return;
             drag(e);
             var p = press, el = p.el;
             press = null;
-            if (!p.moved) return take(el, false);
+            if (!p.moved) {
+              if (previews.has(el)) clearPreview(p);
+              return take(el, false);
+            }
             var sel = selectorFor(el);
             if (!sel) {
-              putBack(p);
-              place(el);
+              clearPreview(p);
               post({ trouble: 'it has no name of its own on this page' });
               return;
             }
@@ -487,9 +498,31 @@ internal static class Veiling
               selector: sel.s, print: sel.p || '', family: sel.f || '',
               label: name(el), note: shape(el), shape: made
             });
-            // The site's stylesheet holds it from here; the hand's own styles
-            // go once that has come, and the page's own inline ones come back.
-            setTimeout(function () { putBack(p); if (live && target === el) place(el); }, 700);
+            // A second drag can start before the stylesheet takes over. Its
+            // preview still has to restore the page's original inline styles.
+            previews.set(el, p);
+            setTimeout(function () {
+              if (previews.get(el) === p && (!press || press.el !== el)) clearPreview(p);
+            }, 700);
+          }
+
+          function clearPreview(p) {
+            previews.delete(p.el);
+            putBack(p);
+            if (live && target === p.el) place(p.el);
+          }
+
+          function cancelPress() {
+            if (!press) return;
+            var p = press;
+            press = null;
+            if (p.moved || previews.has(p.el)) clearPreview(p);
+            if (frame.hasPointerCapture(p.pointer)) frame.releasePointerCapture(p.pointer);
+          }
+
+          function onCancel(e) {
+            swallow(e);
+            if (press && press.pointer === e.pointerId) cancelPress();
           }
 
           function take(el, every) {
@@ -528,23 +561,22 @@ internal static class Veiling
             if (frame) frame.style.display = 'none';
           }
 
-          var presses = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click',
-                         'dblclick', 'contextmenu', 'touchstart'];
-          function handler(kind) { return kind === 'pointerdown' ? onPress : kind === 'pointerup' ? onUp : swallow; }
+          var presses = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'pointercancel',
+                         'click', 'dblclick', 'contextmenu', 'touchstart', 'dragstart'];
+          var pointerHandlers = { pointerdown: onPress, pointerup: onUp, pointercancel: onCancel };
+          function handler(kind) { return pointerHandlers[kind] || swallow; }
 
           function off() {
             if (!live) return;
             live = false;
             all = false;
             // Let go mid-drag: the page as it was.
-            if (press && press.moved) putBack(press);
-            press = null;
+            cancelPress();
             target = null;
             under = null;
             trail = [];
             if (frame) frame.style.display = 'none';
             document.documentElement.style.cursor = '';
-            document.removeEventListener('mousemove', onMove, true);
             document.removeEventListener('pointermove', onMove, true);
             document.removeEventListener('keydown', onKey, true);
             document.removeEventListener('keyup', onKey, true);
@@ -556,14 +588,13 @@ internal static class Veiling
           }
 
           window.__officeVeil = {
-            on: function (shapes) {
+            on: function (resizeEdges) {
               if (live) return;
               pending = [];
               live = true;
-              shaping = !!shapes;
+              resizing = !!resizeEdges;
               chrome();
               document.documentElement.style.cursor = 'crosshair';
-              document.addEventListener('mousemove', onMove, true);
               document.addEventListener('pointermove', onMove, true);
               document.addEventListener('keydown', onKey, true);
               document.addEventListener('keyup', onKey, true);
@@ -580,9 +611,9 @@ internal static class Veiling
             // The stylesheet is rebuilt without that one selector rather than
             // fighting it with another rule, so the element comes back with the
             // layout it actually had.
-            peek: function (css, sel) {
+            peek: function (css, sel, rule) {
               window.__officeSheet('office-veil', css);
-              window.__officeGuard(css);
+              window.__officeGuard(css + '\n' + rule);
               window.__officeSheet('office-peek', sel +
                 ' { outline: 2px solid rgba(23,23,23,.9) !important; outline-offset: 2px !important; }');
               try {
@@ -634,7 +665,9 @@ internal sealed partial class App
     internal Task Reveil(string site)
     {
         Dirty();
-        return Task.WhenAll(windows.SelectMany(w => w.CustomizablePages()).Select(p => p.RearmHidden(site)));
+        var open = windows.ToArray();
+        foreach (var window in open) window.RefreshHiddenPanel(site);
+        return Task.WhenAll(open.SelectMany(w => w.CustomizablePages()).Select(p => p.RearmHidden(site)));
     }
 }
 
@@ -716,27 +749,20 @@ internal sealed partial class TabPage
         return default;
     }
 
-    internal IReadOnlyList<Veil> HiddenHere(string site) =>
-        PrivatePicks ? passingVeils : app.Curtain.Veils(site, app.Library(Profile));
+    internal IReadOnlyList<Veil> HiddenHere(string site) => app.Curtain.Veils(site, app.Library(Profile));
 
     internal Task PreviewHidden(string site, Veil? veil)
     {
-        var saved = app.Curtain.Css(site, app.Library(Profile), PrivatePicks ? null : veil?.Selector);
-        var passing = passingVeils.Where(v => v.Selector != veil?.Selector).Select(v => v.Rule);
-        var css = JsonSerializer.Serialize(saved + "\n" + string.Join("\n", passing));
+        var saved = app.Curtain.Css(site, app.Library(Profile), veil?.Selector);
+        var css = JsonSerializer.Serialize(saved + "\n" + string.Join("\n", passingVeils.Select(v => v.Rule)));
         var apply = veil == null ? $"window.__officeVeil.unpeek({css})" :
-            $"window.__officeVeil.peek({css}, {JsonSerializer.Serialize(veil.Target)})";
+            $"window.__officeVeil.peek({css}, {JsonSerializer.Serialize(veil.Target)}, {JsonSerializer.Serialize(veil.Rule)})";
         return VeilScript(site, apply, install: true);
     }
 
     internal Task RestoreHidden(string site, Veil? veil = null)
     {
         if (disposed || Curtain.Host(Source) != site) return Task.CompletedTask;
-        if (PrivatePicks)
-        {
-            passingVeils.RemoveAll(v => veil == null || v.Selector == veil.Selector);
-            return PreviewHidden(site, null);
-        }
         app.Curtain.Restore(site, veil, app.Library(Profile));
         return app.Reveil(site);
     }
@@ -744,10 +770,17 @@ internal sealed partial class TabPage
     internal bool UndoPicking()
     {
         if (!picking || Curtain.Host(Source) is not { } host) return false;
-        if (HiddenHere(host).LastOrDefault() is { } last)
+        if (PrivatePicks)
+        {
+            if (passingVeils.Count == 0) return true;
+            passingVeils.RemoveAt(passingVeils.Count - 1);
+            _ = PreviewHidden(host, null);
+            owner.Status("It's back");
+        }
+        else if (HiddenHere(host).LastOrDefault() is { } last)
         {
             _ = RestoreHidden(host, last);
-            owner.Status(PrivatePicks ? "It's back" : last.Label + " is back");
+            owner.Status(last.Label + " is back");
         }
         return true;
     }
@@ -768,8 +801,8 @@ internal sealed partial class TabPage
         var session = ++pickSession;
         picking = true;
         FocusPage();
-        var shape = app.Prefs.HidingShapes ? "true" : "false";
-        var started = await VeilScript(host, $"window.__officeVeil.on({shape}), true", install: true);
+        var resizing = app.Prefs.HidingShapes;
+        var started = await VeilScript(host, $"window.__officeVeil.on({(resizing ? "true" : "false")}), true", install: true);
         if (disposed || session != pickSession) return;
         if (started.ValueKind != JsonValueKind.True)
         {
@@ -777,7 +810,8 @@ internal sealed partial class TabPage
             owner.Status("Can't hide elements on this page.");
             return;
         }
-        owner.Status("Click to hide · Alt for all like it · ↑ ↓ to select · Ctrl+Z to undo · Esc to finish");
+        var dragHint = resizing ? "Drag to move or pull an edge to resize" : "Drag to move";
+        owner.Status($"Click to hide · {dragHint} · Alt for all like it · ↑ ↓ to select · Ctrl+Z to undo · Esc to finish");
         _ = ReceivePicks(host, session);
     }
 
@@ -841,10 +875,15 @@ internal sealed partial class TabPage
                   } catch { return false; }
                 })()
                 """);
-            if (disposed || document != veilDocument || !HiddenHere(site).Contains(veil)) return;
+            if (disposed || document != veilDocument || !(PrivatePicks ? passingVeils : HiddenHere(site)).Contains(veil)) return;
             if (shows.ValueKind == JsonValueKind.True)
             {
-                await RestoreHidden(site, veil);
+                if (PrivatePicks)
+                {
+                    passingVeils.Remove(veil);
+                    await PreviewHidden(site, null);
+                }
+                else await RestoreHidden(site, veil);
                 owner.Status("The page keeps that on screen — try ↑ for what's around it");
                 return;
             }

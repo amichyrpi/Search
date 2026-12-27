@@ -20,7 +20,10 @@ internal sealed partial class BrowserWindow
     {
         if (PresentationSource.FromVisual(this) is not HwndSource source) return;
         source.AddHook(GlassSettingsChanged);
-        Closed += (_, _) => { if (!source.IsDisposed) source.RemoveHook(GlassSettingsChanged); };
+        Closed += (_, _) =>
+        {
+            if (!source.IsDisposed) source.RemoveHook(GlassSettingsChanged);
+        };
     }
 
     private IntPtr GlassSettingsChanged(IntPtr hwnd, int message, IntPtr value, IntPtr data, ref bool handled)
@@ -56,7 +59,7 @@ internal sealed partial class BrowserWindow
     private void SetWindowMaterial(string ground)
     {
         glassSurface = null;
-        var requested = Prefs.Glass && WindowState == WindowState.Normal && !fullScreen &&
+        var requested = Prefs.Glass && WindowState != WindowState.Minimized && !fullScreen &&
             !Welcoming && !SystemParameters.HighContrast;
         var dark = requested && Design.IsDark(Prefs.Look);
         var style = Prefs.GlassStyle;
@@ -91,20 +94,22 @@ internal sealed partial class BrowserWindow
         const int ImmersiveDarkMode = 20;
         const int SystemBackdropType = 38;
         const int NoBackdrop = 1;
-        const int DesktopAcrylic = 3;
+        const int DwmDesktopAcrylic = 3;
         var wasAccent = GlassActive && !systemBackdrop;
         if (!enabled && systemBackdrop) Set(SystemBackdropType, NoBackdrop);
-        systemBackdrop = false;
         if (enabled && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
         {
-            // Extend the WPF frame before asking DWM to paint the material behind it.
+            // Extend the WPF frame so its transparent client can show the material.
             SetGlassFrame(WindowChrome.GlassFrameCompleteThickness);
             Set(ImmersiveDarkMode, dark ? 1 : 0);
-            systemBackdrop = Set(SystemBackdropType, DesktopAcrylic);
+            // DWM composites this behind WPF. A DesktopWindowTarget on the
+            // same HWND can cover the entire client, including the WebView.
+            systemBackdrop = Set(SystemBackdropType, DwmDesktopAcrylic);
         }
+        else systemBackdrop = false;
 
-        if (wasAccent && (!enabled || systemBackdrop)) SetBlur(source.Handle, false, dark, style);
         GlassActive = systemBackdrop;
+        if (wasAccent && (!enabled || GlassActive)) SetBlur(source.Handle, false, dark, style);
         if (enabled && !GlassActive)
         {
             // Retract native glass while keeping WindowChrome's DWM frame and resize grips.
@@ -128,6 +133,14 @@ internal sealed partial class BrowserWindow
     {
         if (WindowChrome.GetWindowChrome(this) is { } frame && frame.GlassFrameThickness != margins)
             frame.GlassFrameThickness = margins;
+    }
+
+    private void PaintStageGround()
+    {
+        PaintPageGround(stageCard);
+        // Individual pane cards own their opaque backing. The gutters expose
+        // the same frame material and space wash as the rest of the chrome.
+        if (browser.Space.Panes.Count > 1) stageCard.Background = Brushes.Transparent;
     }
 
     private void PaintPageGround(CardEdge card)

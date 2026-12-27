@@ -9,10 +9,12 @@ internal static partial class SmokeTest
     {
         if (!app.IsTest || !new Uri(origin).IsLoopback)
             throw new InvalidOperationException("Developer Tools Lite tests require local pages.");
-        var saved = app.Prefs.EnableDeveloperTools;
+        var saved = (app.Prefs.EnableDeveloperTools, app.Prefs.DeveloperToolsLite, app.Prefs.SettingsPage);
         app.Prefs.EnableDeveloperTools = true;
+        app.Prefs.DeveloperToolsLite = false;
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 1080, Height = 720, SpaceId = space.Id, Spaces = [space] });
+        BrowserWindow? settings = null;
 
         T? Element<T>(string id) where T : FrameworkElement => VisualChildren(window).OfType<T>().FirstOrDefault(
             item => item.IsVisible && AutomationProperties.GetAutomationId(item) == id);
@@ -28,15 +30,49 @@ internal static partial class SmokeTest
         Task Expect(TabPage page, string expression, string message) =>
             Until(async () => await page.Execute(expression) == "true", message);
         void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
+        string[] Menu() => window.BuildMainMenu(window).Items.OfType<MenuItem>()
+            .Select(item => (string)item.Header).ToArray();
+        CheckBox LiteToggle() => VisualChildren(settings!).OfType<CheckBox>().Single(control =>
+            control.IsVisible && AutomationProperties.GetName(control) == "Developer Tools Lite");
+        void SetLite(bool enabled)
+        {
+            var toggle = LiteToggle();
+            toggle.IsChecked = enabled;
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, toggle));
+        }
 
         try
         {
             window.ToggleDeviceToolbar();
-            window.ToggleLighthouse();
+            window.ShowLighthouse();
             Check(!window.CanUseDeveloperLite, "An empty tab cannot open Developer Tools Lite.");
             var tab = window.OpenTab(origin + "/developer-lite");
             var target = window.GetPage(tab);
             await WaitFor(target, "/developer-lite", token);
+            window.ToggleDeviceToolbar();
+            Check(Menu().Contains("Web Inspector") && !Menu().Contains("Device Toolbar") &&
+                !Menu().Contains("Lighthouse") && !window.CanShowRecorder && target.DeveloperLite is null,
+                "The default menu offers Web Inspector and leaves the optional Lite tools idle.");
+            Check(!window.RunShortcut(Key.M, ModifierKeys.Control | ModifierKeys.Shift),
+                "The Device Toolbar shortcut is disabled until Lite is enabled.");
+            var settingsSpace = new Workspace();
+            settings = app.OpenWindow(new WindowSession { SpaceId = settingsSpace.Id, Spaces = [settingsSpace] });
+            settings.ShowSettingsCategory("About");
+            await Idle(settings, token);
+            Check(LiteToggle().IsChecked == false, "Developer Tools Lite starts off in Settings.");
+            var view = VisualChildren(settings).OfType<WpfSettings>().Single();
+            var search = VisualChildren(view).OfType<TextBox>().Single(box =>
+                AutomationProperties.GetName(box) == "Find a setting");
+            search.Text = "device toolbar";
+            await WaitForSettingsSearch(settings, view, search.Text, token);
+            Check(LiteToggle().IsChecked == false, "Device toolbar search finds the Lite switch.");
+            search.Clear();
+            SetLite(true);
+            await Idle(window, token);
+            Check(new[] { "Device Toolbar", "Lighthouse", "Recorder" }.All(Menu().Contains) &&
+                window.CanShowRecorder && target.DeveloperLite is null,
+                "Enabling Lite adds its commands to a live tab without opening a session.");
+            window.Activate();
             await target.Execute("""
                 (() => {
                     document.documentElement.lang = 'en';
@@ -49,8 +85,11 @@ internal static partial class SmokeTest
             var originalRatio = await target.Execute("devicePixelRatio");
             var originalMotion = await target.Execute("matchMedia('(prefers-reduced-motion: reduce)').matches");
 
-            window.ToggleDeviceToolbar();
+            Check(window.RunShortcut(Key.M, ModifierKeys.Control | ModifierKeys.Shift), "The Device Toolbar has a shortcut.");
             await Until(() => Task.FromResult(Element<ComboBox>("DevicePreset") is not null), "Device Toolbar did not open.");
+            var dock = Element<InspectorView>("WebInspector")!;
+            Check(dock.Target == target && target.BusyReason() == "a developer tool is open",
+                "The Device Toolbar shortcut opens the selected tab's dock and keeps its page awake.");
             Element<ComboBox>("DevicePreset")!.SelectedItem = "iPhone 16";
             await Expect(target,
                 "innerWidth === 393 && screen.width === 393 && screen.height === 852 && devicePixelRatio === 3 && navigator.userAgent.includes('iPhone') && navigator.maxTouchPoints > 0",
@@ -67,8 +106,10 @@ internal static partial class SmokeTest
             await Expect(target, "matchMedia('(prefers-reduced-motion: reduce)').matches", "Reduced motion did not reach the page.");
 
             await target.Execute("Document.prototype.createTreeWalker = () => { throw new Error('fixture-main-world'); };");
-            window.ToggleLighthouse();
+            window.ShowLighthouse();
             await Until(() => Task.FromResult(Element<Button>("LighthouseRun") is not null), "The Lighthouse panel did not open.");
+            Check(VisualChildren(dock).OfType<LiteAuditPanel>().Single() == Element<LiteAuditPanel>("LighthousePanel"),
+                "Lighthouse is a panel in the existing dock.");
             Click(Element<Button>("LighthouseRun")!);
             await Until(() => Task.FromResult(Element<LiteAuditPanel>("LighthousePanel")?.Report is not null),
                 "The isolated Lighthouse snapshot did not produce a report.");
@@ -80,12 +121,18 @@ internal static partial class SmokeTest
                 "The report covers the selected document and identifies known accessibility and SEO findings.");
             Check(!JsonSerializer.Serialize(report).Contains("fixture-", StringComparison.Ordinal),
                 "The report contains aggregate checks without fixture page text or form values.");
+            window.ShowRecorder();
+            await Until(() => Task.FromResult(Element<InspectorRecorderPane>("InspectorRecorder") == dock.Recorder),
+                "Recorder did not open in the same dock.");
+            Check(Element<LiteAuditPanel>("LighthousePanel") is null, "The dock has one active panel at a time.");
+            window.ShowLighthouse();
+            Check(Element<LiteAuditPanel>("LighthousePanel")?.Report == report, "The report survives switching dock panels.");
 
             var privateTab = window.OpenTab(origin + "/developer-lite-private", isPrivate: true);
             var privatePage = window.GetPage(privateTab);
             await WaitFor(privatePage, "/developer-lite-private", token);
             window.ToggleDeviceToolbar();
-            window.ToggleLighthouse();
+            window.ShowLighthouse();
             Check(privatePage.Core?.Profile.IsInPrivateModeEnabled == true && privatePage.DeveloperLite is null &&
                 Element<LiteDeviceBar>("DeviceToolbar") is null && Element<LiteAuditPanel>("LighthousePanel") is null,
                 "Developer Tools Lite is unavailable in an InPrivate tab.");
@@ -115,17 +162,30 @@ internal static partial class SmokeTest
                 Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
             await Expect(target, "screen.width === 700 && screen.height === 320 && devicePixelRatio === 1.5",
                 "Responsive mode did not apply custom dimensions and pixel ratio.");
-            app.Prefs.EnableDeveloperTools = false;
-            window.RefreshDeveloperLite();
+            Check(target.BusyReason() == "a developer tool is open", "An open Lite toolbar keeps the page awake.");
+            SetLite(false);
             await Expect(target, $"navigator.userAgent === {originalAgent} && devicePixelRatio === {originalRatio}",
-                "Disabling developer tools did not clear the device overrides.");
-            Check(Element<LiteDeviceBar>("DeviceToolbar") is null && Element<LiteAuditPanel>("LighthousePanel") is null,
-                "Disabling developer tools closes both Lite panels.");
+                "Disabling Lite in Settings did not clear the device overrides.");
+            Check(Element<LiteDeviceBar>("DeviceToolbar") is null && Element<LiteAuditPanel>("LighthousePanel") is null &&
+                !Menu().Contains("Recorder") && Menu().Contains("Web Inspector") &&
+                target.DeveloperLite is null && Element<InspectorView>("WebInspector") == dock &&
+                Element<TreeView>("WebInspectorElements") is not null,
+                "Disabling Lite removes its tools and returns the open dock to Elements.");
+            SetLite(true);
+            Click(Element<Button>("WebInspectorDeviceToggle")!);
+            Element<ComboBox>("DevicePreset")!.SelectedItem = "iPhone 16";
+            await Expect(target, "devicePixelRatio === 3", "The dock's toolbar button did not enable the preset.");
+            Check(window.CloseWebInspector(), "The shared dock closes with the device preview active.");
+            await Expect(target, $"navigator.userAgent === {originalAgent} && devicePixelRatio === {originalRatio}",
+                "Closing the dock did not restore the page's ordinary settings.");
+            Check(target.DeveloperLite is null && target.BusyReason() != "a developer tool is open" &&
+                Element<LiteDeviceBar>("DeviceToolbar") is null, "Closing the dock releases its Lite session and sleep hold.");
         }
         finally
         {
+            settings?.Close();
             window.Close();
-            app.Prefs.EnableDeveloperTools = saved;
+            (app.Prefs.EnableDeveloperTools, app.Prefs.DeveloperToolsLite, app.Prefs.SettingsPage) = saved;
         }
     }
 }

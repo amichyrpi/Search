@@ -9,7 +9,7 @@ internal static partial class SmokeTest
     {
         var p = app.Prefs;
         var before = (p.Sidebar, p.Layout, p.PageCard, p.FloatingColumn, p.SquareFolded, p.SlidesColumn,
-            p.FoldStaysPut, p.HideSidebarUntilHover, p.InstantMotion, p.SidebarOnRight, p.FoldToIcons, p.Narrowed);
+            p.FoldStaysPut, p.HideSidebarUntilHover, p.InstantMotion, p.SidebarOnRight, p.FoldToIcons, p.Narrowed, p.ShowSidebarButton, p.AddressAbovePage);
         p.Layout = TabLayout.Sidebar;
         p.Sidebar = SidebarState.Hidden;
         p.SquareFolded = true;
@@ -152,10 +152,59 @@ internal static partial class SmokeTest
             }
             p.PageCard = p.SidebarOnRight = false;
             p.HideSidebarUntilHover = p.FoldStaysPut = false;
-            p.FoldToIcons = true;
-            window.ExecuteCommand("sidebar");
+            p.ShowSidebarButton = true;
+            p.AddressAbovePage = false;
+            void ToggleButton()
+            {
+                var control = VisualChildren(window).OfType<Button>().Single(button => button.IsVisible &&
+                    AutomationProperties.GetName(button) == "Fold or show tabs (Ctrl+S)");
+                if (p.Sidebar == SidebarState.Hidden)
+                    Check(control.ActualWidth - control.Padding.Left - control.Padding.Right >= 14 &&
+                        control.ActualHeight == control.ActualWidth, "The restore button has room for its whole sidebar glyph.");
+                control.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            foreach (var compact in new[] { false, true })
+            {
+                p.FoldToIcons = compact;
+                window.RefreshPreferences();
+                await Bounds();
+                ToggleButton();
+                var folded = await Bounds();
+                window.ShowEdgeColumn(true, pointerFold: true);
+                Check(!window.IsFloatingColumn && folded == await Bounds() &&
+                    p.Sidebar == (compact ? SidebarState.Icons : SidebarState.Hidden),
+                    "A click keeps the column folded even when the pointer stays at the edge.");
+                ToggleButton();
+                await Bounds();
+                Check(p.Sidebar == SidebarState.Full, "The same button opens a manually folded column.");
+                ToggleButton();
+                await Bounds();
+                window.RunShortcut(Key.S, ModifierKeys.Control);
+                await Bounds();
+                Check(p.Sidebar == SidebarState.Full && !p.FoldStaysPut, "Ctrl+S restores a button fold without changing preferences.");
+            }
+            foreach (var right in new[] { false, true })
+            {
+                p.ShowSidebarButton = right;
+                p.SidebarOnRight = right;
+                window.RefreshPreferences();
+                Check(window.RunShortcut(Key.S, ModifierKeys.Control), "Ctrl+S handles a manual icon fold.");
+                var folded = await Bounds();
+                Check(p.Sidebar == SidebarState.Icons && p.IconsTurnedByFold, "Ctrl+S leaves a compact rail.");
+                window.RefreshPreferences();
+                var point = new Point(right ? window.ActualWidth - 3 : 3, 150);
+                foreach (var time in new[] { 0, 100, 500 })
+                    await window.UpdateFoldPointer(point, 3, Metrics.iconColumn, true, false, false, time);
+                window.ShowEdgeColumn(true, pointerFold: true);
+                Check(!window.IsFloatingColumn && folded == await Bounds(), "Hover cannot expand the Ctrl+S rail after a redraw.");
+                window.RunShortcut(Key.S, ModifierKeys.Control);
+                await Bounds();
+                Check(p.Sidebar == SidebarState.Full && !p.IconsTurnedByFold, "A second Ctrl+S restores the full column.");
+            }
+            p.ChooseTabPlacement(TabLayout.Sidebar, SidebarState.Icons, right: false);
+            window.RefreshPreferences();
             var strip = await Bounds();
-            Check(p.Sidebar == SidebarState.Icons && strip.Left > 0, "Icon mode leaves the page beside the tiles.");
+            Check(p.Sidebar == SidebarState.Icons && strip.Left > 0, "Explicit icon mode leaves the page beside the tiles.");
             window.ShowEdgeColumn(true);
             Check(strip == await Bounds() && Card().ActualWidth > strip.Left, "Titles open over the page beside icons.");
             window.ShowEdgeColumn(false);
@@ -197,7 +246,7 @@ internal static partial class SmokeTest
             if (!window.IsClosed) window.CloseRequested();
             app.ClearHistory(space.Profile);
             (p.Sidebar, p.Layout, p.PageCard, p.FloatingColumn, p.SquareFolded, p.SlidesColumn,
-                p.FoldStaysPut, p.HideSidebarUntilHover, p.InstantMotion, p.SidebarOnRight, p.FoldToIcons, p.Narrowed) = before;
+                p.FoldStaysPut, p.HideSidebarUntilHover, p.InstantMotion, p.SidebarOnRight, p.FoldToIcons, p.Narrowed, p.ShowSidebarButton, p.AddressAbovePage) = before;
             app.PreferencesChanged();
         }
     }

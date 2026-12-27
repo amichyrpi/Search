@@ -31,15 +31,29 @@ public sealed class SiteSearchTests
     public async Task DiscoveryChecksEveryRedirectBeforeSendingAnotherRequest()
     {
         var page = new Uri("https://atlas.example/");
-        var handler = new DescriptionHandler();
-        using var client = new HttpClient(handler);
-        var site = await SiteSearch.Discover(page, new Uri(page, "/description"), CancellationToken.None, client);
+        var requests = new List<Uri>();
+        var site = await SiteSearch.Discover(page, new Uri(page, "/description"), Fetch, CancellationToken.None);
         Assert.Equal("atlas.example", site?.Host);
-        Assert.Equal(2, handler.Requests);
-        Assert.Null(await SiteSearch.Discover(page, new Uri(page, "/outside"), CancellationToken.None, client));
-        Assert.Equal(3, handler.Requests);
-        Assert.Null(await SiteSearch.Discover(page, new Uri("http://atlas.example/"), CancellationToken.None, client));
-        Assert.Equal(3, handler.Requests);
+        Assert.Equal([new Uri(page, "/description"), new Uri(page, "/result")], requests);
+        Assert.Null(await SiteSearch.Discover(page, new Uri(page, "/outside"), Fetch, CancellationToken.None));
+        Assert.Equal(3, requests.Count);
+        Assert.Null(await SiteSearch.Discover(page, new Uri("http://atlas.example/"), Fetch, CancellationToken.None));
+        Assert.Null(await SiteSearch.Discover(page, new Uri("/description", UriKind.Relative), Fetch, CancellationToken.None));
+        Assert.Equal(3, requests.Count);
+
+        Task<SearchResponse?> Fetch(Uri target, string? accept, int limit, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Assert.Null(accept);
+            Assert.Equal(64 * 1024, limit);
+            requests.Add(target);
+            return Task.FromResult<SearchResponse?>(target.AbsolutePath switch
+            {
+                "/result" => new(200, null, Description("https://atlas.example/?q={searchTerms}")),
+                "/outside" => new(302, new Uri("https://different.example/"), []),
+                _ => new(307, new Uri("/result", UriKind.Relative), [])
+            });
+        }
     }
 
     [Fact]
@@ -60,22 +74,6 @@ public sealed class SiteSearchTests
           <Url type="text/html" method="{method}" template="{template}"/>
         </OpenSearchDescription>
         """);
-
-    private sealed class DescriptionHandler : HttpMessageHandler
-    {
-        public int Requests { get; private set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
-        {
-            Requests++;
-            var path = request.RequestUri!.AbsolutePath;
-            if (path == "/result")
-                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
-                    { Content = new ByteArrayContent(Description("https://atlas.example/?q={searchTerms}")) });
-            var moved = new HttpResponseMessage(System.Net.HttpStatusCode.Redirect);
-            moved.Headers.Location = path == "/outside" ? new Uri("https://different.example/") : new Uri("/result", UriKind.Relative);
-            return Task.FromResult(moved);
-        }
-    }
 
     [Fact]
     public void KeywordSiteShortcutCanBeOfferedByItsKeyword()
@@ -125,5 +123,27 @@ public sealed class SiteSearchTests
         var visits = new[] { "red+panda", "RED%20panda", "red+fox" }.Select((query, index) =>
             new Visit("Result", "https://example.org/search?q=" + query, DateTimeOffset.UnixEpoch.AddDays(-index)));
         Assert.Equal(["red panda", "red fox"], SiteSearch.Past(site, visits));
+        var emoji = string.Concat(Enumerable.Repeat("🍵", 200));
+        Assert.Equal(emoji, SiteSearch.Words(site.Url(emoji)!, template));
+        Assert.Null(SiteSearch.Words(site.Url(emoji + "🍵")!, template));
+    }
+
+    [Fact]
+    public void PastSearchesReadTheReleaseRedditGoogleAndSpotifyExamples()
+    {
+        var reddit = SiteSearch.Match("reddit", [])!;
+        var visits = Visits("https://www.reddit.com/search/?q=naruto%20ending&type=link",
+            "https://reddit.com/search?q=naruto+vs+one+piece", "https://www.reddit.com/r/Naruto/search/?q=naruto%20art",
+            "https://www.reddit.com/search/?q=Naruto%20ending", "https://www.reddit.com/search/?q=boruto",
+            "https://evil.example/search/?q=naruto%20elsewhere", "https://www.reddit.com/search/?q=naruto");
+        Assert.Equal(["naruto ending", "naruto vs one piece", "boruto", "naruto"], SiteSearch.Past(reddit, visits));
+        Assert.Null(SiteSearch.Words(new Uri("https://www.reddit.com/r/Naruto/"), reddit.Template));
+        Assert.Equal("naruto shippuden", SiteSearch.Words(new Uri("https://www.google.com/search?q=naruto+shippuden&sca_esv=1"),
+            SearchEngine.BuiltIn[0].Template));
+        Assert.Equal(["daft punk"], SiteSearch.Past(SiteSearch.Match("spotify", [])!,
+            Visits("https://open.spotify.com/search/daft%20punk", "https://open.spotify.com/search/daft%20punk/albums")));
+
+        static IEnumerable<Visit> Visits(params string[] urls) => urls.Select((url, index) =>
+            new Visit("Result", url, DateTimeOffset.UnixEpoch.AddDays(-index)));
     }
 }

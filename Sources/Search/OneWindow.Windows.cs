@@ -41,10 +41,11 @@ internal sealed partial class App
         return profiles.SelectMany(profile => preferred[profile].DistinctBy(space => space.Id)).ToArray();
     }
 
-    internal BrowserWindow OpenProfileSpace(BrowserWindow from, string name)
+    internal BrowserWindow OpenProfileSpace(BrowserWindow from, string name, string? icon = null)
     {
-        var space = new Workspace { Name = name };
+        var space = new Workspace { Name = name, Icon = icon };
         space.Profile = "Profile-" + space.Id.ToString("N");
+        Library(space.Profile).ProfileLabel = name;
         var window = OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] }, show: false);
         if (CanJoinProfiles(from))
             JoinProfileWindows(from, window);
@@ -71,7 +72,7 @@ internal sealed partial class App
         if (owner == null) return false;
         if (owner.CurrentProfile != profile)
         {
-            var space = owner.SpaceRows.First(item => ProfileName(item.Profile) == profile);
+            var space = owner.ProfileDestination(profile)!;
             return TryJoinProfileSpace(from, space);
         }
         JoinOrShowProfile(from, owner);
@@ -96,6 +97,7 @@ internal sealed partial class App
             if (session == null) return true;
             owner = OpenWindow(session, show: false);
         }
+        if (owner.CurrentProfile != from.CurrentProfile) owner.QuietSpaceArrival(space);
         if (owner.ActiveProfileSpace != space) owner.ChangeSpace(space, precise);
         JoinOrShowProfile(from, owner);
         if (direction is { } step) owner.AnimateProfileArrival(step, precise);
@@ -158,6 +160,7 @@ internal sealed partial class App
         var visible = new List<BrowserWindow>();
         foreach (var session in restored)
         {
+            SelectHomeWhenSpacesAreOff(session);
             var window = OpenWindow(session, show: false);
             window.SetProfileMerge(session.MergeId, session.Tucked);
             if (!session.Tucked) visible.Add(window);
@@ -227,20 +230,6 @@ internal sealed partial class App
             closed.MergedWindows = kept;
             RecentlyClosedWindows.Remember(closed, window.CurrentProfile);
         }
-        Dirty();
-        return true;
-    }
-
-    internal bool DeleteOneWindowProfile(BrowserWindow window)
-    {
-        var next = ProfileSiblings(window).FirstOrDefault();
-        if (next == null || !window.ConfirmDocuments()) return false;
-        if (!window.IsTucked) JoinProfileWindows(window, next);
-        closingProfileWindows.Add(window);
-        window.CloseRequested();
-        foreach (var space in window.SpaceRows) Fetches.ForgetFolder(space.Id);
-        if (!ProfileSiblings(next).Any()) next.SetProfileMerge(null, tucked: false);
-        next.RefreshPlayers();
         Dirty();
         return true;
     }

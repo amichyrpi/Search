@@ -10,7 +10,7 @@ internal static partial class SmokeTest
         var handoff = prefs.OffersOtherBrowsers;
         var before = (prefs.Layout, prefs.Sidebar, prefs.ShowBookmarksBar, prefs.BookmarksInSidebar,
             prefs.BookmarksIconsOnly, prefs.BookmarksNewTabOnly, prefs.AlwaysShowAddress, prefs.AddressAbovePage,
-            prefs.BookmarksFromMenu, prefs.PrivateTabsInSeparateWindow, prefs.HideSidebarUntilHover);
+            prefs.BookmarksFromMenu, prefs.PrivateTabsInSeparateWindow, prefs.HideSidebarUntilHover, prefs.FloatingAddressOnCommand);
         prefs.Layout = TabLayout.Sidebar;
         prefs.Sidebar = SidebarState.Full;
         prefs.ShowBookmarksBar = prefs.BookmarksFromMenu = true;
@@ -24,6 +24,9 @@ internal static partial class SmokeTest
         library.AddBookmark("Story", origin + "/story", "Reading");
         library.AddBookmark("Review", origin + "/review", "Reading");
         library.AddBookmark("Analysis", origin + "/analysis", "Reading");
+        library.AddBookmarkFolder("Nested only");
+        library.AddBookmarkFolder("Deep", "Nested only");
+        library.AddBookmark("Deep link", origin + "/deep", "Nested only / Deep");
         for (var index = 0; index < 32; index++)
             library.AddBookmark($"Saved article {index}", origin + "/link-" + index, "");
         var first = new Tab();
@@ -36,10 +39,16 @@ internal static partial class SmokeTest
             var button = Find(label) ?? throw new InvalidOperationException("Missing bookmark button " + label);
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
-        void Menu(string label, string action)
+        (ContextMenu Menu, MenuItem Choice) Command(string label, string action)
         {
             var menu = Find(label)?.ContextMenu ?? throw new InvalidOperationException("Missing bookmark menu " + label);
             var choice = menu.Items.OfType<MenuItem>().Single(item => item.Header?.ToString() == action);
+            return (menu, choice);
+        }
+        void Menu(string label, string action)
+        {
+            var (menu, choice) = Command(label, action);
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent, menu));
             Check(choice.IsEnabled, "Bookmark action available: " + action);
             choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         }
@@ -113,19 +122,52 @@ internal static partial class SmokeTest
             BrowserChoice(Find("Saved article 1")!)!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(window.TestBrowserRequest?.ArgumentList.Single() == origin + "/link-1",
                 "The bookmark menu offers the saved address independently of the visible tab.");
+
+            // Windows always supports groups. A folder with no direct links cannot create one.
+            var beforeCommands = space.Tabs.Count;
+            var (_, unavailableGroup) = Command("Nested only", "Open all in tab group");
+            Check(!unavailableGroup.IsEnabled, "A folder with only subfolders does not offer a tab group.");
+            unavailableGroup.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(space.Tabs.Count == beforeCommands && space.Groups.Count == 0 && window.Active == first,
+                "An unavailable group command leaves the tabs, groups and selection alone.");
             Menu("Reading", "Open all in tab group");
             await Idle(window, token);
             var group = space.Groups.Single(row => row.Name == "Reading");
-            Check(space.Tabs.Count(tab => tab.GroupId == group.Id) == 3 && window.Active?.Url == origin + "/story",
-                "Open all groups only the immediate sites, in folder order.");
-            Menu("Saved article 1", "Open in Split View");
+            Check(space.Tabs.Where(tab => tab.GroupId == group.Id).Select(tab => tab.Url)
+                    .SequenceEqual(new[] { origin + "/story", origin + "/review", origin + "/analysis" }) &&
+                window.Active?.Url == origin + "/story" && !app.Windows.OfType<Window>().Any(candidate => candidate.Owner == window),
+                "Open all creates a group already named Reading, with its direct links in order and the first in front.");
+            var anchor = window.Active!;
+            var (splitMenu, split) = Command("Saved article 1", "Open in Split View");
+            Check(split.IsEnabled, "A page can be paired with the bookmark.");
+            var history = window.OpenTab(Address.History);
             await Idle(window, token);
-            Check(space.Splits.Single().Count == 2 && window.Active?.Url == origin + "/link-1",
-                "A bookmark opens alongside the foreground page.");
+            beforeCommands = space.Tabs.Count;
+            split.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            splitMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent, splitMenu));
+            Check(!split.IsEnabled && space.Splits.Count == 0 && space.Tabs.Count == beforeCommands && window.Active == history,
+                "A stale split command cannot open a tab when the active page cannot be split.");
+            window.Select(anchor);
+            await Idle(window, token);
+            splitMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent, splitMenu));
+            Check(split.IsEnabled, "The same split command is available again when a page can be paired.");
+            split.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Idle(window, token);
+            Check(window.Active is { } paired && paired.Url == origin + "/link-1" &&
+                space.Splits.Single().ToHashSet().SetEquals([anchor.Id, paired.Id]), "A bookmark opens alongside the foreground page.");
+
+            prefs.FloatingAddressOnCommand = true;
+            window.ExecuteCommand("address");
+            await Idle(window, token);
+            bool EditingAddress() => VisualChildren(window).OfType<TextBox>().Any(box => box.IsVisible &&
+                AutomationProperties.GetAutomationId(box) == "AddressEditor");
+            Check(EditingAddress(), "The address editor is open before invoking the private command.");
+            beforeCommands = space.Tabs.Count;
             Menu("Saved article 2", "Open in private tab");
             await Idle(window, token);
-            Check(window.Active is { Private: true } && window.Active.Url == origin + "/link-2",
-                "The bookmark opens in a foreground private tab.");
+            Check(window.Active is { Private: true } && window.Active.Url == origin + "/link-2" &&
+                space.Tabs.Count == beforeCommands + 1 && !EditingAddress(),
+                "The bookmark opens in a new foreground private tab and closes the address editor.");
             // The local fixture serves the same document title on every route.
             window.Active!.Name = "Private handoff fixture";
             await Layout();
@@ -139,7 +181,7 @@ internal static partial class SmokeTest
             app.ClearHistory(profile);
             (prefs.Layout, prefs.Sidebar, prefs.ShowBookmarksBar, prefs.BookmarksInSidebar,
                 prefs.BookmarksIconsOnly, prefs.BookmarksNewTabOnly, prefs.AlwaysShowAddress, prefs.AddressAbovePage,
-                prefs.BookmarksFromMenu, prefs.PrivateTabsInSeparateWindow, prefs.HideSidebarUntilHover) = before;
+                prefs.BookmarksFromMenu, prefs.PrivateTabsInSeparateWindow, prefs.HideSidebarUntilHover, prefs.FloatingAddressOnCommand) = before;
             app.PreferencesChanged();
         }
     }

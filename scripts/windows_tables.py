@@ -184,6 +184,49 @@ def page_script(name, field_name="script"):
     return convert
 
 
+def contact_forms(sources):
+    # Reuse the release's field classification, grouping, visibility checks
+    # and fill animations without importing the WebKit message handlers.
+    tree = sources["Forms"]
+    (script,) = [node.child_by_field_name("value") for node in descendants(tree)
+                 if node.type == "property_declaration" and node.child_by_field_name("name")
+                 and text(node.child_by_field_name("name")) == "script"]
+    raw = text(script)
+    def section(start, end):
+        start = "      " + start
+        end = "      " + end
+        if raw.count(start) != 1 or raw.count(end) != 1:
+            raise ValueError(f"Check contact script boundaries near {start}")
+        part = raw[raw.index(start):raw.index(end, raw.index(start))]
+        return swift_escapes("\n".join(line[6:] for line in part.splitlines()), "", script)
+    code = "\n".join([
+        section("function active()", "// Every box on the page"),
+        section("function tokens(el)", "// `blind`: new-password"),
+        section("function labels(el)", "function aside(el)"),
+        section("var contactToken =", "// The forms of a frame,"),
+    ])
+    return script_class("ContactForms", code)
+
+
+def pdf_unclip(sources):
+    # Chromium repeats fixed layers on each sheet and clips them to one page.
+    # Return these ancestors to normal flow for pagination, within the same
+    # style snapshot that the release restores once printing finishes.
+    script = swift_script(sources["PDFUnclip"], "unclip")
+    anchor = "s.setProperty('bottom', 'auto', 'important');"
+    if script.count(anchor) != 1:
+        raise ValueError("Check PDF scroll container positioning")
+    script = script.replace(anchor, "s.setProperty('position', 'static', 'important');")
+    # Chromium lazily serializes CSSOM mutations. Materialize the style before
+    # removing it or an originally absent attribute can reappear as style="".
+    restore = swift_script(sources["PDFUnclip"], "restore")
+    remove = "el.removeAttribute('style');"
+    if restore.count(remove) != 1:
+        raise ValueError("Check PDF scroll container restoration")
+    restore = restore.replace(remove, "{ el.getAttribute('style'); el.removeAttribute('style'); }")
+    return script_class("PDFUnclip", script, Restore=restore)
+
+
 def dusk(sources):
     # WebView2 reads the isolated world's state directly and forwards the
     # parent decision to child frames. WebKit's message handlers are absent.
@@ -242,7 +285,7 @@ def address_commands(sources):
     tree = sources["AddressCommands"]
     cases, = [v for k, v in declarations(tree) if k == "allCases"]
     ids = {"settings": "preferences", "newPrivateTab": "private", "downloads": "download",
-           "toggleSidebar": "sidebar", "openBlankTab": "blankTab"}
+           "toggleSidebar": "layout", "openBlankTab": "blankTab"}
     words = {}
     for node in descendants(tree):
         if node.type != "switch_entry":
@@ -280,21 +323,88 @@ def popup_relay(sources):
     return script_class("PopupGestureRelay", script)
 
 
+def settings_keywords(_):
+    # Reuse the release's search aliases even where a Windows row is renamed.
+    from windows_parity import settings
+    excluded = {"news.iphone", "contacts.fill", "icloud", "icloud.erase", "handoff", "tabs.liquid", "tabs.liquid.pins",
+                "passwords.apple", "passwords.apple.keep", "passwords.apple.save", "extensions.safariApps"}
+    renamed = {
+        "sync": "Sync devices through a folder",
+        "quit.confirm": "Confirm before exiting Search",
+        "downloads.ask": "Ask where to save each download",
+        "downloads.rememberFolder": "Remember the last download folder in each space",
+        "tabs.highContrast": "High contrast tab titles",
+        "tabs.newPlace": "Open new tabs",
+        "tabs.keysLeaveOutPins": "Pins counted by Next Tab, Previous Tab and number shortcuts",
+        "search.engine": "Search engine",
+        "search.shift": "Shift+Enter searches with",
+        "field.top": "Enter takes the top suggestion",
+        "fullscreen.keepsWindow": "Keep browsing in a separate window",
+        "passwords.save": "Offer to save sign-ins",
+        "cards.fill": "Addresses saved in Search",
+        "privacy.httpsFirst": "Try HTTPS first",
+        "devtools": "Enable developer tools",
+        "motion.light": "Save power in Energy Saver",
+        "tabs.keepAwakeRing": "Ring kept-awake tabs in their icon’s colours",
+        "tabs.groupColourBelow": "Show group color below the last tab",
+        "tabs.shortcuts": "Show tab numbers while Ctrl is held",
+        "passwords.fill.prove": "Require Windows Hello to fill Search logins",
+        "privacy.gpc": "Send Global Privacy Control",
+        "wheel.zoom": "Zoom with Ctrl and the mouse wheel",
+        "hiding.shapes": "Resize with Hide Elements",
+        "bench": "Allow local test plans",
+        "note.translate": "Translate pages on this device",
+    }
+    rows = settings(include_words=True, include_icons=True, include_search=True)
+    if not (excluded | renamed.keys()) <= rows.keys():
+        raise ValueError("Check Windows settings aliases against release IDs")
+    pages = {"general": "General", "appearance": "Appearance", "themes": "Themes", "tabs": "Tabs",
+             "browsing": "Browsing", "spaces": "Spaces & Pins", "passwords": "Passwords", "privacy": "Privacy",
+             "extensions": "Extensions", "keyboard": "Keyboard & Mouse", "about": "About"}
+    lines = ["namespace Search.Windows;", "", "internal sealed partial class WpfSettings", "{",
+             "    private static SettingEntry[] ReleaseSettings() =>", "    ["]
+    seen = set()
+    order = list(pages)
+    for key, (page, title, words, icon, group, _, advanced, keys) in sorted(
+            rows.items(), key=lambda pair: (order.index(pair[1][0]), pair[1][5])):
+        if key in excluded:
+            continue
+        label = renamed.get(key, title.replace("⌘-", "Ctrl-").replace("⌘", "Ctrl+")
+                            .replace("⌃", "Ctrl+").replace("⌥", "Alt"))
+        terms = " ".join(dict.fromkeys([key, *words, *keys]))
+        aliases = {
+            "downloads.folder": ["Download folder", "Space download folder", "Profile download folder"],
+            "clear.history": ["Clear browsing history"],
+            "tabs.numberStays": ["Number shortcuts always stay on the tab"],
+            "tabs.shortcuts": ["Show tab numbers while Ctrl+Alt is held"]
+        }.get(key, [])
+        for alias in (key, label, *aliases):
+            if alias in seen:
+                raise ValueError(f"Duplicate settings lookup name {alias}")
+            seen.add(alias)
+        values = [key, label, icon, pages[page], group + (" advanced" if advanced else ""), terms, *aliases]
+        lines.append(f"        new({', '.join(map(csharp_string, values))}),")
+    return "\n".join([*lines, "    ];", "}", ""])
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     options = parser.parse_args()
     paths = [f"Sources/Search/{name}.swift" for name in
              ("AddressCommands", "ImportArc", "Spaces", "SiteSearch", "Engine", "EngineSuggest", "PopupGesture", "ExtensionPopup",
-              "History", "Player", "VideoKeys", "AutoScroll", "ModernKeys", "PageFind", "StatusLine", "PageDrafts", "Dusk", "DuskColours")]
+              "History", "Player", "VideoKeys", "AutoScroll", "ModernKeys", "CompositionReturn", "CutShort", "PDFUnclip", "PageFind", "StatusLine", "PageDrafts", "Dusk", "DuskColours", "Forms")]
     trees = {path.split("/")[-1].removesuffix(".swift"): PARSER.parse(data).root_node
              for path, data in read_blobs(swift_files(BASELINE, paths))}
     marker = "// <auto-generated> scripts/windows_tables.py"
-    for source, convert in [("ImportArc", icon_tables), ("SiteSearch", site_tables), ("Engine", engine_tables),
+    for source, convert in [("SettingsIndex", settings_keywords), ("ImportArc", icon_tables), ("SiteSearch", site_tables), ("Engine", engine_tables),
                             ("AddressCommands", address_commands), ("PopupGesture", popup_relay), ("ExtensionPopup", extension_measure),
                             ("Player", player_scripts), ("History", known_sites),
                             ("VideoKeys", page_script("VideoKeys")), ("AutoScroll", page_script("AutoScroll")),
                             ("ModernKeys", page_script("ModernKeys", "pageScript")),
+                            ("CompositionReturn", page_script("CompositionReturn")), ("PDFUnclip", pdf_unclip),
+                            ("CutShort", page_script("CutShort")), ("Forms", contact_forms),
                             ("PageFind", page_script("PageFind")), ("StatusLine", hover_links),
                             ("PageDrafts", page_script("PageDrafts")), ("Dusk", dusk)]:
         path = ROOT / "Sources" / "Search" / (source + ".generated.cs")

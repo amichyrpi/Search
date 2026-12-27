@@ -1,4 +1,5 @@
 using Search.Core;
+using System.Text.Json;
 using Xunit;
 
 namespace Search.Tests;
@@ -43,6 +44,21 @@ public sealed class DownloadTwiceTests
         var entries = new List<Download>();
         Loot.Add(entries, Record(signed));
         Assert.Equal(Url, Assert.Single(entries).Url);
+    }
+
+    [Fact]
+    public void ListRecordsWrittenBeforeAddressesRemainReadable()
+    {
+        const string old = """{"Name":"archive.zip","Path":"W:/Downloads/archive.zip","Status":"Completed"}""";
+        var record = JsonSerializer.Deserialize<Download>(old);
+        Assert.NotNull(record);
+        Assert.Equal("archive.zip", record.Name);
+        Assert.Equal("", Loot.AddressOf(record.Url));
+        Assert.Null(Loot.Duplicate(Url, [], [record], _ => true));
+
+        var current = Record("https://cdn.example.test/a%20b.zip?signature=a%2Fb+c&y=1#part");
+        Assert.Equal(current.Url, Loot.AddressOf(current.Url));
+        Assert.Equal(current, JsonSerializer.Deserialize<Download>(JsonSerializer.Serialize(current)));
     }
 
     [Fact]

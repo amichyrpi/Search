@@ -9,14 +9,19 @@ public enum InspectorDock
 
 public static class InspectorLayout
 {
-    public static double DefaultExtent(InspectorDock dock) => dock == InspectorDock.Bottom ? 260 : 400;
+    public static double DefaultExtent(InspectorDock dock) => dock == InspectorDock.Bottom ? 338 : 485;
+
+    public static double StoredExtent(InspectorDock dock, double requested)
+    {
+        if (!double.IsFinite(requested)) return DefaultExtent(dock);
+        return Math.Max(dock == InspectorDock.Bottom ? 182 : 270, requested);
+    }
 
     public static double Extent(InspectorDock dock, double available, double requested)
     {
-        var minimum = dock == InspectorDock.Bottom ? 140 : 235;
-        var maximum = Math.Max(0, Math.Min(available * .7, available - 120));
-        if (!double.IsFinite(requested)) requested = DefaultExtent(dock);
-        return Math.Min(maximum, Math.Max(minimum, requested));
+        // The release stage keeps an 80-point strip of the page visible.
+        // Clamping for a small window must not overwrite the preferred size.
+        return Math.Min(Math.Max(0, available - 80), StoredExtent(dock, requested));
     }
 
     public static double Drag(InspectorDock dock, double width, double height) => dock switch

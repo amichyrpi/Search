@@ -184,4 +184,58 @@ internal static partial class SmokeTest
                 prefs.ShowReload, prefs.KeepPeeksOpen) = before;
         }
     }
+
+    private static async Task ExerciseListedPinSplit(App app, string origin, CancellationToken token)
+    {
+        var prefs = app.Prefs;
+        var saved = (prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover, prefs.Narrowed,
+            prefs.ListPins, prefs.ListedPinTiles, prefs.SplitsSideBySide, prefs.SplitsOnDrop, prefs.SettingsPage);
+        prefs.Layout = TabLayout.Sidebar;
+        prefs.Sidebar = SidebarState.Full;
+        prefs.HideSidebarUntilHover = prefs.Narrowed = prefs.ListedPinTiles = prefs.SplitsSideBySide = false;
+        prefs.ListPins = prefs.SplitsOnDrop = true;
+        var first = new Tab { Name = "First pinned pane", Url = origin + "/pin-split-first" };
+        var second = new Tab { Name = "Second pinned pane", Url = origin + "/pin-split-second" };
+        first.SetPin(true, row: true);
+        second.SetPin(true, row: true);
+        var space = new Workspace { Tabs = [first, second], ActiveId = first.Id, Splits = [[first.Id, second.Id]] };
+        var window = app.OpenWindow(new WindowSession { Spaces = [space] });
+        try
+        {
+            await Idle(window, token);
+            UniformGrid? Row() => VisualChildren(window).OfType<Border>().SingleOrDefault(element =>
+                AutomationProperties.GetAutomationId(element) == "SplitRow-" + first.Id)?.Child as UniformGrid;
+            Check(Row() is { Rows: 2, Columns: 1 }, "Listed pinned split tabs start stacked.");
+            window.ShowSettingsCategory("Keyboard & Mouse");
+            await Idle(window, token);
+            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            var search = VisualChildren(settings).OfType<TextBox>().Single(box =>
+                AutomationProperties.GetName(box) == "Find a setting");
+            search.Text = "Splits side by side";
+            await WaitForSettingsSearch(window, settings, search.Text, token);
+            var setting = VisualChildren(settings).OfType<CheckBox>().Single(box =>
+                AutomationProperties.GetName(box) == "Splits side by side in the column");
+            setting.IsChecked = true;
+            setting.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            search.Clear();
+            window.Select(first);
+            await Idle(window, token);
+            Check(prefs.SplitsSideBySide, "The Keyboard & Mouse switch updates the split row preference.");
+            var row = Row();
+            Check(row is { Rows: 1, Columns: 2 } && VisualChildren(row).OfType<Button>().Select(AutomationProperties.GetName)
+                    .Where(name => name == first.Label || name == second.Label).SequenceEqual([first.Label, second.Label]),
+                "The setting lays pinned split pages side by side in their original order.");
+            prefs.ListedPinTiles = true;
+            window.RefreshPreferences();
+            await Idle(window, token);
+            Check(Row() == null && VisualChildren(window).OfType<Button>().Count(button =>
+                AutomationProperties.GetName(button) == first.Label) == 1, "The tiles layout represents a pinned split with one tile.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            (prefs.Layout, prefs.Sidebar, prefs.HideSidebarUntilHover, prefs.Narrowed,
+                prefs.ListPins, prefs.ListedPinTiles, prefs.SplitsSideBySide, prefs.SplitsOnDrop, prefs.SettingsPage) = saved;
+        }
+    }
 }

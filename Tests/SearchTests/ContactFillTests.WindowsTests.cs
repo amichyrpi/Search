@@ -1,0 +1,171 @@
+using System.Text;
+using System.Text.Json;
+using System.Windows.Automation;
+using Microsoft.Web.WebView2.Core;
+
+namespace Search.Windows;
+
+internal static partial class SmokeTest
+{
+    private static async Task ExerciseContactFill(App app, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        token = limit.Token;
+        const string origin = "https://127.0.0.1:44996";
+        Check(app.IsTest && !File.Exists(Path.Combine(app.DataPath, "SavedAddresses.dat")),
+            "Address checks require a fresh disposable profile.");
+        var prefs = app.Prefs;
+        var home = new SavedAddress
+        {
+            Name = "Ada Lovelace", Street = "12 St James's Square\nFlat 3", City = "London",
+            Phone = "+44 20 7946 0000", Country = "GB", PostalCode = "SW1Y 4JH", Email = "ada@example.test"
+        };
+        var office = home with { Id = Guid.NewGuid(), Email = "ada@engines.test", Street = "Office" };
+        var savedAddress = new SavedAddress { Name = "Fixture Person", Email = "fixture@example.test", Street = "10 Example Lane" };
+        var before = (prefs.FillsPasswords, prefs.FillsSavedAddresses);
+        var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
+        var window = app.OpenWindow(new WindowSession { Width = 900, Height = 680, SpaceId = space.Id, Spaces = [space] }, show: false);
+        window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
+        try
+        {
+            prefs.FillsPasswords = prefs.FillsSavedAddresses = false;
+            var tab = window.Active!;
+            var page = window.GetPage(tab);
+            await page.StartAsync().WaitAsync(token);
+            var core = page.Core!;
+            core.AddWebResourceRequestedFilter(origin + "/*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (_, args) =>
+            {
+                const string body = """
+                    <!doctype html><meta charset="utf-8"><style>input{display:block;width:220px;height:24px}</style>
+                    <form id="checkout">
+                    <input id="full" autocomplete="shipping name">
+                    <input id="mail" type="email" autocomplete="email">
+                    <input id="phone" autocomplete="shipping tel-national">
+                    <input id="street" autocomplete="shipping address-line1">
+                    <input id="zip" autocomplete="shipping postal-code" value="typed">
+                    <select id="country" autocomplete="shipping country">
+                    <option value="">Choose…</option><option value="GB">United Kingdom</option></select>
+                    <input id="billing" autocomplete="billing name">
+                    <input id="hidden" style="opacity:0" autocomplete="email">
+                    <input id="gone" style="position:absolute;left:-9999px" autocomplete="tel">
+                    </form>
+                    <form><label for="first">First name</label><input id="first" autocomplete="off">
+                    <label for="address">Email</label><input id="address" type="email">
+                    <input id="other" name="friend_email"></form>
+                    """;
+                args.Response = core.Environment.CreateWebResourceResponse(
+                    new MemoryStream(Encoding.UTF8.GetBytes(body)), 200, "OK", "Content-Type: text/html");
+            };
+            Check(SavedAddresses.Keep(app.DataPath, home), "Store a synthetic shipping address.");
+            window.Activate();
+            window.Navigate(origin + "/checkout");
+            await WaitFor(page, "/checkout", token);
+            await Idle(window, token);
+            Check(await page.Execute("typeof searchSavedLogins === 'undefined' && typeof __searchLoginOffer === 'undefined'") == "true",
+                "Only Search's isolated world has access to the contact bridge.");
+            await Click("full");
+            await Task.Delay(150, token);
+            Check(Offer() == null, "Saving an address alone cannot enable offers.");
+            prefs.FillsSavedAddresses = true;
+            await Click("other");
+            await Task.Delay(150, token);
+            Check(Offer() == null, "A friend's email never receives the contact offer.");
+            await Click("full");
+            Check(await page.Execute("document.activeElement.id") == "\"full\"", "Trusted click focused the name input.");
+            var stale = await Poll(Offer, token, "A shipping name offers the saved address.");
+            await page.Execute("document.getElementById('full').replaceWith(document.getElementById('full').cloneNode())");
+            stale.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(100, token);
+            Check(await page.Execute("document.getElementById('mail').value === ''") == "true", "No fill after a field swap.");
+            await Click("full");
+            (await Poll(Offer, token, "Replacement requires a fresh click.")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitForDocumentCheck(page, """
+                (() => {
+                    const value = id => document.getElementById(id).value;
+                    return value('full') === 'Ada Lovelace' && value('mail') === 'ada@example.test' &&
+                        value('phone') === '20 7946 0000' && value('street') === "12 St James's Square" &&
+                        value('zip') === 'typed' && value('country') === 'GB' &&
+                        ['billing','gone','hidden','first','address'].every(id => value(id) === '');
+                })()
+                """, "Shipping fills empty visible fields and leaves billing, typed and unrelated values alone.", token);
+            await Click("first");
+            (await Poll(Offer, token, "Labels identify related fields with autocomplete off."))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitForDocumentCheck(page, """
+                document.getElementById('first').value === 'Ada' &&
+                document.getElementById('address').value === 'ada@example.test' &&
+                document.getElementById('other').value === ''
+                """, "Label-based fill stays within the form.", token);
+            await page.Execute("document.getElementById('mail').value = ''");
+            Check(SavedAddresses.Keep(app.DataPath, office), "Store a second address.");
+            await Click("mail");
+            var work = await Poll(() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
+                AutomationProperties.GetName(item) == "Fill saved address" &&
+                VisualChildren(item).OfType<TextBlock>().Any(label => label.Text == "ada@engines.test")),
+                token, "A second email is selectable.");
+            window.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
+                Environment.TickCount, Key.LeftShift) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            foreach (var type in new[] { "rawKeyDown", "keyUp" })
+                await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", JsonSerializer.Serialize(
+                    new { type, key = "Shift", code = "ShiftLeft", windowsVirtualKeyCode = 16 })).WaitAsync(token);
+            await Idle(window, token);
+            Check(work.IsVisible, "Pressing Shift keeps the contact picker open for a single-field fill.");
+            work.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitForDocumentCheck(page, "document.getElementById('mail').value === 'ada@engines.test'",
+                "The second email fills from its own offer.", token);
+            SavedAddresses.Remove(app.DataPath, office.Id);
+            await Click("billing");
+            var removed = await Poll(Offer, token, "An explicit billing click gets its own offer.");
+            SavedAddresses.Remove(app.DataPath, home.Id);
+            removed.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(100, token);
+            Check(await page.Execute("document.getElementById('billing').value === ''") == "true",
+                "Deleting an address also invalidates an open offer.");
+
+            Check(SavedAddresses.Keep(app.DataPath, savedAddress), "Saved a synthetic billing address.");
+            await Click("billing");
+            var firstOffer = await Poll(Offer, token, "A saved address is available without a contact card.");
+            prefs.FillsSavedAddresses = false;
+            prefs.FillsSavedAddresses = true;
+            firstOffer.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(100, token);
+            Check(await page.Execute("document.getElementById('billing').value === ''") == "true",
+                "Re-enabling the address book never revives a stale offer.");
+            await Click("billing");
+            (await Poll(Offer, token, "A new click offers the saved billing address."))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitForDocumentCheck(page, """
+                document.getElementById('billing').value === 'Fixture Person' &&
+                document.getElementById('full').value === 'Ada Lovelace' &&
+                document.getElementById('mail').value === 'ada@engines.test'
+                """, "Saved billing details do not overwrite existing shipping details.", token);
+
+            Button? Offer() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
+                AutomationProperties.GetName(item) == "Fill saved address");
+            async Task Click(string field)
+            {
+                using var rect = JsonDocument.Parse((await page.Execute(
+                    $"document.getElementById('{field}').getBoundingClientRect().toJSON()"))!);
+                var x = rect.RootElement.GetProperty("left").GetDouble() + 6;
+                var y = rect.RootElement.GetProperty("top").GetDouble() + 6;
+                foreach (var (type, buttons) in new[] { ("mousePressed", 1), ("mouseReleased", 0) })
+                    await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                        JsonSerializer.Serialize(new { type, button = "left", buttons, x, y, clickCount = 1 })).WaitAsync(token);
+            }
+        }
+        finally
+        {
+            window.CloseRequested();
+            (prefs.FillsPasswords, prefs.FillsSavedAddresses) = before;
+            SavedAddresses.Remove(app.DataPath, home.Id);
+            SavedAddresses.Remove(app.DataPath, office.Id);
+            SavedAddresses.Remove(app.DataPath, savedAddress.Id);
+        }
+    }
+}

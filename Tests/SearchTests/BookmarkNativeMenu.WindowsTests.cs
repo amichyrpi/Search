@@ -47,16 +47,24 @@ internal static partial class SmokeTest
                 "Disabled and nonpersistent tabs cannot hand off a web address.");
             app.Prefs.OffersOtherBrowsers = false;
             const string external = "Open Link in Another Browser";
+            const string clean = "Copy Clean Link";
             string[] labels = [];
             string[] offered = [];
             app.Prefs.BookmarksFromMenu = false;
             var menu = await Menu(25);
             Check(menu.Reload >= 0 && menu.Add < 0 && menu.Edit < 0, "The page menu omits bookmark actions when the setting is off.");
+            Check(!labels.Contains(clean), "A page without tracking fields has no redundant clean-link action.");
+            await page.Execute("history.replaceState(null, '', '?utm_source=fixture')");
+            menu = await Menu(25);
+            Check(Array.IndexOf(labels, clean) == menu.Reload + 1,
+                "Copy Clean Link should sit just below Reload for a trackable page. " + string.Join(", ", labels));
+            await page.Execute("history.replaceState(null, '', location.pathname)");
 
             app.Prefs.BookmarksFromMenu = true;
             menu = await Menu(125);
             Check(menu.Link && menu.Add < 0 && menu.Edit < 0,
                 "A link's native context menu has no action for bookmarking the containing page.");
+            Check(labels.Contains(clean), "The native link menu offers Copy Clean Link next to Copy Link. " + string.Join(", ", labels));
             Check(!labels.Contains(external), "Handoff is disabled by default.");
             app.Prefs.OffersOtherBrowsers = true;
             await Menu(125, "Zulu");

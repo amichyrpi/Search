@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
+using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
@@ -13,8 +15,27 @@ internal static partial class SmokeTest
     private static extern bool EnumWindows(WindowVisitor visitor, nint state);
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool PostMessage(nint hwnd, uint message, nint wParam, nint lParam);
+
+    private static void ClickInspectorTab(InspectorView inspector, string title)
+    {
+        var tab = VisualChildren(inspector).OfType<Button>().Single(button => AutomationProperties.GetName(button) == title);
+        if (tab.IsVisible)
+        {
+            tab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            return;
+        }
+        var overflow = VisualChildren(inspector).OfType<Button>().Single(button =>
+            AutomationProperties.GetAutomationId(button) == "WebInspectorMoreTools");
+        ClickInspectorMenuItem(overflow, title);
+    }
+
+    private static void ClickInspectorMenuItem(Button anchor, string title)
+    {
+        if (!anchor.ContextMenu.IsOpen) anchor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var item = anchor.ContextMenu.Items.OfType<MenuItem>().Single(entry => Equals(entry.Header, title));
+        anchor.ContextMenu.IsOpen = false;
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    }
 
     // WebView2 owns multiple top-level windows. Identify only the one inspecting
     // this run's unique loopback document, independent of title localization.
@@ -40,9 +61,13 @@ internal static partial class SmokeTest
         var fixtureOrigin = JsonSerializer.Serialize(new Uri(origin).GetLeftPart(UriPartial.Authority));
 
         var prefs = app.Prefs;
-        var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark, prefs.Look);
+        var savedDock = (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight);
+        (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = (InspectorDock.Bottom, 485, 338);
+        var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark,
+            prefs.Look, prefs.FloatingNewTab);
         prefs.EnableDeveloperTools = true;
         prefs.InspectorChrome = prefs.InspectorDark = false;
+        prefs.FloatingNewTab = false;
         prefs.Look = Look.Light;
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 1080, Height = 720, SpaceId = space.Id, Spaces = [space] });
@@ -60,49 +85,139 @@ internal static partial class SmokeTest
         }
         bool ConsoleHas(string text) => Element<ListBox>("WebInspectorConsole")?.Items.Cast<string>().Any(
             line => line.Contains(text, StringComparison.Ordinal)) == true;
+        MenuItem? MenuEntry(string title) => window.BuildMainMenu(window).Items.OfType<MenuItem>()
+            .FirstOrDefault(item => Equals(item.Header, title));
+        bool AddressHasFocus() => Element<TextBox>("AddressEditor")?.IsKeyboardFocusWithin == true;
+        async Task<string[]> InspectEntries(CoreWebView2 core)
+        {
+            var shown = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Menu(object? sender, CoreWebView2ContextMenuRequestedEventArgs args)
+            {
+                var entries = args.MenuItems.Where(item => item.Name == "inspectElement" || item.Label == "Inspect Element")
+                    .Select(item => item.Name).ToArray();
+                args.Handled = true;
+                shown.TrySetResult(entries);
+            }
+            core.ContextMenuRequested += Menu;
+            try
+            {
+                await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
+                    new { type = "mousePressed", x = 25, y = 25, button = "right", clickCount = 1 });
+                await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
+                    new { type = "mouseReleased", x = 25, y = 25, button = "right", clickCount = 1 });
+                return await shown.Task.WaitAsync(TimeSpan.FromSeconds(4), token);
+            }
+            finally { core.ContextMenuRequested -= Menu; }
+        }
         void Submit(string expression)
         {
             var prompt = Element<TextBox>("WebInspectorPrompt")!;
             prompt.Text = expression;
             prompt.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
-                Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+                Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Check(prompt.Text.Length == 0, "Enter submitted the inspector prompt.");
         }
 
         try
         {
             window.ToggleWebInspector();
             Check(Element<InspectorView>("WebInspector") is null, "A new empty tab has no inspector.");
+            Check(MenuEntry("Web Inspector") is null && MenuEntry("Chromium DevTools") is null &&
+                !window.RunShortcut(Key.F12, ModifierKeys.None), "Empty tabs offer no inspector commands.");
             var first = window.OpenTab(origin + "/inspector-first");
             var firstPage = window.GetPage(first);
             await WaitFor(firstPage, "/inspector-first", token);
             Check(await firstPage.Execute($"location.origin === {fixtureOrigin}") == "true",
                 "The first fixture loaded a real loopback document.");
             await firstPage.Execute("document.body.innerHTML='<main id=\"inspector-target\" style=\"position:fixed;inset:0\">Inspector marker</main>'");
+            var core = firstPage.Core!;
+            var defaultEntries = await InspectEntries(core);
+            Check(!core.Settings.AreDevToolsEnabled && defaultEntries.Length == 1 && defaultEntries[0] != "inspectElement",
+                "The page menu offers exactly one Inspect Element entry routed to Search.");
+            Check(MenuEntry("Inspect Element with") is null && MenuEntry("Chromium DevTools") is null,
+                "The menu has a single inspector destination.");
+            MenuEntry("Web Inspector")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(firstPage.WebInspectorOpen && window.RunShortcut(Key.F12, ModifierKeys.None),
+                "The main menu opens the dock and registers F12.");
+            // WebView2 accelerator callbacks dispatch commands at Input priority.
+            await Until(() => !firstPage.WebInspectorOpen, "F12 did not close the dock opened from the menu.");
 
             Check(window.RunShortcut(Key.I, ModifierKeys.Control | ModifierKeys.Shift), "The Web Inspector shortcut is registered.");
             await Until(() => Element<TreeView>("WebInspectorElements")?.Items.Count > 0, "The Elements tree did not load.");
             var inspector = Element<InspectorView>("WebInspector")!;
-            Check(inspector.Target == firstPage && inspector.Placement == InspectorDock.Right && inspector.ActualHeight > 260,
-                "The inspector is docked alongside the selected page.");
+            Check(inspector.Target == firstPage && inspector.Placement == InspectorDock.Bottom && Math.Abs(inspector.ActualHeight - 338) <= 1,
+                "The inspector opens below the selected page at the release height.");
             window.InspectWebElement(firstPage, firstPage.InspectorDocument, 25, 25);
             await Until(() => Element<TextBox>("WebInspectorNode")?.Text.Contains("inspector-target") == true,
                 "Inspect Element did not reveal the DOM node at the page location.");
 
             var dock = VisualChildren(inspector).OfType<Button>().Single(button =>
                 AutomationProperties.GetName(button) == "Dock Web Inspector");
+            var menuOpened = false;
+            dock.ContextMenu.Opened += (_, _) =>
+            {
+                dock.ContextMenu.ApplyTemplate();
+                menuOpened = dock.ContextMenu.IsOpen && dock.ContextMenu.FontFamily == Design.SmallText &&
+                    (SystemParameters.HighContrast ||
+                        dock.ContextMenu.Template.FindName("MenuSurface", dock.ContextMenu) is Border { CornerRadius.TopLeft: 9 });
+            };
             dock.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Idle(window, token);
-            Check(dock.ContextMenu.IsOpen && dock.ContextMenu.FontFamily == Design.SmallText &&
-                (SystemParameters.HighContrast ||
-                    dock.ContextMenu.Template.FindName("MenuSurface", dock.ContextMenu) is Border { CornerRadius.TopLeft: 9 }),
+            await Until(() => menuOpened,
                 "The docking picker shares Search’s popup surface and font.");
-            var menu = dock.ContextMenu.Items.OfType<MenuItem>().Single(entry => Equals(entry.Header, "Dock bottom"));
-            dock.ContextMenu.IsOpen = false;
-            menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var grip = VisualChildren(inspector).OfType<Thumb>().Single(t =>
+                AutomationProperties.GetName(t) == "Resize the developer tools");
+            bool HitsGrip(double x, double y) =>
+                inspector.InputHitTest(grip.TranslatePoint(new Point(x, y), inspector)) is DependencyObject hit &&
+                (hit == grip || grip.IsAncestorOf(hit));
+            Check(grip.ActualHeight == 9 && grip.Cursor == Cursors.SizeNS && HitsGrip(grip.ActualWidth / 2, 8),
+                "The bottom dock has a nine-point resize target.");
+            ClickInspectorMenuItem(dock, "Dock right");
             await Idle(window, token);
-            Check(inspector.Placement == InspectorDock.Bottom && inspector.ActualWidth > inspector.ActualHeight,
-                "The bottom dock spans the page and keeps its vertical extent.");
+            Check(inspector.Placement == InspectorDock.Right && Math.Abs(inspector.ActualWidth - 485) <= 1 &&
+                grip.ActualWidth == 9 && grip.Cursor == Cursors.SizeWE && HitsGrip(8, grip.ActualHeight / 2),
+                "The side dock uses its own width and horizontal grip.");
+            grip.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+            grip.RaiseEvent(new DragDeltaEventArgs(1000, 0) { RoutedEvent = Thumb.DragDeltaEvent });
+            await Idle(window, token);
+            grip.RaiseEvent(new DragCompletedEventArgs(1000, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+            Check(prefs.DeveloperDockWidth == 270 && prefs.DeveloperDockHeight == 338 &&
+                prefs.DeveloperDock == InspectorDock.Right, "Dragging the side dock respects the minimum and retains the bottom height.");
+            Button TabButton(string title) => VisualChildren(inspector).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == title);
+            var overflow = Element<Button>("WebInspectorMoreTools");
+            Check(overflow is not null && TabButton("Elements").IsVisible && !TabButton("Network").IsVisible &&
+                Math.Abs(TabButton("Elements").TranslatePoint(new Point(), inspector).Y -
+                    overflow.TranslatePoint(new Point(), inspector).Y) < 3,
+                "The narrow side dock keeps the selected tab and overflow on one row.");
+            dock.ContextMenu.IsOpen = false;
+            ClickInspectorTab(inspector, "Network");
+            await Idle(window, token);
+            Check(TabButton("Network").IsVisible && Element<ListView>("WebInspectorNetworkRequests") is not null,
+                "Choosing a hidden tab opens its panel and brings the tab into the strip.");
 
+            var unloaded = false;
+            inspector.Unloaded += (_, _) => unloaded = true;
+            ClickInspectorMenuItem(dock, "Dock left");
+            await Idle(window, token);
+            Check(inspector.Placement == InspectorDock.Left &&
+                inspector.TranslatePoint(new Point(), window).X < firstPage.View.TranslatePoint(new Point(), window).X &&
+                TabButton("Network").IsVisible && Element<ListView>("WebInspectorNetworkRequests") is not null,
+                "Redocking to the left moves the strip and preserves its selected panel.");
+            ClickInspectorMenuItem(dock, "Dock bottom");
+            await Idle(window, token);
+            Check(inspector.Placement == InspectorDock.Bottom && inspector.ActualWidth > inspector.ActualHeight &&
+                Math.Abs(inspector.ActualHeight - 338) <= 1 && prefs.DeveloperDock == InspectorDock.Bottom &&
+                inspector.TranslatePoint(new Point(), window).Y > firstPage.View.TranslatePoint(new Point(), window).Y &&
+                Element<Button>("WebInspectorMoreTools") is null && TabButton("Elements").IsVisible &&
+                TabButton("Network").IsVisible && !unloaded,
+                "The bottom dock gives all tabs room on one row and keeps the inspector mounted.");
+
+            grip.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+            grip.RaiseEvent(new DragDeltaEventArgs(0, 60) { RoutedEvent = Thumb.DragDeltaEvent });
+            grip.RaiseEvent(new DragCompletedEventArgs(0, 60, false) { RoutedEvent = Thumb.DragCompletedEvent });
+            await Idle(window, token);
+            Check(Math.Abs(prefs.DeveloperDockHeight - 278) <= 1 && prefs.DeveloperDockWidth == 270,
+                "Dragging the bottom dock retains the independently selected side width.");
             Check(window.RunShortcut(Key.J, ModifierKeys.Control | ModifierKeys.Alt), "The Web Console shortcut is registered.");
             await Until(() => Element<TextBox>("WebInspectorPrompt") is not null, "The console did not open.");
             await Until(() => window.InspectorOwnsKeyboard, "The console did not receive keyboard focus.");
@@ -113,6 +228,11 @@ internal static partial class SmokeTest
             await Until(() => ConsoleHas("INSPECTOR MARKER"), "The console did not evaluate in the selected page.");
             await firstPage.Execute("console.warn('inspector-console-warning')");
             await Until(() => ConsoleHas("[warning] inspector-console-warning"), "The console did not show a warning from the page.");
+            await firstPage.Execute("console.log(1e20, 123456789012345678901)");
+            await Until(() => ConsoleHas("[log] 100000000000000000000 123456789012345680000"),
+                "Live console events must display large numbers with JavaScript's shortest digits.");
+            Submit("-1e20");
+            await Until(() => ConsoleHas("-100000000000000000000"), "The prompt did not display a large negative number.");
 
             prefs.InspectorChrome = prefs.InspectorDark = true;
             app.RefreshWebInspectors();
@@ -133,7 +253,6 @@ internal static partial class SmokeTest
             await firstPage.Execute("document.querySelector('main').id='picker-target'");
             window.ExecuteCommand("view.inspectElement");
             await Until(() => inspector.PickingElement, "Inspect Element did not restart the element picker.");
-            var core = firstPage.Core!;
             await InspectorProtocol.Call(core, "Input.dispatchMouseEvent", new { type = "mouseMoved", x = 25, y = 25 });
             await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
                 new { type = "mousePressed", x = 25, y = 25, button = "left", clickCount = 1 });
@@ -152,6 +271,9 @@ internal static partial class SmokeTest
             window.ShowWebConsole();
             Submit("document.querySelector('main').textContent.toUpperCase()");
             await Until(() => ConsoleHas("SECOND INSPECTOR MARKER"), "The second page did not get its own console.");
+            Check(secondPage.Inspector is { Placement: InspectorDock.Bottom } secondInspector &&
+                Math.Abs(secondInspector.ActualHeight - prefs.DeveloperDockHeight) <= 1,
+                "A newly created inspector restores the last selected edge and height.");
             Check(!Element<ListBox>("WebInspectorConsole")!.Items.Contains("INSPECTOR MARKER"),
                 "The second page does not evaluate in the first page's document.");
             Check(!ConsoleHas("inspector-console-warning"), "The inspector keeps logs with the page that produced them.");
@@ -161,30 +283,49 @@ internal static partial class SmokeTest
             window.ToggleWebInspector();
             Check(!firstPage.WebInspectorOpen && secondPage.WebInspectorOpen && Element<InspectorView>("WebInspector") is null,
                 "Toggling the inspector closes the selected page's dock.");
+            for (var round = 0; round < 2; round++)
+            {
+                window.Select(first);
+                Check(window.RunShortcut(Key.T, ModifierKeys.Control), "Ctrl+T opens a new tab after closing the inspector.");
+                await Until(() => window.Active?.Url == Address.Blank && AddressHasFocus(),
+                    "The new tab's editor did not receive focus after using Developer Tools.");
+                Keyboard.ClearFocus();
+                Check(window.RunShortcut(Key.L, ModifierKeys.Control), "Ctrl+L opens the address editor.");
+                await Until(AddressHasFocus, "Ctrl+L did not give focus back to the new tab's address editor.");
+            }
             prefs.EnableDeveloperTools = false;
-            app.RefreshWebInspectors();
+            app.PreferencesChanged();
             Check(!secondPage.WebInspectorOpen, "Disabling developer tools also closes background docks.");
 
-            var path = "/inspector-standalone-" + Guid.NewGuid().ToString("N");
+            var path = "/inspector-f12-" + Guid.NewGuid().ToString("N");
             var tab = window.OpenTab(origin + path);
             var target = window.GetPage(tab);
             await WaitFor(target, path, token);
             var pid = target.Core!.BrowserProcessId;
             var marker = new Uri(origin).Authority + path;
-            Check(ExternalInspector(pid, marker) == 0, "The new page starts without an external inspector.");
+            Check(ExternalInspector(pid, marker) == 0 && MenuEntry("Web Inspector") is null &&
+                !target.Core.Settings.AreDevToolsEnabled && (await InspectEntries(target.Core)).Length == 0 &&
+                !window.RunShortcut(Key.I, ModifierKeys.Control | ModifierKeys.Shift) &&
+                !window.RunShortcut(Key.F12, ModifierKeys.None),
+                "Disabling developer tools removes their live menu, keyboard and page-menu entry points.");
             prefs.EnableDeveloperTools = true;
-            Check(window.RunShortcut(Key.F12, ModifierKeys.None), "F12 is routed to WebView2.");
-            await Until(() => ExternalInspector(pid, marker) != 0, "F12 did not open DevTools for the active page.");
-            var tools = ExternalInspector(pid, marker);
-            Check(tools != 0 && PostMessage(tools, 0x0010 /* WM_CLOSE */, 0, 0), "Close the fixture's DevTools window.");
-            await Until(() => ExternalInspector(pid, marker) == 0, "The external inspector did not close.");
-            Check(!target.WebInspectorOpen && await target.Execute("location.pathname") == JsonSerializer.Serialize(path),
-                "Closing external DevTools leaves the inspected page intact and the Search dock closed.");
+            app.PreferencesChanged();
+            Check(window.RunShortcut(Key.F12, ModifierKeys.None), "F12 opens the in-app inspector.");
+            await Until(() => Element<InspectorView>("WebInspector")?.Target == target &&
+                Element<TreeView>("WebInspectorElements")?.Items.Count > 0, "F12 did not dock DevTools to the active page.");
+            Check(!target.Core.Settings.AreDevToolsEnabled && ExternalInspector(pid, marker) == 0,
+                "WebView2's inspector UI stays disabled while Search's dock is open.");
+            Check(window.RunShortcut(Key.F12, ModifierKeys.None), "F12 closes the in-app inspector.");
+            await Until(() => !target.WebInspectorOpen, "F12 left the inspector open.");
+            Check(await target.Execute("location.pathname") == JsonSerializer.Serialize(path),
+                "Closing the dock leaves the inspected page intact.");
         }
         finally
         {
             window.Close();
-            (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark, prefs.Look) = saved;
+            (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = savedDock;
+            (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark,
+                prefs.Look, prefs.FloatingNewTab) = saved;
         }
     }
 }

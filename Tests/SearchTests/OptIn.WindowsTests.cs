@@ -17,22 +17,30 @@ internal static partial class SmokeTest
 
         try
         {
-            var news = new OptInSettingsField(store, betaOnly: false, client, privacyPages.Add);
-            var beta = new OptInSettingsField(store, betaOnly: true, client, privacyPages.Add);
+            var news = new OptInSettingsField(store, client, privacyPages.Add);
             var newsEmail = Controls<TextBox>(news).Single();
-            var betaEmail = Controls<TextBox>(beta).Single();
+            var consent = Controls<CheckBox>(news).Single();
             var join = Button(news, "Join");
-            var ask = Button(beta, "Ask");
-            Check(HasLine(news, "searchbrowser.app") && HasLine(news, "Resend") && HasLine(beta, "searchbrowser.app"),
-                "Both opt-in rows say where the email goes before submission.");
-            Check(!join.IsEnabled && !ask.IsEnabled && !join.IsDefault && !ask.IsDefault && site.Seen.Count == 0,
-                "Opening the rows sends nothing and only a focused signup button can submit by keyboard.");
-            var disabled = new OptInSettingsField(store, betaOnly: false, client: null, openPrivacy: null);
+            Check(HasLine(news, "searchbrowser.app") && HasLine(news, "Resend"),
+                "The news row discloses where the email goes before submission.");
+            Check(consent.IsChecked == false && !join.IsEnabled && !join.IsDefault && site.Seen.Count == 0,
+                "The news form opens with consent unchecked and sends nothing.");
+            var disabled = new OptInSettingsField(store, client: null, openPrivacy: null);
             Controls<TextBox>(disabled).Single().Text = "guard@example.com";
+            Controls<CheckBox>(disabled).Single().IsChecked = true;
             Check(!Button(disabled, "Join").IsEnabled, "The opt-in form stays disabled without an installed transport.");
             Click(Button(news, "Privacy at searchbrowser.app"));
             Check(privacyPages.SequenceEqual([OptIn.Privacy]) && site.Seen.Count == 0, "Privacy opens only its own destination.");
 
+            newsEmail.Text = "news@example.com";
+            Click(join);
+            Check(!join.IsEnabled && site.Seen.Count == 0, "An address alone cannot submit the form.");
+            consent.IsChecked = true;
+            Check(join.IsEnabled && site.Seen.Count == 0, "Giving consent enables Join and sends nothing.");
+            consent.IsChecked = false;
+            Click(join);
+            Check(!join.IsEnabled && site.Seen.Count == 0, "Withdrawing consent disables Join again.");
+            consent.IsChecked = true;
             newsEmail.Text = "nope";
             Click(join);
             Check(HasLine(news, OptIn.FailureLine(OptIn.Failure.NotAnEmail)) && site.Seen.Count == 0,
@@ -47,64 +55,36 @@ internal static partial class SmokeTest
             Check(newsEmail.Text == "News@gmail.com" && site.Seen.Count == 0, "Choosing the correction only fills the field.");
             Click(join);
             Click(join);
-            Check(!join.IsEnabled && !newsEmail.IsEnabled && site.Seen.Count == 1,
-                "An in-flight Join disables the field and the button and ignores a second click.");
+            Check(!join.IsEnabled && !newsEmail.IsEnabled && !consent.IsEnabled && site.Seen.Count == 1,
+                "An in-flight Join disables the form and ignores a second click.");
             site.Reply(HttpStatusCode.TooManyRequests);
             await Until(() => join.IsEnabled && HasLine(news, OptIn.FailureLine(OptIn.Failure.TooMany)), token);
-            Check(site.Seen.Count == 1 && !Directory.Exists(path), "A failed Join leaves the disk untouched and waits for another click.");
+            Check(consent.IsEnabled && site.Seen.Count == 1 && !Directory.Exists(path),
+                "A failed Join leaves the disk untouched and waits for another click.");
 
             Click(join);
             site.Reply(HttpStatusCode.OK);
             await Until(() => HasLine(news, "Thanks, you're on the list."), token);
-            Check(site.Seen.Count == 2 && OptIn.Joined(store) && !OptIn.AskedBeta(store) && newsEmail.Text.Length == 0,
+            Check(site.Seen.Count == 2 && OptIn.Joined(store) && newsEmail.Text.Length == 0,
                 "Successful Join clears the address and remembers the news flag only.");
 
-            betaEmail.Text = "Beta@example.com";
-            Click(ask);
-            site.Reply(HttpStatusCode.OK);
-            await Until(() => HasLine(beta, "We'll email you when your iPhone beta spot opens."), token);
-            Check(site.Seen.Count == 3 && OptIn.AskedBeta(store) && betaEmail.Text.Length == 0,
-                "Successful Ask uses its own request and clears the address.");
             var newsRequest = site.Seen[0];
             Check(newsRequest.Url == "https://searchbrowser.app/api/mac-list" && newsRequest.Email == "news@gmail.com" &&
                   newsRequest.Keys.SequenceEqual(["arch", "email", "source"]), "The news row sends only the address, source and architecture.");
-            var betaRequest = site.Seen[2];
-            Check(betaRequest.Url == "https://searchbrowser.app/api/ios-beta" && betaRequest.Email == "beta@example.com" &&
-                  betaRequest.Keys.SequenceEqual(["email", "source"]), "The beta row sends only the address and source.");
             Check(site.Seen.All(request => request.Source == "app-settings" && !request.Cookie), "Settings sends the fixed source with no cookies.");
 
             using var flags = JsonDocument.Parse(File.ReadAllText(Path.Combine(path, "optin.json")));
-            Check(flags.RootElement.EnumerateObject().Select(flag => flag.Name).Order().SequenceEqual([OptIn.BetaKey, OptIn.JoinedKey]) &&
-                flags.RootElement.EnumerateObject().All(flag => flag.Value.ValueKind == JsonValueKind.True) && Directory.GetFiles(path).Length == 1,
-                "Both successful signups leave only two booleans on disk.");
+            var flag = flags.RootElement.EnumerateObject().Single();
+            Check(flag.Name == OptIn.JoinedKey && flag.Value.ValueKind == JsonValueKind.True && Directory.GetFiles(path).Length == 1,
+                "Successful signup leaves only the news boolean on disk.");
 
-            var reopenedNews = new OptInSettingsField(new Store(path), betaOnly: false, client, privacyPages.Add);
-            var reopenedBeta = new OptInSettingsField(new Store(path), betaOnly: true, client, privacyPages.Add);
-            Check(HasLine(reopenedNews, "You're on the list.") && HasLine(reopenedBeta, "You've asked for the beta.") &&
-                !Controls<TextBox>(reopenedNews).Any() && !Controls<TextBox>(reopenedBeta).Any(), "Reopening Settings shows the saved choices.");
+            var reopenedNews = new OptInSettingsField(new Store(path), client, privacyPages.Add);
+            Check(HasLine(reopenedNews, "You're on the list.") && !Controls<TextBox>(reopenedNews).Any(),
+                "Reopening Settings shows the saved news status.");
             Click(Button(reopenedNews, "Add another address"));
-            Click(Button(reopenedBeta, "Ask for another address"));
-            Check(Controls<TextBox>(reopenedNews).Single().Text.Length == 0 && Controls<TextBox>(reopenedBeta).Single().Text.Length == 0 &&
-                site.Seen.Count == 3, "Adding another address opens empty forms and sends nothing.");
-
-            foreach (var includeBeta in new[] { false, true })
-            {
-                var welcomeStore = new Store(Path.Combine(path, includeBeta ? "with-beta" : "news-only"));
-                var welcome = new OptInSettingsField(welcomeStore, false, client, privacyPages.Add, welcome: true);
-                var tick = Controls<CheckBox>(welcome).Single();
-                Check(tick.IsChecked == true && Button(welcome, "Join").IsEnabled == false,
-                    "The beta choice starts on and never submits the Welcome form by itself.");
-                tick.IsChecked = includeBeta;
-                Controls<TextBox>(welcome).Single().Text = "welcome@example.com";
-                var before = site.Seen.Count;
-                Click(Button(welcome, "Join"));
-                Check(site.Seen.Count == before + 1 && site.Seen.Last().Source == "app-welcome" &&
-                    site.Seen.Last().Keys.Contains("ios_beta") == includeBeta && !tick.IsEnabled,
-                    "Welcome submits only the selected lists and locks the choice while sending.");
-                site.Reply(HttpStatusCode.OK);
-                await Until(() => OptIn.Joined(welcomeStore), token);
-                Check(OptIn.AskedBeta(welcomeStore) == includeBeta, "Only the selected signup flags are remembered.");
-            }
+            Check(Controls<TextBox>(reopenedNews).Single().Text.Length == 0 &&
+                Controls<CheckBox>(reopenedNews).Single().IsChecked == false && site.Seen.Count == 2,
+                "Adding another address opens an empty form that requires fresh consent.");
         }
         finally
         {

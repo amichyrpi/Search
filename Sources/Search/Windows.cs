@@ -27,8 +27,9 @@ internal sealed partial class App
             closedWindows.Remove(kept);
             kept.FreshOnReopen = Prefs.StartsFresh;
             if (!kept.Spaces.Any(space => space.Profile == profile && space.Id == kept.SpaceId))
-                kept.SpaceId = kept.Spaces.First(space => space.Profile == profile).Id;
+                kept.SpaceId = kept.HomeSpace(profile).Id;
         }
+        if (kept != null) SelectHomeWhenSpacesAreOff(kept);
         return OpenWindow(kept ?? new WindowSession { Spaces = [new Workspace { Profile = profile }] });
     }
 
@@ -37,12 +38,21 @@ internal sealed partial class App
 
     internal void ActivateProfile(string profile)
     {
+        if (retiredProfiles.Contains(profile)) return;
         if (front is { } current && TryJoinProfile(current, profile)) return;
         foreach (var window in windows.Where(window => !window.PrivateWindow && !window.Transient && !window.IsClosed))
         {
-            var space = window.SpaceRows.FirstOrDefault(space => ProfileName(space.Profile) == profile);
+            var space = window.ProfileDestination(profile);
             if (space == null) continue;
             ShowOneWindowSpace(window, space);
+            return;
+        }
+        if (profileLayouts.TryGetValue(profile, out var saved) && saved.Open(Prefs.UsesSpaces) is { } session)
+        {
+            var origin = front;
+            var target = OpenWindow(session, show: false);
+            if (origin != null && CanJoinProfiles(origin)) JoinProfileWindows(origin, target);
+            else ShowFront(target);
             return;
         }
         RegularWindow(profile);
@@ -61,16 +71,16 @@ internal sealed partial class App
         else ShowFront().OpenTab(isPrivate: isPrivate, focus: true);
     }
 
-    internal BrowserWindow OpenPrivateWindow(string profile, string url, bool focus, string draft = "", bool show = true)
+    internal BrowserWindow OpenPrivateWindow(string profile, string url, bool focus, string draft = "", bool show = true, Guid? privateStoreId = null)
     {
         var window = windows.FirstOrDefault(item => item.PrivateWindow && !item.Transient && item.CurrentProfile == profile && !item.IsClosed);
         if (window == null)
         {
-            var tab = new Tab { Private = true, Url = url };
+            var tab = new Tab { Private = true, Url = url, PrivateStoreId = privateStoreId };
             var space = new Workspace { Profile = profile, Tabs = [tab], ActiveId = tab.Id };
             window = OpenWindow(new WindowSession { PrivateWindow = true, Spaces = [space] }, show: false);
         }
-        else window.OpenTab(url, isPrivate: true, focus: focus);
+        else window.OpenTab(url, isPrivate: true, focus: focus, privateStoreId: privateStoreId);
         if (window.Active is { Url: Address.Blank } blank && draft.Length > 0) blank.Draft = draft;
         if (show)
         {

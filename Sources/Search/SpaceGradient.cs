@@ -6,6 +6,19 @@ namespace Search.Core;
 
 public enum SpaceStrength { Subtle, Rich, Vivid, Bold }
 
+// Use the last published size, so successive small changes accumulate.
+public sealed class WindowRoom
+{
+    public (double Width, double Height) Size { get; private set; }
+
+    public bool Update(double width, double height)
+    {
+        if (Math.Abs(width - Size.Width) < .5 && Math.Abs(height - Size.Height) < .5) return false;
+        Size = (width, height);
+        return true;
+    }
+}
+
 public static class SpaceWash
 {
     public static double Opacity(this SpaceStrength strength, bool dark) => strength switch

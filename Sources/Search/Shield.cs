@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Search.Core;
@@ -7,6 +8,13 @@ public static class Shield
     private static readonly JsonDocument Rules = LoadRules();
     private static readonly string[] Trackers = Read("unwanted");
     public static IReadOnlyList<string> Cosmetics { get; } = Array.AsReadOnly(Read("slots"));
+    public static IReadOnlyList<string> YouTubeCosmetics { get; } = Array.AsReadOnly(Read("youtubeSlots"));
+
+    private static readonly string[] YouTubeAdPaths =
+    [
+        "/api/stats/ads", "/pagead/", "/ptracking", "/get_midroll_info",
+        "/youtubei/v1/player/ad_break", "/pcs/activeview"
+    ];
 
     private static readonly HashSet<string> ClickIds = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -18,17 +26,31 @@ public static class Shield
         "x-amz-signature", "x-goog-signature", "signature", "sig"
     };
 
-    // Click identifiers used by ad networks. Campaign and sharing tags are kept on navigation.
+    // WebPrivacy supplies the Mac rules at runtime. On Windows, use the Safari 27.2
+    // private browsing measurements at https://privacytests.org/private and the
+    // existing ad-click rules. Campaign and sharing tags stay on navigation.
     private static readonly HashSet<string> NavigationClickIds = new(StringComparer.OrdinalIgnoreCase)
     {
-        "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "ttclid", "twclid", "yclid"
+        "__hsfp", "__hssc", "__hstc", "__s", "_hsenc", "_openstat", "dclid", "fbclid", "gbraid", "gclid",
+        "hsCtaTracking", "mc_eid", "mkt_tok", "ml_subscriber", "ml_subscriber_hash", "msclkid", "oly_anon_id",
+        "oly_enc_id", "rb_clickid", "s_cid", "ttclid", "twclid", "vero_conv", "vero_id", "wbraid", "wickedid", "yclid"
     };
 
     public static Uri RemoveClickIdentifiers(Uri address)
     {
         if (address.Scheme is not ("http" or "https") || address.Query.Length < 2) return address;
-        var fields = address.Query[1..].Split('&');
-        var kept = fields.Where(field => !NavigationClickIds.Contains(QueryName(field))).ToArray();
+        var fields = Address.EscapedQuery(address)[1..].Split('&');
+        // WebKit's default filtering allows one literal three-digit byte value per key.
+        var lowEntropy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var kept = fields.Where(field =>
+        {
+            var name = QueryName(field);
+            if (!NavigationClickIds.Contains(name)) return true;
+            return field.Length == name.Length + 4 && field[name.Length] == '=' &&
+                field.StartsWith(name, StringComparison.Ordinal) &&
+                byte.TryParse(field.AsSpan(name.Length + 1), NumberStyles.None, CultureInfo.InvariantCulture, out _) &&
+                lowEntropy.Add(name);
+        }).ToArray();
         return kept.Length == fields.Length ? address : WithQuery(address, kept);
     }
 
@@ -68,33 +90,76 @@ public static class Shield
             site.Contains('.') && HostMatches(host, site));
     }
 
-    public static bool Blocks(Uri request, Uri? page)
+    public static bool IsYouTubeStatusScript(Uri request) =>
+        request.IdnHost.TrimEnd('.').Equals("static.doubleclick.net", StringComparison.OrdinalIgnoreCase) &&
+        request.AbsolutePath.Equals("/instream/ad_status.js", StringComparison.OrdinalIgnoreCase);
+
+    public static bool Blocks(Uri request, Uri? page) => Blocks(request, page, null);
+
+    public static bool Blocks(Uri request, Uri? page, Uri? frame)
     {
         if (page is null)
             return false;
-        if (HostMatches(page.IdnHost, "soundcloud.com") &&
-            (HostMatches(request.IdnHost, "adswizz.com") || HostMatches(request.IdnHost, "htlbid.com") ||
-             request.IdnHost == "api-v2.soundcloud.com" && request.AbsolutePath.StartsWith("/audio-ads", StringComparison.Ordinal)))
+        var host = request.IdnHost.TrimEnd('.');
+        var site = page.IdnHost.TrimEnd('.');
+        var path = request.AbsolutePath;
+        if (host == "api-v2.soundcloud.com" && path.StartsWith("/audio-ads", StringComparison.OrdinalIgnoreCase))
             return true;
-        return Trackers.Any(domain => HostMatches(request.IdnHost, domain) && !HostMatches(page.IdnHost, domain));
+        if (HostMatches(site, "soundcloud.com") && (HostMatches(host, "adswizz.com") || HostMatches(host, "htlbid.com")))
+            return true;
+        if (HostMatches(host, "youtube.com") &&
+            (YouTubeAdPaths.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ||
+             path.Equals("/api/stats/qoe", StringComparison.OrdinalIgnoreCase) &&
+             request.Query.Contains("adformat=", StringComparison.OrdinalIgnoreCase)))
+            return true;
+        if (IsYouTubeSite(site) &&
+            (HostMatches(host, "google.com") && path.StartsWith("/pagead/", StringComparison.OrdinalIgnoreCase) ||
+             host == "imasdk.googleapis.com"))
+            return true;
+        if (IsYouTubeStatusScript(request) && frame is { Scheme: "http" or "https" } && IsYouTubeSite(frame.IdnHost.TrimEnd('.')))
+            return false;
+        return Trackers.Any(domain => HostMatches(host, domain) && !HostMatches(site, domain));
     }
+
+    private static bool IsYouTubeSite(string host) => HostMatches(host, "youtube.com") || HostMatches(host, "youtube-nocookie.com");
 
     public static Uri CleanLink(Uri address)
     {
         if (address.Scheme is not ("http" or "https") || address.Query.Length < 2)
             return address;
-        var fields = address.Query[1..].Split('&');
+        var clean = CleanCopyQuery(Address.EscapedQuery(address)[1..], address.IdnHost);
+        return clean == null ? address : WithQuery(address, clean);
+    }
+
+    public static string CleanLinkForCopy(Uri address)
+    {
+        var copied = Address.ForCopy(address);
+        if (address.Scheme is not ("http" or "https") || address.Query.Length < 2) return copied;
+
+        var begin = copied.IndexOf('?');
+        var end = copied.IndexOf('#', begin);
+        if (end < 0) end = copied.Length;
+        var query = copied[(begin + 1)..end];
+        var clean = CleanCopyQuery(query, address.IdnHost);
+        if (clean == null) return copied;
+        var queryPart = clean.Length == 0 ? "" : "?" + string.Join('&', clean);
+        return copied[..begin] + queryPart + copied[end..];
+    }
+
+    private static string[]? CleanCopyQuery(string query, string host)
+    {
+        var fields = query.Split('&');
         var names = fields.Select(QueryName).ToArray();
-        if (names.Any(Signatures.Contains)) return address;
-        var share = HostMatches(address.IdnHost, "youtube.com") || HostMatches(address.IdnHost, "youtu.be") ||
-            HostMatches(address.IdnHost, "spotify.com");
+        if (names.Any(Signatures.Contains)) return null;
+        host = host.TrimEnd('.');
+        var share = HostMatches(host, "youtube.com") || HostMatches(host, "youtu.be") || HostMatches(host, "spotify.com");
         var clean = fields.Where((_, index) =>
         {
             var key = names[index];
             return !key.StartsWith("utm_", StringComparison.OrdinalIgnoreCase) && !ClickIds.Contains(key) &&
                 !(share && key.Equals("si", StringComparison.OrdinalIgnoreCase));
         }).ToArray();
-        return clean.Length == fields.Length ? address : WithQuery(address, clean);
+        return clean.Length == fields.Length ? null : clean;
     }
 
     private static bool HostMatches(string host, string domain) => host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||

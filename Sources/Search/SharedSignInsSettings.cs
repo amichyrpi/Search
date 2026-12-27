@@ -1,8 +1,9 @@
-using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 
 namespace Search.Windows;
+
+internal sealed record SignInChange(bool Share, string? KeepStore = null);
 
 internal sealed partial class WpfSettings
 {
@@ -10,6 +11,7 @@ internal sealed partial class WpfSettings
     {
         if (browser.PrivateWindow || browser.Transient) return;
         var manage = Design.Button(Design.Text("Manage sites…"), "Manage shared sign-ins", Open);
+        AutomationProperties.SetAutomationId(manage, "signins.manage");
         manage.IsEnabled = Prefs.UsesSpaces;
         Row("Shared sign-ins", manage, subrow: Prefs.UsesSpaces
             ? "Choose which sites share their sign-ins across spaces in this profile."
@@ -19,8 +21,9 @@ internal sealed partial class WpfSettings
         {
             if (!Prefs.UsesSpaces || browser.IsClosed) return;
             var profile = browser.CurrentProfile;
-            bool CurrentProfile() => !browser.IsClosed && Prefs.UsesSpaces &&
-                StringComparer.OrdinalIgnoreCase.Equals(browser.CurrentProfile, profile);
+            var store = browser.CurrentSignInStore;
+            bool CurrentScope() => !browser.IsClosed && Prefs.UsesSpaces && browser.Active?.Private != true &&
+                browser.CurrentProfile == profile && browser.CurrentSignInStore == store;
 
             var dialog = new Window
             {
@@ -32,23 +35,67 @@ internal sealed partial class WpfSettings
             Design.Apply(dialog, Prefs.Look);
             Design.Use(dialog, Window.BackgroundProperty, "Ground");
             var content = new SharedSignInsSettings(
-                () => CurrentProfile() ? browser.SignInSitesAsync() : throw new InvalidOperationException(),
-                (site, share) => CurrentProfile() && ConfirmSite(site, share),
-                (site, share) => CurrentProfile() ? browser.SetSharedSignInAsync(site, share) : Task.FromResult(false),
+                () => CurrentScope() ? browser.SignInSitesAsync() : throw new InvalidOperationException(),
+                ConfirmSite,
+                (site, change) => CurrentScope() ? browser.SetSharedSignInAsync(site, change.Share, change.KeepStore) : Task.FromResult(false),
                 () => dialog.DialogResult = false);
             dialog.Content = content;
             dialog.Loaded += async (_, _) => await content.RefreshAsync();
             dialog.ShowDialog();
 
-            bool ConfirmSite(string site, bool share)
+            async Task<SignInChange?> ConfirmSite(string site, bool share)
             {
-                var action = share ? "Share this sign-in?" : "Stop sharing this sign-in?";
-                var detail = share
-                    ? "Search will share this site's cookies across the spaces in this profile. Cookie changes, including signing out, can affect those spaces."
-                    : "Existing sign-ins stay in each space. Future cookie changes stay in each store. Spaces using the same store still share sign-ins, and the site itself can still end a session everywhere.";
-                return MessageBox.Show(dialog, $"{site}\n\n{detail}", action,
-                    MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) == MessageBoxResult.OK;
+                if (!CurrentScope()) return null;
+                if (!share) return await ConfirmStopAsync(dialog, browser, site, CurrentScope);
+                const string detail = "Search uses this space's cookies first, then the profile store, then the first space with cookies. Cookie changes, including signing out, can affect every space in this profile.";
+                return MessageBox.Show(dialog, $"{site}\n\n{detail}", "Share this sign-in?",
+                    MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) == MessageBoxResult.OK
+                    ? new(true) : null;
             }
+        }
+    }
+
+    internal static async Task<SignInChange?> ConfirmStopAsync(Window owner, BrowserWindow browser, string site,
+        Func<bool> current)
+    {
+        SignInKeeper? keeper = null;
+        try { keeper = await browser.SignInKeeperAsync(site); }
+        catch (Exception error) when (BrowserWindow.SignInFailure(error))
+        {
+            // Stopping replication does not require opening the stores.
+        }
+        if (!current() || !owner.IsVisible) return null;
+        var prompt = new Window
+        {
+            Owner = owner, Title = $"Stop sharing {site}?", Width = 480, SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            FontFamily = Design.SmallText
+        };
+        Design.Apply(prompt, browser.Prefs.Look);
+        Design.Use(prompt, Window.BackgroundProperty, "Ground");
+        var content = new StackPanel { Margin = new Thickness(18) };
+        var detail = Design.Text("Stop Sharing keeps the existing copies of this session. Signing out may still end that session everywhere." +
+            (keeper == null ? "" : $" Separate Spaces keeps the cookies in {keeper.Place} and clears this site's cookies from the other stores in this profile."),
+            "Ink", 13);
+        detail.TextWrapping = TextWrapping.Wrap;
+        content.Children.Add(detail);
+        var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        SignInChange? answer = null;
+        var cancel = Design.Button("Cancel", "Cancel", () => prompt.DialogResult = false, "Wash");
+        cancel.IsCancel = cancel.IsDefault = true;
+        buttons.Children.Add(cancel);
+        AddChoice("Stop Sharing", new(false));
+        if (keeper != null) AddChoice("Separate Spaces", new(false, keeper.Store));
+        content.Children.Add(buttons);
+        prompt.Content = content;
+        prompt.ShowDialog();
+        return answer;
+
+        void AddChoice(string title, SignInChange choice)
+        {
+            var button = Design.Button(title, title, () => { answer = choice; prompt.DialogResult = true; }, "Wash");
+            button.Margin = new Thickness(8, 0, 0, 0);
+            buttons.Children.Add(button);
         }
     }
 }
@@ -60,14 +107,14 @@ internal sealed class SharedSignInsSettings : Grid
     private readonly TextBlock status = Message("");
     private readonly Button refresh;
     private readonly Func<Task<IReadOnlyList<SignInSite>>> read;
-    private readonly Func<string, bool, bool> confirm;
-    private readonly Func<string, bool, Task<bool>> save;
+    private readonly Func<string, bool, Task<SignInChange?>> confirm;
+    private readonly Func<string, SignInChange, Task<bool>> save;
     private IReadOnlyList<SignInSite> sites = [];
     private string? notice;
     private bool busy;
 
-    internal SharedSignInsSettings(Func<Task<IReadOnlyList<SignInSite>>> read, Func<string, bool, bool> confirm,
-        Func<string, bool, Task<bool>> save, Action close)
+    internal SharedSignInsSettings(Func<Task<IReadOnlyList<SignInSite>>> read, Func<string, bool, Task<SignInChange?>> confirm,
+        Func<string, SignInChange, Task<bool>> save, Action close)
     {
         this.read = read;
         this.confirm = confirm;
@@ -89,16 +136,9 @@ internal sealed class SharedSignInsSettings : Grid
         header.Children.Add(stopping);
 
         var field = new Grid();
-        var hint = Design.Text("Find a site", "Muted", 13);
-        hint.IsHitTestVisible = false;
-        hint.Margin = new Thickness(8, 0, 0, 0);
         field.Children.Add(search);
-        field.Children.Add(hint);
-        search.TextChanged += (_, _) =>
-        {
-            hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            RenderSites();
-        };
+        field.Children.Add(Design.Placeholder(search, "Find a site"));
+        search.TextChanged += (_, _) => RenderSites();
         search.PreviewKeyDown += (_, args) =>
         {
             if (args.Key != Key.Escape || search.Text.Length == 0) return;
@@ -148,34 +188,30 @@ internal sealed class SharedSignInsSettings : Grid
     {
         if (busy) return;
         busy = true;
-        if (change != null && !confirm(change.Site, !change.Shared))
-        {
-            busy = false;
-            return;
-        }
         var returnFocus = trigger.IsKeyboardFocused && search.Focus();
         refresh.IsEnabled = list.IsEnabled = false;
-        var saving = change != null;
-        SetStatus(saving ? "Saving…" : "Reading sites…");
+        var saving = false;
         try
         {
             if (change != null)
             {
-                var shared = !change.Shared;
-                if (!await save(change.Site, shared))
+                saving = true;
+                if (await confirm(change.Site, !change.Shared) is not { } choice) return;
+                SetStatus("Saving…");
+                if (!await save(change.Site, choice))
                 {
+                    if (choice.KeepStore != null) await Read();
                     SetStatus("Couldn't change sharing. Refresh the list and try again.");
                     return;
                 }
-                sites = sites.Select(site => site.Site == change.Site ? site with { Shared = shared } : site).ToArray();
+                sites = sites.Select(site => site.Site == change.Site ? site with { Shared = choice.Share } : site).ToArray();
                 saving = false;
             }
-            sites = (await read()).Where(site => site.Shared || site.CookieCount > 0)
-                .OrderBy(site => site.Site, StringComparer.OrdinalIgnoreCase).ToArray();
+            else SetStatus("Reading sites…");
+            await Read();
             notice = null;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or
-            COMException or OperationCanceledException)
+        catch (Exception error) when (BrowserWindow.SignInFailure(error))
         {
             SetStatus(saving ? "Couldn't change sharing. Refresh the list and try again." : "Couldn't read sites. Select Refresh to try again.");
         }
@@ -188,6 +224,9 @@ internal sealed class SharedSignInsSettings : Grid
             if (restore && change == null) refresh.Focus();
             else if (restore) replacement?.Focus();
         }
+
+        async Task Read() => sites = (await read()).Where(site => site.Shared || site.CookieCount > 0)
+            .OrderBy(site => site.Site, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     private CheckBox? RenderSites(string? focusSite = null)

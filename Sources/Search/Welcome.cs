@@ -51,7 +51,7 @@ internal sealed partial class WelcomePanel : Grid
     private readonly Action finish;
     private readonly Grid body = new() { ClipToBounds = true };
     private readonly Grid footer = new() { MaxWidth = 520 };
-    private readonly FrameworkElement?[] pages;
+    private readonly FrameworkElement?[] pages = new FrameworkElement?[4];
     private int index;
     private string? arcMessage;
     private Preferences Prefs => app.Prefs;
@@ -68,11 +68,6 @@ internal sealed partial class WelcomePanel : Grid
         Design.Use(this, BackgroundProperty, "Ground");
         AutomationProperties.SetAutomationId(this, "WelcomePanel");
         AutomationProperties.SetName(this, "Welcome to Search");
-        var offers = false;
-        try { offers = OptIn.Offered(new Store(app.DataPath)); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        pages = new FrameworkElement?[offers ? 5 : 4];
-
         var center = new DockPanel { Margin = new Thickness(40, 40, 40, 40) };
         DockPanel.SetDock(footer, Dock.Bottom);
         center.Children.Add(footer);
@@ -130,7 +125,8 @@ internal sealed partial class WelcomePanel : Grid
         }
         var content = pages[step] ??= step switch
         {
-            0 => First(), 1 => Bring(), 2 => Hold(), 3 => Links(), _ => Early()
+            0 => First(), 1 => Bring(), 2 => Hold(), 3 => Links(),
+            _ => throw new ArgumentOutOfRangeException(nameof(step))
         };
         content.MaxWidth = Math.Min(520, content.MaxWidth);
         content.VerticalAlignment = VerticalAlignment.Center;
@@ -265,9 +261,7 @@ internal sealed partial class WelcomePanel : Grid
             var way = Design.Button(content, title, () =>
             {
                 if (Prefs.Layout == layout) return;
-                Prefs.Layout = layout;
-                Prefs.Sidebar = SidebarState.Full;
-                Prefs.Narrowed = false;
+                Prefs.ChooseTabPlacement(layout, SidebarState.Full, Prefs.SidebarOnRight);
                 Apply();
             });
             way.Template = Design.FilledPill.Value;
@@ -325,7 +319,14 @@ internal sealed partial class WelcomePanel : Grid
             arc.Children.Clear();
             FrameworkElement action;
             if (arcMessage != null && Prefs.CanUndoArc())
-                action = Design.Pill("Undo", () => { Prefs.UndoArc(); arcMessage = null; Apply(focusArc: true); });
+                action = Design.Pill("Undo", () =>
+                {
+                    var spacesWereEnabled = Prefs.UsesSpaces;
+                    Prefs.UndoArc();
+                    app.ApplySpacesAvailability(spacesWereEnabled);
+                    arcMessage = null;
+                    Apply(focusArc: true);
+                });
             else if (Prefs.LooksLikeArc()) action = Copy("Set up like Arc", 12, "Faint");
             else action = Design.Pill("Set Up Like Arc", () =>
             {
@@ -573,19 +574,5 @@ internal sealed partial class WelcomePanel : Grid
             stack.Children.Add(row);
         }
         return stack;
-    }
-
-    private FrameworkElement Early()
-    {
-        var content = new StackPanel();
-        var store = new Store(app.DataPath);
-        try { OptIn.MarkShown(store); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        content.Children.Add(Heading("Search for iPhone, early.",
-            "Get the iPhone beta and occasional news about useful new features and big updates."));
-        content.Children.Add(new OptInSettingsField(store, false,
-            app.IsTest ? null : new OptIn.Client(OptIn.CreateReleaseTransport()),
-            url => { finish(); browser.OpenTab(url.AbsoluteUri); }, welcome: true));
-        return content;
     }
 }

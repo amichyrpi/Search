@@ -77,7 +77,7 @@ internal static partial class SmokeTest
             window.PickNavigationTestTab(unopened);
             await Idle(window, token);
             Check(Reload() is { IsEnabled: true, Opacity: 1 } && ReloadMenuItems().Select(item => item.Header).SequenceEqual(
-                new object[] { "Reload Page", "Reload Page From Origin" }), "The web reload button offers both commands.");
+                new object[] { "Reload Page", "Reload Page From Origin", SiteDataReload.Title }), "The web reload button offers the three release commands.");
             await MarkReloadProbe(firstPage);
             await MarkReloadProbe(secondPage);
             MenuReload("Reload Page From Origin");

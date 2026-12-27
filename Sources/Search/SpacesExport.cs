@@ -53,7 +53,15 @@ public static class SpacesExport
         public IReadOnlyList<Group> Groups { get; init; } = [];
     }
 
-    public sealed record Pin(string Title, string Url, bool Listed = false, string? Folder = null);
+    public sealed record Pin(string Title, string Url, bool Listed = false, string? Folder = null)
+    {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Guid? Id { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Letter { get; init; }
+        [JsonIgnore]
+        public string Key => Id?.ToString("N") ?? Url;
+    }
     public sealed record Folder(string Id, string Name, string? Parent = null, int? Color = null,
         string? Feed = null, IReadOnlyList<Link>? Items = null);
     public sealed record Link(string Title, string Url);
@@ -68,7 +76,8 @@ public static class SpacesExport
         foreach (var profile in profiles)
         {
             var data = library(profile.Key);
-            var shared = data.SharedPins.Select(pin => SafeUrl(pin.Url) is { } url ? pin with { Url = url } : null)
+            var shared = data.SharedPins.Select(pin => SafeUrl(pin.Url) is { } url
+                ? pin with { Url = url, Id = null, Letter = null } : null)
                 .OfType<Pin>().ToArray();
             var name = data.ProfileLabel ?? (profile.Key == "Default" ? "Personal" : profile.First().Name);
             var spaces = profile.GroupBy(space => space.Id)

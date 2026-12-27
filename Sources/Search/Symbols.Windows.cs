@@ -2,15 +2,23 @@ using System.Windows.Documents;
 
 namespace Search.Windows;
 
-internal static class Symbols
+internal static partial class Symbols
 {
     private const double FaceSize = 12;
     private const string Circle = "M6,1.2 A4.8,4.8 0 1 1 6,10.8 A4.8,4.8 0 1 1 6,1.2 Z";
     private const string Speaker = "M1,4.4 H3.1 L5.55,2.1 Q6,1.7 6,2.3 V9.7 Q6,10.3 5.55,9.9 L3.1,7.6 H1 Q.65,7.6 .65,7.25 V4.75 Q.65,4.4 1,4.4 Z";
 
     // The paths share a 12 DIP drawing area. Each shape has its own optical margins.
-    private static readonly IReadOnlyDictionary<string, Shape> Shapes = new Dictionary<string, Shape>(StringComparer.Ordinal)
+    private static readonly Dictionary<string, Shape> Shapes = new(StringComparer.Ordinal)
     {
+        ["paintpalette"] = Outline("""
+            M6,1.1 C3.1,1.1 1,3.3 1,6.1 S3.2,10.9 5.3,10.9 Q6.7,10.9 6.1,9.5
+            Q5.2,7.2 7.7,7.8 C12.8,9 11.6,1.1 6,1.1 Z
+            M3.1,6.6 h.35 M4,4.2 h.35 M6.2,3.35 h.35 M8.35,4.6 h.35
+            """),
+        ["rectangle.stack"] = Outline("M3.3,1.2 H8.7 M2.2,3.1 H9.8 M2,5 H10 Q11,5 11,6 V9.8 Q11,10.8 10,10.8 H2 Q1,10.8 1,9.8 V6 Q1,5 2,5 Z"),
+        ["rectangle.on.rectangle"] = Outline("M2.6,8 H2 Q1,8 1,7 V2.5 Q1,1.5 2,1.5 H8 Q9,1.5 9,2.5 M4,4 H10 Q11,4 11,5 V9.5 Q11,10.5 10,10.5 H4 Q3,10.5 3,9.5 V5 Q3,4 4,4 Z"),
+        ["hand.draw"] = Outline("M1,3 H5 M2.6,1.5 L1,3 2.6,4.5 M4.5,10.8 L2.1,7.8 Q1.7,6.5 3,6.9 L4.6,8 V4.6 Q5.4,3.1 6.1,4.6 V6 L9.8,6.9 Q10.8,7.1 10.1,9.3 L9.5,10.8 M7,3 H11 M9.4,1.5 L11,3 9.4,4.5"),
         ["person.2"] = Outline("M1.1,10 C1.1,6 7.3,6 7.3,10 Z M4.2,2 A1.95,1.95 0 1 1 4.2,5.9 A1.95,1.95 0 1 1 4.2,2 M7.6,2.4 A1.85,1.85 0 0 1 7.6,6 M8,7.2 Q10.8,7.2 10.8,10 H9"),
         ["square.and.arrow.down"] = Outline("M1.6,5.2 V9.7 Q1.6,10.6 2.5,10.6 H9.5 Q10.4,10.6 10.4,9.7 V5.2 M6,1 V7.5 M3.8,5.3 L6,7.5 L8.2,5.3"),
         ["wand.and.stars"] = Outline("M3.3,4.35 L4.35,3.3 L10.6,9.55 L9.55,10.6 Z M5,6 L6,5 M8.7,1.2 V3.9 M7.35,2.55 H10.05 M2.3,7.25 V9.65 M1.1,8.45 H3.5"),
@@ -38,6 +46,7 @@ internal static class Symbols
         ["arrow.uturn.backward"] = Outline("M4.6,2.45 L1.65,5.4 L4.6,8.35 M1.65,5.4 H7.3 A2.9,2.9 0 0 1 10.2,8.3 V9.5"),
         ["arrow.right"] = Outline("M1.5,6 H10.4 M7.25,2.85 L10.4,6 L7.25,9.15"),
         ["xmark"] = Outline("M2.85,2.85 L9.15,9.15 M9.15,2.85 L2.85,9.15"),
+        ["play"] = Outline("M3.55,1.55 Q2.85,1.15 2.85,2 V10 Q2.85,10.85 3.55,10.45 L10.2,6.45 Q10.97,6 10.2,5.55 Z"),
         ["xmark.circle"] = Outline(Circle + " M4.3,4.3 L7.7,7.7 M4.3,7.7 L7.7,4.3"),
         ["xmark.square"] = Outline("M2.6,1.35 H9.4 Q10.65,1.35 10.65,2.6 V9.4 Q10.65,10.65 9.4,10.65 H2.6 Q1.35,10.65 1.35,9.4 V2.6 Q1.35,1.35 2.6,1.35 Z M4,4 L8,8 M4,8 L8,4"),
         ["hammer"] = Outline("M1.2,9.4 L6.1,4.5 L7.55,5.95 L2.65,10.85 Z M3.1,3.8 Q5.6,.15 7.7,2.25 L9.3,3.85 L9.9,3.65 L11,4.75 L8.8,6.95 L7.7,5.85 L7.9,5.25 L6.1,3.45 Q5.3,2.65 3.1,3.8 Z"),
@@ -113,6 +122,7 @@ internal static class Symbols
             2.35,4.49 2.61,3.97 2.05,3.02 3.02,2.05 3.97,2.61 Z
             M6,4.35 A1.65,1.65 0 1 1 6,7.65 A1.65,1.65 0 1 1 6,4.35 Z
             """),
+        ["house"] = Outline("M.9,5.55 L6,1.15 L11.1,5.55 M2.3,4.4 V10.5 H4.85 V7.25 H7.15 V10.5 H9.7 V4.4"),
         ["bookmark"] = Outline("M3.9,1.4 H8.1 Q8.9,1.4 8.9,2.2 V10.5 L6,8.35 L3.1,10.5 V2.2 Q3.1,1.4 3.9,1.4 Z"),
         ["book"] = Outline("""
             M6,2.9 C4.7,1.65 2.6,1.6 1.15,2.05 V9.65 C2.85,9.15 4.7,9.35 6,10.45
@@ -181,6 +191,8 @@ internal static class Symbols
             M2.2,2.35 H9.8 Q11,2.35 11,3.55 V8.45 Q11,9.65 9.8,9.65 H2.2 Q1,9.65 1,8.45 V3.55 Q1,2.35 2.2,2.35 Z
             M4.35,2.4 V9.6 M7.65,2.4 V9.6
             """),
+        ["doc.badge.ellipsis"] = Outline(
+            "M2.4,6.1 V2.25 Q2.4,1.35 3.3,1.35 H6.8 L9.6,4.15 V9.75 Q9.6,10.65 8.7,10.65 H6.9 M6.8,1.35 V3.4 Q6.8,4.15 7.55,4.15 H9.6 M.65,9.25 A2.7,2.7 0 1 1 6.05,9.25 A2.7,2.7 0 1 1 .65,9.25 M2,9.25 h.01 M3.35,9.25 h.01 M4.7,9.25 h.01"),
         ["doc"] = Outline("M3.3,1.35 H6.8 L9.6,4.15 V9.75 Q9.6,10.65 8.7,10.65 H3.3 Q2.4,10.65 2.4,9.75 V2.25 Q2.4,1.35 3.3,1.35 Z M6.8,1.35 V3.4 Q6.8,4.15 7.55,4.15 H9.6"),
         ["link"] = Outline("""
             M4.25,6.4 L2.65,8 A1.5,1.5 0 0 0 4.77,10.12 L7.2,7.7 A1.5,1.5 0 0 0 7.2,5.58
@@ -192,6 +204,7 @@ internal static class Symbols
             M3,5.25 H9 Q9.85,5.25 9.85,6.1 V9.65 Q9.85,10.5 9,10.5 H3 Q2.15,10.5 2.15,9.65 V6.1 Q2.15,5.25 3,5.25 Z
             M6,7.45 V8.5
             """),
+        ["eye.slash"] = Outline("M1,1 L11,11 M2.6,4.2 Q1.6,5 1,6 Q4,10.2 8.3,8.7 M4.3,3.15 Q8.3,2 11,6 Q10.6,6.8 9.65,7.5"),
         ["eye"] = Outline("M.95,6 C2.3,3.85 4.05,2.9 6,2.9 C7.95,2.9 9.7,3.85 11.05,6 C9.7,8.15 7.95,9.1 6,9.1 C4.05,9.1 2.3,8.15 .95,6 Z",
             "M6,4.45 A1.55,1.55 0 1 1 6,7.55 A1.55,1.55 0 1 1 6,4.45 Z"),
         ["speaker.wave.2.fill"] = Outline("M7.7,4.05 A2.7,2.7 0 0 1 7.7,7.95 M9.15,2.5 A4.9,4.9 0 0 1 9.15,9.5", Speaker),
@@ -203,6 +216,7 @@ internal static class Symbols
 
     private static readonly IReadOnlyDictionary<string, string> Aliases = new Dictionary<string, string>(StringComparer.Ordinal)
     {
+        ["hand.raised.fingers.spread"] = "hand.raised",
         ["\uE192"] = "key",
         ["\uE70D"] = "chevron.down",
         ["\uE70E"] = "chevron.up",
@@ -235,6 +249,15 @@ internal static class Symbols
         ["\uEA18"] = "shield",
         ["\uECA5"] = "square.stack",
     };
+
+    static Symbols()
+    {
+        AddSettingsAL(Shapes);
+        AddSettingsMZ(Shapes);
+    }
+
+    internal static IEnumerable<string> ShapeNames => Shapes.Keys;
+    internal static bool HasShape(string name) => Shapes.ContainsKey(Aliases.GetValueOrDefault(name, name));
 
     internal static FrameworkElement Draw(string glyph, string brush = "Muted", double size = FaceSize)
     {

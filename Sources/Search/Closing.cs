@@ -26,7 +26,15 @@ public sealed partial class Tab
     public string? SharedPinUrl
     {
         get => sharedPinUrl;
-        set { if (sharedPinUrl != null && value == null) LetGo = DateTimeOffset.UtcNow; sharedPinUrl = value; }
+        set
+        {
+            if (value == null)
+            {
+                if (sharedPinUrl != null) LetGo = DateTimeOffset.UtcNow;
+                SharedPinId = null;
+            }
+            sharedPinUrl = value;
+        }
     }
 
     public Guid? GroupId

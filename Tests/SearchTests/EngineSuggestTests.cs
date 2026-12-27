@@ -35,7 +35,12 @@ public sealed class EngineSuggestTests
             Assert.Equal("https", url.Scheme);
             Assert.Contains("coffee%20shop", url.AbsoluteUri);
             Assert.Contains("a%2Bb%20%26%20c", engine.Search("a+b & c").AbsoluteUri);
+            Assert.Contains("caf%C3%A9%20cr%C3%A8me", EngineSuggest.Url("café crème", engine.Suggestions)!.AbsoluteUri);
         }
+        Assert.Equal("https://suggestqueries.google.com/complete/search?client=firefox&q=a%26b",
+            EngineSuggest.Url("a&b", SearchEngine.BuiltIn[0].Suggestions)?.AbsoluteUri);
+        Assert.Equal("https://api.qwant.com/api/suggest/?q=x%20y&client=opensearch",
+            EngineSuggest.Url("x y", SearchEngine.BuiltIn[^1].Suggestions)?.AbsoluteUri);
         var custom = SearchEngine.Custom("www.example.com/search?q={searchTerms}");
         Assert.NotNull(custom);
         Assert.Equal("example.com", custom.Name);
@@ -97,6 +102,7 @@ public sealed class EngineSuggestTests
         prefs.SearchSuggestions = true;
         Assert.Null(EngineSuggest.Question("coffee", prefs, true, keywords));
         Assert.Null(EngineSuggest.Question("yt cats", prefs, false, keywords));
+        Assert.Null(EngineSuggest.Question(" yt cats", prefs, false, keywords));
         Assert.NotNull(EngineSuggest.Question("yt cats", prefs, false, keywords, google));
         Assert.Equal("suggestqueries.google.com", EngineSuggest.Question("coffee", prefs, false, keywords, google)?.Host);
         Assert.Null(EngineSuggest.Question("coffee", prefs, false, keywords, reddit));
@@ -104,5 +110,68 @@ public sealed class EngineSuggestTests
         Assert.Null(EngineSuggest.Question("coffee", prefs, false, keywords, google));
         Assert.Equal("duckduckgo.com", EngineSuggest.Question("coffee", prefs, false, keywords)?.Host);
         Assert.Null(EngineSuggest.Question("example.com", prefs, false, keywords));
+    }
+
+    [Fact]
+    public void CustomEnginesSurviveSwitchingAndLoadingExistingPreferences()
+    {
+        var custom = new SearchEngine("search.example", "https://search.example/?q=%s", "https://suggest.example/?q=%s");
+        var alternate = SearchEngine.Custom("alternate.example/?q=%s")!;
+        var prefs = new Preferences { Engine = custom, AlternateSearchEngine = alternate, SearchSuggestions = true };
+        prefs.ChooseSearchEngine(SearchEngine.BuiltIn[1]);
+        prefs.ChooseAlternateSearchEngine(null);
+        var roundTrip = System.Text.Json.JsonSerializer.Deserialize<Preferences>(System.Text.Json.JsonSerializer.Serialize(prefs))!;
+        Assert.Equal(custom, roundTrip.CustomEngine());
+        Assert.Equal(alternate, roundTrip.CustomEngine(alternate: true));
+        Assert.Equal("duckduckgo.com", EngineSuggest.Question("coffee", roundTrip, false, [])?.Host);
+        roundTrip.ChooseSearchEngine(roundTrip.CustomEngine());
+        roundTrip.ChooseAlternateSearchEngine(roundTrip.CustomEngine(alternate: true));
+        Assert.Equal("suggest.example", EngineSuggest.Question("coffee", roundTrip, false, [])?.Host);
+        Assert.Equal("https://alternate.example/?q=coffee", roundTrip.AlternateSearchEngine?.Search("coffee").AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task SuggestionFetchDoesNotFollowRedirectsOrSendCancelledQueries()
+    {
+        var target = new Uri("https://suggest.example/?q=coffee");
+        var contacts = new List<Uri>();
+        var reply = new SearchResponse(302, new Uri("https://elsewhere.example/?q=coffee"), []);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => EngineSuggest.Ask(target, "coffee", Fetch, cancelled.Token));
+        Assert.Empty(contacts);
+        Assert.Null(await EngineSuggest.Ask(new Uri("http://localhost/?q=coffee"), "coffee", Fetch, CancellationToken.None));
+        Assert.Empty(contacts);
+        Assert.Null(await EngineSuggest.Ask(target, "coffee", Fetch, CancellationToken.None));
+        Assert.Equal([target], contacts);
+
+        reply = new SearchResponse(200, null, """["coffee",["coffee one","coffee two"]]"""u8.ToArray());
+        Assert.Equal(["coffee one", "coffee two"], await EngineSuggest.Ask(target, "coffee", Fetch, CancellationToken.None));
+        Assert.Equal(["Coffee One"], EngineSuggest.Continuing(["Coffee One", "coffee two", "coffee o", "coffees"], "coffee o"));
+
+        Task<SearchResponse?> Fetch(Uri url, string? accept, int limit, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Assert.Equal("application/json, text/javascript;q=0.9", accept);
+            Assert.Equal(512 * 1024, limit);
+            contacts.Add(url);
+            return Task.FromResult<SearchResponse?>(reply);
+        }
+    }
+
+    [Fact]
+    public async Task TheSuggestionDeadlineCancelsAProviderThatHasNotAnswered()
+    {
+        var asked = false;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => EngineSuggest.Ask(
+            new Uri("https://suggest.example/?q=coffee"), "coffee", WaitForDeadline, CancellationToken.None));
+        Assert.True(asked);
+
+        async Task<SearchResponse?> WaitForDeadline(Uri target, string? accept, int limit, CancellationToken token)
+        {
+            asked = true;
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return null;
+        }
     }
 }

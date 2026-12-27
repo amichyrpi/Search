@@ -10,7 +10,7 @@ internal static class ExtensionSiteAccessView
     internal const string Title = "Site access and compatibility";
     internal const string ProfileControl = "WebView2 manages website permissions. Search can enable or disable this extension for the entire profile.";
 
-    internal static ExtensionSiteAccess? Manifest(Library library, string id)
+    internal static ExtensionSiteAccess? Manifest(ExtensionCatalog library, string id)
     {
         if (library.ExtensionPages.GetValueOrDefault(id)?.SiteAccess is { } saved) return saved;
         if (!library.ExtensionFolders.TryGetValue(id, out var folder)) return null;
@@ -110,20 +110,98 @@ internal static class ExtensionSiteAccessView
 
 internal sealed partial class WpfSettings
 {
-    private static void AddExtensionSiteAccess(StackPanel host, Library library, CoreWebView2BrowserExtension extension)
+    private FrameworkElement InstalledExtension(StackPanel host, ExtensionCatalog library, CoreWebView2BrowserExtension extension)
     {
         var id = extension.Id;
-        var expander = new Expander
+        var name = Address.Clean(extension.Name);
+        var entry = library.ExtensionPages.GetValueOrDefault(id);
+        var folder = library.ExtensionFolders.GetValueOrDefault(id);
+        var body = new StackPanel();
+        var row = new Border { Child = body, Background = Brushes.Transparent, Padding = new Thickness(14, 10, 14, 10) };
+        row.MouseEnter += (_, _) => Design.Use(row, Border.BackgroundProperty, "Hover");
+        row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+        AutomationProperties.SetAutomationId(row, "ExtensionRow-" + id);
+        var line = new DockPanel();
+        body.Children.Add(line);
+        var enabled = Design.Toggle("Toggle " + name, extension.IsEnabled);
+        AutomationProperties.SetAutomationId(enabled, "ExtensionEnabled-" + id);
+        enabled.Checked += ToggleEnabled;
+        enabled.Unchecked += ToggleEnabled;
+        async void ToggleEnabled(object sender, RoutedEventArgs args)
         {
-            Header = Design.Text(ExtensionSiteAccessView.Title, "Muted", 12),
-            Margin = new Thickness(0, 0, 0, 9),
-            Padding = new Thickness(4)
+            if (!Current()) return;
+            enabled.IsEnabled = false;
+            try { await ChangeExtension(extension, false, host, library); }
+            finally
+            {
+                // A successful refresh replaces the entire row. Undo a failed switch in place.
+                if (row.IsVisible) enabled.IsChecked = enabled.IsChecked != true;
+                enabled.IsEnabled = true;
+            }
+        }
+        DockPanel.SetDock(enabled, Dock.Right);
+        line.Children.Add(enabled);
+
+        var details = new ContentControl { Visibility = Visibility.Collapsed, Margin = new Thickness(34, 8, 0, 0) };
+        AutomationProperties.SetAutomationId(details, "ExtensionSiteAccess-" + id);
+        body.Children.Add(details);
+        var more = Design.Button(Design.Text("•••", "Muted", 11), "More for " + name, () => OpenMenu(row));
+        AutomationProperties.SetAutomationId(more, "ExtensionMore-" + id);
+        more.MinHeight = 0;
+        more.Width = more.Height = 26;
+        more.Padding = new Thickness(0);
+        more.Margin = new Thickness(8, 0, 10, 0);
+        DockPanel.SetDock(more, Dock.Right);
+        line.Children.Add(more);
+        var icon = new Grid { Width = 22, Height = 22, Margin = new Thickness(0, 0, 12, 0) };
+        icon.Children.Add(entry != null && browser.ExtensionImage(library, id, entry, 22, false) is { } image
+            ? image : Symbols.Draw("puzzlepiece.extension", "Muted", 18));
+        line.Children.Add(icon);
+        var labels = new StackPanel();
+        var title = Design.Text(name, "Ink", 13);
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        labels.Children.Add(title);
+        var source = folder == null ? "This profile" : ChromeExtensionPackage.IsManagedInstall(ExtensionsDirectory, folder)
+            ? "Chrome Web Store" : $"From “{Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))}”";
+        var detail = Design.Text(entry?.Version is { Length: > 0 } version ? $"Version {version} · {source}" : source, "Muted", 11.5);
+        detail.TextTrimming = TextTrimming.CharacterEllipsis;
+        detail.ToolTip = folder;
+        detail.Margin = new Thickness(0, 2, 0, 0);
+        labels.Children.Add(detail);
+        line.Children.Add(labels);
+        row.ContextMenuOpening += (_, args) =>
+        {
+            args.Handled = true;
+            OpenMenu(row);
         };
-        AutomationProperties.SetAutomationId(expander, "ExtensionSiteAccess-" + id);
-        AutomationProperties.SetName(expander, ExtensionSiteAccessView.Title + " for " + Address.Clean(extension.Name));
-        expander.Expanded += (_, _) => expander.Content ??=
-            ExtensionSiteAccessView.Details(ExtensionSiteAccessView.Manifest(library, id), extension.IsEnabled);
-        host.Children.Add(expander);
+        return row;
+
+        bool Current() => row.IsVisible && enabled.IsEnabled && browser.ExtensionsAvailable && browser.CurrentExtensions == library;
+
+        void OpenMenu(FrameworkElement anchor)
+        {
+            if (!Current()) return;
+            var actions = new List<(string, Action?)>();
+            if (entry is { Enabled: true } && ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry))
+            {
+                actions.Add((entry.Pinned ? "Unpin" : "Pin to Toolbar", () =>
+                {
+                    if (Current()) browser.PinExtension(id, entry, !entry.Pinned);
+                }));
+                if (ExtensionEntry.Page(id, entry.Options) != null)
+                    actions.Add(("Options", () => { if (Current()) _ = browser.ShowExtension(id, true, options: true); }));
+            }
+            actions.Add((ExtensionSiteAccessView.Title, () =>
+            {
+                if (!Current()) return;
+                details.Content ??= ExtensionSiteAccessView.Details(ExtensionSiteAccessView.Manifest(library, id), extension.IsEnabled);
+                details.Visibility = details.IsVisible ? Visibility.Collapsed : Visibility.Visible;
+            }));
+            actions.Add(("", null));
+            actions.Add(("Remove", () => { if (Current()) _ = ChangeExtension(extension, true, host, library); }));
+            row.ContextMenu = Design.Menu(actions);
+            Design.ShowMenu(anchor, row.ContextMenu);
+        }
     }
 }
 
@@ -132,14 +210,14 @@ internal sealed partial class BrowserWindow
     internal async void ShowExtensionSiteAccess(string id, FrameworkElement? anchor = null)
     {
         if (!ExtensionButtonsVisible) return;
-        var library = Library;
+        var library = CurrentExtensions;
         var tab = Active;
         var url = tab?.Url;
         try
         {
             if (await BrowserProfile() is not { } profile) return;
             var installed = await profile.GetBrowserExtensionsAsync();
-            if (closed || !ExtensionButtonsVisible || Library != library || Active != tab || tab?.Url != url) return;
+            if (closed || !ExtensionButtonsVisible || CurrentExtensions != library || Active != tab || tab?.Url != url) return;
             if (installed.FirstOrDefault(extension => extension.Id == id) is not { } extension) return;
 
             Uri.TryCreate(url, UriKind.Absolute, out var page);

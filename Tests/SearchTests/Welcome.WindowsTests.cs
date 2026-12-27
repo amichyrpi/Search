@@ -115,12 +115,13 @@ internal static partial class SmokeTest
         await Click("Sidebar");
         await Click("Site icons");
         await Click("Continue");
-        Check(OnPage("Links from other apps."), "Windows default-app help is available without changing the OS default.");
-        await Click("Continue");
-        Check(OnPage("Search for iPhone, early."), "The optional last step needs no sign-up to finish.");
+        Check(OnPage("Links from other apps.") && VisualChildren(window).OfType<StackPanel>().Any(panel =>
+            panel.IsVisible && AutomationProperties.GetName(panel) == "Step 4 of 4"),
+            "Windows default-app help is the final Welcome step.");
         await Click("Start browsing");
-        Check(!window.Welcoming && prefs.Welcomed && prefs.SiteIcons && prefs.Layout == TabLayout.Sidebar,
-            "Finishing Welcome retains choices and returns to the browser.");
+        Check(!window.Welcoming && prefs.Welcomed && prefs.SiteIcons && prefs.Layout == TabLayout.Sidebar &&
+            !File.Exists(Path.Combine(app.DataPath, "optin.json")),
+            "Finishing Welcome retains choices, returns to the browser and leaves signup data untouched.");
         var footer = VisualChildren(window).OfType<WrapPanel>().Single(item =>
             AutomationProperties.GetAutomationId(item) == "SidebarFooter");
         var doors = VisualChildren(footer).OfType<Button>().Where(button => button.IsVisible).ToArray();
@@ -155,6 +156,9 @@ internal static partial class SmokeTest
                     await Layout();
                     var outline = VisualChildren(window).OfType<Border>().Single(item =>
                         AutomationProperties.GetAutomationId(item) == "FloatingAddressField");
+                    // Sample the resting palette even if the pointer happens to be over the field.
+                    outline.IsHitTestVisible = false;
+                    await Layout();
                     var content = (FrameworkElement)window.Content;
                     var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)content.ActualWidth,
                         (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
@@ -180,6 +184,7 @@ internal static partial class SmokeTest
                     Sample(outline, outline.ActualWidth * .8, outline.ActualHeight / 2, 25, "Address fill");
                     Check(outline.BorderBrush is SolidColorBrush { Color.R: 42, Color.G: 42, Color.B: 42 },
                         "The dark address edge is subtler than other dividers.");
+                    outline.IsHitTestVisible = true;
                     window.RunShortcut(Key.Escape, ModifierKeys.None);
                     await Layout();
                 }

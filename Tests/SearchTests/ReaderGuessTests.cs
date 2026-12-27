@@ -215,11 +215,12 @@ internal static partial class SmokeTest
             await Expect("document.body.dataset.originalListener==='ran'", "Exit restores the site's live event listeners.");
 
             await page.ToggleReader();
-            await ClickLink("#office-reader #go-to-headline");
-            await Expect("r && location.hash==='#article-headline' && r.querySelector('#article-headline').getBoundingClientRect().top<=1",
+            await ClickLink("#go-to-headline");
+            await Expect("r && location.pathname==='/reader-article' && location.hash==='#article-headline' && " +
+                "Math.abs(r.querySelector('#article-headline').getBoundingClientRect().top)<=1",
                 "A pointer click can jump to the copied heading without leaving the article.");
             Check(page.Reading && Pill() != null, "Following a fragment keeps the reading controls attached.");
-            await ClickLink("#office-reader p > a");
+            await ClickLink("p > a");
             await WaitFor(page, "/reader-source", token);
             Check(!page.Reading && Pill() == null, "Following a reader link with the pointer leaves the previous reader.");
             await page.ToggleReader();
@@ -373,16 +374,34 @@ internal static partial class SmokeTest
 
             async Task ClickLink(string selector)
             {
-                using var linkBox = JsonDocument.Parse((await page.Execute($$"""
+                // The reading copy loads its images again, which can move the link.
+                // Off-screen WebViews can throttle animation frames, so poll for a stable hit target.
+                var expression = $$"""
                     (() => {
-                      const link = document.querySelector({{JsonSerializer.Serialize(selector)}});
+                      const r = document.getElementById('office-reader');
+                      const link = r?.querySelector({{JsonSerializer.Serialize(selector)}});
+                      if (!link || document.readyState !== 'complete' || document.fonts.status !== 'loaded' ||
+                          Array.from(r.querySelectorAll('img')).some(img => !img.complete)) return null;
                       link.scrollIntoView({block:'center',behavior:'instant'});
                       const box = link.getClientRects()[0];
-                      return {x: box.x + box.width / 2, y: box.y + box.height / 2};
+                      if (!box) return null;
+                      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+                      return link.contains(document.elementFromPoint(x, y)) ? [x, y] : null;
                     })()
-                    """))!);
-                var x = linkBox.RootElement.GetProperty("x").GetDouble();
-                var y = linkBox.RootElement.GetProperty("y").GetDouble();
+                    """;
+                var until = DateTime.UtcNow.AddSeconds(5);
+                var position = await page.Execute(expression);
+                while (true)
+                {
+                    await Task.Delay(50, token);
+                    var next = await page.Execute(expression);
+                    if (next != null && next != "null" && next == position) break;
+                    Check(DateTime.UtcNow < until, $"The Reader link '{selector}' must be visible and hit-testable.");
+                    position = next;
+                }
+                using var linkBox = JsonDocument.Parse(position!);
+                var x = linkBox.RootElement[0].GetDouble();
+                var y = linkBox.RootElement[1].GetDouble();
                 foreach (var (type, buttons) in new[] { ("mousePressed", 1), ("mouseReleased", 0) })
                     await page.Core!.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
                         JsonSerializer.Serialize(new { type, x, y, button = "left", buttons, clickCount = 1 })).WaitAsync(token);

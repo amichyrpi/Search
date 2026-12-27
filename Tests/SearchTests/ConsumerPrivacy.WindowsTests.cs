@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -9,6 +10,8 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private const string PrivacyDecoratedQuery = "?fbclid=before&mc_eid=recipient&_hsenc=contact&keep=1&utm_source=campaign&si=share";
+
     private static async Task ExerciseConsumerPrivacy(App app, CancellationToken token)
     {
         if (!app.IsTest) throw new InvalidOperationException("Privacy tests require the test profile.");
@@ -21,9 +24,13 @@ internal static partial class SmokeTest
         token = limit.Token;
         var retryReady = false;
         var tlsAttempts = 0;
+        var redirectRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRedirect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var aliases = Environment.GetEnvironmentVariable("SEARCH_PRIVACY_LOOPBACK_ALIASES") == "1";
+        var received = new ConcurrentQueue<string>();
+        var workerObservations = new List<string>();
         var serving = ServePrivacyRequests(listener, () => Volatile.Read(ref retryReady),
-            aliases ? () => Interlocked.Increment(ref tlsAttempts) : null, token);
+            aliases ? () => Interlocked.Increment(ref tlsAttempts) : null, HoldRedirect, received, token);
         var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
         var prefs = app.Prefs;
         var saved = (prefs.GlobalPrivacyControl, prefs.StripTracking, prefs.TriesHTTPSFirst, prefs.PrivateTabsInSeparateWindow,
@@ -37,9 +44,8 @@ internal static partial class SmokeTest
         var window = app.OpenWindow(new WindowSession { Width = 1040, Height = 730, Spaces = [space], SpaceId = space.Id }, show: false);
         window.ShowActivated = false;
         window.Show();
-        const string query = "?fbclid=before&amp;keep=1&amp;utm_source=campaign";
-        const string cleaned = "?keep=1&utm_source=campaign";
-        const string decorated = "?fbclid=before&keep=1&utm_source=campaign";
+        const string cleaned = "?keep=1&utm_source=campaign&si=share";
+        const string decorated = PrivacyDecoratedQuery;
         try
         {
             var tab = window.OpenTab(origin + "/privacy-start" + decorated + "#section");
@@ -49,21 +55,23 @@ internal static partial class SmokeTest
             {
                 throw new InvalidOperationException($"Privacy fixture timed out opening {page.Core?.Source} (loading: {page.Loading}).", error);
             }
-            Check(await page.Execute("privacyRequest.target === " + JsonSerializer.Serialize("/privacy-start" + cleaned)) == "true",
-                "The first browser-issued request strips click IDs, retains campaign fields, and keeps loopback on HTTP.");
+            var firstRequest = await page.Execute("window.privacyRequest?.target ?? document.title");
+            Check(JsonSerializer.Deserialize<string>(firstRequest ?? "null") == "/privacy-start" + cleaned &&
+                !received.Contains("/privacy-start" + decorated),
+                $"The first browser-issued request should strip click IDs and keep campaign fields. Received {firstRequest}.");
             await Signal(page, enabled: true);
             await FrameSignal(enabled: true);
-            await WorkerSignals(page, "on", enabled: true);
             await DownloadSignal(page, "on", enabled: true);
 
             await page.Execute($$"""
-                document.body.innerHTML = '<a href="/privacy-link{{query}}#section" style="position:fixed;inset:0">Follow link</a>';
+                document.body.innerHTML = '<a href="/privacy-link{{WebUtility.HtmlEncode(decorated)}}#section" style="position:fixed;inset:0">Follow link</a>';
                 """);
             await CheckCleanLinkMenu(page);
             await ClickPrivacyLink(page);
             await WaitFor(page, "/privacy-link" + cleaned + "#section", token);
             Check(await page.Execute("privacyRequest.target === " + JsonSerializer.Serialize("/privacy-link" + cleaned)) == "true" &&
-                await page.Execute("new URL(document.referrer).pathname") == "\"/privacy-start\"",
+                await page.Execute("new URL(document.referrer).pathname") == "\"/privacy-start\"" &&
+                !received.Contains("/privacy-link" + decorated),
                 "A clicked link arrives at the cleaned URL with its native referrer.");
             page.Back();
             await WaitFor(page, "/privacy-start" + cleaned + "#section", token);
@@ -79,23 +87,42 @@ internal static partial class SmokeTest
                 document.body.append(form);
                 form.submit();
                 """);
-            await WaitFor(page, "/privacy-post" + decorated, token);
-            Check(await page.Execute("privacyRequest.method === 'POST' && privacyRequest.body === 'message=hello'") == "true",
-                "A page's POST keeps its method, body, and address.");
+            await WaitFor(page, "/privacy-post" + cleaned, token);
+            Check(await page.Execute("privacyRequest.method === 'POST' && privacyRequest.body === 'message=hello' && " +
+                "privacyRequest.contentType === 'application/x-www-form-urlencoded' && " +
+                "new URL(document.referrer).pathname === '/privacy-start'") == "true" &&
+                received.Contains("/privacy-post" + cleaned) && !received.Contains("/privacy-post" + decorated),
+                "Cleaning a POST action preserves its method, body, content type and referrer.");
 
             page.Navigate(new Uri(origin + "/privacy-redirect"));
             await WaitFor(page, "/privacy-redirected" + cleaned, token);
-            Check(await page.Execute("privacyRequest.target === " + JsonSerializer.Serialize("/privacy-redirected" + cleaned)) == "true",
+            Check(await page.Execute("privacyRequest.target === " + JsonSerializer.Serialize("/privacy-redirected" + cleaned)) == "true" &&
+                !received.Contains("/privacy-redirected" + decorated),
                 "An HTTP redirect reaches its destination without the ad-click identifier.");
+
+            const string escaped = "/privacy-escapes?keep=%41&mark=%7e&utm_source=campaign";
+            page.Navigate(new Uri(origin + escaped + "&gclid=click#section"));
+            await WaitForDocumentCheck(page, "window.privacyRequest?.target === " + JsonSerializer.Serialize(escaped),
+                "The HTTP request keeps the spelling of escaped values when a click ID is stripped.", token);
+            const string signed = "/privacy-signed?gclid=click&%73ignature=abc&keep=%41";
+            page.Navigate(new Uri(origin + signed));
+            await WaitForDocumentCheck(page, "window.privacyRequest?.target === '/privacy-signed?%73ignature=abc&keep=%41'",
+                "Navigation strips the click ID from a signed URL and preserves surviving query bytes.", token);
+            await WorkerSignals(page, "on", documentEnabled: true, profileEnabled: true);
 
             prefs.GlobalPrivacyControl = prefs.StripTracking = prefs.TriesHTTPSFirst = false;
             window.RefreshPreferences();
-            await page.UpdateDocumentScript().WaitAsync(token);
+            await Signal(page, enabled: true);
+            await FrameSignal(enabled: true);
+            await WorkerSignals(page, "on-document-off-pref", documentEnabled: true, profileEnabled: false, reuseDedicated: true);
+            page.Reload();
+            await WaitForDocumentCheck(page, "navigator.globalPrivacyControl === false && privacyRequest.gpc === ''",
+                "Reloading an open tab adopts the new GPC preference.", token);
             page.Navigate(new Uri(origin + "/privacy-off" + decorated));
             await WaitFor(page, "/privacy-off" + decorated, token);
             await Signal(page, enabled: false);
             await FrameSignal(enabled: false);
-            await WorkerSignals(page, "off", enabled: false);
+            await WorkerSignals(page, "off", documentEnabled: false, profileEnabled: false);
             await DownloadSignal(page, "off", enabled: false);
 
             var retryPath = origin + "/privacy-download-retry";
@@ -108,24 +135,77 @@ internal static partial class SmokeTest
             await CheckDownload(retryPath, enabled: true);
             prefs.GlobalPrivacyControl = false;
 
+            page.Navigate(new Uri(origin + "/privacy-off" + decorated));
+            await WaitFor(page, "/privacy-off" + decorated, token);
+            window.Select(tab, focus: false);
             window.ShowWebPanel(tab);
             var panelCore = await WaitPanel("/privacy-off" + decorated);
-            Check(await panelCore.ExecuteScriptAsync("privacyRequest.gpc === '' && privacyOnLoad === false") == "true",
+            Check(await panelCore.ExecuteScriptAsync("privacyRequest.gpc === '' && navigator.globalPrivacyControl === false") == "true",
                 "A website panel obeys the disabled GPC preference.");
             prefs.GlobalPrivacyControl = prefs.StripTracking = true;
             window.RefreshPreferences();
-            await Idle(window, token);
+            Check(await panelCore.ExecuteScriptAsync("navigator.globalPrivacyControl === false") == "true",
+                "An already loaded website panel keeps its GPC value when the setting changes.");
+            await panelCore.ExecuteScriptAsync("fetch('/privacy-resource?panel-before-reload').then(r=>r.text()).then(s=>window.panelFetch=s)");
+            while (await panelCore.ExecuteScriptAsync("window.panelFetch") == "null") await Task.Delay(25, token);
+            Check(await panelCore.ExecuteScriptAsync("window.panelFetch") == "\"\"",
+                "An already loaded website panel keeps its request header until its next navigation.");
+            await PanelFrameSignal(panelCore, enabled: false);
             await panelCore.ExecuteScriptAsync("location.href = '/privacy-panel" + decorated + "'");
-            panelCore = await WaitPanel("/privacy-panel" + cleaned);
+            Check(ReferenceEquals(panelCore, await WaitPanel("/privacy-panel" + cleaned)),
+                "A privacy preference change keeps the same website panel.");
             Check(await panelCore.ExecuteScriptAsync("privacyRequest.gpc === '1' && privacyOnLoad === true") == "true",
                 "An open website panel takes the updated privacy preferences on its next navigation.");
             prefs.GlobalPrivacyControl = prefs.StripTracking = false;
+            window.RefreshPreferences();
+            await PanelFrameSignal(panelCore, enabled: true);
+            var reloadPanel = VisualChildren(window).OfType<Button>().Single(button =>
+                System.Windows.Automation.AutomationProperties.GetName(button) == "Reload side panel");
+            reloadPanel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, reloadPanel));
+            await CheckPanelScript(panelCore, "window.privacyOnLoad === false && window.privacyRequest?.gpc === ''",
+                "Reloading the open panel uses the current preference for both the header and the first script.");
+            await PanelFrameSignal(panelCore, enabled: false);
 
             var privateTab = window.OpenTab(origin + "/privacy-private" + decorated, isPrivate: true);
             var privatePage = window.GetPage(privateTab);
             await WaitFor(privatePage, "/privacy-private" + cleaned, token);
             await Signal(privatePage, enabled: true);
-            await WorkerSignals(privatePage, "private", enabled: true);
+            await WorkerSignals(privatePage, "private", documentEnabled: true, profileEnabled: true);
+            await Signal(page, enabled: false);
+
+            var crossOrigin = $"http://localhost:{((IPEndPoint)listener.LocalEndpoint).Port}";
+            page.Navigate(new Uri(origin + "/privacy-cross-origin-redirect"));
+            await WaitFor(page, "/privacy-cross-origin-destination" + decorated + "#section", token);
+            Check(page.Core!.Source == crossOrigin + "/privacy-cross-origin-destination" + decorated + "#section",
+                "With click removal off, a redirect to another origin keeps its click ID and fragment.");
+            await Signal(page, enabled: false);
+            await WorkerSignals(page, "cross-origin-off", documentEnabled: false, profileEnabled: false);
+            prefs.GlobalPrivacyControl = prefs.StripTracking = true;
+            window.RefreshPreferences();
+            await WorkerSignals(page, "off-document-on-pref", documentEnabled: false, profileEnabled: true, reuseDedicated: true);
+            page.Reload();
+            await WaitFor(page, "/privacy-cross-origin-destination" + cleaned + "#section", token);
+            Check(received.Count(target => target == "/privacy-cross-origin-destination" + decorated) == 1,
+                "Reloading an open tab applies the enabled click-ID preference before the request.");
+            page.Navigate(new Uri(origin + "/privacy-cross-origin-redirect"));
+            await WaitFor(page, "/privacy-cross-origin-destination" + cleaned + "#section", token);
+            Check(page.Core!.Source == crossOrigin + "/privacy-cross-origin-destination" + cleaned + "#section" &&
+                JsonSerializer.Deserialize<string>(await page.Execute("privacyRequest.target") ?? "null") == "/privacy-cross-origin-destination" + cleaned,
+                "With click removal on, the destination server sees the cleaned address across origins.");
+            await Signal(page, enabled: true);
+            await WorkerSignals(page, "cross-origin-on", documentEnabled: true, profileEnabled: true);
+            page.Navigate(new Uri(origin + "/privacy-held-redirect"));
+            await redirectRequested.Task.WaitAsync(token);
+            prefs.GlobalPrivacyControl = false;
+            window.RefreshPreferences();
+            await page.UpdateDocumentScript().WaitAsync(token);
+            releaseRedirect.SetResult();
+            await WaitFor(page, "/privacy-held-destination" + cleaned, token);
+            Check(page.Core!.Source == crossOrigin + "/privacy-held-destination" + cleaned,
+                "The pending navigation completes at the other origin after the GPC preference changes.");
+            await Signal(page, enabled: true);
+            await WorkerSignals(page, "held-redirect", documentEnabled: true, profileEnabled: false);
+            prefs.GlobalPrivacyControl = prefs.StripTracking = false;
 
             if (aliases)
             {
@@ -175,44 +255,93 @@ internal static partial class SmokeTest
                 }
             }
 
-            async Task WorkerSignals(TabPage checkedPage, string phase, bool enabled)
+            await File.WriteAllLinesAsync(Path.Combine(app.DataPath, "privacy-workers.txt"), workerObservations, token);
+
+            async Task WorkerSignals(TabPage checkedPage, string phase, bool documentEnabled, bool profileEnabled,
+                bool reuseDedicated = false)
             {
-                var header = enabled ? "1" : "";
+                var dedicatedWorker = reuseDedicated ? "window.privacyDedicatedWorker" : $"new Worker('/privacy-dedicated-worker?{phase}')";
                 await checkedPage.Execute($$"""
                     window.privacyWorkers = {};
                     (async () => {
+                        const worker = {{dedicatedWorker}};
+                        window.privacyDedicatedWorker = worker;
+                        worker.onmessage = event => privacyWorkers.dedicated = event.data;
+                        worker.onerror = event => privacyWorkers.dedicated = {error: event.message || 'Worker load failed'};
+                        worker.postMessage('/privacy-resource?dedicated-{{phase}}');
+                    })().catch(error => privacyWorkers.dedicated = {error: String(error)});
+                    (async () => {
                         const worker = new SharedWorker('/privacy-shared-worker?{{phase}}');
+                        worker.onerror = event => privacyWorkers.shared = {error: event.message || 'Shared worker load failed'};
                         worker.port.onmessage = event => {
                             privacyWorkers.shared = event.data;
                             worker.port.close();
                         };
                         worker.port.postMessage('/privacy-resource?shared-{{phase}}');
-                    })().catch(error => privacyWorkers.sharedError = String(error));
+                    })().catch(error => privacyWorkers.shared = {error: String(error)});
                     (async () => {
                         const registration = await navigator.serviceWorker.register('/privacy-service-worker?{{phase}}',
                             { scope: '/privacy-worker-scope/{{phase}}/' });
-                        const worker = registration.installing || registration.waiting || registration.active;
-                        if (worker.state !== 'activated') await new Promise(resolve => worker.addEventListener('statechange',
-                            () => { if (worker.state === 'activated') resolve(); }));
-                        const channel = new MessageChannel();
-                        channel.port1.onmessage = event => {
-                            privacyWorkers.service = event.data;
+                        let result;
+                        try {
+                            const worker = registration.installing || registration.waiting || registration.active;
+                            await new Promise((resolve, reject) => {
+                                function checkState() {
+                                    if (worker.state === 'activated') resolve();
+                                    if (worker.state === 'redundant') reject(new Error('Service worker became redundant'));
+                                }
+                                worker.addEventListener('statechange', checkState);
+                                checkState();
+                            });
+                            const channel = new MessageChannel();
+                            result = await new Promise(resolve => {
+                                channel.port1.onmessage = event => resolve(event.data);
+                                worker.postMessage('/privacy-resource?service-{{phase}}', [channel.port2]);
+                            });
                             channel.port1.close();
-                            registration.unregister();
-                        };
-                        worker.postMessage('/privacy-resource?service-{{phase}}', [channel.port2]);
-                    })().catch(error => privacyWorkers.serviceError = String(error));
+                        } finally {
+                            await registration.unregister();
+                        }
+                        privacyWorkers.service = result;
+                    })().catch(error => privacyWorkers.service = {error: String(error)});
                     """);
                 try
                 {
-                    await WaitForDocumentCheck(checkedPage, $$"""
-                        privacyWorkers.shared?.script === '{{header}}' && privacyWorkers.shared?.fetch === '{{header}}' &&
-                        privacyWorkers.service?.script === '{{header}}' && privacyWorkers.service?.fetch === '{{header}}'
-                        """, $"Shared and service worker scripts and fetches send the expected GPC header ({phase}).", token);
+                    await WaitForDocumentCheck(checkedPage, "Object.keys(window.privacyWorkers ?? {}).length === 3",
+                        $"All three workers report their GPC observations ({phase}).", token);
                 }
                 catch (InvalidOperationException failure)
                 {
                     throw new InvalidOperationException(failure.Message + " " + await checkedPage.Execute("privacyWorkers"), failure);
+                }
+                using var results = JsonDocument.Parse(await checkedPage.Execute("privacyWorkers") ?? "null");
+                CheckWorker("dedicated", documentEnabled, documentEnabled);
+                // WebView2 routes the shared worker's entry script through the document.
+                // Fetches from shared and service workers can reach any view in the profile.
+                CheckWorker("shared", documentEnabled, profileEnabled);
+                CheckWorker("service", profileEnabled, profileEnabled);
+
+                void CheckWorker(string kind, bool scriptEnabled, bool fetchEnabled)
+                {
+                    var result = results.RootElement.GetProperty(kind);
+                    Check(!result.TryGetProperty("error", out _), $"{kind} worker failed ({phase}): {result}.");
+                    Check(result.GetProperty("script").GetString() == (scriptEnabled ? "1" : "") &&
+                        result.GetProperty("fetch").GetString() == (fetchEnabled ? "1" : ""),
+                        $"{kind} worker script and fetch have the expected Sec-GPC headers ({phase}). Got {result}.");
+                    var first = result.GetProperty("firstSignal");
+                    var live = result.GetProperty("liveSignal");
+                    // The WebView2 document script reaches frames only. Record an absent
+                    // WorkerNavigator API explicitly and validate the value if it is exposed.
+                    if (first.ValueKind == JsonValueKind.String && first.GetString() == "absent" &&
+                        live.ValueKind == JsonValueKind.String && live.GetString() == "absent")
+                        workerObservations.Add($"{phase} {kind}: WorkerNavigator.globalPrivacyControl unavailable. {result}");
+                    else
+                    {
+                        Check(first.ValueKind == (scriptEnabled ? JsonValueKind.True : JsonValueKind.False) &&
+                            live.ValueKind == first.ValueKind,
+                            $"{kind} worker exposes its original GPC value at script startup and during fetch ({phase}). Got {result}.");
+                        workerObservations.Add($"{phase} {kind}: {result}");
+                    }
                 }
             }
 
@@ -293,7 +422,7 @@ internal static partial class SmokeTest
             {
                 var header = enabled ? "1" : "";
                 var onLoad = enabled ? "true" : "false";
-                Check(await checkedPage.Execute($"privacyOnLoad === {onLoad} && privacyRequest.gpc === '{header}'") == "true",
+                Check(await checkedPage.Execute($"navigator.globalPrivacyControl === {onLoad} && privacyOnLoad === {onLoad} && privacyRequest.gpc === '{header}'") == "true",
                     "The first inline script and the main document request agree on GPC.");
                 await checkedPage.Execute("""
                     window.privacyFetch = null;
@@ -305,14 +434,53 @@ internal static partial class SmokeTest
 
             async Task<CoreWebView2> WaitPanel(string target)
             {
-                while (true)
+                string? current = null;
+                for (var attempt = 0; attempt < 160; attempt++)
                 {
                     var panel = VisualChildren(window).OfType<WebView2CompositionControl>()
                         .FirstOrDefault(view => System.Windows.Automation.AutomationProperties.GetName(view) == "Side panel website");
-                    if (panel?.CoreWebView2 is { } core && core.Source == origin + target &&
-                        await core.ExecuteScriptAsync("typeof privacyRequest === 'object'").WaitAsync(token) == "true") return core;
+                    if (panel?.CoreWebView2 is { } core)
+                    {
+                        current = core.Source;
+                        if (current == origin + target &&
+                            await core.ExecuteScriptAsync("typeof privacyRequest === 'object'").WaitAsync(token) == "true") return core;
+                    }
                     await Task.Delay(35, token);
                 }
+                throw new InvalidOperationException($"Expected the website panel at {target}. Panel source: {current}; tab: {tab.Url}.");
+            }
+
+            async Task PanelFrameSignal(CoreWebView2 panel, bool enabled)
+            {
+                var frameURL = $"http://localhost:{((IPEndPoint)listener.LocalEndpoint).Port}/privacy-panel-frame";
+                await panel.ExecuteScriptAsync($$"""
+                    (() => {
+                        const url = new URL({{JsonSerializer.Serialize(frameURL)}});
+                        const frame = document.createElement('iframe');
+                        window.privacyPanelFrame = null;
+                        window.addEventListener('message', event => {
+                            if (event.origin === url.origin && event.source === frame.contentWindow)
+                                window.privacyPanelFrame = event.data;
+                        });
+                        frame.src = url;
+                        document.body.append(frame);
+                    })();
+                    """).WaitAsync(token);
+                await CheckPanelScript(panel, "window.privacyPanelFrame?.header !== undefined", "The cross-origin frame reports its signal.");
+                using var result = JsonDocument.Parse(await panel.ExecuteScriptAsync("window.privacyPanelFrame").WaitAsync(token));
+                Check(result.RootElement.GetProperty("header").GetString() == (enabled ? "1" : "") &&
+                    result.RootElement.GetProperty("firstScript").GetBoolean() == enabled,
+                    $"A new cross-origin frame uses its panel's loaded GPC value ({enabled}). Got {result.RootElement}.");
+            }
+
+            async Task CheckPanelScript(CoreWebView2 panel, string script, string failure)
+            {
+                for (var attempt = 0; attempt < 160; attempt++)
+                {
+                    if (await panel.ExecuteScriptAsync(script).WaitAsync(token) == "true") return;
+                    await Task.Delay(35, token);
+                }
+                throw new InvalidOperationException(failure);
             }
         }
         finally
@@ -324,6 +492,12 @@ internal static partial class SmokeTest
             await limit.CancelAsync();
             try { await serving; }
             catch (OperationCanceledException) { }
+        }
+
+        Task HoldRedirect(CancellationToken requestToken)
+        {
+            redirectRequested.TrySetResult();
+            return releaseRedirect.Task.WaitAsync(requestToken);
         }
     }
 
@@ -368,7 +542,8 @@ internal static partial class SmokeTest
             "The toggles preserve the requested URL with both off, while private browsing still strips click IDs.");
     }
 
-    private static async Task ServePrivacyRequests(TcpListener listener, Func<bool> retryReady, Action? observeTls, CancellationToken token)
+    private static async Task ServePrivacyRequests(TcpListener listener, Func<bool> retryReady, Action? observeTls,
+        Func<CancellationToken, Task> holdRedirect, ConcurrentQueue<string> received, CancellationToken token)
     {
         var requests = new List<Task>();
         try
@@ -377,13 +552,14 @@ internal static partial class SmokeTest
             {
                 var client = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
                 requests.RemoveAll(task => task.IsCompletedSuccessfully);
-                requests.Add(ServePrivacyRequest(client, retryReady, observeTls, token));
+                requests.Add(ServePrivacyRequest(client, retryReady, observeTls, holdRedirect, received, token));
             }
         }
         finally { await Task.WhenAll(requests).ConfigureAwait(false); }
     }
 
-    private static async Task ServePrivacyRequest(TcpClient client, Func<bool> retryReady, Action? observeTls, CancellationToken token)
+    private static async Task ServePrivacyRequest(TcpClient client, Func<bool> retryReady, Action? observeTls,
+        Func<CancellationToken, Task> holdRedirect, ConcurrentQueue<string> received, CancellationToken token)
     {
         using (client)
         {
@@ -412,9 +588,13 @@ internal static partial class SmokeTest
                 if (fields.Length != 3) return;
                 var signals = new List<string>();
                 var length = 0;
+                var host = "";
+                var contentType = "";
                 while (await reader.ReadLineAsync(token).ConfigureAwait(false) is { Length: > 0 } header)
                 {
                     if (header.StartsWith("Sec-GPC:", StringComparison.OrdinalIgnoreCase)) signals.Add(header[8..].Trim());
+                    if (header.StartsWith("Host:", StringComparison.OrdinalIgnoreCase)) host = header[5..].Trim();
+                    if (header.StartsWith("Content-Type:", StringComparison.OrdinalIgnoreCase)) contentType = header[13..].Trim();
                     if (header.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
                         int.TryParse(header["Content-Length:".Length..], out length);
                 }
@@ -422,12 +602,21 @@ internal static partial class SmokeTest
                 if (length > 0) await reader.ReadBlockAsync(body, token).ConfigureAwait(false);
                 var gpc = string.Join(",", signals);
                 var target = fields[1];
-                var info = JsonSerializer.Serialize(new { target, method = fields[0], body = new string(body), gpc });
+                received.Enqueue(target);
+                var info = JsonSerializer.Serialize(new { target, method = fields[0], body = new string(body), contentType, gpc });
                 var route = target.Split('?', 2)[0];
-                if (route == "/privacy-redirect")
+                if (route is "/privacy-redirect" or "/privacy-cross-origin-redirect" or "/privacy-held-redirect")
                 {
+                    if (route == "/privacy-held-redirect") await holdRedirect(token).ConfigureAwait(false);
+                    var destination = route switch
+                    {
+                        "/privacy-held-redirect" => "http://localhost:" + host.Split(':')[^1] + "/privacy-held-destination",
+                        "/privacy-cross-origin-redirect" => "http://localhost:" + host.Split(':')[^1] + "/privacy-cross-origin-destination",
+                        _ => "/privacy-redirected"
+                    };
+                    var fragment = route == "/privacy-cross-origin-redirect" ? "#section" : "";
                     var redirect = "HTTP/1.1 302 Found\r\n" +
-                        "Location: /privacy-redirected?fbclid=before&keep=1&utm_source=campaign\r\n" +
+                        $"Location: {destination}{PrivacyDecoratedQuery}{fragment}\r\n" +
                         "Content-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(redirect), token)
                         .ConfigureAwait(false);
@@ -438,23 +627,41 @@ internal static partial class SmokeTest
                 string content;
                 switch (route)
                 {
+                    case "/privacy-panel-frame":
+                        type = "text/html";
+                        content = $$"""
+                            <!doctype html><script>
+                                parent.postMessage({header: '{{gpc}}', firstScript: navigator.globalPrivacyControl}, '*');
+                            </script>
+                            """;
+                        break;
                     case "/privacy-resource":
                         content = gpc;
                         break;
+                    case "/privacy-dedicated-worker":
                     case "/privacy-shared-worker":
                     case "/privacy-service-worker":
                         type = "text/javascript";
                         content = $$"""
+                            const readSignal = () => 'globalPrivacyControl' in navigator ? navigator.globalPrivacyControl : 'absent';
+                            const firstSignal = readSignal();
                             async function report(url, port) {
-                                const response = await fetch(url);
-                                port.postMessage({script: '{{gpc}}', fetch: await response.text(),
-                                    navigator: navigator.globalPrivacyControl ?? null});
+                                try {
+                                    const response = await fetch(url);
+                                    port.postMessage({script: '{{gpc}}', fetch: await response.text(),
+                                        firstSignal, liveSignal: readSignal()});
+                                } catch (error) {
+                                    port.postMessage({error: String(error)});
+                                }
                             }
                             self.onconnect = event => {
                                 const port = event.ports[0];
                                 port.onmessage = message => report(message.data, port);
                             };
-                            self.onmessage = event => event.waitUntil(report(event.data, event.ports[0]));
+                            self.onmessage = event => {
+                                if (event.ports.length) event.waitUntil(report(event.data, event.ports[0]));
+                                else report(event.data, self);
+                            };
                             """;
                         break;
                     case "/privacy-download-on":

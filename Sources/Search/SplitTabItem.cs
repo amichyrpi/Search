@@ -228,11 +228,14 @@ internal sealed partial class BrowserWindow
     // their individual owners.
     private bool AddSplitRow(Panel list, Tab tab, TabGroup? group = null, int depth = 0)
     {
-        if (tab.IsPin || browser.Space.Splits.Find(split => split.Contains(tab.Id)) is not { Count: >= 2 } ids)
+        // Squares and the icon strip represent a pinned split with one tile.
+        // Titled pin rows use the same split presentation as loose tabs.
+        var listedPin = tab.IsPin && tab.PinnedAsRow && Prefs.ShowsPinRows && !top && !icons && !OpeningIcons;
+        if (tab.IsPin && !listedPin || browser.Space.Splits.Find(split => split.Contains(tab.Id)) is not { Count: >= 2 } ids)
             return false;
         var members = ids.Select(id => browser.Space.Tabs.Find(item => item.Id == id)).OfType<Tab>().ToArray();
-        if (members.Length != ids.Count || members.Any(item => item.IsPin || item.GroupId != tab.GroupId ||
-            item.Private != tab.Private || item.PutDown)) return false;
+        if (members.Length != ids.Count || members.Any(item => item.IsPin != tab.IsPin || item.GroupId != tab.GroupId ||
+            item.Private != tab.Private || !listedPin && item.PutDown || listedPin && !item.PinnedAsRow)) return false;
         if (members[0] != tab) return true;
         var across = top || !icons && Prefs.SplitsInOneLine;
         var run = new UniformGrid { Rows = across ? 1 : members.Length, Columns = across ? members.Length : 1 };
@@ -276,6 +279,7 @@ internal sealed partial class BrowserWindow
         foreach (var member in members)
         {
             var button = MakeTabRow(member, compact: icons, pinned: false, splitMember: true);
+            if (member.SharedPinKey is { } key) shortcutRows[key] = button;
             buttons.Add(button);
             button.Width = double.NaN;
             button.Margin = new Thickness(0);
@@ -331,7 +335,7 @@ internal sealed partial class BrowserWindow
             run.Children.Add(part);
         }
         UpdateJoins();
-        list.Children.Add(shell);
+        list.Children.Add(ArcColumn && group?.PinFolder == true ? ArcFolderRow(shell, depth + 1) : shell);
         return true;
     }
 

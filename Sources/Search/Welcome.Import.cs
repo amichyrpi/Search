@@ -234,7 +234,7 @@ internal static class WelcomeImport
         "|History files|" + HistoryFiles + ";" + SharedFiles;
 
     internal sealed record Profile(string Label, string? Bookmarks, string? History);
-    internal sealed record Incoming(IReadOnlyList<Bookmark>? Bookmarks, BookmarksExport.Import? Export,
+    internal sealed record Incoming(IReadOnlyList<BookmarkNode>? Bookmarks, BookmarksExport.Import? Export,
         Visit[]? History, IReadOnlyList<string> Errors);
 
     internal static IReadOnlyList<Profile> Profiles(string local, string roaming)
@@ -246,7 +246,8 @@ internal static class WelcomeImport
         Add("Vivaldi", local, @"Vivaldi\User Data");
         Add("Chromium", local, @"Chromium\User Data");
         Add("Firefox", roaming, @"Mozilla\Firefox\Profiles", gecko: true);
-        Add("Zen", roaming, @"zen\Profiles", gecko: true);
+        foreach (var zen in ImportZen.Discover(roaming).Profiles.OrderBy(profile => profile.Folder, StringComparer.OrdinalIgnoreCase))
+            if (zen.Places is { } places) found.Add(new Profile($"Zen · {Path.GetFileName(zen.Folder)}", places, places));
         return found;
 
         void Add(string name, string home, string path, bool gecko = false)
@@ -296,7 +297,7 @@ internal static class WelcomeImport
 
     internal static Incoming Read(string? bookmarksPath, string? historyPath, bool probeExport = false)
     {
-        IReadOnlyList<Bookmark>? bookmarks = null;
+        IReadOnlyList<BookmarkNode>? bookmarks = null;
         BookmarksExport.Import? export = null;
         Visit[]? history = null;
         var errors = new List<string>();
@@ -308,7 +309,7 @@ internal static class WelcomeImport
                     export = BookmarksExport.Read(bookmarksPath);
                 else if (Path.GetFileName(bookmarksPath).ToLowerInvariant() is "bookmarks" or "bookmarks.bak" or "places.sqlite" ||
                     Path.GetExtension(bookmarksPath).Equals(".json", StringComparison.OrdinalIgnoreCase))
-                    bookmarks = ImportFile.BrowserBookmarks(bookmarksPath);
+                    bookmarks = ImportFile.BrowserBookmarkTree(bookmarksPath);
                 else throw new InvalidDataException("Choose a bookmarks export, Chromium Bookmarks file, or places.sqlite.");
             }
             catch (Exception error) when (Unreadable(error))
@@ -352,10 +353,10 @@ internal sealed partial class BrowserWindow
         if (Library != library) return "The profile changed during import. Try again in the profile you want to use.";
         var result = new List<string>();
         var bookmarks = incoming.Export is { } export ? library.MergeBookmarks(export.Roots, export.Source) :
-            incoming.Bookmarks is { } browserBookmarks ? ImportFile.MergeBookmarks(browserBookmarks, library.Bookmarks) : 0;
+            incoming.Bookmarks is { } browserBookmarks ? library.MergeBookmarks(browserBookmarks) : 0;
         var history = incoming.History == null ? 0 : library.ImportHistory(incoming.History);
 
-        if (bookmarks > 0 || incoming.Export?.Roots.Count > 0) BookmarksChanged();
+        if (bookmarks > 0 || incoming.Export?.Roots.Count > 0 || incoming.Bookmarks?.Count > 0) BookmarksChanged();
         else if (history > 0) app.Dirty();
         if (incoming.Export != null || incoming.Bookmarks != null)
             result.Add(bookmarks == 1 ? "1 bookmark added." : $"{bookmarks:N0} bookmarks added.");

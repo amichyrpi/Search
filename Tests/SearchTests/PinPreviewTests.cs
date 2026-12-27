@@ -34,8 +34,12 @@ public sealed class PinPreviewTests
         Assert.False(prefs.Previews(loose));
         prefs.TabPreviews = true;
         Assert.True(prefs.Previews(loose));
-        prefs.PinPreviews = false;
+        prefs.Layout = TabLayout.AcrossTop;
         Assert.False(prefs.Previews(pin));
         Assert.False(prefs.Previews(loose));
+        Assert.True(prefs.Previews(loose, fromFolder: true));
+        prefs.PinPreviews = false;
+        Assert.False(prefs.Previews(pin));
+        Assert.False(prefs.Previews(loose, fromFolder: true));
     }
 }

@@ -29,6 +29,7 @@ internal static partial class SmokeTest
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Left = window.Top = -30000;
         window.Show();
+        const string extension = "abcdefghijklmnopabcdefghijklmnop";
         try
         {
             await Layout();
@@ -55,12 +56,14 @@ internal static partial class SmokeTest
             CheckRow(26, [53, 83, 113], "Navigation stays packed when the fold control shares the row.");
             prefs.SidebarWidth = 120;
             await Refresh();
-            Check(Named("Fold or show tabs (Ctrl+S)") == null, "The fold control gives way at the minimum titled width.");
-            CheckRow(26, [25.33, 60, 94.67], "Navigation spreads when the fold control no longer fits.");
+            Check(Named("Fold or show tabs (Ctrl+S)") is { } narrow && Near(Center(narrow).X, 23),
+                "Even at minimum width the requested fold control is available.");
+            CheckRow(65, [25.33, 60, 94.67], "Navigation wraps below the fold action at minimum width.");
 
             prefs.ShowSidebarButton = false;
             prefs.SidebarWidth = 202;
             prefs.ButtonsAtTop = true;
+            window.Library.ExtensionPages.Add(extension, new ExtensionEntry("Toolbar fixture", null, null, null));
             await Refresh();
             Check(Named("Extensions (Ctrl+Alt+E)") is { } door && Near(Center(door).Y, 26) &&
                 Named("Bookmarks") is { } adjacent && Near(Center(adjacent).Y, 26),
@@ -96,8 +99,6 @@ internal static partial class SmokeTest
             CheckRow(26, [23], "One visible navigation control stays at the start.");
             prefs.ShowBack = prefs.ShowForward = true;
 
-            const string extension = "abcdefghijklmnopabcdefghijklmnop";
-            window.Library.ExtensionPages.Add(extension, new ExtensionEntry("Toolbar fixture", null, null, null));
             prefs.SidebarWidth = 120;
             prefs.AlwaysShowAddress = prefs.ExtensionsAtTop = true;
             const string puzzle = "Extensions (Ctrl+Alt+E)";
@@ -133,9 +134,9 @@ internal static partial class SmokeTest
             prefs.LightsInFullScreen = true;
             await Refresh();
             Check(Named("Exit full screen")?.Parent is StackPanel { Orientation: Orientation.Vertical } &&
-                Near(Navigation()[0].TranslatePoint(new Point(), window).Y, Metrics.iconLights) &&
+                Near(Navigation()[0].TranslatePoint(new Point(), window).Y, 112) &&
                 Near(Navigation()[0].ActualHeight, 26) && Near(Center(Navigation()[1]).Y - Center(Navigation()[0]).Y, 30),
-                "Optional full-screen lights share the 80-point drag band above the stacked navigation controls.");
+                "Optional full-screen lights share the 112-point drag band above the stacked navigation controls.");
             prefs.Narrowed = false;
             await Refresh();
             Check(Named("Exit full screen")?.Parent is StackPanel { Orientation: Orientation.Horizontal }, "The titled column restores the horizontal lights.");

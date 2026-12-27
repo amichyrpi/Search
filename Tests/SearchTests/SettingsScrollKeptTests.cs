@@ -44,7 +44,7 @@ internal static partial class SmokeTest
                 view.SwitchTo("Tabs");
                 await Idle(window, token);
                 var button = VisualChildren(view).OfType<CheckBox>()
-                    .Single(item => AutomationProperties.GetName(item) == "Keys in the tab switcher");
+                    .Single(item => AutomationProperties.GetName(item) == "The Ctrl+Tab switcher leaves out pinned tabs");
                 var track = (Border)button.Template.FindName("Track", button);
                 var knob = (Border)button.Template.FindName("Knob", button);
                 Check(track.RenderSize == new Size(30, 18) && knob.RenderSize == new Size(14, 14),
@@ -61,6 +61,14 @@ internal static partial class SmokeTest
                 Check(rail.ActualWidth == 196 && selection.ActualHeight == 30 &&
                     Math.Abs(selection.TranslatePoint(new Point(), rail).Y - selected.TranslatePoint(new Point(), rail).Y) < 1,
                     "The selection tracks the chosen row past the section separators.");
+                var row = (DockPanel)selected.Content;
+                var label = row.Children.OfType<TextBlock>().Single();
+                var icon = row.Children.OfType<Grid>().Single();
+                Check(label.FontWeight == FontWeights.Medium && label.Margin.Left == 9 &&
+                    selected.Padding.Left == 10 && icon.Width == 16 && ((FrameworkElement)icon.Children[0]).Width == 12 &&
+                    label.Foreground is SolidColorBrush { HasAnimatedProperties: false } ink &&
+                    ink == icon.Resources["PageInk"] && ink.Color == ((SolidColorBrush)view.FindResource("Ink")).Color,
+                    "The rail uses the release spacing and the selected icon and label change together without motion.");
             }
             finally { app.Prefs.InstantMotion = beforeMotion; }
             Check(scroll.ScrollableHeight > 100, "The fixture has a scrollable keyboard and mouse section.");
@@ -83,7 +91,8 @@ internal static partial class SmokeTest
                 Search().Text = query;
                 await WaitForSettingsSearch(window, view, query, token);
                 await ExpectOffset(0, "Search results start at the top without changing the saved section offset.");
-                Check(!selection.IsVisible && VisualChildren(rail).OfType<Button>().Any(item =>
+                for (var i = 0; i < 30 && selection.Opacity > 0; i++) await Task.Delay(15, token);
+                Check(selection.Opacity == 0 && !selection.IsHitTestVisible && VisualChildren(rail).OfType<Button>().Any(item =>
                     AutomationProperties.GetName(item) == "Keyboard & Mouse" &&
                     char.IsDigit(AutomationProperties.GetItemStatus(item).FirstOrDefault())),
                     "Filtering replaces the selected row background with per-section match counts.");

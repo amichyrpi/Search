@@ -10,7 +10,6 @@ internal sealed partial class TabPage
     {
         CancelPermission();
         ReleaseWebInspector();
-        ReleaseDeveloperLite();
         owner.FinishStartup(View);
         owner = window;
         RefreshGlassCanvas();
@@ -39,8 +38,10 @@ internal sealed partial class BrowserWindow
         var record = browser.NewWindowRecord(tab, !Transient && !little);
         if (tab.IsPin) record.Pinless = false;
         var placeholder = new Tab { Private = record.PrivateWindow };
-        record.Spaces[0].Tabs = [placeholder];
-        record.Spaces[0].ActiveId = placeholder.Id;
+        var row = record.Spaces[0];
+        row.Tabs.Remove(tab);
+        row.Tabs.Add(placeholder);
+        row.ActiveId = placeholder.Id;
         var window = app.OpenWindow(record, show: false);
         if (drop is { } location)
         {
@@ -49,14 +50,14 @@ internal sealed partial class BrowserWindow
         }
         if (!TransferTabPage(tab, window))
         {
-            window.browser.Space.Tabs.Remove(placeholder);
+            window.browser.Space.Tabs.Clear();
             window.browser.Space.ActiveId = null;
             window.CloseRequested();
             return null;
         }
         DetachMovedTab(tab, leaveBlank: drop != null);
         window.browser.Space.Tabs.Remove(placeholder);
-        window.AcceptMovedTab(tab, 0, group: null, fromDrag: drop != null);
+        window.AcceptMovedTab(tab, window.browser.Space.Tabs.Count, group: null, fromDrag: drop != null);
         if (show)
         {
             window.Show();

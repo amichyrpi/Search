@@ -33,6 +33,7 @@ internal sealed partial class App : Application
     internal string DataPath => store.DirectoryPath;
     internal bool IsExiting => exiting;
     internal bool IsTest { get; }
+    internal bool SeparateProfileExtensions { get; }
     internal bool HasLaunchTarget => initialUrl is not null;
 
     private App(Store store, string? initialUrl, bool test)
@@ -40,7 +41,8 @@ internal sealed partial class App : Application
         this.store = store;
         this.initialUrl = initialUrl;
         IsTest = test;
-        Prefs = store.Read("preferences", Preferences.FreshInstall);
+        Prefs = store.ReadPreferences();
+        SeparateProfileExtensions = Prefs.ProfileExtensions;
         InitializeWhatsNew();
         RecentlyClosedWindows = Prefs.SaveHistory ? store.Read("closed-windows", () => new ClosedWindows()) : new();
         if (!Prefs.SaveHistory) RecentlyClosedWindows.Clear();
@@ -108,7 +110,18 @@ internal sealed partial class App : Application
 
             var app = new App(store, target, test);
             _ = app.ListenAsync(pipe);
-            return app.Run();
+            var exitCode = app.Run();
+            if (app.restartTarget != null && exitCode == 0)
+            {
+                // Release the single-instance lock before activating the updated package.
+                instance.Dispose();
+                try { Process.Start(new ProcessStartInfo(app.restartTarget) { UseShellExecute = true }); }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    MessageBox.Show("The update is ready. Open Search again from Start.", "Search");
+                }
+            }
+            return exitCode;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or TimeoutException)
         {
@@ -128,6 +141,7 @@ internal sealed partial class App : Application
         {
             Directory.CreateDirectory(DataPath);
             var browserArguments = ProxyWindows.ConfigureAtStartup(Prefs.Proxy, WebMIDIWindows.BrowserArguments);
+            if (IsTest && SmokeTest.ShieldOnly) browserArguments += " " + SmokeTest.ShieldBrowserArguments;
             await ReloadPageScripts();
             environment = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(DataPath, "WebView2"),
                 options: new CoreWebView2EnvironmentOptions
@@ -143,6 +157,9 @@ internal sealed partial class App : Application
             }
 
             var savedSession = store.Read("session", () => new List<WindowSession>());
+            RestoreProfileRemovals(savedSession);
+            LoadProfileLayouts(savedSession);
+            StartSessionSignIns(savedSession.Count != 0);
             SeedLegacySpaceHistories(savedSession);
             await Filters.Update(Prefs, cacheOnly: true);
             _ = Filters.Update(Prefs, scheduled: true);
@@ -188,6 +205,7 @@ internal sealed partial class App : Application
     internal Library Library(string profile)
     {
         profile = ProfileName(profile);
+        if (retiredProfiles.Contains(profile)) return new Library();
         if (!libraries.TryGetValue(profile, out var library))
         {
             libraries[profile] = library = store.Read("library-" + ProfileName(profile), () => new Library());
@@ -214,7 +232,7 @@ internal sealed partial class App : Application
         profile = ProfileName(profile);
         var library = Library(profile);
         library.ForgetHistorySince(null);
-        TileIcons.Forget(profile);
+        TileIcons.Forget(profile, library);
         Prefs.LinkChoices = LinkChooser.Cleared(Prefs.LinkChoices,
             LinkSpaces().Where(space => space.Profile == profile).Select(space => space.Id));
         ForgetClosedPages(profile, DateTimeOffset.MinValue);
@@ -251,6 +269,15 @@ internal sealed partial class App : Application
             PageZoom.Migrate(session, Prefs, Library);
         }
         session ??= NewTwinWindowSession();
+        if (session == null && NextRegularWindow()?.ActiveProfileSpace is { } source &&
+            source.Tabs.Any(tab => tab.Pinned && !tab.Private))
+        {
+            var space = source.CopyWindowPins();
+            var blank = new Tab();
+            space.Tabs.Add(blank);
+            space.ActiveId = blank.Id;
+            session = new WindowSession { SpaceId = space.Id, Spaces = [space] };
+        }
         var window = new BrowserWindow(this, session ?? new WindowSession());
         windows.Add(window);
         if (Prefs.MirrorsTabs) Dispatcher.BeginInvoke(window.JoinTwins);
@@ -279,6 +306,14 @@ internal sealed partial class App : Application
     internal void SpacesChanged()
     {
         foreach (var window in windows) window.RefreshSpaceChrome();
+        Dirty();
+    }
+
+    internal void SharedPinsChanged(BrowserWindow origin, string profile, Guid? localSpace, IReadOnlySet<Guid>? returning)
+    {
+        foreach (var window in windows.Where(window => window != origin && !window.IsClosed &&
+                     !window.Transient && !window.PrivateWindow && window.SpaceRows.Any(space => space.Profile == profile)).ToArray())
+            window.RefreshSharedPins(localSpace, returning);
         Dirty();
     }
 
@@ -314,6 +349,7 @@ internal sealed partial class App : Application
     {
         if (exiting)
             return;
+        RememberProfileLayout(window);
         if (TryCloseOneWindow(window)) return;
         if (!window.PrivateWindow && !window.Transient)
         {
@@ -381,7 +417,8 @@ internal sealed partial class App : Application
         if (IsTest) return;
         try
         {
-            store.Write("preferences", Prefs);
+            SaveProfileLayouts();
+            store.Write("preferences", Prefs, keepBackup: pendingProfileRemovals.Count == 0);
             SaveSiteStyles();
             SaveHiddenElements();
             if (RecentlyClosedWindows.Dirty)
@@ -440,12 +477,25 @@ internal sealed partial class App : Application
         return menu;
     }
 
-    internal void ExitSearch()
+    internal void ExitSearch() => ExitSearch(null);
+
+    private async void ExitSearch(string? restart)
     {
+        if (exiting || quitting) return;
         if (!ShouldQuit(Fetches.ActiveCount, front is { IsVisible: true } ? front : null)) return;
         if (!windows.All(window => window.ConfirmDocuments())) return;
+        quitting = true;
+        await SaveSessionSignIns(all: true);
         foreach (var window in LittleWindows()) window.RememberLittleFrame();
         Save();
+        if (restart != null && (dataFailure != null || Fetches.ActiveCount > 0 ||
+            windows.Any(window => window.HasUnsavedUpdateDocuments)))
+        {
+            quitting = false;
+            front?.Status("Finish downloads and save your work before restarting Search.");
+            return;
+        }
+        restartTarget = restart;
         exiting = true;
         Shutdown();
     }
@@ -454,6 +504,7 @@ internal sealed partial class App : Application
     {
         SetAgentsEnabled(false);
         sharedSignInTimer?.Stop();
+        sessionCookieTimer?.Stop();
         StopUpdates();
         StopFolderSync();
         StopCaptivePortal();

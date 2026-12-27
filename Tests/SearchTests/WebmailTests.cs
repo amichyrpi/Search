@@ -189,7 +189,10 @@ public sealed class WebmailTests
         Assert.Null(Mail.Route(Webmail.Gmail, "https://example.test/", true, false, false));
         Assert.True(Mail.Route(Webmail.Gmail, address, false, false, false)!.Confirm);
         Assert.False(Mail.Route(Webmail.Gmail, address, true, false, false)!.Confirm);
-        Assert.True(Mail.Route(Webmail.WindowsDefault, address, true, false, false)!.Confirm);
+        Assert.True(Mail.Route(Webmail.WindowsDefault, address, false, false, false)!.Confirm);
+        var clicked = Mail.Route(Webmail.WindowsDefault, address, true, false, false)!;
+        Assert.Equal(MailDelivery.SystemApp, clicked.Delivery);
+        Assert.False(clicked.Confirm);
         var external = Mail.Route(Webmail.WindowsDefault, address, false, true, true)!;
         Assert.Equal(MailDelivery.PickApp, external.Delivery);
         Assert.False(external.Confirm);

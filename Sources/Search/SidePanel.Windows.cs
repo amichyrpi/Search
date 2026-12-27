@@ -107,6 +107,8 @@ internal sealed partial class BrowserWindow
         _ = panel.Start();
     }
 
+    internal Task UpdateWebPanelStyle(string? host) => websitePanel?.UpdateSiteStyle(host) ?? Task.CompletedTask;
+
     private void DockWebPanel(bool beforeToolbar)
     {
         if (websitePanel is not { } panel) return;
@@ -124,7 +126,7 @@ internal sealed partial class BrowserWindow
         var card = PageIsCard;
         panel.Arrange(onLeft, card, beside, beside && Prefs.PanelToolbar);
         DockPanel.SetDock(panel.View, onLeft ? Dock.Left : Dock.Right);
-        if (beside) page.Children.Add(panel.View);
+        if (beside) DockBesidePage(panel.View);
         else cardBody.Children.Insert(cardBody.Children.Count - 1, panel.View);
     }
 
@@ -158,10 +160,13 @@ internal sealed partial class BrowserWindow
         private Uri? pending;
         private ulong navigation;
         private readonly PrivacyNavigation privacyNavigation = new();
+        private readonly PrivacySignal privacySignal = new();
         private string? documentScript;
-        private bool? scriptSignal;
+        private string? scriptSource;
         private Task documentScriptUpdate = Task.CompletedTask;
         private long scriptRevision;
+        private FilterRules? appliedRules;
+        private Uri? filteredPage;
 
         internal DockPanel View { get; } = new();
         internal Uri First { get; }
@@ -191,9 +196,9 @@ internal sealed partial class BrowserWindow
             Add(heading, Command("\uE8A7", "Open side panel page in a tab", Promote), Dock.Right);
             heading.Children.Add(site);
 
-            back = Command("\uE72B", "Side panel back", () => Run(core => { if (core.CanGoBack) core.GoBack(); }));
-            forward = Command("\uE72A", "Side panel forward", () => Run(core => { if (core.CanGoForward) core.GoForward(); }));
-            reload = Command("\uE72C", "Reload side panel", () => Run(core => core.Reload()));
+            back = Command("\uE72B", "Side panel back", () => RunNavigation(core => { if (core.CanGoBack) core.GoBack(); }));
+            forward = Command("\uE72A", "Side panel forward", () => RunNavigation(core => { if (core.CanGoForward) core.GoForward(); }));
+            reload = Command("\uE72C", "Reload side panel", () => RunNavigation(core => core.Reload()));
             Add(toolbar, back, Dock.Left);
             Add(toolbar, forward, Dock.Left);
             Add(toolbar, reload, Dock.Left);
@@ -275,6 +280,7 @@ internal sealed partial class BrowserWindow
             heading.Visibility = withToolbar ? Visibility.Collapsed : Visibility.Visible;
             control.DefaultBackgroundColor = Design.WebBackground(owner.Prefs.Look);
             _ = UpdateDocumentScript();
+            _ = ApplyCustomFilters();
             SizeToRoom();
         }
 
@@ -323,7 +329,7 @@ internal sealed partial class BrowserWindow
                 core.Settings.AreHostObjectsAllowed = false;
                 core.Settings.IsWebMessageEnabled = false;
                 core.Settings.AreBrowserAcceleratorKeysEnabled = false;
-                core.Settings.AreDevToolsEnabled = app.Prefs.EnableDeveloperTools;
+                core.Settings.AreDevToolsEnabled = false;
                 await app.AttachScrollbars(core);
                 if (disposed) return;
                 await app.AttachWebTyping(core);
@@ -332,7 +338,7 @@ internal sealed partial class BrowserWindow
                 if (disposed) return;
                 core.IsMuted = !presented;
                 Tracking.Apply(core.Profile, app.Prefs);
-                core.Profile.IsPasswordAutosaveEnabled = app.Prefs.SavePasswords;
+                app.ApplyPasswordSaving(core.Profile);
                 core.Profile.IsGeneralAutofillEnabled = app.Prefs.NativeAutofill;
                 core.PermissionRequested += (_, args) =>
                 {
@@ -369,11 +375,18 @@ internal sealed partial class BrowserWindow
                     privacyNavigation.DocumentLoaded(args.NavigationId);
                     if (args.NavigationId == navigation && !args.IsErrorPage) CommitAddress(core);
                 };
-                core.SourceChanged += (_, args) => { if (!args.IsNewDocument && Arrived != null) CommitAddress(core); };
+                core.SourceChanged += (_, args) =>
+                {
+                    if (args.IsNewDocument || Arrived == null) return;
+                    CommitAddress(core);
+                    _ = ApplyCustomFilters();
+                };
                 core.HistoryChanged += (_, _) => RefreshAddress();
                 core.DOMContentLoaded += (_, args) =>
                 {
-                    if (args.NavigationId == navigation && Arrived is { } address) _ = AddCustomCosmetics(core, address);
+                    if (args.NavigationId != navigation) return;
+                    appliedRules = null;
+                    _ = ApplyCustomFilters();
                 };
                 core.NavigationCompleted += (_, args) =>
                 {
@@ -381,11 +394,16 @@ internal sealed partial class BrowserWindow
                     var failure = args.IsSuccess ? NavigationFailure.Other : WindowsCaptivePortal.WebFailure(args.WebErrorStatus);
                     if (privacyNavigation.Complete(args.NavigationId, pending, args.HttpStatusCode, failure) is { } fallback)
                     {
-                        Run(current => current.Navigate(fallback.AbsoluteUri));
+                        Run(current => current.Navigate(Address.ForCopy(fallback)));
                         return;
                     }
-                    if (args.IsSuccess ||
-                        args.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+                    if (args.IsSuccess)
+                    {
+                        // History may bring back a document created before the last style edit.
+                        _ = ApplySiteStyle(core, null);
+                        return;
+                    }
+                    if (args.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
                     Fail("Search couldn't load this website.");
                 };
                 core.ProcessFailed += (_, args) =>
@@ -396,7 +414,9 @@ internal sealed partial class BrowserWindow
                 };
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
                     CoreWebView2WebResourceRequestSourceKinds.All);
+                privacySignal.Attach(core, SendsPrivacySignal);
                 core.WebResourceRequested += ResourceRequested;
+                if (owner.app.IsTest) SmokeTest.AttachMediaShieldFixture(core, owner.app.Runtime);
                 await privacyNavigation.ObserveTLS(core);
                 if (disposed) return;
                 await UpdateDocumentScript();
@@ -408,25 +428,63 @@ internal sealed partial class BrowserWindow
             }
         }
 
-        private void Navigate(Uri target) => Run(core =>
-            core.Navigate(privacyNavigation.Prepare(Address.Reachable(target), owner.Prefs).AbsoluteUri));
+        internal void RefreshPasswordSaving() => Run(core => owner.app.ApplyPasswordSaving(core.Profile));
+
+        private bool SendsPrivacySignal() => owner.Prefs.GlobalPrivacyControl;
+
+        private void Navigate(Uri target) => RunNavigation(core =>
+            core.Navigate(Address.ForCopy(privacyNavigation.Prepare(Address.Reachable(target), owner.Prefs))));
+
+        private async void RunNavigation(Action<CoreWebView2> navigate)
+        {
+            if (Core is not { } core) return;
+            await privacySignal.Update(core, SendsPrivacySignal, preparingNavigation: true);
+            await UpdateDocumentScript();
+            Run(navigate);
+        }
 
         private Task UpdateDocumentScript()
         {
             if (Core is not { } core) return Task.CompletedTask;
-            var signal = owner.Prefs.GlobalPrivacyControl;
-            if (scriptSignal == signal) return documentScriptUpdate;
-            scriptSignal = signal;
+            _ = privacySignal.Update(core, SendsPrivacySignal);
+            var library = owner.app.Library(Profile);
+            var source = PageScripts.DocumentStart(owner.Prefs, library, "", null, "", peekWindow: true) +
+                "\n;\n" + owner.app.Styles.DocumentStart(library);
+            if (scriptSource == source) return documentScriptUpdate;
+            scriptSource = source;
             var revision = ++scriptRevision;
-            return documentScriptUpdate = ReplaceDocumentScript(core, revision);
+            return documentScriptUpdate = ReplaceDocumentScript(core, source, revision);
         }
 
-        private async Task ReplaceDocumentScript(CoreWebView2 core, long revision)
+        internal async Task UpdateSiteStyle(string? host)
+        {
+            if (Core is not { } core) return;
+            await UpdateDocumentScript();
+            await ApplySiteStyle(core, host);
+        }
+
+        // Browser maintenance must not give a page transient user activation.
+        // ExecuteScriptAsync would let a timer open a tab just after navigation.
+        private static Task ApplyPanelScript(CoreWebView2 core, string expression) =>
+            core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                JsonSerializer.Serialize(new { expression, userGesture = false, silent = true, returnByValue = true }));
+
+        private async Task ApplySiteStyle(CoreWebView2 core, string? host)
         {
             try
             {
-                var next = await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.DocumentStart(
-                    owner.Prefs, owner.app.Library(Profile), "", null, "", peekWindow: true));
+                if (!disposed && Uri.TryCreate(core.Source, UriKind.Absolute, out var address) &&
+                    SiteStyles.Host(address) is { } current && (host == null || current == host))
+                    await ApplyPanelScript(core, owner.app.Styles.Live(current, owner.app.Library(Profile)));
+            }
+            catch (Exception error) when (Unavailable(error)) { }
+        }
+
+        private async Task ReplaceDocumentScript(CoreWebView2 core, string source, long revision)
+        {
+            try
+            {
+                var next = await core.AddScriptToExecuteOnDocumentCreatedAsync(source);
                 if (disposed) return;
                 if (revision != scriptRevision)
                 {
@@ -438,7 +496,7 @@ internal sealed partial class BrowserWindow
             }
             catch (Exception error) when (Unavailable(error))
             {
-                if (revision == scriptRevision) scriptSignal = null;
+                if (revision == scriptRevision) scriptSource = null;
             }
         }
 
@@ -461,12 +519,11 @@ internal sealed partial class BrowserWindow
         {
             if (disposed || WebPanelSites.OpenAddress(args.Request.Uri) is not { } url) return;
             var prefs = owner.Prefs;
-            PrivacyNavigation.ApplySignal(args.Request.Headers, prefs.GlobalPrivacyControl);
             if (args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document) return;
             if (privacyNavigation.Redirect(args, url, owner.app.Runtime, prefs)) return;
             if ((pending ?? Arrived) is not { } firstParty || url == firstParty && args.ResourceContext == CoreWebView2WebResourceContext.Document ||
                 !ShieldEnabled(firstParty)) return;
-            var blocked = Shield.Blocks(url, firstParty);
+            var blocked = WebShield.Blocks(args, url, firstParty);
             if (!blocked && prefs.UsesCustomFilters)
             {
                 var resource = args.ResourceContext switch
@@ -499,23 +556,16 @@ internal sealed partial class BrowserWindow
         private bool ShieldEnabled(Uri firstParty) => !Shield.Paused(owner.Prefs.PausedShieldSites, firstParty.IdnHost) &&
             (owner.app.Library(Profile).Sites.GetValueOrDefault(firstParty.IdnHost)?.BlockAds ?? owner.Prefs.Shield);
 
-        private async Task AddCustomCosmetics(CoreWebView2 core, Uri address)
+        internal async Task ApplyCustomFilters()
         {
-            if (disposed || !owner.Prefs.UsesCustomFilters || !ShieldEnabled(address)) return;
-            var selectors = owner.app.Filters.Rules.Selectors(address);
-            if (selectors.Count == 0) return;
+            if (Core is not { IsSuspended: false } core || Arrived is not { } address) return;
+            var rules = owner.Prefs.UsesCustomFilters && ShieldEnabled(address) ? owner.app.Filters.Rules : null;
+            if (rules == appliedRules && (rules == null || filteredPage == address)) return;
+            filteredPage = address;
+            appliedRules = rules;
             try
             {
-                await core.ExecuteScriptAsync($$"""
-                    (() => {
-                        if (location.href !== {{JsonSerializer.Serialize(address.AbsoluteUri)}}) return;
-                        const sheet = new CSSStyleSheet();
-                        for (const selector of {{JsonSerializer.Serialize(selectors)}}) {
-                            try { sheet.insertRule(selector + '{display:none!important}', sheet.cssRules.length); } catch {}
-                        }
-                        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-                    })()
-                    """);
+                await ApplyPanelScript(core, PageScripts.CustomFilterStyles(address, rules?.Selectors(address) ?? []));
             }
             catch (Exception error) when (Unavailable(error)) { }
         }

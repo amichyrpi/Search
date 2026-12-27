@@ -1,14 +1,22 @@
+using System.Runtime.InteropServices;
 using System.Windows.Automation;
+using System.Windows.Interop;
 
 namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    [DllImport("user32.dll", EntryPoint = "SendMessageW", ExactSpelling = true)]
+    private static extern nint SendFloatWheel(nint window, int message, nint delta, nint point);
+
     private static async Task ExerciseFloatControls(App app, string origin, CancellationToken token)
     {
         Check(app.IsTest && new Uri(origin).IsLoopback, "Floating controls use a disposable profile and a synthetic local movie.");
         var area = new FloatFrame(0, 0, 1440, 900);
         var frame = new FloatFrame(1000, 600, 440, 247.5);
+        Check(frame.Corner(area, -80, -70) == new FloatFrame(12, 12, 440, 247.5) &&
+            frame.Corner(area, 10, -70) == new FloatFrame(988, 12, 440, 247.5),
+            "Diagonal flicks use both axes and straight flicks keep the nearer edge on the other axis.");
         Check(frame.PointerHandle(20, 10) == FloatEdge.TopLeft && frame.PointerHandle(10, 20) == FloatEdge.TopLeft &&
             frame.PointerHandle(14, 14) == null && frame.PointerHandle(425, 14) == null &&
             frame.PointerHandle(421, 229) == FloatEdge.BottomRight && frame.PointerHandle(220, 241) == FloatEdge.Bottom &&
@@ -32,7 +40,7 @@ internal static partial class SmokeTest
             "Dragging hands off across a connected screen edge.");
 
         var prefs = app.Prefs;
-        var before = (prefs.Autoplay, prefs.FloatStyle, prefs.FloatMinimizes, prefs.FloatFrame);
+        var before = (prefs.Autoplay, prefs.FloatStyle, prefs.FloatMinimizes, prefs.FloatFrame, prefs.FloatFlicks);
         var video = new Tab { Url = origin + "/float-controls" };
         var other = new Tab { Url = origin + "/float-controls-return" };
         var space = new Workspace { Tabs = [video, other], ActiveId = video.Id };
@@ -101,6 +109,33 @@ internal static partial class SmokeTest
             }
             Check(panel.Width == 440 && panel.Height == heightBefore && progress.Visibility == Visibility.Visible,
                 "Turning off the preference restores a tucked window.");
+
+            void Wheel(int delta)
+            {
+                // Send only to this fixture HWND, with a point inside the video.
+                var at = layer.PointToScreen(new Point(100, 100));
+                var packed = (ushort)(short)at.X | (int)(ushort)(short)at.Y << 16;
+                SendFloatWheel(new WindowInteropHelper(panel).Handle, 0x020E, delta << 16, packed);
+            }
+            prefs.FloatFlicks = true;
+            var startLeft = panel.Frame.X;
+            Wheel(-84);
+            Wheel(-84);
+            Check(panel.Frame.X == startLeft, "A small wheel burst waits for its direction to settle.");
+            for (var attempt = 0; attempt < 30 && panel.Frame.X == startLeft; attempt++) await Task.Delay(25, token);
+            Check(panel.Frame.X < startLeft - 50, "A short leftward flick sends the floating video to the left corner.");
+            for (var index = 0; index < 6; index++) Wheel(84);
+            var right = panel.Frame.X;
+            Check(right > startLeft - 20, "A long rightward flick goes to the right corner before the burst ends.");
+            Wheel(-520);
+            await Task.Delay(250, token);
+            Check(panel.Frame.X == right, "Further packets in the burst leave the video at the same corner.");
+
+            prefs.FloatFlicks = false;
+            Wheel(-80);
+            await Task.Delay(250, token);
+            Check(Math.Abs(panel.Frame.X - (right - 20)) < .01 && panel.Left == -30000,
+                "An earlier off choice moves the logical frame without snapping or moving the fixture onto the desktop.");
             panel.Close();
             Check(window.FloatingVideoWindow == null && !page.InPicture && prefs.FloatFrame == null,
                 "Closing the native window returns the original video and leaves the test frame out of preferences.");
@@ -108,7 +143,7 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (prefs.Autoplay, prefs.FloatStyle, prefs.FloatMinimizes, prefs.FloatFrame) = before;
+            (prefs.Autoplay, prefs.FloatStyle, prefs.FloatMinimizes, prefs.FloatFrame, prefs.FloatFlicks) = before;
         }
     }
 }

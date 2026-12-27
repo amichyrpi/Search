@@ -71,7 +71,8 @@ internal sealed partial class BrowserWindow
         if (web.ContainsKey(tab.Id) || !Uri.TryCreate(tab.Url, UriKind.Absolute, out var address) || !address.IsFile)
             return null;
         var state = MarkdownFor(tab);
-        if (state.Document != address)
+        // Uri.Equals ignores fragments, but each preview address has its own anchor and history entry.
+        if (state.Document?.AbsoluteUri != address.AbsoluteUri)
         {
             if (!AcceptsMarkdown(address)) return null;
             state.Document = address;
@@ -94,7 +95,7 @@ internal sealed partial class BrowserWindow
             if (!StillHere(tab, state, generation)) return;
             if (Active == tab) DrawChrome();
             var file = await Task.Run(() => LocalText.Read(address.LocalPath));
-            if (!StillHere(tab, state, generation) || state.Document != address) return;
+            if (!StillHere(tab, state, generation) || state.Document?.AbsoluteUri != address.AbsoluteUri) return;
             var view = new LocalMarkdownView(this, app, tab, file, address.Fragment);
             view.PreviewMouseDown += (_, _) => FocusPane(tab);
             view.GotKeyboardFocus += (_, _) => FocusPane(tab);
@@ -128,7 +129,11 @@ internal sealed partial class BrowserWindow
         if (web.Remove(tab.Id, out var previous)) previous.Dispose();
         tab.Url = Address.WithoutCredentials(target).AbsoluteUri;
         tab.Draft = "";
-        tab.Title = tab.Url == Address.History ? "History" : MarkdownFileName(tab.Url);
+        tab.Title = tab.Url switch
+        {
+            Address.History => "History", Address.Settings => "Settings", Address.Passwords => "Passwords",
+            _ => MarkdownFileName(tab.Url)
+        };
         tab.ScrollX = tab.ScrollY = 0;
         if (Active == tab) DismissOverlay();
         Draw();
@@ -165,7 +170,7 @@ internal sealed partial class BrowserWindow
         var history = await Snapshot(page);
         if (!StillHere(tab, state, generation) || page.IsDisposed || page.MarkdownNavigationId != navigation) return;
         foreach (var address in history.Back) state.Back.Push(address);
-        if (history.Current == target)
+        if (history.Current?.AbsoluteUri == target.AbsoluteUri)
         {
             // Reloading a raw .md file after turning the preview on keeps both directions.
             foreach (var address in history.Forward) state.Forward.Push(address);
@@ -189,7 +194,7 @@ internal sealed partial class BrowserWindow
         if (!markdownStates.TryGetValue(tab, out var state)) return false;
         if (state.Document is { } previous)
         {
-            if (previous == target)
+            if (previous.AbsoluteUri == target.AbsoluteUri)
             {
                 DismissOverlay();
                 return ReloadMarkdown();
@@ -220,16 +225,16 @@ internal sealed partial class BrowserWindow
         (back ? (peek ?? ActivePage)?.Core?.CanGoBack : (peek ?? ActivePage)?.Core?.CanGoForward) == true ||
         peek == null && Active is { } tab && markdownStates.TryGetValue(tab, out var state) && state.Steps(back).Count > 0;
 
-    internal async Task StepPage(bool back, TabPage? page)
+    internal async Task StepPage(bool back, TabPage? page, int savedSteps = 0)
     {
         var native = back ? page?.Core?.CanGoBack : page?.Core?.CanGoForward;
-        if (native == true)
+        if (savedSteps == 0 && native == true)
         {
             if (back) page!.Back(); else page!.Forward();
             return;
         }
         if (page?.IsPeek == true || (page?.Tab ?? Active) is not { } tab ||
-            !markdownStates.TryGetValue(tab, out var state) || !state.Steps(back).TryPeek(out var destination) ||
+            !markdownStates.TryGetValue(tab, out var state) || state.Steps(back).Count < Math.Max(1, savedSteps) ||
             !ReviewMarkdownTransition(tab, state)) return;
 
         var generation = ++state.Generation;
@@ -243,9 +248,11 @@ internal sealed partial class BrowserWindow
             if (history.Current != null) away.Push(history.Current);
         }
         else if (state.Document is { } document) away.Push(document);
-        else if (tab.Url == Address.History) away.Push(new Uri(Address.History));
-        state.Steps(back).Pop();
-        ReplaceSurface(tab, state, destination);
+        else if (tab.Url is Address.History or Address.Settings or Address.Passwords) away.Push(new Uri(tab.Url));
+        // A history menu may jump over several saved entries. Keep the
+        // intervening URLs on the return stack without loading them.
+        for (var i = 1; i < savedSteps; i++) away.Push(state.Steps(back).Pop());
+        ReplaceSurface(tab, state, state.Steps(back).Pop());
     }
 
     private sealed record WebHistory(IEnumerable<Uri> Back, Uri? Current, IEnumerable<Uri> Forward);

@@ -11,7 +11,8 @@ internal sealed partial class BrowserWindow
 {
     private FrameworkElement? addressAnchor;
     private double? draggingWidth;
-    private double LiveColumnWidth => draggingWidth ?? Prefs.ColumnWidth;
+    private double LiveColumnWidth => ShowsInlineSpaceCreation ? Math.Max(216, draggingWidth ?? Prefs.ColumnWidth)
+        : draggingWidth ?? (OpeningIcons ? Math.Clamp(Prefs.SidebarWidth, Metrics.sideMin, Metrics.sideMax) : Prefs.ColumnWidth);
     private bool DraggedStrip => draggingWidth == null ? Prefs.NarrowStrip : draggingWidth == Metrics.iconColumn;
     private ScrollViewer? tabScroller;
     private double tabScroll;
@@ -32,20 +33,21 @@ internal sealed partial class BrowserWindow
         edgeColumn.Child = null;
         if (tabScroller is not null) tabScroll = top ? tabScroller.HorizontalOffset : tabScroller.VerticalOffset;
         ResetShortcutRows();
-        chrome.Children.Clear();
+        KeepPageMounted(chrome.Children, scene);
         chrome.RowDefinitions.Clear();
         chrome.ColumnDefinitions.Clear();
         sidebar.Children.Clear();
-        page.Children.Clear();
+        KeepPageMounted(page.Children, stageCard);
         // Keep the live page in place when only the header or bookmarks change.
         if (cardBody.Children.Count > 1) cardBody.Children.RemoveRange(0, cardBody.Children.Count - 1);
-        scene.Children.Clear();
+        KeepPageMounted(scene.Children, page);
         addressAnchor = null;
-        maximizeButton = null;
         top = Prefs.Layout == TabLayout.AcrossTop;
         if (!Prefs.HideSidebarUntilHover || top || Prefs.Sidebar == SidebarState.Hidden) dockedOverride = false;
-        if (!WantsEdgeColumn) hiddenRevealed = false;
-        icons = !top && !OpeningIcons && (draggingWidth == null ? Prefs.IconColumn : DraggedStrip);
+        if (top || Prefs.HideSidebarUntilHover || !Prefs.ShowSidebarButton || buttonFold != Prefs.Sidebar)
+            buttonFold = null;
+        if (!WantsEdgeColumn || buttonFold != null) hiddenRevealed = false;
+        icons = !top && !ShowsInlineSpaceCreation && !OpeningIcons && (draggingWidth == null ? Prefs.IconColumn : DraggedStrip);
         barHidden = little || RestingFolded;
         UpdateFoldCorners();
         renderTopBar = top && !barHidden;
@@ -65,7 +67,6 @@ internal sealed partial class BrowserWindow
         }
 
         Grid.SetRow(scene, 1);
-        chrome.Children.Add(scene);
         scene.ColumnDefinitions.Clear();
         var sideWidth = LiveColumnWidth;
         if (OpeningIcons)
@@ -121,7 +122,6 @@ internal sealed partial class BrowserWindow
             scene.ColumnDefinitions.Add(new ColumnDefinition());
             Grid.SetColumn(page, 0);
         }
-        scene.Children.Add(page);
         DockWebPanel(beforeToolbar: true);
         if (!little && Prefs.Toolbar && !PaneToolbarsShown)
         {
@@ -134,16 +134,24 @@ internal sealed partial class BrowserWindow
         {
             var bar = MakeBookmarksBar();
             DockPanel.SetDock(bar, Dock.Top);
-            cardBody.Children.Insert(cardBody.Children.Count - 1, bar);
+            if (card && (!Prefs.Toolbar || PaneToolbarsShown || homeWall != null))
+            {
+                // Share the card's top gap equally above and below the floating bar.
+                bar.Margin = new Thickness(0, Design.CardGap / 2, 0, -Design.CardGap / 2);
+                DockBesidePage(bar);
+            }
+            else
+                cardBody.Children.Insert(cardBody.Children.Count - 1, bar);
         }
         DockPanel.SetDock(accessory, Dock.Right);
         DockWebPanel(beforeToolbar: false);
-        page.Children.Add(accessory);
+        DockBesidePage(accessory);
         var gap = card ? Design.CardGap : 0;
         stageCard.Margin = new Thickness(barHidden || Prefs.SidebarOnRight ? gap : 0, gap,
             barHidden || !Prefs.SidebarOnRight ? gap : 0, gap);
         stageCard.SetCard(card ? Design.CardRadius : 0);
-        PaintPageGround(stageCard);
+        stageCard.WallpaperPage = card && homeWall != null;
+        PaintStageGround();
         UpdateSplitCards(card);
         Design.Use(stageCard, Border.BorderBrushProperty, "PageEdgeInk");
         stageCard.AllowDrop = true;
@@ -151,17 +159,31 @@ internal sealed partial class BrowserWindow
         stageCard.Drop += DropOnPage;
         ArrangeWebInspector();
         ArrangeDeveloperLite();
-        page.Children.Add(stageCard);
         if (barHidden && !little && !browser.HidesPins) AddDownloadDoor(downloadEdge);
         if (little && !fullScreen)
         {
             headerStrip = MakeTopStrip();
             chrome.Children.Add(headerStrip);
         }
+        if (buttonFold == SidebarState.Hidden && barHidden && !little && !fullScreen &&
+            (!Prefs.Toolbar || PaneToolbarsShown))
+        {
+            // With both bars gone, leave a small way back on the folded side.
+            var reveal = Design.Button(Symbols.Draw(Prefs.SidebarOnRight ? "sidebar.right" : "sidebar.left", size: 14),
+                "Fold or show tabs (Ctrl+S)", FoldFromButton);
+            reveal.Width = reveal.Height = reveal.MinHeight = 26;
+            reveal.Padding = new Thickness(0);
+            reveal.Margin = new Thickness(Design.CardGap);
+            reveal.VerticalAlignment = VerticalAlignment.Top;
+            reveal.HorizontalAlignment = Prefs.SidebarOnRight ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            Design.Use(reveal, Control.BackgroundProperty, "Ground");
+            Panel.SetZIndex(reveal, 2);
+            scene.Children.Add(reveal);
+        }
         PresentFold(wasVisible, pointerFold);
         RefreshEdgeTracking();
         if (homeWall != null) PaintHomeChrome(homeWall, headerStrip != null);
-        if (!top && !barHidden && !GlassActive && (!card || homeWall != null))
+        if (!top && !barHidden && !GlassActive && !card)
         {
             // The one-point seam lives on the column's side of the resize target.
             var seam = new Border
@@ -178,11 +200,26 @@ internal sealed partial class BrowserWindow
         ApplySpacesSpreadLayout();
     }
 
+    // WebView2CompositionControl needs a stable presentation source while
+    // controls around the page are rebuilt.
+    private static void KeepPageMounted(UIElementCollection children, UIElement live)
+    {
+        for (var index = children.Count - 1; index >= 0; index--)
+            if (children[index] != live) children.RemoveAt(index);
+        if (!children.Contains(live)) children.Add(live);
+    }
+
+    private void DockBesidePage(UIElement panel)
+    {
+        var index = page.Children.IndexOf(stageCard);
+        page.Children.Insert(index >= 0 ? index : page.Children.Count, panel);
+    }
+
     private Func<double, bool>? adjustHeader;
 
     internal void ResizeColumn(double wanted)
     {
-        var held = SideBar.held(wanted, Prefs.NarrowsToIcons);
+        var held = SideBar.held(ShowsInlineSpaceCreation ? Math.Max(216, wanted) : wanted, Prefs.NarrowsToIcons);
         var width = held.width ?? Metrics.iconColumn;
         if (width == LiveColumnWidth && held.narrow == icons) return;
         draggingWidth = width;
@@ -264,9 +301,11 @@ internal sealed partial class BrowserWindow
     private FrameworkElement MakeTopStrip()
     {
         if (LittlePreview) return MakeLittleStrip();
-        var strip = new DockPanel { Margin = new Thickness(8, 0, 12, 0), Height = Prefs.CompactTabStrip ? 36 : 52 };
         var controls = MakeWindowControls(false);
-        if (controls.Children.Count != 0) controls.Margin = new Thickness(6.5, 0, 16.5, 0);
+        // Keep the first glyph at x=26 with a full-width Windows hit target.
+        var left = controls.Children.Count == 0 ? 8 : 26 - CaptionButtons.StandardWidth / 2;
+        var strip = new DockPanel { Margin = new Thickness(left, 0, 12, 0), Height = Prefs.CompactTabStrip ? 36 : 52 };
+        if (controls.Children.Count != 0) controls.Margin = new Thickness(0, 0, 8, 0);
         DockPanel.SetDock(controls, Dock.Left);
         strip.Children.Add(controls);
         if (WebsitePopup)
@@ -277,6 +316,17 @@ internal sealed partial class BrowserWindow
                 Address.WithoutCredentials(site).GetLeftPart(UriPartial.Authority) : "Search", "Muted"));
             strip.Children.Add(title);
             return strip;
+        }
+        // The editor replaces the strip tools while naming a space. Keeping
+        // them in the same row would hide Create at the minimum window width.
+        if (MakeInlineSpaceCard(horizontal: true) is { } editor)
+        {
+            strip.Children.Add(editor);
+            var editingBand = new Grid();
+            AutomationProperties.SetAutomationId(editingBand, "TopTabBand");
+            editingBand.Children.Add(DragArea());
+            editingBand.Children.Add(strip);
+            return editingBand;
         }
         var nav = MakeNav(false);
         nav.VerticalAlignment = VerticalAlignment.Center;
@@ -293,13 +343,14 @@ internal sealed partial class BrowserWindow
         {
             void AtEnd(FrameworkElement item)
             {
+                if (item is Button button) SizeTool(button);
                 DockPanel.SetDock(item, Dock.Right);
                 strip.Children.Add(item);
             }
             if (ShowProfileDoor) AtEnd(ToolButton("person.crop.circle", "Profiles", ShowProfiles));
             if (!browser.HidesPins && !Prefs.HideBookmarksButton) AtEnd(BookmarkDoor());
             if (ShowExtensionDoor) AtEnd(ExtensionButton());
-            foreach (var button in PinnedExtensions()) AtEnd(button);
+            if (PinnedExtensions() is { Length: > 0 } pins) AtEnd(new ExtensionPinPanel(pins));
         }
         if (little)
         {
@@ -324,12 +375,14 @@ internal sealed partial class BrowserWindow
             DockPanel.SetDock(spaces, Prefs.SpaceButtons ? Dock.Right : Dock.Left);
             strip.Children.Add(spaces);
         }
+        AddUpdateNotice(strip, strip: true);
         var tabs = MakeTabList(horizontal: true, out var end);
         strip.Children.Add(tabs);
         // The tint and drag surface run edge to edge. Only the controls are inset.
         var band = new Grid();
         AutomationProperties.SetAutomationId(band, "TopTabBand");
-        band.Children.Add(DragArea(inTabRow: point =>
+        AttachColumnMenu(band, strip: true);
+        band.Children.Add(DragArea(columnMenu: true, inTabRow: point =>
         {
             // The empty end is part of the tab row across the full height of the strip.
             var x = TranslatePoint(point, end).X;
@@ -341,7 +394,7 @@ internal sealed partial class BrowserWindow
 
     private void MakeSidebar()
     {
-        var iconHeader = icons || OpeningIcons;
+        var iconHeader = icons;
         var lightsAway = fullScreen && !Prefs.LightsInFullScreen;
         sidebar.Margin = iconHeader ? new Thickness(5, 6, 5, 6) : new Thickness(10, 6, 10, 6);
         SetSidebarBrushes();
@@ -358,8 +411,7 @@ internal sealed partial class BrowserWindow
             app.Dirty();
         };
         var buttons = MakeWindowControls(iconHeader);
-        if (buttons.Children.Count != 0)
-            buttons.Margin = iconHeader ? new Thickness(0, 4.5, 0, 0) : new Thickness(4.5, 0, 0, 0);
+        if (iconHeader && buttons.Children.Count != 0) buttons.Margin = new Thickness(0, 2, 0, 0);
         if (!iconHeader)
         {
             DockPanel.SetDock(buttons, Dock.Left);
@@ -377,47 +429,65 @@ internal sealed partial class BrowserWindow
         var spacesAtTop = ShowsSpaceSwitcher && Prefs.ButtonsAtTop && !iconHeader;
         var spaceButtons = spacesAtTop && Prefs.SpaceButtons ? SpacesForButtons() : [];
         var spaceRoom = spacesAtTop ? 28 * Math.Max(1, SpaceButtons.Slots(true, spaceButtons.Length, Prefs.SpacePlus)) : 0;
-        var measured = buttons.Children.OfType<Button>()
-            .Sum(button => button.Width + button.Margin.Left + button.Margin.Right) + buttons.Margin.Left;
+        const double dragRoom = 6;
+        const double minimumBand = CaptionButtons.MinimumWidth * 3 + dragRoom;
 
-        (bool Below, bool Fold, bool Spread, bool Doors, bool Puzzle) Arrange(double width)
+        (bool Below, bool FoldBelow, double KeyWidth, bool Spread, bool Doors, bool Puzzle) Arrange(double width)
         {
-            var fits = width - navWidth - puzzleWidth >= 70;
-            var wrap = navWidth > 0 && (lightsAway ? puzzleWidth > 0 && width < navWidth + puzzleWidth : !fits);
+            // Reserve the fold action before fitting the caption and navigation.
+            // At the minimum width the action moves onto the navigation row.
+            var fold = Prefs.ShowSidebarButton && !iconHeader;
+            var foldBelow = fold && hasLights && width - controlWidth - controlGap < minimumBand;
+            var foldWidth = fold && !foldBelow ? controlWidth + controlGap : 0;
+            var remaining = width - navWidth - foldWidth - puzzleWidth;
+            var fits = remaining >= (lightsAway ? 70 : minimumBand);
+            var wrap = foldBelow || navWidth > 0 && (lightsAway ? remaining < 0 : !fits);
             var free = width - (wrap ? 0 : navWidth) - puzzleWidth;
-            var fold = Prefs.ShowSidebarButton && !iconHeader &&
-                free - controlWidth - controlGap >= (hasLights ? 72 : 0);
-            var foldWidth = fold ? controlWidth + controlGap : 0;
-            var captionWidth = hasLights ? Math.Clamp(free - foldWidth, 0, 80) : 0;
-            if (hasLights && !iconHeader)
-                buttons.Margin = new Thickness(buttons.Margin.Left, 0, Math.Max(0, captionWidth - measured), 0);
+            var captionWidth = buttons is CaptionButtons group ? group.Fit(free - foldWidth - dragRoom) : 0;
             var room = width - captionWidth - foldWidth - (wrap ? 0 : navWidth);
             PlaceToolbarButtons(iconHeader || wrap && Prefs.ButtonsAtTop ? 0 : room - spaceRoom, puzzleWidth);
             var spread = !iconHeader && Prefs.EvenNavigation && lightsAway && !wrap && !fits &&
                 doors > 1 && !fold && !buttonsUp;
-            return (wrap, fold, spread, buttonsUp, puzzleAtTop);
+            var keyWidth = foldBelow ? Math.Min(controlWidth, (width - doors * controlGap) / (doors + 1)) : controlWidth;
+            return (wrap, foldBelow, keyWidth, spread, buttonsUp, puzzleAtTop);
         }
 
         var layout = Arrange(available);
-        var (below, showFold, spreadUp, _, _) = layout;
+        var (below, foldBelow, keyWidth, spreadUp, _, _) = layout;
         adjustHeader = width => Arrange(width) == layout;
-        if (showFold)
+        if (Prefs.ShowSidebarButton)
         {
-            var fold = Design.Button(Symbols.Draw(Prefs.SidebarOnRight ? "sidebar.right" : "sidebar.left", size: 14), "Fold or show tabs (Ctrl+S)", Fold);
+            var fold = Design.Button(Symbols.Draw(Prefs.SidebarOnRight ? "sidebar.right" : "sidebar.left", size: 14), "Fold or show tabs (Ctrl+S)", FoldFromButton);
             SizeControl(fold);
-            fold.Margin = new Thickness(0, 0, controlGap, 0);
-            DockPanel.SetDock(fold, Dock.Left);
-            header.Children.Add(fold);
+            if (iconHeader)
+            {
+                fold.HorizontalAlignment = HorizontalAlignment.Center;
+                fold.Margin = new Thickness(0, 0, 0, controlGap);
+                DockPanel.SetDock(fold, Dock.Top);
+                sidebar.Children.Add(fold);
+            }
+            else if (foldBelow)
+            {
+                if (Prefs.Toolbar) navigation.Children.Clear();
+                navigation.Children.Insert(0, fold);
+            }
+            else
+            {
+                fold.Margin = new Thickness(0, 0, controlGap, 0);
+                DockPanel.SetDock(fold, Dock.Left);
+                header.Children.Add(fold);
+            }
         }
         FrameworkElement? secondRow = null;
-        for (int i = 0; i < doors; i++)
+        for (int i = 0; i < doors + (foldBelow ? 1 : 0); i++)
         {
             var button = (Button)navigation.Children[i];
             SizeControl(button);
+            button.Width = keyWidth;
             var gap = i == 0 ? 0 : controlGap;
             button.Margin = iconHeader ? new Thickness(0, gap, 0, 0) : new Thickness(gap, 0, 0, 0);
         }
-        if (!iconHeader && !Prefs.Toolbar)
+        if (!iconHeader && (!Prefs.Toolbar || foldBelow))
         {
             if (below)
             {
@@ -438,6 +508,7 @@ internal sealed partial class BrowserWindow
             if (!Prefs.HideBookmarksButton)
             {
                 var bookmarks = BookmarkDoor();
+                SizeTool(bookmarks);
                 DockPanel.SetDock(bookmarks, Dock.Right);
                 header.Children.Add(bookmarks);
             }
@@ -452,15 +523,15 @@ internal sealed partial class BrowserWindow
         if (puzzleAtTop && !ExtensionsInToolbar)
         {
             var puzzle = ExtensionButton();
-            if (!buttonsUp) SizeControl(puzzle);
+            SizeTool(puzzle);
             DockPanel.SetDock(puzzle, Dock.Right);
             header.Children.Add(puzzle);
         }
-        var grab = DragArea();
+        var grab = DragArea(columnMenu: true);
         if (iconHeader)
         {
             // The lights share the draggable band. Its first six points are the sidebar's inset.
-            grab.MinHeight = grab.Height = (shortBand ? 8 : Metrics.iconLights) - sidebar.Margin.Top;
+            grab.MinHeight = grab.Height = (shortBand ? 8 : CaptionButtons.VerticalBand) - sidebar.Margin.Top;
             buttons.VerticalAlignment = VerticalAlignment.Top;
             grab.Children.Add(buttons);
         }
@@ -473,7 +544,7 @@ internal sealed partial class BrowserWindow
         }
         header.Children.Add(grab);
         DockPanel.SetDock(header, Dock.Top);
-        sidebar.Children.Add(header);
+        sidebar.Children.Insert(0, header);
         if (secondRow != null)
         {
             DockPanel.SetDock(secondRow, Dock.Top);
@@ -507,8 +578,9 @@ internal sealed partial class BrowserWindow
         }
         DockPanel.SetDock(foot, Dock.Bottom);
         sidebar.Children.Add(foot);
+        AddUpdateNotice(sidebar, strip: false);
         AddPlayerRows();
-        sidebar.Children.Add(MakeTabList(horizontal: false, out _));
+        sidebar.Children.Add(MakeInlineSpaceCard(horizontal: false) ?? MakeTabList(horizontal: false, out _));
 
         Grid SpreadNavigation()
         {
@@ -566,9 +638,12 @@ internal sealed partial class BrowserWindow
         Set("RowText", arc ? Tint(.76, ink) : muted, "Muted");
         Set("QuietText", arc ? Tint(.68, ink) : faint, "Faint");
         Set("RowHoverText", Tint(arc ? .92 : .70, ink), "Ink");
+        Set("SpaceRestText", Tint(.55, ink), "Muted");
+        Set("SpaceHoverText", Tint(.88, ink), "Ink");
         Set("PinRest", arc ? Tint(dark ? .08 : .45, 255) : tile, "Tile");
         Set("PinLive", arc ? Tint(dark ? .18 : .92, 255) : live, "Wash");
         Set("PinHover", arc ? Tint(dark ? .14 : .72, 255) : wash, "Hover");
+        Set("PinHoverText", Tint(.70, ink), "Ink");
 
         Brush Shade(double light, double dim, double lightFrame, double darkFrame, double lightBold, double darkBold) =>
             Tint(bold ? dark ? darkBold : lightBold : frame ? dark ? darkFrame : lightFrame : dark ? dim : light);
@@ -585,7 +660,7 @@ internal sealed partial class BrowserWindow
             (scope ?? sidebar).Resources[key] = SystemParameters.HighContrast ? FindResource(fallback ?? key) : value;
     }
 
-    private Grid DragArea(bool newTab = false, Func<Point, bool>? inTabRow = null)
+    private Grid DragArea(bool newTab = false, bool columnMenu = false, Func<Point, bool>? inTabRow = null)
     {
         var area = new Grid { Background = Brushes.Transparent, MinHeight = 24 };
         Point pressed = default;
@@ -613,10 +688,7 @@ internal sealed partial class BrowserWindow
         };
         area.Unloaded += (_, _) => StopTracking();
         area.LostMouseCapture += (_, _) => StopTracking();
-        if (newTab && OffersPinless)
-            area.ContextMenu = Design.Menu([(browser.PinlessTitle, TogglePinless)]);
-        else
-            area.MouseRightButtonUp += (_, _) => ShowMainMenu(area);
+        if (!columnMenu) area.MouseRightButtonUp += (_, _) => ShowMainMenu(area);
         return area;
 
         bool Moved(Point point) => Math.Abs(point.X - pressed.X) >= SystemParameters.MinimumHorizontalDragDistance ||
@@ -686,54 +758,71 @@ internal sealed partial class BrowserWindow
 
     private FrameworkElement MakeKeepLine()
     {
-        var separator = new Grid { Height = 18, Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, Metrics.tabGap) };
+        var separator = new Grid { Height = 24, Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, Metrics.tabGap) };
+        AutomationProperties.SetAutomationId(separator, "PinnedRowsDivider");
         var line = Design.Line();
         line.Margin = new Thickness(10, 0, 10, 0);
         line.SnapsToDevicePixels = true;
         line.Background = (Brush)FindResource(ArcColumn ? "Ink" : "Hairline");
         if (ArcColumn) line.Opacity = .08;
         line.VerticalAlignment = VerticalAlignment.Center;
+        line.IsHitTestVisible = false;
+        separator.Children.Add(line);
         if (browser.Closing(TabCloseAction.Clear).Length > 0)
         {
             var label = new StackPanel { Orientation = Orientation.Horizontal };
-            if (!ArcColumn)
+            var compact = icons;
+            if (compact || !ArcColumn)
             {
-                var arrow = Symbols.Draw("arrow.right", "Muted", 8);
+                var arrow = Symbols.Draw("arrow.right", "Muted", compact ? 13 : 10);
                 arrow.RenderTransformOrigin = new Point(.5, .5);
                 arrow.RenderTransform = new RotateTransform(90);
-                arrow.Margin = new Thickness(0, 0, 3, 0);
+                if (!compact) arrow.Margin = new Thickness(0, 0, 3, 0);
                 label.Children.Add(arrow);
             }
-            label.Children.Add(Design.Text("Clear", "Muted", 11));
+            if (!compact)
+            {
+                var title = Design.Text("Clear", "Muted", 12);
+                title.FontWeight = FontWeights.Medium;
+                label.Children.Add(title);
+            }
             var clear = Design.Button(label, "Clear loose tabs", ClearLooseTabs, ArcColumn ? "Tile" : null);
             clear.Tag = new CornerRadius(5);
             clear.MinHeight = 0;
-            clear.Padding = ArcColumn ? new Thickness(6, 0, 6, 0) : new Thickness(0);
-            clear.Margin = new Thickness(0, 0, 10, 0);
+            clear.Padding = new Thickness(6, 2, 6, 2);
+            if (compact)
+            {
+                clear.Width = 26;
+                clear.Height = 24;
+                clear.HorizontalAlignment = HorizontalAlignment.Center;
+            }
+            else
+            {
+                clear.HorizontalAlignment = HorizontalAlignment.Right;
+                clear.Margin = new Thickness(0, 0, 10, 0);
+            }
             clear.Opacity = 0;
             clear.IsHitTestVisible = false;
-            void Reveal()
+            void ReserveLabel(bool reserve)
             {
-                var shown = separator.IsMouseOver || clear.IsKeyboardFocused;
-                clear.IsHitTestVisible = shown;
-                AddressMotion.Fade(clear, shown ? 1 : 0, Prefs);
-                line.Margin = new Thickness(10, 0, shown ? clear.ActualWidth + 16 : 10, 0);
+                if (compact) line.Visibility = reserve ? Visibility.Hidden : Visibility.Visible;
+                else line.Margin = new Thickness(10, 0, reserve ? clear.ActualWidth + 16 : 10, 0);
             }
+            void Reveal() => AddressMotion.RevealAction(clear,
+                separator.IsMouseOver || clear.IsKeyboardFocused, Prefs, ReserveLabel);
             separator.MouseEnter += (_, _) => Reveal();
             separator.MouseLeave += (_, _) => Reveal();
             clear.IsKeyboardFocusedChanged += (_, _) => Reveal();
             clear.SizeChanged += (_, _) => Reveal();
-            clear.HorizontalAlignment = HorizontalAlignment.Right;
             separator.Children.Add(clear);
         }
-        separator.Children.Add(line);
         return separator;
     }
 
-    private static void ApplyHoverInk(Button button, string key)
+    private static void ApplyHoverInk(Button button, string key, string hover = "RowHoverText")
     {
         // Only the quiet text changes. A close button inside the row keeps its own ink.
-        button.MouseEnter += (_, _) => button.Resources[key] = button.FindResource("RowHoverText");
+        button.MouseEnter += (_, _) => button.Resources[key] = button.FindResource(hover);
         button.MouseLeave += (_, _) => button.Resources.Remove(key);
     }
 
@@ -742,11 +831,13 @@ internal sealed partial class BrowserWindow
         var list = new StackPanel { Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical };
         var tabs = LocalTabs().Where(item => !item.Pinned || browser.PinUnit(item)[0] == item).ToArray();
         var pinned = tabs.Where(tab => tab.Pinned && (!Prefs.ShowsPinRows || !tab.PinnedAsRow)).ToArray();
-        var listed = tabs.Where(tab => tab.Pinned && tab.PinnedAsRow && Prefs.ShowsListedPinTiles &&
-            (!Prefs.PinFolders || tab.GroupId is null)).ToArray();
+        var showFolders = Prefs.ShowsPinRows && Prefs.PinFolders && browser.Space.Groups.Any(group => group.PinFolder);
+        var listed = Prefs.ShowsListedPinTiles && !showFolders
+            ? tabs.Where(tab => tab.Pinned && tab.PinnedAsRow).ToArray() : [];
+        FrameworkElement? bookmarksDivider = null;
         if (horizontal)
         {
-            if (!PrivateWindow && !browser.HidesPins) foreach (var pin in Library.SharedPins) list.Children.Add(SharedPinButton(pin));
+            if (!PrivateWindow && !browser.HidesPins) foreach (var pin in SharedPinEntries) list.Children.Add(SharedPinButton(pin));
             foreach (var tab in pinned) list.Children.Add(MakeTabRow(tab, compact: true, pinned: true));
             if (list.Children.Count > 0 && tabs.Any(tab => !tab.Pinned)) list.Children.Add(StripPinLine());
         }
@@ -754,8 +845,9 @@ internal sealed partial class BrowserWindow
         {
             if (!browser.HidesPins)
             {
-                if (Prefs.SideBookmarks) AddSideBookmarks(list);
-                var pins = Library.SharedPins.Select(SharedPinButton).Concat(pinned.Select(tab => MakeTabRow(tab, true, true))).ToList();
+                if (Prefs.SideBookmarks) bookmarksDivider = AddSideBookmarks(list);
+                var pins = SharedPinEntries.Where(pin => !ShowsSharedPinAsRow(pin)).Select(SharedPinButton)
+                    .Concat(pinned.Select(tab => MakeTabRow(tab, true, true))).ToList();
                 if (pins.Count > 0) AddSquares(pins, false);
             }
             if (Prefs.UsesSpaces && Prefs.SpaceHeading && !icons && !OpeningIcons) list.Children.Add(SpaceHeading());
@@ -776,28 +868,49 @@ internal sealed partial class BrowserWindow
         var groups = browser.Space.Groups.DistinctBy(group => group.Id).ToDictionary(group => group.Id);
         var childrenByGroup = groups.Values.ToLookup(group => group.ParentId);
         var tabsByGroup = rows.ToLookup(tab => tab.GroupId);
-        var showingPinned = !PrivateWindow && !browser.HidesPins && (pinned.Length != 0 || Library.SharedPins.Count != 0 || Prefs.ShowsPinRows);
-        if (!PrivateWindow && !browser.HidesPins && Prefs.ShowsPinRows && Prefs.PinFolders)
-            foreach (var group in childrenByGroup[null].Where(item => item.PinFolder)) AddGroup(group, 0);
-        foreach (var tab in rows)
+        if (!horizontal && !PrivateWindow && !browser.HidesPins && Prefs.ShowsPinRows)
         {
-            if (!tab.Pinned && showingPinned && !horizontal && !icons && !OpeningIcons)
-            {
-                if (Prefs.ShowsPinRows)
+            foreach (var pin in SharedPinEntries.Where(ShowsSharedPinAsRow))
+                if (SharedPage(pin) is { } tab && !AddSplitRow(list, tab))
                 {
-                    list.Children.Add(MakeKeepLine());
+                    var row = MakeTabRow(tab, false, false);
+                    shortcutRows[pin.Key] = row;
+                    list.Children.Add(row);
                 }
-                else list.Children.Add(Design.Line());
-                showingPinned = false;
+            if (showFolders)
+                foreach (var folder in childrenByGroup[null].Where(item => item.PinFolder)) AddGroup(folder, 0);
+            foreach (var pin in rows.Where(tab => tab.Pinned)) AddRow(pin);
+
+            var tabGroups = childrenByGroup[null].Where(item => !item.PinFolder).ToArray();
+            foreach (var group in tabGroups) AddGroup(group, 0);
+            var loose = rows.Where(tab => !tab.Pinned).ToArray();
+            var hasListedPins = tabs.Any(tab => tab.Pinned && tab.PinnedAsRow);
+            var hasKeptItems = tabs.Any(tab => tab.Pinned) || Library.SharedPins.Count > 0 || tabGroups.Length > 0;
+            if (hasKeptItems && (hasListedPins || loose.Any(tab => tab.GroupId == null && tab.Url != Address.Blank)))
+            {
+                if (bookmarksDivider != null && list.Children[list.Children.Count - 1] == bookmarksDivider)
+                    list.Children.Remove(bookmarksDivider);
+                list.Children.Add(MakeKeepLine());
             }
-            else if (tab.Pinned) showingPinned = true;
+            foreach (var tab in loose) AddRow(tab);
+        }
+        else
+        {
+            if (!horizontal && !icons && !OpeningIcons && !PrivateWindow && !browser.HidesPins &&
+                (pinned.Length != 0 || Library.SharedPins.Count != 0) && rows.Any(tab => !tab.Pinned))
+                list.Children.Add(Design.Line());
+            foreach (var tab in rows) AddRow(tab);
+        }
+
+        void AddRow(Tab tab)
+        {
             if ((!tab.Pinned || Prefs.PinFolders) && tab.GroupId is Guid id && groups.TryGetValue(id, out var group))
             {
                 var parents = new HashSet<Guid> { group.Id };
                 while (group.ParentId is Guid parentId && parents.Add(parentId) && groups.TryGetValue(parentId, out var parent))
                     group = parent;
                 AddGroup(group, 0);
-                continue;
+                return;
             }
             if (addAtTop && !tab.Pinned && newTabSlot < 0) newTabSlot = list.Children.Count;
             if (!AddSplitRow(list, tab)) list.Children.Add(MakeTabRow(tab, compact: icons, pinned: false));
@@ -833,7 +946,7 @@ internal sealed partial class BrowserWindow
             if (newTabSlot < 0) list.Children.Add(add);
             else list.Children.Insert(newTabSlot, add);
         }
-        grab = DragArea(newTab: true);
+        grab = DragArea(newTab: true, columnMenu: true);
         AllowEndDrop(grab);
         if (horizontal) grab.MinWidth = Metrics.tabRowHold; else grab.MinHeight = 36;
         var run = new DockPanel();
@@ -906,7 +1019,10 @@ internal sealed partial class BrowserWindow
                 {
                     foreach (var member in rows.Where(row => browser.ShowInFoldedFolder(row, group, item =>
                                  web.GetValueOrDefault(item.Id)?.Core is { IsSuspended: false })))
-                        list.Children.Add(MakeTabRow(member, compact: icons, pinned: false, inGroup: true));
+                    {
+                        var row = MakeTabRow(member, compact: icons, pinned: false, inGroup: true);
+                        list.Children.Add(ArcColumn ? ArcFolderRow(row, depth + 1) : row);
+                    }
                 }
                 return;
             }
@@ -922,7 +1038,7 @@ internal sealed partial class BrowserWindow
                     row.BorderBrush = new SolidColorBrush(accent);
                     row.BorderThickness = new Thickness(3, 0, 0, 0);
                 }
-                list.Children.Add(row);
+                list.Children.Add(ArcColumn && group.PinFolder ? ArcFolderRow(row, depth + 1) : row);
             }
             if (!horizontal && !icons && !group.PinFolder && Prefs.ShowGroupColourBelowTabs &&
                 group.FolderColour is > 0 && tabsByGroup[group.Id].Any() &&
@@ -939,6 +1055,9 @@ internal sealed partial class BrowserWindow
         }
     }
 
+    private bool ShowsSharedPinAsRow(SpacesExport.Pin pin) =>
+        pin.Id != null && pin.Listed && Prefs.ShowsPinRows && !top && !icons && !OpeningIcons;
+
     internal static ContextMenu? PrepareTabMenu(Button row)
     {
         if (row.ContextMenu?.Tag is Func<ContextMenu> create) row.ContextMenu = create();
@@ -947,7 +1066,7 @@ internal sealed partial class BrowserWindow
 
     private Button MakeTabRow(Tab tab, bool compact, bool pinned, bool inGroup = false, bool listedTile = false, bool splitMember = false)
     {
-        var live = tab == Active || tab.Pinned && Active is { } current && browser.PinUnit(tab).Contains(current);
+        var live = tab == Active || !splitMember && tab.Pinned && Active is { } current && browser.PinUnit(tab).Contains(current);
         var picked = browser.Selection.Contains(tab.Id);
         var selected = live || picked;
         var row = new DockPanel { LastChildFill = true };
@@ -1009,7 +1128,7 @@ internal sealed partial class BrowserWindow
         if (!compact && !openedIcon)
         {
             var delete = tab.Pinned && Prefs.PinCrossDeletes;
-            var glyph = tab.IsPin && !delete ? "minus" : "xmark";
+            var glyph = PinIconHome.CloseGlyph(tab.IsPin, delete);
             var closeName = (delete ? "Delete pin " : "Close ") + tab.Label;
             var canClose = PinIconHome.ShowsClose(tab.IsPin, !CanCloseTab(tab), delete);
             void Close() => CloseTab(tab, single: delete, deletePin: delete);
@@ -1037,6 +1156,7 @@ internal sealed partial class BrowserWindow
             else
             {
                 var close = Design.Button(Symbols.Draw(glyph, "Muted", 8), closeName, Close);
+                if (tab.IsPin && !delete) close.ToolTip = "Put down pin";
                 close.Visibility = canClose ? Visibility.Visible : Visibility.Collapsed;
                 close.Width = 20;
                 close.MinHeight = 19;
@@ -1184,11 +1304,12 @@ internal sealed partial class BrowserWindow
                 button.MouseLeave += (_, _) => Dim(true);
             }
         }
-        if (pinned && !selected && !Prefs.HighContrastTabs && icon.Child is TextBlock)
+        if (pinned && !ArcColumn && !selected && !Prefs.HighContrastTabs && icon.Child is TextBlock)
             ApplyHoverInk(button, "Muted");
         if (pinned && live && PinSquareColours) ColourPin(button, icon);
-        if (titleActive && !listedTile && !top && !icons && !openedIcon && !SystemParameters.HighContrast &&
-            (ArcColumn || !pinned && browser.Space.Strength == SpaceStrength.Bold &&
+        if (ArcColumn && pinned) StyleArcPin(button, icon, live, picked, listedTile);
+        if (titleActive && !pinned && !top && !icons && !openedIcon && !SystemParameters.HighContrast &&
+            (ArcColumn || browser.Space.Strength == SpaceStrength.Bold &&
                 (browser.Space.Gradient is { Drawn.Length: >= 2 } || Paint(browser.Space.Color) != null)))
         {
             var dark = Design.IsDark(Prefs.Look);
@@ -1199,13 +1320,13 @@ internal sealed partial class BrowserWindow
                     fillLayer.Effect = new System.Windows.Media.Effects.DropShadowEffect
                     {
                         BlurRadius = arc ? 4 : 2, ShadowDepth = 1, Direction = 270,
-                        Opacity = !arc ? .12 : pinned ? dark ? .25 : .08 : dark ? .22 : .07
+                        Opacity = !arc ? .12 : dark ? .22 : .07
                     };
+                if (arc && !picked && button.Template.FindName("Edge", button) is Border edge)
+                    edge.BorderThickness = new Thickness(.5);
             };
-            if (arc && (!sidebarRow || !picked) && (!pinned || !Prefs.PinColours))
-                button.BorderBrush = new SolidColorBrush(pinned ?
-                    Color.FromArgb(dark ? (byte)41 : (byte)20, 255, 255, 255) :
-                    dark ? Color.FromArgb(31, 255, 255, 255) : Color.FromArgb(15, 0, 0, 0));
+            if (arc && !picked)
+                button.BorderBrush = new SolidColorBrush(dark ? Color.FromArgb(31, 255, 255, 255) : Color.FromArgb(15, 0, 0, 0));
         }
         button.HorizontalContentAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         button.Padding = compact ? new Thickness(4) : top || openedIcon ? new Thickness(inGroup ? 14 : 8, 1, 2, 1) :
@@ -1284,10 +1405,15 @@ internal sealed partial class BrowserWindow
                 (!item.Pinned || browser.PinUnit(item)[0] == item)).ToList();
             var position = args.GetPosition(button);
             var after = top ? position.X > button.ActualWidth / 2 : position.Y > button.ActualHeight / 2;
+            var openAfterMove = !top && zone == DropZone.Loose && !moved.IsPin &&
+                moved != Active && tab.GroupId == null && moved.GroupId == null && browser.Selection.Count == 0;
             if (!browser.DropTab(moved, zone, candidates.IndexOf(tab) + (after ? 1 : 0), tab.GroupId)) return;
             args.Handled = true;
-            Draw();
-            app.Dirty();
+            args.Effects = DragDropEffects.Move;
+            // Keep the original page under the pointer for edge splits. A
+            // completed column reorder selects the carried row on release.
+            if (openAfterMove) Select(moved, focus: false);
+            else { Draw(); app.Dirty(); }
         };
         return button;
     }
@@ -1389,33 +1515,13 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private System.Windows.Shapes.Path SidebarLoadingRing()
-    {
-        var turn = new RotateTransform();
-        var ring = new System.Windows.Shapes.Path
-        {
-            Width = 15, Height = 15,
-            Data = Geometry.Parse("M7.5,1.25 A6.25,6.25 0 1 1 1.25,7.5"),
-            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-            StrokeThickness = 1.25, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
-            RenderTransform = turn, RenderTransformOrigin = new Point(.5, .5)
-        };
-        Design.Use(ring, System.Windows.Shapes.Shape.StrokeProperty, "Muted");
-        AutomationProperties.SetName(ring, "Loading");
-        if (AddressMotion.Animates(Prefs))
-        {
-            ring.Loaded += (_, _) => turn.BeginAnimation(RotateTransform.AngleProperty,
-                new DoubleAnimation(0, 360, TimeSpan.FromSeconds(.8)) { RepeatBehavior = RepeatBehavior.Forever });
-            ring.Unloaded += (_, _) => turn.BeginAnimation(RotateTransform.AngleProperty, null);
-        }
-        return ring;
-    }
+    private System.Windows.Shapes.Path SidebarLoadingRing() => Design.LoadingRing(Prefs);
 
     private Border MakeTabBadge(Tab tab, bool tile = false, bool listed = false)
     {
         var square = tile && !top && !icons && !OpeningIcons;
         var scale = square ? PinDrop.Square(Prefs, listed) : 34;
-        var size = tile ? ArcColumn && !listed ? Math.Min(21, scale * 19 / 34) : scale * 16 / 34 :
+        var size = tile ? ArcColumn ? Math.Min(21, scale * 19 / 34) : scale * 16 / 34 :
             top ? 15 : icons || OpeningIcons ? 16 : (Prefs.RoomyTabs ? 17 : 15) + (ArcColumn ? 1 : 0);
         var radius = size * .22;
         var badge = new Border
@@ -1433,7 +1539,7 @@ internal sealed partial class BrowserWindow
             var symbol = tab.Url switch
             {
                 Address.Settings => "gearshape", Address.Downloads => "arrow.down.circle",
-                Address.History => "clock.arrow.circlepath", _ => null
+                Address.Bookmarks => "bookmark", Address.History => "clock.arrow.circlepath", Address.Passwords => "key", _ => null
             };
             if (symbol != null)
             {
@@ -1480,8 +1586,6 @@ internal sealed partial class BrowserWindow
     private bool ShowProfileDoor => !browser.HidesPins && !PrivateWindow && !Prefs.HideProfileButton &&
         app.LinkSpaces().Any(space => App.ProfileName(space.Profile) != CurrentProfile);
 
-    private bool ShowExtensionDoor => ExtensionButtonsVisible && !Prefs.HideExtensionsButton;
-
     private Button BookmarkDoor()
     {
         var target = Library.BookmarkTarget(Active);
@@ -1521,8 +1625,6 @@ internal sealed partial class BrowserWindow
         door.Padding = new Thickness(0);
         door.Content = BookmarkMark(kept);
         if (kept) AutomationProperties.SetItemStatus(door, "Bookmarked");
-        door.MouseEnter += (_, _) => door.Content = BookmarkMark(kept, top ? "Ink" : "RowHoverText");
-        door.MouseLeave += (_, _) => door.Content = BookmarkMark(kept);
         door.Unloaded += (_, _) => { if (dropdown != null) dropdown.IsOpen = false; };
         door.PreviewMouseRightButtonUp += (_, args) => { args.Handled = true; Manage(); };
         door.MouseDoubleClick += (_, args) =>
@@ -1559,7 +1661,7 @@ internal sealed partial class BrowserWindow
 
     private FrameworkElement MakeFoot(double room)
     {
-        var vertical = icons || OpeningIcons;
+        var vertical = icons;
         var spread = !browser.HidesPins && !PrivateWindow && Prefs.ShowsSpacesSpread;
         var profile = ShowProfileDoor;
         var bookmarks = !browser.HidesPins && !Prefs.HideBookmarksButton && !buttonsUp;
@@ -1573,8 +1675,8 @@ internal sealed partial class BrowserWindow
             AutomationProperties.SetAutomationId(column, "SidebarFooter");
             var leading = new StackPanel();
             if (downloads) AddDownloadDoor(leading);
-            if (!PinnedAtAddress && !ExtensionsInToolbar)
-                foreach (var pin in PinnedExtensions()) Add(leading, pin);
+            if (!PinnedAtAddress && !ExtensionsInToolbar && PinnedExtensions() is { Length: > 0 } pins)
+                leading.Children.Add(new ExtensionPinPanel(pins, perRow: 1) { Margin = new Thickness(0, 2, 0, 0) });
             if (extensions) Add(leading, ExtensionButton());
             if (bookmarks) Add(leading, BookmarkDoor());
             var trailing = new StackPanel();
@@ -1618,12 +1720,11 @@ internal sealed partial class BrowserWindow
             var across = Math.Max(0, (int)((room + 2) / 28) - reserved);
             if (across > 0)
             {
-                var pins = PinnedExtensions().Take(2 * across).ToArray();
+                var pins = PinnedExtensions(2 * across);
                 if (pins.Length > 0)
                 {
-                    var run = new WrapPanel { Width = 28 * Math.Min(across, pins.Length), VerticalAlignment = VerticalAlignment.Center };
-                    foreach (var pin in pins) Add(run, pin);
-                    pinnedWidth = run.Width;
+                    pinnedWidth = ExtensionSlot.Step * Math.Min(across, pins.Length);
+                    var run = new ExtensionPinPanel(pins, perRow: across) { Width = pinnedWidth };
                     foot.Children.Add(run);
                 }
             }
@@ -1660,8 +1761,7 @@ internal sealed partial class BrowserWindow
 
         void Add(Panel target, Button item)
         {
-            item.MinHeight = item.Width = item.Height = 26;
-            item.Padding = new Thickness(0);
+            SizeTool(item);
             item.Margin = vertical ? new Thickness(0, 2, 0, 0) : new Thickness(0, 0, 2, 0);
             target.Children.Add(item);
         }
@@ -1669,10 +1769,20 @@ internal sealed partial class BrowserWindow
         Button Spread() => Design.Button(Symbols.Draw("rectangle.split.3x1", size: 14), "Every space side by side", ShowSpacesSpread);
     }
 
+    private static void SizeTool(Button button)
+    {
+        button.MinHeight = button.Width = button.Height = 26;
+        button.HorizontalAlignment = HorizontalAlignment.Center;
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.Tag = new CornerRadius(8);
+        button.Padding = new Thickness(0);
+    }
+
     private Button ToolButton(string glyph, string title, Action<FrameworkElement> action)
     {
         Button? button = null;
         button = Design.Button(Symbols.Draw(glyph, size: 14), title, () => action(button!));
+        ApplyHoverInk(button, "Muted", top ? "Ink" : "RowHoverText");
         return button;
     }
 

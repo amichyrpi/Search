@@ -187,13 +187,13 @@ internal static partial class SmokeTest
             var navigation = (StackPanel)back.Parent;
             var strip = (DockPanel)navigation.Parent;
             Check(DockPanel.GetDock(navigation) == (compact ? Dock.Left : Dock.Right), "Navigation follows toolbar placement.");
-            var caption = strip.Children.OfType<TrafficLights>().Single();
-            var red = (TrafficLightButton)caption.Children[0];
-            var center = red.TranslatePoint(new Point(red.ActualWidth / 2, red.ActualHeight / 2), strip);
+            var caption = strip.Children.OfType<CaptionButtons>().Single();
+            var minimize = (CaptionButton)caption.Children[0];
+            var center = minimize.TranslatePoint(new Point(minimize.ActualWidth / 2, minimize.ActualHeight / 2), strip);
             Check(strip.ActualHeight == (compact ? 36 : 52) &&
                 Math.Abs(center.X + strip.Margin.Left - 26) < .6 &&
                 Math.Abs(center.Y - strip.ActualHeight / 2) < .6,
-                "The 36 and 52 point tab bars keep the close light centered at x = 26.");
+                "The 36 and 52 point tab bars keep the minimize button centered at x = 26.");
         }
         app.Prefs.Layout = TabLayout.Sidebar;
         var group = space.Groups.Single(item => item.Id == active.GroupId);

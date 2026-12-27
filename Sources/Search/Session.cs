@@ -7,6 +7,9 @@ public sealed partial class Tab
     public Guid Id { get; set; } = Guid.NewGuid();
     public string? Title { get; set; }
     [JsonIgnore] public bool Private { get; set; }
+    // Private duplicates share the source's in-memory store. Unrelated
+    // private tabs retain their own WebView2 profiles.
+    [JsonIgnore] public Guid? PrivateStoreId { get; set; }
     [JsonIgnore] public string Draft { get; set; } = "";
     [JsonIgnore] public BlockedPopups Popups { get; } = new();
     [JsonIgnore] public Guid? OpenedFrom { get; set; }
@@ -14,6 +17,11 @@ public sealed partial class Tab
     public string? PinHome { get; set; }
     public string? PinLetter { get; set; }
     public string? PinTitle { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? SyncPinId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? SharedPinId { get; set; }
+    [JsonIgnore] public string? SharedPinKey => SharedPinUrl is null ? null : SharedPinId?.ToString("N") ?? SharedPinUrl;
     [JsonIgnore] public bool IsPin => Pinned || SharedPinUrl is not null;
     [JsonIgnore] public bool PutDown { get; set; }
     [JsonIgnore] public string? PutAwayAt { get; set; }
@@ -47,9 +55,15 @@ public sealed partial class Tab
     public void SetPin(bool pinned, bool row = false, Guid? group = null)
     {
         PinTitle = pinned ? PinTitle ?? Title : null;
-        if (!pinned)
+        if (pinned)
+        {
+            if (!Pinned) LivePinId ??= SharedPinId ?? Guid.NewGuid();
+        }
+        else
         {
             PinLetter = null;
+            LivePinId = null;
+            SyncPinId = null;
             PutDown = false;
         }
         PinHome = pinned ? PinHome ?? SharedPinUrl ?? Url : null;
@@ -88,6 +102,8 @@ public sealed partial class Workspace
     [JsonConverter(typeof(SpaceStrengthConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public SpaceStrength Strength { get; set; }
     public string Profile { get; set; } = "Default";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsProfileHome { get; set; }
     public List<string> LandHere { get; set; } = [];
     public List<Tab> Tabs { get; set; } = [];
     public List<TabGroup> Groups { get; set; } = [];
@@ -100,11 +116,11 @@ public sealed partial class Workspace
 
     public Workspace Snapshot()
     {
-        var visible = Tabs.Where(tab => !tab.Private && !Address.IsInternal(tab.Url)).ToList();
+        var visible = Tabs.Where(CanSave).ToList();
         var ids = visible.Select(tab => tab.Id).ToHashSet();
         return new Workspace
         {
-            Id = Id, Name = Name, Profile = Profile, Color = Color, Icon = Icon, Gradient = Gradient, Strength = Strength,
+            Id = Id, Name = Name, Profile = Profile, IsProfileHome = IsProfileHome, Color = Color, Icon = Icon, Gradient = Gradient, Strength = Strength,
             LandHere = LandHere, Tabs = visible, Groups = Groups,
             DefaultTwinSpace = DefaultTwinSpace, SeparateSignIns = SeparateSignIns,
             ActiveId = ActiveId is Guid selected && ids.Contains(selected) ? selected : visible.FirstOrDefault()?.Id,
@@ -122,7 +138,8 @@ public sealed partial class Workspace
         foreach (var tab in Tabs.Where(tab => tab.IsPin))
         {
             if (tab.Pinned) tab.PinHome ??= tab.Url;
-            if (resetPins && Uri.TryCreate(tab.SharedPinUrl ?? tab.PinHome, UriKind.Absolute, out var home) && Address.IsWebContent(home))
+            if (resetPins && Uri.TryCreate(tab.SharedPinUrl ?? tab.PinHome, UriKind.Absolute, out var home) &&
+                (tab.Pinned || tab.SharedPinId != null ? Address.IsPage(home) : Address.IsWebContent(home)))
             {
                 if (PinIconHome.Away(tab)) tab.Title = tab.PinTitle;
                 tab.Url = home.AbsoluteUri;
@@ -148,7 +165,10 @@ public sealed partial class Workspace
         PinTree.Normalize(this);
     }
 
-    internal bool KeepAtStartup(Tab tab) => !tab.Private && !Address.IsInternal(tab.Url) &&
+    private static bool CanSave(Tab tab) => !tab.Private &&
+        (tab.Pinned || tab.SharedPinId != null || !Address.IsInternal(tab.Url));
+
+    internal bool KeepAtStartup(Tab tab) => CanSave(tab) &&
         (tab.IsPin || tab.Name != null || tab.GroupId is Guid id && Groups.Any(group => group.Id == id));
 
     internal bool StartFresh(NewTabPlacement placement)
@@ -188,6 +208,28 @@ public sealed partial class WindowSession
     public double Width { get; set; } = 1180;
     public double Height { get; set; } = 790;
     public bool Maximized { get; set; }
+
+    private static readonly Guid PersonalHome = new("00000000-0000-0000-0000-000000000001");
+
+    // Earlier Windows sessions had no home marker. Profile creation used the
+    // first space's ID for the profile key. Preserve the order the user chose.
+    private static Workspace ResolveHome(IEnumerable<Workspace> members) =>
+        members.FirstOrDefault(space => space.IsProfileHome) ??
+        members.FirstOrDefault(space => space.Profile == "Default" ? space.Id == PersonalHome :
+            string.Equals(space.Profile, $"Profile-{space.Id:N}", StringComparison.OrdinalIgnoreCase)) ??
+        members.First();
+
+    public Workspace HomeSpace(string profile) =>
+        ResolveHome(Spaces.Where(space => space.Profile == profile));
+
+    public void EnsureProfileHomes()
+    {
+        foreach (var members in Spaces.GroupBy(space => space.Profile))
+        {
+            var home = ResolveHome(members);
+            foreach (var space in members) space.IsProfileHome = space == home;
+        }
+    }
 
     public static IEnumerable<WindowSession> AtLaunch(IEnumerable<WindowSession> saved, Preferences prefs)
     {
@@ -249,7 +291,7 @@ public static class SpaceButtons
             widths.GetValueOrDefault(space.Id, dots && space.Id != current ? 14.0 : 26.0)).ToArray();
 }
 
-public sealed partial class Browser(WindowSession session, Preferences prefs)
+public sealed partial class Browser(WindowSession session, Preferences prefs, Func<string, Library>? library = null)
 {
     public WindowSession Session { get; } = session;
     public Workspace Space => Session.Spaces.First(space => space.Id == Session.SpaceId);
@@ -259,10 +301,12 @@ public sealed partial class Browser(WindowSession session, Preferences prefs)
     {
         if (Session.Spaces.Count == 0)
             Session.Spaces.Add(new Workspace());
+        Session.EnsureProfileHomes();
         if (!Session.Spaces.Exists(space => space.Id == Session.SpaceId))
             Session.SpaceId = Session.Spaces[0].Id;
         foreach (var space in Session.Spaces)
             space.Validate(resetPins && prefs.PinsGoHome);
+        ReconcileSharedPins();
         if (Session.FreshOnReopen)
         {
             Session.FreshOnReopen = false;
@@ -518,6 +562,7 @@ public sealed partial class Browser(WindowSession session, Preferences prefs)
         {
             ForgetCloseUndo();
             ForgetSplitUndo();
+            ReconcileSharedPins();
             RefreshSharedPinReuse();
             if (ReusesSharedPins && !space.SeparateSignIns)
             {
@@ -572,13 +617,13 @@ public sealed partial class Browser(WindowSession session, Preferences prefs)
         RememberSharedPinOwner(survivor);
     }
 
-    private static Tab? SharedPinIn(Workspace space, string home) =>
-        space.Tabs.Find(tab => IsSharedPin(tab) && tab.SharedPinUrl == home);
+    private static Tab? SharedPinIn(Workspace space, string key) =>
+        space.Tabs.Find(tab => IsSharedPin(tab) && tab.SharedPinKey == key);
 
     private static bool IsSharedPin(Tab tab) => !tab.Private && tab.SharedPinUrl is not null;
     private static bool HasRunningPinPage(Tab tab) => !tab.Waiting && !tab.PutDown && !tab.Suspended;
 
-    private (Workspace Space, Tab Tab)? ReusableSharedPin(Workspace destination, string home, Tab? local,
+    private (Workspace Space, Tab Tab)? ReusableSharedPin(Workspace destination, string key, Tab? local,
         Workspace? owner, Workspace? leaving)
     {
         if (destination == owner || local is not null && SharedPinUsesStore?.Invoke(destination, local) == false)
@@ -600,7 +645,7 @@ public sealed partial class Browser(WindowSession session, Preferences prefs)
         return latest;
 
         Tab? SourcePin(Workspace space) => space != destination && space.SharesStore(destination) &&
-            SharedPinIn(space, home) is { } tab && SharedPinUsesStore?.Invoke(space, tab) != false ? tab : null;
+            SharedPinIn(space, key) is { } tab && SharedPinUsesStore?.Invoke(space, tab) != false ? tab : null;
     }
 
     // The WebView follows its tab. Selection and split geometry belong to the
@@ -608,14 +653,15 @@ public sealed partial class Browser(WindowSession session, Preferences prefs)
     private void ExchangeSharedPins(Workspace destination, Workspace? owner, Workspace? leaving)
     {
         if (destination == owner) return;
-        var homes = Session.Spaces.Where(space => space.SharesStore(destination)).SelectMany(space => space.Tabs)
-            .Where(IsSharedPin).Select(tab => tab.SharedPinUrl!).Distinct(StringComparer.Ordinal).ToArray();
-        foreach (var home in homes)
+        var keys = Session.Spaces.Where(space => space.SharesStore(destination)).SelectMany(space => space.Tabs)
+            .Where(IsSharedPin).Select(tab => tab.SharedPinKey!).Distinct(StringComparer.Ordinal).ToArray();
+        foreach (var key in keys)
         {
-            var local = SharedPinIn(destination, home);
-            if (ReusableSharedPin(destination, home, local, owner, leaving) is not { } incoming) continue;
+            var local = SharedPinIn(destination, key);
+            if (ReusableSharedPin(destination, key, local, owner, leaving) is not { } incoming) continue;
             var (source, live) = incoming;
-            var replacement = local ?? new Tab { Url = home, Title = live.Title, SharedPinUrl = home, LastUsed = DateTimeOffset.MinValue };
+            var replacement = local ?? new Tab { Url = live.SharedPinUrl!, Title = live.Title,
+                SharedPinUrl = live.SharedPinUrl, SharedPinId = live.SharedPinId, LastUsed = DateTimeOffset.MinValue };
             Replace(source, live, replacement);
             if (local is null) destination.Tabs.Add(live);
             else
@@ -642,7 +688,7 @@ public sealed partial class Browser(WindowSession session, Preferences prefs)
                 space.SplitWidths.Remove(from.Id);
                 space.ReplaceSplitFocus(from.Id, to.Id);
                 split[index] = to.Id;
-                space.SetSplitShape(shape with { Tabs = split.ToArray() });
+                space.SetSplitShape(shape with { Tabs = split.ToArray() }, exact: from.SharedPinId != null);
             }
         }
     }
@@ -653,6 +699,7 @@ public sealed partial class Browser(WindowSession session, Preferences prefs)
         if (separateProfile)
             space.Profile = "Profile-" + space.Id.ToString("N");
         Session.Spaces.Add(space);
+        Session.EnsureProfileHomes();
         SwitchSpace(space);
         return space;
     }

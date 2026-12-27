@@ -29,8 +29,10 @@ internal sealed class FloatingVideo : Window
     private FloatFrame? beforeTuck, beforeDock, pressedFrame, landing, pulledFrom;
     private FloatEdge? resizing;
     private Point grabbed, touchAnchor;
+    private Point fixtureOrigin;
     private Vector wheelTravel;
     private bool dockedRight, pulledRight, closed, released, near, twoFingers, pinching, touchFlicked;
+    private bool wheelFlicked;
     private double pinchScale = 1, wheelScale = 1;
     private HwndSource? host;
     private EventHandler? moveFrame;
@@ -297,7 +299,8 @@ internal sealed class FloatingVideo : Window
             area.Width / dpi.DpiScaleX, area.Height / dpi.DpiScaleY);
     }
 
-    private FloatFrame Frame => new(Left, Top, Width, Height);
+    // Keep the intended frame available while the fixture's HWND stays off-screen.
+    internal FloatFrame Frame => app.IsTest ? new(fixtureOrigin.X, fixtureOrigin.Y, Width, Height) : new(Left, Top, Width, Height);
     private FloatFrame WorkArea => Area(Forms.Screen.FromHandle(new WindowInteropHelper(this).Handle), this);
 
     private FloatFrame Room(Forms.Screen screen)
@@ -310,6 +313,7 @@ internal sealed class FloatingVideo : Window
     {
         Width = frame.Width;
         Height = frame.Height;
+        if (app.IsTest) fixtureOrigin = new Point(frame.X, frame.Y);
         Left = app.IsTest ? -30000 : frame.X;
         Top = app.IsTest ? -30000 : frame.Y;
     }
@@ -365,9 +369,7 @@ internal sealed class FloatingVideo : Window
         drag.MouseLeftButtonDown += (_, e) =>
         {
             if (app.IsTest) return;
-            wheelEnd.Stop();
-            wheelScale = 1;
-            wheelTravel = new Vector();
+            ResetWheel();
             if (pulledFrom is { } home) { pulledFrom = null; SetFrame(home); }
             if (beforeDock != null) RestoreDock();
             else if (e.ClickCount == 2 && HandleAt(e.GetPosition(layer)) == null) ToggleTuck();
@@ -439,14 +441,7 @@ internal sealed class FloatingVideo : Window
             }
             if (pinching || touchFlicked) return;
             if (app.Prefs.FloatFlicks)
-            {
-                var travel = e.CumulativeManipulation.Translation;
-                if (!PullSide(travel) && (travel.Length > 120 || CanRestoreDock(travel, 24)))
-                {
-                    touchFlicked = true;
-                    Flick(travel, precise: true);
-                }
-            }
+                touchFlicked = ContinueFlick(e.CumulativeManipulation.Translation);
             else if (beforeDock != null) RestoreDock();
             else
             {
@@ -498,12 +493,13 @@ internal sealed class FloatingVideo : Window
 
     private bool Scroll(int delta, bool horizontal, bool zoom, Point at)
     {
-        if (app.IsTest || released || pressedFrame != null || delta == 0 || !new Rect(layer.RenderSize).Contains(at)) return false;
+        if (released || pressedFrame != null || delta == 0 || !new Rect(layer.RenderSize).Contains(at)) return false;
         if (zoom)
         {
-            var anchor = new Point(Left + at.X, Top + at.Y);
             if (pulledFrom is { } home) { pulledFrom = null; SetFrame(home); }
-            wheelTravel = new Vector();
+            var anchor = new Point(Frame.X + at.X, Frame.Y + at.Y);
+            wheelTravel = default;
+            wheelFlicked = false;
             wheelScale *= Math.Pow(1.12, delta / 120.0);
             if (Math.Abs(wheelScale - 1) > .02)
             {
@@ -517,23 +513,36 @@ internal sealed class FloatingVideo : Window
         var step = horizontal ? new Vector(delta, 0) : new Vector(0, -delta);
         if (!app.Prefs.FloatFlicks)
         {
+            ResetWheel();
+            if (pulledFrom is { } home)
+            {
+                pulledFrom = null;
+                SetFrame(home);
+            }
             if (beforeDock != null) RestoreDock();
             else
             {
                 StopMove();
-                var spot = (Frame with { X = Left + step.X / 4, Y = Top + step.Y / 4 }).Kept(WorkArea);
-                var dpi = VisualTreeHelper.GetDpi(this);
-                var mouse = Forms.Cursor.Position;
-                Forms.Cursor.Position = new System.Drawing.Point(mouse.X + (int)Math.Round((spot.X - Left) * dpi.DpiScaleX),
-                    mouse.Y + (int)Math.Round((spot.Y - Top) * dpi.DpiScaleY));
+                var current = Frame;
+                var spot = (current with { X = current.X + step.X / 4, Y = current.Y + step.Y / 4 }).Kept(WorkArea);
+                if (!app.IsTest)
+                {
+                    var dpi = VisualTreeHelper.GetDpi(this);
+                    var mouse = Forms.Cursor.Position;
+                    Forms.Cursor.Position = new System.Drawing.Point(mouse.X + (int)Math.Round((spot.X - Left) * dpi.DpiScaleX),
+                        mouse.Y + (int)Math.Round((spot.Y - Top) * dpi.DpiScaleY));
+                }
                 SetFrame(spot);
                 Remember();
             }
         }
         else if (delta % 120 != 0 || wheelEnd.IsEnabled)
         {
-            wheelTravel += step / 4;
-            PullSide(wheelTravel);
+            if (!wheelFlicked)
+            {
+                wheelTravel += step / 4;
+                wheelFlicked = ContinueFlick(wheelTravel);
+            }
             wheelEnd.Stop();
             wheelEnd.Start();
         }
@@ -547,16 +556,34 @@ internal sealed class FloatingVideo : Window
 
     private void FinishWheel()
     {
-        wheelEnd.Stop();
         var travel = wheelTravel;
-        wheelTravel = new Vector();
-        wheelScale = 1;
-        if (app.Prefs.FloatFlicks) Flick(travel, precise: true);
+        var flicked = wheelFlicked;
+        ResetWheel();
+        if (app.Prefs.FloatFlicks && !flicked) Flick(travel, precise: true);
         else if (pulledFrom is { } home)
         {
             pulledFrom = null;
             MoveTo(home, .9, bounce: true);
         }
+    }
+
+    private void ResetWheel()
+    {
+        wheelEnd.Stop();
+        wheelTravel = default;
+        wheelScale = 1;
+        wheelFlicked = false;
+    }
+
+    private bool ContinueFlick(Vector travel)
+    {
+        if (beforeDock != null)
+        {
+            if (!CanRestoreDock(travel, 24)) return false;
+        }
+        else if (PullSide(travel) || travel.Length <= 120) return false;
+        Flick(travel, precise: true);
+        return true;
     }
 
     private bool CanRestoreDock(Vector by, double minimum) => beforeDock != null &&

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -18,13 +19,18 @@ internal static partial class SmokeTest
         var tab = new Tab { Url = origin + "/loading-line-ready" };
         var other = new Tab();
         var space = new Workspace { Tabs = [tab, other], ActiveId = tab.Id };
-        var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id });
+        var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
+        window.ShowActivated = window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
         try
         {
             var page = window.GetPage(tab);
             await WaitFor(page, "/loading-line-ready", token).WaitAsync(TimeSpan.FromSeconds(15), token);
             var core = page.Core!;
             var document = origin + "/loading-line-test";
+            var redirect = origin + "/loading-line-redirect";
             var script = origin + "/loading-line-script.js";
             var image = origin + "/loading-line-image.png";
             CoreWebView2Deferral? pendingDocument = null;
@@ -35,6 +41,9 @@ internal static partial class SmokeTest
             {
                 switch (args.Request.Uri)
                 {
+                    case string url when url == redirect:
+                        args.Response = app.Runtime.CreateWebResourceResponse(null, 302, "Found", "Location: " + document);
+                        break;
                     case string url when url == document:
                         var html = $"<!doctype html><title>Loading line</title><script defer src='{script}'></script><img src='{image}'>";
                         args.Response = app.Runtime.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html), writable: false),
@@ -52,7 +61,7 @@ internal static partial class SmokeTest
                 }
             }
 
-            foreach (var url in new[] { document, script, image })
+            foreach (var url in new[] { document, redirect, script, image })
                 core.AddWebResourceRequestedFilter(url, CoreWebView2WebResourceContext.All,
                     CoreWebView2WebResourceRequestSourceKinds.Document);
             core.WebResourceRequested += HoldRequests;
@@ -65,6 +74,7 @@ internal static partial class SmokeTest
                 prefs.ShowLoadingLine = true;
                 window.RefreshPreferences();
                 await CheckEdge("sidebar", rounded: true);
+                window.CheckLoadingLinePixels(app.DataPath);
                 window.Select(other, focus: false);
                 Check(window.LoadingLineProbe.Opacity == 0, "A background tab's load leaves the current page clear.");
                 window.Select(tab, focus: false);
@@ -97,9 +107,41 @@ internal static partial class SmokeTest
                 pendingImage = null;
                 await WaitFor(page, "/loading-line-test", token).WaitAsync(TimeSpan.FromSeconds(8), token);
 
+                page.Navigate(new Uri(redirect));
+                await AwaitLoadingLine(() => pendingDocument != null && window.LoadingLineProbe is { Fraction: .08, Opacity: .9 },
+                    "A redirect keeps its provisional line until the destination begins loading.");
+                pendingDocument!.Complete();
+                pendingDocument = null;
+                await AwaitLoadingLine(() => pendingScript != null && pendingImage != null && window.LoadingLineProbe.Fraction >= .33,
+                    "The new document advances the same line after a redirect.");
+                pendingScript!.Complete();
+                pendingScript = null;
+                await AwaitLoadingLine(() => page.DocumentLoad == null && window.LoadingLineProbe.Opacity == 0,
+                    "The destination's DOM clears the line while its image waits.");
+                Check(page.Loading, "The line and browser loading state stay independent after a redirect.");
+                pendingImage!.Complete();
+                pendingImage = null;
+                await WaitFor(page, "/loading-line-test", token).WaitAsync(TimeSpan.FromSeconds(8), token);
+
                 core.Reload();
                 await AwaitLoadingLine(() => pendingDocument != null && window.LoadingLineProbe is { Fraction: .08, Opacity: .9 },
                     "Reload starts a fresh line on the left.");
+                pendingDocument!.Complete();
+                pendingDocument = null;
+                await AwaitLoadingLine(() => pendingScript != null && pendingImage != null && window.LoadingLineProbe.Fraction >= .33,
+                    "Reload advances while its document is in and the DOM is pending.");
+                pendingScript!.Complete();
+                pendingScript = null;
+                await AwaitLoadingLine(() => page.DocumentLoad == null && window.LoadingLineProbe.Opacity == 0,
+                    "Reload completes the line as soon as its DOM is ready.");
+                Check(page.Loading, "The reload line clears while its image still waits.");
+                pendingImage!.Complete();
+                pendingImage = null;
+                await WaitFor(page, "/loading-line-test", token).WaitAsync(TimeSpan.FromSeconds(8), token);
+
+                core.Reload();
+                await AwaitLoadingLine(() => pendingDocument != null && window.LoadingLineProbe is { Fraction: .08, Opacity: .9 },
+                    "Another provisional load starts its own line.");
                 core.Stop();
                 pendingDocument!.Complete();
                 pendingDocument = null;
@@ -141,6 +183,25 @@ internal static partial class SmokeTest
 
 internal sealed partial class BrowserWindow
 {
+    internal void CheckLoadingLinePixels(string data)
+    {
+        var track = LoadingLineProbe.Track;
+        var width = (int)Math.Ceiling(loadingLine.ActualWidth);
+        var bitmap = new RenderTargetBitmap(width, 2, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(loadingLine);
+        var bytes = new byte[width * 2 * 4];
+        bitmap.CopyPixels(bytes, width * 4, 0);
+        byte Alpha(int x, int y) => bytes[4 * (y * width + x) + 3];
+        var start = (int)Math.Ceiling(track.Left);
+        var limit = (int)Math.Ceiling(track.Left + track.Width * .08);
+        if (Alpha(start + 2, 0) < 200 || Alpha(start + 2, 1) < 200 || Alpha(start - 2, 0) != 0 || Alpha(limit + 2, 0) != 0)
+            throw new InvalidOperationException("The rendered accent spans two points and stops at the provisional fraction.");
+        var image = new PngBitmapEncoder();
+        image.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = File.Create(Path.Combine(data, "loading-line.png"));
+        image.Save(stream);
+    }
+
     internal (Rect Track, double Fraction, double Opacity, bool HitTestVisible) LoadingLineProbe
     {
         get

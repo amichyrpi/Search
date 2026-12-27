@@ -32,10 +32,10 @@ internal sealed class DownloadsPanel : DockPanel
         Design.Use(this, BackgroundProperty, "Ground");
 
         var header = new DockPanel { Margin = new Thickness(12, 8, 12, 8) };
-        var closeButton = SmallButton(Symbols.Draw("xmark"), "Close downloads", close, icon: true);
+        var closeButton = HeaderButton("xmark", "Close downloads", close);
         DockPanel.SetDock(closeButton, Dock.Right);
         header.Children.Add(closeButton);
-        var folderButton = SmallButton(Symbols.Draw("folder"), "Open downloads folder", () => Launch(app.Fetches.FolderFor(owner)), icon: true);
+        var folderButton = HeaderButton("folder", "Open downloads folder", () => Launch(app.Fetches.FolderFor(owner)));
         DockPanel.SetDock(folderButton, Dock.Right);
         header.Children.Add(folderButton);
         var title = Design.Text("Downloads", "Ink", 12.5);
@@ -105,7 +105,7 @@ internal sealed class DownloadsPanel : DockPanel
 
     private void Changed(string profile)
     {
-        if (profile != Profile) return;
+        if (!profile.Equals(Profile, StringComparison.OrdinalIgnoreCase)) return;
         if (filter is { Text.Length: > 0 } search &&
             app.Fetches.Listed(Profile).Any(item => item.Spotlit && !Matches(item.Record, search.Text.Trim())))
             search.Clear();
@@ -159,9 +159,10 @@ internal sealed class DownloadsPanel : DockPanel
 
     private static CardEdge GroupCard(FrameworkElement content)
     {
-        var card = new CardEdge { Child = content };
-        Design.Use(card, Border.BackgroundProperty, "Frame");
-        card.SetCard(8);
+        var card = new CardEdge { Child = content, UseHairline = true };
+        Design.Use(card, Border.BackgroundProperty, "Ground");
+        Design.Use(card, Border.BorderBrushProperty, "Hairline");
+        card.SetCard(11);
         return card;
     }
 
@@ -208,9 +209,9 @@ internal sealed class DownloadsPanel : DockPanel
         var tools = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
         var iconsBeside = app.Prefs.DownloadIcons && !transfer.IsRunning;
         if (transfer.CanPause)
-            tools.Children.Add(ActionButton("Pause", "\uE769", () => app.Fetches.Pause(transfer)));
+            tools.Children.Add(ActionButton("Pause", null, () => app.Fetches.Pause(transfer)));
         else if (transfer.CanResume)
-            (iconsBeside ? beside : tools).Children.Add(ActionButton("Resume", "\uE768", () => app.Fetches.Resume(transfer)));
+            (iconsBeside ? beside : tools).Children.Add(ActionButton("Resume", "play", () => app.Fetches.Resume(transfer)));
         else if (transfer.State is TransferState.Pausing or TransferState.Resuming)
         {
             var pending = transfer.State == TransferState.Pausing ? "Pausing…" : "Resuming…";
@@ -219,28 +220,25 @@ internal sealed class DownloadsPanel : DockPanel
             tools.Children.Add(action);
         }
 
-        var dismiss = ActionButton(transfer.IsRunning ? "Cancel" : "Remove", "\uE711", () => app.Fetches.Dismiss(transfer), destructive: !transfer.IsRunning);
-        (iconsBeside ? beside : tools).Children.Add(dismiss);
-
         var detail = Design.Text("", "Muted", 11.5);
         detail.Margin = new Thickness(0, 2, 0, 0);
         var rate = Design.Text("", "Muted", 11.5);
         rate.Margin = new Thickness(6, 2, 0, 0);
-        var status = new DockPanel();
-        DockPanel.SetDock(rate, Dock.Right);
-        status.Children.Add(rate);
-        status.Children.Add(detail);
-        content.Children.Add(status);
-
         var fill = new CapsuleBorder { HorizontalAlignment = HorizontalAlignment.Left, Opacity = .6 };
         Design.Use(fill, Border.BackgroundProperty, "Ink");
         var bar = new CapsuleBorder
         {
             Width = 68, Height = 3, HorizontalAlignment = HorizontalAlignment.Left,
-            Margin = new Thickness(0, 5, 0, 0), Child = fill
+            Margin = new Thickness(0, 2, 7, 0), VerticalAlignment = VerticalAlignment.Center, Child = fill
         };
         Design.Use(bar, Border.BackgroundProperty, "Hairline");
-        content.Children.Add(bar);
+        var status = new DockPanel();
+        DockPanel.SetDock(rate, Dock.Right);
+        DockPanel.SetDock(bar, Dock.Left);
+        status.Children.Add(rate);
+        status.Children.Add(bar);
+        status.Children.Add(detail);
+        content.Children.Add(status);
         if (transfer.Failure is { } reason)
         {
             var message = Design.Text(reason, "Muted", 11.5);
@@ -250,10 +248,16 @@ internal sealed class DownloadsPanel : DockPanel
         }
         if (transfer.CanRetry)
         {
-            var retry = ActionButton("Retry", "\uE72C", () => _ = app.Fetches.Retry(owner, transfer));
+            var retry = ActionButton("Retry", null, () => _ = app.Fetches.Retry(owner, transfer));
             retry.ToolTip = "Start the download again from the beginning";
             tools.Children.Add(retry);
         }
+        // Search keeps the active controls and Retry as words. Only a stopped
+        // transfer puts its Resume and Remove symbols beside the filename.
+        var dismiss = transfer.IsRunning
+            ? ActionButton("Cancel", null, () => app.Fetches.Dismiss(transfer))
+            : ActionButton("Remove", "xmark", () => app.Fetches.Dismiss(transfer), destructive: iconsBeside);
+        (iconsBeside ? beside : tools).Children.Add(dismiss);
         if (tools.Children.Count > 0) content.Children.Add(tools);
         if (transfer.Spotlit)
         {
@@ -278,12 +282,11 @@ internal sealed class DownloadsPanel : DockPanel
     {
         var exists = File.Exists(record.Path);
         var playable = exists && record.Status == "Completed";
-        var icon = Design.Icon(exists ? "\uE8A5" : "\uE7C3", exists ? "Muted" : "Faint", 13);
-        var row = NewRow(icon, record.Name, exists ? "Ink" : "Faint", out var beside, out var content);
-        var tools = app.Prefs.DownloadIcons ? beside : new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+        var icon = Symbols.Draw(exists ? "doc" : "doc.badge.ellipsis", exists ? "Muted" : "Faint", 15);
+        var row = NewRow(icon, record.Name, exists ? "Ink" : "Faint", out var tools, out var content, finished: true);
         if (exists)
-            tools.Children.Add(ActionButton("Show in File Explorer", "\uE8B7", () => Reveal(owner, record.Path)));
-        tools.Children.Add(ActionButton("Remove", "\uE711", () =>
+            tools.Children.Add(ActionButton("Show in File Explorer", "folder", () => Reveal(owner, record.Path), text: "Show in Explorer"));
+        tools.Children.Add(ActionButton("Remove", "xmark", () =>
         {
             app.Library(Profile).Downloads.Remove(record);
             app.Dirty();
@@ -291,22 +294,24 @@ internal sealed class DownloadsPanel : DockPanel
         }, destructive: true));
 
         var details = new List<string>();
-        if (!exists) details.Add("File missing");
         if (record.Status != "Completed") details.Add(record.Status);
         if (record.IsScreenshot) details.Add("Screenshot");
         else if (Uri.TryCreate(Loot.AddressOf(record.Url), UriKind.Absolute, out var source))
             details.Add(Address.Displayed(source, siteOnly: true));
-        if (record.At != default) details.Add(record.At.LocalDateTime.ToString("g"));
+        if (record.At != default) details.Add(DownloadAge(record.At, DateTimeOffset.UtcNow));
         var detail = Design.Text(string.Join(" · ", details), "Muted", 11.5);
+        detail.ToolTip = record.At == default ? detail.Text : $"{detail.Text} ({record.At.LocalDateTime:g})";
         detail.Margin = new Thickness(0, 2, 0, 0);
         content.Children.Add(detail);
-        if (tools != beside)
-        {
-            beside.Visibility = Visibility.Collapsed;
-            content.Children.Add(tools);
-        }
         row.Focusable = !floating;
         AutomationProperties.SetName(row, record.Name);
+        if (!exists)
+        {
+            AutomationProperties.SetHelpText(row, "File missing");
+            row.ToolTip = "File missing";
+            detail.ToolTip = "File missing" + Environment.NewLine + detail.ToolTip;
+            ((TextBlock)content.Children[0]).ToolTip = record.Name + Environment.NewLine + "File missing";
+        }
         row.MouseEnter += (_, _) => ShowActions();
         row.MouseLeave += (_, _) => ShowActions();
         row.IsKeyboardFocusWithinChanged += (_, _) => ShowActions();
@@ -314,9 +319,10 @@ internal sealed class DownloadsPanel : DockPanel
         void ShowActions()
         {
             var showing = row.IsMouseOver || row.IsKeyboardFocusWithin;
-            tools.Visibility = showing ? Visibility.Visible : Visibility.Collapsed;
             if (showing) Design.Use(row, BackgroundProperty, "Hover");
             else row.Background = Brushes.Transparent;
+            AddressMotion.RevealAction(tools, showing, app.Prefs,
+                reserve => tools.Visibility = reserve ? Visibility.Visible : Visibility.Collapsed);
         }
 
         void Open() { if (!owner.OpenDownloadedMarkdown(record.Path)) Launch(record.Path); }
@@ -334,17 +340,33 @@ internal sealed class DownloadsPanel : DockPanel
         return row;
     }
 
-    private static DockPanel NewRow(FrameworkElement icon, string name, string ink, out WrapPanel tools, out StackPanel content)
+    private static string DownloadAge(DateTimeOffset date, DateTimeOffset now)
+    {
+        var age = now - date;
+        if (age.TotalMinutes < 1) return "Just now";
+        if (age.TotalHours < 1) return $"{(int)age.TotalMinutes}m ago";
+        if (age.TotalDays < 1) return $"{(int)age.TotalHours}h ago";
+        if (age.TotalDays < 7) return $"{(int)age.TotalDays}d ago";
+        if (age.TotalDays < 35) return $"{(int)age.TotalDays / 7}w ago";
+        return date.LocalDateTime.ToString("d");
+    }
+
+    private static DockPanel NewRow(FrameworkElement icon, string name, string ink, out WrapPanel tools,
+        out StackPanel content, bool finished = false)
     {
         var row = new DockPanel { Background = Brushes.Transparent };
         var mark = new Border
         {
-            Child = icon, Width = 18, Margin = new Thickness(14, 11, 12, 0),
-            VerticalAlignment = VerticalAlignment.Top
+            Child = icon, Width = 18, Margin = new Thickness(14, finished ? 0 : 11, 12, 0),
+            VerticalAlignment = finished ? VerticalAlignment.Center : VerticalAlignment.Top
         };
         DockPanel.SetDock(mark, Dock.Left);
         row.Children.Add(mark);
-        tools = new WrapPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 10, 10, 0) };
+        tools = new WrapPanel
+        {
+            VerticalAlignment = finished ? VerticalAlignment.Center : VerticalAlignment.Top,
+            Margin = new Thickness(0, finished ? 0 : 10, 10, 0)
+        };
         DockPanel.SetDock(tools, Dock.Right);
         row.Children.Add(tools);
         content = new StackPanel { Margin = new Thickness(0, 9, 12, 9), Background = Brushes.Transparent };
@@ -395,17 +417,28 @@ internal sealed class DownloadsPanel : DockPanel
     private Button SmallButton(object content, string label, Action click, bool icon = false)
     {
         var button = Design.Quick(content, label, click, icon);
-        button.Margin = new Thickness(4, 0, 0, 0);
+        button.Margin = new Thickness(icon ? 2 : 4, 0, 0, 0);
         button.Focusable = !floating;
         return button;
     }
 
-    private Button ActionButton(string name, string glyph, Action action, bool destructive = false)
+    private Button HeaderButton(string glyph, string name, Action action)
     {
-        var icons = app.Prefs.DownloadIcons;
-        var label = icons ? Design.Icon(glyph) : Design.Text(name, "Muted", 11.5);
+        var button = Design.Button(Symbols.Draw(glyph), name, action);
+        button.MinHeight = button.Width = button.Height = 26;
+        button.Padding = new Thickness(0);
+        button.Margin = new Thickness(8, 0, 0, 0);
+        button.Focusable = !floating;
+        return button;
+    }
+
+    private Button ActionButton(string name, string? glyph, Action action, bool destructive = false, string? text = null)
+    {
+        var icons = glyph != null && app.Prefs.DownloadIcons;
+        var label = icons ? Symbols.Draw(glyph!, "Ink", 12) : Design.Text(text ?? name, "Ink", 11.5);
         if (destructive && !SystemParameters.HighContrast)
-            label.Foreground = Design.IsDark(app.Prefs.Look) ? Brushes.LightCoral : Brushes.Firebrick;
+            label.SetValue(System.Windows.Documents.TextElement.ForegroundProperty,
+                Design.IsDark(app.Prefs.Look) ? Brushes.LightCoral : Brushes.Firebrick);
         return SmallButton(label, name, action, icon: icons);
     }
 

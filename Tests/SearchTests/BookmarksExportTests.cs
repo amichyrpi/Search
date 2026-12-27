@@ -29,6 +29,7 @@ public sealed class BookmarksExportTests : IDisposable
         var html = books.ExportBookmarks();
         Assert.StartsWith("<!DOCTYPE NETSCAPE-Bookmark-file-1>", html);
         Assert.Contains("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">", html);
+        Assert.Contains("<TITLE>Bookmarks</TITLE>", html);
         Assert.Contains("<DT><H3 PERSONAL_TOOLBAR_FOLDER=\"true\">Bookmarks bar</H3>", html);
         Assert.Contains("HREF=\"https://docs.example.com/?a=1&amp;b=2\"", html);
         Assert.Contains(">Work &amp; &lt;Play&gt;</H3>", html);
@@ -41,6 +42,249 @@ public sealed class BookmarksExportTests : IDisposable
         Assert.Equal(0, restored.MergeBookmarksHtml(html));
         Assert.Equal(html, Reopen(restored).ExportBookmarks());
         Assert.Empty(Library.ImportBookmarks(new Library().ExportBookmarks()));
+    }
+
+    [Fact]
+    public void ExportUsesLiteralUtf8AndOnlyEntitiesChromiumDecodes()
+    {
+        var books = new Library();
+        var folder = books.AddBookmarkFolder("Été & 東京")!;
+        books.AddBookmark("Café ☕ ' \" < & > &lt;", "https://docs.example/Case%2FPath?A=1&B=2#Section", folder);
+        books.Bookmarks.Add(new Bookmark("Legacy local link", "file:///synthetic.txt"));
+        var path = At("Search Bookmarks.html");
+        Assert.Equal(1, BookmarksExport.Write(books, path));
+
+        var lines = File.ReadAllLines(path, new UTF8Encoding(false, true));
+        Assert.Contains("        <DT><H3>Été &amp; 東京</H3>", lines);
+        Assert.Contains("            <DT><A HREF=\"https://docs.example/Case%2FPath?A=1&amp;B=2#Section\">" +
+            "Café ☕ &#39; &quot; &lt; &amp; &gt; &amp;lt;</A>", lines);
+        Assert.DoesNotContain(lines, line => line.Contains("file://", StringComparison.Ordinal));
+        Assert.Equal(books.Bookmarks[0], Assert.Single(Library.ImportBookmarks(File.ReadAllText(path))));
+    }
+
+    [Fact]
+    public void ChromiumHtmlLiftsToolbarAndPreservesEscapingEmptyFoldersAndOtherBookmarks()
+    {
+        var path = At("Chromium.html");
+        File.WriteAllText(path, """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+            <TITLE>Bookmarks</TITLE>
+            <H1>Bookmarks</H1>
+            <DL><p>
+                <DT><H3 ADD_DATE="1700000000" LAST_MODIFIED="1700000001" PERSONAL_TOOLBAR_FOLDER="true">Bookmarks bar</H3>
+                <DL><p>
+                    <DT><A HREF="HTTP://example.test/CaseSensitive%2FPath?Q=Value&amp;B=Two#Section" ADD_DATE="1700000002">École &amp; docs</A>
+                    <DT><H3 ADD_DATE="1700000000" LAST_MODIFIED="1700000001">Empty</H3>
+                    <DL><p>
+                    </DL><p>
+                </DL><p>
+                <DT><A HREF="https://else.example/" ADD_DATE="1700000003">Other bookmark</A>
+            </DL><p>
+            """);
+        var result = BookmarksExport.Read(path);
+        Assert.Equal(2, result.Count);
+        Assert.Equal(["École & docs", "Empty", "Other bookmark"], result.Roots.Select(node => node.Label));
+        Assert.Equal("http://example.test/CaseSensitive%2FPath?Q=Value&B=Two#Section", result.Roots[0].Site!.Url);
+        Assert.True(result.Roots[1].IsFolder);
+        Assert.Empty(result.Roots[1].Children);
+    }
+
+    [Fact]
+    public void FirefoxHtmlKeepsMenuToolbarAndUnfiledContentsWithOptionalMetadata()
+    {
+        var path = At("Firefox.html");
+        File.WriteAllText(path, """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+            <TITLE>Bookmarks</TITLE>
+            <H1>Bookmarks Menu</H1>
+            <DL><p>
+                <DT><A HREF="https://menu.example/" ADD_DATE="1700000000" TAGS="draft,notes">Menu</A>
+                <HR>
+                <DT><H3 ADD_DATE="1700000001" PERSONAL_TOOLBAR_FOLDER="true">Bookmarks Toolbar</H3>
+                <DL><p>
+                    <DT><A ICON_URI="https://toolbar.example/icon" HREF="hTtPs://toolbar.example/Another%2FPath?Q=Mixed#Heading" ICON="data:image/png;base64,AAAA">Tool &amp; bar</A>
+                </DL><p>
+                <DT><H3 ADD_DATE="1700000002" UNFILED_BOOKMARKS_FOLDER="true">Other Bookmarks</H3>
+                <DL><p>
+                    <DT><A HREF="https://unfiled.example/">Other</A>
+                    <DT><A HREF="place:sort=8">Places query</A>
+                    <DT><A HREF="file:///synthetic.txt">Local file</A>
+                </DL><p>
+            </DL>
+            """);
+        var result = BookmarksExport.Read(path);
+        Assert.Equal(["Menu", "Tool & bar", "Other Bookmarks"], result.Roots.Select(node => node.Label));
+        Assert.Equal(3, result.Count);
+        Assert.Equal(2, result.Dropped);
+        Assert.Equal("https://toolbar.example/Another%2FPath?Q=Mixed#Heading", result.Roots[1].Site!.Url);
+        Assert.Equal("Other", Assert.Single(result.Roots[2].Children).Label);
+        var library = new Library();
+        Assert.Equal(3, library.MergeBookmarks(result.Roots, result.Source));
+        Assert.Equal(0, library.MergeBookmarks(result.Roots, result.Source));
+    }
+
+    [Fact]
+    public void SafariZipKeepsLocalizedReadingListAndSkipsTheOtherData()
+    {
+        var path = At("Export Safari.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            void Add(string name, string content)
+            {
+                using var output = new StreamWriter(zip.CreateEntry(name).Open());
+                output.Write(content);
+            }
+            Add("Favoris.html", """
+                <!DOCTYPE NETSCAPE-Bookmark-file-1>
+                <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+                <TITLE>Favoris</TITLE>
+                <H1>Favoris</H1>
+                <DL><p>
+                    <DT><H3>Favoris</H3>
+                    <DL><p>
+                        <DT><A HREF="https://favorite.example/">Favori</A>
+                    </DL><p>
+                    <DT><H3 id="com.apple.ReadingList">Liste de lecture</H3>
+                    <DL><p>
+                        <DT><A HREF="https://read.example/">À lire</A>
+                    </DL><p>
+                </DL><p>
+                """);
+            Add("Historique - Personnel.json", """
+                {"metadata":{"browser_name":"Safari","data_type":"history"},"history":[{"url":"https://history.example/"}]}
+                """);
+            Add("Mots de passe.csv", "Title,URL,Username,Password\nFake,https://credentials.example/,user,synthetic");
+            Add("Résumé.html", "<html><title>Export summary</title><dl><dt>Summary</dt><dd>Complete</dd></dl></html>");
+        }
+        var incoming = BookmarksExport.Read(path);
+        Assert.Equal("Safari", incoming.Source);
+        Assert.Equal(["Favoris", "Liste de lecture"], incoming.Roots.Select(node => node.Label));
+        Assert.Equal(["Favori", "À lire"], incoming.Roots.Select(node => Assert.Single(node.Children).Label));
+        Assert.Equal(2, incoming.Count);
+        Assert.Equal(0, incoming.Dropped);
+        Assert.Single(scratch.GetFileSystemInfos());
+    }
+
+    [Fact]
+    public void LegacyCharsetsAndBomDocumentsKeepTheirTitles()
+    {
+        const string latin = """
+            <!-- <meta charset="utf-8"> -->
+            <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=ISO-8859-1">
+            <DL><A HREF="https://example.test/">Café “menu” €</A></DL>
+            """;
+        var legacy = At("Legacy.htm");
+        var cp1252 = CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
+        File.WriteAllBytes(legacy, cp1252.GetBytes(latin));
+        Assert.Equal("Café “menu” €", Assert.Single(BookmarksExport.Read(legacy).Roots).Label);
+
+        var utf16 = At("UTF16.html");
+        File.WriteAllText(utf16, "<META charset=\"utf-8\"><DL><A HREF=\"https://example.test/\">東京</A></DL>", Encoding.Unicode);
+        Assert.Equal("東京", Assert.Single(BookmarksExport.Read(utf16).Roots).Label);
+    }
+
+    [Fact]
+    public void CommentsScriptsAndDescriptionLinksDoNotBecomeBookmarks()
+    {
+        var path = At("Loose.html");
+        File.WriteAllText(path, """
+            <!-- <!DOCTYPE NETSCAPE-Bookmark-file-1><DL><A HREF="https://comment.example/">Comment</A></DL> -->
+            <A HREF="https://navigation.example/">Navigation</A>
+            <DL>
+                <SCRIPT>let sample = '<DL><A HREF="https://script.example/">Script</A></DL>';</SCRIPT>
+                <DT><H3>Folder</H3>
+                <DD>Description with a <A HREF="https://description.example/">link</A>
+                <DL><DT><A TITLE="1 > 0" HREF="https://actual.example/?x=1&amp;y=2">Bookmark <B>title</B></A>
+                </DL>
+            </DL>
+            """);
+        var incoming = BookmarksExport.Read(path);
+        Assert.Equal("Bookmark title", Assert.Single(Assert.Single(incoming.Roots).Children).Label);
+        Assert.Equal(1, incoming.Count);
+        File.WriteAllText(path, "<html><!-- <DL><a href='https://comment.example/'>Sample</a></DL> --><DL-widget></DL-widget></html>");
+        Assert.Throws<InvalidDataException>(() => BookmarksExport.Read(path));
+    }
+
+    [Fact]
+    public void AnExportTidiedElsewhereReplacesTheTreeAndKeepsTheOriginalForUndo()
+    {
+        var library = new Library();
+        library.AddBookmark("Old", "old.example");
+        library.AddBookmarkFolder("Gone");
+        library.AddBookmark("Also old", "also.example", "Gone");
+        var path = At("Search Bookmarks.html");
+        BookmarksExport.Write(library, path);
+        File.WriteAllText(path, File.ReadAllText(path)
+            .Replace("        <DT><A HREF=\"https://old.example/\">Old</A>\n", "")
+            .Replace(">Gone</H3>", ">Kept</H3>"));
+
+        var recovery = new BookmarksExport(scratch.FullName, "Default");
+        Assert.Equal(1, recovery.Replace(library, BookmarksExport.Read(path)));
+        Assert.Equal("Kept", Assert.Single(library.BookmarkTree()).Label);
+        Assert.Equal("https://also.example/", Assert.Single(library.Bookmarks).Url);
+        Assert.Equal(2, recovery.Undo(library));
+        Assert.Equal(["Old", "Gone"], library.BookmarkTree().Select(node => node.Label));
+    }
+
+    [Fact]
+    public void AFolderOfFiveThousandBookmarksSurvivesImportAndExportInOrder()
+    {
+        // Core portion of the release's bookmarks_large.py regression.
+        const int count = 5000;
+        var path = At("Large.html");
+        using (var file = File.CreateText(path))
+        {
+            file.WriteLine("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n<DT><H3>Imported</H3>\n<DL><p>");
+            for (var index = 0; index < count; index++)
+                file.WriteLine($"<DT><A HREF=\"https://large.example/{index}\">Page {index}</A>");
+            file.WriteLine("</DL><p>\n</DL><p>");
+        }
+
+        var incoming = BookmarksExport.Read(path);
+        var library = new Library();
+        Assert.Equal(count, incoming.Count);
+        Assert.Equal(count, library.MergeBookmarks(incoming.Roots, incoming.Source));
+        Assert.Equal(0, library.MergeBookmarks(incoming.Roots, incoming.Source));
+        Assert.Equal(count, BookmarksExport.Write(library, path));
+        var folder = Assert.Single(BookmarksExport.Read(path).Roots);
+        Assert.Equal("Imported", folder.Label);
+        Assert.Equal(Enumerable.Range(0, count).Select(i => $"Page {i}"), folder.Children.Select(node => node.Label));
+    }
+
+    [Fact]
+    public void MixedCaseSchemesKeepTheAddressAndMergeWithTheirLowercaseForms()
+    {
+        // File and merge portion of the release's bookmarks_import_schemes.py regression.
+        const string html = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p>
+                <DT><A HREF="HTTP://example.test/CaseSensitive%2FPath?Q=Value&amp;B=Two#Section">Uppercase HTTP</A>
+                <DT><A HREF="hTtPs://example.test/Another%2FPath?Q=Mixed#Heading">Mixed HTTPS</A>
+                <DT><A HREF="http://example.test/AlreadyLower">Lowercase HTTP</A>
+                <DT><A HREF="https://example.test/AlsoLower">Lowercase HTTPS</A>
+                <DT><A HREF="FTP://example.test/bookmark">FTP</A>
+                <DT><A HREF="file:///bookmark.html">File</A>
+            </DL><p>
+            """;
+        var path = At("Bookmarks.html");
+        File.WriteAllText(path, html);
+        var library = new Library();
+        var incoming = BookmarksExport.Read(path);
+        Assert.Equal(4, incoming.Count);
+        Assert.Equal(2, incoming.Dropped);
+        Assert.Equal(4, library.MergeBookmarks(incoming.Roots, incoming.Source));
+        Assert.Equal([
+            "http://example.test/CaseSensitive%2FPath?Q=Value&B=Two#Section",
+            "https://example.test/Another%2FPath?Q=Mixed#Heading",
+            "http://example.test/AlreadyLower",
+            "https://example.test/AlsoLower"
+        ], library.Bookmarks.Select(site => site.Url));
+        File.WriteAllText(path, html.Replace("HTTP://", "http://").Replace("hTtPs://", "https://"));
+        incoming = BookmarksExport.Read(path);
+        Assert.Equal(0, library.MergeBookmarks(incoming.Roots, incoming.Source));
+        Assert.Equal(4, library.Bookmarks.Count);
     }
 
     [Fact]
@@ -187,11 +431,13 @@ public sealed class BookmarksExportTests : IDisposable
         library.AddBookmarkFolder("Empty", "Work");
         library.LastBookmarkFolder = "Work";
         library.ToggleBookmarkFolder("Work");
+        library.ToggleBookmarkFolder("Work / Empty", sidebar: true);
         library.AddBookmark("First", "first.example");
         var prior = library.ExportBookmarks();
         library.History.Add(new("Unrelated", "https://hidden.example/", DateTimeOffset.UtcNow));
         archive.Replace(library, Read("New"));
         Assert.Empty(library.ExpandedBookmarkFolders);
+        Assert.Empty(library.SideExpandedBookmarkFolders);
         Assert.Equal("", library.LastBookmarkFolder);
         Assert.Equal("Search Bookmarks", library.BookmarkImportSource);
         var copy = Assert.Single(archive.Copies());
@@ -202,6 +448,7 @@ public sealed class BookmarksExportTests : IDisposable
         Assert.Equal(prior, library.ExportBookmarks());
         Assert.Empty(library.History);
         Assert.Equal("Work", Assert.Single(library.ExpandedBookmarkFolders));
+        Assert.Equal("Work / Empty", Assert.Single(library.SideExpandedBookmarkFolders));
         Assert.Equal("Work", library.LastBookmarkFolder);
         Assert.Equal("Before", library.BookmarkImportSource);
     }

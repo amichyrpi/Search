@@ -69,6 +69,13 @@ internal static partial class SmokeTest
             prior.FocusPage();
             async Task PageUndo()
             {
+                // A reattached controller can finish taking focus after the
+                // dispatcher has gone idle. Send a single key only once the
+                // same eligibility gate as physical page input is satisfied.
+                if (!window.IsActive) window.Activate();
+                prior.FocusPage();
+                await Poll(() => window.AcceptsPageKeys(prior) ? prior : null, token,
+                    "The neighbour must be active and eligible for page input before Ctrl+Z.");
                 foreach (var type in new[] { "rawKeyDown", "keyUp" })
                     await prior.Core!.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", $$"""
                         {"type":"{{type}}","modifiers":2,"key":"z","code":"KeyZ","windowsVirtualKeyCode":90}

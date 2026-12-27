@@ -41,15 +41,313 @@ internal static partial class SmokeTest
 
     internal static async Task Run(App app)
     {
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_BOOKMARK_DRAG") is { Length: > 0 } desktop)
+        {
+            using var bookmarks = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            await ExerciseNativeBookmarkDrag(app, desktop, bookmarks.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                "PASS native Win32 bookmark drag reorder, move into a folder, and Escape cancellation.");
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_BOOKMARKS") == "1")
+        {
+            using var bookmarks = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            await ExerciseBookmarkTransfer(app, bookmarks.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                "PASS native bookmark file dialogs, profile export, replacement and recovery, and routed bookmark drags.");
+            app.Shutdown();
+            return;
+        }
+        if (ShieldOnly)
+        {
+            using var shieldTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            app.Prefs.Welcomed = true;
+            await ExerciseShieldSettings(app, shieldTimeout.Token);
+            await ExerciseMediaShield(app, shieldTimeout.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                $"PASS Shield settings, media rules and player handling in WebView2 {app.Runtime.BrowserVersionString}.");
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_CONSUMER_PRIVACY") == "1")
+        {
+            app.Prefs.Welcomed = true;
+            await ExerciseConsumerPrivacy(app, CancellationToken.None);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                $"PASS consumer privacy in WebView2 {app.Runtime.BrowserVersionString}.");
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_EXTENSION_STORE") == "1")
+        {
+            using var store = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            app.Prefs.Welcomed = true;
+            await ExerciseExtensionStore(app, store.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                $"PASS offline Chrome Web Store search focus and listing actions in WebView2 {app.Runtime.BrowserVersionString}.");
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DOWNLOADS") == "1")
+        {
+            using var downloads = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            app.Prefs.Welcomed = true;
+            app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
+            await ExerciseScreenshotWatcher(app, downloads.Token);
+            await ExerciseDownloadParity(app, downloads.Token);
+            await ExerciseDownloadLifecycle(app, downloads.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                "PASS screenshot Settings and watcher, download marking and replacement, native file drops, and WebView2 transfer lifecycle.");
+            app.Shutdown();
+            return;
+        }
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(7));
+        // Whole-suite budget, independent of per-scenario timeouts. Cold WebView2
+        // launches for the isolated profile and extension tests can take several minutes.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(12));
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var baseUrl = $"http://127.0.0.1:{port}";
-        var server = Serve(listener, timeout.Token);
-        var window = app.OpenWindow();
+        var recovery = Environment.GetEnvironmentVariable("SEARCH_SMOKE_BROWSER_RECOVERY") == "1"
+            ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+        var addressHistoryAndCard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_ADDRESS_HISTORY_AND_CARD") == "1";
+        if (addressHistoryAndCard) app.Prefs.Welcomed = true;
+        var server = Serve(listener, timeout.Token, recovery, addressHistoryAndCard);
+        var passwordSaving = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PASSWORD_SAVING");
+        if (passwordSaving is "fresh" or "disabled")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                await ExercisePasswordSaving(app, baseUrl, enabledAtStartup: passwordSaving == "fresh", timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    $"PASS password saving ({passwordSaving}) at startup and after Settings changes, across regular and private WebView2 profiles.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_GLASS") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                app.Prefs.Welcomed = true;
+                await ExerciseGlassSettings(app, timeout.Token);
+                await ExerciseGlass(app, baseUrl, timeout.Token);
+                await ExerciseWindowCorners(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS glass, theme changes, WebView2 transparency, custom caption hit testing and window frame restoration.");
+            }
+            finally
+            {
+                await timeout.CancelAsync();
+                try { await server; }
+                catch (OperationCanceledException) { }
+            }
+            app.Shutdown();
+            return;
+        }
+        var findCaptureOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FIND_CAPTURE") == "1";
+        var pageFindOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PAGE_FIND") == "1";
+        if (findCaptureOnly || pageFindOnly)
+        {
+            app.Prefs.Welcomed = true;
+            if (findCaptureOnly)
+                app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseDeveloperSources(app, timeout.Token);
+                await ExerciseDeveloperMode(app, baseUrl, timeout.Token);
+                await ExerciseWebInspector(app, baseUrl, timeout.Token);
+                await ExerciseDeveloperLite(app, baseUrl, timeout.Token);
+                await ExerciseDeveloperNetwork(app, timeout.Token);
+                await ExerciseRecorder(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS Developer Tools Settings, menus, dock shortcuts, Developer Mode, Elements, Console, Sources, Network, device emulation, Lighthouse and Recorder.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SPACE_MOVES") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                app.Prefs.Welcomed = true;
+                await ExerciseSpaceMoves(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS tab and split moves, live WebView reuse, separate sign-ins, session restore data, and site routing across profiles.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_SLEEP") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                app.Prefs.Welcomed = true;
+                app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
+                await ExerciseTabSleep(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS WebView2 tab suspension, wake, parked pins, tray hide and inactive-tab closure.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+        var profileExtensionsPhase = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PROFILE_EXTENSIONS");
+        if (profileExtensionsPhase is "shared" or "separate" or "restored")
+        {
+            try
+            {
+                await ExerciseProfileExtensions(app, baseUrl, timeout.Token, profileExtensionsPhase);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), $"PASS profile extensions ({profileExtensionsPhase}).\n");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_ADDRESS_COMMANDS") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                await ExerciseAddressCommands(app, baseUrl, timeout.Token);
+                await ExerciseTabHistory(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS address aliases, live menu gates, tab history commands and routed Back/Forward holds.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_EXTENSION_UI") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                app.Prefs.Welcomed = true;
+                var extensionWindow = app.OpenWindow();
+                var tab = extensionWindow.OpenTab(baseUrl + "/extensions");
+                await WaitFor(extensionWindow.GetPage(tab), "/extensions", timeout.Token);
+                var profile = await extensionWindow.BrowserProfile().WaitAsync(timeout.Token);
+                Check(profile != null, "The extension window has a regular WebView2 profile.");
+                await ExerciseExtensionPopup(app, extensionWindow, profile!, timeout.Token);
+                await ExerciseFullScreenHelm(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS native WebView2 extension controls, address pins, popup sizing, and header and footer placement.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+        var tabDragOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG") == "1";
+        var splitOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SPLIT_VIEW") == "1";
+        var tabDragCompleted = false;
+        var findSmokeCompleted = false;
+        var window = app.OpenWindow(show: !tabDragOnly && !splitOnly);
+        var hoverOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HOVER_POINTER") == "1";
+        var styleOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SITE_STYLES") == "1";
         try
         {
+            if (addressHistoryAndCard)
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                ExerciseArcAddressPillLabel();
+                await ExerciseTypedAddressHistory(window, baseUrl, timeout.Token);
+                await ExerciseSiteCardPlacement(window, app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS Arc address truncation, live WebView2 typed history, and site card placement in the top strip, page toolbar and sidebar.");
+                return;
+            }
+            if (pageFindOnly)
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                await ExercisePageFindHarness(window, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    $"PASS HTML Find in WPF with WebView2 {app.Runtime.BrowserVersionString}.");
+                findSmokeCompleted = true;
+                return;
+            }
+            if (findCaptureOnly)
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                await ExerciseFind(window, baseUrl, timeout.Token);
+                await ExerciseFindBar(window, baseUrl, timeout.Token);
+                await ExerciseFindFallback(window, baseUrl, timeout.Token);
+                await ExercisePageFindHarness(window, baseUrl, timeout.Token);
+                // Opt in from a desktop with an empty system clipboard.
+                var clipboard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SYSTEM_CLIPBOARD") == "1";
+                await ExercisePageCapture(app, baseUrl, timeout.Token, checkSystemClipboard: clipboard);
+                await ExercisePdfExport(app, baseUrl, timeout.Token);
+                await ExerciseScreenshotWatcher(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS page Find, native fallback, capture selection, PNG output, PDF export and screenshot watching." +
+                    (clipboard ? "\nPASS Windows clipboard bitmap round-trip." : ""));
+                findSmokeCompleted = true;
+                return;
+            }
+            if (tabDragOnly)
+            {
+                await ExerciseRoutedTabDrag(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG_NATIVE") == "1"
+                        ? "PASS native mouse drag transfers a live split pane across windows in both tab layouts and leaves the other panes together."
+                        : "PASS routed tab split and reorder, cross-window split pane transfer, pinless tear-off, and live reattachment in both layouts.");
+                tabDragCompleted = true;
+                return;
+            }
+            if (splitOnly)
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseSplitZones(app, baseUrl, timeout.Token);
+                await ExerciseSplitStageFrame(app, timeout.Token);
+                await ExerciseSplitResize(app, baseUrl, timeout.Token);
+                await ExerciseSplitControls(app, baseUrl, timeout.Token);
+                await ExercisePinSplit(app, baseUrl, timeout.Token);
+                await ExerciseListedPinSplit(app, baseUrl, timeout.Token);
+                await ExerciseSplitPinMenu(app, baseUrl, timeout.Token);
+                await ExerciseGlass(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS Split View commands, live caret, divider resize and accessibility, pane settings, pinned Settings and glass gutter.");
+                return;
+            }
+            if (recovery != null)
+            {
+                await ExerciseAbruptBrowserExit(app, baseUrl, recovery, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS WebView2 process replacement, first request sign-in and deferred background recovery.");
+                app.Shutdown();
+                return;
+            }
+            if (hoverOnly)
+            {
+                await ExercisePreviewCards(window, app, baseUrl, timeout.Token);
+                await ExerciseHoverPreviewSettings(app, timeout.Token);
+                await ExerciseHoverPointer(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS native hover dwell, handoff, dismissal, folded-list interaction, and Settings.\n");
+                return;
+            }
+            if (styleOnly)
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                await ExerciseHideElements(app, baseUrl, timeout.Token);
+                await ExerciseSiteStyles(app, baseUrl, timeout.Token);
+                await ExerciseSitePanelStyles(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS picker, private review, restrictive style policies, restoration, and site styles in tabs and the website side panel.");
+                return;
+            }
             await ExerciseWelcome(app, window, timeout.Token);
             app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
             using (var trayMenu = app.CreateTrayMenu())
@@ -85,18 +383,32 @@ internal static partial class SmokeTest
             await ExerciseHistoryCache(app, baseUrl, timeout.Token);
             await ExerciseSleepActivity(app, baseUrl, timeout.Token);
             await ExerciseTabCommands(app, baseUrl, timeout.Token);
+            await ExerciseTabRename(app, baseUrl, timeout.Token);
             await ExerciseTabReadingProgress(app, baseUrl, timeout.Token);
             await ExerciseTabHistory(app, baseUrl, timeout.Token);
+            await ExerciseAddressCommands(app, baseUrl, timeout.Token);
+            await ExerciseDuplicateTabHistory(app, baseUrl, timeout.Token);
             await ExerciseTabShare(app, baseUrl, timeout.Token);
             await ExerciseShortcutHints(app, timeout.Token);
             await ExerciseBookmarkBar(app, baseUrl, timeout.Token);
             await ExerciseBookmarksVisuals(app, baseUrl, timeout.Token);
+            await ExerciseBookmarkIconArrival(app, timeout.Token);
+            await ExerciseBookmarksBarUnderStrip(app, timeout.Token);
+            await ExerciseSideBookmarks(app, timeout.Token);
             await ExerciseHomeTiles(app, baseUrl, timeout.Token);
             await ExerciseFaviconMemory(app, baseUrl, timeout.Token);
             await ExerciseSidebarVisuals(app, timeout.Token);
+            await ExerciseColumnMenu(app, baseUrl, timeout.Token);
+            await ExerciseSpacesToggle(app, baseUrl, timeout.Token);
+            await ExerciseArcImport(app, timeout.Token);
+            await ExerciseZenImport(app, timeout.Token);
             await ExerciseColumnDrag(app, timeout.Token);
             await ExerciseTabBar(app, timeout.Token);
+            await ExerciseTabBarCross(app, timeout.Token);
+            await ExerciseArcSidebar(app, timeout.Token);
             await ExerciseNavigationReload(app, baseUrl, timeout.Token);
+            await ExerciseSiteDataReload(app, baseUrl, timeout.Token);
+            await ExerciseBrowserProcess(app, baseUrl, timeout.Token);
             await ExerciseLoadingLine(app, baseUrl, timeout.Token);
             await ExercisePinSleepAppearance(app, baseUrl, timeout.Token);
             await ExerciseTabCloseParity(app, baseUrl, timeout.Token);
@@ -106,8 +418,14 @@ internal static partial class SmokeTest
             ExerciseSymbols();
             ExerciseSiteCardControls();
             ExerciseWelcomeImportFixtures();
-            ExerciseRestingLights();
+            ExerciseBrowserImportFixtures();
+            ExerciseChromiumSessionImport();
+            await ExerciseBrowserImportSettings(app, timeout.Token);
+            await ExerciseProfileExtensions(app, baseUrl, timeout.Token);
+            ExerciseCaptionButtons();
             await ExerciseSettingsScroll(app, timeout.Token);
+            ExerciseSettingsFindTiming();
+            await ExerciseSettingsIndex(app, timeout.Token);
             await ExerciseSettingsParity(app, timeout.Token);
             await ExerciseExtensionStore(app, timeout.Token);
             await ExerciseSearchMenus(window, timeout.Token);
@@ -126,47 +444,73 @@ internal static partial class SmokeTest
             await ExerciseWebmail(app, window, timeout.Token);
             await ExerciseFind(window, baseUrl, timeout.Token);
             await ExerciseFindBar(window, baseUrl, timeout.Token);
+            await ExerciseFindFallback(window, baseUrl, timeout.Token);
+            await ExercisePageFindHarness(window, baseUrl, timeout.Token);
             await ExercisePageCapture(app, baseUrl, timeout.Token);
+            await ExercisePdfExport(app, baseUrl, timeout.Token);
             await ExerciseFullScreen(app, baseUrl, timeout.Token);
             await ExerciseFullScreenHelm(app, timeout.Token);
             await ExerciseMenuBarOverPage(app, baseUrl, timeout.Token);
             await ExerciseSplitControls(app, baseUrl, timeout.Token);
+            await ExerciseSharedPinSplit(app, baseUrl, timeout.Token);
+            await ExercisePinSplit(app, baseUrl, timeout.Token);
+            await ExerciseListedPinSplit(app, baseUrl, timeout.Token);
+            await ExerciseSplitZones(app, baseUrl, timeout.Token);
+            await ExerciseSplitStageFrame(app, timeout.Token);
             await ExerciseSplitResize(app, baseUrl, timeout.Token);
             await ExerciseTabSleep(app, baseUrl, timeout.Token);
             await ExerciseDusk(app, baseUrl, timeout.Token);
+            await ExerciseImageBackdrop(app, baseUrl, timeout.Token);
             await ExerciseReader(app, baseUrl, timeout.Token);
+            await ExerciseReaderMarkdownNetwork(app, timeout.Token);
             await ExerciseReaderControls(app, baseUrl, timeout.Token);
             await ExerciseHideElements(app, baseUrl, timeout.Token);
             await ExerciseFloatingVideo(app, baseUrl, timeout.Token);
             await ExerciseFloatControls(app, baseUrl, timeout.Token);
+            await ExerciseNativePiP(app, baseUrl, timeout.Token);
             await ExerciseToolbarColours(app, baseUrl, timeout.Token);
             await ExerciseSpacesSpread(app, baseUrl, timeout.Token);
+            await ExerciseSpaceMoves(app, baseUrl, timeout.Token);
             await ExerciseWebPanel(app, baseUrl, timeout.Token);
             await ExerciseTranslate(app, baseUrl, timeout.Token);
             await ExerciseChromeScrollbars(app, timeout.Token);
             await ExerciseScrollbars(app, baseUrl, timeout.Token);
             await ExerciseTidyTitles(app, baseUrl, timeout.Token);
+            await ExerciseWindowTitle(app, baseUrl, timeout.Token);
+            await ExerciseSearchWebsite(app, timeout.Token);
             await ExercisePullRequestStatus(app, timeout.Token);
+            await ExerciseGestureSettings(app, timeout.Token);
             await ExerciseSwipe(app, baseUrl, timeout.Token);
             await ExerciseOpenedIconPills(app, baseUrl, timeout.Token);
             await ExerciseDeveloperMode(app, baseUrl, timeout.Token);
             await ExerciseOneWindow(app, baseUrl, timeout.Token);
             await ExercisePinlessWindow(app, baseUrl, timeout.Token);
             await ExerciseTabDrag(app, baseUrl, timeout.Token);
+            await ExerciseRoutedTabDrag(app, baseUrl, timeout.Token);
             await ExerciseTwins(app, baseUrl, timeout.Token);
             await ExerciseProxy(timeout.Token);
+            await SearchRequestsFixture.Run(window, Path.Combine(app.DataPath, "search-request-fixture"), timeout.Token);
             await ExerciseFolderSync(app, baseUrl, timeout.Token);
             CaptivePortalWindowsTests.Run();
             await ExerciseFrameRate(app, baseUrl, timeout.Token);
             await ExerciseSitePanelFrameRate(app, baseUrl, timeout.Token);
+            await ExerciseDeveloperSources(app, timeout.Token);
             await ExerciseWebInspector(app, baseUrl, timeout.Token);
+            await ExerciseDeveloperNetwork(app, timeout.Token);
+            await ExerciseRecorder(app, timeout.Token);
             await ExerciseDeveloperLite(app, baseUrl, timeout.Token);
             await ExerciseExtensionSiteAccess(app, baseUrl, timeout.Token);
             await ExerciseUpdater();
+            await ExerciseUpdateNotice(app, timeout.Token);
             await ExerciseWebTyping(app, baseUrl, timeout.Token);
+            await ExerciseCompositionReturn(app, baseUrl, timeout.Token);
+            await ExerciseCutShort(app, baseUrl, timeout.Token);
             await ExerciseStrongPasswords(app, timeout.Token);
             await ExerciseSignInSettings(app, timeout.Token);
             await ExercisePasswordProof(app, timeout.Token);
+            await ExerciseSavedAddresses(app, timeout.Token);
+            await ExerciseContactFill(app, timeout.Token);
+            await ExerciseSavedPasswords(app, timeout.Token);
             await ExerciseMessageCodes(app, baseUrl, timeout.Token);
             await ExerciseSharedSignIns(app, baseUrl, timeout.Token);
             await ExerciseSharedSignInsSettings(app, timeout.Token);
@@ -177,10 +521,12 @@ internal static partial class SmokeTest
             await CheckOptInSettings(timeout.Token);
             await ExerciseWhatsNew(app, baseUrl, timeout.Token);
             await ExerciseSiteStyles(app, baseUrl, timeout.Token);
+            await ExerciseSitePanelStyles(app, baseUrl, timeout.Token);
             await ExerciseUserScripts(app, baseUrl, timeout.Token);
             await ExerciseTabWheel(app, timeout.Token);
             await ExerciseWebsitePopups(app, baseUrl, timeout.Token);
             await ExercisePopupGestures(app, baseUrl, timeout.Token);
+            await ExerciseCaptureChoices(app, baseUrl, timeout.Token);
             await ExercisePermissionList(window, app, timeout.Token);
 
             var normal = window.OpenTab(baseUrl + "/regular");
@@ -196,6 +542,8 @@ internal static partial class SmokeTest
             await ExercisePageZoom(window, normalPage, app, baseUrl, timeout.Token);
             await CheckManualScrollRestoration(normalPage);
             await ExerciseTracking(app, window, baseUrl, timeout.Token);
+            await ExerciseProfileRemoval(app, baseUrl, timeout.Token);
+            await ExerciseClosedProfiles(app, timeout.Token);
             await ExercisePageInput(window, baseUrl, timeout.Token);
 
             var profile = await window.BrowserProfile().WaitAsync(timeout.Token);
@@ -204,6 +552,7 @@ internal static partial class SmokeTest
 
             await ExerciseDownloads(window, normalPage, app, baseUrl, timeout.Token);
             await ExerciseDownloadsVisuals(app, timeout.Token);
+            await ExerciseDownloadParity(app, timeout.Token);
 
             var privateTab = window.OpenTab(baseUrl + "/private", isPrivate: true);
             var privatePage = window.GetPage(privateTab);
@@ -272,23 +621,30 @@ internal static partial class SmokeTest
             await WaitFor(window.GetPage(window.Active!), "/alternate?q=settings%20%26%20example.test", timeout.Token);
             await ExerciseSpaces(window, app, baseUrl, timeout.Token);
             await ExercisePins(window, app, baseUrl, timeout.Token);
+            await ExerciseListedPinRows(app, baseUrl, timeout.Token);
             await ExercisePreviewCards(window, app, baseUrl, timeout.Token);
+            await ExerciseHoverPreviewSettings(app, timeout.Token);
             await ExerciseFeed(window, baseUrl, timeout.Token);
             await ExerciseTabPlacement(window, app, baseUrl, timeout.Token);
             await ExerciseSwitcherVisuals(window, app, baseUrl, timeout.Token);
             await ExerciseFilters(window, app, baseUrl, timeout.Token);
+            await ExerciseShieldSettings(app, timeout.Token);
             await ExercisePrivateWindow(window, app, baseUrl, timeout.Token);
             await ExerciseSpaceRoutes(window, app, baseUrl, timeout.Token);
             await ExerciseLinkChooser(window, app, baseUrl, timeout.Token);
             await ExerciseRoutingVisuals(window, app, baseUrl, timeout.Token);
             await ExerciseFloatingAddress(window, app, timeout.Token);
             await ExerciseAddressLineLaunch(window, app, baseUrl, timeout.Token);
+            ExerciseAddressPasteMenu();
+            ExerciseAddressDragOut();
+            await ExerciseStartTabPaste(app, baseUrl, timeout.Token);
             await ExerciseAddressFieldVisuals(window, app, baseUrl, timeout.Token);
             await ExerciseSuggestedPlaces(window, app, baseUrl, timeout.Token);
             await ExerciseLittleWindows(window, app, baseUrl, timeout.Token);
             await ExerciseLittleWindowInteractions(window, app, baseUrl, timeout.Token);
             await ExerciseLauncher(window, app, baseUrl, timeout.Token);
             await ExerciseLauncherVisuals(window, app, baseUrl, timeout.Token);
+            await ExerciseDockMenu(app, timeout.Token);
             File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS first-run Welcome, skippable setup, profile import, layout choices and tray replay.\n" +
                 "PASS native sidebar, resize grip, fresh footer, site icons, page card, address glow and field geometry.\n" +
                 "PASS chrome fonts, rounded controls, dropdown selection, keyboard navigation and native overlay scrollbars.\n" +
@@ -310,7 +666,7 @@ internal static partial class SmokeTest
                 "PASS folded overlays, reader controls, tab sleep, archiving, page drafts and element hiding.\n" +
                 "PASS floating video, page-colour toolbars, space overview, website panel and translation controls.\n" +
                 "PASS native and page scrollbars, local tab titles and GitHub pull request badges.\n" +
-                "PASS history swipe controls, folded tab pills, local developer mode, docked inspector and standalone F12 DevTools.\n" +
+                "PASS history swipe controls, folded tab pills, local developer mode and in-app DevTools.\n" +
                 "PASS page Find and mail routing with simulated delivery.\n" +
                 "PASS capture selection and PNG output, private tracking settings, clearing cookies and external link choices.\n" +
                 "PASS visited tabs, number hints, Ctrl+Tab, browser and video fullscreen, page and frame zoom.\n" +
@@ -335,6 +691,7 @@ internal static partial class SmokeTest
             try { await server; }
             catch (OperationCanceledException) { }
             window.CloseRequested();
+            if (hoverOnly || styleOnly || tabDragCompleted || splitOnly || findSmokeCompleted || addressHistoryAndCard) app.Shutdown();
         }
         app.Shutdown();
     }
@@ -499,7 +856,8 @@ internal static partial class SmokeTest
         }
     }
 
-    private static async Task Serve(TcpListener listener, CancellationToken token)
+    private static async Task Serve(TcpListener listener, CancellationToken token, TaskCompletionSource<bool>? recovery = null,
+        bool addressHistoryAndCard = false)
     {
         var clients = new List<Task>();
         try
@@ -508,13 +866,14 @@ internal static partial class SmokeTest
             {
                 var client = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
                 clients.RemoveAll(task => task.IsCompletedSuccessfully);
-                clients.Add(ServeClient(client, token));
+                clients.Add(ServeClient(client, token, recovery, addressHistoryAndCard));
             }
         }
         finally { await Task.WhenAll(clients).ConfigureAwait(false); }
     }
 
-    private static async Task ServeClient(TcpClient client, CancellationToken token)
+    private static async Task ServeClient(TcpClient client, CancellationToken token, TaskCompletionSource<bool>? recovery = null,
+        bool addressHistoryAndCard = false)
     {
         const string html = """
             <!doctype html><meta charset="utf-8"><title>Search Windows test</title>
@@ -533,13 +892,58 @@ internal static partial class SmokeTest
                 if (request?.StartsWith("GET ", StringComparison.Ordinal) != true) return;
                 var offset = 0;
                 var hasCookie = false;
+                var hasRecoveryCookie = false;
                 while (await reader.ReadLineAsync(token).ConfigureAwait(false) is { Length: > 0 } line)
-                    if (line.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase)) hasCookie = true;
+                    if (line.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasCookie = true;
+                        hasRecoveryCookie = line["Cookie:".Length..].Split(';', StringSplitOptions.TrimEntries)
+                            .Contains("processFixture=ready");
+                    }
                     else if (line.StartsWith("Range: bytes=", StringComparison.OrdinalIgnoreCase) &&
                         int.TryParse(line["Range: bytes=".Length..].Split('-', 2)[0], out var rangeOffset) &&
                         rangeOffset >= 0 && rangeOffset < SlowDownload.Length)
                         offset = rangeOffset;
                 var route = request.Split(' ', 3)[1];
+                if (addressHistoryAndCard && route == "/typed-failure") return;
+                if (addressHistoryAndCard && route is "/" or "/typed-redirect")
+                {
+                    var port = ((IPEndPoint)client.Client.LocalEndPoint!).Port;
+                    var redirect = $"HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/typed-final\r\n" +
+                        "Cache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(redirect), token).ConfigureAwait(false);
+                    return;
+                }
+                if (route == "/after-process-loss") recovery?.TrySetResult(hasRecoveryCookie);
+                if (route == "/find-pdf")
+                {
+                    var pdf = FindPdfFixture();
+                    var header = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {pdf.Length}\r\nConnection: close\r\n\r\n");
+                    await stream.WriteAsync(header, token).ConfigureAwait(false);
+                    await stream.WriteAsync(pdf, token).ConfigureAwait(false);
+                    return;
+                }
+                if (route is "/cut-text" or "/cut-blank" or "/cut-media")
+                {
+                    var partial = route switch
+                    {
+                        "/cut-text" => "<html><body><h1>Here already</h1>" + string.Concat(Enumerable.Repeat("<p>more</p>", 2000)),
+                        "/cut-media" => "<html><body><canvas></canvas>" + new string(' ', 24000),
+                        _ => "<html><head><style>" + string.Concat(Enumerable.Repeat("p{}", 8000))
+                    };
+                    var reply = $"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {partial.Length * 4}\r\nConnection: close\r\n\r\n";
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(reply + partial), token).ConfigureAwait(false);
+                    await Task.Delay(500, token).ConfigureAwait(false);
+                    return;
+                }
+                if (route == "/image-backdrop.gif")
+                {
+                    var image = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==");
+                    var header = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {image.Length}\r\nConnection: close\r\n\r\n");
+                    await stream.WriteAsync(header, token).ConfigureAwait(false);
+                    await stream.WriteAsync(image, token).ConfigureAwait(false);
+                    return;
+                }
                 if (route == "/loading") await Task.Delay(10000, token).ConfigureAwait(false);
                 if (route == "/slow-download")
                 {
@@ -556,10 +960,23 @@ internal static partial class SmokeTest
                 };
                 var downloading = downloadName is not null;
                 var markdown = request.StartsWith("GET /remote.md ", StringComparison.Ordinal);
+                var path = route.Split('?', 2)[0];
+                var policy = path switch
+                {
+                    "/hide-policy/self" => "style-src 'self'",
+                    "/hide-policy/nonce" => "style-src 'nonce-fixture'",
+                    _ => null
+                };
                 var content = Encoding.UTF8.GetBytes(route == "/suggest?q=coffeebean" && !hasCookie ?
                     """["coffeebean",["coffeebean roastery","CoffeeBean","coffeebean roastery"]]""" :
+                    path.StartsWith("/hide-policy/", StringComparison.Ordinal) ? HidePolicyFixture(path) :
+                    path == "/hide-private" ? "<!doctype html><div id=saved>Saved banner</div><div id=other>Other banner</div><div id=card>Private card</div>" :
+                    path == "/site-panel-style" ? """
+                        <!doctype html><script>window.earlySiteStyle = !!document.getElementById('office-style')</script><p>Test</p>
+                        """ :
                     route == "/dusk-dark" ? "<!doctype html><style>html{background:#121212;color:white}</style><p>Night</p>" :
                     route == "/dusk-light" ? "<!doctype html><p>Day</p><img alt='Photo' src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='>" :
+                    route == "/find-cross-origin" ? "<!doctype html><p>foreignword</p><p>foreignword</p>" :
                     route == "/popup-source" ? "<script>window.open('/blocked','_blank')</script>" + html :
                     route == "/pending-source" ? "<script>window.open('/pending','_blank','width=400,height=500')</script>" + html :
                     route == "/allowed-source" ? "<script>window.open('/popup-live','_blank','width=400,height=500')</script>" + html :
@@ -572,7 +989,11 @@ internal static partial class SmokeTest
                 var type = downloading ? $"application/octet-stream\r\nContent-Disposition: attachment; filename={downloadName}" :
                     markdown ? "text/plain; charset=utf-8" : "text/html; charset=utf-8";
                 var cookie = route == "/feed-site" ? "Set-Cookie: feed-cookie=1; Path=/\r\n" : "";
-                var headers = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\n{cookie}Content-Type: {type}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n");
+                var csp = policy == null ? "" : $"Content-Security-Policy: {policy}\r\n";
+                var status = path == "/site-panel-style-redirect"
+                    ? $"302 Found\r\nLocation: http://127.0.0.1:{((IPEndPoint)client.Client.LocalEndPoint!).Port}/site-panel-style"
+                    : "200 OK";
+                var headers = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\n{cookie}{csp}Content-Type: {type}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n");
                 await stream.WriteAsync(headers, token).ConfigureAwait(false);
                 await stream.WriteAsync(content, token).ConfigureAwait(false);
             }

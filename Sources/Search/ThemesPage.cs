@@ -42,7 +42,8 @@ internal sealed partial class WpfSettings
         FrameworkElement? mock = null;
         AutomationProperties.SetAutomationId(page, "ThemesPage");
         themePage = page;
-        if (Found("Solid colour color gradient image wallpaper photo new tab off"))
+        if (Found("Solid colour color gradient image wallpaper photo new tab off") ||
+            Index.ByName["home.theme"].Matches(terms))
         {
             mock = ThemeMock(tuning);
             page.Children.Add(mock);

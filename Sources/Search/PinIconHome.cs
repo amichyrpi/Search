@@ -13,6 +13,8 @@ public static class PinIconHome
         asleep && (!pinned || !restored || dimWaitingPins);
 
     public static bool ShowsClose(bool pinned, bool asleep, bool deletes) => !pinned || !asleep || deletes;
+
+    public static string CloseGlyph(bool pinned, bool deletes) => pinned && !deletes ? "minus" : "xmark";
 }
 
 public sealed partial class Browser
@@ -113,7 +115,7 @@ public sealed partial class Browser
         var home = tab.SharedPinUrl ?? tab.PinHome ?? tab.Url;
         if (!PinIconHome.Away(tab)) return Open(home, select: false);
         var active = tab == Active;
-        var replacement = LeavePinAtHome(tab, home);
+        var replacement = tab.SharedPinId == null ? LeavePinAtHome(tab, home) : HandOffSplitPin(tab);
         if (active) Select(replacement);
         return replacement;
     }
@@ -123,11 +125,14 @@ public sealed partial class Browser
         var replacement = new Tab
         {
             Url = home, Name = tab.Name, Title = tab.PinTitle, PinTitle = tab.PinTitle, PinLetter = tab.PinLetter,
-            PinHome = tab.PinHome, SharedPinUrl = tab.SharedPinUrl, Pinned = tab.Pinned,
+            PinHome = tab.PinHome, SharedPinUrl = tab.SharedPinUrl, SharedPinId = tab.SharedPinId, Pinned = tab.Pinned,
+            LivePinId = tab.Pinned ? tab.LivePinId ?? tab.Id : tab.LivePinId,
+            SyncPinId = tab.SyncPinId,
             PinnedAsRow = tab.PinnedAsRow, GroupId = tab.GroupId
         };
         Space.Tabs[Space.Tabs.IndexOf(tab)] = replacement;
         tab.SetPin(false);
+        tab.SharedPinId = null;
         tab.Name = null;
         Space.Tabs.Insert(Space.Tabs.FindLastIndex(item => item.IsPin) + 1, tab);
         return replacement;
@@ -172,9 +177,9 @@ public sealed partial class Browser
         if (Active == null || step == 0) return null;
         var pairedOff = Space.Splits.SelectMany(split => split.Skip(1)).ToHashSet();
         var shared = sharedTabs ?? [];
-        var sharedUrls = shared.Select(tab => tab.SharedPinUrl).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var sharedKeys = shared.Select(tab => tab.SharedPinKey).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var tabs = shared.Concat(TabKeyOrder().Where(tab => !pairedOff.Contains(tab.Id) &&
-            (tab.SharedPinUrl == null || !sharedUrls.Contains(tab.SharedPinUrl)))).ToArray();
+            (tab.SharedPinKey == null || !sharedKeys.Contains(tab.SharedPinKey)))).ToArray();
         var anchor = Space.Panes.FirstOrDefault();
         var index = Array.FindIndex(tabs, tab => tab.Id == anchor);
         if (index < 0) return null;

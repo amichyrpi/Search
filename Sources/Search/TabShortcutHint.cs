@@ -60,7 +60,7 @@ internal sealed partial class BrowserWindow
         shortcutSpaces.Clear();
     }
 
-    private int CountSharedTargets => PrivateWindow || browser.HidesPins || Prefs.TabKeyPins == TabKeyPins.None ? 0 : Library.SharedPins.Count;
+    private int CountSharedTargets => PrivateWindow || browser.HidesPins || Prefs.TabKeyPins == TabKeyPins.None ? 0 : SharedPinEntries.Length;
     private IReadOnlyList<Browser.NumberTarget> TabTargets() =>
         browser.NumberedTabs(tab => web.GetValueOrDefault(tab.Id)?.Core?.IsSuspended == true);
 
@@ -77,7 +77,7 @@ internal sealed partial class BrowserWindow
             for (var n = 1; n <= Math.Min(count, 9); n++)
             {
                 var slot = Browser.NumberIndex(n, count);
-                object key = slot < shared ? Library.SharedPins[slot].Url : tabs[slot - shared].Id;
+                object key = slot < shared ? SharedPinEntries[slot].Key : tabs[slot - shared].Id;
                 numbers.TryAdd(key, n);
             }
         }

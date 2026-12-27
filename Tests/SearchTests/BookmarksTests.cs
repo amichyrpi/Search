@@ -91,6 +91,69 @@ public sealed class BookmarksTests
     }
 
     [Fact]
+    public void ManagerDropsBeforeIntoAfterAndAtTheEndOfTheRoot()
+    {
+        var books = new Library();
+        books.AddBookmark("First", "first.example");
+        books.AddBookmarkFolder("Reading");
+        books.AddBookmarkFolder("Deep", "Reading");
+        books.AddBookmark("Last", "last.example");
+        books.LastBookmarkFolder = "Reading / Deep";
+        books.ToggleBookmarkFolder("Reading / Deep");
+
+        var rows = books.BookmarkTree();
+        Assert.True(books.DropBookmark(rows[2], rows[0], BookmarkDropZone.Before));
+        rows = books.BookmarkTree();
+        Assert.Equal(["Last", "First", "Reading"], rows.Select(row => row.Label));
+        Assert.True(books.DropBookmark(rows[1], rows[2], BookmarkDropZone.Inside));
+        rows = books.BookmarkTree();
+        Assert.Equal(["Deep", "First"], rows[1].Children.Select(row => row.Label));
+        Assert.False(books.DropBookmark(rows[1], rows[1].Children[0], BookmarkDropZone.Inside));
+        Assert.False(books.DropBookmark(rows[1], rows[1].Children[1], BookmarkDropZone.After));
+        Assert.False(books.DropBookmark(rows[1], rows[0], BookmarkDropZone.Inside));
+        Assert.True(books.DropBookmark(rows[1].Children[0], rows[1], BookmarkDropZone.After));
+        rows = books.BookmarkTree();
+        Assert.Equal(["Last", "Reading", "Deep"], rows.Select(row => row.Label));
+        Assert.Equal("Deep", books.LastBookmarkFolder);
+        Assert.Equal("Deep", Assert.Single(books.ExpandedBookmarkFolders));
+        Assert.True(books.DropBookmark(rows[0], null, BookmarkDropZone.After));
+        Assert.Equal(["Reading", "Deep", "Last"], books.BookmarkTree().Select(row => row.Label));
+        Assert.False(books.DropBookmark(rows[1], null, BookmarkDropZone.After));
+    }
+
+    [Fact]
+    public void TheLowerEdgeOfAnOpenFolderDropsBeforeItsFirstChild()
+    {
+        var books = new Library();
+        var folder = books.AddBookmarkFolder("Reading")!;
+        books.AddBookmark("Inside", "inside.example", folder);
+        books.AddBookmark("Below", "below.example");
+        books.ToggleBookmarkFolder(folder);
+
+        var roots = books.BookmarkTree();
+        Assert.False(books.CanDropBookmark(roots[0], roots[0].Children[0], BookmarkDropZone.FirstChild));
+        Assert.True(books.DropBookmark(roots[1], roots[0], BookmarkDropZone.FirstChild));
+        var reading = Assert.Single(Reopen(books).BookmarkTree());
+        Assert.Equal(["Below", "Inside"], reading.Children.Select(child => child.Label));
+    }
+
+    [Fact]
+    public void ManagerDropRejectsFolderMovesThatWouldExceedTheSupportedDepth()
+    {
+        var books = new Library();
+        var path = "";
+        for (var level = 0; level < 63; level++)
+            path = books.AddBookmarkFolder($"Level {level}", path)!;
+        var branch = books.AddBookmarkFolder("Branch")!;
+        books.AddBookmarkFolder("Child", branch);
+        var roots = books.BookmarkTree();
+        var deep = roots[0].Descendants().Single(node => node.Path == path);
+        Assert.False(books.CanDropBookmark(roots[1], deep, BookmarkDropZone.Inside));
+        Assert.False(books.DropBookmark(roots[1], deep, BookmarkDropZone.Inside));
+        Assert.Equal(["Level 0", "Branch"], books.BookmarkTree().Select(node => node.Label));
+    }
+
+    [Fact]
     public void LooseNetscapeMarkupLiftsOnlyTopToolbarAndRejectsUnsafeSchemes()
     {
         const string html = """

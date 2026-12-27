@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -10,6 +12,7 @@ internal sealed partial class BrowserWindow
 {
     private ExtensionView? extensionPopup;
     private ExtensionView? extensionPanel;
+    private double? extensionPanelDragWidth;
     internal ExtensionView? OpenExtensionPopup => extensionPopup;
     internal ExtensionView? OpenExtensionPanel => extensionPanel;
 
@@ -25,9 +28,69 @@ internal sealed partial class BrowserWindow
         if (extensionPanel == null) return;
         var current = extensionPanel;
         extensionPanel = null;
+        extensionPanelDragWidth = null;
         current.Dispose();
         accessory.Children.Clear();
         accessory.Width = 0;
+    }
+
+    private void SizeExtensionPanel()
+    {
+        if (extensionPanel != null)
+            accessory.Width = WebPanelSites.VisibleWidth(extensionPanelDragWidth ?? Prefs.SidePanelWidth, page.ActualWidth);
+    }
+
+    private Thumb ExtensionPanelGrip(ExtensionView view)
+    {
+        var grip = new Thumb
+        {
+            Width = 5, Margin = new Thickness(0, 7, 0, 7), HorizontalAlignment = HorizontalAlignment.Left,
+            Cursor = Cursors.SizeWE, ToolTip = "Drag to resize. Double-click to reset."
+        };
+        AutomationProperties.SetName(grip, "Resize extension side panel");
+        var surface = new FrameworkElementFactory(typeof(Border));
+        surface.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        grip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = surface };
+
+        (double Width, double X)? start = null;
+        double GripX() => grip.TranslatePoint(new Point(), page).X;
+        grip.DragStarted += (_, _) =>
+        {
+            if (extensionPanel == view) start = (accessory.Width, GripX());
+        };
+        grip.DragDelta += (_, args) =>
+        {
+            if (extensionPanel != view || start is not { } from) return;
+            // Thumb reports movement from the grab point in its own moving coordinate space.
+            extensionPanelDragWidth = WebPanelSites.KeptWidth(from.Width - (GripX() + args.HorizontalChange - from.X));
+            SizeExtensionPanel();
+        };
+        grip.DragCompleted += (_, args) =>
+        {
+            if (extensionPanel != view || start is not { } from) return;
+            if (!args.Canceled && extensionPanelDragWidth is { } width && Math.Abs(accessory.Width - from.Width) >= 1)
+                KeepWidth(width);
+            start = null;
+            extensionPanelDragWidth = null;
+            SizeExtensionPanel();
+        };
+        grip.PreviewMouseDoubleClick += (_, args) =>
+        {
+            if (args.ChangedButton != MouseButton.Left || extensionPanel != view) return;
+            args.Handled = true;
+            start = null;
+            extensionPanelDragWidth = null;
+            KeepWidth(WebPanelSites.DefaultWidth);
+            SizeExtensionPanel();
+        };
+        return grip;
+
+        void KeepWidth(double width)
+        {
+            if (Prefs.SidePanelWidth == width) return;
+            Prefs.SidePanelWidth = width;
+            app.Dirty();
+        }
     }
 
     internal void RefreshExtensionViews()
@@ -37,26 +100,35 @@ internal sealed partial class BrowserWindow
         DrawChrome();
     }
 
-    internal async Task ShowExtension(string id, bool side, FrameworkElement? anchor = null, bool options = false)
+    internal async Task ShowExtension(string id, bool side, FrameworkElement? anchor = null, bool options = false,
+        Func<bool>? stillHere = null)
     {
-        if (closed || PrivateWindow || Active?.Private == true || Transient ||
-            !Library.ExtensionPages.TryGetValue(id, out var entry) || !entry.Enabled) return;
+        if (!ExtensionButtonsVisible ||
+            !CurrentExtensions.ExtensionPages.TryGetValue(id, out var entry) || !entry.Enabled) return;
         var path = options ? entry.Options : side ? entry.Panel : entry.Popup;
         if (ExtensionEntry.Page(id, path) is not { } address) return;
-        var profile = CurrentProfile;
+        var request = ++extensionRequest;
+        var tab = Active;
+        var profile = CurrentSignInStore;
+        var before = overlay.Children.Cast<UIElement>().FirstOrDefault();
+        ExtensionView? opening = null;
+        bool StillHere() => request == extensionRequest && ExtensionButtonsVisible && CurrentSignInStore == profile && Active == tab &&
+            overlay.Children.Cast<UIElement>().FirstOrDefault() == before && entry.Enabled &&
+            ReferenceEquals(CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry) && stillHere?.Invoke() != false;
         try
         {
-            if (await BrowserProfile() is not { } runtime ||
+            if (await BrowserProfile() is not { IsInPrivateModeEnabled: false } runtime || !StillHere() ||
                 !(await runtime.GetBrowserExtensionsAsync()).Any(item => item.Id == id && item.IsEnabled) ||
-                closed || PrivateWindow || CurrentProfile != profile || Active?.Private == true ||
-                Library.ExtensionPages.GetValueOrDefault(id) != entry) return;
+                !StillHere()) return;
+            var wasOpen = extensionPopup?.Id == id && extensionPopup.Address == address;
             DismissOverlay();
+            if (!side && wasOpen) return;
             if (side && extensionPanel?.Id == id && extensionPanel.Address == address)
             {
                 CloseExtensionPanel();
                 return;
             }
-            var view = new ExtensionView(this, profile, id, entry, address, side);
+            var view = opening = new ExtensionView(this, profile, id, entry, address, side, tab);
             if (side)
             {
                 ClosePeek();
@@ -68,29 +140,31 @@ internal sealed partial class BrowserWindow
                 var close = Design.Button("×", "Close extension panel", CloseExtensionPanel);
                 DockPanel.SetDock(close, Dock.Right);
                 header.Children.Add(close);
+                if (ExtensionImage(CurrentExtensions, id, entry, 14, actionArtwork: false) is { } icon)
+                {
+                    icon.Margin = new Thickness(0, 0, 8, 0);
+                    DockPanel.SetDock(icon, Dock.Left);
+                    header.Children.Add(icon);
+                }
                 header.Children.Add(Design.Text(entry.Name, "Ink", 14));
                 DockPanel.SetDock(header, Dock.Top);
                 panel.Children.Add(header);
                 panel.Children.Add(view.Control);
-                ShowAccessory(panel, Math.Min(420, Math.Max(280, ActualWidth * .38)));
+                ShowAccessory(panel);
                 extensionPanel = view;
+                accessory.Children.Add(ExtensionPanelGrip(view));
+                SizeExtensionPanel();
             }
             else
             {
-                var size = entry.Size == null ? null : PopupSize.Bounded(entry.Size.Width, entry.Size.Height);
-                var stub = new Border { Child = view.Control, Height = size?.Height ?? 240 };
-                ShowCard(stub, anchor, size?.Width + 16 ?? 376);
+                var size = (entry.Size == null ? null : PopupSize.Bounded(entry.Size.Width, entry.Size.Height)) ?? new PopupSize(360, 240);
+                var stub = new Border { Child = view.Control };
+                var resize = ShowExtensionCard(stub, anchor ?? LiveExtensionDoor, size.Width + 16, size, id);
                 extensionPopup = view;
                 view.OnSize = measured =>
                 {
-                    if (extensionPopup != view || stub.Parent is not Border card) return;
-                    var width = Math.Min(ActualWidth - 24, measured.Width + 16);
-                    var height = Math.Min(ActualHeight - 36, measured.Height);
-                    if (width <= 0 || height <= 0) return;
-                    card.Width = width;
-                    stub.Height = height;
-                    card.Margin = new Thickness(Math.Min(card.Margin.Left, Math.Max(5, ActualWidth - width - 8)),
-                        Math.Min(card.Margin.Top, Math.Max(5, ActualHeight - height - 24)), 0, 0);
+                    if (extensionPopup != view) return;
+                    resize(measured);
                     if (entry.Size != measured) { entry.Size = measured; app.Dirty(); }
                 };
             }
@@ -98,15 +172,19 @@ internal sealed partial class BrowserWindow
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or COMException or NotImplementedException)
         {
-            if (closed) return;
-            if (side && extensionPanel?.Id == id) CloseExtensionPanel();
-            if (!side && extensionPopup?.Id == id) DismissOverlay();
-            Status("Could not open this extension. " + error.Message);
+            if (opening == null)
+            {
+                if (!StillHere()) return;
+            }
+            else if (extensionPanel == opening) CloseExtensionPanel();
+            else if (extensionPopup == opening) DismissOverlay();
+            else { opening.Dispose(); return; }
+            if (!closed) Status("Could not open this extension. " + error.Message);
         }
     }
 
     internal sealed class ExtensionView(BrowserWindow owner, string profile, string id, ExtensionEntry entry,
-        Uri address, bool side) : IDisposable
+        Uri address, bool side, Tab? tab) : IDisposable
     {
         private readonly DispatcherTimer measure = new(DispatcherPriority.Loaded) { Interval = TimeSpan.FromMilliseconds(250) };
         private bool disposed;
@@ -115,22 +193,22 @@ internal sealed partial class BrowserWindow
         internal Uri Address => address;
         internal WebView2CompositionControl Control { get; } = new() { AllowExternalDrop = false };
         internal Action<PopupSize>? OnSize { get; set; }
-        internal bool StillEnabled => !disposed && !owner.closed && owner.CurrentProfile == profile &&
-            owner.Active?.Private != true && entry.Enabled && ReferenceEquals(owner.Library.ExtensionPages.GetValueOrDefault(id), entry);
+        internal bool StillEnabled => !disposed && owner.ExtensionButtonsVisible && owner.CurrentSignInStore == profile &&
+            (side || owner.Active == tab) && entry.Enabled && ReferenceEquals(owner.CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry);
 
         internal async Task Start(CoreWebView2Environment environment)
         {
             var options = environment.CreateCoreWebView2ControllerOptions();
             options.ProfileName = profile;
             await Control.EnsureCoreWebView2Async(environment, options);
-            if (disposed || Control.CoreWebView2 is not { } core) return;
-            await WebMIDIWindows.HideNative(core);
-            if (disposed) return;
+            if (!StillEnabled || Control.CoreWebView2 is not { } core) { Close(); return; }
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.IsWebMessageEnabled = false;
-            core.Settings.AreDevToolsEnabled = owner.Prefs.EnableDeveloperTools;
+            core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            await WebMIDIWindows.HideNative(core);
+            if (!StillEnabled) { Close(); return; }
             core.NavigationStarting += (_, args) =>
             {
                 if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var url) && ExtensionEntry.Owns(id, url)) return;

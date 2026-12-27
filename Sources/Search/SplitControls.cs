@@ -1,5 +1,9 @@
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
 
 namespace Search.Windows;
 
@@ -131,13 +135,11 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private void AddSplitOpenTabs(Tab blank, Grid home)
+    private ScrollViewer? SplitOpenTabs(Tab blank)
     {
-        if (home.Tag is not Button field) return;
-        var candidates = browser.Space.Tabs.Where(tab => tab.Private == blank.Private && tab.Url != Address.Blank &&
-                !Address.IsInternal(tab.Url) && !browser.Space.Panes.Contains(tab.Id))
+        var candidates = browser.Space.Tabs.Where(tab => browser.CanFillSplitPane(blank, tab))
             .OrderByDescending(tab => tab.LastUsed).Take(6).ToArray();
-        if (candidates.Length == 0) return;
+        if (candidates.Length == 0) return null;
         var list = new StackPanel();
         var label = Design.Text("Or bring in an open tab", "Muted", 11.5);
         label.Margin = new Thickness(10, 0, 10, 4);
@@ -164,12 +166,17 @@ internal sealed partial class BrowserWindow
             item.Tag = new CornerRadius(8);
             list.Children.Add(item);
         }
-        var scroll = new ScrollViewer
+        return new ScrollViewer
         {
-            Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Padding = new Thickness(12, 0, 12, 0), Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Center
         };
+    }
+
+    private void AddSplitOpenTabs(Tab blank, Grid home)
+    {
+        if (home.Tag is not Button field || SplitOpenTabs(blank) is not { } scroll) return;
         home.Children.Add(scroll);
         var sites = home.Children.OfType<SitesPanel>().FirstOrDefault();
         void Place()
@@ -311,6 +318,17 @@ internal sealed partial class BrowserWindow
         if (browser.Space.Tabs.Contains(tab) && !PutAway(tab)) CloseTab(tab, single: true);
     }
 
+    private void CloseSplitPages(IReadOnlyList<Guid> ids)
+    {
+        var members = ids.Select(id => browser.Space.Tabs.Find(tab => tab.Id == id)).OfType<Tab>().ToArray();
+        if (members.Length < 2 || !members.All(CanCloseDocument)) return;
+        browser.CloseTogether(() =>
+        {
+            foreach (var tab in members.OrderBy(tab => tab == Active))
+                if (!closed) CloseSplitPane(tab);
+        }, TabCloseAction.Selected);
+    }
+
     private void ChangeSplit(Func<bool> change)
     {
         if (!change()) return;
@@ -318,8 +336,44 @@ internal sealed partial class BrowserWindow
         app.Dirty();
     }
 
+    private void PickSplitTab(Tab tab)
+    {
+        var panes = browser.Space.Panes.ToList();
+        var index = panes.IndexOf(tab.Id);
+        if (panes.Count > 1 && index >= 0)
+        {
+            var other = panes[index == panes.Count - 1 ? index - 1 : index + 1];
+            ChangeSplit(() =>
+            {
+                if (!browser.LeaveSplit(tab)) return false;
+                browser.Select(browser.Space.Tabs.First(item => item.Id == other));
+                return true;
+            });
+        }
+        else if (!OpenTabInSplit(tab)) Select(tab);
+    }
+
+    private bool OpenTabInSplit(Tab tab)
+    {
+        if (Active is not { } current) return false;
+        if (tab == current)
+        {
+            if (browser.Space.Panes.Count > 1 || !browser.CanAddSplitPane(tab)) return false;
+            SplitWithNewPage(tab);
+        }
+        else if (browser.Space.Panes.Contains(tab.Id)) Select(tab);
+        else if (browser.DropOnPane(tab, current, SplitEdge.Right))
+        {
+            Draw();
+            app.Dirty();
+        }
+        else return false;
+        return true;
+    }
+
     private void AddSplitTabMenu(ContextMenu menu, Tab tab)
     {
+        var split = browser.Space.Splits.Find(group => group.Contains(tab.Id));
         var count = browser.SplitSelectionCount(tab);
         if (count > 1)
         {
@@ -327,7 +381,14 @@ internal sealed partial class BrowserWindow
             command.Click += (_, _) => ChangeSplit(() => browser.SplitSelection(tab));
             menu.Items.Insert(0, command);
         }
-        if (tab.IsPin || browser.Space.Splits.Find(group => group.Contains(tab.Id)) is not { } split) return;
+        else if (split == null && Active is { } current && (current == tab ? browser.CanAddSplitPane(tab)
+                     : browser.PreviewPaneDrop(tab, current, SplitEdge.Right) != null))
+        {
+            var command = new MenuItem { Header = browser.Space.Panes.Count > 1 ? "Add to Split View" : "Open in Split View" };
+            command.Click += (_, _) => OpenTabInSplit(tab);
+            menu.Items.Insert(0, command);
+        }
+        if (split == null) return;
         var index = split.IndexOf(tab.Id);
         var place = Math.Max(0, menu.Items.Count - 1);
         void Add(string title, bool enabled, Action action)
@@ -336,9 +397,15 @@ internal sealed partial class BrowserWindow
             item.Click += (_, _) => action();
             menu.Items.Insert(place++, item);
         }
-        Add("Move Left", index > 0, () => ChangeSplit(() => browser.MoveInSplit(tab, -1)));
-        Add("Move Right", index + 1 < split.Count, () => ChangeSplit(() => browser.MoveInSplit(tab, 1)));
-        Add("Remove from Split View", true, () => ChangeSplit(() => browser.LeaveSplit(tab)));
+        Add("Swap Pages", true, () => ChangeSplit(() => browser.SwapSplit(tab)));
+        if (!tab.IsPin || tab.SharedPinId != null)
+        {
+            Add("Move Left", index > 0, () => ChangeSplit(() => browser.MoveInSplit(tab, -1)));
+            Add("Move Right", index + 1 < split.Count, () => ChangeSplit(() => browser.MoveInSplit(tab, 1)));
+            Add("Remove from Split View", true, () => ChangeSplit(() => browser.LeaveSplit(tab)));
+        }
+        Add("Separate Split Tabs", true, () => ChangeSplit(() => browser.SeparateSplit(tab)));
+        Add(split.Count == 2 ? "Close Both Pages" : "Close All Pages", true, () => CloseSplitPages(split));
     }
 
     private bool SplitPaneIsVisible(Guid id) => soloSplitPane is { } solo ? solo == id : browser.Space.Panes.Contains(id);
@@ -377,6 +444,7 @@ internal sealed partial class BrowserWindow
                     var frame = solo != null ? new SplitFrame(0, 0, width, height)
                         : divider ? geometry.Seams[index / 2].Frame : geometry.Pages[index / 2];
                     PlaceSplitElement(element, frame);
+                    if (element is SplitDivider grip) grip.RefreshAutomationValue();
                 }
                 if (soloChanged) HoverSplitPane(null);
             }
@@ -446,7 +514,7 @@ internal sealed partial class BrowserWindow
         SplitShape Shape() => browser.Space.ShapeFor(browser.Space.Panes);
         var seam = Shape().Geometry(2000, 1200).Seams[index];
         var upright = seam.Upright;
-        var divider = new GridSplitter
+        var divider = new SplitDivider(upright, Prefs, ReadPercent, SetPercent)
         {
             Cursor = upright ? Cursors.SizeWE : Cursors.SizeNS,
             ResizeDirection = upright ? GridResizeDirection.Columns : GridResizeDirection.Rows,
@@ -466,22 +534,36 @@ internal sealed partial class BrowserWindow
             return SplitLayout.VisibleWidths(shares, room, least);
         }
         double Position(MouseEventArgs args) => upright ? args.GetPosition(stage).X : args.GetPosition(stage).Y;
+        double ReadPercent()
+        {
+            var shares = Shape().SharesAt(seam);
+            return 100 * shares[seam.Index] / (shares[seam.Index] + shares[seam.Index + 1]);
+        }
         void EvenNeighbours()
         {
             var shape = Shape();
             CommitSplitSize(shape.Resize(seam, SplitLayout.EvenNeighbours(shape.SharesAt(seam), seam.Index)));
         }
-        void ClosePages()
+        void SetPercent(double percent)
         {
-            var members = browser.Space.Panes.Select(id => browser.Space.Tabs.Find(tab => tab.Id == id)).OfType<Tab>().ToArray();
-            if (members.Length < 2 || !members.All(CanCloseDocument)) return;
-            browser.CloseTogether(() =>
-            {
-                foreach (var tab in members.OrderBy(tab => tab == Active))
-                    if (!closed) CloseSplitPane(tab);
-            }, TabCloseAction.Selected);
+            var shape = Shape();
+            var shares = shape.SharesAt(seam);
+            var first = shares[seam.Index];
+            var total = first + shares[seam.Index + 1];
+            var snapped = false;
+            var next = SplitLayout.ResizeNeighbours(shares, seam.Index, total * percent / 100 - first,
+                snap: false, ref snapped, least: 0);
+            CommitSplitSize(shape.Resize(seam, next));
         }
-
+        void ResizeWithKey(double fraction)
+        {
+            var shape = Shape();
+            var widths = Widths(shape);
+            var step = (widths[seam.Index] + widths[seam.Index + 1]) * fraction;
+            var snapped = false;
+            var next = SplitLayout.ResizeNeighbours(widths, seam.Index, step, snap: false, ref snapped, least);
+            if (Math.Abs(next[seam.Index] - widths[seam.Index]) >= .01) CommitSplitSize(shape.Resize(seam, next));
+        }
         divider.PreviewMouseDown += (_, args) =>
         {
             if (args.ChangedButton != MouseButton.Left) return;
@@ -524,27 +606,114 @@ internal sealed partial class BrowserWindow
             args.Handled = true;
             if (Keyboard.Modifiers != ModifierKeys.None) return;
             if (args.Key == Key.Home) EvenNeighbours();
-            else
-            {
-                var shape = Shape();
-                var widths = Widths(shape);
-                var step = (widths[seam.Index] + widths[seam.Index + 1]) * .05;
-                var snapped = false;
-                var next = SplitLayout.ResizeNeighbours(widths, seam.Index, args.Key == earlier ? -step : step,
-                    snap: false, ref snapped, least);
-                if (Math.Abs(next[seam.Index] - widths[seam.Index]) >= .01) CommitSplitSize(shape.Resize(seam, next));
-            }
+            else ResizeWithKey(args.Key == earlier ? -.05 : .05);
         };
         divider.ContextMenu = Design.Menu([
             ("Swap Pages", () => ChangeSplit(() => Active != null && browser.SwapSplit(Active))),
             ("Even Out", () => CommitSplitSize(Shape().EvenOut())),
             ("Undo Resize", () => UndoSplitSize()),
             ("Separate Split Tabs", () => ChangeSplit(() => Active != null && browser.SeparateSplit(Active))),
-            (browser.Space.Panes.Count == 2 ? "Close Both" : "Close All", ClosePages)
+            (browser.Space.Panes.Count == 2 ? "Close Both" : "Close All", () => CloseSplitPages(browser.Space.Panes))
         ]);
         var undo = divider.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Undo Resize"));
         divider.ContextMenu.Opened += (_, _) => undo.IsEnabled = browser.CanUndoSplitSize;
         return divider;
+    }
+
+    private sealed class SplitDivider : GridSplitter
+    {
+        private readonly bool upright;
+        private readonly Preferences prefs;
+        private readonly Func<double> readPercent;
+        private readonly Action<double> setPercent;
+        private readonly DispatcherTimer dwell = new() { Interval = TimeSpan.FromMilliseconds(100) };
+        private bool hovering;
+        private bool lit;
+
+        internal SplitDivider(bool upright, Preferences prefs, Func<double> readPercent, Action<double> setPercent)
+        {
+            this.upright = upright;
+            this.prefs = prefs;
+            this.readPercent = readPercent;
+            this.setPercent = setPercent;
+            dwell.Tick += (_, _) => { dwell.Stop(); hovering = true; Light(); };
+            MouseEnter += (_, _) => { if (!IsMouseCaptured) dwell.Start(); };
+            MouseLeave += (_, _) => { dwell.Stop(); hovering = false; Light(); };
+            IsMouseCapturedChanged += (_, _) =>
+            {
+                dwell.Stop();
+                hovering = IsMouseOver;
+                Light();
+            };
+            IsKeyboardFocusedChanged += (_, _) => Light();
+            Unloaded += (_, _) => { dwell.Stop(); hovering = false; Light(animate: false); };
+        }
+
+        public override void OnApplyTemplate()
+        {
+            base.OnApplyTemplate();
+            Light(animate: false);
+        }
+
+        private void Light(bool animate = true)
+        {
+            var next = hovering || IsMouseCaptured || IsKeyboardFocused;
+            var changed = lit != next;
+            lit = next;
+            if (GetTemplateChild("Grip") is not Border grip || animate && !changed) return;
+            var property = upright ? HeightProperty : WidthProperty;
+            var from = (double)grip.GetValue(property);
+            var length = lit ? 40d : 28d;
+            grip.SetResourceReference(Border.BackgroundProperty, lit ? "Muted" : "Faint");
+            grip.BeginAnimation(property, null);
+            grip.SetValue(property, length);
+            if (animate && AddressMotion.Animates(prefs))
+                grip.BeginAnimation(property, new DoubleAnimation(from, length, TimeSpan.FromMilliseconds(140))
+                {
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop
+                });
+        }
+
+        protected override AutomationPeer OnCreateAutomationPeer() => new DividerPeer(this);
+
+        internal void RefreshAutomationValue()
+        {
+            if (UIElementAutomationPeer.FromElement(this) is DividerPeer peer) peer.RefreshValue();
+        }
+
+        private sealed class DividerPeer(SplitDivider owner) : FrameworkElementAutomationPeer(owner), IRangeValueProvider
+        {
+            private double reported = owner.readPercent();
+
+            protected override string GetClassNameCore() => nameof(SplitDivider);
+            protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Thumb;
+            protected override AutomationOrientation GetOrientationCore() => owner.upright
+                ? AutomationOrientation.Vertical : AutomationOrientation.Horizontal;
+            public override object? GetPattern(PatternInterface patternInterface) =>
+                patternInterface == PatternInterface.RangeValue ? this : base.GetPattern(patternInterface);
+
+            public bool IsReadOnly => !owner.IsEnabled || !owner.IsVisible;
+            public double Value => owner.readPercent();
+            public double Minimum => 0;
+            public double Maximum => 100;
+            public double SmallChange => 5;
+            public double LargeChange => 10;
+
+            public void SetValue(double value)
+            {
+                if (IsReadOnly) throw new ElementNotEnabledException();
+                if (!double.IsFinite(value) || value < Minimum || value > Maximum)
+                    throw new ArgumentOutOfRangeException(nameof(value));
+                owner.setPercent(value);
+            }
+
+            internal void RefreshValue()
+            {
+                var previous = reported;
+                reported = Value;
+                if (previous != reported) RaisePropertyChangedEvent(RangeValuePatternIdentifiers.ValueProperty, previous, reported);
+            }
+        }
     }
 
     private static ControlTemplate SplitDividerTemplate(bool upright)
@@ -552,7 +721,7 @@ internal sealed partial class BrowserWindow
         var surface = new FrameworkElementFactory(typeof(Grid));
         surface.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
         surface.SetValue(UIElement.ClipToBoundsProperty, true);
-        var seam = new FrameworkElementFactory(typeof(Border));
+        var seam = new FrameworkElementFactory(typeof(Border), "Seam");
         var thickness = upright ? FrameworkElement.WidthProperty : FrameworkElement.HeightProperty;
         var length = upright ? FrameworkElement.HeightProperty : FrameworkElement.WidthProperty;
         seam.SetValue(thickness, 1d);
@@ -568,14 +737,6 @@ internal sealed partial class BrowserWindow
         grip.SetValue(Border.CornerRadiusProperty, new CornerRadius(2));
         grip.SetResourceReference(Border.BackgroundProperty, "Faint");
         surface.AppendChild(grip);
-        var template = new ControlTemplate(typeof(GridSplitter)) { VisualTree = surface };
-        foreach (var property in new[] { IsMouseOverProperty, IsMouseCapturedProperty, IsKeyboardFocusedProperty })
-        {
-            var lit = new Trigger { Property = property, Value = true };
-            lit.Setters.Add(new Setter(length, 40d, "Grip"));
-            lit.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("Muted"), "Grip"));
-            template.Triggers.Add(lit);
-        }
-        return template;
+        return new ControlTemplate(typeof(GridSplitter)) { VisualTree = surface };
     }
 }

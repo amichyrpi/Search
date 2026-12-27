@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Search.Core;
 
@@ -29,8 +30,30 @@ public static class SyncMerge
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new WireGuid() },
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver
+        {
+            // Swift compares the item text when detecting edits. Match JSONEncoder's
+            // sorted keys even when a value changes hands between devices.
+            Modifiers = { type =>
+            {
+                var order = 0;
+                foreach (var property in type.Properties.OrderBy(property => property.Name, StringComparer.Ordinal))
+                    property.Order = order++;
+            } }
+        }
     };
+
+    private sealed class WireGuid : JsonConverter<Guid>
+    {
+        public override Guid Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            reader.TokenType == JsonTokenType.String && reader.TryGetGuid(out var id)
+                ? id : throw new JsonException("Invalid sync UUID.");
+
+        public override void Write(Utf8JsonWriter writer, Guid value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(Id(value));
+    }
 
     public static bool Wins(SyncEntry candidate, SyncEntry held)
     {
@@ -54,12 +77,13 @@ public static class SyncMerge
         IReadOnlyDictionary<string, SyncEntry>? baseline, IEnumerable<IReadOnlyDictionary<string, SyncEntry>> peers,
         string device, double now, Func<string, string, bool> understood)
     {
-        var theirs = Merge(peers);
+        var peerMaps = peers.ToArray();
+        var theirs = Merge(peerMaps);
         var mine = baseline == null
             ? new Dictionary<string, SyncEntry>(StringComparer.Ordinal)
             : new Dictionary<string, SyncEntry>(baseline, StringComparer.Ordinal);
         var lastStamp = mine.Values.Select(entry => entry.Stamp).DefaultIfEmpty().Max();
-        var joining = baseline == null && theirs.Count > 0;
+        var joining = baseline == null && peerMaps.Length > 0;
         var stamp = joining ? 0 : Math.Max(now, Math.Max(lastStamp + .001, Math.BitIncrement(lastStamp)));
         foreach (var (key, value) in current)
         {

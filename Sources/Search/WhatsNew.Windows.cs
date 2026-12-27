@@ -74,8 +74,8 @@ internal sealed partial class App
         panel.Children.Add(WhatsNewPresentation.Heading($"Search {WhatsNew.CurrentWindowsRelease.Version}", 20));
         panel.Children.Add(WhatsNewPresentation.Paragraph(WhatsNew.CurrentWindowsRelease.Summary, top: 8));
 
-        var stop = new CheckBox { Content = WhatsNew.StopLabel, IsChecked = !Prefs.UpdateNote, Margin = new Thickness(0, 18, 0, 0) };
-        Design.Use(stop, Control.ForegroundProperty, "Ink");
+        var stop = Design.Tick(WhatsNew.StopLabel, !Prefs.UpdateNote);
+        stop.Margin = new Thickness(0, 18, 0, 0);
         stop.Click += (_, _) => SetUpdateNote(stop.IsChecked != true);
         panel.Children.Add(stop);
 
@@ -194,6 +194,9 @@ internal sealed partial class WpfSettings
         Toggle("Full screen in this window", Prefs.FullScreenInWindow, value => { Prefs.FullScreenInWindow = value; Changed(); });
         Toggle("Open pins stay under a folded folder", Prefs.PinFolderKeepsOpen,
             value => { Prefs.PinFolderKeepsOpen = value; Changed(); }, enabled: Prefs.ShowsPinRows);
+        if (Prefs.ShowBookmarksBar)
+            Toggle("Show icons only on the bookmarks bar", Prefs.BookmarksIconsOnly,
+                value => { Prefs.BookmarksIconsOnly = value; Changed(); });
         Toggle(WhatsNew.PreferenceTitle, Prefs.UpdateNote, value =>
         {
             app.SetUpdateNote(value);
@@ -217,7 +220,7 @@ internal sealed partial class WpfSettings
 
         void Add(string title, string name, Action open)
         {
-            if (Fuzzy.Rank(terms, title + " " + name + " changelog") >= 0)
+            if (Fuzzy.Rank(terms, title + " " + name + " changelog " + ReleaseWords("about.notes")) >= 0)
                 Row(title, Design.Button(name, name, open, "Tile"));
         }
     }

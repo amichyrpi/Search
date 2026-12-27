@@ -21,10 +21,7 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
         Width = 5, HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed,
         ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext
     };
-    private readonly CheckBox fullWidth = new()
-    {
-        Content = "Full Width", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0)
-    };
+    private readonly CheckBox fullWidth = Design.Tick("Full Width", false);
     private readonly TextBlock notice;
     private readonly Button mode;
     private readonly Button save;
@@ -69,7 +66,7 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
         AutomationProperties.SetAcceleratorKey(save, "Ctrl+S");
         AutomationProperties.SetAcceleratorKey(saveAs, "Ctrl+Shift+S");
         mode = Design.Button("Edit", "Edit Markdown", ToggleEditor);
-        Design.Use(fullWidth, Control.ForegroundProperty, "Ink");
+        fullWidth.Margin = new Thickness(8, 0, 8, 0);
         fullWidth.Click += async (_, _) => await ShowPreview();
         DockPanel.SetDock(saveAs, Dock.Right);
         DockPanel.SetDock(save, Dock.Right);
@@ -286,7 +283,6 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
             restoreOffset = position;
             renderedFile = fileAddress;
             core.Navigate(current.Address.AbsoluteUri + fragment);
-            fragment = "";
             rendered = text;
             renderedDark = dark;
             renderedWide = wide;
@@ -332,7 +328,7 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
             if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var url) && current?.IsDocument(url) == true)
             {
                 // Every rendered snapshot has a new origin. WebView2 marks host Navigate calls as user initiated.
-                if (restoreOffset > 0 && previewNavigation == null) previewNavigation = args.NavigationId;
+                previewNavigation ??= args.NavigationId;
                 return;
             }
             args.Cancel = true;
@@ -342,10 +338,16 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
         {
             if (disposed || previewNavigation != args.NavigationId) return;
             previewNavigation = null;
-            var position = restoreOffset;
-            restoreOffset = 0;
-            if (!args.IsSuccess || position <= 0 || current is not { } document ||
+            if (!args.IsSuccess)
+            {
+                rendered = null;
+                return;
+            }
+            if (current is not { } document ||
                 !Uri.TryCreate(core.Source, UriKind.Absolute, out var source) || !document.IsDocument(source)) return;
+            fragment = "";
+            var position = restoreOffset;
+            if (position <= 0) return;
             try
             {
                 await core.ExecuteScriptAsync($$"""
@@ -354,6 +356,7 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
                     """);
             }
             catch (Exception error) when (error is InvalidOperationException or COMException) { }
+            finally { if (current == document) restoreOffset = 0; }
         };
         core.NewWindowRequested += (_, args) =>
         {
@@ -370,7 +373,7 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
         _ = Dispatcher.BeginInvoke(() =>
         {
             if (disposed) return;
-            if (target.Scheme == "mailto") owner.FollowEmailLink(target, tab.Private);
+            if (target.Scheme == "mailto") owner.FollowEmailLink(target.OriginalString, tab);
             else if (MarkdownDocument.IsLink(target)) owner.OpenTab(target.AbsoluteUri, isPrivate: tab.Private);
         });
     }

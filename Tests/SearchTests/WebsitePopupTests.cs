@@ -91,11 +91,19 @@ internal static partial class SmokeTest
                 "Closing the popup refuses a pending question exactly once.");
             popup = null;
             window.Activate();
+            prefs.PopupWindows = false;
             window.OpenSettings();
             await Idle(window, token);
             var settings = VisualChildren(window).OfType<WpfSettings>().Single();
-            settings.SwitchTo("Tabs");
-            await Idle(window, token);
+            var find = VisualChildren(settings).OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Find a setting");
+            find.Text = "tabs.popupWindows";
+            await WaitForSettingsSearch(window, settings, find.Text, token);
+            var earlier = VisualChildren(settings).OfType<CheckBox>().Single(box =>
+                AutomationProperties.GetAutomationId(box) == "earlier.tabs.popupWindows");
+            Check(earlier.IsChecked == false, "A saved opt-out for sized pop-ups is retained.");
+            earlier.IsChecked = true;
+            earlier.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Check(prefs.PopupWindows, "An earlier opt-out can be restored in Settings.");
             void TurnOff(string name)
             {
                 var button = VisualChildren(settings).OfType<CheckBox>().Single(box => AutomationProperties.GetName(box) == name);
@@ -103,7 +111,7 @@ internal static partial class SmokeTest
                 button.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
             }
             TurnOff("Open sized pop-ups in small windows");
-            Check(!prefs.PopupWindows, "The Tabs switch disables sized pop-up windows.");
+            Check(!prefs.PopupWindows, "The earlier choice can disable sized pop-up windows again.");
             settings.SwitchTo("Privacy");
             await Idle(window, token);
             TurnOff("Let sites ask to send notifications");

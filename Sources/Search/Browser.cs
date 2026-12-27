@@ -46,6 +46,8 @@ internal sealed partial class BrowserWindow : Window
     private bool fullScreen;
     private bool little;
     private bool forceClose;
+    private bool savingSignInsOnClose;
+    private bool finishingSignInClose;
     private bool hiddenRevealed;
     private TextBox? address;
     private bool addressFloating;
@@ -61,8 +63,11 @@ internal sealed partial class BrowserWindow : Window
     internal BrowserWindow(App app, WindowSession session)
     {
         this.app = app;
-        browser = new Browser(session, Prefs);
+        browser = new Browser(session, Prefs, app.Library);
         browser.Restore(resetPins: !session.MovingTab);
+        browser.SharedPinsChanged += (profile, localSpace, returning) =>
+            app.SharedPinsChanged(this, profile, localSpace, returning);
+        browser.SharedPinRemoved += ReleasePage;
         browser.SharedPinUsesStore = (space, tab) => !web.TryGetValue(tab.Id, out var page) ||
             page.RuntimeProfile == space.SignInStore(App.ProfileName(space.Profile));
         browser.SharedPinDisplaced += SleepDisplacedSharedPin;
@@ -119,7 +124,9 @@ internal sealed partial class BrowserWindow : Window
         };
         PreviewMouseDown += (_, args) => { if (!OnTileControl(args.OriginalSource)) HideHoverCards(); };
         LocationChanged += (_, _) => HideHoverCards();
+        AttachColumnMenu(sidebar, strip: false);
         stageSurface.Children.Add(stage);
+        page.SizeChanged += (_, args) => { if (args.WidthChanged) SizeExtensionPanel(); };
         stage.SizeChanged += (_, args) =>
         {
             if (args.WidthChanged && !CancelSplitResize()) RefreshSplitStage();
@@ -162,6 +169,7 @@ internal sealed partial class BrowserWindow : Window
             app.Dirty();
         };
         SizeChanged += (_, _) => app.Dirty();
+        TextInput += TypeInHomeField;
         PreviewKeyDown += (_, args) =>
         {
             UpdateHints(Keyboard.Modifiers);
@@ -219,6 +227,11 @@ internal sealed partial class BrowserWindow : Window
 
     private void OnClosing(object? sender, CancelEventArgs args)
     {
+        if (savingSignInsOnClose && !app.IsExiting && !discardingProfile)
+        {
+            args.Cancel = true;
+            return;
+        }
         ActivePage?.CancelPermission();
         peek?.CancelPermission();
         if (!PrivateWindow && !Transient && !AllowExit && Prefs.CloseButton == WindowAction.MinimizeToTray)
@@ -228,17 +241,41 @@ internal sealed partial class BrowserWindow : Window
             Hide();
             return;
         }
-        if (!app.IsExiting && !app.IsClosingOneWindowMember(this) && (!ConfirmDocuments() || !app.ConfirmOneWindowClose(this)))
+        if (!finishingSignInClose && !app.IsExiting && !app.IsClosingOneWindowMember(this) &&
+            (!ConfirmDocuments() || !app.ConfirmOneWindowClose(this)))
         {
             forceClose = false;
             args.Cancel = true;
         }
-        if (!args.Cancel) HandOffLiveTwins();
+        if (args.Cancel || discardingProfile) return;
+        if (!finishingSignInClose && app.SavesSessionSignInsOnClose(this))
+        {
+            args.Cancel = true;
+            savingSignInsOnClose = true;
+            var wasEnabled = IsEnabled;
+            SetCurrentValue(IsEnabledProperty, false);
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
+            {
+                await app.SaveSessionSignIns(all: true, only: this);
+                savingSignInsOnClose = false;
+                if (closed || app.IsExiting) return;
+                finishingSignInClose = true;
+                try { Close(); }
+                finally
+                {
+                    finishingSignInClose = false;
+                    if (!closed) SetCurrentValue(IsEnabledProperty, wasEnabled);
+                }
+            });
+            return;
+        }
+        HandOffLiveTwins();
     }
 
     private void OnClosed(object? sender, EventArgs args)
     {
         closed = true;
+        pendingWindowTitle?.Stop();
         System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage -= SettingsSwitcherMessage;
         RefreshLoadingLine();
         RemoveCaptivePortalBar();
@@ -261,6 +298,7 @@ internal sealed partial class BrowserWindow : Window
         feedTimer.Stop();
         feedRequests.Cancel();
         feedRequests.Dispose();
+        searchRequests.Dispose();
         statusTimer.Stop();
         downloadPulse.Stop();
         app.Fetches.Changed -= DownloadsChanged;
@@ -289,6 +327,7 @@ internal sealed partial class BrowserWindow : Window
         if (!Prefs.EnableLocalAutomation) CancelLocalAutomation();
         RefreshDeveloperLite();
         foreach (var target in web.Values) target.ApplyPreferences();
+        websitePanel?.RefreshPasswordSaving();
         foreach (var document in documents.Values) document.UpdateAppearance();
         foreach (var target in peekStacks.Values.SelectMany(stack => stack)) target.ApplyPreferences();
         if (peek != null) DetachPeek();
@@ -333,21 +372,26 @@ internal sealed partial class BrowserWindow : Window
         statusTimer.Start();
     }
 
-    internal Tab OpenTab(string url = Address.Blank, bool isPrivate = false, bool focus = false, bool foreground = true, Uri? guess = null)
+    internal Tab OpenTab(string url = Address.Blank, bool isPrivate = false, bool focus = false, bool foreground = true,
+        Uri? guess = null, Guid? privateStoreId = null, bool typed = false)
     {
         if (WebsitePopup)
-            return app.RegularWindow(CurrentProfile).OpenTab(url, isPrivate || PrivateWindow, focus, foreground, guess);
+            return app.RegularWindow(CurrentProfile).OpenTab(url, isPrivate || PrivateWindow, focus, foreground, guess, privateStoreId, typed);
         if (url == Address.Settings) return OpenSettingsTab();
         if (url == Address.Downloads) return OpenDownloadsTab();
         if (url == Address.History) return OpenHistoryTab();
+        if (url == Address.Bookmarks) return OpenBookmarksTab();
+        if (url == Address.Passwords) return OpenPasswordsTab();
         var previous = Active;
         isPrivate |= PrivateWindow || focus && Prefs.NewTabsPrivate;
         var carry = focus && isPrivate && previous is { Url: not Address.Blank } ? WordsToCarry() ?? "" : "";
         if (foreground) DismissOverlay();
         if (isPrivate && !PrivateWindow && Prefs.PrivateTabsInSeparateWindow)
-            return app.OpenPrivateWindow(CurrentProfile, url, focus, carry).Active!;
+            return app.OpenPrivateWindow(CurrentProfile, url, focus, carry, privateStoreId: privateStoreId).Active!;
         var tab = focus && foreground ? browser.LaunchTab(url, isPrivate) : browser.Open(url, isPrivate, foreground);
+        if (tab.Private && privateStoreId.HasValue) tab.PrivateStoreId = privateStoreId;
         if (guess != null) MarkHTTPSGuess(tab, guess);
+        SetTypedAddress(tab, url, typed);
         if (previous != null && !browser.Space.Tabs.Contains(previous) && web.Remove(previous.Id, out var idle)) idle.Dispose();
         if (carry.Length > 0 && tab.Url == Address.Blank) tab.Draft = carry;
         if (MarkdownFileName(url) is { } name) tab.Title = name;
@@ -441,6 +485,42 @@ internal sealed partial class BrowserWindow : Window
         return target;
     }
 
+    private readonly CrashCount processFailures = new();
+
+    // WebView2 reports one process loss on every controller. Mark all affected
+    // views immediately, then release them outside the COM callback. A new
+    // controller can use the same environment and the same profile.
+    internal void BrowserProcessLost(uint process)
+    {
+        if (closed || app.IsExiting || process == 0) return;
+        var pages = web.Values.Concat(peekStacks.Values.SelectMany(stack => stack))
+            .Where(page => !page.ProcessLost && page.BrowserProcess == process).ToArray();
+        if (pages.Length == 0) return;
+        foreach (var target in pages) target.MarkProcessLost();
+        var retry = processFailures.Another(DateTimeOffset.UtcNow);
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (closed || app.IsExiting) return;
+            searchRequests.Reset();
+            foreach (var profile in settingsProfiles.Keys.ToArray()) _ = ReleaseProfileSettings(profile);
+            if (movie?.Page.ProcessLost == true) LandVideo();
+            foreach (var (id, stack) in peekStacks.ToArray())
+                if (stack.Any(target => target.ProcessLost)) CloseStack(id);
+            foreach (var target in pages)
+            {
+                var tab = target.Tab;
+                if (web.GetValueOrDefault(tab.Id) != target) continue;
+                web.Remove(tab.Id);
+                target.Dispose();
+                tab.Suspended = false;
+                // Background tabs stay dormant until selected. A crash loop
+                // requires explicit input even for visible split panes.
+                if (!retry && browser.Space.Panes.Contains(tab.Id)) GetPage(tab).WaitForReload();
+            }
+            Draw();
+        });
+    }
+
     private TabPage? ActivePage => Active is { } tab && web.TryGetValue(tab.Id, out var target) ? target : null;
     internal LocalMarkdownView? CurrentMarkdown => Active is { } tab ? documents.GetValueOrDefault(tab.Id) : null;
 
@@ -509,6 +589,7 @@ internal sealed partial class BrowserWindow : Window
         CancelPageCapture();
         ActivePage?.ReleasePointer();
         ActivePage?.CancelPermission();
+        if (Active is { } previous && passwordViews.TryGetValue(previous, out var passwords)) passwords.Conceal();
         browser.Select(tab);
         if (soloSplitPane != null) RefreshSplitStage();
         SyncFloatingVideo();
@@ -519,23 +600,26 @@ internal sealed partial class BrowserWindow : Window
         app.Dirty();
     }
 
-    internal void Navigate(string url, Uri? guess = null)
+    internal void Navigate(string url, Uri? guess = null, bool typed = false)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var target) || !Address.IsPage(target)) return;
         if (target.AbsoluteUri == Address.Settings) { OpenSettings(); return; }
         if (target.AbsoluteUri == Address.Downloads) { OpenDownloadsTab(); return; }
         if (target.AbsoluteUri == Address.History) { ShowLibrary(LibraryPage.History); return; }
-        if (Address.IsInternal(Active?.Url)) { OpenTab(target.AbsoluteUri, guess: guess); return; }
+        if (target.AbsoluteUri == Address.Bookmarks) { ShowLibrary(LibraryPage.Bookmarks); return; }
+        if (target.AbsoluteUri == Address.Passwords) { OpenPasswords(); return; }
+        if (Address.IsInternal(Active?.Url)) { OpenTab(Address.ForCopy(target), guess: guess, typed: typed); return; }
         if (Active is { } current && NavigateMarkdown(current, target)) return;
         DismissOverlay();
         var tab = Active ?? browser.Open();
         TakeLiveTwin(tab);
         if (guess != null) MarkHTTPSGuess(tab, guess);
         tab.Draft = "";
-        tab.Url = Address.WithoutCredentials(target).AbsoluteUri;
+        tab.Url = Address.ForCopy(target);
         tab.Title = MarkdownFileName(tab.Url);
+        SetTypedAddress(tab, tab.Url, typed);
         Draw();
-        if (ActivePage is { } engine) engine.Navigate(Address.WithoutCredentials(target));
+        if (ActivePage is { } engine) engine.Navigate(Address.WithoutCredentials(target), typed);
         app.Dirty();
     }
 
@@ -555,7 +639,8 @@ internal sealed partial class BrowserWindow : Window
         });
     }
 
-    private bool EditingChrome => nameEditor != null || address?.IsKeyboardFocusWithin == true ||
+    private bool EditingChrome => nameEditor != null || spaceCreationCard?.IsKeyboardFocusWithin == true ||
+        bookmarkRowEditor?.IsKeyboardFocusWithin == true || address?.IsKeyboardFocusWithin == true ||
         findBox?.IsKeyboardFocusWithin == true || overlay.Visibility == Visibility.Visible;
 
     internal void PageChanged(TabPage target)
@@ -584,11 +669,32 @@ internal sealed partial class BrowserWindow : Window
         app.Dirty();
     }
 
-    internal void RecordVisit(TabPage target)
+    // A background tab may get its WebView2 controller only when selected.
+    private static readonly ConditionalWeakTable<Tab, TypedAddressNavigation.Submission> typedAddresses = new();
+
+    private void SetTypedAddress(Tab tab, string url, bool typed)
+    {
+        if (typed && Prefs.SaveHistory && !Transient && !tab.Private && History.Kept(url) is { } address)
+            typedAddresses.AddOrUpdate(tab, new(address, DateTimeOffset.UtcNow));
+        else
+            typedAddresses.Remove(tab);
+    }
+
+    internal static TypedAddressNavigation.Submission? TakeTypedAddress(Tab tab, Uri target, bool typed = true)
+    {
+        typedAddresses.TryGetValue(tab, out var submission);
+        typedAddresses.Remove(tab);
+        return typed && submission?.Address == target ? submission : null;
+    }
+
+    internal void RecordVisit(TabPage target, Uri? typedAddress)
     {
         if (Prefs.SaveHistory && !target.IsPeek && !target.Tab.Private &&
             browser.Session.Spaces.Find(space => space.Tabs.Contains(target.Tab)) is { } space)
-            app.VisitLibrary(space).Record(target.Tab);
+        {
+            if (typedAddress != null && Prefs.StripTracking) typedAddress = Shield.RemoveClickIdentifiers(typedAddress);
+            app.VisitLibrary(space).Record(target.Tab, typedAddress: typedAddress);
+        }
         if (findTerm is not null && target == (peek ?? ActivePage)) _ = FindText();
         app.Dirty();
     }
@@ -622,6 +728,11 @@ internal sealed partial class BrowserWindow : Window
         DismissOverlay();
         ReleaseFind();
         if (keepPin) browser.PutDownPin(tab);
+        else if (deletePin && tab.SharedPinId != null && Library.SharedPins.Find(pin => pin.Key == tab.SharedPinKey) is { } shared)
+        {
+            browser.TakeSharedPinOut(shared, keepHere: false);
+            foreach (var member in candidates.Reverse()) browser.CloseOne(member);
+        }
         else if (deletePin && tab.Pinned) browser.DeletePin(tab);
         else browser.CloseOne(tab, remember, goingBack);
         foreach (var item in candidates) ReleasePage(item);
@@ -638,8 +749,7 @@ internal sealed partial class BrowserWindow : Window
     private void UpdateTitle()
     {
         RefreshPaneToolbars();
-        var tab = Active;
-        Title = tab?.Url is null or Address.Blank ? "Search" : $"{tab.Label} — Search";
+        RefreshWindowName();
         RefreshLoadingLine();
     }
 
@@ -719,6 +829,7 @@ internal sealed partial class BrowserWindow : Window
 
         protected override void OnRender(DrawingContext drawing)
         {
+            if (Fraction <= 0) return;
             var inset = CornerInset;
             drawing.DrawRectangle(Background, null, new Rect(inset, 0, (ActualWidth - 2 * inset) * Fraction, ActualHeight));
         }
@@ -745,6 +856,7 @@ internal sealed partial class BrowserWindow : Window
         DrawChrome();
         RenderPanes();
         UpdateTitle();
+        RefreshSpaceAnnouncement();
     }
 
     private void RenderPanes()
@@ -781,6 +893,8 @@ internal sealed partial class BrowserWindow : Window
                     Address.Settings => SettingsView(tab),
                     Address.Downloads => DownloadsTabView(),
                     Address.History => HistoryTabView(tab),
+                    Address.Bookmarks => BookmarksTabView(tab),
+                    Address.Passwords => PasswordsTabView(tab),
                     Address.Blank when !web.ContainsKey(tab.Id) => MakeHome(tab),
                     _ => MarkdownSurface(tab) ?? GetPage(tab).View
                 };

@@ -18,8 +18,11 @@ public enum GlassStyle { Frosted, Liquid }
 
 public sealed partial class Preferences
 {
+    [System.Text.Json.Serialization.JsonPropertyName("profiles.extensions")]
+    public bool ProfileExtensions { get; set; }
+
     // The setup is shared by Settings tabs. Undo belongs to this run, never to the saved profile.
-    private sealed record ArcSetup(TabLayout Layout, SidebarState Sidebar, bool Right, bool Narrow,
+    private sealed record ArcSetup(TabLayout Layout, SidebarState Sidebar, bool Right, bool Narrow, bool Turned,
         bool Spaces, bool Rows, bool Home, bool Peek, bool Floating, int Lifetime,
         bool Leave, bool Away, bool Swipe, bool Links, LinkPeekKey Modifier);
     private ArcSetup? beforeArc;
@@ -31,15 +34,13 @@ public sealed partial class Preferences
 
     public IReadOnlyList<string> SetUpLikeArc()
     {
-        var was = new ArcSetup(Layout, Sidebar, SidebarOnRight, Narrowed, UsesSpaces, ListPins,
+        var was = new ArcSetup(Layout, Sidebar, SidebarOnRight, Narrowed, IconsTurnedByFold, UsesSpaces, ListPins,
             PinsGoHome, PinsPeek, FloatingNewTab, CloseAfterHours, FloatsOnLeave, FloatsAway,
             SwipeBackCloses, PeekLinks, PeekModifier);
         var changes = new List<string>();
         if (!LeftColumn)
         {
-            Layout = TabLayout.Sidebar;
-            Sidebar = SidebarState.Full;
-            SidebarOnRight = Narrowed = false;
+            ChooseTabPlacement(TabLayout.Sidebar, SidebarState.Full, right: false);
             changes.Add("tabs on the left");
         }
         if (!UsesSpaces) { UsesSpaces = true; changes.Add("Spaces"); }
@@ -62,7 +63,7 @@ public sealed partial class Preferences
     public bool UndoArc()
     {
         if (beforeArc is not { } was || !LooksLikeArc()) return false;
-        (Layout, Sidebar, SidebarOnRight, Narrowed) = (was.Layout, was.Sidebar, was.Right, was.Narrow);
+        (Layout, Sidebar, SidebarOnRight, Narrowed, IconsTurnedByFold) = (was.Layout, was.Sidebar, was.Right, was.Narrow, was.Turned);
         (UsesSpaces, ListPins, PinsGoHome, PinsPeek) = (was.Spaces, was.Rows, was.Home, was.Peek);
         (FloatingNewTab, CloseAfterHours, FloatsOnLeave, FloatsAway) = (was.Floating, was.Lifetime, was.Leave, was.Away);
         (SwipeBackCloses, PeekLinks, PeekModifier) = (was.Swipe, was.Links, was.Modifier);
@@ -102,7 +103,13 @@ public sealed partial class Preferences
         get => GlassStyle == GlassStyle.Liquid ? "liquid" : "frosted";
         set => GlassStyle = string.Equals(value, "liquid", StringComparison.OrdinalIgnoreCase) ? GlassStyle.Liquid : GlassStyle.Frosted;
     }
-    public TabLayout Layout { get; set; }
+    private TabLayout? layout;
+    internal bool HasTabLayout => layout.HasValue;
+    public TabLayout Layout
+    {
+        get => layout ?? TabLayout.Sidebar;
+        set => layout = value;
+    }
     public SidebarState Sidebar { get; set; }
     public double SidebarWidth { get; set; } = Metrics.side;
     public bool NarrowsToIcons { get; set; } = true;
@@ -144,6 +151,7 @@ public sealed partial class Preferences
     {
         var (narrow, width) = SideBar.held(wanted, NarrowsToIcons);
         Sidebar = SidebarState.Full;
+        IconsTurnedByFold = false;
         Narrowed = narrow;
         if (width.HasValue) SidebarWidth = width.Value;
     }
@@ -155,7 +163,35 @@ public sealed partial class Preferences
     public bool CompactTabStrip { get; set; }
     public bool ShowGroupColourBelowTabs { get; set; }
     public bool HideSidebarUntilHover { get; set; }
-    public bool FoldToIcons { get; set; }
+    private bool foldToIcons;
+    public bool FoldToIcons
+    {
+        get => foldToIcons;
+        set
+        {
+            if (foldToIcons && !value && IconsTurnedByFold)
+            {
+                if (Sidebar != SidebarState.Hidden) TurnSidebarIcons();
+                else IconsTurnedByFold = false;
+            }
+            foldToIcons = value;
+        }
+    }
+    public bool IconsTurnedByFold { get; set; }
+
+    public void TurnSidebarIcons()
+    {
+        Sidebar = Sidebar == SidebarState.Icons ? SidebarState.Full : SidebarState.Icons;
+        IconsTurnedByFold = !IconsTurnedByFold;
+    }
+
+    public void ChooseTabPlacement(TabLayout placement, SidebarState sidebar, bool right)
+    {
+        Layout = placement;
+        Sidebar = sidebar;
+        SidebarOnRight = right;
+        Narrowed = IconsTurnedByFold = false;
+    }
     public bool SaysOpenedBehind { get; set; } = true;
     public bool FoldStaysPut { get; set; }
     public bool FloatingColumn { get; set; }
@@ -180,7 +216,11 @@ public sealed partial class Preferences
     public bool HideProfileButton { get; set; }
     public bool ButtonsAtTop { get; set; }
     public bool PageCard { get; set; } = true;
-    public bool SiteIcons { get; set; } = true;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SiteIcons { get => SiteIconsChoice ?? true; set => SiteIconsChoice = value; }
+    [System.Text.Json.Serialization.JsonPropertyName("SiteIcons")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SiteIconsChoice { get; set; }
     public bool RoomyTabs { get; set; }
     public bool RoomySquares { get; set; } = true;
     public PinCorner PinCorner { get; set; } = PinCorner.Rounded;
@@ -192,7 +232,8 @@ public sealed partial class Preferences
     public bool PinPreviews { get; set; } = true;
     public bool TabPreviews { get; set; }
     public bool ShowPinCounts { get; set; } = true;
-    public bool Previews(Tab tab) => PinPreviews && (tab.IsPin || TabPreviews && Layout == TabLayout.Sidebar);
+    public bool Previews(Tab tab, bool fromFolder = false) => PinPreviews &&
+        (fromFolder || Layout == TabLayout.Sidebar) && (tab.IsPin || TabPreviews);
     public bool PinFolderKeepsOpen { get; set; }
     public bool PinCrossDeletes { get; set; }
     public bool DimWaitingPins { get; set; }
@@ -347,9 +388,35 @@ public sealed partial class Preferences
     public bool HomeThemeBehindSidebar { get; set; }
     public SearchEngine Engine { get; set; } = SearchEngine.BuiltIn[0];
     public SearchEngine? AlternateSearchEngine { get; set; }
+    public SearchEngine? SavedCustomEngine { get; set; }
+    public SearchEngine? SavedCustomAlternateEngine { get; set; }
     public bool SearchSuggestions { get; set; }
+    public bool SearchesSites { get; set; } = true;
+
+    public SearchEngine CustomEngine(bool alternate = false)
+    {
+        var selected = alternate ? AlternateSearchEngine : Engine;
+        return selected?.IsCustom() == true ? selected :
+            (alternate ? SavedCustomAlternateEngine : SavedCustomEngine) ?? SearchEngine.NewCustom();
+    }
+
+    public void ChooseSearchEngine(SearchEngine engine)
+    {
+        if (engine.IsCustom()) SavedCustomEngine = engine;
+        else if (Engine?.IsCustom() == true) SavedCustomEngine = Engine;
+        Engine = engine;
+    }
+
+    public void ChooseAlternateSearchEngine(SearchEngine? engine)
+    {
+        if (engine?.IsCustom() == true) SavedCustomAlternateEngine = engine;
+        else if (AlternateSearchEngine?.IsCustom() == true) SavedCustomAlternateEngine = AlternateSearchEngine;
+        AlternateSearchEngine = engine;
+    }
+
     public bool AddressBarCommands { get; set; } = true;
     public bool Shield { get; set; } = true;
+    public bool YouTubeAdFreeRequests { get; set; } = true;
     public List<string> PausedShieldSites { get; set; } = [];
     public bool UsesCustomFilters { get; set; }
     public string CustomFilters { get; set; } = "";
@@ -363,9 +430,40 @@ public sealed partial class Preferences
     public bool GlobalPrivacyControl { get; set; } = true;
     [System.Text.Json.Serialization.JsonPropertyName("sites.keep")] public bool KeepsSignIns { get; set; } = true;
     public bool SaveHistory { get; set; } = true;
-    public bool SavePasswords { get; set; }
+    private bool savePasswords = true;
+    public bool SavePasswords
+    {
+        get => savePasswords;
+        set
+        {
+            if (savePasswords == value) return;
+            savePasswords = value;
+            PasswordGenerationRevision++;
+        }
+    }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long PasswordGenerationRevision { get; private set; }
     [System.Text.Json.Serialization.JsonPropertyName(MessageCodeTarget.Key)]
     public bool OffersMessageCodes { get; set; }
+    private bool fillsPasswords = true;
+    [System.Text.Json.Serialization.JsonPropertyName("passwords.fill")]
+    public bool FillsPasswords
+    {
+        get => fillsPasswords;
+        set
+        {
+            if (fillsPasswords == value) return;
+            fillsPasswords = value;
+            PasswordFillRevision++;
+            if (!value) PasswordProofDisabled?.Invoke();
+        }
+    }
+
+    // An in-flight account choice cannot be revived by turning filling back on.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long PasswordFillRevision { get; private set; }
+
     private bool provePasswordFill;
     public static event Action? PasswordProofDisabled;
     [System.Text.Json.Serialization.JsonPropertyName("passwords.fill.prove")]
@@ -378,6 +476,19 @@ public sealed partial class Preferences
             provePasswordFill = value;
             if (!value) PasswordProofDisabled?.Invoke();
         }
+    }
+    private bool fillsSavedAddresses;
+
+    // Disabling a source retires any offer already displayed, even if the
+    // user switches it back on before the pending choice returns.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long AddressFillRevision { get; private set; }
+
+    [System.Text.Json.Serialization.JsonPropertyName("cards.fill")]
+    public bool FillsSavedAddresses
+    {
+        get => fillsSavedAddresses;
+        set { if (fillsSavedAddresses != value) { fillsSavedAddresses = value; AddressFillRevision++; } }
     }
     public bool NativeAutofill { get; set; }
     public bool DarkenPages { get; set; }
@@ -415,7 +526,12 @@ public sealed partial class Preferences
     // Profiles created before Welcome already chose their settings.
     public bool Welcomed { get; set; } = true;
     public string SettingsPage { get; set; } = "General";
-    public static Preferences FreshInstall() => new() { OpenLinksInLittle = true, Welcomed = false };
+    public static Preferences FreshInstall() => new() { OpenLinksInLittle = true, Welcomed = false, DeveloperToolsLite = false };
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.dock")] public InspectorDock DeveloperDock { get; set; } = InspectorDock.Bottom;
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.dock.width")] public double DeveloperDockWidth { get; set; } = InspectorLayout.DefaultExtent(InspectorDock.Right);
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.dock.height")] public double DeveloperDockHeight { get; set; } = InspectorLayout.DefaultExtent(InspectorDock.Bottom);
     public bool EnableDeveloperTools { get; set; } = true;
+    // Older Windows profiles already had the built-in Lite tools available.
+    [System.Text.Json.Serialization.JsonPropertyName("devtools.lite")] public bool DeveloperToolsLite { get; set; } = true;
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.Ordinal);
 }

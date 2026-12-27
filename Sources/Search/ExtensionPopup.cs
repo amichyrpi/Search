@@ -4,17 +4,20 @@ namespace Search.Core;
 
 public sealed partial record ExtensionEntry(string Name, string? Popup, string? Panel, string? Options)
 {
+    private static readonly JsonDocumentOptions ManifestOptions = new()
+    {
+        AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip, MaxDepth = 64
+    };
+
     public bool Pinned { get; set; }
     public bool Enabled { get; set; } = true;
+    public string? Version { get; init; }
     public string? ActionTitle { get; init; }
     public PopupSize? Size { get; set; }
 
     public static ExtensionEntry Read(string title, string manifest)
     {
-        using var doc = JsonDocument.Parse(manifest, new JsonDocumentOptions
-        {
-            AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip, MaxDepth = 64
-        });
+        using var doc = JsonDocument.Parse(manifest, ManifestOptions);
         var root = doc.RootElement;
         string? Value(string name, string? key = null)
         {
@@ -29,9 +32,43 @@ public sealed partial record ExtensionEntry(string Name, string? Popup, string? 
             ?? Value("page_action", "default_title");
         return new ExtensionEntry(Address.Clean(title), popup, panel, Value("options_ui", "page") ?? Value("options_page"))
         {
+            Version = Value("version") is { } version ? Address.Clean(version) : null,
             ActionTitle = actionTitle != null ? Address.Clean(actionTitle) : null,
             SiteAccess = ExtensionSiteAccess.Read(root)
         };
+    }
+
+    public static string[] IconPaths(string manifest, int pixels = 32, bool actionArtwork = true)
+    {
+        using var doc = JsonDocument.Parse(manifest, ManifestOptions);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) return [];
+        var root = doc.RootElement;
+        var paths = new List<string>();
+        if (actionArtwork)
+            foreach (var key in new[] { "action", "browser_action", "page_action" })
+                if (root.TryGetProperty(key, out var action) && action.ValueKind == JsonValueKind.Object &&
+                    action.TryGetProperty("default_icon", out var icon)) Add(icon);
+        if (root.TryGetProperty("icons", out var icons)) Add(icons);
+        return paths.Distinct(StringComparer.Ordinal).ToArray();
+
+        void Add(JsonElement icon)
+        {
+            if (icon.ValueKind == JsonValueKind.String) paths.Add(icon.GetString()!);
+            if (icon.ValueKind != JsonValueKind.Object) return;
+            paths.AddRange(icon.EnumerateObject().Where(item => item.Value.ValueKind == JsonValueKind.String)
+                .Select(item => (Size: int.TryParse(item.Name, out var size) ? size : 0, Path: item.Value.GetString()!))
+                .Where(item => item.Size > 0).OrderBy(item => item.Size < pixels)
+                .ThenBy(item => item.Size < pixels ? -item.Size : item.Size)
+                .Select(item => item.Path));
+        }
+    }
+
+    public static string[]? IconParts(string path)
+    {
+        if (path.Length is 0 or > 4096 || path.StartsWith("//", StringComparison.Ordinal)) return null;
+        var parts = path.TrimStart('/').Split('/');
+        return parts.Any(part => part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ') ||
+            part.Any(c => char.IsControl(c) || "\\:*?\"<>|".Contains(c))) ? null : parts;
     }
 
     public static Uri? Page(string id, string? path)
@@ -55,4 +92,38 @@ public sealed record PopupSize(double Width, double Height)
     public static PopupSize? Bounded(double width, double height) =>
         !double.IsFinite(width) || !double.IsFinite(height) ? null :
             new PopupSize(Math.Clamp(Math.Ceiling(width), 25, 800), Math.Clamp(Math.Ceiling(height), 25, 600));
+}
+
+public enum ExtensionCardEdge { Below, Left, Right }
+
+public static class ExtensionCardPlacement
+{
+    public static (double X, double Y) At(double windowWidth, double windowHeight, double width, double height,
+        ExtensionCell? anchor, ExtensionCardEdge edge)
+    {
+        const double inset = 5;
+        const double gap = 4;
+        var maxX = Math.Max(inset, windowWidth - width - inset);
+        var maxY = Math.Max(inset, windowHeight - height - inset);
+        if (anchor is not { } cell) return (Math.Max(inset, (windowWidth - width) / 2), Math.Min(33, maxY));
+
+        var y = cell.Bottom + gap;
+        var x = cell.X;
+        switch (edge)
+        {
+            case ExtensionCardEdge.Below:
+                var above = cell.Y - height - gap;
+                if (y > maxY && above >= inset) y = above;
+                break;
+            default:
+                var left = cell.X - width - gap;
+                var right = cell.Right + gap;
+                x = edge == ExtensionCardEdge.Right
+                    ? right > maxX && left >= inset ? left : right
+                    : left < inset && right <= maxX ? right : left;
+                y = cell.Y + (cell.Height - height) / 2;
+                break;
+        }
+        return (Math.Clamp(x, inset, maxX), Math.Clamp(y, inset, maxY));
+    }
 }

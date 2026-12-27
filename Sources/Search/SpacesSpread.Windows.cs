@@ -17,6 +17,7 @@ internal sealed partial class BrowserWindow
     private double spreadHorizontalOffset;
     private readonly ScaleTransform spreadZoom = new();
     private SpreadDrag? spreadDrag;
+    internal Func<bool>? ConfirmMoveToSeparateSignInsForTest { get; set; }
 
     private sealed record SpreadDrag(Workspace Space, Tab? Tab = null, TabGroup? Group = null);
 
@@ -127,13 +128,12 @@ internal sealed partial class BrowserWindow
         if (!Prefs.SpacesSpreadPages) spreadPlace = SpreadPlace.Spaces;
 
         var right = Prefs.SidebarOnRight;
-        scene.Children.Clear();
+        KeepPageMounted(scene.Children, page);
         scene.ColumnDefinitions.Clear();
         scene.ColumnDefinitions.Add(new ColumnDefinition());
         scene.ColumnDefinitions.Add(new ColumnDefinition());
         Grid.SetColumn(page, right ? 0 : 1);
         Grid.SetColumn(spreadSurface, right ? 1 : 0);
-        scene.Children.Add(page);
         scene.Children.Add(spreadSurface);
         ResizeSpacesSpread();
 
@@ -320,10 +320,14 @@ internal sealed partial class BrowserWindow
         var go = Design.Button(heading, $"Go to {space.Name}", () => OpenFromSpread(space));
         go.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         go.Margin = new Thickness(0, 0, 0, 5);
-        go.ContextMenu = Design.Menu([
+        var commands = new List<(string, Action?)>
+        {
             ("Rename space…", () => RenameSpreadSpace(space)),
             ("Change space icon…", () => { if (IsSpreadSpace(space)) PickSpreadIcon(space, go); })
-        ]);
+        };
+        if (CanConvertSpaceToFolder(space))
+            commands.Add((SpaceToFolderTitle(space), () => AskFolderFromSpace(space)));
+        go.ContextMenu = Design.Menu(commands);
         BeginSpreadDrag(go, new SpreadDrag(space));
         DockPanel.SetDock(go, Dock.Top);
         layout.Children.Add(go);
@@ -332,9 +336,9 @@ internal sealed partial class BrowserWindow
         var tabs = space.Tabs.Where(tab => tab.Url != Address.Blank).ToArray();
         foreach (var pin in app.Library(space.Profile).SharedPins)
         {
-            var tab = browser.SharedTabInSpread(space, pin.Url);
+            var tab = browser.SharedTabInSpread(space, pin.Key);
             var button = SpreadTabButton(tab, tab?.Label ?? pin.Title,
-                space.Active?.SharedPinUrl == pin.Url, () => OpenFromSpread(space, pin: pin));
+                space.Active?.SharedPinKey == pin.Key, () => OpenFromSpread(space, pin: pin));
             rows.Children.Add(button);
         }
         foreach (var tab in tabs.Where(tab => tab.Pinned)) rows.Children.Add(MakeSpreadTab(space, tab));
@@ -479,7 +483,7 @@ internal sealed partial class BrowserWindow
             choices.Add(("Copy address", () => CopyAddress(tab.Url)));
             if (ShareAddress(tab) != null) choices.Add(("Share…", () => ShareTabs([tab])));
             choices.Add(("Copy clean address", () => CopyAddress(tab.Url, true)));
-            choices.Add(("Duplicate tab", () => { if (OpenFromSpread(space, tab)) OpenTab(tab.Url, tab.Private); }));
+            choices.Add(("Duplicate tab", () => { if (OpenFromSpread(space, tab)) _ = DuplicateTab(tab); }));
             if (!tab.IsPin && !tab.Private)
             {
                 choices.Add(("Pin tab", () => PinFromSpread(space, tab, false)));
@@ -501,29 +505,25 @@ internal sealed partial class BrowserWindow
         var menu = Design.Menu(choices);
         if (!tab.IsPin)
         {
-            var spaces = new MenuItem { Header = "Move to Space" };
-            foreach (var target in browser.Session.Spaces.Where(target => target != space && browser.CanMoveTabInSpread(space, tab, target)))
-                spaces.Items.Add(Command(target.Name, () => MoveFromSpread(new SpreadDrag(space, tab), target, null, null)));
-            if (spaces.HasItems) menu.Items.Insert(0, spaces);
+            var move = new SpreadDrag(space, tab);
+            if (SpaceMoveMenu("Move to Space", move, fromSpread: true, wholeSplit: false) is { } spaces)
+                menu.Items.Insert(0, spaces);
+            if (space.Splits.Any(split => split.Contains(tab.Id)) &&
+                SpaceMoveMenu("Move Split View to Space", move, fromSpread: true) is { } splitSpaces)
+                menu.Items.Insert(0, splitSpaces);
             var groups = new MenuItem { Header = "Move to Group" };
             foreach (var group in space.Groups.Where(group => !group.PinFolder && group.Id != tab.GroupId))
-                groups.Items.Add(Command(group.Name, () => MoveFromSpread(new SpreadDrag(space, tab), space, null, group)));
-            groups.Items.Add(Command("New Group", () =>
+                groups.Items.Add(SectionMenuItem(group.Name, () => MoveFromSpread(new SpreadDrag(space, tab), space, null, group)));
+            groups.Items.Add(SectionMenuItem("New Group", () =>
             {
                 if (browser.NewGroupInSpread(space) is { } group) MoveFromSpread(new SpreadDrag(space, tab), space, null, group);
             }));
             if (tab.GroupId != null)
-                groups.Items.Add(Command("Remove from Group", () => MoveFromSpread(new SpreadDrag(space, tab), space, null, null)));
+                groups.Items.Add(SectionMenuItem("Remove from Group", () => MoveFromSpread(new SpreadDrag(space, tab), space, null, null)));
             menu.Items.Insert(0, groups);
         }
+        AddSpaceRouteCommand(menu, space, tab);
         return menu;
-
-        static MenuItem Command(string label, Action run)
-        {
-            var item = new MenuItem { Header = label };
-            item.Click += (_, _) => run();
-            return item;
-        }
     }
 
     private bool IsSpreadSpace(Workspace space) => spreadSurface != null && browser.Session.Spaces.Contains(space);
@@ -535,7 +535,7 @@ internal sealed partial class BrowserWindow
         CloseSpacesSpread();
         var switched = space != browser.Space;
         if (switched) ChangeSpace(space, taking: tab);
-        if (pin != null) OpenSharedPin(pin);
+        if (pin != null) OpenSharedPin(pin, focusPane: true);
         else if (!switched && tab != null) Select(tab);
         (peek ?? ActivePage)?.FocusPage();
         return true;
@@ -622,43 +622,75 @@ internal sealed partial class BrowserWindow
             if (spreadDrag is not { } drag || !IsSpreadSpace(drag.Space) || !IsSpreadSpace(target) ||
                 !args.Data.GetDataPresent(SpreadDragFormat, autoConvert: false)) return false;
             if (drag.Tab is { } tab)
-                return tab != onto && (target != drag.Space || onto != null || group != null) &&
+                return (target != drag.Space || onto != null || group != null) &&
+                    (onto == null || !browser.SpreadMoveUnit(drag.Space, tab).Contains(onto)) &&
                     browser.CanMoveTabInSpread(drag.Space, tab, target);
-            if (drag.Group is { } carried) return drag.Space != target || group != null && carried != group;
+            if (drag.Group is { } carried) return (drag.Space != target || group != null && carried != group) &&
+                browser.CanMoveGroupInSpread(drag.Space, carried, target);
             return drag.Space != target && drag.Space.Profile == target.Profile;
         }
     }
 
     private void MoveFromSpread(SpreadDrag drag, Workspace target, Tab? onto, TabGroup? group)
     {
-        var source = drag.Space;
-        if (!IsSpreadSpace(source) || !IsSpreadSpace(target)) return;
-        var crossing = source != target;
-        var tabs = drag.Tab is { } tab ? [tab] : drag.Group is { } carried
-            ? source.Tabs.Where(item => item.GroupId == carried.Id).ToArray() : [];
-        if (crossing && tabs.Any(item => !browser.CanMoveTabInSpread(source, item, target))) return;
-        var newProfile = crossing && !source.SharesStore(target);
-        if (newProfile && (!tabs.All(CanCloseDocument) || tabs.Any(HasLivePage) && MessageBox.Show(this,
-            $"Moved pages reopen with the sign-ins of {target.Name}. Unsaved form entries may be lost. Move these pages?",
-            "Move to Space", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)) return;
+        if (!IsSpreadSpace(drag.Space) || !IsSpreadSpace(target)) return;
+        MoveSpaceRows(drag, target, group, onto, wholeSplit: true, follow: false);
+    }
 
-        var moved = drag.Tab != null ? browser.MoveTabInSpread(source, drag.Tab, target, group, onto) : drag.Group != null
+    private MenuItem? SpaceMoveMenu(string title, SpreadDrag drag, bool fromSpread = false, bool wholeSplit = true)
+    {
+        if (!Prefs.UsesSpaces || PrivateWindow) return null;
+        var source = drag.Space;
+        var menu = new MenuItem { Header = title };
+        foreach (var target in SpaceRows.Where(item => item != source && CanMoveSpaceRows(drag, item, wholeSplit)))
+            menu.Items.Add(SectionMenuItem(target.Name, () =>
+            {
+                if (!Prefs.UsesSpaces || (fromSpread ? !IsSpreadSpace(source) || !IsSpreadSpace(target) : source != browser.Space))
+                    return;
+                MoveSpaceRows(drag, target, null, null, wholeSplit, follow: !fromSpread && drag.Tab != null);
+            }));
+        return menu.HasItems ? menu : null;
+    }
+
+    private bool CanMoveSpaceRows(SpreadDrag drag, Workspace target, bool wholeSplit) =>
+        drag.Tab is { } tab ? browser.CanMoveTabInSpread(drag.Space, tab, target, wholeSplit) :
+        drag.Group is { } group && browser.CanMoveGroupInSpread(drag.Space, group, target);
+
+    private void MoveSpaceRows(SpreadDrag drag, Workspace target, TabGroup? group, Tab? onto, bool wholeSplit, bool follow)
+    {
+        var source = drag.Space;
+        var crossing = source != target;
+        var changesStore = crossing && !source.SharesStore(target);
+        if (crossing && (drag.Tab != null || drag.Group != null) && !CanMoveSpaceRows(drag, target, wholeSplit)) return;
+        var tabs = drag.Tab is { } tab ? browser.SpreadMoveUnit(source, tab, wholeSplit) : drag.Group is { } carried
+            ? source.Tabs.Where(item => item.GroupId == carried.Id).ToArray() : [];
+        if (changesStore && (!tabs.All(CanCloseDocument) || tabs.Any(HasLivePage) && !ConfirmMove())) return;
+
+        var activate = follow && crossing && source == browser.Space && source.Active is { } front && tabs.Contains(front) &&
+            (wholeSplit || source.Panes.Count == 1);
+        var moved = drag.Tab != null ? browser.MoveTabInSpread(source, drag.Tab, target, group, onto, wholeSplit, activate) : drag.Group != null
             ? browser.MoveGroupInSpread(source, drag.Group, target, group) : browser.MoveSpaceInSpread(source, target);
         if (!moved) return;
         if (crossing)
         {
             foreach (var item in tabs)
             {
-                if (newProfile)
+                if (changesStore)
                 {
                     ReleasePage(item);
                     item.Waiting = true;
-                    item.Zoom = null;
+                    item.Zoom = item.LegacyZoom = null;
                     item.ScrollX = item.ScrollY = 0;
                 }
                 else CloseStack(item.Id);
             }
         }
-        SpreadChanged();
+        if (activate) ChangeSpace(target);
+        else SpreadChanged();
+
+        bool ConfirmMove() => app.IsTest ? ConfirmMoveToSeparateSignInsForTest?.Invoke() == true :
+            MessageBox.Show(this,
+                $"Moved pages reopen with the sign-ins of {target.Name}. Unsaved form entries may be lost. Move these pages?",
+                "Move to Space", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 }
