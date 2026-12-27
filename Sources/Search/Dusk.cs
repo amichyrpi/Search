@@ -182,6 +182,14 @@ internal sealed partial class TabPage
         catch (Exception error) when (DuskError(error)) { }
     }
 
+    private void WatchDuskFrame(object? sender, CoreWebView2FrameCreatedEventArgs args)
+    {
+        var frame = args.Frame;
+        frame.FrameCreated += WatchDuskFrame;
+        frame.DOMContentLoaded += (_, _) => { if (DuskShown) UpdateDuskFrames(); };
+        frame.NavigationCompleted += (_, _) => { if (DuskShown) UpdateDuskFrames(); };
+    }
+
     private async void UpdateDuskFrames()
     {
         if (duskOptions == null || disposed) return;
@@ -258,7 +266,7 @@ internal sealed partial class TabPage
                           {{install}}
                           const engine = window.__officeDusk;
                           if (!engine) return;
-                          if (window !== top) { engine.top(config.on); return; }
+                          if (window !== top) { engine.top(config.on); return true; }
                           if ({{(again ? "true" : "false")}}) engine.again();
                           const state = () => { const {native,shown,mode} = engine.state(); return {native,shown,mode}; };
                           if (!config.on || state().native !== undefined) return state();
@@ -273,8 +281,19 @@ internal sealed partial class TabPage
                         duskContexts.Remove(key);
                         continue;
                     }
-                    if (child || !on || !reply.RootElement.GetProperty("result").TryGetProperty("value", out var state)) continue;
+                    if (!reply.RootElement.GetProperty("result").TryGetProperty("value", out var state))
+                    {
+                        // A context can predate the root element, or the iframe
+                        // can still be tiny. Do not cache an absent engine.
+                        if (on) duskContexts.Remove(key);
+                        continue;
+                    }
+                    if (child || !on) continue;
+                    var wasShown = DuskShown;
                     DuskShown = state.GetProperty("shown").GetBoolean();
+                    // A frame may have arrived after getFrameTree, while the
+                    // top document was measuring and before DuskShown was set.
+                    if (wasShown != DuskShown) UpdateDuskFrames();
                     DuskMode = state.GetProperty("mode").GetString() ?? "none";
                     if (state.TryGetProperty("native", out var native))
                     {

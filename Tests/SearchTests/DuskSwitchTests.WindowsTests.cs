@@ -68,6 +68,13 @@ internal static partial class SmokeTest
             await page.Execute("const f=document.createElement('iframe'); f.src='/dusk-light'; document.body.appendChild(f);");
             const string frame = "frames[0]?.getComputedStyle(frames[0].document.body).color";
             await Expect(true, frame + " === 'rgb(255, 255, 255)'", "A later light frame follows the top page.");
+            await page.Execute("frames[0].location.replace('/dusk-dark');");
+            await Expect(true, "frames[0]?.location.pathname === '/dusk-dark' && " +
+                "frames[0].getComputedStyle(frames[0].document.documentElement).backgroundColor === 'rgb(18, 18, 18)'",
+                "A naturally dark document in a reused frame stays dark.");
+            await page.Execute("frames[0].location.replace('/dusk-light?retry');");
+            await Expect(true, "frames[0]?.location.search === '?retry' && " + frame + " === 'rgb(255, 255, 255)'",
+                "The next light document in a reused frame gets its own engine.");
             Switch(pause: true);
             await Expect(false, black + " && " + frame + " === 'rgb(0, 0, 0)'", "Pause restores the page and its frames.");
             Check(app.DuskPaused && prefs.DarkenPages && prefs.DuskSites.Count == 0, "Pausing is temporary.");

@@ -191,7 +191,7 @@ internal sealed partial class TabPage : IDisposable
             ObserveZoom(core);
             core.NavigationStarting += NavigationStarting;
             core.NavigationCompleted += NavigationCompleted;
-            core.FrameNavigationCompleted += (_, _) => { if (DuskShown) UpdateDuskFrames(); };
+            core.FrameCreated += WatchDuskFrame;
             core.ContentLoading += (_, args) =>
             {
                 if (args.NavigationId == currentNavigationId && args.NavigationId != readingNavigation)
