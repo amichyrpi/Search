@@ -2,6 +2,10 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
+    internal const string SearchWebsite = "https://searchbrowser.app/";
+
+    internal void OpenSearchWebsite() => OpenTab(SearchWebsite, isPrivate: PrivateWindow || Active?.Private == true);
+
     internal void WriteFeedback()
     {
         var build = typeof(App).Assembly.GetName().Version ?? new Version(1, 0, 30, 0);

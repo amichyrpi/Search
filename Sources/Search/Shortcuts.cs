@@ -744,7 +744,15 @@ internal sealed partial class BrowserWindow
         if (name is not null) ApplyTabGroup(tab, name);
     }
 
-    private void ShowMainMenu(FrameworkElement anchor)
+    private void ShowMainMenu(FrameworkElement anchor) => Design.ShowMenu(anchor, BuildMainMenu(anchor));
+
+    private IEnumerable<(string, Action?)> LoginCommands()
+    {
+        if (Prefs.FillsPasswords) yield return ("Fill saved login", FillSavedLoginForCurrentTab);
+        yield return ("Manage saved logins for this site…", ManageSavedLoginForCurrentTab);
+    }
+
+    internal ContextMenu BuildMainMenu(FrameworkElement anchor)
     {
         var menu = Design.Menu([
             ("New tab", () => ExecuteCommand("newTab")),
@@ -763,9 +771,7 @@ internal sealed partial class BrowserWindow
             ("Site card", ShowSiteCard),
             ("Share…", ShareAddress(peek?.Tab ?? Active) != null ? () => ExecuteCommand("file.share") : null),
             .. (!PrivateWindow && !Transient && ActivePage is { Tab.Private: false, Source.Scheme: "https" }
-                ? new (string, Action?)[] {
-                    ("Fill saved login", Prefs.FillsPasswords ? FillSavedLoginForCurrentTab : null),
-                    ("Manage saved logins for this site…", ManageSavedLoginForCurrentTab) } : []),
+                ? LoginCommands() : []),
             ("Find on page", OpenFind),
             .. ReloadMenuCommands(CanReloadPages(), CanReloadPages(fromOrigin: true)),
             ("Reading mode", () => ExecuteCommand("reader")),
@@ -820,6 +826,7 @@ internal sealed partial class BrowserWindow
             ("Settings", OpenSettings),
             ("What's New…", OpenWhatsNew),
             ("Welcome…", ShowWelcome),
+            ("Search Website", OpenSearchWebsite),
             ("Send Feedback", WriteFeedback),
             ("Exit Search", app.ExitSearch)
         ]);
@@ -835,7 +842,7 @@ internal sealed partial class BrowserWindow
             }
             if (side.Items.Count > 0) menu.Items.Insert(3, side);
         }
-        Design.ShowMenu(anchor, menu);
+        return menu;
     }
 
     private void ShowProfiles(FrameworkElement anchor)

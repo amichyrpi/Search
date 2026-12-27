@@ -300,6 +300,7 @@ let package = Package(
                       "LinkChooserPanelTests.cs", "LinkChooserTests.cs",
                       "CapturePageTests.cs", "CaptureGeometryTests.cs",
                       "WebmailRoutingTests.cs", "WebmailTests.cs", "BrowserRegistrationTests.cs",
+                      "SearchWebsiteTests.WindowsTests.cs",
                       "WindowTitleTests.WindowsTests.cs", "CutShortTests.WindowsTests.cs",
                       "CompositionReturnTests.WindowsTests.cs", "PDFUnclipTests.WindowsTests.cs",
                       "FindStageTests.cs", "FindReturnTests.cs", "PageFindTests.cs",

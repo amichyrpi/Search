@@ -234,6 +234,7 @@ internal static partial class SmokeTest
             await ExerciseScrollbars(app, baseUrl, timeout.Token);
             await ExerciseTidyTitles(app, baseUrl, timeout.Token);
             await ExerciseWindowTitle(app, baseUrl, timeout.Token);
+            await ExerciseSearchWebsite(app, timeout.Token);
             await ExercisePullRequestStatus(app, timeout.Token);
             await ExerciseGestureSettings(app, timeout.Token);
             await ExerciseSwipe(app, baseUrl, timeout.Token);

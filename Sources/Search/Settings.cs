@@ -992,6 +992,7 @@ internal sealed partial class WpfSettings : UserControl
             case "About":
                 if (query.Length == 0) AddAboutHeader();
                 Section("Search", "\uE946");
+                Button("Search Website", "Open Search Website", browser.OpenSearchWebsite);
                 Button("Search for Windows", "Open project", () => App.OpenSystem("https://github.com/amichyrpi/Search"));
                 RenderWhatsNewAbout(query);
                 if (Found("Found something wrong? Send Feedback bug report"))
