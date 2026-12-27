@@ -227,9 +227,18 @@ internal static partial class SmokeTest
         prefs.CloseButton = WindowAction.MinimizeToTray;
         var window = app.OpenWindow(new WindowSession { Spaces = [new Workspace
             { Profile = "Profile-" + Guid.NewGuid().ToString("N") }] }, show: false);
+        // The full suite keeps a browser open between fixtures. Move those windows
+        // out of the way only after our own window is visible, to avoid pausing
+        // their playback or allowing them to invalidate the last-window case.
+        var existing = app.Windows.OfType<BrowserWindow>().Where(candidate =>
+            candidate != window && candidate.IsVisible && !candidate.PrivateWindow &&
+            !candidate.Transient && !candidate.IsTucked).ToArray();
         try
         {
             PresentTwinWindow(window);
+            prefs.SleepTabs = false;
+            foreach (var candidate in existing) candidate.Hide();
+            prefs.SleepTabs = true;
             var tabs = new List<Tab>();
             foreach (var suffix in new[] { "one", "two", "three" })
             {
@@ -273,6 +282,7 @@ internal static partial class SmokeTest
             }
             finally { other.CloseRequested(); }
 
+            Check(app.LastRegularWindowHidden(window), "The tray test has only its own regular window visible.");
             window.Close();
             Check(!window.IsVisible && !window.IsClosed, "The close button hides the window to the tray.");
             for (var n = 0; n < 100 && await page.CheckSleep() is not { Busy: null }; n++) await Task.Delay(20, token);
@@ -290,8 +300,10 @@ internal static partial class SmokeTest
         }
         finally
         {
-            window.CloseRequested();
             (prefs.SleepTabs, prefs.CloseButton) = previous;
+            foreach (var candidate in existing)
+                if (!candidate.IsClosed) candidate.Show();
+            window.CloseRequested();
         }
     }
 }
