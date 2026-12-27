@@ -305,7 +305,7 @@ let package = Package(
                       "ManualBookmarkTests.cs", "BookmarkFolderMemoryTests.cs", "BookmarkOutlineNamesTests.cs", "BookmarkMenuEverywhereTests.cs",
                       "BookmarksExportTests.cs", "MarkdownDocumentTests.cs",
                       "BookmarksBarMenuTests.cs",
-                      "MarkdownRoutingTests.cs", "BookmarksBarFoldTests.cs", "SideBookmarksTests.cs",
+                      "MarkdownRoutingTests.cs", "ReaderMarkdownNetwork.WindowsTests.cs", "BookmarksBarFoldTests.cs", "SideBookmarksTests.cs",
                       "MediaKeysKeeperTests.cs",
                       "BookmarksTests.cs", "BookmarkAllTabsTests.cs",
                       "TabCommandsTests.cs", "CloseKeysTests.cs", "CloseTabsBelowTests.cs", "CopyAddressTabTests.cs", "ClosedWindowsHistoryTests.cs", "ClearRecentlyClosedTests.cs",

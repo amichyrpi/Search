@@ -152,6 +152,7 @@ internal static partial class SmokeTest
             await ExerciseDusk(app, baseUrl, timeout.Token);
             await ExerciseImageBackdrop(app, baseUrl, timeout.Token);
             await ExerciseReader(app, baseUrl, timeout.Token);
+            await ExerciseReaderMarkdownNetwork(app, timeout.Token);
             await ExerciseReaderControls(app, baseUrl, timeout.Token);
             await ExerciseHideElements(app, baseUrl, timeout.Token);
             await ExerciseFloatingVideo(app, baseUrl, timeout.Token);
@@ -172,7 +173,7 @@ internal static partial class SmokeTest
             await ExerciseTabDrag(app, baseUrl, timeout.Token);
             await ExerciseTwins(app, baseUrl, timeout.Token);
             await ExerciseProxy(timeout.Token);
-            await SearchRequestsFixture.Run(Path.Combine(app.DataPath, "search-request-fixture"), timeout.Token);
+            await SearchRequestsFixture.Run(window, Path.Combine(app.DataPath, "search-request-fixture"), timeout.Token);
             await ExerciseFolderSync(app, baseUrl, timeout.Token);
             CaptivePortalWindowsTests.Run();
             await ExerciseFrameRate(app, baseUrl, timeout.Token);

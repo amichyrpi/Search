@@ -11,7 +11,7 @@ namespace Search.Windows;
 
 internal static class SearchRequestsFixture
 {
-    internal static async Task Run(string directory, CancellationToken token)
+    internal static async Task Run(BrowserWindow window, string directory, CancellationToken token)
     {
         using var requests = new SearchRequestsWindows();
         using var origin = new Server("direct");
@@ -62,6 +62,11 @@ internal static class SearchRequestsFixture
             using var setting = JsonDocument.Parse(stamp);
             Require(setting.RootElement.GetProperty("result").TryGetProperty("value", out var value) &&
                 value.GetString() == "controlled_by_this_extension", "The proxy extension controls the routed profile.");
+
+            var live = await window.SearchRequests("Default", () => true)(
+                new Uri(target, "/host"), "application/json", 512 * 1024, token);
+            Require(live is { Status: 200 } && Encoding.UTF8.GetString(live.Body) == "direct",
+                "The browser's real composition window can also create a search helper.");
 
             var routed = await Fetch("Routed", "/suggest?q=coffee");
             var ordinary = await Fetch("Default", "/suggest?q=coffee");
