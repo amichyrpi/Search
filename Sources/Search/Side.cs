@@ -1328,11 +1328,15 @@ internal sealed partial class BrowserWindow
                 (!item.Pinned || browser.PinUnit(item)[0] == item)).ToList();
             var position = args.GetPosition(button);
             var after = top ? position.X > button.ActualWidth / 2 : position.Y > button.ActualHeight / 2;
+            var openAfterMove = !top && zone == DropZone.Loose && !moved.IsPin &&
+                moved != Active && browser.Selection.Count == 0;
             if (!browser.DropTab(moved, zone, candidates.IndexOf(tab) + (after ? 1 : 0), tab.GroupId)) return;
             args.Handled = true;
             args.Effects = DragDropEffects.Move;
-            Draw();
-            app.Dirty();
+            // Keep the original page under the pointer for edge splits. A
+            // completed column reorder selects the carried row on release.
+            if (openAfterMove) Select(moved, focus: false);
+            else { Draw(); app.Dirty(); }
         };
         return button;
     }
