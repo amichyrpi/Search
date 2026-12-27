@@ -414,7 +414,7 @@ internal sealed partial class WpfSettings : UserControl
                 RenderWhatsNew(query);
                 break;
             case "General":
-                Section("Your browser", "\uE774");
+                Section("Your browser", "globe.desk");
                 DefaultAction("Open links from other apps", mail: false);
                 Choice("Email links open in", Prefs.EmailLinks, value => Prefs.EmailLinks = value,
                     "mailto webmail default mail app Gmail Outlook Fastmail Proton Mail");
@@ -430,7 +430,7 @@ internal sealed partial class WpfSettings : UserControl
                 Section("Sync and other devices", "\uE753");
                 if (MatchRow("Sync devices through a folder", "shared folder bookmarks spaces pins settings"))
                     AddFolderSyncSettings();
-                Section("Downloads", "\uE896");
+                Section("Downloads", "arrow.down.circle");
                 Button("Download folder", "Change…", ChooseDownloads);
                 if (!browser.PrivateWindow)
                 {
@@ -537,7 +537,7 @@ internal sealed partial class WpfSettings : UserControl
                 if ((sideLayout || query.Length != 0) && MatchRow("The page as a card", "rounded edge to edge margin"))
                     AddPageCards(sideLayout);
                 AddGlassSettings(query, Found);
-                Section("Tabs", "\uE8D2");
+                Section("Tabs", "textformat.size");
                 if (sideTitles || query.Length != 0)
                     Toggle("Roomier tabs", Prefs.RoomyTabs, value => { Prefs.RoomyTabs = value; Render(); }, enabled: sideTitles);
                 Toggle("Bigger pinned squares", Prefs.RoomySquares, value => Prefs.RoomySquares = value,
@@ -588,7 +588,7 @@ internal sealed partial class WpfSettings : UserControl
                     ]);
                     AddColumnSettings(query, Found);
 
-                    Section("Window", "\uE8A7");
+                    Section("Window", "macwindow");
                     AddExtensionPosition(Found);
                     Toggle(Scrollbars.Title, Prefs.ScrollbarsFade, value => Prefs.ScrollbarsFade = value,
                         "scrollbars.fade overlay hide auto hide when scrolling");
@@ -618,7 +618,7 @@ internal sealed partial class WpfSettings : UserControl
                 HomeThemeSettings();
                 break;
             case "Tabs":
-                Section("New tabs", "\uE710");
+                Section("New tabs", "plus.square");
                 Toggle("Your sites on a new tab", Prefs.HomeTiles, value => { Prefs.HomeTiles = value; Render(); },
                     "tiles favorite sites blank page");
                 Edit("Open this address in new tabs", Prefs.HomePage, value =>
@@ -640,7 +640,7 @@ internal sealed partial class WpfSettings : UserControl
                     "lazy load wait until selected");
                 Toggle("Group Ctrl-clicked links", Prefs.GroupControlLinks, value => Prefs.GroupControlLinks = value,
                     "command click cmd click tab groups dia");
-                Section("Closing and switching", "\uE8BB");
+                Section("Closing and switching", "xmark.square");
                 Toggle("Closing a tab goes back to the one before", Prefs.CloseToPreviousTab, value => Prefs.CloseToPreviousTab = value);
                 Section("The Ctrl+Tab switcher", "\uE8A7");
                 Toggle("Ctrl+Tab goes to a link opened behind", Prefs.SwitcherBehindFirst,
@@ -649,11 +649,11 @@ internal sealed partial class WpfSettings : UserControl
                 Choice("Pins counted by Next Tab, Previous Tab and number shortcuts", Prefs.TabKeyPins, value => Prefs.TabKeyPins = value);
                 Toggle("Number shortcuts always stay on the tab", Prefs.TabNumberStays, value => Prefs.TabNumberStays = value,
                     "Ctrl 1 toggle pin number again goes back");
-                Section("Memory", "\uE708");
+                Section("Memory", "moon.zzz");
                 AddSleepSettings(query, Found);
-                Section("In the tab bar", "\uE8EF");
+                Section("In the tab bar", "number");
                 Toggle("Show the address on the tab you're on", Prefs.ShowAddressOnActiveTab, value => Prefs.ShowAddressOnActiveTab = value);
-                Section("Windows", "\uE8A7");
+                Section("Windows", "macwindow.on.rectangle");
                 Toggle("Same tabs in every window", Prefs.MirrorsTabs, value => { Prefs.MirrorsTabs = value; Render(); },
                     "mirrored tabs tabs.mirror");
                 Toggle("Move the page to the window you're using", Prefs.MovesLivePages, value => Prefs.MovesLivePages = value,
@@ -668,7 +668,7 @@ internal sealed partial class WpfSettings : UserControl
                 });
                 break;
             case "Browsing":
-                Section("Searching", "\uE721");
+                Section("Searching", "magnifyingglass");
                 if (MatchRow("Search engine"))
                 {
                     var options = SearchEngine.BuiltIn.Select<SearchEngine, (string, Action?)>(engine =>
@@ -719,7 +719,7 @@ internal sealed partial class WpfSettings : UserControl
                 Button("Site shortcuts", "Add keyword", () => EditSiteSearch());
                 foreach (var key in browser.Library.SiteSearches.Keys.ToList())
                     Button($"Site shortcut · {key}", "Edit " + key, () => EditSiteSearch(key));
-                Section("Links", "\uE71B");
+                Section("Links", "link");
                 if (Found("Open links from other apps in external small window quick look browser tab"))
                     Row("Open links from other apps in", Picker("Open links from other apps in",
                         Prefs.OpenLinksInLittle ? "A small window" : "A browser tab",
@@ -727,7 +727,7 @@ internal sealed partial class WpfSettings : UserControl
                          ("A browser tab", () => { Prefs.OpenLinksInLittle = false; Changed(); Render(); })]));
                 Toggle("Go to a tab that has the page", Prefs.LinksFindTabs, value => Prefs.LinksFindTabs = value,
                     "switch to tab already open duplicate existing tab");
-                Section("Video", "\uE714");
+                Section("Video", "play.rectangle");
                 Choice("Auto-play", Prefs.Autoplay, value => Prefs.Autoplay = value, "autoplay sound videos");
                 Pair("The floating video", "Search’s window", "Picture in picture", Prefs.FloatStyle == FloatStyle.System,
                     value => Prefs.FloatStyle = value ? FloatStyle.System : FloatStyle.Search, "picture in picture");
@@ -737,7 +737,7 @@ internal sealed partial class WpfSettings : UserControl
                     "hidden out of sight video");
                 Toggle("Show YouTube’s Skip Ad in floating video", Prefs.FloatYouTubeSkipAd, value => Prefs.FloatYouTubeSkipAd = value);
 
-                Section("Pages", "\uE7C3");
+                Section("Pages", "doc.richtext");
                 if (Found("Page zoom default size scale")) PageZoomSetting();
                 Toggle("Correct spelling as you type", Prefs.Autocorrect, value =>
                 {
@@ -756,14 +756,14 @@ internal sealed partial class WpfSettings : UserControl
                     value => { Prefs.KeepsWindow = value; Render(); }, "fullscreen video");
                 Toggle("Press Esc twice to leave full screen", Prefs.EscapeTwice,
                     value => Prefs.EscapeTwice = value, "escape fullscreen");
-                Section("Reading mode", "\uE736");
+                Section("Reading mode", "doc.plaintext");
                 Toggle("Read the site's own Markdown", Prefs.ReadsTwins, value => Prefs.ReadsTwins = value,
                     "reading mode original article twin");
                 Edit("Reading mode text size", Prefs.ReaderFontSize.ToString(CultureInfo.InvariantCulture),
                     value => SetNumber(value, 12, 32, number => Prefs.ReaderFontSize = number));
                 Advanced(category, query, () =>
                 {
-                    Section("Pages", "\uE7C3");
+                    Section("Pages", "doc.richtext");
                     if (MatchRow("Pages at 120 Hz", "Page refresh rate Never On power Always display pages.120"))
                     {
                         var mode = Design.Segmented(FrameRate.Title, ["Never", "On power", "Always"],
@@ -785,7 +785,7 @@ internal sealed partial class WpfSettings : UserControl
                 });
                 break;
             case "Spaces & Pins":
-                Section("Coming from Arc?", "square.and.arrow.down");
+                Section("Coming from Arc?", "arrow.down.forward.square");
                 if (Found("Set Up Like Arc auto archive tabs after 12 hours floating new tab peek swipe back video pinned rows"))
                     ArcSetupRow();
                 if (Found("Bring Arc's spaces and pins over import Arc sidebar"))
@@ -803,7 +803,7 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Send links to a space", Prefs.SendsLinksToSpaces, on => { Prefs.SendsLinksToSpaces = on; Render(); },
                     "air traffic control open in space routing default space everything else", Prefs.UsesSpaces);
                 if (Prefs.UsesSpaces && Prefs.SendsLinksToSpaces) RoutingSettings(Found);
-                Section("Pins", "\uE718");
+                Section("Pins", "pin");
                 Toggle("Pinned rows", Prefs.ListPins, value => { Prefs.ListPins = value; Render(); },
                     "arc back to pinned page reset pin favicon go home", Prefs.Layout == TabLayout.Sidebar);
                 Toggle("Listed pins as tiles", Prefs.ListedPinTiles, value => Prefs.ListedPinTiles = value, "zen essentials bare tile", Prefs.ShowsPinRows);
@@ -842,18 +842,18 @@ internal sealed partial class WpfSettings : UserControl
                 });
                 break;
             case "Passwords":
-                Section("Passwords and forms", "\uE192");
+                Section("Your passwords", "key");
                 if (Found("Your passwords Open passwords.open saved logins password manager"))
                     Row("Your passwords", Design.Button(Design.Text("Open…"), "Open saved passwords", browser.OpenPasswords, "Tile"));
                 Toggle("Offer to save sign-ins", Prefs.SavePasswords, value => Prefs.SavePasswords = value, rerender: true);
                 Toggle("Fill in sign-ins", Prefs.FillsPasswords, value => Prefs.FillsPasswords = value,
                     "passwords.fill", rerender: true);
-                Toggle("Suggest strong passwords", Prefs.GeneratesPasswords, value => Prefs.GeneratesPasswords = value,
-                    "passwords.generate generate new password sign up", Prefs.FillsPasswords && Prefs.SavePasswords);
                 PasswordProofSetting(Found);
                 Toggle("Offer codes from Messages", Prefs.OffersMessageCodes, value => Prefs.OffersMessageCodes = value,
                     "passwords.messages paste copied verification code SMS Phone Link OTP 2FA");
-                Section("Forms", "\uE77B");
+                Toggle("Suggest strong passwords", Prefs.GeneratesPasswords, value => Prefs.GeneratesPasswords = value,
+                    "passwords.generate generate new password sign up", Prefs.FillsPasswords && Prefs.SavePasswords);
+                Section("Filling in forms", "character.cursor.ibeam");
                 Toggle("Addresses saved in Search", Prefs.FillsSavedAddresses, value => Prefs.FillsSavedAddresses = value,
                     "cards.fill checkout shipping billing address", rerender: true);
                 if (Prefs.FillsSavedAddresses)
@@ -863,11 +863,7 @@ internal sealed partial class WpfSettings : UserControl
                 Button("Clear saved passwords in this profile", "Clear passwords", () => _ = ClearPasswords());
                 break;
             case "Privacy":
-                Section("Network", "\uE774");
-                if (Found("Proxy HTTP SOCKS5 network.proxy server port")) AddProxySettings();
-                Toggle("Let sites ask to read a MIDI keyboard", Prefs.WebMIDI, value => Prefs.WebMIDI = value,
-                    "sites.midi music instrument permission input");
-                Section("Tracking and filters", "\uEA18");
+                Section("Blocking", "shield");
                 Toggle("Block ads and trackers", Prefs.Shield, value => Prefs.Shield = value);
                 ShieldSites(Found);
                 Toggle("Use my own filters", Prefs.UsesCustomFilters, on =>
@@ -876,14 +872,22 @@ internal sealed partial class WpfSettings : UserControl
                     Render();
                 }, "custom filters uBlock Origin Adblock Plus subscriptions My filters");
                 if (Prefs.UsesCustomFilters) ShieldFilters(Found);
-                Section("Site permissions", "\uE72E");
-                Toggle("Block automatic pop-ups", Prefs.BlockPopups, value => Prefs.BlockPopups = value);
+                Toggle("Stop trackers following you between sites", !Prefs.KeepsSignIns, value => Prefs.KeepsSignIns = !value,
+                    "private tabs cookies tracking cross-site intelligent tracking prevention itp");
+                Toggle("Remove click trackers from links", Prefs.StripTracking, value => Prefs.StripTracking = value,
+                    "privacy.clickIDs click id link tracking tracking parameters campaign fbclid gclid");
+                Toggle("Send Global Privacy Control", Prefs.GlobalPrivacyControl, value => Prefs.GlobalPrivacyControl = value,
+                    "privacy.gpc gpc do not sell do not track dnt global privacy control");
                 Toggle("Try HTTPS first", Prefs.TriesHTTPSFirst, value => Prefs.TriesHTTPSFirst = value,
                     "secure web connections privacy.httpsFirst");
                 Toggle("Notice Wi-Fi sign-ins", Prefs.DetectsCaptivePortals, value => Prefs.DetectsCaptivePortals = value,
                     "captive portal network.captivePortal privacy.httpsFirst");
+                Section("Site permissions", "checkmark.shield");
+                Toggle("Block automatic pop-ups", Prefs.BlockPopups, value => Prefs.BlockPopups = value);
                 Toggle("Let sites ask to send notifications", Prefs.SiteNotifications, value => Prefs.SiteNotifications = value,
                     "alerts push");
+                Toggle("Let sites ask to read a MIDI keyboard", Prefs.WebMIDI, value => Prefs.WebMIDI = value,
+                    "sites.midi music instrument permission input");
                 if (Found("Camera, microphone, location and notifications permissions reset"))
                 {
                     var records = new StackPanel();
@@ -897,15 +901,11 @@ internal sealed partial class WpfSettings : UserControl
                         Changed();
                         Render();
                     });
+                Section("Network", "\uE774");
+                if (Found("Proxy HTTP SOCKS5 network.proxy server port")) AddProxySettings();
                 Section("Privacy and history", "\uEA18");
-                Toggle("Remove click trackers from links", Prefs.StripTracking, value => Prefs.StripTracking = value,
-                    "privacy.clickIDs click id link tracking tracking parameters campaign fbclid gclid");
-                Toggle("Send Global Privacy Control", Prefs.GlobalPrivacyControl, value => Prefs.GlobalPrivacyControl = value,
-                    "privacy.gpc gpc do not sell do not track dnt global privacy control");
-                Toggle("Stop trackers following you between sites", !Prefs.KeepsSignIns, value => Prefs.KeepsSignIns = !value,
-                    "private tabs cookies tracking cross-site intelligent tracking prevention itp");
                 Toggle("Remember browsing history", Prefs.SaveHistory, value => Prefs.SaveHistory = value);
-                Section("Clear", "\uE74D");
+                Section("Clear", "trash");
                 Button("Clear browsing history", "Clear History…", browser.ShowClearHistory);
                 Button("Cookies and sign-ins", "Clear cookies", () => _ = ClearCookies());
                 Button("Cache", "Clear cache", () => _ = ClearCache());
@@ -913,12 +913,12 @@ internal sealed partial class WpfSettings : UserControl
                 Button("Reset all site permissions", "Reset permissions", () => _ = ResetPermissions());
                 break;
             case "Keyboard & Mouse":
-                Section("Mouse and trackpad", "\uE962");
+                Section("Mouse and trackpad", "computermouse");
                 Toggle("Peek at a link", Prefs.PeekLinks, value => { Prefs.PeekLinks = value; Render(); },
                     "peek at links preview shift click middle click");
                 if (Prefs.PeekLinks || query.Length != 0)
                     Choice("Peek at link modifier", Prefs.PeekModifier, value => Prefs.PeekModifier = value, enabled: Prefs.PeekLinks);
-                Section("From any app", "\uE8A7");
+                Section("From any app", "macwindow.on.rectangle");
                 Toggle("Open the address field from any app", Prefs.GlobalLauncher, value =>
                 {
                     Prefs.GlobalLauncher = value;
@@ -1017,13 +1017,13 @@ internal sealed partial class WpfSettings : UserControl
                 if (Found("Found something wrong? Send Feedback bug report"))
                     Row("Found something wrong?", Design.Button("Send Feedback", "Send Feedback", browser.WriteFeedback, "Tile"));
                 AddOptInSettings(Found);
-                Section("Updates", "\uE895");
+                Section("Updates", "arrow.triangle.2.circlepath");
                 if (Found("Windows updates update distribution available version check auto install updates.version updates.auto updates.notice"))
                     AddUpdateSettings();
                 if (app.Updates.SupportsAutomaticInstall)
                     Toggle("Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,
                         "updates.auto automatic");
-                Section("Developer", "\uE943");
+                Section("Developer", "hammer");
                 Toggle("Enable developer tools", Prefs.EnableDeveloperTools, value => Prefs.EnableDeveloperTools = value,
                     "devtools F12 web inspector console elements network", rerender: true);
                 Toggle("Developer Tools Lite", Prefs.DeveloperToolsLite, value => Prefs.DeveloperToolsLite = value,
@@ -1474,6 +1474,7 @@ internal sealed partial class WpfSettings : UserControl
             Child = Symbols.Draw(symbol, "Ink", 12), Width = 26, Height = 26, CornerRadius = new CornerRadius(7),
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center
         };
+        if (!SystemParameters.HighContrast) plate.Child.Opacity = .78;
         AutomationProperties.SetAutomationId(plate, "SettingsRowIcon");
         Design.Use(plate, Border.BackgroundProperty, "SettingsIcon");
         if (subrow == null) layout.Children.Add(plate);
@@ -1542,7 +1543,7 @@ internal sealed partial class WpfSettings : UserControl
             Grid.SetColumn(below, 1);
             layout.Children.Add(below);
         }
-        if (!control.IsEnabled && !SystemParameters.HighContrast) plate.Opacity = labels.Opacity = .55;
+        if (!control.IsEnabled && !SystemParameters.HighContrast) plate.Opacity = labels.Opacity = .5;
         return row;
     }
 

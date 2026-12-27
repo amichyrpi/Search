@@ -367,6 +367,10 @@ def settings_keywords(_):
                             .replace("⌃", "Ctrl+").replace("⌥", "Alt"))
         terms = " ".join(dict.fromkeys([key, *words]))
         aliases = [key, label]
+        if key == "downloads.folder":
+            aliases.extend(["Download folder", "Space download folder", "Profile download folder"])
+        if key == "clear.history":
+            aliases.append("Clear browsing history")
         if key == "tabs.shortcuts":
             aliases.append("Show tab numbers while Ctrl+Alt is held")
         pattern = " or ".join(map(csharp_string, aliases))

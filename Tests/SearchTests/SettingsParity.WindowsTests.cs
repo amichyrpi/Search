@@ -75,6 +75,8 @@ internal static partial class SmokeTest
             Check(rail.ActualWidth == 196 && searchFrame.ActualHeight == 28 && searchFrame.CornerRadius == new CornerRadius(8) &&
                 VisualChildren(heading).OfType<TextBlock>().Single().FontSize == 17, "The Settings rail, field and page title use the release measurements.");
             Check(card.CornerRadius == new CornerRadius(11) && card.BorderThickness == new Thickness(1) &&
+                tile.Child is FrameworkElement { Width: 12, Height: 12 } rowGlyph && rowGlyph is not TextBlock &&
+                (SystemParameters.HighContrast || rowGlyph.Opacity == .78) &&
                 tile.RenderSize == new Size(26, 26) && tile.CornerRadius == new CornerRadius(7) &&
                 VisualChildren(card).OfType<Grid>().Count(row => AutomationProperties.GetAutomationId(row) == "SettingsRow") > 1,
                 "Adjacent settings share a rounded card, and their icons sit in 26-point tiles.");
