@@ -10,6 +10,7 @@ on:
       - 'Sources/Search/Reader.js'
       - 'Sources/Search/Player.js'
       - 'Sources/Search/Shield.json'
+      - 'Sources/Search/public_suffix_list.dat'
       - 'Sources/Search/app.manifest'
       - 'Icon/Search.ico'
       - 'README.md'
@@ -33,6 +34,7 @@ on:
       - 'Sources/Search/Reader.js'
       - 'Sources/Search/Player.js'
       - 'Sources/Search/Shield.json'
+      - 'Sources/Search/public_suffix_list.dat'
       - 'Sources/Search/app.manifest'
       - 'Icon/Search.ico'
       - 'README.md'
@@ -85,3 +87,19 @@ jobs:
             $zip = Get-Item "build/windows/Search-*-$runtime.zip"
             if ($zip.Length -gt 11000000) { throw "$runtime ZIP exceeds 11 MB" }
           }
+      - name: Verify packaged architectures and embedded suffix list
+        shell: python
+        run: |
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          suffixes = Path("Sources/Search/public_suffix_list.dat").read_bytes()
+          for rid, machine in [("win-x64", 0x8664), ("win-arm64", 0xAA64)]:
+              with ZipFile(next(Path("build/windows").glob(f"Search-*-{rid}.zip"))) as archive:
+                  assert archive.testzip() is None, rid
+                  assert suffixes and suffixes in archive.read("Search.Core.dll"), rid
+                  for name in ("Search.exe", "WebView2Loader.dll"):
+                      image = archive.read(name)
+                      pe = int.from_bytes(image[60:64], "little")
+                      assert image[pe:pe+4] == b"PE\0\0", (rid, name)
+                      assert int.from_bytes(image[pe+4:pe+6], "little") == machine, (rid, name)

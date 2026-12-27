@@ -24,7 +24,7 @@ internal sealed partial class BrowserWindow
     private static void SetHomeLabel(TextBlock label, string draft)
     {
         label.Text = draft.Length > 0 ? draft : "Enter a web address";
-        label.Opacity = draft.Length > 0 || SystemParameters.HighContrast ? 1 : .3;
+        Design.Use(label, TextBlock.ForegroundProperty, draft.Length > 0 ? "Ink" : "AddressHint");
         label.Margin = new Thickness(AddressTextPadding.Left + (draft.Length > 0 ? 2 : Design.PlaceholderInset),
             0, AddressTextPadding.Right, 0);
     }
@@ -78,15 +78,13 @@ internal sealed partial class BrowserWindow
         resting.Template = HomeFieldTemplate.Value;
         resting.Cursor = Cursors.IBeam;
         Design.Use(resting, Control.BorderBrushProperty, "FieldEdge");
-        if (!SystemParameters.HighContrast)
-            resting.Effect = AddressMotion.FieldShadow(tuning?.FieldClarity ?? 0);
+        AddressMotion.FormatText(resting);
         resting.HorizontalAlignment = HorizontalAlignment.Center;
         resting.HorizontalContentAlignment = HorizontalAlignment.Left;
         resting.VerticalAlignment = VerticalAlignment.Top;
         resting.Padding = AddressFieldPadding(tuning?.Scale ?? 1);
         resting.Tag = new CornerRadius(14 * (tuning?.Scale ?? 1));
         if (tuning != null) resting.Background = HomeFieldBrush(tuning.FieldClarity);
-        AddressMotion.HoverField(resting);
         home.Tag = resting;
         var hidden = tab == Active && FloatingAddressVisible;
         if (hidden) resting.Visibility = Visibility.Hidden;
@@ -99,6 +97,8 @@ internal sealed partial class BrowserWindow
                 glow.SetBinding(property, new Binding(property.Name) { Source = resting });
             home.Children.Add(glow);
         }
+        var shadow = AddressMotion.AddShadow(home, resting, 24, .06 * (1 - (tuning?.FieldClarity ?? 0)), 8);
+        AddressMotion.HoverField(resting, shadow: shadow);
         home.Children.Add(resting);
 
         var sites = new SitesPanel(tab, null, resting)

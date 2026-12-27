@@ -1075,6 +1075,7 @@ internal sealed partial class BrowserWindow
         var badge = WithUnreadBadge(tab, icon);
         var openedIcon = OpeningIcons && !splitMember;
         var sidebarRow = !compact && !openedIcon && !top && !splitMember;
+        var liquidRow = sidebarRow && tab == Active && UseLiquidTab(pinned && !listedTile);
         var titleActive = sidebarRow ? live : selected;
         var iconPill = openedIcon && Prefs.OpenedIconPills;
         var mark = iconPill ? badge : WithSpeaker(tab, badge, pinned || compact || openedIcon);
@@ -1245,7 +1246,8 @@ internal sealed partial class BrowserWindow
             else ApplyTidyGlint(label, tab);
             label.Margin = new Thickness(plainNewTab || top && tab.Url == Address.Blank ? 0 : top ? 6 : ArcColumn ? 10 : 8,
                 0, sidebarRow ? 0 : 2, 0);
-            if (ArcColumn && live) label.FontWeight = FontWeights.Medium;
+            if (liquidRow) label.FontWeight = FontWeights.SemiBold;
+            else if (ArcColumn && live) label.FontWeight = FontWeights.Medium;
             titleContent = PullRequestTitle(tab, label, showAddress, row);
             row.Children.Add(titleContent);
             WatchTabMemory(row, label, tab);
@@ -1268,7 +1270,7 @@ internal sealed partial class BrowserWindow
             button.Template = (selected ? Design.SidebarSelection : pinTile ? Design.SidebarPin : Design.SidebarRow).Value;
             if (!compact)
             {
-                button.Tag = new CornerRadius(ArcColumn ? 10 : 9);
+                button.Tag = new CornerRadius(ArcColumn || liquidRow ? 10 : 9);
                 if (!titleActive && !Prefs.HighContrastTabs) ApplyHoverInk(button, "RowText");
             }
         }
@@ -1284,7 +1286,7 @@ internal sealed partial class BrowserWindow
         }
         shortcutRows[tab.Id] = button;
         if (live && !top && !openedIcon && tab == Active)
-            MatchSidebarSelection(button, tab.Id);
+            MatchSidebarSelection(button, tab.Id, (!compact || pinTile) && !splitMember && UseLiquidTab(pinTile));
         MarkKeptAwake(button, icon, tab, selected, pinned);
         if (!titleActive && tab.Url != Address.Blank && !Address.IsInternal(tab.Url) && PinLooksAsleep(tab))
         {

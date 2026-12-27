@@ -182,6 +182,27 @@ internal static partial class SmokeTest
             await Layout(false);
             Check(Bounds(LivePill()) == Bounds(Find(current)), "Reduced motion places the active background immediately.");
 
+            if (SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast && !(p.SavePower && SleepResources.Saving))
+            {
+                p.LiquidTabs = true;
+                try
+                {
+                    p.InstantMotion = false;
+                    win.Select(blank, focus: false);
+                    await Layout(false);
+                    Check(LivePill().RenderTransform is TransformGroup moving &&
+                        moving.Children.OfType<ScaleTransform>().Any(transform => transform.HasAnimatedProperties),
+                        "Liquid Glass stretches in transit.");
+                    await Task.Delay(580, token);
+                    Check(Bounds(LivePill()) == Bounds(Find(blank)), "The glass settles exactly on the next tab.");
+                    p.InstantMotion = true;
+                    win.Select(current, focus: false);
+                    await Layout(false);
+                    Check(Bounds(LivePill()) == Bounds(Find(current)), "Reduced motion also bypasses the liquid spring.");
+                }
+                finally { p.LiquidTabs = false; p.InstantMotion = true; }
+            }
+
             win.Width = 750;
             await Layout(false);
             Check(Bounds(Find(pages[0])).Width is >= 36 and < 104 && !Text(pages[0]).IsVisible &&

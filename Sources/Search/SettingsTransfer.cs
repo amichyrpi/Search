@@ -30,6 +30,8 @@ public sealed class SettingsTransfer
     // The host for HTML video full screen is local to the device.
     public sealed record LayoutSettings(LayoutSwitches? Switches);
     public sealed record LayoutSwitches(
+        bool? LiquidTabs = null,
+        bool? LiquidPins = null,
         bool? Cards = null,
         bool? CardsInFullScreen = null,
         bool? FloatingColumn = null,
@@ -72,6 +74,8 @@ public sealed class SettingsTransfer
         Format = FileFormat,
         Version = VersionNumber,
         Layout = new(new LayoutSwitches(
+            LiquidTabs: preferences.LiquidTabs,
+            LiquidPins: preferences.LiquidPins,
             Cards: preferences.PageCard,
             CardsInFullScreen: preferences.CardsInFullScreen,
             FloatingColumn: preferences.FloatingColumn,
@@ -184,6 +188,8 @@ public sealed class SettingsTransfer
             preferences.HideSidebarUntilHover = hidden;
         if (Layout?.Switches is { } switches)
         {
+            preferences.LiquidTabs = switches.LiquidTabs ?? preferences.LiquidTabs;
+            preferences.LiquidPins = switches.LiquidPins ?? preferences.LiquidPins;
             preferences.PageCard = switches.Cards ?? preferences.PageCard;
             preferences.CardsInFullScreen = switches.CardsInFullScreen ?? preferences.CardsInFullScreen;
             preferences.FloatingColumn = switches.FloatingColumn ?? preferences.FloatingColumn;

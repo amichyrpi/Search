@@ -178,6 +178,7 @@ internal sealed partial class BrowserWindow
             this.owner = owner;
             this.inColumn = inColumn;
             this.pane = pane;
+            AddressMotion.FormatText(label);
             Template = LineTemplate;
             Height = height;
             VerticalAlignment = VerticalAlignment.Center;
@@ -232,7 +233,7 @@ internal sealed partial class BrowserWindow
             var rest = AtRest.Of(url);
             var shown = url != null && address != Address.Blank ? Address.Displayed(url, siteOnly) : "";
             label.FontSize = siteOnly ? 13 : 12;
-            Design.Use(label, Control.ForegroundProperty, shown.Length == 0 ? "Faint" :
+            Design.Use(label, Control.ForegroundProperty, shown.Length == 0 ? "AddressHint" :
                 siteOnly || rest?.Warns == true || owner.Prefs.HighContrastTabs ? "Ink" : "Muted");
             label.SetText(shown.Length == 0 ? "Search or enter address" : shown, rest, preserveEnd: siteOnly);
             AutomationProperties.SetHelpText(this, AutomationProperties.GetName(label));
@@ -520,7 +521,7 @@ internal sealed partial class BrowserWindow
 
     private Border MakeAddressSuggestions(StackPanel suggestions, bool inline)
     {
-        var popup = AddressMotion.Card(suggestions, 5, 20, .07, 6);
+        var popup = AddressMotion.Card(suggestions, 5);
         AutomationProperties.SetAutomationId(popup, inline ? "InlineAddressSuggestions" : "FloatingAddressSuggestions");
         var style = new Style(typeof(Border));
         var empty = new MultiDataTrigger();
@@ -538,19 +539,21 @@ internal sealed partial class BrowserWindow
 
     private void ShowFloatingAddress(StackPanel stack, TextBox input, DockPanel editor, Border suggestions)
     {
-        var field = AddressMotion.Card(editor, 0, 24, .06, 8);
+        var field = AddressMotion.Card(editor, 0);
         Design.Use(field, Border.BorderBrushProperty, "FieldEdge");
-        AddressMotion.HoverField(field);
         field.Padding = new Thickness(21, 0, 21, 0);
         field.Height = Omnibox.FieldHeight;
         addressSurface = field;
         AutomationProperties.SetAutomationId(field, "FloatingAddressField");
         suggestions.Margin = new Thickness(0, Omnibox.SuggestionGap, 0, 0);
-        // Keep the glow independent of the editor so its pulse never scales text or the caret.
+        var layers = new Grid();
         if (!switchMode && !SystemParameters.HighContrast && HomeWall() == null)
-            stack.Children.Add(new Grid { Children = { AddressMotion.FieldGlow(Prefs), field } });
-        else stack.Children.Add(field);
-        stack.Children.Add(suggestions);
+            layers.Children.Add(AddressMotion.FieldGlow(Prefs));
+        var shadow = AddressMotion.AddShadow(layers, field, 24, .06, 8);
+        AddressMotion.HoverField(field, shadow: shadow);
+        layers.Children.Add(field);
+        stack.Children.Add(layers);
+        stack.Children.Add(AddressMotion.WithShadow(suggestions, 20, .07, 6));
         stack.HorizontalAlignment = HorizontalAlignment.Center;
         stack.VerticalAlignment = VerticalAlignment.Top;
         // A transparent fill still intercepts input over the page and browser chrome.
@@ -592,7 +595,7 @@ internal sealed partial class BrowserWindow
                 // The home editor shares the resting field's theme and geometry.
                 field.Width = stack.Width;
                 field.Margin = stack.Margin;
-                TuneHomeCard(field, left, right);
+                TuneHomeCard(field, shadow, left, right);
                 stack.Width = field.Width;
                 stack.Margin = field.Margin;
                 field.ClearValue(WidthProperty);
@@ -677,6 +680,7 @@ internal sealed partial class BrowserWindow
             BorderThickness = new Thickness(1)
         };
         Design.Use(field, Border.BackgroundProperty, "Hover");
+        AddressMotion.FormatText(field);
         Design.Use(field, Border.BorderBrushProperty, "FieldEdge");
         AddressMotion.HoverField(field);
         addressSurface = field;
@@ -685,7 +689,7 @@ internal sealed partial class BrowserWindow
         popup.HorizontalAlignment = HorizontalAlignment.Left;
         popup.VerticalAlignment = VerticalAlignment.Top;
         overlay.Children.Add(field);
-        overlay.Children.Add(popup);
+        overlay.Children.Add(AddressMotion.WithShadow(popup, 20, .07, 6));
 
         var rest = anchor as RestingAddressButton;
         if (rest != null) { rest.Opacity = 0; rest.IsHitTestVisible = false; }
@@ -776,7 +780,7 @@ internal static class AddressMotion
         EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
     };
 
-    internal static void HoverField(FrameworkElement field, string restingKey = "FieldEdge")
+    internal static void HoverField(FrameworkElement field, string restingKey = "FieldEdge", Border? shadow = null)
     {
         if (SystemParameters.HighContrast) return;
         var edge = field is Border ? Border.BorderBrushProperty : Control.BorderBrushProperty;
@@ -809,19 +813,55 @@ internal static class AddressMotion
                 }
                 else if (!over) Restore();
             }
-            if (field.Effect is not DropShadowEffect shadow || shadow.IsFrozen) return;
-            var atRest = (double)shadow.GetAnimationBaseValue(DropShadowEffect.OpacityProperty);
+            if (shadow == null) return;
+            var atRest = (double)shadow.GetAnimationBaseValue(UIElement.OpacityProperty);
             var to = over ? Math.Min(.22, atRest * 2.5) : atRest;
             var animation = Tween(shadow.Opacity, to);
             animation.FillBehavior = over ? FillBehavior.HoldEnd : FillBehavior.Stop;
-            shadow.BeginAnimation(DropShadowEffect.OpacityProperty, Design.MotionAllowed ? animation : null);
+            shadow.BeginAnimation(UIElement.OpacityProperty, Design.MotionAllowed ? animation : null);
         }
     }
 
-    internal static DropShadowEffect FieldShadow(double clarity) => new()
+    internal static void FormatText(FrameworkElement field)
     {
-        Direction = 270, BlurRadius = 24, ShadowDepth = 8, Opacity = .06 * (1 - clarity)
-    };
+        TextOptions.SetTextFormattingMode(field, TextFormattingMode.Display);
+        TextOptions.SetTextRenderingMode(field, TextRenderingMode.Auto);
+        field.SnapsToDevicePixels = true;
+    }
+
+    // Effects rasterize the entire subtree. Blur only a black silhouette behind
+    // the field so text, selections and the caret stay at native resolution.
+    internal static Border? AddShadow(Grid layers, FrameworkElement field, double blur, double opacity, double depth)
+    {
+        if (SystemParameters.HighContrast) return null;
+        var shadow = new Border
+        {
+            Background = Brushes.Black, Effect = new BlurEffect { Radius = blur }, Opacity = opacity,
+            RenderTransform = new TranslateTransform(0, depth)
+        };
+        var radius = field is Button ? nameof(FrameworkElement.Tag) : nameof(Border.CornerRadius);
+        shadow.SetBinding(Border.CornerRadiusProperty, new Binding(radius) { Source = field });
+        var placement = new Grid { IsHitTestVisible = false, Children = { shadow } };
+        if (field is Button)
+        {
+            placement.HorizontalAlignment = field.HorizontalAlignment;
+            placement.VerticalAlignment = field.VerticalAlignment;
+        }
+        foreach (var property in new[] { FrameworkElement.WidthProperty, FrameworkElement.HeightProperty,
+            FrameworkElement.MarginProperty, UIElement.VisibilityProperty, UIElement.OpacityProperty,
+            UIElement.RenderTransformProperty, UIElement.RenderTransformOriginProperty })
+            placement.SetBinding(property, new Binding(property.Name) { Source = field });
+        layers.Children.Add(placement);
+        return shadow;
+    }
+
+    internal static Grid WithShadow(Border card, double blur, double opacity, double depth)
+    {
+        var layers = new Grid { HorizontalAlignment = card.HorizontalAlignment, VerticalAlignment = card.VerticalAlignment };
+        AddShadow(layers, card, blur, opacity, depth);
+        layers.Children.Add(card);
+        return layers;
+    }
 
     // Omnibox.swift's Breath is a blurred copy of the field behind an opaque
     // surface. Use ink so the light and dark palettes get opposite glows.
@@ -858,15 +898,14 @@ internal static class AddressMotion
         };
     }
 
-    internal static Border Card(FrameworkElement content, double padding, double blur, double shadow, double depth)
+    internal static Border Card(FrameworkElement content, double padding)
     {
         var card = new Border
         {
             Child = content, CornerRadius = new CornerRadius(14), Padding = new Thickness(padding),
             BorderThickness = new Thickness(1)
         };
-        if (!SystemParameters.HighContrast)
-            card.Effect = new DropShadowEffect { BlurRadius = blur, ShadowDepth = depth, Direction = 270, Opacity = shadow };
+        FormatText(card);
         Design.Use(card, Border.BackgroundProperty, "Ground");
         Design.Use(card, Border.BorderBrushProperty, "Hairline");
         return card;

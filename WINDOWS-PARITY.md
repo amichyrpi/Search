@@ -10,10 +10,10 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
-| Swift application, build, and plugin files | 66 | 179 | 228 | 14 | 51.8% | 14.0% |
+| Swift application, build, and plugin files | 66 | 180 | 228 | 13 | 51.9% | 13.9% |
 | Swift regression and test support files | 183 | 97 | 242 | 11 | 53.6% | 35.1% |
-| All v1.0.30 Swift files | 249 | 276 | 470 | 25 | 52.8% | 25.0% |
-| v1.0.30 Settings index | 253 | 27 | 0 | 11 | 100.0% | 90.4% |
+| All v1.0.30 Swift files | 249 | 277 | 470 | 24 | 52.8% | 25.0% |
+| v1.0.30 Settings index | 254 | 28 | 0 | 9 | 100.0% | 90.1% |
 | User-facing features | 21 | 28 | 0 | 1 | 100.0% | 42.9% |
 
 ## Swift file coverage by target
@@ -27,7 +27,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Sources/DevToolsFull | 0 | 11 | 147 | 0 | 7.0% | 0.0% |
 | Sources/DevToolsLite | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Sources/DevToolsShared | 0 | 5 | 4 | 0 | 55.6% | 0.0% |
-| Sources/Search | 66 | 160 | 73 | 14 | 75.6% | 22.1% |
+| Sources/Search | 66 | 161 | 73 | 13 | 75.7% | 22.0% |
 | Sources/SearchPluginAPI | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests | 0 | 1 | 3 | 0 | 25.0% | 0.0% |
 | Tests/AddressRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
@@ -50,7 +50,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Keep private tabs out of saved sessions and history | Verified | 100% | `SessionTests.cs`, `LibraryTests.cs`, and the Windows smoke test cover filtering and serialization. |
 | Window session restore and startup choices | Verified | 100% | Fresh installs show Welcome, with optional import and layout choices. Cold and tray launches preserve spaces, pins, groups and splits. The packaged app was restarted via Ctrl+Q and restored a sign-in on its first HTTP request. Fresh startup cleared the archive. Tests/test-webview-recovery.ps1 stopped the isolated WebView2 process and verified the first HTTP request carried the restored cookie. Background tabs stayed dormant until selected. |
 | Tray opens Settings in a browser tab | Verified | 100% | `Tests/WindowsSmoke.cs` invokes the tray command and verifies the native settings panel is hosted in a tab. |
-| Search settings and shortcut editing | Partial | 0% | SettingsFindTimingTests.WindowsTests.cs verifies rendered results for all 280 portable settings by label and key. SettingsParity.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gating, Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps. |
+| Search settings and shortcut editing | Partial | 0% | SettingsFindTimingTests.WindowsTests.cs verifies rendered results for all 282 portable settings by label and key. SettingsParity.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gating, Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps. |
 | Visual layout and layout preferences | Partial | 0% | Desktop tests cover Welcome, settings rail, sidebar, page cards, blur, window outlines, resize targets and shadows. Design.WindowsTests.cs tests capsules at 100%, 125%, 150% and 200%. Caption tests exercise native hit targets and commands in custom placements. Liquid and other visual differences remain. |
 | Tab switching, naming, and moving | Partial | 0% | DuplicateTabHistoryTests.WindowsTests.cs covers independent Back and Forward history, private stores and sleeping sources. TabDrag.WindowsTests.cs exercises pane transfers, reordering and tear-offs. The switcher supports grid navigation, separate small windows, split previews, close, mute and reload. Mixed-monitor transfers and group moves remain. |
 | Pins, folders, and tab groups | Partial | 0% | WindowsPinsSmoke.cs covers links, script openers, redirects and close policy. IconBackdrop.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover replacement icons, group undo and folder moves. HoverPointer.WindowsTests.cs checks native dwell, nested previews and speaker clicks. Mixed-monitor pointer transitions remain. ColumnMenu.WindowsTests.cs checks the empty-area menu and space-to-folder conversion; SplitControlsTests.cs checks pinned split rows and tiles. |
@@ -90,7 +90,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Clipboard, sharing and quick-window workflows | Partial | 0% | Sharing.cs offers web links and multi-link text from tabs, groups and spaces. TabShare.WindowsTests.cs uses a real Windows data package and intercepts the final chooser. Recipient apps remain unverified. |
 | Browser registration for HTTP and HTTPS | Partial | 0% | BrowserRegistrationTests.cs checks per-user capabilities, HTML, HTTP, HTTPS and safe launch arguments. Real default application changes remain untested. |
 | Webmail and external mail routing | Partial | 0% | WebmailRoutingTests.cs and the WebView2 smoke test exercise provider URLs, external drafts, private windows and profile routing. Live Windows default selection and provider interaction remain unverified. |
-| Apple-only Liquid Glass, iCloud, and Apple Passwords integration | macOS only | — | Windows uses its own chrome and profile stores. This row covers Apple-specific integrations, with portable profile and credential work tracked separately. |
+| iCloud and Apple Passwords integration | macOS only | — | Windows uses its own chrome and profile stores. This row covers Apple-specific integrations, with portable profile and credential work tracked separately. |
 | Built-in address aliases | Verified | 100% | AddressCommandTests.cs checks whole aliases and partial matches. WindowsSmoke.cs types preferences through the browser command path. |
 | Read bounded local UTF-8 text | Verified | 100% | LocalMarkdownPreviewTests.cs checks the v1.0.30 size limit, binary input, invalid UTF-8 and valid text. |
 | Alternate search engine on Shift+Enter | Verified | 100% | WindowsSmoke.cs checks the disabled behavior and an HTTP navigation to an alternate engine with an encoded literal query. |
@@ -100,7 +100,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
 | about | 7 | 3 | 0 | 1 | 100.0% | 70.0% |
-| appearance | 72 | 2 | 0 | 2 | 100.0% | 97.3% |
+| appearance | 73 | 3 | 0 | 0 | 100.0% | 96.1% |
 | browsing | 31 | 5 | 0 | 0 | 100.0% | 86.1% |
 | extensions | 0 | 1 | 0 | 1 | 100.0% | 0.0% |
 | general | 14 | 5 | 0 | 3 | 100.0% | 73.7% |
@@ -177,11 +177,11 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Fade scroll bars when scrolling stops | appearance | `scrollbars.fade` | Verified | 100% | ScrollbarsTests.cs, ChromeScrollbars.WindowsTests.cs and Scrollbars.WindowsTests.cs verify the release key, default, WPF and WebView2 fade and restore, and live changes. |
 | Glass | appearance | `window.glass` | Verified | 100% | GlassSettings.WindowsTests.cs checks the switch and release defaults. Glass.WindowsTests.cs checks the material in both layouts, composited sidebar and page pixels before and after maximizing, opaque fallback and full-screen restoration. A Windows 11 desktop probe confirmed that the blur follows the window behind Search. |
 | Pages on the glass | appearance | `window.glass.pages` | Verified | 100% | Glass.WindowsTests.cs changes the live WebView canvas, Dusk treatment and split cards, checks full screen and confirms that the document survives. |
-| Glass style | appearance | `window.glass.style` | Partial | 0% | Windows draws desktop acrylic behind the WPF and WebView2 content using DWM. GlassSettings.WindowsTests.cs covers both choices and persistence. Glass.WindowsTests.cs checks composited sidebar and web pixels on an interactive desktop. Liquid uses custom sheen and lighter tint. Apple’s refraction differs. |
+| Glass style | appearance | `window.glass.style` | Partial | 0% | Frosted and Liquid use separate acrylic tints and edge lighting with DWM desktop acrylic as fallback. Glass.WindowsTests.cs probes live desktop colours, sidebar and page pixels before and after maximizing. GlassSettings.WindowsTests.cs covers both choices and persistence. Windows composition differs from Apple refraction. |
 | Transparency | appearance | `window.glass.clear` | Verified | 100% | GlassSettings.WindowsTests.cs checks conditional placement, persistence and updates in the space picker. Glass.WindowsTests.cs measures both endpoints of the release tint range. |
 | Grain | appearance | `window.glass.grain` | Verified | 100% | GlassSettings.WindowsTests.cs exercises Advanced and the space picker. Glass.WindowsTests.cs checks the 64-point grain tile and its independent opacity. |
-| Liquid Glass tab | appearance | `tabs.liquid` | macOS only | — | This setting controls an Apple-specific platform exclusion. |
-| Glass on pinned squares | appearance | `tabs.liquid.pins` | macOS only | — | This setting controls an Apple-specific platform exclusion. |
+| Liquid Glass tab | appearance | `tabs.liquid` | Partial | 0% | GlassSettings.WindowsTests.cs checks defaults, search and transfer. Glass.WindowsTests.cs and TabBar.WindowsTests.cs cover selection and reduced motion. The Windows lens moves crossed labels and icons without applying macOS pixel refraction. |
+| Glass on pinned squares | appearance | `tabs.liquid.pins` | Verified | 100% | GlassSettings.WindowsTests.cs checks the nested switch, search and transfer. Glass.WindowsTests.cs checks visible active pin styling with the switch on and off, coloured pins and the icons-only rail. |
 | Roomier tabs | appearance | `sidebar.roomy` | Verified | 100% | SideBar.WindowsTests.cs and TabBar.WindowsTests.cs check the 28- and 36-point heights, compact and roomy mark sizes, balanced pin columns and the independent horizontal strip. |
 | Bigger pinned squares | appearance | `sidebar.roomy.squares` | Verified | 100% | PinLookTests.cs checks compact, roomy and Arc heights. SettingsParity.WindowsTests.cs finds both switches with “bigger pinned” and checks the disabled choice explains its dependency. |
 | Pinned square corners | appearance | `pins.corner` | Verified | 100% | PinLookTests.cs checks all radius ratios. WindowsPinsSmoke.cs selects each of the four segments and checks visibility, disabled search results and the rounded tile. |
@@ -733,7 +733,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/LinkChooser.swift](Sources/Search/LinkChooser.swift) | Verified | 100% | LinkChooser.cs and LinkChooserTests.cs cover grouping, row numbering, preselection, memory pruning, queue order and conditions for asking. |
 | [Sources/Search/LinkChooserPanel.swift](Sources/Search/LinkChooserPanel.swift) | Verified | 100% | The native panel respects saved profile order, keyboard navigation, stale destinations, safe URL display, cancellation and Little. RoutingVisuals.WindowsTests.cs and LinkChooserPanelTests.cs cover the flow. |
 | [Sources/Search/Links.swift](Sources/Search/Links.swift) | Partial | 0% | App.cs, LinkChooserPanel.cs, Links.cs and Webmail.Views.cs route external links, mail and Ctrl+Shift+F feedback. Sender identity and full OS activation remain. |
-| [Sources/Search/LiquidTab.swift](Sources/Search/LiquidTab.swift) | macOS only | — | Apple-specific appearance, account, device or Safari integration. |
+| [Sources/Search/LiquidTab.swift](Sources/Search/LiquidTab.swift) | Partial | 0% | LiquidTab.Windows.cs adapts the release spring, velocity stretch and motion-only displacement to WPF. Apple optical refraction differs. Glass.WindowsTests.cs checks tab, pin and rail selection. TabBar.WindowsTests.cs checks motion and settling. |
 | [Sources/Search/Little.swift](Sources/Search/Little.swift) | Partial | 0% | LittleWindow.WindowsTests.cs exercises profile-aware opening, moving a live WebView2 with history, reopening and navigation. Native desktop placement and SDK compatibility need further checks. |
 | [Sources/Search/LiveFolders.swift](Sources/Search/LiveFolders.swift) | Partial | 0% | `LiveFolders.cs` reads and discovers RSS and Atom. `PinFolderViews.cs` handles timed updates and failures. `WindowsPinsSmoke.cs` checks discovery and retained posts. Timer and tray-only behavior remain to verify. |
 | [Sources/Search/LiveRate.swift](Sources/Search/LiveRate.swift) | Open | 0% | — |
@@ -811,7 +811,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/Session.swift](Sources/Search/Session.swift) | Partial | 0% | Session.cs preserves named tabs, groups, splits, pinless windows and stable twin identities. Restoring session-only cookies and multi-window stress tests remain. |
 | [Sources/Search/SessionCookies.swift](Sources/Search/SessionCookies.swift) | Verified | 100% | SessionCookies.cs and SessionCookiesTests.cs cover protected per-store archives, polling, backoff, age cutoffs, clean process restarts and first-request replay. BrowserProcess.WindowsTests.cs injects a process loss into live tabs. Tests/test-webview-recovery.ps1 stopped the isolated WebView2 process and verified the first HTTP request carried the restored cookie. Background tabs stayed dormant until selected. |
 | [Sources/Search/Settings.swift](Sources/Search/Settings.swift) | Partial | 0% | SettingsParity.WindowsTests.cs and MotionSettings.WindowsTests.cs cover page memory, delayed search, grouped switches, help disclosures, search-only notes and navigation. Some ordering and controls differ. |
-| [Sources/Search/SettingsIndex.swift](Sources/Search/SettingsIndex.swift) | Partial | 0% | SettingsIndex.generated.cs caches 280 portable settings with aliases, explanations and preference keys. SettingsFindTimingTests.WindowsTests.cs covers order, initials and speed. Windows-specific controls and descriptions differ. |
+| [Sources/Search/SettingsIndex.swift](Sources/Search/SettingsIndex.swift) | Partial | 0% | SettingsIndex.generated.cs caches 282 portable settings with aliases, explanations and preference keys. SettingsFindTimingTests.WindowsTests.cs covers order, initials and speed. Windows-specific controls and descriptions differ. |
 | [Sources/Search/SettingsTransfer.swift](Sources/Search/SettingsTransfer.swift) | Verified | 100% | `SettingsTransfer.cs` handles the v1 JSON fields, size and file checks, protection warnings, and opt-in list merging. `SettingsTransferTests.cs` exercises all 21 fields. |
 | [Sources/Search/SharedSignIns.swift](Sources/Search/SharedSignIns.swift) | Verified | 100% | SharedSignIns.Windows.cs periodically reconciles opted-in WebView2 stores within one profile. Live checks cover active and inactive stores, sign-out, session replay and exclusion of partitioned cookies. |
 | [Sources/Search/SharedSignInsSettings.swift](Sources/Search/SharedSignInsSettings.swift) | Verified | 100% | SharedSignInsSettings.WindowsTests.cs covers search, counts, sorting, cancellation and separate-store choices. SharedSignIns.WindowsTests.cs exercises the live manager and site card. |
@@ -1293,7 +1293,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/SessionImportTests.swift](Tests/SearchTests/SessionImportTests.swift) | Verified | 100% | BrowserImport.WindowsTests.cs exercises Chromium window order, selection, pins, short group records, pruning, torn frames, legacy and latest files, redirected paths, caps and importing sleeping tabs once. |
 | [Tests/SearchTests/SessionSnapshotTests.swift](Tests/SearchTests/SessionSnapshotTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/SettingsFindTimingTests.swift](Tests/SearchTests/SettingsFindTimingTests.swift) | Verified | 100% | SettingsFindTimingTests.WindowsTests.cs compares ordered results with naive matching, checks word initials and times five passes over typing prefixes against the 1 ms average lookup budget. SettingsParity.WindowsTests.cs exercises visible results. |
-| [Tests/SearchTests/SettingsIndexTests.swift](Tests/SearchTests/SettingsIndexTests.swift) | Partial | 0% | SettingsFindTimingTests.WindowsTests.cs checks 91 release search phrases for 52 settings, renders all 280 Windows entries by label and key, and tests full-screen dependencies. SettingsParity.WindowsTests.cs exercises find-only notes, live prerequisite text, group order, gated controls, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain. |
+| [Tests/SearchTests/SettingsIndexTests.swift](Tests/SearchTests/SettingsIndexTests.swift) | Partial | 0% | SettingsFindTimingTests.WindowsTests.cs checks 91 release search phrases for 52 settings, renders all 282 Windows entries by label and key, and tests full-screen dependencies. SettingsParity.WindowsTests.cs exercises find-only notes, live prerequisite text, group order, gated controls, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain. |
 | [Tests/SearchTests/SettingsScrollKeptTests.swift](Tests/SearchTests/SettingsScrollKeptTests.swift) | Verified | 100% | SettingsScrollKeptTests.cs exercises the Windows settings control after category changes, searches, leaving the tab and returning. |
 | [Tests/SearchTests/SettingsTransferTests.swift](Tests/SearchTests/SettingsTransferTests.swift) | Verified | 100% | `SettingsTransferTests.cs` exercises round trips, rejected files, defaults, protection warnings and duplicate subscriptions. The symlink check runs when Windows permits creating links. |
 | [Tests/SearchTests/SharedPinReuseTests.swift](Tests/SearchTests/SharedPinReuseTests.swift) | Open | 0% | — |

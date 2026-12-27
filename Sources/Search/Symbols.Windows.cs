@@ -29,6 +29,7 @@ internal static partial class Symbols
         ["drop"] = Outline("M6,1 Q6.25,1 6.5,1.4 C7.4,2.8 9.45,5.35 9.45,7.3 A3.45,3.45 0 1 1 2.55,7.3 C2.55,5.35 4.6,2.8 5.5,1.4 Q5.75,1 6,1 Z"),
         ["doc.on.doc"] = Outline("M4.6,8.5 H2.8 Q1.8,8.5 1.8,7.5 V2 Q1.8,1 2.8,1 H6 Q7,1 7,2 V3.5 M5.5,3.5 H8 L10.25,5.75 V10 Q10.25,11 9.25,11 H5.5 Q4.5,11 4.5,10 V4.5 Q4.5,3.5 5.5,3.5 Z M8,3.5 V5.75 H10.25"),
         ["circle.dotted"] = Outline("M6,1.25 h.1 M8.35,1.9 h.1 M10.1,3.65 h.1 M10.75,6 h.1 M10.1,8.35 h.1 M8.35,10.1 h.1 M6,10.75 h.1 M3.65,10.1 h.1 M1.9,8.35 h.1 M1.25,6 h.1 M1.9,3.65 h.1 M3.65,1.9 h.1"),
+        ["circle.bottomhalf.filled"] = Outline(Circle, "M1.2,6 A4.8,4.8 0 0 0 10.8,6 Z"),
         ["circle.lefthalf.filled"] = Outline(Circle, "M6,1.2 A4.8,4.8 0 0 0 6,10.8 Z"),
         ["sidebar.left"] = Outline("""
             M2.3,2.25 H9.7 Q11,2.25 11,3.55 V8.45 Q11,9.75 9.7,9.75 H2.3 Q1,9.75 1,8.45 V3.55 Q1,2.25 2.3,2.25 Z

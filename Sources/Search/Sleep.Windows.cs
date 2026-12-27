@@ -81,6 +81,7 @@ internal sealed partial class TabPage
     {
         if (disposed) return;
         var message = args.WebMessageAsJson;
+        if (message.Length < 2 || message[0] != '"' || !message.AsSpan(1).StartsWith(sleepProbe, StringComparison.Ordinal)) return;
         if (message == $"\"{sleepProbe}:close-undo\"" || message == $"\"{sleepProbe}:close-undo-cancel\"")
         {
             owner.CloseUndoFromPage(this, message == $"\"{sleepProbe}:close-undo\"");

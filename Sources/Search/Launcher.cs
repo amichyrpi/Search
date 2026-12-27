@@ -168,25 +168,24 @@ internal sealed class Launcher : Window
             input.SelectionTextBrush = SystemColors.HighlightTextBrush;
         }
         else Design.Use(input, TextBox.SelectionBrushProperty, "Ink");
-        var placeholder = Design.Placeholder(input, "Search or enter a web address", "Ink");
-        placeholder.Opacity = SystemParameters.HighContrast ? 1 : .3;
+        var placeholder = Design.Placeholder(input, "Search or enter a web address", "AddressHint");
         var line = new Grid { ClipToBounds = true, Height = 22 };
         line.Children.Add(input);
         line.Children.Add(placeholder);
 
-        field = AddressMotion.Card(line, 0, 24, .16, 8);
+        field = AddressMotion.Card(line, 0);
         field.Padding = new Thickness(21, 13, 21, 13);
         field.Height = FieldHeight;
         field.RenderTransform = shake;
         AutomationProperties.SetAutomationId(field, "LauncherField");
-        panel.Children.Add(field);
+        panel.Children.Add(AddressMotion.WithShadow(field, 24, .16, 8));
         AutomationProperties.SetName(rows, "Launcher suggestions");
         ScrollViewer.SetHorizontalScrollBarVisibility(rows, ScrollBarVisibility.Disabled);
-        list = AddressMotion.Card(rows, 5, 20, .14, 6);
+        list = AddressMotion.Card(rows, 5);
         list.Margin = new Thickness(0, CardGap, 0, 0);
         list.Visibility = Visibility.Collapsed;
         AutomationProperties.SetAutomationId(list, "LauncherSuggestions");
-        panel.Children.Add(list);
+        panel.Children.Add(AddressMotion.WithShadow(list, 20, .14, 6));
 
         AddressFieldMenu.Attach(input, () => !closing && IsActive, target => Go(Address.ForCopy(target)));
         input.TextChanged += (_, _) =>

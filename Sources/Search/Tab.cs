@@ -303,10 +303,7 @@ internal sealed partial class TabPage : IDisposable
             core.WebMessageReceived += InputMessage;
             core.WindowCloseRequested += (_, _) => owner.PageAskedToClose(this);
             core.ContainsFullScreenElementChanged += (_, _) => owner.OnWebFullscreen(this, core.ContainsFullScreenElement);
-            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
-                CoreWebView2WebResourceRequestSourceKinds.All);
-            privacySignal.Attach(core, SendsPrivacySignal);
-            core.WebResourceRequested += ResourceRequested;
+            privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested);
             if (app.IsTest) SmokeTest.AttachMediaShieldFixture(core, app.Runtime);
             await privacyNavigation.ObserveTLS(core);
             if (disposed) return;
@@ -637,22 +634,21 @@ internal sealed partial class TabPage : IDisposable
         await Execute(PageScripts.CustomFilterStyles(url, rules?.Selectors(url) ?? []));
     }
 
-    private void ResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs args)
+    private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri)
     {
-        if (disposed || !Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
-            return;
-        // A shared or service worker can be routed through any view in its profile.
-        // Its request has no relationship to this tab's first-party address.
-        if (args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document) return;
-        if (privacyNavigation.Redirect(args, uri, app.Runtime, app.Prefs, Tab.Private)) return;
-        ObserveDownloadRequest(args);
+        if (disposed || privacyNavigation.Redirect(args, uri, app.Runtime, app.Prefs, Tab.Private)) return;
+        var context = args.ResourceContext;
         var firstParty = navigationSite ?? Source;
-        if (args.ResourceContext == CoreWebView2WebResourceContext.Document && uri == firstParty) return;
+        if (context == CoreWebView2WebResourceContext.Document)
+        {
+            ObserveDownloadRequest(args);
+            if (uri == firstParty) return;
+        }
         if (firstParty is not { Scheme: "http" or "https" } || !ShieldEnabled(firstParty)) return;
-        var blocked = WebShield.Blocks(args, uri, firstParty);
+        var blocked = WebShield.Blocks(args, context, uri, firstParty);
         if (!blocked && app.Prefs.UsesCustomFilters)
         {
-            var resource = args.ResourceContext switch
+            var resource = context switch
             {
                 CoreWebView2WebResourceContext.Document => "subdocument",
                 CoreWebView2WebResourceContext.XmlHttpRequest or CoreWebView2WebResourceContext.Fetch => "xhr",
@@ -779,19 +775,23 @@ internal sealed partial class TabPage : IDisposable
 
     private void Message(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (disposed || !Uri.TryCreate(args.Source, UriKind.Absolute, out var from) ||
-            !FormRelay.SameOrigin(from, Source) ||
-            args.WebMessageAsJson.Length > 8192) return;
+        if (disposed) return;
+        // Player, sleep and keyboard probes send strings. Only the page
+        // channel sends objects. Avoid parsing every probe as a document.
+        var message = args.WebMessageAsJson;
+        if (message.Length > 8192 || !message.AsSpan().TrimStart().StartsWith("{") ||
+            !Uri.TryCreate(args.Source, UriKind.Absolute, out var from) || !FormRelay.SameOrigin(from, Source)) return;
         try
         {
-            using var json = JsonDocument.Parse(args.WebMessageAsJson);
+            using var json = JsonDocument.Parse(message);
             var data = json.RootElement;
             if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("channel", out var check) ||
                 check.ValueKind != JsonValueKind.String || check.GetString() != channel ||
                 !data.TryGetProperty("kind", out var kind) || kind.ValueKind != JsonValueKind.String ||
                 !data.TryGetProperty("value", out var body) || body.ValueKind != JsonValueKind.String) return;
+            var eventKind = kind.GetString();
             var value = body.GetString()!;
-            if (kind.GetString() == "readingProgress")
+            if (eventKind == "readingProgress")
             {
                 if (!IsPeek && app.Prefs.ShowsReading && from == Source &&
                     int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
@@ -799,14 +799,14 @@ internal sealed partial class TabPage : IDisposable
                     SetReadingProgress(percent / 100d);
                 return;
             }
-            if (!IsPeek && kind.GetString() == "picture")
+            if (!IsPeek && eventKind == "picture")
             {
                 owner.Players.Picture(Tab.Id, value == "entered");
                 app.MediaKeysSettingChanged();
                 owner.RefreshPlayers();
                 return;
             }
-            if (kind.GetString() == "pointer")
+            if (eventKind == "pointer")
             {
                 pointerLocked = value == "held";
                 if (!pointerLocked) return;
@@ -816,32 +816,32 @@ internal sealed partial class TabPage : IDisposable
                 return;
             }
             if (!visible) return;
-            if (kind.GetString() == "storeAdd" && OffersStoreInstall && ExtensionStore.ListingId(Source, from) is { } id)
+            if (eventKind == "storeAdd" && OffersStoreInstall && ExtensionStore.ListingId(Source, from) is { } id)
             {
                 var storeOwner = owner;
                 var revision = StoreLocationRevision;
                 // Leave the WebView2 callback before opening a modal confirmation.
                 _ = storeOwner.Dispatcher.BeginInvoke(() => _ = storeOwner.InstallStoreExtension(this, id, revision));
             }
-            else if (kind.GetString() == "press" && PopupGestureRelay.Read(value) is { } press)
+            else if (eventKind == "press" && PopupGestureRelay.Read(value) is { } press)
                 Gesture.Record(PopupGesture.Origin(from), press.Kind, PopupGesture.Now, true,
                     press.Command, press.Shift, press.Mouse, press.Link);
-            else if (kind.GetString() == "peek" && app.Prefs.PeekLinks &&
+            else if (eventKind == "peek" && app.Prefs.PeekLinks &&
                 Uri.TryCreate(value, UriKind.Absolute, out var link) && link.Scheme is "http" or "https" && link.UserInfo.Length == 0)
                 owner.PeekLink(this, link);
-            else if (kind.GetString() is "splitLink" or "followLink" && !IsPeek &&
+            else if (eventKind is "splitLink" or "followLink" && !IsPeek &&
                      Uri.TryCreate(value, UriKind.Absolute, out var beside) && beside.Scheme is "http" or "https" && beside.UserInfo.Length == 0)
             {
                 if (Gesture.Claim(PopupGesture.Now) is not null) return;
                 owner.FollowAltLink(Tab, beside);
             }
-            else if (kind.GetString() is "controlLink" or "frontLink" && !IsPeek &&
+            else if (eventKind is "controlLink" or "frontLink" && !IsPeek &&
                      Uri.TryCreate(value, UriKind.Absolute, out var opened) && opened.Scheme is "http" or "https" && opened.UserInfo.Length == 0)
             {
                 if (Gesture.Claim(PopupGesture.Now) is not null) return;
-                owner.FollowControlLink(Tab, opened, kind.GetString() == "frontLink");
+                owner.FollowControlLink(Tab, opened, eventKind == "frontLink");
             }
-            else if (kind.GetString() == "pinLink" && !IsPeek && Tab.IsPin && Tab == owner.Active &&
+            else if (eventKind == "pinLink" && !IsPeek && Tab.IsPin && Tab == owner.Active &&
                      Uri.TryCreate(value, UriKind.Absolute, out var pinned) && pinned.Scheme is "http" or "https" && pinned.UserInfo.Length == 0)
                 pinLinkClick = (from, pinned, PopupGesture.Now);
         }

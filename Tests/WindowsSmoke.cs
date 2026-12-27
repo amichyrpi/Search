@@ -134,6 +134,7 @@ internal static partial class SmokeTest
             {
                 timeout.CancelAfter(TimeSpan.FromMinutes(2));
                 app.Prefs.Welcomed = true;
+                await ExerciseTabBar(app, timeout.Token);
                 await ExerciseGlassSettings(app, timeout.Token);
                 await ExerciseGlass(app, baseUrl, timeout.Token);
                 await ExerciseWindowCorners(app, timeout.Token);

@@ -1056,12 +1056,16 @@ internal sealed partial class BrowserWindow
         else return;
         if (GlassActive)
         {
+            // Darken the desktop underneath the space colour, never the tabs or page.
+            glassShade = new Border { Background = Brushes.Black, IsHitTestVisible = false };
+            Grid.SetRowSpan(glassShade, 2);
+            chrome.Children.Insert(0, glassShade);
             glassSurface = surface;
             RefreshGlassAppearance();
         }
         else surface.Background.Opacity = strength.Opacity(dark);
         Grid.SetRowSpan(surface, 2);
-        chrome.Children.Insert(0, surface);
+        chrome.Children.Insert(GlassActive ? 1 : 0, surface);
     }
 
     private Action? cancelSpaceLook;

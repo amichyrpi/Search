@@ -107,10 +107,11 @@ internal sealed partial class TabPage
 
     private void InputMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (disposed || IsPeek || popup || !visible || !Uri.TryCreate(args.Source, UriKind.Absolute, out var from) ||
-            from != Source || from.Scheme is not ("http" or "https" or "file")) return;
+        if (disposed || IsPeek || popup || !visible) return;
         var raw = args.WebMessageAsJson;
-        if (raw.Length is < 36 or > 96 || raw[0] != '"') return;
+        if (raw.Length is < 36 or > 96 || raw[0] != '"' || !raw.AsSpan(1).StartsWith(inputChannel, StringComparison.Ordinal) ||
+            !Uri.TryCreate(args.Source, UriKind.Absolute, out var from) ||
+            from != Source || from.Scheme is not ("http" or "https" or "file")) return;
         var fields = args.TryGetWebMessageAsString().Split(':', 3);
         if (fields.Length != 3 || fields[0] != inputChannel || !int.TryParse(fields[1], out var revision) ||
             revision != inputRevision) return;

@@ -12,6 +12,7 @@ internal sealed partial class BrowserWindow
     internal bool GlassActive { get; private set; }
     internal bool PagesOnGlass { get; private set; }
     private Grid? glassSurface;
+    private Border? glassShade;
     private (bool requested, bool dark, GlassStyle style)? backdrop;
     private bool systemBackdrop;
     private bool glassRefreshPending;
@@ -59,6 +60,7 @@ internal sealed partial class BrowserWindow
     private void SetWindowMaterial(string ground)
     {
         glassSurface = null;
+        glassShade = null;
         var requested = Prefs.Glass && WindowState != WindowState.Minimized && !fullScreen &&
             !Welcoming && !SystemParameters.HighContrast;
         var dark = requested && Design.IsDark(Prefs.Look);
@@ -95,27 +97,25 @@ internal sealed partial class BrowserWindow
         const int SystemBackdropType = 38;
         const int NoBackdrop = 1;
         const int DwmDesktopAcrylic = 3;
+        var modern = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
         var wasAccent = GlassActive && !systemBackdrop;
-        if (!enabled && systemBackdrop) Set(SystemBackdropType, NoBackdrop);
-        if (enabled && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+        // DWM desktop acrylic can turn solid on an inactive window. Prefer
+        // a per-window accent so both styles retain their tint without focus.
+        // Never layer two compositor providers on the same client.
+        if (systemBackdrop) Set(SystemBackdropType, NoBackdrop);
+        if (wasAccent && !enabled) SetBlur(source.Handle, false, dark, style);
+        systemBackdrop = GlassActive = false;
+        if (enabled)
         {
-            // Extend the WPF frame so its transparent client can show the material.
-            SetGlassFrame(WindowChrome.GlassFrameCompleteThickness);
-            Set(ImmersiveDarkMode, dark ? 1 : 0);
-            // DWM composites this behind WPF. A DesktopWindowTarget on the
-            // same HWND can cover the entire client, including the WebView.
-            systemBackdrop = Set(SystemBackdropType, DwmDesktopAcrylic);
-        }
-        else systemBackdrop = false;
-
-        GlassActive = systemBackdrop;
-        if (wasAccent && (!enabled || GlassActive)) SetBlur(source.Handle, false, dark, style);
-        if (enabled && !GlassActive)
-        {
-            // Retract native glass while keeping WindowChrome's DWM frame and resize grips.
+            if (modern) Set(ImmersiveDarkMode, dark ? 1 : 0);
             SetGlassFrame(new Thickness(1));
             SetNativeGlassMargins(source.Handle, 0, 0);
             GlassActive = SetBlur(source.Handle, true, dark, style);
+            if (!GlassActive && modern)
+            {
+                SetGlassFrame(WindowChrome.GlassFrameCompleteThickness);
+                systemBackdrop = GlassActive = Set(SystemBackdropType, DwmDesktopAcrylic);
+            }
         }
         if (GlassActive && source.CompositionTarget is { } target) target.BackgroundColor = Colors.Transparent;
         if (!GlassActive && (enabled || wasAccent) && WindowChrome.GetWindowChrome(this) != null)
@@ -150,44 +150,59 @@ internal sealed partial class BrowserWindow
         else Design.Use(card, Border.BackgroundProperty, "Ground");
     }
 
+    // Frosted diffuses the edge evenly along the top. Liquid catches
+    // directional light near opposite corners and clears towards the centre.
+    private static readonly Brush FrostedEdge = GlassLight(new Point(0, 1), 46, 14, 25);
+    private static readonly Brush LiquidEdge = GlassLight(new Point(.55, 1), 93, 16, 105);
+    private static readonly Brush LiquidLight = GlassLight(new Point(.12, 1), 21, 0, 12);
+
+    private static Brush GlassLight(Point end, byte top, byte middle, byte bottom)
+    {
+        static Color White(byte alpha) => Color.FromArgb(alpha, 255, 255, 255);
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0), EndPoint = end,
+            GradientStops =
+            {
+                new(White(top), 0), new(White(middle), .16),
+                new(White(middle), .86), new(White(bottom), 1)
+            }
+        };
+        brush.Freeze();
+        return brush;
+    }
+
     internal void RefreshGlassAppearance()
     {
         if (!GlassActive || glassSurface is not { Background: { } tint } surface) return;
+        if (glassShade != null) glassShade.Opacity = Prefs.GlassDark;
         tint.Opacity = (1 - Prefs.GlassClear) * .31;
-        surface.Children.Clear();
-        if (Prefs.GlassGrain > 0)
+        // Slider changes update only the brushes. In particular don't churn
+        // the grain bitmap or rebuild a full-window visual on every tick.
+        if (surface.Children.Count == 0)
+        {
             surface.Children.Add(new Border
             {
                 Background = new ImageBrush(Grain.Value)
                 {
                     TileMode = TileMode.Tile, ViewportUnits = BrushMappingMode.Absolute,
-                    Viewport = new Rect(0, 0, 64, 64), Opacity = Prefs.GlassGrain * .113
+                    Viewport = new Rect(0, 0, 64, 64)
                 }
             });
-        if (Prefs.GlassStyle == GlassStyle.Liquid)
-        {
-            // A Windows approximation. Light catches the top and the opposite
-            // rim, over the same acrylic and space tint as the frosted style.
-            var light = new LinearGradientBrush
-            {
-                StartPoint = new Point(0, 0), EndPoint = new Point(1, 1),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(32, 255, 255, 255), 0),
-                    new GradientStop(Color.FromArgb(0, 255, 255, 255), .32),
-                    new GradientStop(Color.FromArgb(0, 255, 255, 255), .77),
-                    new GradientStop(Color.FromArgb(16, 255, 255, 255), 1)
-                }
-            };
+            var liquid = Prefs.GlassStyle == GlassStyle.Liquid;
             surface.Children.Add(new Border
             {
-                Background = light,
-                BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromArgb(42, 255, 255, 255))
+                Background = liquid ? LiquidLight : null,
+                BorderBrush = liquid ? LiquidEdge : FrostedEdge,
+                BorderThickness = new Thickness(1 / VisualTreeHelper.GetDpi(this).DpiScaleX)
             });
         }
+        var grain = (Border)surface.Children[0];
+        grain.Background.Opacity = Prefs.GlassGrain * .113;
+        grain.Visibility = Prefs.GlassGrain > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    // Older versions of Windows use an acrylic accent with a base tint in ABGR.
+    // Window accent uses an ABGR base tint.
     [StructLayout(LayoutKind.Sequential)]
     private struct AccentPolicy
     {
@@ -211,7 +226,10 @@ internal sealed partial class BrowserWindow
     private static bool SetBlur(IntPtr handle, bool on, bool dark, GlassStyle style)
     {
         const int AcrylicBlurBehind = 4;
-        var alpha = style == GlassStyle.Liquid ? 0x5C000000u : 0x84000000u;
+        // Keep only a light base tint on the native blur. An opaque acrylic
+        // tint here would survive even at maximum Transparency. Zero alpha
+        // can disable acrylic entirely on some Windows builds.
+        var alpha = style == GlassStyle.Liquid ? 0x06000000u : 0x33000000u;
         var accent = new AccentPolicy { State = on ? AcrylicBlurBehind : 0,
             Color = alpha | (dark ? 0x101010u : 0xFFFFFFu) };
         var size = Marshal.SizeOf<AccentPolicy>();

@@ -95,7 +95,8 @@ internal sealed partial class TabPage
     {
         if (disposed) return;
         var message = args.WebMessageAsJson;
-        if (message.Length > 8192 || !message.StartsWith("\"" + playerChannel + ":", StringComparison.Ordinal)) return;
+        if (message.Length > 8192 || message.Length < playerChannel.Length + 3 || message[0] != '"' ||
+            message[playerChannel.Length + 1] != ':' || !message.AsSpan(1).StartsWith(playerChannel, StringComparison.Ordinal)) return;
         try
         {
             var payload = JsonSerializer.Deserialize<string>(message);

@@ -173,7 +173,7 @@ internal sealed partial class BrowserWindow
 
     // The resting field and the live address editor use the same pane-local
     // geometry, including the sidebar offset and the high field preference.
-    private void TuneHomeCard(Border card, double left, double right)
+    private void TuneHomeCard(Border card, Border? shadow, double left, double right)
     {
         if (address == null || Active == null) return;
         if (Active.Url != Address.Blank ||
@@ -192,8 +192,7 @@ internal sealed partial class BrowserWindow
         if (tuning != null)
         {
             card.Background = HomeFieldBrush(Prefs.HomeTuning.FieldClarity);
-            if (card.Effect is System.Windows.Media.Effects.DropShadowEffect shadow)
-                shadow.Opacity = .06 * (1 - tuning.FieldClarity);
+            if (shadow != null) shadow.Opacity = .06 * (1 - tuning.FieldClarity);
         }
     }
 }
