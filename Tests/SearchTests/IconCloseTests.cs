@@ -16,7 +16,11 @@ internal static partial class SmokeTest
         prefs.NarrowsToIcons = true;
         prefs.SidebarWidth = 260;
         prefs.HoldSidebar(82);
-        var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] });
+        var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] }, show: false);
+        window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
         Button? Find(string title) => VisualChildren(window).OfType<Button>()
             .FirstOrDefault(button => AutomationProperties.GetName(button) == title);
         void Enter(Tab tab) => Find(tab.Label)!.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
@@ -66,8 +70,11 @@ internal static partial class SmokeTest
                 "The active tile shows a middle close button immediately.");
             Enter(other);
             Check(Find("Close " + other.Label) is { IsVisible: false }, "The corner close button waits for a dwell.");
-            await Task.Delay(580, token);
-            Check(Find("Close " + other.Label) is { IsVisible: true, HorizontalAlignment: HorizontalAlignment.Left },
+            using var dwell = CancellationTokenSource.CreateLinkedTokenSource(token);
+            dwell.CancelAfter(TimeSpan.FromSeconds(4));
+            var cross = await Poll(() => Find("Close " + other.Label) is { IsVisible: true } button ? button : null,
+                dwell.Token, "The background cross did not appear after hover.");
+            Check(cross.HorizontalAlignment == HorizontalAlignment.Left && cross.VerticalAlignment == VerticalAlignment.Top,
                 "A background tab has only a corner cross.");
             Invoke(window, "Close " + other.Label);
             await Idle(window, token);
