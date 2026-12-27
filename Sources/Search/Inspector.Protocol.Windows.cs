@@ -165,6 +165,14 @@ internal sealed partial class InspectorView
             {
                 if (networkLog.Apply(name, message)) RefreshNetworkSoon();
             });
+        Subscribe("Page.frameNavigated", message =>
+        {
+            if (!message.TryGetProperty("frame", out var frame) || frame.TryGetProperty("parentId", out _) ||
+                !frame.TryGetProperty("loaderId", out var id) || id.GetString() is not { Length: > 0 } loader) return;
+            // The new document request can arrive before this commit event.
+            networkLog.KeepDocument(loader);
+            RenderNetwork();
+        });
         Subscribe("Overlay.inspectNodeRequested", message =>
         {
             if (!wantsPicker || !Target.CanUseInspector ||
@@ -175,6 +183,7 @@ internal sealed partial class InspectorView
         Subscribe("Overlay.inspectModeCanceled", _ => CancelPick());
         _ = EnableConsole();
         _ = EnableNetwork(core);
+        _ = EnableNavigationEvents(core);
         _ = RefreshElements();
     }
 
@@ -221,6 +230,12 @@ internal sealed partial class InspectorView
         }
     }
 
+    private static async Task EnableNavigationEvents(CoreWebView2 core)
+    {
+        try { await InspectorProtocol.Call(core, "Page.enable"); }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+    }
+
     internal void CloseProtocol()
     {
         CancelPick();
@@ -244,6 +259,8 @@ internal sealed partial class InspectorView
         revealed = null;
         details.Clear();
         messages.Clear();
+        prompt.Clear();
+        historyCursor.Reset();
     }
 
     internal async Task RefreshElements()

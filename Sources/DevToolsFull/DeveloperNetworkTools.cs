@@ -16,18 +16,25 @@ public sealed class DeveloperNetworkLog
 
     private sealed class RequestChain
     {
-        internal DeveloperNetworkRequest? Current;
-        internal readonly Queue<DeveloperNetworkRequest> ExpectRequest = new();
-        internal readonly Queue<DeveloperNetworkRequest> ExpectResponse = new();
+        internal RequestHop? Current;
+        internal readonly Queue<RequestHop> ExpectRequest = new();
+        internal readonly Queue<RequestHop> ExpectResponse = new();
         internal readonly Queue<RequestExtra> RequestExtras = new();
         internal readonly Queue<ResponseExtra> ResponseExtras = new();
+    }
+
+    private sealed class RequestHop(DeveloperNetworkRequest request)
+    {
+        internal DeveloperNetworkRequest? Request = request;
+        internal bool ExtraExpected;
+        internal bool ResponseSeen;
     }
 
     private sealed record RequestExtra(DeveloperNetworkHeader[] Headers, DeveloperNetworkCookie[] Cookies);
     private sealed record ResponseExtra(DeveloperNetworkHeader[] Headers, int? Status);
 
     private readonly int capacity;
-    private readonly LinkedList<DeveloperNetworkRequest> requests = new();
+    private readonly LinkedList<RequestHop> requests = new();
     private readonly Dictionary<string, RequestChain> chains = new(StringComparer.Ordinal);
     private readonly Queue<string> chainOrder = new();
     private long nextNumber;
@@ -38,13 +45,30 @@ public sealed class DeveloperNetworkLog
         this.capacity = capacity;
     }
 
-    public IEnumerable<DeveloperNetworkRequest> Requests => requests;
+    public IEnumerable<DeveloperNetworkRequest> Requests => requests.Select(hop => hop.Request!);
 
     // Keep correlation for pending events so a late extra for a cleared redirect cannot attach to its successor.
     public void Clear()
     {
-        requests.Clear();
+        while (requests.First is { } first) Remove(first);
         nextNumber = 0;
+    }
+
+    public void KeepDocument(string loaderId)
+    {
+        for (var node = requests.First; node is not null;)
+        {
+            var next = node.Next;
+            if (node.Value.Request!.LoaderId != loaderId) Remove(node);
+            node = next;
+        }
+    }
+
+    private void Remove(LinkedListNode<RequestHop> node)
+    {
+        // Keep only enough state to consume late extra events for this hop.
+        node.Value.Request = null;
+        requests.Remove(node);
     }
 
     public bool Apply(string name, JsonElement message)
@@ -60,22 +84,26 @@ public sealed class DeveloperNetworkLog
                 var timestamp = message.Number("timestamp");
                 if (chain.Current is { } previous && message.Field("redirectResponse") is { ValueKind: JsonValueKind.Object } redirect)
                 {
-                    ReadResponse(previous, redirect);
-                    previous.Ended = timestamp;
+                    if (previous.Request is { } previousRequest)
+                    {
+                        ReadResponse(previousRequest, redirect);
+                        previousRequest.Ended = timestamp;
+                    }
                     if (message.Flag("redirectHasExtraInfo")) ExpectExtras(chain, previous);
                 }
                 var initiator = message.Field("initiator");
-                chain.Current = new DeveloperNetworkRequest(++nextNumber, url, method, timestamp)
+                chain.Current = new RequestHop(new DeveloperNetworkRequest(++nextNumber, url, method, timestamp)
                 {
                     Type = message.Text("type") ?? "Other",
+                    LoaderId = message.Text("loaderId"),
                     DocumentUrl = message.Text("documentURL"),
                     ReferrerPolicy = request.Text("referrerPolicy"),
                     Initiator = initiator.Text("url") ?? initiator.Text("type"),
                     Priority = request.Text("initialPriority"),
                     RequestHeaders = DeveloperNetworkHeader.Read(request.Field("headers"))
-                };
+                });
                 requests.AddLast(chain.Current);
-                if (requests.Count > capacity) requests.RemoveFirst();
+                if (requests.Count > capacity) Remove(requests.First!);
                 return true;
 
             case "Network.requestWillBeSentExtraInfo":
@@ -91,15 +119,22 @@ public sealed class DeveloperNetworkLog
                 return ApplyExtras(chain);
         }
 
-        if (chain?.Current is not { } current) return false;
+        if (chain?.Current is not { } hop) return false;
+        if (name == "Network.responseReceived")
+        {
+            hop.ResponseSeen = true;
+            if (hop.Request is { } requestWithResponse)
+            {
+                requestWithResponse.Type = message.Text("type") ?? requestWithResponse.Type;
+                ReadResponse(requestWithResponse, message.Field("response"));
+            }
+            if (message.Flag("hasExtraInfo")) ExpectExtras(chain, hop);
+            return hop.Request is not null;
+        }
+        if (name == "Network.loadingFailed" && !hop.ResponseSeen) ExpectExtras(chain, hop);
+        if (hop.Request is not { } current) return false;
         switch (name)
         {
-            case "Network.responseReceived":
-                current.ResponseSeen = true;
-                current.Type = message.Text("type") ?? current.Type;
-                ReadResponse(current, message.Field("response"));
-                if (message.Flag("hasExtraInfo")) ExpectExtras(chain, current);
-                break;
             case "Network.requestServedFromCache":
                 current.Cached = true;
                 break;
@@ -114,7 +149,6 @@ public sealed class DeveloperNetworkLog
                 current.Ended = message.Number("timestamp");
                 current.Type = message.Text("type") ?? current.Type;
                 current.Failure = message.Text("errorText") ?? "Failed";
-                if (!current.ResponseSeen) ExpectExtras(chain, current);
                 break;
             default:
                 return false;
@@ -148,12 +182,12 @@ public sealed class DeveloperNetworkLog
 
     // Extra events can precede their base events. A redirect reuses the request ID, so only pair
     // the two streams after the base event identifies which hop actually has extra information.
-    private static void ExpectExtras(RequestChain chain, DeveloperNetworkRequest request)
+    private static void ExpectExtras(RequestChain chain, RequestHop hop)
     {
-        if (request.ResponseExtraExpected) return;
-        request.ResponseExtraExpected = true;
-        Enqueue(chain.ExpectRequest, request);
-        Enqueue(chain.ExpectResponse, request);
+        if (hop.ExtraExpected) return;
+        hop.ExtraExpected = true;
+        Enqueue(chain.ExpectRequest, hop);
+        Enqueue(chain.ExpectResponse, hop);
         ApplyExtras(chain);
     }
 
@@ -162,7 +196,7 @@ public sealed class DeveloperNetworkLog
         var changed = false;
         while (chain.ExpectRequest.Count > 0 && chain.RequestExtras.TryDequeue(out var extra))
         {
-            var request = chain.ExpectRequest.Dequeue();
+            if (chain.ExpectRequest.Dequeue().Request is not { } request) continue;
             request.HasActualRequestHeaders = true;
             request.RequestHeaders = extra.Headers;
             request.AssociatedCookies = extra.Cookies;
@@ -170,7 +204,7 @@ public sealed class DeveloperNetworkLog
         }
         while (chain.ExpectResponse.Count > 0 && chain.ResponseExtras.TryDequeue(out var extra))
         {
-            var request = chain.ExpectResponse.Dequeue();
+            if (chain.ExpectResponse.Dequeue().Request is not { } request) continue;
             request.HasWireResponseHeaders = true;
             request.ResponseHeaders = extra.Headers;
             request.WireStatus = extra.Status;

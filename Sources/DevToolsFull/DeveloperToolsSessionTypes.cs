@@ -32,6 +32,7 @@ public sealed class DeveloperNetworkRequest
     public string? MimeType { get; internal set; }
     public string? Protocol { get; internal set; }
     public string? Priority { get; internal set; }
+    internal string? LoaderId { get; set; }
     public bool Cached { get; internal set; }
     public bool FromServiceWorker { get; internal set; }
     public bool IsRunning => Ended is null && Failure is null;
@@ -39,8 +40,6 @@ public sealed class DeveloperNetworkRequest
     public IReadOnlyList<DeveloperNetworkHeader> ResponseHeaders { get; internal set; } = [];
     internal bool HasActualRequestHeaders { get; set; }
     internal bool HasWireResponseHeaders { get; set; }
-    internal bool ResponseExtraExpected { get; set; }
-    internal bool ResponseSeen { get; set; }
     internal IReadOnlyList<DeveloperNetworkCookie> AssociatedCookies { get; set; } = [];
 
     public string Name => Address is { Host.Length: > 0 } address

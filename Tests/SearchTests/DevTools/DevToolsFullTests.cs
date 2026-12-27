@@ -189,6 +189,7 @@ public sealed class DevToolsFullTests
     {
         var log = new DeveloperNetworkLog(capacity: 2);
         Start(log, "r", "https://example.test/start");
+        var oldHop = Assert.Single(log.Requests);
         log.Clear();
         Event(log, "requestWillBeSent", """
             {"requestId":"r","timestamp":2,"request":{"url":"https://example.test/end","method":"GET"},
@@ -201,9 +202,36 @@ public sealed class DevToolsFullTests
         Assert.Equal(1, newHop.Number);
         Assert.Empty(newHop.RequestHeaders);
         Assert.Empty(newHop.ResponseHeaders);
+        Assert.Empty(oldHop.RequestHeaders);
+        Assert.Empty(oldHop.ResponseHeaders);
         Start(log, "s", "https://example.test/second");
         Start(log, "t", "https://example.test/third");
         Assert.Equal(new long[] { 2, 3 }, log.Requests.Select(request => request.Number));
+    }
+
+    [Fact]
+    public void NetworkCommitKeepsTheIncomingNavigationAndDropsPreviousDocumentDetails()
+    {
+        var log = new DeveloperNetworkLog();
+        Start(log, "old-request", "https://example.test/old");
+        Event(log, "requestWillBeSent", """
+            {"requestId":"navigation","loaderId":"new-document","type":"Document",
+             "request":{"url":"https://example.test/start","method":"GET"}}
+            """);
+        Event(log, "requestWillBeSent", """
+            {"requestId":"navigation","loaderId":"new-document","type":"Document",
+             "request":{"url":"https://example.test/end","method":"GET"},
+             "redirectResponse":{"status":302}}
+            """);
+        log.KeepDocument("new-document");
+        Assert.False(Event(log, "responseReceived", """
+            {"requestId":"old-request","hasExtraInfo":true,"response":{"status":200}}
+            """));
+        Assert.False(Event(log, "responseReceivedExtraInfo", """
+            {"requestId":"old-request","statusCode":200,"headers":{"Set-Cookie":"retired=value"}}
+            """));
+        Assert.Equal(new[] { "start", "end" }, log.Requests.Select(request => request.Name));
+        Assert.Empty(Query(log, "has-response-header:set-cookie"));
     }
 
     [Fact]
