@@ -13,6 +13,9 @@ public static partial class Address
     public const string History = "search://history/";
     public const string Bookmarks = "search://bookmarks/";
     public const string Passwords = "search://passwords/";
+    public const string ArchivedTabs = "search://archive/";
+    public const string Import = "search://import/";
+    public const string ReleaseNotes = "search://release-notes/";
 
     public static Uri Resolve(string text, SearchEngine engine, bool forceSearch = false)
     {
@@ -82,10 +85,7 @@ public static partial class Address
     }
 
     public static Uri WithoutCredentials(Uri url) =>
-        url.UserInfo.Length == 0 ? url : new UriBuilder(url)
-        {
-            UserName = "", Password = "", Query = EscapedQuery(url)
-        }.Uri;
+        url.UserInfo.Length == 0 ? url : Rebuild(url, new UriBuilder(url) { UserName = "", Password = "" });
 
     public static Uri? Pasted(string? value)
     {
@@ -97,14 +97,28 @@ public static partial class Address
     public static Uri Reachable(Uri url)
     {
         if (url.Scheme is not ("http" or "https")) return url;
-        if (url.Host == "0.0.0.0") return new UriBuilder(url) { Host = "localhost", Query = EscapedQuery(url) }.Uri;
+        if (url.Host == "0.0.0.0") return Rebuild(url, new UriBuilder(url) { Host = "localhost" });
         if (url.Host == "youtube.com" && url.IsDefaultPort &&
             !url.OriginalString.Split(new[] { "://" }, 2, StringSplitOptions.None)[^1].Split('/', '?', '#')[0].Contains(':'))
-            return new UriBuilder(url) { Scheme = "https", Host = "www.youtube.com", Port = -1, Query = EscapedQuery(url) }.Uri;
+            return Rebuild(url, new UriBuilder(url) { Scheme = "https", Host = "www.youtube.com", Port = -1 });
         return url;
     }
 
-    public static bool IsInternal(string? address) => address is Settings or Downloads or History or Bookmarks or Passwords;
+    public static bool IsInternal(string? address) => InternalRoot(address) != null;
+
+    public static string? InternalRoot(string? address)
+    {
+        if (address is Settings or Downloads or History or Bookmarks or Passwords or ArchivedTabs or Import or ReleaseNotes)
+            return address;
+        if (address?.StartsWith("search://", StringComparison.OrdinalIgnoreCase) != true ||
+            !Uri.TryCreate(address, UriKind.Absolute, out var url) || url.UserInfo.Length != 0 ||
+            !url.IsDefaultPort || url.Query.Length != 0 || url.Fragment.Length != 0) return null;
+        if (url.AbsoluteUri is Downloads or History or Bookmarks or Passwords or ArchivedTabs or ReleaseNotes)
+            return url.AbsoluteUri;
+        var detail = Uri.UnescapeDataString(url.AbsolutePath.Trim('/'));
+        if (detail.Length > 80 || detail.Any(c => !char.IsLetterOrDigit(c) && !" &-'".Contains(c))) return null;
+        return url.Host switch { "settings" => Settings, "import" => Import, _ => null };
+    }
 
     public static bool IsPage(Uri? uri) => IsWebContent(uri) || IsInternal(uri?.AbsoluteUri);
 
@@ -171,7 +185,7 @@ public static partial class Address
             try { host = new IdnMapping { UseStd3AsciiRules = true }.GetAscii(input.Host); }
             catch (ArgumentException) { return false; }
         }
-        url = new UriBuilder(input) { Host = host, Query = EscapedQuery(input) }.Uri;
+        url = Rebuild(input, new UriBuilder(input) { Host = host });
         return true;
     }
 
@@ -219,7 +233,44 @@ public static partial class Address
         var safe = WithoutCredentials(address);
         if (safe.Scheme is not ("http" or "https")) return safe.AbsoluteUri;
         var link = new UriBuilder(safe) { Host = safe.IdnHost }.Uri;
-        return link.GetLeftPart(UriPartial.Path) + EscapedQuery(address) + link.Fragment;
+        var (path, fragment) = EscapedParts(address);
+        return link.GetLeftPart(UriPartial.Authority) + path + EscapedQuery(address) + fragment;
+    }
+
+    internal static Uri Rebuild(Uri original, UriBuilder edited, string? query = null)
+    {
+        if (original.Scheme is "http" or "https")
+        {
+            (edited.Path, edited.Fragment) = EscapedParts(original);
+            edited.Query = query ?? EscapedQuery(original);
+        }
+        return edited.Uri;
+    }
+
+    // System.Uri decodes escapes for unreserved characters. Preserve their spelling
+    // when changing only a host or query, without restoring normalized dot segments.
+    private static (string Path, string Fragment) EscapedParts(Uri address)
+    {
+        var path = address.AbsolutePath;
+        var fragment = address.Fragment;
+        var raw = address.OriginalString.AsSpan();
+        if (!raw.Contains('%') || !address.IsWellFormedOriginalString()) return (path, fragment);
+        var hash = raw.IndexOf('#');
+        if (hash >= 0)
+        {
+            if (raw[hash..].Contains('%')) fragment = EscapeUnicode(raw[hash..]);
+            raw = raw[..hash];
+        }
+        var question = raw.IndexOf('?');
+        if (question >= 0) raw = raw[..question];
+        var authority = raw[(address.Scheme.Length + 3)..];
+        var slash = authority.IndexOf('/');
+        if (slash >= 0 && authority[slash..].Contains('%'))
+        {
+            var original = EscapeUnicode(authority[slash..]);
+            if (Uri.UnescapeDataString(original) == Uri.UnescapeDataString(path)) path = original;
+        }
+        return (path, fragment);
     }
 
     internal static string EscapedQuery(Uri address)
@@ -232,6 +283,11 @@ public static partial class Address
         var query = original[begin..];
         var end = query.IndexOf('#');
         if (end >= 0) query = query[..end];
+        return EscapeUnicode(query);
+    }
+
+    private static string EscapeUnicode(ReadOnlySpan<char> query)
+    {
         if (!query.ContainsAnyExceptInRange('!', '~')) return query.ToString();
         var escaped = new StringBuilder(query.Length);
         foreach (var rune in query.EnumerateRunes())
@@ -266,6 +322,12 @@ public static partial class Address
             return "Settings";
         if (url == Downloads)
             return "Downloads";
+        if (InternalRoot(url) is { } own)
+            return own switch
+            {
+                Settings => "Settings", History => "History", Bookmarks => "Bookmarks", Passwords => "Passwords",
+                ArchivedTabs => "Archived Tabs", Import => "Bring Things Over", ReleaseNotes => "What's New", _ => "Downloads"
+            };
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
             return "";
         if (uri.IsFile)

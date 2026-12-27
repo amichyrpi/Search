@@ -7,6 +7,7 @@ public sealed class Store(string directory)
 {
     public string DirectoryPath { get; } = Path.GetFullPath(directory);
     public string? ReadWarning { get; private set; }
+    private readonly HashSet<string> recoveredLibraries = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -40,7 +41,9 @@ public sealed class Store(string directory)
             try
             {
                 using var stream = File.OpenRead(path + ".bak");
-                return JsonSerializer.Deserialize<T>(stream, Options) ?? fallback();
+                var recovered = JsonSerializer.Deserialize<T>(stream, Options);
+                if (recovered is Library) recoveredLibraries.Add(path);
+                return recovered ?? fallback();
             }
             catch (Exception error) when (error is JsonException or IOException) { }
         }
@@ -75,10 +78,13 @@ public sealed class Store(string directory)
             }
             if (!keepBackup)
                 File.Delete(path + ".bak");
+            // After recovering a profile, rotating its corrupt primary over the
+            // only readable backup would make the next recovery lose history.
             if (File.Exists(path))
-                File.Replace(temp, path, keepBackup ? path + ".bak" : null);
+                File.Replace(temp, path, keepBackup && !recoveredLibraries.Contains(path) ? path + ".bak" : null);
             else
                 File.Move(temp, path);
+            recoveredLibraries.Remove(path);
         }
         finally
         {

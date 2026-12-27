@@ -1,3 +1,4 @@
+using System.Text;
 using System.Windows.Automation;
 using Microsoft.Web.WebView2.Core;
 
@@ -8,6 +9,12 @@ internal static partial class SmokeTest
     private static async Task ExerciseAddressCommands(App app, string origin, CancellationToken token)
     {
         Check(app.IsTest && new Uri(origin).IsLoopback, "Address commands use an isolated test profile and a loopback server.");
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_ADDRESS_COMMANDS") == "1")
+        {
+            ExerciseAddressPasteMenu();
+            ExerciseAddressDragOut();
+            await ExerciseStartTabPaste(app, origin, token);
+        }
         var prefs = app.Prefs;
         var before = (prefs.Layout, prefs.Sidebar, prefs.Welcomed, prefs.AddressBarCommands, prefs.UsesSpaces,
             prefs.FloatingNewTab, prefs.SearchSuggestions, prefs.ReturnTakesTop, prefs.HomePage, prefs.NewTabsPrivate,
@@ -22,7 +29,7 @@ internal static partial class SmokeTest
         prefs.Engine = new SearchEngine("Address fixture", origin + "/address-command-search?q=%s");
         prefs.HomePage = "";
         var profile = "Profile-" + Guid.NewGuid().ToString("N");
-        var tab = new Tab { Url = origin + "/address-commands" };
+        var tab = new Tab { Url = origin + "/address-commands?x=1&utm_term=t#part" };
         var space = new Workspace { Profile = profile, ActiveId = tab.Id, Tabs = [tab] };
         var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] }, show: false);
         window.ShowActivated = false;
@@ -51,7 +58,26 @@ internal static partial class SmokeTest
         try
         {
             var page = window.GetPage(tab);
-            await WaitFor(page, "/address-commands", token);
+            await WaitFor(page, "/address-commands?x=1&utm_term=t#part", token);
+            DataObject? clipboard = null;
+            window.WriteAddressClipboard = data => clipboard = data;
+            void CheckCopied(string command, string expected)
+            {
+                clipboard = null;
+                window.ExecuteCommand(command);
+                var bytes = Encoding.Unicode.GetBytes(expected + "\0");
+                Check(clipboard != null && ReadFormat(clipboard, DataFormats.UnicodeText, -1, bytes.Length).SequenceEqual(bytes),
+                    command + " writes the exact UTF-16 address to a private OLE data object.");
+            }
+            CheckCopied("copy", origin + "/address-commands?x=1&utm_term=t#part");
+            CheckCopied("edit.copyCleanLink", origin + "/address-commands?x=1#part");
+            await CheckOffer("el hide", "Hide Elements…", offered: true);
+            await CheckOffer("appear", "Appearance Settings", offered: true);
+            await CheckOffer("privacy", "Privacy Settings", offered: true);
+            await CheckOffer("zo", "Zoom in", offered: false);
+            await CheckOffer("zoom", "Zoom in", offered: true);
+            await CheckOffer("zoom", "Zoom out", offered: true);
+            await CheckOffer("priv tab", "New private tab", offered: true);
 
             var labels = await Offers("  SIDEBAR ");
             var sidebar = (ListBoxItem)Suggestions(window).Items[0];
@@ -176,6 +202,7 @@ internal static partial class SmokeTest
                 window.Active is { Url: Address.Blank } && !space.Panes.Contains(tab.Id),
                 "The whole new-tab alias opens a new tab directly when Ctrl+T would open a floating draft.");
             await CheckOffer("reader", "Reading mode", offered: false);
+            await CheckOffer("copy clean", "Copy clean link", offered: false);
             await CheckOffer("boost", "Edit Site Style…", offered: false);
             await CheckOffer("> translate page", "Translate Page", offered: false);
             await CheckOffer("> clear site data and reload", SiteDataReload.Title, offered: false);

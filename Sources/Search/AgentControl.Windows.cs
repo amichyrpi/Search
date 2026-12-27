@@ -110,8 +110,8 @@ internal sealed partial class App
                 {
                     if (SameSearchProcess(listener, server: true))
                     {
-                        Task<AgentReply> Handle(AgentRequest request, CancellationToken token) =>
-                            Dispatcher.InvokeAsync(() => AgentAction(connection, request, token)).Task.Unwrap();
+                        Task<AgentReply> Handle(AgentRequest request, string client, CancellationToken token) =>
+                            Dispatcher.InvokeAsync(() => AgentAction(connection, request, client, token)).Task.Unwrap();
                         await AgentControl.ServeAsync(listener, Handle, connection.Token);
                     }
                 }
@@ -136,7 +136,8 @@ internal sealed partial class App
         }
     }
 
-    private Task<AgentReply> AgentAction(CancellationTokenSource connection, AgentRequest request, CancellationToken token)
+    private Task<AgentReply> AgentAction(CancellationTokenSource connection, AgentRequest request, string client,
+        CancellationToken token)
     {
         if (connection != agentConnection || connection.IsCancellationRequested || token.IsCancellationRequested || !AgentsEnabled)
             return Task.FromResult(new AgentReply(false, "Search is disconnected."));
@@ -162,7 +163,7 @@ internal sealed partial class App
                 if (agentBanner != created) return;
                 agentBanner = null;
                 connection.Cancel();
-            });
+            }, fixture: null, clientName: client);
             created.PreviewKeyDown += (_, args) =>
             {
                 if (!IsStopAgentKey(args.Key == Key.System ? args.SystemKey : args.Key, Keyboard.Modifiers)) return;

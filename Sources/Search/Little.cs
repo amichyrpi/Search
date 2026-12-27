@@ -229,8 +229,6 @@ internal sealed partial class BrowserWindow
         Topmost = true;
         littleMenuLayer = new Grid { Visibility = Visibility.Collapsed, Margin = new Thickness(0, LittleHeaderHeight, 0, 0) };
         root.Children.Add(littleMenuLayer);
-        status.HorizontalAlignment = HorizontalAlignment.Center;
-        status.Margin = new Thickness(0, 0, 0, 24);
         PreviewMouseDown += (_, args) =>
         {
             if (LittleMenuOpen && args.GetPosition(this).Y < LittleHeaderHeight &&

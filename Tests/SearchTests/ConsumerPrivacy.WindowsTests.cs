@@ -330,9 +330,9 @@ internal static partial class SmokeTest
                         $"{kind} worker script and fetch have the expected Sec-GPC headers ({phase}). Got {result}.");
                     var first = result.GetProperty("firstSignal");
                     var live = result.GetProperty("liveSignal");
-                    // The WebView2 document script reaches frames only. Record an absent
-                    // WorkerNavigator API explicitly and validate the value if it is exposed.
-                    if (first.ValueKind == JsonValueKind.String && first.GetString() == "absent" &&
+                    // This runtime doesn't attach shared workers to their creator's
+                    // DevTools session. Validate the signal when it becomes available.
+                    if (kind == "shared" && first.ValueKind == JsonValueKind.String && first.GetString() == "absent" &&
                         live.ValueKind == JsonValueKind.String && live.GetString() == "absent")
                         workerObservations.Add($"{phase} {kind}: WorkerNavigator.globalPrivacyControl unavailable. {result}");
                     else
@@ -391,6 +391,12 @@ internal static partial class SmokeTest
                 var header = enabled ? "1" : "";
                 var onLoad = enabled ? "true" : "false";
                 await page.Execute($$"""
+                    document.getElementById('privacy-frame')?.remove();
+                    document.getElementById('privacy-srcdoc')?.remove();
+                    const inline = document.createElement('iframe');
+                    inline.id = 'privacy-srcdoc';
+                    inline.srcdoc = '<script>window.firstSignal = navigator.globalPrivacyControl<\/script>';
+                    document.body.append(inline);
                     const frame = document.createElement('iframe');
                     frame.id = 'privacy-frame';
                     frame.src = '/privacy-frame{{decorated}}';
@@ -401,7 +407,8 @@ internal static partial class SmokeTest
                     await WaitForDocumentCheck(page, $$"""
                         (() => {
                             const frame = document.getElementById('privacy-frame')?.contentWindow;
-                            return frame?.privacyRequest?.target === '/privacy-frame{{decorated}}' &&
+                            return document.getElementById('privacy-srcdoc')?.contentWindow.firstSignal === {{onLoad}} &&
+                                frame?.privacyRequest?.target === '/privacy-frame{{decorated}}' &&
                                 frame.privacyRequest.gpc === '{{header}}' && frame.privacyOnLoad === {{onLoad}};
                         })()
                         """, $"A subframe keeps its address and matches the GPC preference ({enabled}).", token);

@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Data;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -31,15 +33,15 @@ internal sealed partial class BrowserWindow : Window
         HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
         Margin = new Thickness(0, 0, 13, 12)
     };
-    private readonly TextBlock status = Design.Text("");
+    private readonly TextBlock behindNotice = Design.Text("Opened in a new tab");
     private readonly Dictionary<Guid, TabPage> web = [];
     private readonly Dictionary<Guid, LocalMarkdownView> documents = [];
     private readonly Dictionary<Guid, SitePreferences> privateSites = [];
     private readonly DispatcherTimer sleepTimer = new() { Interval = TimeSpan.FromMinutes(1) };
-    private readonly DispatcherTimer statusTimer = new() { Interval = TimeSpan.FromSeconds(4) };
+    private readonly DispatcherTimer behindTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly List<Border> paneBorders = [];
     private readonly ConditionalWeakTable<Tab, WpfSettings> settingsViews = new();
-    private WpfSettings? settings => Active is { Url: Address.Settings } tab && settingsViews.TryGetValue(tab, out var view)
+    private WpfSettings? settings => Active is { } tab && Address.InternalRoot(tab.Url) == Address.Settings && settingsViews.TryGetValue(tab, out var view)
         ? view : null;
     private TabPage? peek;
     private bool closed;
@@ -97,16 +99,16 @@ internal sealed partial class BrowserWindow : Window
         SetupDownloadFlights();
         root.Children.Add(overlay);
         overlay.Visibility = Visibility.Collapsed;
-        root.Children.Add(status);
-        status.HorizontalAlignment = HorizontalAlignment.Left;
-        status.VerticalAlignment = VerticalAlignment.Bottom;
-        status.Margin = new Thickness(15, 5, 15, 13);
-        status.Padding = new Thickness(8, 4, 8, 4);
-        status.IsHitTestVisible = false;
-        status.Visibility = Visibility.Collapsed;
-        Design.Use(status, TextBlock.BackgroundProperty, "Ground");
-        statusTimer.Tick += (_, _) => HideStatus();
-        status.MouseLeftButtonUp += (_, args) =>
+        root.Children.Add(behindNotice);
+        behindNotice.HorizontalAlignment = HorizontalAlignment.Left;
+        behindNotice.VerticalAlignment = VerticalAlignment.Bottom;
+        behindNotice.Margin = new Thickness(15, 5, 15, 13);
+        behindNotice.Padding = new Thickness(8, 4, 8, 4);
+        behindNotice.Cursor = Cursors.Hand;
+        behindNotice.Visibility = Visibility.Collapsed;
+        Design.Use(behindNotice, TextBlock.BackgroundProperty, "Ground");
+        behindTimer.Tick += (_, _) => HideBehindNotice();
+        behindNotice.MouseLeftButtonUp += (_, args) =>
         {
             if (AnnouncedTab == null) return;
             args.Handled = true;
@@ -275,6 +277,7 @@ internal sealed partial class BrowserWindow : Window
     private void OnClosed(object? sender, EventArgs args)
     {
         closed = true;
+        if (tabHistoryMenu != null) tabHistoryMenu.IsOpen = false;
         pendingWindowTitle?.Stop();
         System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage -= SettingsSwitcherMessage;
         RefreshLoadingLine();
@@ -299,7 +302,7 @@ internal sealed partial class BrowserWindow : Window
         feedRequests.Cancel();
         feedRequests.Dispose();
         searchRequests.Dispose();
-        statusTimer.Stop();
+        behindTimer.Stop();
         downloadPulse.Stop();
         app.Fetches.Changed -= DownloadsChanged;
         CloseDownloadsPopup();
@@ -336,40 +339,41 @@ internal sealed partial class BrowserWindow : Window
     }
 
     internal Guid? AnnouncedTab { get; private set; }
-    internal string? Announcement => status.Visibility == Visibility.Visible ? status.Text : null;
+    internal string? Announcement => behindNotice.Visibility == Visibility.Visible ? behindNotice.Text : null;
 
-    private void HideStatus()
+    private void HideBehindNotice()
     {
-        statusTimer.Stop();
-        status.Visibility = Visibility.Collapsed;
+        behindTimer.Stop();
+        behindNotice.Visibility = Visibility.Collapsed;
         AnnouncedTab = null;
     }
 
     internal void GoToAnnouncedTab()
     {
         if (AnnouncedTab is not { } id) return;
-        HideStatus();
+        HideBehindNotice();
         if (browser.Space.Tabs.Find(item => item.Id == id) is { } tab) Select(tab);
     }
 
     private void AnnounceBehind(Tab tab)
     {
-        if (barHidden && !OverPage && !little && !WebsitePopup && Prefs.SaysOpenedBehind && tab != Active)
-            ShowStatus("Opened in a new tab", tab.Id);
+        if (!barHidden || OverPage || little || WebsitePopup || !Prefs.SaysOpenedBehind || tab == Active) return;
+        AnnouncedTab = tab.Id;
+        behindNotice.Visibility = Visibility.Visible;
+        behindTimer.Stop();
+        behindTimer.Start();
     }
 
-    internal void Status(string message) => ShowStatus(message, null);
-
-    private void ShowStatus(string message, Guid? target)
+    // Only the settings-controlled link to a background tab is interactive. Routine actions
+    // are announced to assistive technology without drawing over the page.
+    internal event Action<string>? StatusAnnounced;
+    internal void Status(string message)
     {
-        AnnouncedTab = target;
-        status.IsHitTestVisible = target != null;
-        status.Cursor = target == null ? null : Cursors.Hand;
-        statusTimer.Interval = TimeSpan.FromSeconds(target == null ? 4 : 3);
-        status.Text = message;
-        status.Visibility = Visibility.Visible;
-        statusTimer.Stop();
-        statusTimer.Start();
+        if (AnnouncedTab != null) HideBehindNotice();
+        StatusAnnounced?.Invoke(message);
+        if (!closed && AutomationPeer.ListenerExists(AutomationEvents.Notification))
+            UIElementAutomationPeer.CreatePeerForElement(this)?.RaiseNotificationEvent(
+                AutomationNotificationKind.Other, AutomationNotificationProcessing.MostRecent, message, "Search.Action");
     }
 
     internal Tab OpenTab(string url = Address.Blank, bool isPrivate = false, bool focus = false, bool foreground = true,
@@ -377,11 +381,16 @@ internal sealed partial class BrowserWindow : Window
     {
         if (WebsitePopup)
             return app.RegularWindow(CurrentProfile).OpenTab(url, isPrivate || PrivateWindow, focus, foreground, guess, privateStoreId, typed);
-        if (url == Address.Settings) return OpenSettingsTab();
-        if (url == Address.Downloads) return OpenDownloadsTab();
-        if (url == Address.History) return OpenHistoryTab();
-        if (url == Address.Bookmarks) return OpenBookmarksTab();
-        if (url == Address.Passwords) return OpenPasswordsTab();
+        if (Address.InternalRoot(url) is { } own)
+            return own switch
+            {
+                Address.Settings => OpenSettingsTab(new Uri(url).AbsoluteUri),
+                Address.Downloads => OpenDownloadsTab(),
+                Address.History => OpenHistoryTab(),
+                Address.Bookmarks => OpenBookmarksTab(),
+                Address.Passwords => OpenPasswordsTab(),
+                _ => OpenNativeTab(own, new Uri(url).AbsoluteUri)
+            };
         var previous = Active;
         isPrivate |= PrivateWindow || focus && Prefs.NewTabsPrivate;
         var carry = focus && isPrivate && previous is { Url: not Address.Blank } ? WordsToCarry() ?? "" : "";
@@ -608,6 +617,7 @@ internal sealed partial class BrowserWindow : Window
         if (target.AbsoluteUri == Address.History) { ShowLibrary(LibraryPage.History); return; }
         if (target.AbsoluteUri == Address.Bookmarks) { ShowLibrary(LibraryPage.Bookmarks); return; }
         if (target.AbsoluteUri == Address.Passwords) { OpenPasswords(); return; }
+        if (Address.IsInternal(target.AbsoluteUri)) { OpenTab(target.AbsoluteUri); return; }
         if (Address.IsInternal(Active?.Url)) { OpenTab(Address.ForCopy(target), guess: guess, typed: typed); return; }
         if (Active is { } current && NavigateMarkdown(current, target)) return;
         DismissOverlay();
@@ -840,7 +850,7 @@ internal sealed partial class BrowserWindow : Window
         if (closed || Welcoming) return;
         browser.LeaveHiddenPin();
         if (AnnouncedTab is { } id && (!Prefs.SaysOpenedBehind || Active?.Id == id ||
-            !browser.Space.Tabs.Any(item => item.Id == id))) HideStatus();
+            !browser.Space.Tabs.Any(item => item.Id == id))) HideBehindNotice();
         SyncFloatingVideo();
         SyncPageFullScreen();
         browser.VisitActiveRow();
@@ -888,13 +898,15 @@ internal sealed partial class BrowserWindow : Window
             });
             var border = new Border { BorderThickness = new Thickness(panes.Length > 1 ? 1 : 0), Tag = tab.Id };
             if (!TryShowAwayTwin(tab, border))
-                border.Child = tab.Url switch
+                border.Child = (Address.InternalRoot(tab.Url) ?? tab.Url) switch
                 {
                     Address.Settings => SettingsView(tab),
                     Address.Downloads => DownloadsTabView(),
                     Address.History => HistoryTabView(tab),
                     Address.Bookmarks => BookmarksTabView(tab),
                     Address.Passwords => PasswordsTabView(tab),
+                    Address.ArchivedTabs => BuildArchivePanel(() => CloseTab(tab, single: true), () => { }),
+                    Address.ReleaseNotes or Address.Import => NativeInformationPage(tab),
                     Address.Blank when !web.ContainsKey(tab.Id) => MakeHome(tab),
                     _ => MarkdownSurface(tab) ?? GetPage(tab).View
                 };
@@ -933,28 +945,85 @@ internal sealed partial class BrowserWindow : Window
     {
         // The constructor performs the initial render.
         if (!settingsViews.TryGetValue(tab, out var view))
-            return settingsViews.GetValue(tab, _ => new WpfSettings(this, app));
+        {
+            view = settingsViews.GetValue(tab, _ => new WpfSettings(this, app));
+            SelectSettingsDetail(view, tab.Url);
+            return view;
+        }
         view.Refresh();
         return view;
     }
 
-    private Tab OpenSettingsTab()
+    private static void SelectSettingsDetail(WpfSettings view, string url)
     {
-        if (PrivateWindow || WebsitePopup) return app.RegularWindow(CurrentProfile).OpenSettingsTab();
+        if (url == Address.Settings) return;
+        var detail = Uri.UnescapeDataString(new Uri(url).AbsolutePath.Trim('/'));
+        if (WpfSettings.PageNames.FirstOrDefault(name => name.Equals(detail, StringComparison.OrdinalIgnoreCase)) is { } section)
+            view.SwitchTo(section);
+    }
+
+    private Tab OpenSettingsTab(string url = Address.Settings)
+    {
+        if (PrivateWindow || WebsitePopup) return app.RegularWindow(CurrentProfile).OpenSettingsTab(url);
         DismissOverlay();
         if (!Prefs.KeepPeeksOpen) ClosePeek();
         if (findTerm is not null) CloseFind();
-        var tab = browser.Space.Tabs.Find(item => item.Url == Address.Settings) ?? browser.Open(Address.Settings);
+        var tab = browser.Space.Tabs.Find(item => Address.InternalRoot(item.Url) == Address.Settings) ?? browser.Open(url);
+        tab.Url = url;
         tab.Title = "Settings";
         browser.Select(tab);
+        if (settingsViews.TryGetValue(tab, out var view)) SelectSettingsDetail(view, url);
         Draw();
         return tab;
+    }
+
+    private Tab OpenNativeTab(string kind, string url)
+    {
+        if (PrivateWindow || Transient) return app.RegularWindow(CurrentProfile).OpenTab(url);
+        CloseSpacesSpread();
+        DismissOverlay();
+        ClosePeek();
+        if (findTerm is not null) CloseFind();
+        var tab = browser.Space.Tabs.Find(item => !item.Private && Address.InternalRoot(item.Url) == kind) ?? browser.Open(url);
+        tab.Url = url;
+        tab.Title = Address.Display(url);
+        browser.Select(tab);
+        Draw();
+        app.Dirty();
+        return tab;
+    }
+
+    private FrameworkElement NativeInformationPage(Tab tab)
+    {
+        var rows = new StackPanel { Margin = new Thickness(24), MaxWidth = 680 };
+        rows.Children.Add(WhatsNewPresentation.Heading(Address.Display(tab.Url), 22));
+        if (Address.InternalRoot(tab.Url) == Address.ReleaseNotes)
+        {
+            app.MarkWhatsNewOpened();
+            var release = WhatsNew.CurrentWindowsRelease;
+            rows.Children.Add(WhatsNewPresentation.Heading($"Search {release.Version} for Windows", 16));
+            rows.Children.Add(WhatsNewPresentation.Paragraph(release.Summary));
+            foreach (var highlight in release.Highlights)
+            {
+                rows.Children.Add(WhatsNewPresentation.Heading(highlight.Title, 14));
+                rows.Children.Add(WhatsNewPresentation.Paragraph(highlight.Detail));
+            }
+            rows.Children.Add(Design.Pill("Release history…", () => app.ShowReleaseHistory(this)));
+        }
+        else
+        {
+            rows.Children.Add(WhatsNewPresentation.Paragraph("Choose a browser or file to import into this profile. You can review what to bring over before importing."));
+            rows.Children.Add(Design.Pill("Choose browser or file…", BringThingsOver));
+            if (new Uri(tab.Url).AbsolutePath.Trim('/').Equals("Arc", StringComparison.OrdinalIgnoreCase))
+                rows.Children.Add(Design.Pill("Arc spaces…", () => ImportSpaces(false)));
+        }
+        return new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 
     internal void CloseSettings()
     {
         if (LeaveSpacesSpread(SpreadPlace.Settings)) return;
-        if (Active is { Url: Address.Settings } tab) CloseTab(tab, single: true);
+        if (Active is { } tab && Address.InternalRoot(tab.Url) == Address.Settings) CloseTab(tab, single: true);
     }
 
     internal void EditSpaceRoutes()

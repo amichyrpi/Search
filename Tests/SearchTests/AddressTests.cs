@@ -182,6 +182,9 @@ public sealed class AddressFieldTests
     [Theory]
     [InlineData("?__hsfp=x&__hssc=x&__hstc=x&__s=x&_hsenc=x&_openstat=x&hsCtaTracking=x&mkt_tok=x&s_cid=x", "")]
     [InlineData("?%6Dc_eid=x&ml_subscriber=x&ml_subscriber_hash=x&oly_anon_id=x&oly_enc_id=x&rb_clickid=x&vero_conv=x&vero_id=x&wickedid=x", "")]
+    [InlineData("?dclid=x&fbclid=x&gbraid=x&gclid=x&msclkid=x&ttclid=x&twclid=x&wbraid=x&yclid=x", "")]
+    [InlineData("?hs%43taTracking=x&hsctatracking=keep&gclid=x&GCLID=keep", "?hsctatracking=keep&GCLID=keep")]
+    [InlineData("?gclid=000&fbclid=042&gclid=123&dclid=+42&msclkid=12&ttclid=0012", "?gclid=000&fbclid=042")]
     [InlineData("?gclid=255&gclid=042&fbclid=256&%64clid=123&msclkid=%31%32%33", "?gclid=255")]
     [InlineData("?gclid=abc&UTM_Source=campaign&si=shared&igsh=share&_hsmi=mail&other=gclid", "?UTM_Source=campaign&si=shared&igsh=share&_hsmi=mail&other=gclid")]
     public void NavigationCleanupUsesWebPrivacyRules(string query, string expected) =>
@@ -209,6 +212,24 @@ public sealed class AddressFieldTests
         "https://xn--r8jz45g.jp:8443/p?value=%41")]
     public void CleanClipboardTextKeepsTheOriginalQueryEscapes(string raw, string expected) =>
         Assert.Equal(expected, Shield.CleanLinkForCopy(new Uri(raw)));
+
+    [Fact]
+    public void InternationalPasteDisplayCopyAndCleanupKeepEscapedPathsAndFragments()
+    {
+        const string suffix = ":8443/%41/%2f?q=%41&utm_source=letter#%42";
+        const string ascii = "xn--r8jz45g.jp";
+        var host = InternationalDomain.CanCheckDisplay ? "例え.jp" : ascii;
+        var pasted = Assert.IsType<Uri>(Address.Pasted("http://例え.jp" + suffix));
+        Assert.Equal("http://" + host + suffix, Address.Editable(pasted));
+        Assert.Equal("http://" + ascii + suffix, Address.ForCopy(pasted));
+        var upgraded = Assert.IsType<Uri>(HTTPSFirst.Upgrade(pasted, true));
+        const string expected = "https://" + ascii + ":8443/%41/%2f?q=%41#%42";
+        Assert.Equal(expected, Address.ForCopy(Shield.CleanLink(upgraded)));
+        Assert.Equal(expected, Shield.CleanLinkForCopy(upgraded));
+        var signed = new Uri("https://user:pass@例え.jp" + suffix.Replace("#", "&sig=%43#"));
+        Assert.Equal("https://" + ascii + suffix.Replace("#", "&sig=%43#"), Shield.CleanLinkForCopy(signed));
+        Assert.Equal("https://example.test/ok#%41", Address.ForCopy(new Uri("https://example.test/a/%2e%2e/ok#%41")));
+    }
 
     [Fact]
     public void PlainCopyAndNavigationKeepOriginalQueryEscapesOnInternationalLinks()

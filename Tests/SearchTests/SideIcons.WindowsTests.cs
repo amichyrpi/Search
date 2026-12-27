@@ -13,10 +13,10 @@ internal static partial class SmokeTest
         var prefs = app.Prefs;
         var savedButton = prefs.ShowSidebarButton;
         prefs.ShowSidebarButton = true;
-        var before = (prefs.OpenedIconPills, prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.FoldToIcons,
+        var before = (prefs.LiquidTabs, prefs.OpenedIconPills, prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.FoldToIcons,
             prefs.FoldStaysPut, prefs.HideSidebarUntilHover, prefs.InstantMotion, prefs.IconCloseOnEveryTab,
             prefs.IconCloseInMiddle, prefs.PinPreviews, prefs.PageCard, prefs.FloatingColumn, prefs.ShowsPlayer);
-        prefs.OpenedIconPills = prefs.FoldStaysPut = prefs.HideSidebarUntilHover = prefs.IconCloseOnEveryTab =
+        prefs.LiquidTabs = prefs.OpenedIconPills = prefs.FoldStaysPut = prefs.HideSidebarUntilHover = prefs.IconCloseOnEveryTab =
             prefs.IconCloseInMiddle = prefs.PinPreviews = prefs.PageCard = prefs.FloatingColumn = prefs.ShowsPlayer = false;
         prefs.FoldToIcons = prefs.InstantMotion = true;
         prefs.Layout = TabLayout.Sidebar;
@@ -120,13 +120,29 @@ internal static partial class SmokeTest
                 await ChangeSwitch(false);
                 Check(SameBounds(off.Tile, Parts(current).Tile) && Ground(Row(current), "Wash").ActualWidth == Metrics.iconTile,
                     "Turning off the switch restores the separate tile presentation.");
+
+                if (!SystemParameters.HighContrast)
+                {
+                    prefs.LiquidTabs = true;
+                    foreach (var pill in new[] { true, false })
+                    {
+                        prefs.OpenedIconPills = pill;
+                        window.RefreshPreferences();
+                        await OpenIcons();
+                        var lens = VisualChildren(Row(current)).OfType<LensBorder>().Single(item =>
+                            item.IsVisible && item.Background is LinearGradientBrush && item.BorderBrush is LinearGradientBrush);
+                        Check(pill ? lens.ActualWidth > Metrics.iconTile * 2 : lens.ActualWidth == Metrics.iconTile,
+                            "Liquid selection stays with the active icon and expands only for a full pill.");
+                    }
+                    prefs.LiquidTabs = false;
+                }
             }
         }
         finally
         {
             if (!window.IsClosed) window.CloseRequested();
             prefs.ShowSidebarButton = savedButton;
-            (prefs.OpenedIconPills, prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.FoldToIcons,
+            (prefs.LiquidTabs, prefs.OpenedIconPills, prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.FoldToIcons,
                 prefs.FoldStaysPut, prefs.HideSidebarUntilHover, prefs.InstantMotion, prefs.IconCloseOnEveryTab,
                 prefs.IconCloseInMiddle, prefs.PinPreviews, prefs.PageCard, prefs.FloatingColumn, prefs.ShowsPlayer) = before;
             app.PreferencesChanged();

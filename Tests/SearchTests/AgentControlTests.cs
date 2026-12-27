@@ -14,6 +14,60 @@ public sealed class AgentControlTests
     private const string Ping = """{"jsonrpc":"2.0","id":29,"method":"ping"}""";
 
     [Fact]
+    public void ClientNamesAreShortAndCannotInjectLinesQuotesOrDirectionOverrides()
+    {
+        Assert.Equal("A program", AgentControl.ClientName(" \r\n\t\u202E\u200F“”\" "));
+        Assert.Equal("Test Agent", AgentControl.ClientName("  Test \u2028Ag\u2029ent  "));
+        var prefix = new string('x', 39) + "🙂";
+        Assert.Equal(prefix, AgentControl.ClientName(prefix + "truncated"));
+    }
+
+    [Fact]
+    public void BurstOfEightActionsRefillsAtFivePerSecond()
+    {
+        var pace = new AgentControl.Pace();
+        for (var index = 0; index < 8; index++) Assert.Equal(TimeSpan.Zero, pace.Delay(TimeSpan.Zero));
+        Assert.Equal(TimeSpan.FromMilliseconds(200), pace.Delay(TimeSpan.Zero));
+        Assert.Equal(TimeSpan.FromMilliseconds(200), pace.Delay(TimeSpan.FromMilliseconds(200)));
+        for (var index = 0; index < 8; index++) Assert.Equal(TimeSpan.Zero, pace.Delay(TimeSpan.FromMinutes(1)));
+        Assert.Equal(TimeSpan.FromMilliseconds(200), pace.Delay(TimeSpan.FromMinutes(1)));
+    }
+
+    [Fact]
+    public async Task ReinitializationCannotChangeTheDisplayedClientWithinAConnection()
+    {
+        await using var session = new Session();
+        await session.CallAsync(Initialize.Replace("test", "fi\\u202Exture\\n"));
+        AssertError(await session.CallAsync(Initialize), -32600);
+        await session.CallAsync(Call("open", new { url = "https://example.test/" }));
+        await session.CallAsync(Call("read"));
+        Assert.Equal(["fixture", "fixture"], session.Clients);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SilentOrIdlePeerReleasesItsConnection(bool initialized)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var (peer, transport) = Duplex.Create();
+        using (peer)
+        using (transport)
+        {
+            var timeout = TimeSpan.FromMilliseconds(80);
+            var serving = AgentControl.ServeAsync(transport, (_, _, _) => throw new InvalidOperationException(),
+                limit.Token, greetingTimeout: initialized ? TimeSpan.FromSeconds(2) : timeout, idleTimeout: timeout);
+            if (initialized)
+            {
+                await peer.WriteAsync(Encoding.UTF8.GetBytes(Initialize + "\n"), limit.Token);
+                using var reader = new StreamReader(peer, leaveOpen: true);
+                Assert.NotNull(await reader.ReadLineAsync(limit.Token));
+            }
+            await serving.WaitAsync(limit.Token);
+        }
+    }
+
+    [Fact]
     public async Task DiscoveryAndNotificationsNeverInvokeTheBrowser()
     {
         await using var session = new Session();
@@ -242,6 +296,7 @@ public sealed class AgentControlTests
 
         public CancellationToken Token => timeout.Token;
         public List<AgentRequest> Requests { get; } = [];
+        public List<string> Clients { get; } = [];
         public Task Serving { get; }
         public Task Relaying { get; }
 
@@ -264,8 +319,9 @@ public sealed class AgentControlTests
         {
             using (server)
             {
-                await AgentControl.ServeAsync(server, (request, token) =>
+                await AgentControl.ServeAsync(server, (request, clientName, token) =>
                 {
+                    Clients.Add(clientName);
                     Requests.Add(request);
                     return handle(request, token);
                 }, Token);

@@ -34,6 +34,8 @@ internal sealed partial class BrowserWindow
         new("tabs.closeAbove", "Close tabs above", Key.None, ModifierKeys.None, ""),
         new("tabs.closeBelow", "Close tabs below", Key.None, ModifierKeys.None, ""),
         new("tabs.closeOthers", "Close other tabs", Key.None, ModifierKeys.None, ""),
+        new("tabs.pin", "Pin Tab", Key.None, ModifierKeys.None, ""),
+        new("tabs.pinRow", "Pin Tab as Row", Key.None, ModifierKeys.None, ""),
         new("tabs.rename", "Rename tab", Key.None, ModifierKeys.None, ""),
         new("tabs.visitedBack", "Previous Visited Tab", Key.None, ModifierKeys.None, ""),
         new("tabs.visitedForward", "Next Visited Tab", Key.None, ModifierKeys.None, ""),
@@ -318,6 +320,11 @@ internal sealed partial class BrowserWindow
             case "tabs.closeAbove": CloseSet(TabCloseAction.Above, Active); break;
             case "tabs.closeBelow": CloseSet(TabCloseAction.Below, Active); break;
             case "tabs.closeOthers": CloseSet(TabCloseAction.Others, Active); break;
+            case "tabs.pin":
+            case "tabs.pinRow":
+                if (Active is { } tab && !tab.Private && tab.SharedPinUrl == null && (tab.Pinned || Address.IsBookmark(tab.Url)))
+                    SetPins([tab], pinned: !tab.Pinned, listed: !tab.Pinned && id == "tabs.pinRow" && Prefs.ShowsPinRows);
+                break;
             case "tabs.rename": if (Active != null) RenameFromMenu(Active); break;
             case "tabs.visitedBack": case "tabs.visitedForward":
                 if (browser.VisitedTab(id == "tabs.visitedBack") is { } visited) Select(browser.SplitEntry(visited));
@@ -355,7 +362,7 @@ internal sealed partial class BrowserWindow
             case "hidden": ShowHidden(); break;
             case "find":
                 if (spreadSettings != null) spreadSettings.FocusSearch();
-                else if (Active?.Url == Address.Settings) settings?.FocusSearch();
+                else if (Address.InternalRoot(Active?.Url) == Address.Settings) settings?.FocusSearch();
                 else OpenFind();
                 break;
             case "edit.findNext": if (findTerm != null) FindAgain(false); break;
@@ -933,7 +940,13 @@ internal sealed partial class BrowserWindow
     private void ShowSpaces(FrameworkElement anchor)
     {
         if (PrivateWindow) { ShowSettingsCategory("Spaces & Pins"); return; }
-        var choices = app.OneWindowSpaces(this).Select<Workspace, (string, Action?)>(space =>
+        Design.ShowMenu(anchor, MakeSpacesMenu());
+    }
+
+    internal ContextMenu MakeSpacesMenu()
+    {
+        var spaces = app.OneWindowSpaces(this);
+        var choices = spaces.Select<Workspace, (string, Action?)>(space =>
             (space.Name, () => ChangeSpace(space))).ToList();
         choices.Add(("", null));
         choices.Add(("New space…", () => CreateSpace(false)));
@@ -956,7 +969,14 @@ internal sealed partial class BrowserWindow
             choices.Add(("Delete this space…", DeleteSpace));
         else if (ProfileMergeId != null && ProfileRemoval.CanRemove(CurrentProfile))
             choices.Add(("Delete this profile…", DeleteSpace));
-        Design.ShowMenu(anchor, Design.Menu(choices));
+        var menu = Design.Menu(choices);
+        for (var index = 0; index < spaces.Count; index++)
+        {
+            var item = (MenuItem)menu.Items[index];
+            item.Icon = SpaceSymbol(spaces[index], false);
+            item.IsChecked = browser.Space.Id == spaces[index].Id;
+        }
+        return menu;
     }
 
     internal void ChangeSpace(Workspace space, bool precise = false, Tab? taking = null)
@@ -967,7 +987,11 @@ internal sealed partial class BrowserWindow
 
     private void ChangeLocalSpace(Workspace space, bool precise = false, Tab? taking = null)
     {
-        var direction = Math.Sign(browser.Session.Spaces.IndexOf(space) - browser.Session.Spaces.IndexOf(browser.Space));
+        var spaces = browser.Session.Spaces;
+        var gap = spaces.IndexOf(space) - spaces.IndexOf(browser.Space);
+        var wraps = Prefs.WrapSpaces && spaceCreation == null &&
+            (!Prefs.ProfilesInOneWindow || app.OneWindowSpaces(this).Count == spaces.Count);
+        var direction = Math.Sign(Browser.RingGap(gap, spaces.Count, wraps));
         ClearSpaceCreation();
         DismissOverlay();
         CloseAllPeeks();

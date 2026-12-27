@@ -850,7 +850,7 @@ internal sealed partial class BrowserWindow
                     .Concat(pinned.Select(tab => MakeTabRow(tab, true, true))).ToList();
                 if (pins.Count > 0) AddSquares(pins, false);
             }
-            if (Prefs.UsesSpaces && Prefs.SpaceHeading && !icons && !OpeningIcons) list.Children.Add(SpaceHeading());
+            if (Prefs.ShowsSpaceHeading && !icons && !OpeningIcons) list.Children.Add(SpaceHeading());
             if (listed.Length > 0) AddSquares(listed.Select(tab => MakeTabRow(tab, true, true, listedTile: true)).ToList(), true);
         }
 
@@ -1292,7 +1292,7 @@ internal sealed partial class BrowserWindow
         }
         shortcutRows[tab.Id] = button;
         if (live && !top && !openedIcon && tab == Active)
-            MatchSidebarSelection(button, tab.Id, (!compact || pinTile) && !splitMember && UseLiquidTab(pinTile));
+            MatchSidebarSelection(button, tab.Id, !splitMember && UseLiquidTab(pinTile));
         MarkKeptAwake(button, icon, tab, selected, pinned);
         if (!titleActive && tab.Url != Address.Blank && !Address.IsInternal(tab.Url) && PinLooksAsleep(tab))
         {
@@ -1544,10 +1544,11 @@ internal sealed partial class BrowserWindow
         }
         if (tab.PinLetter is null && Prefs.SiteIcons)
         {
-            var symbol = tab.Url switch
+            var symbol = Address.InternalRoot(tab.Url) switch
             {
                 Address.Settings => "gearshape", Address.Downloads => "arrow.down.circle",
-                Address.Bookmarks => "bookmark", Address.History => "clock.arrow.circlepath", Address.Passwords => "key", _ => null
+                Address.Bookmarks => "bookmark", Address.History or Address.ArchivedTabs => "clock.arrow.circlepath",
+                Address.Passwords => "key", Address.Import => "arrow.down.circle", Address.ReleaseNotes => "sparkles", _ => null
             };
             if (symbol != null)
             {

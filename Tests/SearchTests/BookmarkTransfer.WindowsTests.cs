@@ -13,7 +13,7 @@ internal static partial class SmokeTest
 {
     private static async Task ExerciseBookmarkTransfer(App app, CancellationToken token)
     {
-        var dialogs = new BookmarkDialogs();
+        var dialogs = new NativeDialogs();
         var folder = Directory.CreateDirectory(Path.Combine(app.DataPath, "bookmark fixtures")).FullName;
         app.Prefs.DownloadFolder = folder;
         app.Prefs.Welcomed = true;
@@ -24,6 +24,7 @@ internal static partial class SmokeTest
         var work = app.Library(space.Profile);
         work.ProfileLabel = "Research";
         var window = app.OpenWindow(new WindowSession { Width = 900, Height = 670, SpaceId = space.Id, Spaces = [space] });
+        await dialogs.VerifyCertificate(window, VerifyConnectionStates(), token);
         window.ShowLibrary(LibraryPage.Bookmarks);
         await Idle(window, token);
 
@@ -75,13 +76,17 @@ internal static partial class SmokeTest
         var zip = Path.Combine(folder, "Browser archive.zip");
         using (var file = ZipFile.Open(zip, ZipArchiveMode.Create))
             file.CreateEntryFromFile(fixture, "Bookmarks.html");
+        const string invalidFormat = "Choose an HTML bookmarks file to replace bookmarks.";
+        bool rejected = false;
+        window.StatusAnnounced += message => rejected |= message == invalidFormat;
         await dialogs.Run("Replace bookmarks from file", window.ReplaceBookmarksFromFile, token, zip);
         await WaitForBookmarks(() =>
         {
             Check(dialogs.NativeWindow("Replace bookmarks") == 0, "A ZIP selected from the replacement picker must never reach confirmation.");
-            return VisualChildren(window).OfType<TextBlock>().Any(text =>
-                text.IsVisible && text.Text == "Choose an HTML bookmarks file to replace bookmarks.");
+            return rejected;
         }, token);
+        Check(!VisualChildren(window).OfType<TextBlock>().Any(text => text.IsVisible && text.Text == invalidFormat),
+            "An invalid replacement does not overlay a status banner on the manager.");
         Check(work.ExportBookmarks() == merged && archive.Copies().Count == 0,
             "Typing a ZIP filename into the HTML picker cannot replace bookmarks.");
         await dialogs.Run("Replace bookmarks from file", window.ReplaceBookmarksFromFile, token, fixture,
@@ -341,15 +346,44 @@ internal static partial class SmokeTest
         }
     }
 
-    private sealed class BookmarkDialogs
+    private sealed class NativeDialogs
     {
         private readonly uint thread = GetCurrentThreadId();
 
-        internal BookmarkDialogs()
+        internal NativeDialogs()
         {
             Check(BookmarkDesktopName(GetThreadDesktop(thread))?.StartsWith("SearchBookmarkSmoke-", StringComparison.Ordinal) == true,
                 "The bookmark smoke test requires its disposable desktop.");
         }
+
+        // Run on the same isolated desktop as the other modal dialog tests.
+        // Match the owner and thread, since the system dialog title is localized.
+        internal async Task VerifyCertificate(Window owner, SiteConnection connection, CancellationToken token)
+        {
+            var handle = new WindowInteropHelper(owner).Handle;
+            var observe = Task.Run(async () =>
+            {
+                nint dialog = 0;
+                await WaitForBookmarks(() => (dialog = NativeWindow(null, handle)) != 0, token);
+                try
+                {
+                    await WaitForBookmarks(() =>
+                    {
+                        bool matched = false;
+                        EnumChildWindows(dialog, (child, _) => !(matched = Caption(child).Contains("example.test")), 0);
+                        return matched;
+                    }, token);
+                }
+                finally
+                {
+                    if (GetWindow(dialog, 4) == handle) PostMessageW(dialog, 0x0010, 0, 0); // WM_CLOSE
+                }
+            }, token);
+            connection.DisplayCertificate(owner);
+            await observe;
+        }
+
+        [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint command);
 
         internal async Task Run(string title, Action open, CancellationToken token, string? path = null,
             string? expectedName = null, string? confirmation = null, string? expectedMessage = null, bool approve = false,
@@ -398,12 +432,13 @@ internal static partial class SmokeTest
             return found;
         }
 
-        internal nint NativeWindow(string title)
+        internal nint NativeWindow(string? title, nint owner = 0)
         {
             nint found = 0;
             EnumThreadWindows(thread, (window, _) =>
             {
-                if (!IsWindowVisible(window) || Caption(window) != title) return true;
+                if (!IsWindowVisible(window) || title != null && Caption(window) != title ||
+                    owner != 0 && GetWindow(window, 4) != owner) return true;
                 var name = new StringBuilder(32);
                 GetClassNameW(window, name, name.Capacity);
                 if (name.ToString() != "#32770") return true;

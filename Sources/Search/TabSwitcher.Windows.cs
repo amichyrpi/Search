@@ -101,7 +101,7 @@ internal sealed partial class BrowserWindow
     private void SettingsSwitcherMessage(ref System.Windows.Interop.MSG message, ref bool handled)
     {
         if (handled || !IsActive || closed || (message.message != 0x100 && message.message != 0x101) ||
-            (Active?.Url != Address.Settings && spreadSettings == null) ||
+            (Address.InternalRoot(Active?.Url) != Address.Settings && spreadSettings == null) ||
             message.hwnd != new System.Windows.Interop.WindowInteropHelper(this).Handle) return;
         var key = KeyInterop.KeyFromVirtualKey((int)message.wParam);
         if (message.message == 0x101)

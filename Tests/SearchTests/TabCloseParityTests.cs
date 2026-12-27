@@ -308,6 +308,20 @@ public sealed class TabCloseParityTests
         Assert.Same(loose, browser.StepTab(-1, [missing]));
     }
 
+    [Fact]
+    public void GroupCrossClosesImmediatelyEvenWhenTheShortcutWouldParkTheTab()
+    {
+        var (first, second, front) = (Page("one"), Page("two"), Page("three"));
+        var browser = Make(new() { CloseGroupedTabs = false }, front, first, second, front);
+        var group = new TabGroup { Name = "Work" };
+        browser.Space.Groups.Add(group);
+        first.GroupId = second.GroupId = group.Id;
+        browser.CloseOne(first);
+        Assert.Equal(new[] { second, front }, browser.Space.Tabs);
+        Assert.Same(front, browser.Active);
+        Assert.Equal(group.Id, second.GroupId);
+    }
+
     private static Tab Page(string name) => new() { Url = "https://example.test/" + name };
 
     private static Browser Make(Preferences prefs, Tab active, params Tab[] tabs)

@@ -81,6 +81,19 @@ internal static partial class SmokeTest
             Check(core.IsSuspended, "Energy Saver caps Later at ten minutes.");
             window.Select(front);
             await Idle(window, token);
+            window.Select(before);
+            await Idle(window, token);
+            var measuredAt = DateTimeOffset.UtcNow;
+            front.LeftScreen = null;
+            front.LastUsed = measuredAt.AddSeconds(-41);
+            window.SleepAfterForTest = TimeSpan.FromSeconds(42);
+            await window.CheckInactive(measuredAt, energySaver: true, MemoryPressure.Normal);
+            Check(!core.IsSuspended, "The benchmark interval keeps the page awake for the first 41 seconds.");
+            await window.CheckInactive(measuredAt.AddSeconds(2), energySaver: true, MemoryPressure.Normal);
+            Check(core.IsSuspended, "An explicit 42-second benchmark interval takes precedence over Energy Saver.");
+            window.SleepAfterForTest = null;
+            window.Select(front);
+            await Idle(window, token);
             await page.Execute("""
                 const child = document.createElement('iframe');
                 child.srcdoc = '<textarea></textarea>';
@@ -95,6 +108,7 @@ internal static partial class SmokeTest
             for (var n = 0; n < 60 && await page.CheckSleep() is not { Typed: false }; n++)
                 await Task.Delay(20, token);
             Check(await page.CheckSleep() is { Typed: false }, "Detaching a frame releases its draft guard.");
+            await ExercisePageDrafts(window, page, before, origin, token);
             page.FocusPage();
             await page.Execute("document.getElementById('draft').focus()");
             await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"keep this draft"}""").WaitAsync(token);
@@ -163,6 +177,7 @@ internal static partial class SmokeTest
             window.CloseRequested();
         }
         await ExerciseSleepActivity(app, origin, token);
+        await ExerciseLoadingPinClose(app, origin, token);
         await ExerciseParkedPinSleep(app, origin, token);
         await ExerciseTypedSleep(app, origin, token);
         await ExerciseSleepingWindows(app, origin, token);

@@ -31,7 +31,7 @@ internal sealed partial class BrowserWindow
 
     private void OpenFind()
     {
-        if (Active?.Url == Address.Settings) { settings?.FocusSearch(); return; }
+        if (Address.InternalRoot(Active?.Url) == Address.Settings) { settings?.FocusSearch(); return; }
         if (Active is { Url: Address.Passwords } passwords && passwordViews.TryGetValue(passwords, out var list))
         {
             list.FocusSearch();

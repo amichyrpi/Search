@@ -41,6 +41,22 @@ public sealed class SidebarLayoutTests
     }
 
     [Fact]
+    public void SpaceHeadingIsOptInAndItsSavedChoiceSurvivesDisablingSpaces()
+    {
+        using var fixture = new TestProfile();
+        var prefs = fixture.Store.ReadPreferences();
+        Assert.False(prefs.SpaceHeading);
+        prefs.SpaceHeading = true;
+        prefs.UsesSpaces = false;
+        fixture.Store.Write("preferences", prefs);
+        prefs = fixture.Store.ReadPreferences();
+        Assert.True(prefs.SpaceHeading);
+        Assert.False(prefs.ShowsSpaceHeading);
+        prefs.UsesSpaces = true;
+        Assert.True(prefs.ShowsSpaceHeading);
+    }
+
+    [Fact]
     public void ANewProfileKeepsItsColumnWhenTheFirstSessionIsSaved()
     {
         using var fixture = new TestProfile();

@@ -9,6 +9,9 @@ internal static partial class SmokeTest
     {
         var prefs = app.Prefs;
         var stripTracking = prefs.StripTracking;
+        var listPins = prefs.ListPins;
+        var shortcuts = prefs.Shortcuts;
+        prefs.Shortcuts = new(shortcuts) { ["tabs.pin"] = "Ctrl+F7", ["tabs.pinRow"] = "Ctrl+F8" };
         prefs.StripTracking = true;
         var before = (prefs.KeepWindowOpen, prefs.CloseWindowWithPage, prefs.CloseUnderField, prefs.FloatingNewTab,
             prefs.FloatingAddressOnCommand, prefs.AlwaysShowAddress, prefs.ClickKeepsName, prefs.ClickRenames,
@@ -35,6 +38,17 @@ internal static partial class SmokeTest
         {
             var page = window.GetPage(first);
             await WaitFor(page, "/first", token);
+            foreach (var (key, rows, listed) in new[] { (Key.F7, true, false), (Key.F8, true, true), (Key.F8, false, false) })
+            {
+                prefs.ListPins = rows;
+                await KeyPress(key);
+                Check(first.Pinned && first.PinnedAsRow == listed && !other.IsPin && window.Active == first,
+                    "The assigned pin command uses the selected shape and falls back to squares without rows.");
+                await KeyPress(key);
+                Check(!first.IsPin && window.GetPage(first) == page && window.Active == first,
+                    "Repeating the binding unpins the same live page.");
+            }
+            prefs.ListPins = listPins;
             Check(window.CopyText(other) == other.Url && window.CopyText() == first.Url && window.Active == first,
                 "The background tab menu copies its own page without picking it.");
             other.Url = origin + "/other?q=%2F&utm_source=fixture#anchor";
@@ -79,6 +93,11 @@ internal static partial class SmokeTest
             await KeyPress(Key.T, ModifierKeys.Control | ModifierKeys.Shift);
             Check(window.Active == first && space.Tabs.Count == 2, "Ctrl+Shift+T returns the page.");
             await WaitFor(window.GetPage(first), "/first", token);
+            var restored = space.Tabs.ToArray();
+            await KeyPress(Key.T, ModifierKeys.Control | ModifierKeys.Shift);
+            Check(space.Tabs.SequenceEqual(restored) && window.Active == first &&
+                window.MakeColumnMenu(true, () => null).Items[1] is MenuItem { IsEnabled: true, Header: "Reopen Closed Tab" },
+                "Another Ctrl+Shift+T on empty history leaves the restored tabs untouched.");
             var group = new TabGroup { Name = "Batch" };
             space.Groups.Add(group);
             first.GroupId = other.GroupId = group.Id;
@@ -109,6 +128,8 @@ internal static partial class SmokeTest
         finally
         {
             prefs.StripTracking = stripTracking;
+            prefs.ListPins = listPins;
+            prefs.Shortcuts = shortcuts;
             if (reopened is { IsClosed: false }) reopened.CloseRequested();
             if (!window.IsClosed) window.CloseRequested();
             app.ClearHistory(profile);

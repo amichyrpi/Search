@@ -129,7 +129,7 @@ internal sealed partial class BrowserWindow
         if (web.Remove(tab.Id, out var previous)) previous.Dispose();
         tab.Url = Address.WithoutCredentials(target).AbsoluteUri;
         tab.Draft = "";
-        tab.Title = tab.Url switch
+        tab.Title = Address.InternalRoot(tab.Url) switch
         {
             Address.History => "History", Address.Settings => "Settings", Address.Passwords => "Passwords",
             _ => MarkdownFileName(tab.Url)
@@ -248,7 +248,7 @@ internal sealed partial class BrowserWindow
             if (history.Current != null) away.Push(history.Current);
         }
         else if (state.Document is { } document) away.Push(document);
-        else if (tab.Url is Address.History or Address.Settings or Address.Passwords) away.Push(new Uri(tab.Url));
+        else if (Address.InternalRoot(tab.Url) is Address.History or Address.Settings or Address.Passwords) away.Push(new Uri(tab.Url));
         // A history menu may jump over several saved entries. Keep the
         // intervening URLs on the return stack without loading them.
         for (var i = 1; i < savedSteps; i++) away.Push(state.Steps(back).Pop());

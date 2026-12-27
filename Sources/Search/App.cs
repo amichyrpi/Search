@@ -142,6 +142,8 @@ internal sealed partial class App : Application
             Directory.CreateDirectory(DataPath);
             var browserArguments = ProxyWindows.ConfigureAtStartup(Prefs.Proxy, WebMIDIWindows.BrowserArguments);
             if (IsTest && SmokeTest.ShieldOnly) browserArguments += " " + SmokeTest.ShieldBrowserArguments;
+            if (IsTest && Environment.GetEnvironmentVariable("SEARCH_SMOKE_DNS_RETRY") == "1")
+                browserArguments += " --no-proxy-server --host-resolver-rules=\"MAP retry.parity.test ~NOTFOUND\"";
             await ReloadPageScripts();
             environment = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(DataPath, "WebView2"),
                 options: new CoreWebView2EnvironmentOptions
@@ -502,6 +504,9 @@ internal sealed partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        // Release popup capture before WPF tears down tablet input. A late
+        // WM_CAPTURECHANGED during HWND disposal can otherwise wait on a stopped pen thread.
+        if (Mouse.Captured != null) Mouse.Capture(null);
         SetAgentsEnabled(false);
         sharedSignInTimer?.Stop();
         sessionCookieTimer?.Stop();

@@ -249,8 +249,9 @@ internal static class SearchMenu
                   <Grid>
                     <Border x:Name="Row" Background="Transparent" CornerRadius="5" MinHeight="24" Padding="6,2,7,2">
                       <DockPanel ClipToBounds="True">
-                        <Grid DockPanel.Dock="Left" Width="16" Margin="0,0,6,0" VerticalAlignment="Center">
-                          <ContentPresenter x:Name="MenuIcon" ContentSource="Icon" />
+                        <ContentPresenter x:Name="MenuIcon" ContentSource="Icon" DockPanel.Dock="Left"
+                          Width="16" Margin="0,0,6,0" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                        <Grid x:Name="CheckSlot" DockPanel.Dock="Right" Width="16" Margin="6,0,0,0" Visibility="Collapsed">
                           <Path x:Name="Check" Width="11" Height="9" Visibility="Hidden"
                             Data="M 1,4.5 L 4,7.5 L 10,1.5" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.4"
                             StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
@@ -283,8 +284,14 @@ internal static class SearchMenu
                       <Setter TargetName="MenuArrow" Property="Visibility" Value="Visible" />
                     </Trigger>
                     <Trigger Property="IsChecked" Value="True">
-                      <Setter TargetName="MenuIcon" Property="Visibility" Value="Hidden" />
+                      <Setter TargetName="CheckSlot" Property="Visibility" Value="Visible" />
                       <Setter TargetName="Check" Property="Visibility" Value="Visible" />
+                    </Trigger>
+                    <Trigger Property="Icon" Value="{x:Null}">
+                      <Setter TargetName="MenuIcon" Property="Visibility" Value="Collapsed" />
+                      <Setter TargetName="CheckSlot" Property="Visibility" Value="Visible" />
+                      <Setter TargetName="CheckSlot" Property="DockPanel.Dock" Value="Left" />
+                      <Setter TargetName="CheckSlot" Property="Margin" Value="0,0,6,0" />
                     </Trigger>
                     <Trigger Property="IsHighlighted" Value="True">
                       <Setter TargetName="Row" Property="Background" Value="{DynamicResource MenuSelection}" />

@@ -23,6 +23,15 @@ internal sealed partial class TabPage
     {
         if (WebMIDIWindows.DenyNative(args)) return;
         args.Handled = true;
+        // Chromium enforces the loopback destination, CORS and preflights. Never
+        // persist a runtime grant or extend it to LAN devices or another frame.
+        if (args.PermissionKind == CoreWebView2PermissionKind.LoopbackNetwork)
+        {
+            args.SavesInProfile = false;
+            args.State = !disposed && app.DeveloperMode.AllowsLoopback(Source, args.Uri, Tab.Private)
+                ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+            return;
+        }
         var notification = args.PermissionKind == CoreWebView2PermissionKind.Notifications;
         if (!CanAsk || PermissionPending || notification && !app.Prefs.SiteNotifications ||
             !Uri.TryCreate(args.Uri, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))

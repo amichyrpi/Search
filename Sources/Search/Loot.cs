@@ -39,8 +39,11 @@ public sealed class DownloadMeter
         BytesPerSecond = null;
     }
 
-    public void Update(long received, double now)
+    public void Update(long received, double now, long? total = null)
     {
+        // The size can become known on the final notification without another
+        // byte arriving. Don't leave a stale rate on the row during publication.
+        if (total is > 0 && received >= total.Value) { Reset(received, now); return; }
         if (received < bytes || now < sampleTime) { Reset(received, now); return; }
         if (received == bytes) return;
         if (Stalled(now)) { Reset(received, now); return; }

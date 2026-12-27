@@ -55,7 +55,7 @@ internal static partial class SmokeTest
             using var bookmarks = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             await ExerciseBookmarkTransfer(app, bookmarks.Token);
             File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                "PASS native bookmark file dialogs, profile export, replacement and recovery, and routed bookmark drags.");
+                "PASS native certificate viewer, bookmark file dialogs, profile export, replacement and recovery, and routed bookmark drags.");
             app.Shutdown();
             return;
         }
@@ -67,6 +67,37 @@ internal static partial class SmokeTest
             await ExerciseMediaShield(app, shieldTimeout.Token);
             File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
                 $"PASS Shield settings, media rules and player handling in WebView2 {app.Runtime.BrowserVersionString}.");
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_AGENTS") == "1")
+        {
+            app.Prefs.Welcomed = true;
+            using var agentTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            app.OpenWindow(show: false);
+            await ExerciseAgentBanner(app, agentTimeout.Token);
+            await ExerciseAgentBridge(app, agentTimeout.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                "PASS agent approval banner and local bridge.");
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DNS_RETRY") == "1")
+        {
+            app.Prefs.Welcomed = true;
+            using var dnsTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            await ExerciseDNSRetry(app, dnsTimeout.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS WebView2 DNS retry, visibility and cancellation.");
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DATA_PAGES") == "1")
+        {
+            app.Prefs.Welcomed = true;
+            using var dataTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            await ExerciseDataPages(app, dataTimeout.Token);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                $"PASS data pages in WebView2 {app.Runtime.BrowserVersionString}.");
             app.Shutdown();
             return;
         }
@@ -114,6 +145,29 @@ internal static partial class SmokeTest
         var addressHistoryAndCard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_ADDRESS_HISTORY_AND_CARD") == "1";
         if (addressHistoryAndCard) app.Prefs.Welcomed = true;
         var server = Serve(listener, timeout.Token, recovery, addressHistoryAndCard);
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_COMMANDS") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                app.Prefs.Welcomed = true;
+                // Closing the last window creates a session instead of a recently closed window.
+                app.OpenWindow(show: false);
+                await ExerciseTabCommands(app, baseUrl, timeout.Token);
+                await ExerciseTabCloseParity(app, baseUrl, timeout.Token);
+                await ExerciseNavigationReload(app, baseUrl, timeout.Token);
+                await ExerciseColumnMenu(app, baseUrl, timeout.Token);
+                await ExerciseOpenedBehind(app, baseUrl, timeout.Token);
+                await ExerciseTabWheel(app, timeout.Token);
+                await ExerciseHistoryRefresh(app, baseUrl, timeout.Token);
+                await ExerciseHomeTiles(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS pin shortcuts, grouped close and undo, selected reloads, column menu and Home tiles.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
         var passwordSaving = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PASSWORD_SAVING");
         if (passwordSaving is "fresh" or "disabled")
         {
@@ -136,6 +190,7 @@ internal static partial class SmokeTest
                 app.Prefs.Welcomed = true;
                 await ExerciseTabBar(app, timeout.Token);
                 await ExerciseGlassSettings(app, timeout.Token);
+                await ExerciseOpenedIconPills(app, baseUrl, timeout.Token);
                 await ExerciseGlass(app, baseUrl, timeout.Token);
                 await ExerciseWindowCorners(app, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
@@ -266,8 +321,10 @@ internal static partial class SmokeTest
                 ExerciseArcAddressPillLabel();
                 await ExerciseTypedAddressHistory(window, baseUrl, timeout.Token);
                 await ExerciseSiteCardPlacement(window, app, baseUrl, timeout.Token);
+                await ExerciseSearchMenus(window, timeout.Token);
+                await ExerciseCaptureChoices(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                    "PASS Arc address truncation, live WebView2 typed history, and site card placement in the top strip, page toolbar and sidebar.");
+                    "PASS site permissions, connection details, Arc address truncation, live WebView2 typed history, and site card placement in the top strip, page toolbar and sidebar.");
                 return;
             }
             if (pageFindOnly)
@@ -436,6 +493,7 @@ internal static partial class SmokeTest
             await ExerciseTabsSettings(app, timeout.Token);
             await ExerciseAtRest(app, baseUrl, timeout.Token);
             await ExerciseConsumerPrivacy(app, timeout.Token);
+            await ExerciseDataPages(app, timeout.Token);
             await ExerciseThemesPage(app, timeout.Token);
             await ExerciseAltClick(app, baseUrl, timeout.Token);
             await ExerciseOpenedBehind(app, baseUrl, timeout.Token);

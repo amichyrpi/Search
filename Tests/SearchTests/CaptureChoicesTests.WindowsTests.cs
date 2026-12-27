@@ -27,7 +27,11 @@ internal static partial class SmokeTest
             await WaitFor(page, "/capture-choices", token);
             var profile = page.Core!.Profile;
             const string other = "https://example.test";
+            // The profile stores a single canonical origin even when a caller
+            // supplies the default port explicitly. A non-default port stays separate.
+            await profile.SetPermissionStateAsync(Kind.Camera, other, State.Allow).WaitAsync(token);
             await profile.SetPermissionStateAsync(Kind.Camera, other + ":443", State.Deny).WaitAsync(token);
+            await profile.SetPermissionStateAsync(Kind.Camera, other + ":8443", State.Allow).WaitAsync(token);
             await profile.SetPermissionStateAsync(Kind.Geolocation, origin, State.Deny).WaitAsync(token);
 
             T? Find<T>(string name) where T : FrameworkElement => VisualChildren(window).OfType<T>()
@@ -80,6 +84,12 @@ internal static partial class SmokeTest
                 Read(Kind.Geolocation, origin) == State.Deny && Read(Kind.Camera, other) == State.Deny,
                 "Resetting camera never restores a combined grant, changes another device, or crosses origins.");
 
+            Check(Read(Kind.Camera, other + ":8443") == State.Allow, "A distinct port retains its own choice.");
+            await profile.SetPermissionStateAsync(Kind.Camera, other, State.Default).WaitAsync(token);
+            decisions = await profile.GetNonDefaultPermissionSettingsAsync().WaitAsync(token);
+            Check(Read(Kind.Camera, other + ":443") == State.Default && Read(Kind.Camera, other + ":8443") == State.Allow,
+                "Clearing the canonical origin clears the explicit default port only.");
+
             Find<Button>("Back")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Idle(window, token);
             Check(Find<Button>("Site Permissions") != null, "Back returns to the original site card.");
@@ -87,6 +97,14 @@ internal static partial class SmokeTest
             await Open();
             Check((await Picker("Camera")).SelectedIndex == 0 && (await Picker("Microphone")).SelectedIndex == 1 &&
                 ((ComboBoxItem)(await Picker("Notifications")).Items[1]).IsEnabled, "Reopening reads the profile again.");
+            await Set(await Picker("Notifications"), 2);
+            await Set(await Picker("Location"), 0);
+            await Set(await Picker("Camera"), 1);
+            await Set(await Picker("Microphone"), 2);
+            decisions = await profile.GetNonDefaultPermissionSettingsAsync().WaitAsync(token);
+            Check(Read(Kind.Notifications, origin) == State.Deny && Read(Kind.Geolocation, origin) == State.Default &&
+                Read(Kind.Camera, origin) == State.Allow && Read(Kind.Microphone, origin) == State.Deny,
+                "The four controls update independently in the current site's real profile.");
             window.RunShortcut(Key.Escape, ModifierKeys.None);
             var privatePage = window.GetPage(window.OpenTab(origin + "/private-choices", isPrivate: true));
             await WaitFor(privatePage, "/private-choices", token);
@@ -102,7 +120,7 @@ internal static partial class SmokeTest
         }
     }
 
-    private static void VerifyConnectionStates()
+    private static SiteConnection VerifyConnectionStates()
     {
         using var key = ECDsa.Create();
         var request = new CertificateRequest("CN=example.test", key, HashAlgorithmName.SHA256);
@@ -124,5 +142,6 @@ internal static partial class SmokeTest
         Check(SiteConnection.Read(site, StateFor("neutral", null, "mixed-content")).Title == "Connection is not secure" &&
             SiteConnection.Read(site, StateFor("insecure", "net::ERR_CERT_DATE_INVALID")).Title == "Connection is not secure",
             "Mixed content and certificate errors never carry the secure label.");
+        return info;
     }
 }

@@ -171,8 +171,10 @@ internal static partial class SmokeTest
             app.Prefs.ProvePasswordFill = true;
             reads = protection.SecretReads;
             await ClickField("password");
+            var rejectedByHello = false;
+            window.StatusAnnounced += message => rejectedByHello |= message.Contains("Windows Hello");
             Pick(await Poll(Offers, token, "A protected password field offers the picker."));
-            await Poll(() => window.Announcement?.Contains("Windows Hello") == true ? window : null,
+            await Poll(() => rejectedByHello ? window : null,
                 token, "The fixture rejects a protected inline choice without a real Windows Hello prompt.");
             Check(protection.SecretReads == reads && await page.Execute(clear) == "true",
                 "Rejected Windows Hello verification cannot open an inline password.");

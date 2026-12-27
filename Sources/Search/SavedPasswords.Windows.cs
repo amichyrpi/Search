@@ -17,7 +17,7 @@ internal sealed partial class BrowserWindow
 
     internal void OpenPasswords()
     {
-        if (Active is not { Url: Address.Settings, Private: false } settings || PrivateWindow || Transient)
+        if (Active is not { Private: false } settings || Address.InternalRoot(settings.Url) != Address.Settings || PrivateWindow || Transient)
         {
             OpenPasswordsTab();
             return;
@@ -26,7 +26,7 @@ internal sealed partial class BrowserWindow
         CloseSpacesSpread();
         ClosePeek();
         var state = MarkdownFor(settings);
-        state.Back.Push(new Uri(Address.Settings));
+        state.Back.Push(new Uri(settings.Url));
         state.Forward.Clear();
         ReplaceSurface(settings, state, new Uri(Address.Passwords));
     }

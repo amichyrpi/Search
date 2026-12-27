@@ -50,7 +50,7 @@ internal static partial class SmokeTest
                         return json.RootElement.GetProperty("result").Clone();
                     }
 
-                    await Send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}}""");
+                    await Send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"fix\u202Eture\n","version":"1"},"capabilities":{}}}""");
                     Check((await Response()).GetProperty("protocolVersion").GetString() == "2025-03-26", "MCP handshake over Windows stdio.");
                     await Send("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
                     Check((await Response()).GetProperty("tools").GetArrayLength() == 5 && !app.HasAgent,
@@ -58,6 +58,10 @@ internal static partial class SmokeTest
                     await Send("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"open","arguments":{"url":"https://agent.example/approval"}}}""");
                     while (!app.HasAgent && !process.HasExited) await Task.Delay(20, limit.Token);
                     Check(app.HasAgent, "An open request starts a separate confirmation.");
+                    var banner = app.Windows.OfType<AgentBanner>().Single();
+                    var label = VisualChildren(banner).OfType<TextBlock>().Single(block => block.Name == "AgentClientName");
+                    Check(label.Text == "Unverified client name “fixture”",
+                        "A self-reported name is sanitized and visibly unverified on every connection.");
                     if (pass == 0)
                     {
                         Check(window.RunShortcut(Key.OemPeriod, ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Shift),

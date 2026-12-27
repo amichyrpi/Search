@@ -82,7 +82,8 @@ public static partial class History
     {
         if (typed.Length == 0 || typed.Trim() != typed) return null;
         var single = typed.Length == 1;
-        foreach (var place in places.OrderBy(item => item.Bookmark).Take(single ? 1 : 3))
+        var candidates = single ? places.Take(1) : places.OrderBy(item => item.Bookmark).Take(3);
+        foreach (var place in candidates)
         {
             if (single && place.Bookmark) return null;
             if (!Uri.TryCreate(place.Url, UriKind.Absolute, out var url) || url.Scheme is not ("https" or "http")) continue;
@@ -395,6 +396,7 @@ public sealed partial class Library
     public void Retitle(string url, string title)
     {
         if (string.IsNullOrEmpty(title)) return;
+        if (title == url && PlacesHistory.Kept(url) is { } page) title = page.AbsoluteUri;
         var key = PlacesHistory.Identity(url);
         var index = History.FindIndex(item => item.Key == key);
         if (index < 0 || History[index].Title == title) return;

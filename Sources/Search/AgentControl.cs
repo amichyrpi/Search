@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -21,12 +22,42 @@ public static class AgentControl
     private static readonly JsonElement NullId = JsonSerializer.SerializeToElement<object?>(null);
     private static readonly object EmptyResult = new { };
 
+    // Display text only. It never authenticates a launcher or grants permission.
+    internal static string ClientName(string raw)
+    {
+        var text = new StringBuilder();
+        foreach (var rune in raw.EnumerateRunes())
+        {
+            if (rune.Value is '"' or '“' or '”' || Rune.GetUnicodeCategory(rune) is
+                UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or
+                UnicodeCategory.ParagraphSeparator) continue;
+            text.Append(rune);
+        }
+        var name = text.ToString().Trim();
+        if (name.Length == 0) return "A program";
+        var characters = StringInfo.ParseCombiningCharacters(name);
+        return characters.Length <= 40 ? name : name[..characters[40]];
+    }
+
+    internal sealed class Pace
+    {
+        private double tokens = 8;
+        private TimeSpan previous;
+
+        internal TimeSpan Delay(TimeSpan elapsed)
+        {
+            tokens = Math.Min(8, tokens + Math.Max(0, (elapsed - previous).TotalSeconds) * 5) - 1;
+            previous = elapsed;
+            return tokens >= 0 ? TimeSpan.Zero : TimeSpan.FromSeconds(-tokens / 5);
+        }
+    }
+
     private static readonly Tool[] Tools =
     [
         new("open", "Open an absolute HTTPS URL in the isolated agent tab."),
         new("read", "Read text from the isolated agent tab after the person approves the read in Search."),
-        new("back", "Go back in the isolated agent tab."),
-        new("forward", "Go forward in the isolated agent tab."),
+        new("back", "Go back in the isolated agent tab after approval."),
+        new("forward", "Go forward in the isolated agent tab after approval."),
         new("stop", "Stop using the isolated agent tab.")
     ];
 
@@ -49,17 +80,26 @@ public static class AgentControl
     };
 
     /// <summary>Serves MCP on a connected stream. The handler owns permission checks and the isolated tab.</summary>
-    public static async Task ServeAsync(Stream transport,
-        Func<AgentRequest, CancellationToken, Task<AgentReply>> handle, CancellationToken token)
+    public static Task ServeAsync(Stream transport,
+        Func<AgentRequest, CancellationToken, Task<AgentReply>> handle, CancellationToken token) =>
+        ServeAsync(transport, (request, _, cancellation) => handle(request, cancellation), token);
+
+    internal static async Task ServeAsync(Stream transport,
+        Func<AgentRequest, string, CancellationToken, Task<AgentReply>> handle, CancellationToken token,
+        TimeSpan? greetingTimeout = null, TimeSpan? idleTimeout = null)
     {
         using var session = CancellationTokenSource.CreateLinkedTokenSource(token);
+        session.CancelAfter(greetingTimeout ?? TimeSpan.FromSeconds(5));
+        var idle = idleTimeout ?? TimeSpan.FromMinutes(5);
+        var clock = Stopwatch.StartNew();
+        var pace = new Pace();
         var frames = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(MaxQueuedRequests)
         {
             SingleReader = true,
             SingleWriter = true
         });
         var reader = ReadFramesAsync(transport, frames.Writer, session);
-        var initialized = false;
+        string? client = null;
         try
         {
             await foreach (var frame in frames.Reader.ReadAllAsync(session.Token).ConfigureAwait(false))
@@ -73,15 +113,31 @@ public static class AgentControl
                 {
                     response = Error(request.Id, error.Code, error.Message);
                 }
+                else if (request.Client != null && client != null)
+                {
+                    response = Error(request.Id, -32600, "Search is already initialized.");
+                }
                 else if (request.Action is { } action)
                 {
-                    response = initialized
-                        ? Result(request.Id, await InvokeAsync(handle, action, session.Token).ConfigureAwait(false))
-                        : Error(request.Id, -32002, "Search has not been initialized.");
+                    if (client == null)
+                        response = Error(request.Id, -32002, "Search has not been initialized.");
+                    else
+                    {
+                        session.CancelAfter(idle);
+                        var wait = pace.Delay(clock.Elapsed);
+                        if (wait > TimeSpan.Zero) await Task.Delay(wait, session.Token).ConfigureAwait(false);
+                        response = Result(request.Id, await InvokeAsync((item, cancellation) =>
+                            handle(item, client, cancellation), action, session.Token).ConfigureAwait(false));
+                        session.CancelAfter(idle);
+                    }
                 }
                 else
                 {
-                    initialized |= request.Initializes;
+                    if (request.Client != null)
+                    {
+                        client = request.Client;
+                        session.CancelAfter(idle);
+                    }
                     response = Result(request.Id, request.Result!);
                 }
 
@@ -91,7 +147,7 @@ public static class AgentControl
         }
         catch (OperationCanceledException) when (session.IsCancellationRequested && !token.IsCancellationRequested)
         {
-            // The peer disconnected or exceeded the input bounds.
+            // The peer disconnected, exceeded the input bounds or timed out.
         }
         finally
         {
@@ -230,11 +286,11 @@ public static class AgentControl
             return InvalidParams(id);
 
         var client = Property(parameters, "clientInfo");
-        if (!ValidObject(client) || String(Property(client, "name")) is not { Length: > 0 and <= 256 } ||
+        if (!ValidObject(client) || String(Property(client, "name")) is not { Length: > 0 and <= 256 } name ||
             String(Property(client, "version")) is not { Length: > 0 and <= 256 })
             return InvalidParams(id);
 
-        return new(id, Initializes: true, Result: new
+        return new(id, Client: ClientName(name), Result: new
         {
             protocolVersion = asked is "2024-11-05" or "2025-03-26" or "2025-06-18" ? asked : LatestVersion,
             capabilities = new { tools = new { listChanged = false } },
@@ -347,6 +403,6 @@ public static class AgentControl
 
     private sealed record Tool(string Name, string Description);
     private sealed record RpcError(int Code, string Message);
-    private sealed record Request(JsonElement Id, bool Initializes = false, object? Result = null,
+    private sealed record Request(JsonElement Id, string? Client = null, object? Result = null,
         AgentRequest? Action = null, RpcError? Error = null);
 }

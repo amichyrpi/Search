@@ -6,6 +6,79 @@ namespace Search.Tests;
 public sealed class LibraryTests
 {
     [Fact]
+    public void SchemesPortsPathAndQueryCaseRemainIndependentThroughRetitleAndRemoval()
+    {
+        var library = new Library();
+        string[] urls = [
+            "https://route.example:8080/A?Q=One", "http://route.example:8080/A?Q=One",
+            "https://route.example:9090/A?Q=One", "https://route.example:8080/a?Q=One",
+            "https://route.example:8080/A?q=One", "https://route.example:8080/A?Q=one"
+        ];
+        foreach (var url in urls) library.Record(new Tab { Title = "Original", Url = url });
+        library.Record(new Tab { Title = "Repeated", Url = urls[0] + "#section" });
+        library.Retitle(urls[1], "HTTP");
+        var visible = History.Everything(library.History).ToDictionary(page => page.Key);
+        Assert.Equal(6, visible.Count);
+        Assert.Equal(2, visible[urls[0]].Count);
+        Assert.Equal("Repeated", visible[urls[0]].Title);
+        Assert.Equal("HTTP", visible[urls[1]].Title);
+        var roots = History.Suggestions(library.History, "ROUTE.EXAMPLE", 50)
+            .Select(item => new Uri(item.Url)).Where(uri => uri.AbsolutePath == "/").ToArray();
+        Assert.Equal(3, roots.Distinct().Count());
+        library.ForgetHistory([urls[1]]);
+        Assert.DoesNotContain(library.History, row => row.Url.StartsWith("http://", StringComparison.Ordinal));
+        Assert.Equal(5, History.Everything(library.History).Count());
+    }
+
+    [Fact]
+    public void TrailingSlashesFoldIntoTheLatestAddressWithoutReplacingANonemptyTitle()
+    {
+        const string page = "https://slash.example/team/api";
+        var now = DateTimeOffset.UtcNow;
+        var library = new Library { History = [
+            new("Repo", page, now.AddMinutes(-1), 7), new("", page + "/", now, 6)
+        ] };
+        library.LoadHistory();
+        var merged = Assert.Single(library.History);
+        Assert.Equal(page, merged.Key);
+        Assert.Equal(page + "/", merged.Url);
+        Assert.Equal("Repo", merged.Title);
+        Assert.Equal(13, merged.Count);
+        foreach (var suffix in new[] { "?tab=1", "/?tab=1" })
+            library.Record(new Tab { Url = page + suffix, Title = "Details" });
+        Assert.Equal(2, library.History.Single(row => row.Key == page + "?tab=1").Count);
+    }
+
+    [Fact]
+    public void OneLetterCanOnlyFinishTheFirstVisitedHomeAndLongerPrefixesKeepRouteCase()
+    {
+        const string site = "https://x.com/";
+        Assert.Equal(".com", History.Completion("X", [(site, false)])?.Suffix);
+        Assert.Null(History.Completion("x", [(site + "home", false), (site, false)]));
+        Assert.Null(History.Completion("x", [("https://q.example/", true), (site, false)]));
+        const string page = "https://www.route.example/A?Q=One";
+        Assert.Equal("/A?Q=One", History.Completion("ROUTE.EXAMPLE", [(page, false)])?.Suffix);
+        Assert.Null(History.Completion("route.example/a?Q=", [(page, false)]));
+        Assert.Null(History.Completion("route.example/A?q=", [(page, false)]));
+        Assert.Null(History.Completion("route/A", [(page, false)]));
+        Assert.Null(History.Completion("plain-t", [("http://www.plain-test.example/", false)]));
+    }
+
+    [Fact]
+    public void CredentialsAreRemovedFromImportedRecordedAndRetitledAddresses()
+    {
+        const string url = "https://user:secret@cred.example/page";
+        var library = new Library();
+        library.Record(new Tab { Url = url, Title = "First" });
+        library.Retitle(url, url);
+        var other = url + "-other";
+        library.ImportHistory([new Visit(other, other, DateTimeOffset.UtcNow)]);
+        Assert.Equal(2, History.Everything(library.History).Count());
+        Assert.DoesNotContain("secret", System.Text.Json.JsonSerializer.Serialize(library));
+        Assert.All(library.Offers("cred.example"), item => Assert.DoesNotContain("secret", item.Label));
+    }
+
+    [Fact]
     public void IdentityIgnoresCredentialsFragmentsAndTrailingSlashes()
     {
         Assert.Equal("https://example.test/team?q=abc", History.Identity("https://a:b@EXAMPLE.test/team///?q=abc#clip"));

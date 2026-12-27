@@ -45,7 +45,10 @@ public sealed record AtRest(AtRest.Kind PageKind, string Lead, string Name, stri
                     ascii.EndsWith(".localhost", StringComparison.Ordinal);
                 var bare = !ip && ascii.StartsWith("www.", StringComparison.Ordinal) && ascii.Count(c => c == '.') > 1
                     ? ascii[4..] : ascii;
-                var domain = ip ? bare : Registrable.Domain(bare, Registrable.PublicSuffix);
+                // For display the public suffix list has an implicit wildcard, even for
+                // an unlisted suffix. Keep the stricter policy for same-site decisions.
+                var domain = ip ? bare : Registrable.Domain(bare,
+                    static name => !name.Contains('.') || Registrable.PublicSuffix(name));
                 var shown = ip && ascii.Contains(':') ? "[" + ascii + "]" : InternationalDomain.Displayed(bare) ?? bare;
                 var labels = shown.Split('.');
                 var nameCount = domain.Count(c => c == '.') + 1;

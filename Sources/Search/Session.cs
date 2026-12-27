@@ -576,11 +576,18 @@ public sealed partial class Browser(WindowSession session, Preferences prefs, Fu
         LeaveHiddenPin();
     }
 
-    public Workspace? AdjacentSpace(int step)
+    public static int RingGap(int gap, int count, bool wraps)
+    {
+        if (!wraps || count < 2) return gap;
+        var ahead = (gap % count + count) % count;
+        return ahead > count / 2 ? ahead - count : ahead;
+    }
+
+    public Workspace? AdjacentSpace(int step, bool creatingSpace = false)
     {
         var index = Session.Spaces.IndexOf(Space) + step;
         var count = Session.Spaces.Count;
-        if (prefs.WrapSpaces && count > 1) index = (index % count + count) % count;
+        if (prefs.WrapSpaces && !creatingSpace && count > 1) index = (index % count + count) % count;
         return Session.Spaces.ElementAtOrDefault(index);
     }
 

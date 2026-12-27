@@ -5,6 +5,35 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseColumnReopen(App app, string origin, CancellationToken token)
+    {
+        var tabs = Enumerable.Range(1, 4).Select(n => new Tab { Url = origin + "/column-" + n }).ToArray();
+        var space = new Workspace { Profile = "Column-" + Guid.NewGuid().ToString("N"),
+            Tabs = tabs.ToList(), ActiveId = tabs[1].Id };
+        var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id });
+        try
+        {
+            await Idle(window, token);
+            MenuItem Reopen(bool strip, string label)
+            {
+                var entries = window.MakeColumnMenu(strip, () => null).Items.OfType<MenuItem>().ToArray();
+                Check(entries[0].Header is "New Tab" && Equals(entries[1].Header, label) && entries[1].IsEnabled &&
+                    entries[1].InputGestureText == "Ctrl+Shift+T" &&
+                    Equals(entries[^1].Header, strip ? "Tab Settings…" : "Sidebar Settings…"),
+                    "Both menus name the pending reopen action and retain their Settings destination.");
+                return entries[1];
+            }
+            Reopen(false, "Reopen Closed Tab").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(space.Tabs.SequenceEqual(tabs), "An empty reopen leaves all tabs alone.");
+            window.ExecuteCommand("tabs.closeBelow");
+            Check(space.Tabs.SequenceEqual(tabs.Take(2)), "The command closes both lower tabs.");
+            Reopen(false, "Reopen 2 Closed Tabs");
+            Reopen(true, "Reopen 2 Closed Tabs").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(space.Tabs.SequenceEqual(tabs), "One strip menu click restores the whole batch in order.");
+        }
+        finally { window.CloseRequested(); }
+    }
+
     private static async Task ExerciseColumnMenu(App app, string origin, CancellationToken token)
     {
         Check(BrowserWindow.ColumnPasteTarget(" example.test/docs ")?.AbsoluteUri == "https://example.test/docs" &&
@@ -14,6 +43,7 @@ internal static partial class SmokeTest
         foreach (var value in new[] { "", "text with a dot.example", "localhost", ".example.test", "file:///C:/test", "javascript:alert(1)", "https://user:pass@example.test/" })
             Check(BrowserWindow.ColumnPasteTarget(value) == null, "The column menu does not offer a search or local-file paste.");
 
+        await ExerciseColumnReopen(app, origin, token);
         var saved = (app.Prefs.UsesSpaces, app.Prefs.PinFolders, app.Prefs.Layout, app.Prefs.Sidebar, app.Prefs.SpacesSpread);
         app.Prefs.UsesSpaces = app.Prefs.PinFolders = app.Prefs.SpacesSpread = true;
         app.Prefs.Layout = TabLayout.Sidebar;
@@ -30,6 +60,17 @@ internal static partial class SmokeTest
             item.IsVisible && AutomationProperties.GetName(item) == name);
         try
         {
+            await Idle(window, token);
+            var spaces = window.MakeSpacesMenu();
+            Design.ShowMenu(window, spaces);
+            await Idle(window, token);
+            var spaceItems = spaces.Items.OfType<MenuItem>().TakeWhile(item => item.Icon != null).ToArray();
+            Check(spaceItems.Select(item => item.Header).SequenceEqual(app.OneWindowSpaces(window).Select(space => space.Name)) &&
+                spaceItems.Single(item => item.IsChecked).Header is "Research" &&
+                spaceItems.All(item => item.Icon is FrameworkElement { IsVisible: true, ActualWidth: > 0 }) &&
+                spaces.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "New space…")).Icon == null,
+                "The spaces menu draws each workspace icon, including the checked item, and leaves New space unmarked.");
+            spaces.IsOpen = false;
             await Idle(window, token);
             var copied = origin + "/column-menu";
             var menu = window.MakeColumnMenu(strip: false, () => copied);
@@ -114,6 +155,12 @@ internal static partial class SmokeTest
             var choices = PresentationSource.CurrentSources.OfType<PresentationSource>()
                 .SelectMany(source => VisualChildren(source.RootVisual)).OfType<ContextMenu>()
                 .Single(menu => menu.IsOpen && menu.PlacementTarget == iconPicker);
+            await Idle(window, token);
+            var icons = choices.Items.OfType<MenuItem>().ToArray();
+            Check(icons.Length == 24 && icons.Select(item => item.Header).Distinct().Count() == icons.Length &&
+                icons.Select(item => ((TextBlock)item.Icon).Text).Distinct().Count() == icons.Length &&
+                icons.All(item => item.Icon is TextBlock { IsVisible: true, ActualWidth: > 0 }) &&
+                icons.Count(item => item.IsChecked) == 1, "Each space symbol is selectable and remains visible beside the check.");
             choices.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Code"))
                 .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             choices.IsOpen = false;

@@ -605,6 +605,22 @@ internal sealed partial class BrowserWindow
                 AddSearchOffers(matches, text);
             if (Prefs.AddressBarCommands && (matches.Count != 0 || exact != null))
                 AddCommandOffers(matches, text, exact);
+            // In a blank pane typing replaces the six recent buttons with matching
+            // open tabs, including older ones. Taking a row moves the live page.
+            if (!launching && peek == null && Active is { Url: Address.Blank } blank && browser.Space.Panes.Count > 1)
+            {
+                var open = SplitCandidates(blank, text.Trim()).Select(tab =>
+                    new Offer(tab.Label, Address.Pretty(tab.Url), () =>
+                    {
+                        if (Active == blank) BringIntoSplit(blank, tab);
+                    }, OfferKind.Open, tab.Url)).ToArray();
+                if (open.Length > 0)
+                {
+                    matches.RemoveAll(item => open.Any(row => row.Url == item.Url));
+                    matches.InsertRange(0, open);
+                    pick = Prefs.ReturnTakesTop && !isAddress && completion == null;
+                }
+            }
             SetOffers(matches, selectFirst: exact == null && pick);
             if (matches.Count != 0)
                 await AddExtensionAddressOffers(matches, text, token);

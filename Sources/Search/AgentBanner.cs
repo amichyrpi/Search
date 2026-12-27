@@ -44,7 +44,7 @@ internal sealed class AgentBanner : Window
     internal AgentBanner(App app, Window owner, Action stop) : this(app, owner, stop, null) { }
 
     internal AgentBanner(App app, Window owner, Action stop,
-        Func<Uri, (int Status, string Headers, string Body)?>? fixture)
+        Func<Uri, (int Status, string Headers, string Body)?>? fixture, string? clientName = null)
     {
         if (fixture is not null && !app.IsTest)
             throw new InvalidOperationException("Agent fixtures require the smoke-test app.");
@@ -75,6 +75,13 @@ internal sealed class AgentBanner : Window
         var labels = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
         heading.Children.Add(labels);
         labels.Children.Add(Design.Text("Isolated agent browser", "Ink", 19));
+        if (clientName != null)
+        {
+            var client = Design.Text($"Unverified client name “{clientName}”");
+            client.Name = "AgentClientName";
+            client.TextTrimming = TextTrimming.CharacterEllipsis;
+            labels.Children.Add(client);
+        }
         status.TextWrapping = TextWrapping.Wrap;
         labels.Children.Add(status);
 
@@ -217,7 +224,10 @@ internal sealed class AgentBanner : Window
     {
         var index = historyIndex + offset;
         if (index < 0 || index >= history.Count) return new(false, "There is no page in that direction.");
-        status.Text = "Opening a previously approved page…";
+        if (!await ReviewAsync("An unverified local coding agent wants to revisit this address.",
+            history[index].AbsoluteUri, offset < 0 ? "Go back" : "Go forward", token))
+            return new(false, "The page was not approved.");
+        status.Text = "Opening the approved page…";
         if (!await NavigateAsync(history[index], token)) return new(false, "The previously approved page could not load.");
         historyIndex = index;
         return new(true, "Opened a previously approved page.");

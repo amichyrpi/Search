@@ -294,6 +294,7 @@ public sealed partial class Preferences
     public bool SpacePlus { get; set; } = true;
     public bool SpaceButtonsEveryProfile { get; set; }
     public bool SpaceHeading { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool ShowsSpaceHeading => UsesSpaces && SpaceHeading;
     public bool WrapSpaces { get; set; }
     public bool SpacesOnControl { get; set; }
     public bool PinsSameTab { get; set; }

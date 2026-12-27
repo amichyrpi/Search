@@ -320,8 +320,12 @@ internal sealed partial class TabPage
 {
     private readonly PrivacyNavigation privacyNavigation = new();
 
-    private Uri PrepareHTTPSNavigation(Uri url) =>
-        privacyNavigation.Prepare(url, app.Prefs, Tab.Private, BrowserWindow.TakeHTTPSGuess(Tab, url));
+    private Uri PrepareHTTPSNavigation(Uri url)
+    {
+        var guessed = BrowserWindow.TakeHTTPSGuess(Tab, url);
+        guessedHost = guessed ? url.IdnHost : null;
+        return privacyNavigation.Prepare(url, app.Prefs, Tab.Private, guessed);
+    }
 
     private void TrackHTTPSNavigation(Uri url, CoreWebView2NavigationStartingEventArgs args) =>
         privacyNavigation.Starting(url, args.NavigationId, args.IsRedirected,

@@ -29,7 +29,9 @@ public static class Shield
     // WebPrivacy supplies the Mac rules at runtime. On Windows, use the Safari 27.2
     // private browsing measurements at https://privacytests.org/private and the
     // existing ad-click rules. Campaign and sharing tags stay on navigation.
-    private static readonly HashSet<string> NavigationClickIds = new(StringComparer.OrdinalIgnoreCase)
+    // WebKit matches the decoded key exactly, including mixed-case keys such
+    // as hsCtaTracking. Clean Link has its own case-insensitive rules.
+    private static readonly HashSet<string> NavigationClickIds = new(StringComparer.Ordinal)
     {
         "__hsfp", "__hssc", "__hstc", "__s", "_hsenc", "_openstat", "dclid", "fbclid", "gbraid", "gclid",
         "hsCtaTracking", "mc_eid", "mkt_tok", "ml_subscriber", "ml_subscriber_hash", "msclkid", "oly_anon_id",
@@ -41,7 +43,7 @@ public static class Shield
         if (address.Scheme is not ("http" or "https") || address.Query.Length < 2) return address;
         var fields = Address.EscapedQuery(address)[1..].Split('&');
         // WebKit's default filtering allows one literal three-digit byte value per key.
-        var lowEntropy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string>? lowEntropy = null;
         var kept = fields.Where(field =>
         {
             var name = QueryName(field);
@@ -49,13 +51,13 @@ public static class Shield
             return field.Length == name.Length + 4 && field[name.Length] == '=' &&
                 field.StartsWith(name, StringComparison.Ordinal) &&
                 byte.TryParse(field.AsSpan(name.Length + 1), NumberStyles.None, CultureInfo.InvariantCulture, out _) &&
-                lowEntropy.Add(name);
+                (lowEntropy ??= new(StringComparer.Ordinal)).Add(name);
         }).ToArray();
         return kept.Length == fields.Length ? address : WithQuery(address, kept);
     }
 
     private static Uri WithQuery(Uri address, string[] fields) =>
-        new UriBuilder(address) { Query = fields.Length == 0 ? "" : "?" + string.Join('&', fields) }.Uri;
+        Address.Rebuild(address, new UriBuilder(address), fields.Length == 0 ? "" : "?" + string.Join('&', fields));
 
     private static string QueryName(string field) =>
         Uri.UnescapeDataString(field.Split('=', 2)[0].Replace('+', ' '));

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows;
 using Microsoft.Web.WebView2.Core;
 
@@ -37,6 +38,7 @@ internal sealed class PrivacySignal
     internal void Attach(CoreWebView2 core, Func<bool> enabled,
         Action<CoreWebView2WebResourceRequestedEventArgs, Uri> onDocumentRequest)
     {
+        _ = ObserveWorkerStartup(core, enabled);
         core.NavigationStarting += (_, args) =>
         {
             if (args.Cancel || !Uri.TryCreate(args.Uri, UriKind.Absolute, out var address)) return;
@@ -77,6 +79,60 @@ internal sealed class PrivacySignal
         };
     }
 
+    // Document-start scripts don't run in workers. Limit DevTools attachment to
+    // workers related to this view and release each session as soon as it starts.
+    private async Task ObserveWorkerStartup(CoreWebView2 core, Func<bool> enabled)
+    {
+        try
+        {
+            core.GetDevToolsProtocolEventReceiver("Target.attachedToTarget").DevToolsProtocolEventReceived +=
+                async (_, args) => await StartWorker(core, args.ParameterObjectAsJson, enabled);
+            await core.CallDevToolsProtocolMethodAsync("Target.setAutoAttach", """
+                {"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true,
+                 "filter":[{"type":"worker"},{"type":"shared_worker"},{"type":"service_worker"}]}
+                """);
+        }
+        catch (Exception error) when (WorkerUnavailable(error)) { }
+    }
+
+    private async Task StartWorker(CoreWebView2 core, string message, Func<bool> enabled)
+    {
+        string? session = null;
+        try
+        {
+            using var notification = JsonDocument.Parse(message);
+            var root = notification.RootElement;
+            var kind = root.GetProperty("targetInfo").GetProperty("type").GetString();
+            if (kind is not ("worker" or "shared_worker" or "service_worker")) return;
+            session = root.GetProperty("sessionId").GetString();
+            if (session == null || !root.GetProperty("waitingForDebugger").GetBoolean()) return;
+            var signal = kind == "service_worker" ? enabled() : documentSignal ?? enabled();
+            var expression = $$"""
+                void Object.defineProperty(WorkerNavigator.prototype, 'globalPrivacyControl', {
+                    get: () => {{(signal ? "true" : "false")}}, configurable: true
+                })
+                """;
+            // A service worker may need to resume to finish loading its script.
+            // Queue the getter first, then resume without waiting for evaluation.
+            var install = core.CallDevToolsProtocolMethodForSessionAsync(session, "Runtime.evaluate",
+                JsonSerializer.Serialize(new { expression }));
+            var resume = core.CallDevToolsProtocolMethodForSessionAsync(session, "Runtime.runIfWaitingForDebugger", "{}");
+            await Task.WhenAll(install, resume).WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch (Exception error) when (WorkerUnavailable(error)) { }
+        finally
+        {
+            if (session != null)
+            {
+                try { await core.CallDevToolsProtocolMethodAsync("Target.detachFromTarget", JsonSerializer.Serialize(new { sessionId = session })); }
+                catch (Exception error) when (WorkerUnavailable(error)) { }
+            }
+        }
+    }
+
+    private static bool WorkerUnavailable(Exception error) => error is InvalidOperationException or COMException
+        or NotImplementedException or ArgumentException or JsonException or KeyNotFoundException or TimeoutException;
+
     internal async Task Update(CoreWebView2 core, Func<bool> enabled, bool preparingNavigation = false)
     {
         await scriptUpdate.WaitAsync();
@@ -99,7 +155,8 @@ internal sealed class PrivacySignal
 
     private static string DocumentStart(bool topSignal, bool frameSignal) => $$"""
         (() => {
-          if (!/^https?:$/.test(location.protocol) && location.href !== 'about:blank') return;
+          if (!/^https?:$/.test(location.protocol) && location.href !== 'about:blank' &&
+              !(window !== top && (location.href === 'about:srcdoc' || /^(blob|data):$/.test(location.protocol)))) return;
           let enabled = window === top ? {{(topSignal ? "true" : "false")}} : {{(frameSignal ? "true" : "false")}};
           if (window !== top) {
             try { enabled = top.navigator.globalPrivacyControl ?? enabled; } catch {}

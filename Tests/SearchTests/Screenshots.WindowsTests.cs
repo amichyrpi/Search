@@ -1,4 +1,5 @@
 using System.Windows.Automation;
+using System.Windows.Media.Imaging;
 
 namespace Search.Windows;
 
@@ -83,6 +84,33 @@ internal static partial class SmokeTest
             await Poll(() => recorded.Contains(movedShot) ? movedShot : null, wait.Token,
                 "The new screenshot was missed when its containing folder was renamed into place.");
             Check(recorded.Count == 3, "Moving a folder into place skips captures made before watching started.");
+        }
+
+        var hotFolder = Directory.CreateDirectory(Path.Combine(root, "active")).FullName;
+        var swapped = new List<string>();
+        using (var watcher = new Screenshots(hotFolder, app.Dispatcher, swapped.Add))
+        {
+            // Keep the dispatcher busy through the swap and first write. Both
+            // directory notifications can be queued before the watcher restarts.
+            Directory.Move(hotFolder, Path.Combine(root, "previous"));
+            Directory.CreateDirectory(hotFolder);
+            var oldShot = Path.Combine(hotFolder, "Screenshot (7).png");
+            File.WriteAllBytes(oldShot, [1]);
+            File.SetCreationTimeUtc(oldShot, DateTime.UtcNow.AddDays(-1));
+            var path = Path.Combine(hotFolder, "Screenshot 2026-12-27 112233.png");
+            using (var writer = File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                var png = new PngBitmapEncoder();
+                png.Frames.Add(BitmapFrame.Create(BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null,
+                    new byte[] { 10, 20, 30, 255 }, 4)));
+                png.Save(writer);
+                await Task.Delay(350, token);
+                Check(swapped.Count == 0, "A capture being written cannot be dragged yet.");
+            }
+            await Poll(() => swapped.Contains(path) ? path : null, token,
+                "The first capture after replacing the watched directory did not arrive.");
+            Check(swapped.SequenceEqual([path]) && watcher.WatchError is null,
+                "Folder replacement lists only the new, finished PNG at its original path.");
         }
 
         await CheckScreenshotSetting(app, root, token);

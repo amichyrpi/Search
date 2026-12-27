@@ -265,6 +265,13 @@ internal static partial class SmokeTest
             await Layout();
             Check(library.Tiles().Count == 2 && Find("Renamed tile") == null, "Remove deletes the Home bookmark.");
 
+            first.SetPin(true);
+            var countBefore = space.Tabs.Count;
+            Click("Saved site");
+            await Layout();
+            Check(window.Active == first && space.Tabs.Count == countBefore, "The Home tile reuses its pin without duplicating the site.");
+            first.SetPin(false);
+
             window.OpenSettings();
             await Layout();
             var settings = VisualChildren(window).OfType<WpfSettings>().Single();

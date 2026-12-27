@@ -23,6 +23,9 @@ internal static partial class SmokeTest
         var successfulRequests = 0;
         var fullRequest = false;
         var retryCanFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holdRestart = false;
+        var restartRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRestart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         async Task ServeFixture()
         {
@@ -66,7 +69,12 @@ internal static partial class SmokeTest
                         await ServeSlowDownload(stream, Math.Clamp(offset, 0, SlowDownload.Length - 1), token).ConfigureAwait(false);
                         return;
                     }
-                    if (route is not ("/failure.bin" or "/pause.bin" or "/cancel.bin"))
+                    if (route == "/pause.bin" && Volatile.Read(ref holdRestart))
+                    {
+                        restartRequested.TrySetResult();
+                        await releaseRestart.Task.WaitAsync(token).ConfigureAwait(false);
+                    }
+                    if (route is not ("/failure.bin" or "/pause.bin" or "/cancel.bin" or "/delete-space.bin"))
                     {
                         await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n" +
                             "Set-Cookie: probe=1; Path=/; HttpOnly; Max-Age=1800\r\nContent-Length: 4\r\nConnection: close\r\n\r\nTest"), token);
@@ -153,18 +161,39 @@ internal static partial class SmokeTest
             app.Fetches.Resume(paused);
             Check(paused.State == TransferState.Failed && !paused.CanResume && paused.CanRetry,
                 "Resume won't overwrite a different file placed there while paused. Retry can select a new name.");
+            var replacement = paused.Record.Path;
+            Volatile.Write(ref holdRestart, true);
+            var pendingRetry = app.Fetches.Retry(window, paused);
+            await restartRequested.Task.WaitAsync(token);
+            var pendingPath = paused.Record.Path;
+            Check(pendingPath != replacement && paused.State == TransferState.Resuming && paused.Pending != null &&
+                !paused.CanRetry && !paused.CanResume && !paused.CanPause && !paused.Label(true).Contains("/s"),
+                "A pending restart has no stale speed or duplicate start action.");
             app.Fetches.Dismiss(paused);
             app.Fetches.Dismiss(paused);
+            releaseRestart.SetResult();
+            await pendingRetry.WaitAsync(token);
             await Idle(window, token);
             await Poll(() => !Directory.Exists(Path.GetDirectoryName(partial)) ? paused : null, token,
                 "WebView2 didn't remove its own paused partial file.");
-            Check(!app.Fetches.Listed(profile).Any() &&
-                (await File.ReadAllBytesAsync(paused.Record.Path, token)).SequenceEqual(new byte[] { 11, 12, 13 }),
-                "Removing a paused download leaves the replacement file alone.");
+            Check(!app.Fetches.Listed(profile).Any() && paused.Pending == null && paused.Helper == null &&
+                (await File.ReadAllBytesAsync(replacement, token)).SequenceEqual(new byte[] { 11, 12, 13 }),
+                "Cancel releases the pending restart and leaves the replacement file alone.");
 
             StartDownload(page, origin, "/cancel.bin");
-            await Poll(() => app.Fetches.Listed(profile).FirstOrDefault(item => item.Received >= 65536), token,
+            var cancelling = await Poll(() => app.Fetches.Listed(profile).FirstOrDefault(item => item.Received >= 65536), token,
                 "The cancellation fixture did not start.");
+            var cancellingFolder = Path.GetDirectoryName(cancelling.Operation.ResultFilePath);
+            app.Fetches.Pause(cancelling);
+            app.Fetches.Dismiss(cancelling);
+            await Poll(() => !Directory.Exists(cancellingFolder) ? cancelling : null, token,
+                "A cancel during pause left its partial download behind.");
+            Check(!app.Fetches.Listed(profile).Any() && !File.Exists(cancelling.Record.Path),
+                "Cancel during pause removes the transfer before any late callback.");
+
+            StartDownload(page, origin, "/delete-space.bin");
+            await Poll(() => app.Fetches.Listed(profile).FirstOrDefault(item => item.Received >= 65536), token,
+                "The space-deletion fixture did not start.");
             app.Fetches.ForgetFolder(space.Id);
             Check(!app.Fetches.Listed(profile).Any() && window.Library.Downloads.Count == 0,
                 "Deleting a space cancels its own unfinished transfers.");
@@ -204,6 +233,8 @@ internal static partial class SmokeTest
                 "A file arriving while the retry is in progress keeps its name and contents.");
             Check(result.Url == "" && !app.Fetches.Listed(profile).Any(),
                 "The successful retry preserves the earlier history deletion and retires its live row.");
+            Check(!File.Exists(pendingPath) && window.Library.Downloads.Count == 1,
+                "The cancelled pending restart cannot publish a file or return to Downloads.");
         }
         finally
         {

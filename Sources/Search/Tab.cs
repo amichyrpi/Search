@@ -461,6 +461,7 @@ internal sealed partial class TabPage : IDisposable
 
     internal void Navigate(Uri url, bool typed = false)
     {
+        ResetLookup();
         pending = url;
         pendingTypedAddress = BrowserWindow.TakeTypedAddress(Tab, url, typed);
         navigateWhenReady = true;
@@ -509,6 +510,14 @@ internal sealed partial class TabPage : IDisposable
             args.Cancel = true;
             return;
         }
+        // Chromium also reloads its network error document on a timer.
+        // Leave DNS recovery to Search so a hidden page or typo stays idle.
+        if (args.NavigationKind == CoreWebView2NavigationKind.Reload && !args.IsUserInitiated &&
+            pending == null && dnsRetry?.IsFailedAddress(url) == true)
+        {
+            args.Cancel = true;
+            return;
+        }
         if (RoutePinNavigation(url, args)) return;
         if (pending == null && !args.IsRedirected && !args.IsUserInitiated &&
             args.NavigationKind == CoreWebView2NavigationKind.NewDocument && owner.FollowsPeek(this, url))
@@ -517,6 +526,7 @@ internal sealed partial class TabPage : IDisposable
             return;
         }
         TrackHTTPSNavigation(url, args);
+        BeginLookup(url, args.IsRedirected);
         pending = null;
         inputRevision++;
         StopWheelGlide();
@@ -558,6 +568,9 @@ internal sealed partial class TabPage : IDisposable
         if (args.NavigationId == currentNavigationId) Loading = false;
         if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad(null);
         if (!args.IsSuccess) CompletePullRequestNavigation(args.NavigationId, false);
+        if (args.NavigationId == currentNavigationId && (args.IsSuccess ||
+            !IsLookupFailure(args.WebErrorStatus)))
+            dnsRetry?.Stop();
         if (CompleteNetworkNavigation(args, typedAddress)) return;
         if (args.IsSuccess)
         {
@@ -592,7 +605,9 @@ internal sealed partial class TabPage : IDisposable
                 if (disposed || id != currentNavigationId || Core != view) return;
                 if (!keep) { Fail(InterruptedNotice); return; }
             }
-            else if (args.WebErrorStatus is CoreWebView2WebErrorStatus.ConnectionAborted or CoreWebView2WebErrorStatus.HostNameNotResolved)
+            else if (IsLookupFailure(args.WebErrorStatus) && navigationSite != null)
+                LookupFailed(navigationSite);
+            else if (args.WebErrorStatus == CoreWebView2WebErrorStatus.ConnectionAborted)
                 owner.Status("This page couldn't be reached.");
         }
         owner.PageChanged(this);
@@ -922,6 +937,7 @@ internal sealed partial class TabPage : IDisposable
     internal async Task ReloadFromOrigin()
     {
         if (Core is not { } core) return;
+        ResetLookup();
         await UpdateDocumentScript();
         if (!disposed) await core.CallDevToolsProtocolMethodAsync("Page.reload", "{\"ignoreCache\":true}");
     }
@@ -1065,6 +1081,7 @@ internal sealed partial class TabPage : IDisposable
     private void Dispose(bool retainController)
     {
         if (disposed) return;
+        CancelLookupWait();
         DismissLoginOffer();
         owner.ForgetFullScreen(this);
         ResetReader();
@@ -1075,6 +1092,9 @@ internal sealed partial class TabPage : IDisposable
         DetachPullRequestStatus();
         if (downloadDropTarget != null) AcceptFileDrop(false);
         disposed = true;
+        // NavigationCompleted is ignored after disposal, even if a pin keeps its row.
+        Loading = false;
+        SetDocumentLoad(null);
         siteDiscovery?.Cancel();
         ClearLinkDestination();
         StopWheelGlide();

@@ -216,7 +216,7 @@ internal sealed partial class BrowserWindow
         var right = Prefs.SidebarOnRight;
         foreach (var page in web.Values) page.MakeRoomForDownload();
         peek?.MakeRoomForDownload();
-        status.Margin = new Thickness(15 + (show && !right ? Flight.EdgeRoom : 0), 5, 15, 13);
+        behindNotice.Margin = new Thickness(15 + (show && !right ? Flight.EdgeRoom : 0), 5, 15, 13);
         downloadEdge.BeginAnimation(OpacityProperty, null);
         downloadEdge.RenderTransform = Transform.Identity;
         if (!animate)

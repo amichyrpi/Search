@@ -68,15 +68,15 @@ public static partial class AddressCommands
     private static IEnumerable<T> Matches<T>(string input, IEnumerable<T> candidates,
         Func<T, string> title, Func<T, string> extra, int minimum, int limit)
     {
-        var query = input.Trim();
+        var query = CanonicalText(input.Trim());
         if (limit <= 0 || System.Globalization.StringInfo.ParseCombiningCharacters(query).Length < minimum ||
             Address.TryNavigate(query, out _)) yield break;
         var terms = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var later = new List<T>();
         foreach (var item in candidates)
         {
-            var name = title(item).Replace("…", "", StringComparison.Ordinal);
-            var words = (name + " " + extra(item)).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var name = CanonicalText(title(item)).Replace("…", "", StringComparison.Ordinal);
+            var words = (name + " " + CanonicalText(extra(item))).Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (!terms.All(term => words.Any(word => word.StartsWith(term, StringComparison.OrdinalIgnoreCase)))) continue;
             if (name.StartsWith(query, StringComparison.OrdinalIgnoreCase))
             {
@@ -86,5 +86,13 @@ public static partial class AddressCommands
             else if (later.Count < limit) later.Add(item);
         }
         foreach (var item in later.Take(limit)) yield return item;
+    }
+
+    // Swift compares canonically equivalent spellings equally. Names can come from
+    // an extension manifest, while the query can arrive from an IME or clipboard.
+    private static string CanonicalText(string text)
+    {
+        try { return text.Normalize(); }
+        catch (ArgumentException) { return text; }
     }
 }

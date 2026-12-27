@@ -88,12 +88,18 @@ internal static partial class SmokeTest
             var back = await OpenMenu();
             Check(Names(back).SequenceEqual(["Recent repeat", "Middle", "Early repeat", "First"]) &&
                 back.PlacementTarget is Button, "The menu displays engine titles nearest first and opens under Back.");
+            await Idle(window, token);
+            Check(back.Items.OfType<MenuItem>().All(item => item.Icon is FrameworkElement { IsVisible: true, ActualWidth: > 0 }),
+                "Back history displays each favicon or its globe fallback.");
             Choose(back, "Early repeat");
             await WaitFor(page, "/tab-history-repeat", token);
             var forward = await window.ShowTabHistory(false);
             Check(forward != null && Names(forward).SequenceEqual(["Middle", "Recent repeat", "Last"]),
                 "Selecting the earlier duplicate jumps to its native entry ID and preserves the forward branch.");
-            forward!.IsOpen = false;
+            await Idle(window, token);
+            Check(forward!.Items.OfType<MenuItem>().All(item => item.Icon is FrameworkElement { IsVisible: true, ActualWidth: > 0 }),
+                "Forward history displays each favicon or its globe fallback.");
+            forward.IsOpen = false;
             Check(window.RunShortcut(Key.Right, ModifierKeys.Alt), "Ordinary Forward retains its shortcut.");
             await WaitFor(page, "/tab-history-middle", token);
             Check(window.RunShortcut(Key.Left, ModifierKeys.Alt), "Ordinary Back retains its shortcut.");

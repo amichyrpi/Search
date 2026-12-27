@@ -57,6 +57,20 @@ public sealed class DownloadLifecycleRulesTests
     }
 
     [Fact]
+    public void LearningTheFinalSizeClearsSpeedWithoutWaitingForAnotherByte()
+    {
+        var meter = new DownloadMeter();
+        meter.Reset(1_000_000, 1);
+        meter.Update(1_100_000, 1.5);
+        Assert.Equal("200 KB/s", meter.Speed(1.5));
+        meter.Update(3_100_000, 2.5, 0);
+        Assert.Equal("2 MB/s", meter.Speed(2.5));
+        meter.Update(3_100_000, 2.6, 3_100_000);
+        Assert.Null(meter.Speed(2.6));
+        Assert.Null(meter.BytesPerSecond);
+    }
+
+    [Fact]
     public void HalfSecondSamplesStallsAndResumeDoNotCarryOldSpeed()
     {
         var meter = new DownloadMeter();

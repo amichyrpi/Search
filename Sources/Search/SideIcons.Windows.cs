@@ -27,7 +27,8 @@ internal sealed partial class BrowserWindow
         AutomationProperties.SetAutomationId(button, "OpenedIconRow-" + tab.Id);
 
         var row = new Grid();
-        var ground = new Border { CornerRadius = new CornerRadius(9), IsHitTestVisible = false };
+        var liquid = tab == Active && UseLiquidTab(pinTile);
+        var ground = new LensBorder { CornerRadius = new CornerRadius(9), IsHitTestVisible = false };
         if (pill) row.Children.Add(ground);
         if (pill && browser.Selection.Contains(tab.Id))
         {
@@ -112,7 +113,8 @@ internal sealed partial class BrowserWindow
 
         void PaintGround(bool hovering)
         {
-            if (selected || hovering || !pill && pinTile)
+            if (liquid) PaintLens(ground);
+            else if (selected || hovering || !pill && pinTile)
                 Design.Use(ground, Border.BackgroundProperty, selected ? "Wash" : hovering ? "Hover" : "Tile");
             else ground.Background = Brushes.Transparent;
         }
