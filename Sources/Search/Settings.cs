@@ -427,22 +427,6 @@ internal sealed partial class WpfSettings : UserControl
                     AutomationProperties.SetAutomationId(bring, "general.import");
                     Row("Bring things over", bring);
                 }
-                if (MatchRow("Pages at 120 Hz", "Page refresh rate Never On power Always display pages.120"))
-                {
-                    var mode = Design.Segmented(FrameRate.Title, ["Never", "On power", "Always"],
-                        Math.Clamp((int)Prefs.FastPages, 0, 2), index =>
-                        {
-                            Prefs.FastPages = (FastPages)index;
-                            app.RefreshFrameRate();
-                            app.Dirty();
-                            message.Text = "Saved";
-                        });
-                    var status = FrameRateWindows.Read(new System.Windows.Interop.WindowInteropHelper(browser).Handle);
-                    mode.IsEnabled = FrameRateWindows.Supported;
-                    Row(FrameRate.Title, mode, presentation: ("speedometer", mode.IsEnabled
-                        ? FrameRate.Describe(status) + " Allow full refresh on fast displays."
-                        : "The installed WebView2 control manages refresh automatically."));
-                }
                 Section("Sync and other devices", "\uE753");
                 if (MatchRow("Sync devices through a folder", "shared folder bookmarks spaces pins settings"))
                     AddFolderSyncSettings();
@@ -777,7 +761,28 @@ internal sealed partial class WpfSettings : UserControl
                     "reading mode original article twin");
                 Edit("Reading mode text size", Prefs.ReaderFontSize.ToString(CultureInfo.InvariantCulture),
                     value => SetNumber(value, 12, 32, number => Prefs.ReaderFontSize = number));
-                Advanced(category, query, () => AddPageExtras(query, Found));
+                Advanced(category, query, () =>
+                {
+                    Section("Pages", "\uE7C3");
+                    if (MatchRow("Pages at 120 Hz", "Page refresh rate Never On power Always display pages.120"))
+                    {
+                        var mode = Design.Segmented(FrameRate.Title, ["Never", "On power", "Always"],
+                            Math.Clamp((int)Prefs.FastPages, 0, 2), index =>
+                            {
+                                Prefs.FastPages = (FastPages)index;
+                                app.RefreshFrameRate();
+                                app.Dirty();
+                                message.Text = "Saved";
+                            });
+                        var status = FrameRateWindows.Read(new System.Windows.Interop.WindowInteropHelper(browser).Handle);
+                        mode.IsEnabled = FrameRateWindows.Supported;
+                        mode.ToolTip = FrameRate.Describe(status);
+                        Row(FrameRate.Title, mode, presentation: ("speedometer", mode.IsEnabled
+                            ? "Smoother scrolling on supported displays. On power saves battery."
+                            : "The installed WebView2 control manages refresh automatically."));
+                    }
+                    AddPageExtras(query, Found);
+                });
                 break;
             case "Spaces & Pins":
                 Section("Coming from Arc?", "square.and.arrow.down");
@@ -849,10 +854,6 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Offer codes from Messages", Prefs.OffersMessageCodes, value => Prefs.OffersMessageCodes = value,
                     "passwords.messages paste copied verification code SMS Phone Link OTP 2FA");
                 Section("Forms", "\uE77B");
-                Toggle("Fill in your contact details", Prefs.FillsContacts, value => Prefs.FillsContacts = value,
-                    "contacts.fill name email phone address me card", rerender: true);
-                if (Prefs.FillsContacts)
-                    Button("Your contact details", "Edit card…", () => MeCard.Edit(browser, app.DataPath));
                 Toggle("Addresses saved in Search", Prefs.FillsSavedAddresses, value => Prefs.FillsSavedAddresses = value,
                     "cards.fill checkout shipping billing address", rerender: true);
                 if (Prefs.FillsSavedAddresses)

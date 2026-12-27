@@ -5,6 +5,8 @@ using System.Text.RegularExpressions;
 
 namespace Search.Windows;
 
+internal sealed record AddressOffer(string Title, string Detail, Dictionary<string, string> Values);
+
 internal sealed record SavedAddress
 {
     private static readonly char[] LineBreaks = ['\r', '\n', '\v', '\f', '\u0085', '\u2028', '\u2029'];
@@ -28,7 +30,7 @@ internal sealed record SavedAddress
 
     internal string OneLine => string.Join(", ", new[] { StreetLines[0].Trim(), City.Trim() }.Where(value => value.Length > 0));
 
-    internal MeCard.Offer? Offer(string kind)
+    internal AddressOffer? Offer(string kind)
     {
         var lines = StreetLines.Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
         var names = Name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -54,7 +56,7 @@ internal sealed record SavedAddress
         if (title.Length == 0) return null;
         if (kind == "street-address") title = title.Replace("\n", ", ");
         var detail = new[] { Name, OneLine }.Where(value => value.Length > 0 && value != title).Append("Saved in Search");
-        return new MeCard.Offer(title, string.Join(" · ", detail),
+        return new AddressOffer(title, string.Join(" · ", detail),
             fields.Where(field => field.Value.Length > 0).ToDictionary());
     }
 
@@ -80,9 +82,9 @@ internal static partial class SavedAddresses
 
     internal static long Revision => Interlocked.Read(ref revision);
 
-    internal static IEnumerable<MeCard.Offer> Offers(string directory, string kind)
+    internal static IEnumerable<AddressOffer> Offers(string directory, string kind)
     {
-        try { return Read(directory).Select(address => address.Offer(kind)).OfType<MeCard.Offer>().Take(4).ToArray(); }
+        try { return Read(directory).Select(address => address.Offer(kind)).OfType<AddressOffer>().Take(4).ToArray(); }
         catch (Exception error) when (Unavailable(error)) { return []; }
     }
 

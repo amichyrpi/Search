@@ -32,7 +32,7 @@ let windowsSourceFiles = [
     "HomeGrid.cs", "HomeTiles.cs", "HomeTheme.cs",
     "AutoScroll.cs", "ModernKeys.Windows.cs", "WheelGlide.Windows.cs",
     "CutShort.generated.cs", "CutShort.Windows.cs",
-    "Forms.generated.cs", "MeCard.cs", "Cards.cs", "CardsUI.cs", "CompositionReturn.generated.cs", "PDFUnclip.generated.cs", "PDFUnclip.Windows.cs",
+    "Forms.generated.cs", "Cards.cs", "CardsUI.cs", "CompositionReturn.generated.cs", "PDFUnclip.generated.cs", "PDFUnclip.Windows.cs",
     "PageFind.cs", "PageFind.generated.cs", "PageFind.Windows.cs", "Find.cs", "FindIndicator.cs",
     "Webmail.cs", "Webmail.Views.cs", "BrowserRegistration.cs",
     "CaptureGeometry.cs", "CapturePage.cs", "CaptureSelection.cs",

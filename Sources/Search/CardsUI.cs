@@ -83,7 +83,7 @@ internal static partial class SavedAddresses
     private static bool EditAddress(Window owner, Look look, string directory, SavedAddress address, bool adding)
     {
         var (editor, body, actions) = AddressDialog(owner, look, adding ? "Add an Address" : "Edit Address", 470, 560);
-        var message = AddressMessage("Saved addresses appear beside your contact details when you fill a form.");
+        var message = AddressMessage("Choose a saved address to fill empty fields on a secure page.");
         DockPanel.SetDock(message, Dock.Top);
         body.Children.Add(message);
         var rows = new StackPanel();

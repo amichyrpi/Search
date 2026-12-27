@@ -476,26 +476,18 @@ public sealed partial class Preferences
             if (!value) PasswordProofDisabled?.Invoke();
         }
     }
-    private bool fillsContacts;
     private bool fillsSavedAddresses;
 
     // Disabling a source retires any offer already displayed, even if the
     // user switches it back on before the pending choice returns.
     [System.Text.Json.Serialization.JsonIgnore]
-    public long ContactFillRevision { get; private set; }
-
-    [System.Text.Json.Serialization.JsonPropertyName("contacts.fill")]
-    public bool FillsContacts
-    {
-        get => fillsContacts;
-        set { if (fillsContacts != value) { fillsContacts = value; ContactFillRevision++; } }
-    }
+    public long AddressFillRevision { get; private set; }
 
     [System.Text.Json.Serialization.JsonPropertyName("cards.fill")]
     public bool FillsSavedAddresses
     {
         get => fillsSavedAddresses;
-        set { if (fillsSavedAddresses != value) { fillsSavedAddresses = value; ContactFillRevision++; } }
+        set { if (fillsSavedAddresses != value) { fillsSavedAddresses = value; AddressFillRevision++; } }
     }
     public bool NativeAutofill { get; set; }
     public bool DarkenPages { get; set; }

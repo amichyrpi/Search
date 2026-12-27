@@ -13,11 +13,17 @@ internal static partial class SmokeTest
         limit.CancelAfter(TimeSpan.FromSeconds(15));
         token = limit.Token;
         const string origin = "https://127.0.0.1:44996";
-        var file = Path.Combine(app.DataPath, "Contact.dat");
-        Check(app.IsTest && !File.Exists(file), "Contact checks require a fresh disposable profile.");
+        Check(app.IsTest && !File.Exists(Path.Combine(app.DataPath, "SavedAddresses.dat")),
+            "Address checks require a fresh disposable profile.");
         var prefs = app.Prefs;
+        var home = new SavedAddress
+        {
+            Name = "Ada Lovelace", Street = "12 St James's Square\nFlat 3", City = "London",
+            Phone = "+44 20 7946 0000", Country = "GB", PostalCode = "SW1Y 4JH", Email = "ada@example.test"
+        };
+        var office = home with { Id = Guid.NewGuid(), Email = "ada@engines.test", Street = "Office" };
         var savedAddress = new SavedAddress { Name = "Fixture Person", Email = "fixture@example.test", Street = "10 Example Lane" };
-        var before = (prefs.FillsContacts, prefs.FillsPasswords, prefs.FillsSavedAddresses);
+        var before = (prefs.FillsPasswords, prefs.FillsSavedAddresses);
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 900, Height = 680, SpaceId = space.Id, Spaces = [space] }, show: false);
         window.ShowInTaskbar = false;
@@ -26,7 +32,7 @@ internal static partial class SmokeTest
         window.Show();
         try
         {
-            prefs.FillsContacts = prefs.FillsPasswords = prefs.FillsSavedAddresses = false;
+            prefs.FillsPasswords = prefs.FillsSavedAddresses = false;
             var tab = window.Active!;
             var page = window.GetPage(tab);
             await page.StartAsync().WaitAsync(token);
@@ -56,35 +62,7 @@ internal static partial class SmokeTest
                 args.Response = core.Environment.CreateWebResourceResponse(
                     new MemoryStream(Encoding.UTF8.GetBytes(body)), 200, "OK", "Content-Type: text/html");
             };
-            var details = new Dictionary<string, string>
-            {
-                ["given-name"] = "Ada", ["family-name"] = "Lovelace", ["tel"] = "+44 20 7946 0000",
-                ["address-line1"] = "12 St James's Square", ["email"] = "ada@example.test",
-                ["postal-code"] = "SW1Y 4JH", ["country"] = "gb", ["country-name"] = "United Kingdom"
-            };
-            details["address-line2"] = "Flat 3";
-            details["tel-label"] = "Mobile";
-            details["email:1"] = "ada@engines.test";
-            details["email-label:1"] = "Work";
-            MeCard.Save(app.DataPath, details);
-            var saved = MeCard.Read(app.DataPath);
-            var emails = MeCard.Offers(saved, "email").ToArray();
-            Check(emails.Select(o => o.Title).SequenceEqual(["ada@example.test", "ada@engines.test"]) &&
-                emails[1].Detail == "Ada Lovelace · Work" && emails[1].Values["postal-code"] == "SW1Y 4JH" &&
-                !emails[1].Values.ContainsKey("organization") && !emails[1].Values.ContainsValue("ada@example.test") &&
-                !emails[1].Values.ContainsValue("Work"), "Each offer carries only the chosen values, without labels.");
-            Check(MeCard.Offers(saved, "tel").Single().Detail == "Ada Lovelace · Mobile" &&
-                MeCard.Offers(saved, "tel-national").Single().Title == "20 7946 0000" &&
-                MeCard.Offers(saved, "street-address").Single().Title == "12 St James's Square, Flat 3" &&
-                MeCard.Offers(saved, "country").Single().Title == "United Kingdom" &&
-                !MeCard.Offers([], "email").Any(), "Contact summaries follow the type of the focused box.");
-            saved["address-line1:2"] = "A second address";
-            Check(MeCard.Offers(saved, "name").Last().Values["address-line1"] == "A second address" &&
-                !MeCard.Offers(saved, "name").Last().Values.ContainsKey("postal-code"),
-                "Choosing another address never borrows missing fields from the first.");
-            Check(MeCard.Read(app.DataPath)["email"] == details["email"] &&
-                !Encoding.UTF8.GetString(File.ReadAllBytes(file)).Contains(details["email"]),
-                "Windows account protection round trips the disposable card without plaintext.");
+            Check(SavedAddresses.Keep(app.DataPath, home), "Store a synthetic shipping address.");
             window.Activate();
             window.Navigate(origin + "/checkout");
             await WaitFor(page, "/checkout", token);
@@ -93,14 +71,14 @@ internal static partial class SmokeTest
                 "Only Search's isolated world has access to the contact bridge.");
             await Click("full");
             await Task.Delay(150, token);
-            Check(Offer() == null, "A stored card alone cannot enable contact offers.");
-            prefs.FillsContacts = true;
+            Check(Offer() == null, "Saving an address alone cannot enable offers.");
+            prefs.FillsSavedAddresses = true;
             await Click("other");
             await Task.Delay(150, token);
             Check(Offer() == null, "A friend's email never receives the contact offer.");
             await Click("full");
             Check(await page.Execute("document.activeElement.id") == "\"full\"", "Trusted click focused the name input.");
-            var stale = await Poll(Offer, token, "A shipping name offers your contact card.");
+            var stale = await Poll(Offer, token, "A shipping name offers the saved address.");
             await page.Execute("document.getElementById('full').replaceWith(document.getElementById('full').cloneNode())");
             stale.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Task.Delay(100, token);
@@ -125,9 +103,10 @@ internal static partial class SmokeTest
                 document.getElementById('other').value === ''
                 """, "Label-based fill stays within the form.", token);
             await page.Execute("document.getElementById('mail').value = ''");
+            Check(SavedAddresses.Keep(app.DataPath, office), "Store a second address.");
             await Click("mail");
             var work = await Poll(() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
-                AutomationProperties.GetName(item) == "Fill contact details" &&
+                AutomationProperties.GetName(item) == "Fill saved address" &&
                 VisualChildren(item).OfType<TextBlock>().Any(label => label.Text == "ada@engines.test")),
                 token, "A second email is selectable.");
             window.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
@@ -140,16 +119,15 @@ internal static partial class SmokeTest
             work.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitForDocumentCheck(page, "document.getElementById('mail').value === 'ada@engines.test'",
                 "The second email fills from its own offer.", token);
+            SavedAddresses.Remove(app.DataPath, office.Id);
             await Click("billing");
             var removed = await Poll(Offer, token, "An explicit billing click gets its own offer.");
-            MeCard.Save(app.DataPath, []);
+            SavedAddresses.Remove(app.DataPath, home.Id);
             removed.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Task.Delay(100, token);
-            Check(!File.Exists(file) && await page.Execute("document.getElementById('billing').value === ''") == "true",
-                "Deleting a card also invalidates an open offer.");
+            Check(await page.Execute("document.getElementById('billing').value === ''") == "true",
+                "Deleting an address also invalidates an open offer.");
 
-            prefs.FillsContacts = false;
-            prefs.FillsSavedAddresses = true;
             Check(SavedAddresses.Keep(app.DataPath, savedAddress), "Saved a synthetic billing address.");
             await Click("billing");
             var firstOffer = await Poll(Offer, token, "A saved address is available without a contact card.");
@@ -169,7 +147,7 @@ internal static partial class SmokeTest
                 """, "Saved billing details do not overwrite existing shipping details.", token);
 
             Button? Offer() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
-                AutomationProperties.GetName(item) == "Fill contact details");
+                AutomationProperties.GetName(item) == "Fill saved address");
             async Task Click(string field)
             {
                 using var rect = JsonDocument.Parse((await page.Execute(
@@ -184,8 +162,9 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (prefs.FillsContacts, prefs.FillsPasswords, prefs.FillsSavedAddresses) = before;
-            MeCard.Save(app.DataPath, []);
+            (prefs.FillsPasswords, prefs.FillsSavedAddresses) = before;
+            SavedAddresses.Remove(app.DataPath, home.Id);
+            SavedAddresses.Remove(app.DataPath, office.Id);
             SavedAddresses.Remove(app.DataPath, savedAddress.Id);
         }
     }

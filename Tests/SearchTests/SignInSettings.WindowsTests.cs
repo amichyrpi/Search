@@ -9,7 +9,7 @@ internal static partial class SmokeTest
     {
         Check(app.IsTest && !app.AgentsEnabled, "Settings checks require a fresh disposable browser.");
         var prefs = app.Prefs;
-        var before = (prefs.ProvePasswordFill, prefs.OffersMessageCodes, prefs.UsesSpaces, prefs.FillsPasswords, prefs.SavePasswords, prefs.FillsContacts, prefs.FillsSavedAddresses);
+        var before = (prefs.ProvePasswordFill, prefs.OffersMessageCodes, prefs.UsesSpaces, prefs.FillsPasswords, prefs.SavePasswords, prefs.FillsSavedAddresses);
         var window = app.OpenWindow(new WindowSession { Width = 1040, Height = 750 }, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -19,7 +19,7 @@ internal static partial class SmokeTest
         {
             prefs.ProvePasswordFill = prefs.OffersMessageCodes = false;
             prefs.UsesSpaces = true;
-            prefs.SavePasswords = prefs.FillsContacts = prefs.FillsSavedAddresses = false;
+            prefs.SavePasswords = prefs.FillsSavedAddresses = false;
             async Task Show(string name)
             {
                 window.ShowSettingsCategory(name);
@@ -48,58 +48,15 @@ internal static partial class SmokeTest
             await Toggle("Offer to save sign-ins", true);
             Check(Control<CheckBox>("Suggest strong passwords").IsEnabled, "Generation is available with saving and filling.");
             await Toggle("Offer to save sign-ins", false);
-            await Toggle("Fill in your contact details", true);
-            Check(prefs.FillsContacts && Control<Button>("Edit card…").IsEnabled, "Contact fill exposes the card editor.");
-            Check(!File.Exists(Path.Combine(app.DataPath, "Contact.dat")), "The editor fixture needs an empty card.");
-            try
-            {
-                await EditContact(false);
-                Check(MeCard.Read(app.DataPath)["email"] == "card@example.test", "The editor saves only chosen values.");
-                await EditContact(true);
-                Check(!File.Exists(Path.Combine(app.DataPath, "Contact.dat")), "Clear and Save deletes the saved card.");
-            }
-            finally { MeCard.Save(app.DataPath, []); }
-            await Toggle("Fill in your contact details", false);
+            Check(!VisualChildren(window).OfType<CheckBox>().Any(item =>
+                AutomationProperties.GetName(item) == "Fill in your contact details"),
+                "Windows offers saved addresses without a separate Contacts integration.");
             await Toggle("Addresses saved in Search", true);
-            Check(prefs.FillsSavedAddresses && !prefs.FillsContacts && Control<Button>("Manage addresses…").IsEnabled,
+            Check(prefs.FillsSavedAddresses && Control<Button>("Manage addresses…").IsEnabled,
                 "Saved addresses can be used without access to Windows Contacts.");
             await Toggle("Addresses saved in Search", false);
             await Toggle("Offer codes from Messages", true);
 
-            async Task EditContact(bool clear)
-            {
-                var check = window.Dispatcher.InvokeAsync(() =>
-                {
-                    var editor = window.OwnedWindows.Cast<Window>().Single(item => item.Title == "Your contact details");
-                    try
-                    {
-                        var input = VisualChildren(editor).OfType<TextBox>().Single(item =>
-                            AutomationProperties.GetName(item) == "Email");
-                        void Click(string name) => VisualChildren(editor).OfType<Button>().Single(item =>
-                            AutomationProperties.GetName(item) == name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        var more = VisualChildren(editor).OfType<Expander>().First();
-                        more.IsExpanded = true;
-                        editor.UpdateLayout();
-                        var second = VisualChildren(editor).OfType<TextBox>().Single(item =>
-                            AutomationProperties.GetName(item) == "Email 2");
-                        if (clear)
-                        {
-                            Check(input.Text == "card@example.test" && second.Text == "another@example.test",
-                                "Opening the editor restores both saved emails.");
-                            Click("Clear fields");
-                        }
-                        else
-                        {
-                            input.Text = "card@example.test";
-                            second.Text = "another@example.test";
-                        }
-                        Click("Save contact details");
-                    }
-                    finally { if (editor.IsVisible) editor.Close(); }
-                }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                Control<Button>("Edit card…").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await check.Task.WaitAsync(token);
-            }
             Check(prefs.ProvePasswordFill && prefs.OffersMessageCodes, "Both password switches update the live settings.");
             await Show("Spaces & Pins");
             Check(Control<Button>("Manage shared sign-ins").IsEnabled, "Space settings expose the shared site picker.");
@@ -135,7 +92,7 @@ internal static partial class SmokeTest
         finally
         {
             app.SetAgentsEnabled(false);
-            (prefs.ProvePasswordFill, prefs.OffersMessageCodes, prefs.UsesSpaces, prefs.FillsPasswords, prefs.SavePasswords, prefs.FillsContacts, prefs.FillsSavedAddresses) = before;
+            (prefs.ProvePasswordFill, prefs.OffersMessageCodes, prefs.UsesSpaces, prefs.FillsPasswords, prefs.SavePasswords, prefs.FillsSavedAddresses) = before;
             if (!window.IsClosed) window.CloseRequested();
             app.PreferencesChanged();
         }

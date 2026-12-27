@@ -326,7 +326,7 @@ def popup_relay(sources):
 def settings_keywords(_):
     # Reuse the release's search aliases even where a Windows row is renamed.
     from windows_parity import settings
-    excluded = {"icloud", "icloud.erase", "handoff", "tabs.liquid", "tabs.liquid.pins",
+    excluded = {"news.iphone", "contacts.fill", "icloud", "icloud.erase", "handoff", "tabs.liquid", "tabs.liquid.pins",
                 "passwords.apple", "passwords.apple.keep", "passwords.apple.save", "extensions.safariApps"}
     renamed = {
         "sync": "Sync devices through a folder",
@@ -341,6 +341,7 @@ def settings_keywords(_):
         "field.top": "Enter takes the top suggestion",
         "fullscreen.keepsWindow": "Keep browsing in a separate window",
         "passwords.save": "Offer to save sign-ins",
+        "cards.fill": "Addresses saved in Search",
         "privacy.httpsFirst": "Try HTTPS first",
         "devtools": "Enable Chromium developer tools",
     }

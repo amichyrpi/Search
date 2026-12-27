@@ -35,12 +35,12 @@ internal sealed partial class TabPage
                     PasswordDocument() is not { } target) return;
                 var revision = loginOfferRevision;
                 var fillRevision = app.Prefs.PasswordFillRevision;
-                var contactRevision = app.Prefs.ContactFillRevision;
+                var contactRevision = app.Prefs.AddressFillRevision;
                 using var json = JsonDocument.Parse(payload);
                 var box = json.RootElement;
                 if (box.GetArrayLength() != 5 || box[0].GetString() is not { Length: > 0 } id) return;
                 var contact = id.StartsWith("contact:", StringComparison.Ordinal);
-                if (contact ? !(app.Prefs.FillsContacts || app.Prefs.FillsSavedAddresses) : !app.Prefs.FillsPasswords) return;
+                if (contact ? !app.Prefs.FillsSavedAddresses : !app.Prefs.FillsPasswords) return;
                 var scale = control.ZoomFactor;
                 var left = box[1].GetDouble() * scale;
                 var top = box[2].GetDouble() * scale;
@@ -52,7 +52,7 @@ internal sealed partial class TabPage
                 if (revision != loginOfferRevision || PasswordDocument() != target) return;
                 if (contact)
                 {
-                    if (contactRevision != app.Prefs.ContactFillRevision) return;
+                    if (contactRevision != app.Prefs.AddressFillRevision) return;
                     await OfferContact(target, context, id, revision, left, top, bottom, width);
                     return;
                 }
@@ -89,11 +89,10 @@ internal sealed partial class TabPage
     private async Task OfferContact(SavedLoginDocument target, string context, string id, int revision,
         double left, double top, double bottom, double width)
     {
-        var sources = app.Prefs.ContactFillRevision;
-        var cardRevision = MeCard.Revision;
+        var sources = app.Prefs.AddressFillRevision;
         var addressRevision = SavedAddresses.Revision;
-        bool Current() => owner.IsActive && PasswordDocument() == target && sources == app.Prefs.ContactFillRevision &&
-            cardRevision == MeCard.Revision && addressRevision == SavedAddresses.Revision;
+        bool Current() => owner.IsActive && PasswordDocument() == target && sources == app.Prefs.AddressFillRevision &&
+            addressRevision == SavedAddresses.Revision;
         using var response = JsonDocument.Parse(await target.Core.CallDevToolsProtocolMethodAsync(
             "Runtime.callFunctionOn", JsonSerializer.Serialize(new
             {
@@ -105,14 +104,12 @@ internal sealed partial class TabPage
             !response.RootElement.GetProperty("result").TryGetProperty("value", out var value) ||
             value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: > 0 } kind) return;
 
-        IEnumerable<MeCard.Offer> contact = app.Prefs.FillsContacts ? MeCard.Offers(MeCard.Read(app.DataPath), kind) : [];
-        IEnumerable<MeCard.Offer> saved = app.Prefs.FillsSavedAddresses ? SavedAddresses.Offers(app.DataPath, kind) : [];
-        var offers = contact.Concat(saved).Take(6).ToArray();
+        var offers = SavedAddresses.Offers(app.DataPath, kind).ToArray();
         if (offers.Length == 0) return;
         ShowLoginOffer(target, left, top, bottom, width, offers.Select(offer =>
         {
             Task Select() => Choose(offer.Values);
-            return (Address.Clean(offer.Title), "Fill contact details", (Func<Task>)Select);
+            return (Address.Clean(offer.Title), "Fill saved address", (Func<Task>)Select);
         }), offers.Select(offer => Address.Clean(offer.Detail)).ToArray());
         async Task Choose(Dictionary<string, string> values)
         {
