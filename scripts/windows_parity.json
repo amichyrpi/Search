@@ -186,7 +186,7 @@
     ],
     "Sources/Search/SettingsIndex.swift": [
       "Partial",
-      "SettingsIndex.generated.cs derives search aliases from the release index. Windows fixtures exercise categories, search-only notes, earlier choices, appearance cards, Arc setup, undo and routing. Advanced descriptions and platform-specific controls still differ."
+      "SettingsIndex.generated.cs caches 280 portable settings with aliases, explanations and preference keys. SettingsFindTimingTests.WindowsTests.cs covers order, initials and speed. Windows-specific controls and descriptions differ."
     ],
     "Sources/Search/Prefs.swift": [
       "Partial",
@@ -326,7 +326,7 @@
     ],
     "Sources/Search/ExtensionsUI.swift": [
       "Partial",
-      "ExtensionsUI.cs and Settings.cs cover profile actions, pins, options and extension management. Dynamic actions, badges and permission editing remain."
+      "ExtensionsUI.cs, Settings.cs and ExtensionSiteAccess.Windows.cs cover inline installation, manifest icons, version and source, switches, profile actions, pins, options and site details. Dynamic actions, badges and permission editing remain."
     ],
     "Sources/Search/Import.swift": [
       "Partial",
@@ -1642,7 +1642,7 @@
     ],
     "Sources/Search/Inspector.swift": [
       "Partial",
-      "The native inspector handles Elements, a page picker, console, docking and live colors. Desktop tests use the in-process WebView2 protocol. Cross-origin frames, high DPI and the full developer package remain."
+      "Inspector.WindowsTests.cs and DeveloperSources.WindowsTests.cs cover docked Elements, picker, console, per-tab resources, frame tree, reload and file search via in-process WebView2. Cross-origin frames, high DPI and the full developer package remain."
     ],
     "Sources/Search/Pinless.swift": [
       "Partial",
@@ -1841,8 +1841,8 @@
       "TabCloseParityTests.cs and TabCloseParity.WindowsTests.cs check last-tab retention, empty tabs, visible and hidden pins and Ctrl+W behavior."
     ],
     "Tests/SearchTests/SettingsFindTimingTests.swift": [
-      "Partial",
-      "SettingsParity.WindowsTests.cs and the settings search fixtures wait for delayed results and check navigation. A release timing benchmark remains."
+      "Verified",
+      "SettingsFindTimingTests.WindowsTests.cs compares ordered results with naive matching, checks word initials and times five passes over typing prefixes against the 1 ms average lookup budget. SettingsParity.WindowsTests.cs exercises visible results."
     ],
     "Tests/SearchTests/ShortcutHuntTests.swift": [
       "Verified",
@@ -2183,6 +2183,14 @@
     "Tests/SearchTests/BrowserImportBoundaryTests.swift": [
       "Partial",
       "Import fixtures cover profile-scoped ownership. Source browser safety checks remain incomplete."
+    ],
+    "Tests/SearchTests/ExtensionsAtAddressTests.swift": [
+      "Verified",
+      "ExtensionsAtAddressTests.cs covers adjacent capacity, balanced rows, empty and wrapped grids, vertical dragging and placement gates. ExtensionPopupSizingTests.cs exercises a WebView2 action."
+    ],
+    "Sources/Search/StoreRelay.swift": [
+      "Partial",
+      "ExtensionStore.WindowsTests.cs reproduces a focus-stealing Chrome promotion, checks caret stability and Add to Search across listing transitions, history, stale and scripted clicks. Live marketplace changes remain unverified."
     ]
   },
   "settings": {
@@ -2208,7 +2216,7 @@
     ],
     "window.glass.style": [
       "Partial",
-      "Frosted uses Windows desktop blur. Liquid uses a lighter tint, sheen and rim. GlassSettings.WindowsTests.cs covers both choices and persistence. The Apple refraction effect differs."
+      "Windows App SDK desktop acrylic with a DWM fallback. GlassSettings.WindowsTests.cs covers both choices and persistence. Liquid uses custom sheen and lighter tint. Apple’s refraction differs."
     ],
     "window.glass.clear": [
       "Verified",
@@ -2559,8 +2567,8 @@
       "SavedPasswords.WindowsTests.cs opens the all-sites manager, searches synthetic entries and exercises protected actions. SignInSettings.WindowsTests.cs checks Windows-protected storage. Live Hello is tracked separately."
     ],
     "passwords.save": [
-      "Partial",
-      "Engine password saving, general autofill and browser-provided WebAuthn behavior are available. Search's custom UI and tests remain."
+      "Verified",
+      "PasswordSaving.WindowsTests.cs checks startup default, an explicit off choice, live changes across a regular tab and another profile’s side panel, private isolation and independent autofill. WebView2 provides the save prompt."
     ],
     "passwords.fill": [
       "Verified",
@@ -2576,7 +2584,7 @@
     ],
     "passkeys": [
       "Partial",
-      "Windows and WebView2 supply passkey dialogs. The dedicated Offer passkeys preference and verification with a physical authenticator are missing."
+      "Windows and WebView2 handle passkey sign-in. SignInSettings.WindowsTests.cs checks Windows passkey management and availability. Per-browser offers and physical authenticator verification remain open."
     ],
     "shield": [
       "Partial",
@@ -2588,7 +2596,7 @@
     ],
     "privacy.gpc": [
       "Partial",
-      "ConsumerPrivacy.WindowsTests.cs checks redirects, workers' HTTP headers and the first script in a new cross-origin frame after a preference change, including panel reload. Worker JavaScript remains unverified."
+      "ConsumerPrivacy.WindowsTests.cs checks redirects, cross-origin frames, preference changes, private browsing and dedicated, shared and service workers. Sec-GPC headers pass. WebView2 159 does not expose WorkerNavigator.globalPrivacyControl."
     ],
     "privacy.forget": [
       "Verified",
@@ -2624,7 +2632,7 @@
     ],
     "devtools": [
       "Partial",
-      "F12 and the menu target the in-app inspector. The Lite controls, docked panels and device presets use WebView2 protocol calls. Signed Full package management is not implemented."
+      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains."
     ],
     "updates.version": [
       "Verified",
@@ -3378,11 +3386,11 @@
     ],
     "Search settings and shortcut editing": [
       "Partial",
-      "SettingsParity.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs exercise groups, gated controls, search, binding edits and persistence. See individual settings for remaining gaps."
+      "SettingsParity.WindowsTests.cs, SettingsFindTimingTests.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gated controls, switches and checkboxes through Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps."
     ],
     "Visual layout and layout preferences": [
       "Partial",
-      "Desktop tests cover Welcome, sidebar layout, page cards, blur, window outlines, resize targets and exterior shadows. Design.WindowsTests.cs tests light and dark capsules at 100%, 125%, 150% and 200% in WPF. Liquid uses a Windows approximation. Full visual equivalence remains unverified. Standalone image tabs use the release background. Caption tests cover thin Windows symbols in the custom header and narrow strip."
+      "Desktop tests cover Welcome, settings rail, sidebar, page cards, blur, window outlines, resize targets and shadows. Design.WindowsTests.cs tests capsules at 100%, 125%, 150% and 200%. Caption tests exercise native hit targets and commands in custom placements. Liquid and other visual differences remain."
     ],
     "Tab switching, naming, and moving": [
       "Partial",
@@ -3470,15 +3478,15 @@
     ],
     "Passkeys and verification codes": [
       "Partial",
-      "Chromium WebAuthn and explicit paste of copied numeric verification codes are available. Search-specific passkey UI and automatic code suggestions remain."
+      "Chromium WebAuthn, Windows passkey management and explicit paste of copied numeric verification codes are available. Per-browser passkey controls and automatic code suggestions remain."
     ],
     "Extension installation and management": [
       "Partial",
-      "ExtensionStore.WindowsTests.cs verifies Add to Search on a WebView2 Store fixture, including a re-rendered title, same-document navigation in both directions and search field focus. The fixture checks hidden headings, stale listing consent and origin validation. A live test opened the Store from Settings, focused the search box and reached results after startup. Typing before startup completed was cleared in both Search and an unmodified WebView2 control. A live uBlock Origin Lite listing accepted Add to Search, presented consent and installed the signed package under the expected extension ID in a disposable profile. Removal passed. Updates and per-site enforcement remain unverified."
+      "ExtensionStore.WindowsTests.cs verifies Add to Search on a WebView2 Store fixture, including a re-rendered title, same-document navigation in both directions and search field focus. Inline settings tests cover links, IDs, duplicate installs and lookalike domains. ExtensionSiteAccess.WindowsTests.cs checks the installed menu, version, source and native enable switch. The Store fixture checks hidden headings, stale listing consent and origin validation. A live test opened the Store from Settings, focused the search box and reached results after startup. Typing before startup completed was cleared in both Search and an unmodified WebView2 control. A live uBlock Origin Lite listing accepted Add to Search, presented consent and installed the signed package under the expected extension ID in a disposable profile. Removal passed. Updates and per-site enforcement remain unverified."
     ],
     "Extension toolbar, popup and side panel": [
       "Partial",
-      "WebView2 loads manifest actions, panels and options inside their own profile. The desktop suite checks popup resizing, Escape, pinned buttons and cleanup. Dynamic action and panel changes remain."
+      "ExtensionControlsTests.cs checks scale-aware manifest icon selection. ExtensionPopupSizingTests.cs and desktop fixtures cover popup sizing, Escape, pinned buttons, cleanup, panel drag resizing, double-click reset and width persistence. Dynamic action and panel changes remain."
     ],
     "Extension APIs and native host integration": [
       "Partial",
@@ -3494,7 +3502,7 @@
     ],
     "Developer Tools Lite, Full and their tests": [
       "Partial",
-      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover activation, device presets, console, network, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete."
+      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover dock placement, single-row overflow, tool selection, activation, device presets, console, resources, network, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete."
     ],
     "Settings and spaces file transfer": [
       "Verified",
