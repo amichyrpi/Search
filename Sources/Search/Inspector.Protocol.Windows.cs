@@ -63,14 +63,19 @@ internal sealed partial class TabPage
         };
         core.SourceChanged += (_, args) =>
         {
-            if (disposed || !args.IsNewDocument) return;
+            if (disposed) return;
+            Inspector?.Recorder.SourceChanged(args.IsNewDocument);
+            Inspector?.UpdateRecorderAvailability();
+            if (!args.IsNewDocument) return;
             InspectorDocument++;
             if (CanInspect) Inspector?.ResetDocument();
             else ReleaseWebInspector();
         };
         core.DOMContentLoaded += (_, _) =>
         {
-            if (Inspector is { } inspector) _ = inspector.RefreshElements();
+            if (Inspector is not { } inspector) return;
+            inspector.Recorder.DocumentReady();
+            _ = inspector.RefreshElements();
         };
         core.ProcessFailed += (_, args) =>
         {
@@ -240,6 +245,7 @@ internal sealed partial class InspectorView
     {
         CancelPick();
         dead = true;
+        Recorder.Close();
         foreach (var (receiver, handler) in subscriptions)
         {
             try { receiver.DevToolsProtocolEventReceived -= handler; }

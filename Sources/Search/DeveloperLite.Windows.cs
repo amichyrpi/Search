@@ -199,6 +199,14 @@ internal sealed class DeveloperLiteSession : IDisposable
     }
 
     private void Resize(object sender, SizeChangedEventArgs args) => UpdatePreview();
+
+    internal Task SetRecorderViewport(int width, int height)
+    {
+        if (Toolbar is not null && attached && !disposed)
+            ChangeDevice(device with { Device = null, Width = width, Height = height, Landscape = false });
+        return PreviewIdle;
+    }
+
     private void ChangeDevice(LiteEmulation value)
     {
         device = value;

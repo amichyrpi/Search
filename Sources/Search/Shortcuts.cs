@@ -810,6 +810,7 @@ internal sealed partial class BrowserWindow
             ("Developer tools", () => ExecuteCommand("developer")),
             .. (CanUseDeveloperLite ? new (string, Action?)[] {
                 ("Device Toolbar", ToggleDeviceToolbar), ("Lighthouse", ToggleLighthouse) } : []),
+            .. (CanShowRecorder ? new (string, Action?)[] { ("Recorder", ShowRecorder) } : []),
             .. (Prefs.EnableDeveloperTools ? new (string, Action?)[] {
                 ("Web Inspector", ToggleWebInspector), ("Show web console", ShowWebConsole),
                 ("Inspect element", InspectWebElement) } : []),
