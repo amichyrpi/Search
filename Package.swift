@@ -260,7 +260,7 @@ let package = Package(
                       "PeekCards.WindowsTests.cs", "PreviewCard.WindowsTests.cs", "HoverPointer.WindowsTests.cs", "ReaderControls.WindowsTests.cs",
                       "ReaderControlsTests.cs", "SwitcherVisuals.WindowsTests.cs",
                       "LikeArcTests.cs",
-                      "FloatControls.WindowsTests.cs", "HistoryVisuals.WindowsTests.cs", "RoutingVisuals.WindowsTests.cs",
+                      "FloatControls.WindowsTests.cs", "NativePiPTests.WindowsTests.cs", "HistoryVisuals.WindowsTests.cs", "RoutingVisuals.WindowsTests.cs",
                       "SplitResize.WindowsTests.cs", "ThemesPage.WindowsTests.cs",
                       "SplitKeyTests.cs",
                       "FolderHeading.WindowsTests.cs", "HistoryRefresh.WindowsTests.cs", "SleepActivity.WindowsTests.cs",

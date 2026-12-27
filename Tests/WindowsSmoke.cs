@@ -198,6 +198,7 @@ internal static partial class SmokeTest
             await ExerciseHideElements(app, baseUrl, timeout.Token);
             await ExerciseFloatingVideo(app, baseUrl, timeout.Token);
             await ExerciseFloatControls(app, baseUrl, timeout.Token);
+            await ExerciseNativePiP(app, baseUrl, timeout.Token);
             await ExerciseToolbarColours(app, baseUrl, timeout.Token);
             await ExerciseSpacesSpread(app, baseUrl, timeout.Token);
             await ExerciseWebPanel(app, baseUrl, timeout.Token);

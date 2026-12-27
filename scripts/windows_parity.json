@@ -306,7 +306,7 @@
     ],
     "Sources/Search/NativePiP.swift": [
       "Partial",
-      "NativePiP.cs implements video selection and native picture-in-picture requests. The live test exercises Search's own window. The platform window and cross-origin frames still need coverage. The playing-event listener is registered separately from changing page preferences. FloatUnseenTests.cs checks playback, isolation and restoring the same page."
+      "NativePiPTests.WindowsTests.cs verifies actual system presentation, a background paused tab, return and dismissal. FloatUnseenTests.cs checks Search playback and iframe isolation. Cross-origin native players still need coverage."
     ],
     "Sources/Search/Float.swift": [
       "Partial",
@@ -2051,6 +2051,14 @@
     "Tests/SearchTests/TabTearOffTests.swift": [
       "Verified",
       "TabTearOffTests.cs covers last pages, lone blanks, existing destinations and mixed selections. TabDrag.WindowsTests.cs verifies moving the last visible page leaves a blank in the source."
+    ],
+    "Tests/SearchTests/SidePanelShieldTests.swift": [
+      "Verified",
+      "ShieldSettings.WindowsTests.cs checks both a live tab and a website panel on the same host, then verifies host-specific network and cosmetic rules, pause and reload against an unrelated site."
+    ],
+    "Tests/SearchTests/NativePiPTests.swift": [
+      "Partial",
+      "NativePiPTests.WindowsTests.cs exercises Chromium presentation, paused background playback, holds and return. FloatResizeTests.cs covers persisted preferences. Process loss during PiP and virtual desktop handling remain."
     ]
   },
   "settings": {
@@ -2363,8 +2371,8 @@
       "ReaderGuessTests.cs switches appearance with a live article open and checks the follow and manual modes."
     ],
     "float.style": [
-      "Partial",
-      "Both the Search window and Chromium picture-in-picture can be selected. The native Chromium presentation needs end-to-end testing."
+      "Verified",
+      "FloatControls.WindowsTests.cs checks the Search player. NativePiPTests.WindowsTests.cs opened actual Chromium picture in picture with a local WebM, paused it in a background tab, returned to the page and toggled it again. FloatResizeTests.cs covers defaults and persistence."
     ],
     "float.own": [
       "Verified",

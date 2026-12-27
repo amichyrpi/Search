@@ -11,9 +11,9 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Scope | Verified | Partial | Open | macOS only | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
 | Swift application, build, and plugin files | 60 | 175 | 240 | 12 | 49.5% | 12.6% |
-| Swift regression and test support files | 155 | 101 | 267 | 10 | 48.9% | 29.6% |
-| All v1.0.30 Swift files | 215 | 276 | 507 | 22 | 49.2% | 21.5% |
-| v1.0.30 Settings index | 251 | 31 | 0 | 9 | 100.0% | 89.0% |
+| Swift regression and test support files | 156 | 102 | 265 | 10 | 49.3% | 29.8% |
+| All v1.0.30 Swift files | 216 | 277 | 505 | 22 | 49.4% | 21.6% |
+| v1.0.30 Settings index | 252 | 30 | 0 | 9 | 100.0% | 89.4% |
 | User-facing features | 19 | 30 | 0 | 1 | 100.0% | 38.8% |
 
 ## Swift file coverage by target
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 154 | 99 | 258 | 10 | 49.5% | 30.1% |
+| Tests/SearchTests | 155 | 100 | 256 | 10 | 49.9% | 30.3% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -101,7 +101,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | --- | --- | --- | --- | --- | --- | --- |
 | about | 8 | 3 | 0 | 0 | 100.0% | 72.7% |
 | appearance | 72 | 2 | 0 | 2 | 100.0% | 97.3% |
-| browsing | 30 | 6 | 0 | 0 | 100.0% | 83.3% |
+| browsing | 31 | 5 | 0 | 0 | 100.0% | 86.1% |
 | extensions | 0 | 1 | 0 | 1 | 100.0% | 0.0% |
 | general | 14 | 5 | 0 | 3 | 100.0% | 73.7% |
 | keyboard | 23 | 2 | 0 | 0 | 100.0% | 92.0% |
@@ -269,7 +269,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Open links from other apps in | browsing | `links.little` | Verified | 100% | LittleLinksDefaultTests.cs and LittleWindowFrameTests.cs verify existing and fresh defaults, external opening in a preview or a tab, Escape and Ctrl+O. WindowsRoutingSmoke.cs checks that routing wins. |
 | Go to a tab that has the page | browsing | `links.little.tabs` | Verified | 100% | LittleWindowFrameTests.cs checks reuse in both preview and regular windows and a second preview with reuse off. |
 | Reading mode follows light and dark | browsing | `reader.follows` | Verified | 100% | ReaderGuessTests.cs switches appearance with a live article open and checks the follow and manual modes. |
-| The floating video | browsing | `float.style` | Partial | 0% | Both the Search window and Chromium picture-in-picture can be selected. The native Chromium presentation needs end-to-end testing. |
+| The floating video | browsing | `float.style` | Verified | 100% | FloatControls.WindowsTests.cs checks the Search player. NativePiPTests.WindowsTests.cs opened actual Chromium picture in picture with a local WebM, paused it in a background tab, returned to the page and toggled it again. FloatResizeTests.cs covers defaults and persistence. |
 | Show YouTube’s Skip Ad in floating video | browsing | `float.youtubeSkipAd` | Partial | 0% | The option is exposed and the floating video can relay the site's control. Live YouTube behavior remains unverified. |
 | Float the video on its own | browsing | `float.own` | Verified | 100% | FloatUnseenTests.cs exercises automatic video, tab changes, split views, returning across spaces and exclusion of grounded sites. |
 | Minimize the floating video | browsing | `float.minimize` | Verified | 100% | FloatUnseenTests.cs verifies switching to a compact video window and restoring the original size. |
@@ -755,7 +755,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/ModernKeys.swift](Sources/Search/ModernKeys.swift) | Partial | 0% | ModernKeys.generated.cs, ModernKeys.cs and ModernKeys.Windows.cs implement the release shortcuts, live preference changes and editable-field guards. Desktop tests exercise the main frame. Nested frame and shadow link traversal remains. |
 | [Sources/Search/MovePicked.swift](Sources/Search/MovePicked.swift) | Open | 0% | — |
 | [Sources/Search/NameFieldKeys.swift](Sources/Search/NameFieldKeys.swift) | Open | 0% | — |
-| [Sources/Search/NativePiP.swift](Sources/Search/NativePiP.swift) | Partial | 0% | NativePiP.cs implements video selection and native picture-in-picture requests. The live test exercises Search's own window. The platform window and cross-origin frames still need coverage. The playing-event listener is registered separately from changing page preferences. FloatUnseenTests.cs checks playback, isolation and restoring the same page. |
+| [Sources/Search/NativePiP.swift](Sources/Search/NativePiP.swift) | Partial | 0% | NativePiPTests.WindowsTests.cs verifies actual system presentation, a background paused tab, return and dismissal. FloatUnseenTests.cs checks Search playback and iframe isolation. Cross-origin native players still need coverage. |
 | [Sources/Search/Notifications.swift](Sources/Search/Notifications.swift) | Partial | 0% | Privacy can deny notification questions and reset individual site choices. Native notification delivery, grouping and returning to a tab remain. |
 | [Sources/Search/Octicons.swift](Sources/Search/Octicons.swift) | Open | 0% | — |
 | [Sources/Search/Omnibox.swift](Sources/Search/Omnibox.swift) | Partial | 0% | AddressLauncher.Windows.cs, Omnibox.cs and HomeGrid.Windows.cs implement the field, outline, animated glow and separate suggestions. AddressField.WindowsTests.cs covers both anchors and keyboard navigation. Remaining themed and dynamic suggestion paths need comparison. |
@@ -1177,7 +1177,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/NamedTabReopenTests.swift](Tests/SearchTests/NamedTabReopenTests.swift) | Verified | 100% | `NamedTabReopenTests.cs` checks named and unnamed pages in single and batch reopen operations, including tab order. |
 | [Tests/SearchTests/NarrowColumnTests.swift](Tests/SearchTests/NarrowColumnTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/NarrowStripTests.swift](Tests/SearchTests/NarrowStripTests.swift) | Verified | 100% | NarrowStripTests.cs and the desktop suite exercise persistence, release widths and thresholds, restoring titles with Ctrl+S and optional navigation versus Icons only. |
-| [Tests/SearchTests/NativePiPTests.swift](Tests/SearchTests/NativePiPTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/NativePiPTests.swift](Tests/SearchTests/NativePiPTests.swift) | Partial | 0% | NativePiPTests.WindowsTests.cs exercises Chromium presentation, paused background playback, holds and return. FloatResizeTests.cs covers persisted preferences. Process loss during PiP and virtual desktop handling remain. |
 | [Tests/SearchTests/NewTabAfterCurrentTests.swift](Tests/SearchTests/NewTabAfterCurrentTests.swift) | Verified | 100% | `NewTabAfterCurrentTests.cs` checks all positions, blank reuse, pins, groups and splits. `WindowsTabsSmoke.cs` tests the shortcut. |
 | [Tests/SearchTests/NewTabAndEscapeTests.swift](Tests/SearchTests/NewTabAndEscapeTests.swift) | Verified | 100% | `NewTabAndEscapeTests.cs` covers both defaults, repeated launch and drafts. `WindowsTabsSmoke.cs` stops a real in-progress navigation. |
 | [Tests/SearchTests/NewTabFieldFocusTests.swift](Tests/SearchTests/NewTabFieldFocusTests.swift) | Open | 0% | — |
@@ -1309,7 +1309,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/SidePanelKeysTests.swift](Tests/SearchTests/SidePanelKeysTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/SidePanelPrivacyTests.swift](Tests/SearchTests/SidePanelPrivacyTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/SidePanelRetirementTests.swift](Tests/SearchTests/SidePanelRetirementTests.swift) | Open | 0% | — |
-| [Tests/SearchTests/SidePanelShieldTests.swift](Tests/SearchTests/SidePanelShieldTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/SidePanelShieldTests.swift](Tests/SearchTests/SidePanelShieldTests.swift) | Verified | 100% | ShieldSettings.WindowsTests.cs checks both a live tab and a website panel on the same host, then verifies host-specific network and cosmetic rules, pause and reload against an unrelated site. |
 | [Tests/SearchTests/SidePanelToolbarTests.swift](Tests/SearchTests/SidePanelToolbarTests.swift) | Partial | 0% | Generated tests cover web-only destinations and editing. The full long-site layout needs verification. |
 | [Tests/SearchTests/SidebarDefaultTests.swift](Tests/SearchTests/SidebarDefaultTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/SidebarMergeTests.swift](Tests/SearchTests/SidebarMergeTests.swift) | Open | 0% | — |
