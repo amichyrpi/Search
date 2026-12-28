@@ -54,9 +54,26 @@ internal static partial class SmokeTest
             Check(!VisualChildren(window).OfType<CheckBox>().Any(item =>
                 AutomationProperties.GetName(item) == "Fill in your contact details"),
                 "Windows offers saved addresses without a separate Contacts integration.");
+            var nativeAutofill = prefs.NativeAutofill;
+            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            var find = Control<TextBox>("Find a setting");
+            foreach (var query in new[] { "credit card", "cards.fill" })
+            {
+                find.Text = query;
+                await WaitForSettingsSearch(window, settings, query, token);
+                Check(Control<CheckBox>("Addresses saved in Search").IsChecked == false &&
+                    VisualChildren(settings).OfType<TextBlock>().Any(label =>
+                        label.Text.Contains("cannot save or fill payment cards", StringComparison.Ordinal)),
+                    "A payment card search explains the address-only Windows option.");
+            }
+            settings.SwitchTo("Passwords");
+            await Idle(window, token);
             await Toggle("Addresses saved in Search", true);
             Check(prefs.FillsSavedAddresses && Control<Button>("Manage addresses…").IsEnabled,
                 "Saved addresses can be used without access to Windows Contacts.");
+            Check(prefs.NativeAutofill == nativeAutofill &&
+                Control<CheckBox>("Use WebView2 form autofill").IsChecked == nativeAutofill,
+                "Address filling leaves WebView2 form storage unchanged.");
             await Toggle("Addresses saved in Search", false);
             await Toggle("Offer codes from Messages", true);
 

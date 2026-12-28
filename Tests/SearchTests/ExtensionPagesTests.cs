@@ -8,6 +8,30 @@ public sealed class ExtensionPagesTests
     private const string Id = "abcdefghijklmnopabcdefghijklmnop";
 
     [Fact]
+    public void LiveActionsMustBelongToTheirOwnExtensionAndStayOutOfSavedSettings()
+    {
+        var entry = new ExtensionEntry("Search fixture", null, null, null);
+        var entries = new Dictionary<string, ExtensionEntry> { [Id] = entry };
+        Assert.Empty(AddressCommands.Extensions("fixture", entries));
+        entry.LiveAction = ExtensionAction.Read(Id, "Amethyst\u202e status", "4\n2",
+            $"chrome-extension://{Id}/ui/live.html?query=test#part");
+        Assert.Equal("/ui/live.html?query=test#part", entry.ActionPopup);
+        Assert.Equal("42", entry.LiveAction?.Badge);
+        Assert.Equal("Amethyst status", entry.ActionLabel);
+        Assert.Equal(Id, AddressCommands.Extensions("amet sta", entries).Single().Key);
+        Assert.DoesNotContain("Amethyst", System.Text.Json.JsonSerializer.Serialize(entry));
+        entry.LiveAction = entry.LiveAction! with { Enabled = false };
+        Assert.True(entry.Enabled);
+        Assert.Empty(AddressCommands.Extensions("amet sta", entries, includeDisabled: true));
+        Assert.Null(ExtensionAction.Read(Id, "", "", $"chrome-extension://{new string('a', 32)}/other.html"));
+        Assert.Null(ExtensionAction.Read(Id, "", "", "https://example.test/"));
+        Assert.Null(ExtensionAction.Read(Id, "", "", "../page.html"));
+        Assert.Null(ExtensionAction.Read(Id, "", new string('a', 129), "popup.html"));
+        entry.LiveAction = ExtensionAction.Read(Id, "Other", "", "");
+        Assert.Empty(AddressCommands.Extensions("fixture", entries));
+    }
+
+    [Fact]
     public void ExtensionPagesMustBelongToTheirOwnWebViewOrigin()
     {
         Assert.Equal($"chrome-extension://{Id}/ui/a.html?q=b#page", ExtensionEntry.Page(Id, "/ui/a.html?q=b#page")?.AbsoluteUri);

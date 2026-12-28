@@ -148,5 +148,6 @@ internal static partial class SmokeTest
             (prefs.Glass, prefs.GlassPages, prefs.GlassStyle, prefs.GlassDark, prefs.GlassClear, prefs.GlassGrain, prefs.UsesSpaces, prefs.LiquidTabs, prefs.LiquidPins, prefs.Layout, prefs.Sidebar) = saved;
             app.PreferencesChanged();
         }
+        await ExerciseSpaceLookPreview(app, token);
     }
 }

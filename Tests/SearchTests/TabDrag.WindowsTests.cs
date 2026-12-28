@@ -38,6 +38,7 @@ internal static partial class SmokeTest
                     await RowDrop(enabled: true, SplitSide.Right, settle: false);
                 }
                 await GroupHeadingDrop();
+                await GroupBands();
                 await StageSplit();
                 await StageAcrossWindows();
                 await PickedAcrossWindows();
@@ -49,6 +50,79 @@ internal static partial class SmokeTest
         {
             (prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.HideSidebarUntilHover,
                 prefs.MirrorsTabs, prefs.SplitsOnDrop, prefs.TabsOutPinless, prefs.Welcomed) = saved;
+        }
+
+        async Task GroupBands()
+        {
+            var a = new TabGroup { Name = "First", FolderColour = 2 };
+            var b = new TabGroup { Name = "Second", FolderColour = 4 };
+            var one = new Tab { Name = "First page", Url = origin + "/group-first", GroupId = a.Id };
+            var two = new Tab { Name = "Second page", Url = origin + "/group-second", GroupId = b.Id };
+            var loose = new Tab { Name = "Outside", Url = origin + "/outside" };
+            var space = new Workspace { Tabs = [one, two, loose], ActiveId = one.Id, Groups = [a, b] };
+            var window = Present(space, width: 1300);
+            var prior = prefs.ShowGroupColourBelowTabs;
+            BrowserWindow.TabRunPanel Panel() => VisualChildren(window).OfType<BrowserWindow.TabRunPanel>()
+                .Single(panel => panel.IsVisible && panel.Bands.Count == 2);
+            try
+            {
+                await WaitFor(window.GetPage(one), "/group-first", token);
+                await Idle(window, token);
+                var panel = Panel();
+                var band = panel.Bands[0];
+                var rect = panel.BandBounds(band);
+                var next = panel.BandBounds(panel.Bands[1]);
+                Check(band.Fill is SolidColorBrush brush && brush.Color == BrowserWindow.ParseColor(SpacePalette.Colour(2)) &&
+                    brush.Opacity == (Design.IsDark(prefs.Look) ? .11 : .07), "Group uses the chosen space color and wash strength.");
+                if (prefs.Layout == TabLayout.AcrossTop)
+                {
+                    Check(rect.Height == 28 && Math.Abs(next.Left - rect.Right - 10) < 1 &&
+                        rect.Contains(TabRow(window, one).TranslatePoint(new Point(4, 4), panel)),
+                        $"The 28 point band spans the group and leaves ten points before the next. {rect}, {next}");
+                }
+                else
+                {
+                    Check(TabRow(window, one).Margin.Left == 14 && TabRow(window, one).Margin.Right == 4,
+                        "The column keeps a member gutter and color inset.");
+                    prefs.ShowGroupColourBelowTabs = true;
+                    window.RefreshPreferences();
+                    await Idle(window, token);
+                    panel = Panel();
+                    var bottom = TabRow(window, one);
+                    Check(Math.Abs(panel.BandBounds(panel.Bands[0]).Bottom -
+                        bottom.TranslatePoint(new Point(0, bottom.ActualHeight), panel).Y - 4) < 1,
+                        "Show group color below extends the wash four points.");
+                    prefs.Sidebar = SidebarState.Icons;
+                    window.RefreshPreferences();
+                    await Idle(window, token);
+                    Check(Panel().Bands.All(item => item.Bracket), "Expanded icon groups have a leading bracket.");
+                    prefs.Sidebar = SidebarState.Full;
+                    window.RefreshPreferences();
+                    await Idle(window, token);
+                }
+                panel = Panel();
+                rect = panel.BandBounds(panel.Bands[0]);
+                next = panel.BandBounds(panel.Bands[1]);
+                var point = prefs.Layout == TabLayout.AcrossTop
+                    ? new Point((rect.Right + next.Left) / 2, rect.Top + 12)
+                    : new Point(6, TabRow(window, one).TranslatePoint(new Point(0, 12), panel).Y);
+                var here = panel.PointToScreen(point);
+                Drag(window, one, drag =>
+                {
+                    Check(drag.Over(window, new((int)Math.Round(here.X), (int)Math.Round(here.Y))) == DragDropEffects.Move,
+                        "The exposed gutter accepts a drag out of a group.");
+                    drag.Release();
+                });
+                await Idle(window, token);
+                Check(!space.Groups.Contains(a) && one.GroupId == null && space.Tabs.SequenceEqual([two, one, loose]) &&
+                    space.Active == one, "The gutter drops before the first loose tab and removes the last member's empty group.");
+            }
+            finally
+            {
+                prefs.Sidebar = SidebarState.Full;
+                prefs.ShowGroupColourBelowTabs = prior;
+                if (!window.IsClosed) window.CloseRequested();
+            }
         }
 
         async Task GroupHeadingDrop()

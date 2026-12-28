@@ -13,6 +13,18 @@ internal sealed partial class BrowserWindow
     private readonly Border edgeColumn = new();
     private readonly DispatcherTimer edgeTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(25) };
     private bool dockedOverride;
+    private bool keyboardReveal;
+    private bool CanFloatSidebar => !top && RestingFolded;
+    private void ToggleFloatingSidebar()
+    {
+        if (!CanFloatSidebar) return;
+        // A shortcut during an edge peek holds that peek until Escape or
+        // the next toggle. Never change the stored fold or auto-hide choice.
+        keyboardReveal = !keyboardReveal;
+        hiddenRevealed = keyboardReveal;
+        ResetFoldPointer();
+        DrawChrome();
+    }
     // A click can leave the pointer directly over the newly folded icon rail.
     // Keep that choice until the next toggle without changing the saved hover preference.
     private SidebarState? buttonFold;
@@ -105,6 +117,12 @@ internal sealed partial class BrowserWindow
         bool beside, bool pressed, long now, Func<bool>? stillPressed = null)
     {
         if (closed) return;
+        if (keyboardReveal || SearchMenu.IsOpen)
+        {
+            leaveAt = null;
+            edgeCandidate = null;
+            return;
+        }
         if (OverPage)
         {
             var reach = top ? edgeColumn.ActualHeight : edgeColumn.Width + edgeColumn.Margin.Left + edgeColumn.Margin.Right;
@@ -143,7 +161,7 @@ internal sealed partial class BrowserWindow
             edgeCandidate = point;
             var since = edgeSince;
             var target = await PageHasEdgeTarget(point);
-            if (closed || !WatchEdge || edgeCandidate != point || edgeSince != since) return;
+            if (closed || SearchMenu.IsOpen || !WatchEdge || edgeCandidate != point || edgeSince != since) return;
             if (target == null || stillPressed?.Invoke() == true)
             {
                 // A busy renderer or a click during the async hit test should
@@ -227,6 +245,7 @@ internal sealed partial class BrowserWindow
     internal void ShowEdgeColumn(bool open, bool pointerFold = false)
     {
         if (closed || open == hiddenRevealed || open && !WatchEdge) return;
+        if (!open) keyboardReveal = false;
         hiddenRevealed = open;
         ResetFoldPointer();
         DrawChrome(pointerFold);

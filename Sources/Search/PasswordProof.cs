@@ -25,6 +25,17 @@ public sealed record SavedLoginSite
 
     public string Profile { get; }
     public string Origin { get; }
+    public HttpAuthSpace? Http { get; private init; }
+    public string StorageScope => Http == null ? Origin :
+        "HTTP authentication\n" + Origin + "\n" + Http.Method + "\n" + Http.Realm;
+
+    public static SavedLoginSite? ForHttp(string profile, HttpAuthSpace space, Uri? page, bool regular)
+    {
+        if (!space.CanRemember(page, regular) || space.Method is not ("BASIC" or "DIGEST" or "NTLM") ||
+            space.Realm is { Length: 0 or > 8192 } || space.Realm?.Any(char.IsControl) == true ||
+            For(profile, page, regular) is not { } site) return null;
+        return site with { Http = space };
+    }
 
     public static SavedLoginSite? For(string profile, Uri? page, bool regular)
     {

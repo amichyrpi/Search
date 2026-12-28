@@ -182,8 +182,13 @@ internal sealed partial class BrowserWindow : Window
                 args.Handled = true;
                 return;
             }
-            if (args.IsRepeat && args.Key is not (Key.Tab or Key.F3)) return;
             var key = args.Key == Key.System ? args.SystemKey : args.Key;
+            if (args.IsRepeat && args.Key is not (Key.Tab or Key.F3))
+            {
+                if (CanFloatSidebar && MatchesShortcut(Shortcuts.First(s => s.Id == "view.floatingSidebar"), key, Keyboard.Modifiers))
+                    args.Handled = true;
+                return;
+            }
             // A rename editor can receive its first key before deferred focus settles.
             if (key is Key.Escape or Key.Enter && args.OriginalSource is TextBox editor && editor == nameEditor) return;
             if (WebInspectorKeepsKey(key, Keyboard.Modifiers)) return;
@@ -622,6 +627,7 @@ internal sealed partial class BrowserWindow : Window
     internal void Navigate(string url, Uri? guess = null, bool typed = false)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var target) || !Address.IsPage(target)) return;
+        if (Address.InternalRoot(target.AbsoluteUri) is { } kind && NavigateOwnPage(target, kind)) return;
         if (target.AbsoluteUri == Address.Settings) { OpenSettings(); return; }
         if (target.AbsoluteUri == Address.Downloads) { OpenDownloadsTab(); return; }
         if (target.AbsoluteUri == Address.History) { ShowLibrary(LibraryPage.History); return; }
@@ -641,6 +647,29 @@ internal sealed partial class BrowserWindow : Window
         Draw();
         if (ActivePage is { } engine) engine.Navigate(Address.WithoutCredentials(target), typed);
         app.Dirty();
+    }
+
+    // Following an internal address keeps the current internal tab. Explicit
+    // OpenTab actions and links to a page already open still select that page.
+    private bool NavigateOwnPage(Uri target, string kind)
+    {
+        if (PrivateWindow || Transient || WebsitePopup || Welcoming || browser.Space.Panes.Count != 1 ||
+            Active is not { Private: false } tab || !Address.IsInternal(tab.Url)) return false;
+        if (browser.Space.Tabs.Any(item => !item.Private && Address.InternalRoot(item.Url) == kind))
+        {
+            OpenTab(target.AbsoluteUri);
+            return true;
+        }
+
+        CloseSpacesSpread();
+        CloseDownloadsPopup();
+        CloseDownloadSidePanel();
+        ClosePeek();
+        var state = MarkdownFor(tab);
+        state.Back.Push(new Uri(tab.Url));
+        state.Forward.Clear();
+        ReplaceSurface(tab, state, target);
+        return true;
     }
 
     private bool chromeRefreshPending;
@@ -920,6 +949,7 @@ internal sealed partial class BrowserWindow : Window
                     Address.Blank when !web.ContainsKey(tab.Id) => MakeHome(tab),
                     _ => MarkdownSurface(tab) ?? GetPage(tab).View
                 };
+            if (Address.IsInternal(tab.Url)) AttachOwnPageButtons(tab, border);
             InstallOwnPageZoom(tab, border);
             var host = SplitPaneHost(tab, border, index, panes.Length);
             Grid.SetColumn(host, stage.ColumnDefinitions.Count - 1);

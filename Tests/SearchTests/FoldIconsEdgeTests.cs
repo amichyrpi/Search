@@ -59,6 +59,33 @@ internal static partial class SmokeTest
                     "Moving within either edge does not restart the dwell, even in an inactive window.");
                 await Sample(edge, 280);
                 var outside = new Point(window.ActualWidth / 2, 150);
+                var root = SearchMenu.Create();
+                root.PlacementTarget = window;
+                var group = new MenuItem { Header = "Move to" };
+                group.Items.Add(new MenuItem { Header = "Other space" });
+                root.Items.Add(group);
+                Check(!SearchMenu.IsOpen, "Building the menu leaves pointer tracking enabled.");
+                try
+                {
+                    root.IsOpen = true;
+                    await Idle(window, token);
+                    Check(SearchMenu.IsOpen, "Opening a context menu pauses pointer tracking.");
+                    group.IsSubmenuOpen = true;
+                    await Idle(window, token);
+                    Check(group.IsSubmenuOpen, "The child menu opened.");
+                    await Sample(outside, 281, false);
+                    await Sample(outside, 581, false);
+                    Check(window.IsFloatingColumn, "Entering a submenu keeps the column visible.");
+                    group.IsSubmenuOpen = false;
+                    await Idle(window, token);
+                    await Sample(outside, 600, false);
+                    await Sample(outside, 900, false);
+                    Check(SearchMenu.IsOpen && window.IsFloatingColumn,
+                        "Closing the child menu leaves the parent in control.");
+                }
+                finally { root.IsOpen = false; }
+                await Idle(window, token);
+                await Poll(() => !SearchMenu.IsOpen ? root : null, token, "The last menu is closed.");
                 await Sample(outside, 300);
                 await Sample(outside, 375);
                 Check(!window.IsFloatingColumn, "Leaving the revealed column dismisses it after a short grace period.");
@@ -90,6 +117,55 @@ internal static partial class SmokeTest
             }
             Border Card() => VisualChildren(window).OfType<Border>().Single(item =>
                 AutomationProperties.GetAutomationId(item) == "FoldedColumn");
+
+            const string floating = "view.floatingSidebar";
+            var previousKey = p.Shortcuts.GetValueOrDefault(floating);
+            try
+            {
+                Check(window.Shortcuts.Single(s => s.Id == floating).Key == Key.None, "Floating has no default shortcut.");
+                p.Shortcuts[floating] = "Ctrl+Shift+F8";
+                bool Toggle() => window.RunShortcut(Key.F8, ModifierKeys.Control | ModifierKeys.Shift);
+                p.FoldStaysPut = true;
+                window.RefreshPreferences();
+                var foldedBounds = await Bounds();
+                Check(Toggle(), "An assigned shortcut reaches a manually folded sidebar.");
+                await Idle(window, token);
+                await window.UpdateFoldPointer(new Point(), 900, 2, false, false, false, 0);
+                await window.UpdateFoldPointer(new Point(), 900, 2, false, false, false, 900);
+                Check(window.IsFloatingColumn && p.Sidebar == SidebarState.Hidden && foldedBounds == await Bounds(),
+                    "The keyboard reveal stays held over the page when the pointer leaves.");
+                Check(Toggle(), "The second press dismisses it.");
+                await Idle(window, token);
+                Check(!window.IsFloatingColumn && p.Sidebar == SidebarState.Hidden, "The stored fold remains.");
+                p.InstantMotion = true;
+                Check(Toggle(), "The reduced motion path accepts the shortcut.");
+                await Idle(window, token);
+                Check(window.RunShortcut(Key.Escape, ModifierKeys.None), "Escape handles a keyboard reveal.");
+                await Idle(window, token);
+                Check(!window.IsFloatingColumn && p.Sidebar == SidebarState.Hidden, "Escape leaves the sidebar folded.");
+                p.FoldStaysPut = false;
+                window.RefreshPreferences();
+                window.ShowEdgeColumn(true);
+                Check(Toggle(), "A floating shortcut can hold an existing hover reveal.");
+                await Idle(window, token);
+                Check(window.IsFloatingColumn, "The existing reveal stays up.");
+                window.ExecuteCommand("sidebar");
+                await Idle(window, token);
+                Check(!window.IsFloatingColumn && p.Sidebar == SidebarState.Full && !Toggle(), "Docking releases the shortcut.");
+                p.Sidebar = SidebarState.Hidden;
+                p.Layout = TabLayout.AcrossTop;
+                window.RefreshPreferences();
+                Check(!Toggle(), "Top tabs leave the shortcut to the page.");
+            }
+            finally
+            {
+                if (previousKey == null) p.Shortcuts.Remove(floating); else p.Shortcuts[floating] = previousKey;
+                p.Layout = TabLayout.Sidebar;
+                p.Sidebar = SidebarState.Hidden;
+                p.FoldStaysPut = false;
+                p.InstantMotion = before.InstantMotion;
+                window.RefreshPreferences();
+            }
 
             foreach (var right in new[] { false, true })
             foreach (var cards in new[] { false, true })

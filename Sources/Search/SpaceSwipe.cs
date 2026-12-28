@@ -7,6 +7,20 @@ internal sealed partial class BrowserWindow
     private WheelSteps wheel = new();
     private const int MouseHorizontalWheel = 0x020E;
 
+    private void AttachOwnPageButtons(Tab tab, Border pane)
+    {
+        pane.Background = Brushes.Transparent;
+        pane.PreviewMouseDown += (_, args) =>
+        {
+            if (args.ChangedButton is not (MouseButton.XButton1 or MouseButton.XButton2) ||
+                closed || peek != null || Active != tab || browser.Space.Panes.Count != 1) return;
+            var back = args.ChangedButton == MouseButton.XButton1;
+            if (!CanStep(back)) return;
+            args.Handled = true;
+            _ = StepPage(back, null);
+        };
+    }
+
     private void AttachTabGestures(ScrollViewer scroller, bool horizontal)
     {
         scroller.PreviewMouseDown += (_, args) =>

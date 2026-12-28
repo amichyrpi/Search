@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Text.Json;
+using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
 
@@ -132,8 +134,9 @@ internal sealed partial class BrowserWindow
         var target = args.ContextMenuTarget;
         if (target.IsEditable || page.Profile != CurrentProfile || page.IsDisposed) return;
         var original = page.Tab.Url;
+        var document = page.ResetNavigation;
         bool Current() => !closed && !page.IsDisposed && page.Profile == CurrentProfile &&
-            page.Tab.Url == original && (page == peek || browser.Space.Panes.Contains(page.Tab.Id));
+            page.Core == core && page.ResetNavigation == document && page.Tab.Url == original && (page == peek || browser.Space.Panes.Contains(page.Tab.Id));
 
         var items = args.MenuItems;
         if (target.HasLinkUri && ExternalAddress(page.Tab, target.LinkUri) is { } link && !core.Profile.IsInPrivateModeEnabled)
@@ -156,6 +159,59 @@ internal sealed partial class BrowserWindow
                 items.Insert(open < 0 ? 0 : open + 1, group);
             }
         }
+        // Keep Chromium's native Copy/Save commands, including for blob
+        // images that only the originating frame can access. New panes need a
+        // URL that a different document can load independently.
+        if (target.HasLinkUri && WebAddress(target.LinkUri) is { } href)
+        {
+            if (!page.Tab.Private && !PrivateWindow && !core.Profile.IsInPrivateModeEnabled)
+                Insert("Open Link in Private Tab", "openLinkInNewWindow", () => OpenTab(href.AbsoluteUri, isPrivate: true));
+            if (CanSplit()) Insert("Open Link in Split View", "openLinkInNewTab", () => OpenBeside(href));
+        }
+        if (target.Kind == CoreWebView2ContextMenuTargetKind.Image)
+        {
+            // Some runtimes omit SourceUri even on plain <img> elements.
+            // Capture the hit before the menu opens, never after the page scrolls.
+            var source = target.HasSourceUri ? Task.FromResult<string?>(target.SourceUri) :
+                target.FrameUri == target.PageUri ? page.PictureAt(core, args.Location) : null;
+            if (source != null && (!target.HasSourceUri || WebAddress(target.SourceUri) != null))
+            {
+                if (TabPage.PageMenuIndex(items, "openImageInNewTab") < 0)
+                    Insert("Open Image in New Tab", "openImageInNewWindow", () => _ = OpenImage(false));
+                if (CanSplit())
+                    Insert("Open Image in Split View", "openImageInNewTab", () => _ = OpenImage(true));
+
+                async Task OpenImage(bool split)
+                {
+                    if (await source is not { } raw || !Current() || WebAddress(raw) is not { } image) return;
+                    if (split) OpenBeside(image);
+                    else OpenTab(image.AbsoluteUri, isPrivate: page.Tab.Private, privateStoreId: page.Tab.PrivateStoreId);
+                }
+            }
+        }
+
+        static Uri? WebAddress(string raw) =>
+            Uri.TryCreate(raw, UriKind.Absolute, out var address) && address.Scheme is "http" or "https" &&
+            address.Host.Length != 0 && address.UserInfo.Length == 0 ? address : null;
+
+        bool CanSplit() => !Transient && !WebsitePopup && !little && page != peek && browser.CanAddSplitPane(page.Tab);
+
+        void OpenBeside(Uri address)
+        {
+            if (!CanSplit()) return;
+            var other = browser.Open(address.AbsoluteUri, page.Tab.Private, select: false);
+            other.PrivateStoreId = page.Tab.PrivateStoreId;
+            PairWithLink(page.Tab, other);
+        }
+
+        void Insert(string label, string after, Action action)
+        {
+            var item = core.Environment.CreateContextMenuItem(label, null, CoreWebView2ContextMenuItemKind.Command);
+            item.CustomItemSelected += (_, _) => Dispatcher.BeginInvoke(() => { if (Current()) action(); });
+            var at = TabPage.PageMenuIndex(items, after);
+            items.Insert(at + 1, item);
+        }
+
         if (!Prefs.GoToSelection || !target.HasSelection || SelectedAddress.Url(target.SelectionText) is not { } selected)
             return;
         var index = TabPage.PageMenuIndex(items, "searchWeb");
@@ -175,5 +231,32 @@ internal sealed partial class BrowserWindow
             else OpenPageLink(page.Tab, selected, foreground: true, controlClick: false);
         });
         items.Insert(index, command);
+    }
+}
+
+internal sealed partial class TabPage
+{
+    internal async Task<string?> PictureAt(CoreWebView2 core, System.Drawing.Point point)
+    {
+        try
+        {
+            var scale = VisualTreeHelper.GetDpi(control);
+            var x = (int)Math.Round(point.X / (scale.DpiScaleX * control.ZoomFactor));
+            var y = (int)Math.Round(point.Y / (scale.DpiScaleY * control.ZoomFactor));
+            var json = await core.ExecuteScriptAsync($$"""
+                (() => {
+                    let image = document.elementFromPoint({{x}}, {{y}});
+                    for (let depth = 0; image?.shadowRoot && depth < 32; depth++) {
+                        const child = image.shadowRoot.elementFromPoint({{x}}, {{y}});
+                        if (!child || child === image) break;
+                        image = child;
+                    }
+                    return image instanceof HTMLImageElement ? image.currentSrc : null;
+                })()
+                """).WaitAsync(TimeSpan.FromSeconds(1));
+            return JsonSerializer.Deserialize<string>(json);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or JsonException or TimeoutException
+            or System.Runtime.InteropServices.COMException or OperationCanceledException) { return null; }
     }
 }

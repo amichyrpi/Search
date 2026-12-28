@@ -179,13 +179,7 @@ internal static partial class ExtensionStore
         throw new HttpRequestException("The Chrome Web Store redirected the download too many times.");
     }
 
-    internal static string ReadManifest(string directory)
-    {
-        var manifest = new FileInfo(Path.Combine(directory, "manifest.json"));
-        if (manifest.Length > 1024 * 1024 || manifest.Attributes.HasFlag(FileAttributes.ReparsePoint))
-            throw new InvalidDataException("Choose a regular extension manifest under 1 MiB.");
-        return File.ReadAllText(manifest.FullName);
-    }
+    internal static string ReadManifest(string directory) => ChromeExtensionPackage.ReadManifest(directory);
 
     internal static (string Name, string Access) Manifest(string directory, string manifest)
     {

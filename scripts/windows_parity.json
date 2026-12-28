@@ -126,7 +126,7 @@
     ],
     "Sources/Search/TabGroups.swift": [
       "Partial",
-      "Browser.TabActions.cs, TabDrag.Windows.cs and PinFolderViews.cs implement group order, collapse, rename, menu and heading drag. TabDrag.WindowsTests.cs checks both layouts. Group bands and additional layout behavior remain."
+      "Side.cs draws group bands and TabDrag.WindowsTests.cs exercises drag out through the gutter and tab strip gaps with undo. Mixed displays and all reversal paths remain unverified."
     ],
     "Sources/Search/Spaces.swift": [
       "Partial",
@@ -326,7 +326,7 @@
     ],
     "Sources/Search/ExtensionsUI.swift": [
       "Partial",
-      "ExtensionsUI.cs, Settings.cs and ExtensionSiteAccess.Windows.cs cover inline installation, manifest icons, version and source, switches, profile actions, pins, options and site details. Dynamic actions, badges and permission editing remain."
+      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Live extension pages update popup routes, titles, badge text and enabled state. Per-tab overrides, closed-background changes and click-only actions remain."
     ],
     "Sources/Search/Import.swift": [
       "Partial",
@@ -366,15 +366,15 @@
     ],
     "Sources/Search/Forms.swift": [
       "Partial",
-      "Forms.generated.cs reuses release field matching in an isolated WebView2 world. ContactFillTests.WindowsTests.cs and PasswordProof.WindowsTests.cs test trusted offers and stale fields. Automatic saving and full form classification remain incomplete."
+      "FormFieldCorpus.WindowsTests.cs checks all 56 release fixtures against the generated classifier, including fake code fields and password scan count. PasswordProof.WindowsTests.cs checks live field changes. The full code insertion and focus event matrix remains."
     ],
     "Sources/Search/HTTPAuthentication.swift": [
       "Partial",
-      "HTTPAuthentication.generated.cs checks page hosts for background challenges. WebView2 handles interactive HTTP sign-in. Search-specific storage and prompts remain."
+      "AuthenticationTests.cs and Authentication.WindowsTests.cs check exact challenge scope, separate form entries, save, update and forget, a WebView2 loopback Basic challenge and a synthetic certificate chooser. Live mutual TLS, Windows Hello prefill, Digest and NTLM remain unverified."
     ],
     "Sources/Search/ClientCertificates.swift": [
       "Partial",
-      "WebView2 and Windows provide engine-level credential flows. Search's own management and matching behavior remain to be verified."
+      "AuthenticationTests.cs and Authentication.WindowsTests.cs check exact challenge scope, separate form entries, save, update and forget, a WebView2 loopback Basic challenge and a synthetic certificate chooser. Live mutual TLS, Windows Hello prefill, Digest and NTLM remain unverified."
     ],
     "Sources/Search/Screenshots.swift": [
       "Verified",
@@ -938,7 +938,7 @@
     ],
     "Sources/Search/ExtensionPopup.swift": [
       "Partial",
-      "ExtensionPopupSizingTests.cs verifies cross-window popup owners, fallback anchors, size changes and dismissal. Dynamic action updates remain."
+      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Live extension pages update popup routes, titles, badge text and enabled state. Per-tab overrides, closed-background changes and click-only actions remain."
     ],
     "Sources/Search/SidePanel.swift": [
       "Partial",
@@ -2547,6 +2547,70 @@
     "Tests/SearchTests/ExtensionUpdateTests.swift": [
       "Verified",
       "ExtensionUpdateTests.cs and ExtensionUpdate.WindowsTests.cs exercise one timer across recent checks, pending deduplication, bounded retry after failure, deferred review, default Cancel and explicit approval in a disposable WebView2 profile."
+    ],
+    "Tests/SearchTests/TabGroupDragOutTests.swift": [
+      "Partial",
+      "Side.cs draws group bands and TabDrag.WindowsTests.cs exercises drag out through the gutter and tab strip gaps with undo. Mixed displays and all reversal paths remain unverified."
+    ],
+    "Tests/SearchTests/HTTPAuthenticationTests.swift": [
+      "Partial",
+      "AuthenticationTests.cs and Authentication.WindowsTests.cs check exact challenge scope, separate form entries, save, update and forget, a WebView2 loopback Basic challenge and a synthetic certificate chooser. Live mutual TLS, Windows Hello prefill, Digest and NTLM remain unverified."
+    ],
+    "Tests/SearchTests/FormFieldCorpusTests.swift": [
+      "Partial",
+      "FormFieldCorpus.WindowsTests.cs checks all 56 release fixtures against the generated classifier, including fake code fields and password scan count. PasswordProof.WindowsTests.cs checks live field changes. The full code insertion and focus event matrix remains."
+    ],
+    "Tests/SearchTests/PageSaveTests.swift": [
+      "Verified",
+      "PageSave.WindowsTests.cs switches tabs before saving MHTML, reopens the requested page with styling and rejects stale navigation and executable destinations."
+    ],
+    "Tests/SearchTests/PDFExportTests.swift": [
+      "Verified",
+      "PDFUnclipTests.WindowsTests.cs prints the background tab, checks its last line using WebView2 Find, verifies scrolling layouts and counts all pages after exporting the open PDF again."
+    ],
+    "Tests/SearchTests/OwnPageMouseButtonsTests.swift": [
+      "Verified",
+      "OwnPageMouseButtons.WindowsTests.cs routes mouse back and forward on internal pages, restores Settings details, checks branching, tab and split isolation and defers to the live web controller on sites."
+    ],
+    "Sources/Search/ImageMenu.swift": [
+      "Partial",
+      "PictureMenu.WindowsTests.cs invokes WebView2 context menus on the page, a link, a linked image and an image. It checks private link opening, link precedence and a real split image pane. Chromium owns Save and Copy. Blob images and extension-contributed entries remain unverified."
+    ],
+    "Tests/SearchTests/PictureMenuTests.swift": [
+      "Partial",
+      "PictureMenu.WindowsTests.cs invokes WebView2 context menus on the page, a link, a linked image and an image. It checks private link opening, link precedence and a real split image pane. Chromium owns Save and Copy. Blob images and extension-contributed entries remain unverified."
+    ],
+    "Tests/SearchTests/ChromeThemeTests.swift": [
+      "Verified",
+      "ChromeThemeTests.cs checks a regular action, missing manifest and Chrome theme. Both installer paths reject themes before requesting permissions and direct users to Themes."
+    ],
+    "Tests/SearchTests/SpaceLookPreviewTests.swift": [
+      "Verified",
+      "SpaceLookPreview.WindowsTests.cs compares 80 rendered picker and window combinations in Light and Dark with card and edge layouts. Creating a space or disabling spaces suppresses the previous tint."
+    ],
+    "Tests/SearchTests/SpaceWashTests.swift": [
+      "Verified",
+      "SpaceWashTests.cs and SpaceLookPreview.WindowsTests.cs verify strength, palette, visible and hidden tint states and integration in both window layouts."
+    ],
+    "Tests/SearchTests/TabGroupDropTests.swift": [
+      "Verified",
+      "TabGroupDropTests.cs checks seven cases including visible midpoints, guide and destination, detached panes, whole splits, collapsed groups and removal of the final member. TabDrag.WindowsTests.cs exercises WPF drops in both layouts."
+    ],
+    "Sources/Search/RowPlacement.swift": [
+      "Partial",
+      "RowPlacement.cs and TabDrag.Windows.cs share group and gap destinations. TabGroupDropTests.cs and TabDrag.WindowsTests.cs cover both layouts and the group boundary. Pointer reversals and nonstandard display scaling remain unverified."
+    ],
+    "Tests/SearchTests/OpenMenusTests.swift": [
+      "Verified",
+      "FoldIconsEdgeTests.cs opens a real WPF context menu and submenu on each side, checks pointer dismissal stays paused when the child closes, and resumes it after the root closes."
+    ],
+    "Tests/SearchTests/KeptPictureTests.swift": [
+      "Verified",
+      "KeptPicture.Windows.cs backs regular sleeping previews with per-user protected delete-on-close files. SleepFrontTests.cs checks non-private retrieval without a wake, rejects private writes and checks removal on wake."
+    ],
+    "Tests/SearchTests/FloatingSidebarShortcutTests.swift": [
+      "Verified",
+      "FoldIconsEdgeTests.cs assigns the unbound Toggle Floating Sidebar command, checks pointer exit, second press, Escape, instant closure, adopting an existing reveal, docking, and top-strip refusal. Browser.cs consumes repeats."
     ]
   },
   "settings": {
@@ -2936,7 +3000,7 @@
     ],
     "cards.fill": [
       "Partial",
-      "SignInSettings.WindowsTests.cs and ContactFillTests.WindowsTests.cs cover protected address storage and offers for eligible forms. Payment cards remain incomplete."
+      "ContactFillTests.WindowsTests.cs and SignInSettings.WindowsTests.cs check protected address storage, mixed checkout forms and fields relabelled during filling. Payment-card filling remains incomplete."
     ],
     "passkeys": [
       "Partial",
@@ -3754,7 +3818,7 @@
     ],
     "Pins, folders, and tab groups": [
       "Partial",
-      "WindowsPinsSmoke.cs covers links, script openers, redirects and close policy. IconBackdrop.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover replacement icons, group undo and folder moves. HoverPointer.WindowsTests.cs checks native dwell, nested previews and speaker clicks. Mixed-monitor pointer transitions remain. ColumnMenu.WindowsTests.cs checks the empty-area menu and space-to-folder conversion; SplitControlsTests.cs checks pinned split rows and tiles. TabDrag.WindowsTests.cs verifies moving whole group headings in both layouts and link drops. Group band visuals remain."
+      "WindowsPinsSmoke.cs covers links, script openers, redirects and close policy. IconBackdrop.WindowsTests.cs and TabCloseParity.WindowsTests.cs cover replacement icons, group undo and folder moves. HoverPointer.WindowsTests.cs checks native dwell, nested previews and speaker clicks. Mixed-monitor pointer transitions remain. ColumnMenu.WindowsTests.cs checks the empty-area menu and space-to-folder conversion; SplitControlsTests.cs checks pinned split rows and tiles. TabDrag.WindowsTests.cs verifies moving whole group headings in both layouts and link drops. Side.cs draws group bands and TabDrag.WindowsTests.cs checks gutter exits in both layouts."
     ],
     "Split View with up to four pages": [
       "Verified",
@@ -3786,7 +3850,7 @@
     ],
     "Address commands": [
       "Partial",
-      "Desktop tests exercise address aliases, availability, history commands and routed Back/Forward holds. Extension actions use live enabled popup, panel and manifest matches. Click-only actions remain incomplete."
+      "Desktop tests exercise address aliases, availability, history commands and routed Back/Forward holds. Extension actions use live enabled popup, panel and manifest matches. PageSave.WindowsTests.cs covers saving the requested tab and reopening MHTML. Click-only extension actions remain incomplete."
     ],
     "International URL display, paste, and tracking cleanup": [
       "Partial",
@@ -3826,7 +3890,7 @@
     ],
     "Client certificates and HTTP authentication": [
       "Partial",
-      "WebView2 supplies system dialogs. Search-specific choice management needs a Windows equivalent."
+      "AuthenticationTests.cs and Authentication.WindowsTests.cs check exact challenge scope, separate form entries, save, update and forget, a WebView2 loopback Basic challenge and a synthetic certificate chooser. Live mutual TLS, Windows Hello prefill, Digest and NTLM remain unverified."
     ],
     "Password management and browser-export import": [
       "Partial",
@@ -3842,7 +3906,7 @@
     ],
     "Extension toolbar, popup and side panel": [
       "Partial",
-      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Dynamic action and panel changes remain."
+      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Live extension pages update popup routes, titles, badge text and enabled state. Per-tab overrides, closed-background changes and click-only actions remain."
     ],
     "Extension APIs and native host integration": [
       "Partial",

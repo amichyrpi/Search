@@ -127,13 +127,12 @@ internal sealed partial class BrowserWindow
         ReleaseFind();
         LeaveMarkdown(tab, state);
         if (web.Remove(tab.Id, out var previous)) previous.Dispose();
+        if (tab.Url == Address.Passwords && passwordViews.TryGetValue(tab, out var passwords)) passwords.Conceal();
         tab.Url = Address.WithoutCredentials(target).AbsoluteUri;
         tab.Draft = "";
-        tab.Title = Address.InternalRoot(tab.Url) switch
-        {
-            Address.History => "History", Address.Settings => "Settings", Address.Passwords => "Passwords",
-            _ => MarkdownFileName(tab.Url)
-        };
+        tab.Title = Address.IsInternal(tab.Url) ? Address.Display(tab.Url) : MarkdownFileName(tab.Url);
+        if (Address.InternalRoot(tab.Url) == Address.Settings && settingsViews.TryGetValue(tab, out var view))
+            SelectSettingsDetail(view, tab.Url);
         tab.ScrollX = tab.ScrollY = 0;
         if (Active == tab) DismissOverlay();
         Draw();
@@ -248,7 +247,7 @@ internal sealed partial class BrowserWindow
             if (history.Current != null) away.Push(history.Current);
         }
         else if (state.Document is { } document) away.Push(document);
-        else if (Address.InternalRoot(tab.Url) is Address.History or Address.Settings or Address.Passwords) away.Push(new Uri(tab.Url));
+        else if (Address.IsInternal(tab.Url)) away.Push(new Uri(tab.Url));
         // A history menu may jump over several saved entries. Keep the
         // intervening URLs on the return stack without loading them.
         for (var i = 1; i < savedSteps; i++) away.Push(state.Steps(back).Pop());

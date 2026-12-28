@@ -46,7 +46,9 @@ internal sealed partial class BrowserWindow
         if (!Prefs.HideSidebarUntilHover || top || Prefs.Sidebar == SidebarState.Hidden) dockedOverride = false;
         if (top || Prefs.HideSidebarUntilHover || !Prefs.ShowSidebarButton || buttonFold != Prefs.Sidebar)
             buttonFold = null;
-        if (!WantsEdgeColumn || buttonFold != null) hiddenRevealed = false;
+        if (keyboardReveal && !CanFloatSidebar) hiddenRevealed = false;
+        if (!WantsEdgeColumn || buttonFold != null && !keyboardReveal) hiddenRevealed = false;
+        if (!hiddenRevealed) keyboardReveal = false;
         icons = !top && !ShowsInlineSpaceCreation && !OpeningIcons && (draggingWidth == null ? Prefs.IconColumn : DraggedStrip);
         barHidden = little || RestingFolded;
         UpdateFoldCorners();
@@ -613,9 +615,7 @@ internal sealed partial class BrowserWindow
     private void SetSidebarBrushes(FrameworkElement? scope = null)
     {
         var dark = Design.IsDark(Prefs.Look);
-        var space = browser.Space;
-        var bold = space.Strength == SpaceStrength.Bold &&
-            (space.Gradient is { Drawn.Length: >= 2 } || Paint(space.Color) != null);
+        var bold = BoldWash;
         var frame = PageIsCard && !hiddenRevealed;
         var arc = ArcColumn;
         // Design.swift's Greys retain the underlying space colour, including
@@ -826,9 +826,67 @@ internal sealed partial class BrowserWindow
         button.MouseLeave += (_, _) => button.Resources.Remove(key);
     }
 
+    // One background per group. Keep the buttons as direct children so
+    // strip fitting and insertion guides share the displayed coordinates.
+    internal sealed class TabRunPanel(bool horizontal, bool compact, bool dark) : StackPanel
+    {
+        internal readonly record struct Band(TabGroup Group, FrameworkElement Heading, FrameworkElement Last,
+            Brush? Fill, bool Bracket);
+        internal readonly List<Band> Bands = [];
+
+        internal void EndGroup(TabGroup group, FrameworkElement heading)
+        {
+            if (group.PinFolder) return;
+            var last = (FrameworkElement)Children[Children.Count - 1];
+            Brush? fill = null;
+            if (group.FolderColour is > 0 && ParseColor(SpacePalette.Colour(group.FolderColour.Value)) is { } color)
+                fill = new SolidColorBrush(color) { Opacity = dark ? .11 : .07 };
+            Bands.Add(new(group, heading, last, fill, compact && last != heading));
+        }
+
+        internal Rect BandBounds(Band band)
+        {
+            var start = VisualTreeHelper.GetOffset(band.Heading);
+            var end = VisualTreeHelper.GetOffset(band.Last);
+            return horizontal
+                ? new Rect(start.X, (ActualHeight - 28) / 2, Math.Max(0, end.X + band.Last.ActualWidth - start.X), 28)
+                : new Rect(0, start.Y, ActualWidth, Math.Max(0, end.Y + band.Last.ActualHeight - start.Y));
+        }
+
+        protected override Size ArrangeOverride(Size size)
+        {
+            var arranged = base.ArrangeOverride(size);
+            // The strip can redistribute width without changing its total size.
+            if (Bands.Count > 0) InvalidateVisual();
+            return arranged;
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            base.OnRender(dc);
+            foreach (var band in Bands)
+            {
+                var rect = BandBounds(band);
+                var radius = compact ? 6 : 9;
+                var fill = band.Fill ?? (horizontal && band.Heading != band.Last ? TryFindResource("Tile") as Brush : null);
+                if (fill != null) dc.DrawRoundedRectangle(fill, null, rect, radius, radius);
+                if (band.Bracket && TryFindResource("Ink") is Brush ink)
+                {
+                    dc.PushOpacity(.18);
+                    dc.DrawRoundedRectangle(ink, null, new Rect(0, rect.Top, 2, rect.Height), 1, 1);
+                    dc.Pop();
+                }
+            }
+        }
+    }
+
     private FrameworkElement MakeTabList(bool horizontal, out Grid grab)
     {
-        var list = new StackPanel { Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical };
+        var list = new TabRunPanel(horizontal, !horizontal && icons, Design.IsDark(Prefs.Look))
+        {
+            Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical,
+            Background = Brushes.Transparent
+        };
         var tabs = LocalTabs().Where(item => !item.Pinned || browser.PinUnit(item)[0] == item).ToArray();
         var pinned = tabs.Where(tab => tab.Pinned && (!Prefs.ShowsPinRows || !tab.PinnedAsRow)).ToArray();
         var showFolders = Prefs.ShowsPinRows && Prefs.PinFolders && browser.Space.Groups.Any(group => group.PinFolder);
@@ -899,7 +957,19 @@ internal sealed partial class BrowserWindow
             if (!horizontal && !icons && !OpeningIcons && !PrivateWindow && !browser.HidesPins &&
                 (pinned.Length != 0 || Library.SharedPins.Count != 0) && rows.Any(tab => !tab.Pinned))
                 list.Children.Add(Design.Line());
-            foreach (var tab in rows) AddRow(tab);
+            foreach (var tab in rows.Where(row => row.Pinned)) AddRow(tab);
+            foreach (var section in childrenByGroup[null].Where(item => !item.PinFolder && tabsByGroup[item.Id].Any()))
+                AddGroup(section, 0);
+            foreach (var tab in rows.Where(row => !row.Pinned)) AddRow(tab);
+        }
+        if (horizontal)
+        {
+            foreach (var band in list.Bands)
+            {
+                var at = list.Children.IndexOf(band.Last) + 1;
+                if (at < list.Children.Count && !band.Group.Collapsed)
+                    list.Children.Insert(at, new Border { Width = 8, IsHitTestVisible = false });
+            }
         }
 
         void AddRow(Tab tab)
@@ -971,7 +1041,7 @@ internal sealed partial class BrowserWindow
             SetSidebarBrushes(scroller);
             FitTabBar(scroller, list, addressAnchor);
         }
-        AttachTabListDrop(scroller, horizontal);
+        AttachTabListDrop(scroller, horizontal, list);
         AttachTabGestures(scroller, horizontal);
         System.Windows.Automation.AutomationProperties.SetName(scroller, "Tab list");
         tabScroller = scroller;
@@ -1016,6 +1086,7 @@ internal sealed partial class BrowserWindow
             }
             if (group.Collapsed)
             {
+                list.EndGroup(group, groupRow);
                 if (group.PinFolder)
                 {
                     foreach (var member in rows.Where(row => browser.ShowInFoldedFolder(row, group, item =>
@@ -1033,12 +1104,8 @@ internal sealed partial class BrowserWindow
                 if (AddSplitRow(list, member, group, depth)) continue;
                 var row = MakeTabRow(member, compact: icons, pinned: false, inGroup: true);
                 if (!horizontal && !icons)
-                    row.Margin = new Thickness(group.PinFolder ? (depth + 1) * PinFolderIndent : Math.Min(depth, 4) * 9, 0, 0, Metrics.tabGap);
-                if (!horizontal && !group.PinFolder && ParseColor(SpacePalette.Colour(group.FolderColour ?? 1)) is { } accent)
-                {
-                    row.BorderBrush = new SolidColorBrush(accent);
-                    row.BorderThickness = new Thickness(3, 0, 0, 0);
-                }
+                    row.Margin = new Thickness(group.PinFolder ? (depth + 1) * PinFolderIndent : 14, 0,
+                        !group.PinFolder && group.FolderColour is > 0 ? 4 : 0, Metrics.tabGap);
                 list.Children.Add(ArcColumn && group.PinFolder ? ArcFolderRow(row, depth + 1) : row);
             }
             if (!horizontal && !icons && !group.PinFolder && Prefs.ShowGroupColourBelowTabs &&
@@ -1047,12 +1114,12 @@ internal sealed partial class BrowserWindow
             {
                 var inset = new Border
                 {
-                    Background = new SolidColorBrush(colour), Opacity = .38, Height = 4,
-                    CornerRadius = new CornerRadius(0, 0, 4, 4), IsHitTestVisible = false
+                    Height = 4, Margin = new Thickness(0, -Metrics.tabGap, 0, Metrics.tabGap), IsHitTestVisible = false
                 };
                 System.Windows.Automation.AutomationProperties.SetAutomationId(inset, "GroupInset-" + group.Id);
                 list.Children.Add(inset);
             }
+            list.EndGroup(group, groupRow);
         }
     }
 
@@ -1318,8 +1385,7 @@ internal sealed partial class BrowserWindow
         if (pinned && live && PinSquareColours) ColourPin(button, icon);
         if (ArcColumn && pinned) StyleArcPin(button, icon, live, picked, listedTile);
         if (titleActive && !pinned && !top && !icons && !openedIcon && !SystemParameters.HighContrast &&
-            (ArcColumn || browser.Space.Strength == SpaceStrength.Bold &&
-                (browser.Space.Gradient is { Drawn.Length: >= 2 } || Paint(browser.Space.Color) != null)))
+            (ArcColumn || BoldWash))
         {
             var dark = Design.IsDark(Prefs.Look);
             var arc = ArcColumn;

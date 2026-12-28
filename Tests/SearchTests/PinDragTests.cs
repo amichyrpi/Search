@@ -96,6 +96,34 @@ public sealed class PinDragTests
         Assert.Equal(t, browser.Space.Tabs);
     }
 
+    [Fact]
+    public void PositionalGroupDropsPreserveSelectionRejectStaleTargetsAndPruneEmptySources()
+    {
+        var (browser, tabs) = Example();
+        var group = new TabGroup();
+        var old = new TabGroup();
+        var folder = new TabGroup { PinFolder = true };
+        browser.Space.Groups.AddRange([group, old, folder]);
+        var active = browser.Active;
+        tabs[0].GroupId = tabs[1].GroupId = group.Id;
+        tabs[4].GroupId = old.Id;
+        Assert.True(browser.DropTab(tabs[2], DropZone.Loose, 0, group.Id));
+        Assert.True(browser.DropTab(tabs[3], DropZone.Loose, 2, group.Id));
+        Assert.True(browser.DropTab(tabs[4], DropZone.Loose, 4, group.Id));
+        Assert.DoesNotContain(old, browser.Space.Groups);
+        Assert.Same(active, browser.Active);
+        Assert.True(browser.DropTab(tabs[2], DropZone.Loose, 3, group.Id));
+        Assert.False(browser.DropTab(tabs[2], DropZone.Loose, 0, old.Id));
+        Assert.False(browser.DropTab(tabs[2], DropZone.Loose, 0, folder.Id));
+        Assert.False(browser.DropTab(new Tab(), DropZone.Loose, 0, group.Id));
+        Assert.Equal([tabs[0], tabs[3], tabs[1], tabs[2], tabs[4]], browser.Space.Tabs);
+        Assert.All(tabs, tab => Assert.Equal(group.Id, tab.GroupId));
+        Assert.True(browser.DropTab(tabs[1], DropZone.Loose, 0));
+        tabs[1].Private = true;
+        Assert.False(browser.DropTab(tabs[1], DropZone.Loose, 2, group.Id));
+        Assert.Null(tabs[1].GroupId);
+    }
+
     private static (Browser, Tab[]) Example()
     {
         var browser = new Browser(new WindowSession(), new() { ListPins = true });

@@ -309,12 +309,17 @@ internal sealed partial class TabPage
               ['', 'on', 'off', 'email'].includes(autocomplete(box)));
             const name = names.length === 1 ? names[0] : null;
             if (focused !== password && focused !== name) return null;
+            // Keep the Windows origin, POST and consent requirements. The release
+            // judge can only exclude fields, including masked verification codes.
+            if (!contacts.accountBox(focused) ||
+                (focused !== password && contacts.reservedBox(password)) ||
+                (name && focused !== name && contacts.reservedBox(name))) return null;
             return { form, name };
           }
 
           const contacts = (() => {
         """ + "\n" + ContactForms.Script + "\n" + """
-            return Object.freeze({ contactBox, fillContact, boxId, seen });
+            return Object.freeze({ contactBox, fillContact, boxId, seen, accountBox, reservedBox });
           })();
 
           // Only a trusted click can ask the native view to display account names.

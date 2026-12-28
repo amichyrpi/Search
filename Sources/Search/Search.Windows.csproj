@@ -14,7 +14,7 @@
     <Compile Include="AgentBanner.cs;AgentControl.Windows.cs;PasswordProof.Windows.cs;SavedPasswords.Windows.cs;TypedPassword.cs;Passwords.cs;LoginOffer.Windows.cs;Cards.cs;CardsUI.cs;MessageCodeTarget.Windows.cs" />
     <Compile Include="SharedSignIns.Windows.cs;SharedSignInsSettings.cs;SessionCookies.cs;SiteDataReload.cs" />
     <Compile Include="Spaces.cs;Pins.cs;FolderPeek.cs;PinPreview.cs;SideIcons.cs;PinFolderViews.cs" />
-    <Compile Include="App.cs;Browser.cs;BrowserPanels.cs;DefaultBrowser.cs;AppSites.Windows.cs;ExtensionUpdate.Windows.cs;Design.cs;Glass.cs;DesktopGlass.Windows.cs;LiquidTab.Windows.cs;Dusk.cs;DownloadsFloat.cs;DownloadsPanel.cs;Extensions.cs;Fetching.cs;GlobalUsings.cs;ImportPanel.cs;KeptScroll.cs;Launcher.cs;Lights.cs;WindowCorners.cs;LocalMarkdownView.cs;Omnibox.cs;PageScripts.cs;RemoteMarkdown.cs;DataPages.Windows.cs;Screenshots.cs;Settings.cs;Shortcuts.cs;Side.cs;TabBar.cs;TabDrag.Windows.cs;Tab.cs" />
+    <Compile Include="App.cs;Browser.cs;BrowserPanels.cs;DefaultBrowser.cs;AppSites.Windows.cs;ExtensionUpdate.Windows.cs;Authentication.Windows.cs;Design.cs;Glass.cs;DesktopGlass.Windows.cs;LiquidTab.Windows.cs;Dusk.cs;DownloadsFloat.cs;DownloadsPanel.cs;Extensions.cs;Fetching.cs;GlobalUsings.cs;ImportPanel.cs;KeptScroll.cs;Launcher.cs;Lights.cs;WindowCorners.cs;LocalMarkdownView.cs;Omnibox.cs;PageScripts.cs;RemoteMarkdown.cs;DataPages.Windows.cs;Screenshots.cs;Settings.cs;Shortcuts.cs;Side.cs;TabBar.cs;TabDrag.Windows.cs;Tab.cs" />
     <Compile Include="../../Icon/IconSource.cs" Link="IconSource.cs" />
     <Compile Include="../../Tests/WindowsRecorderSmoke.cs" Link="WindowsRecorderSmoke.cs" />
     <Compile Include="../../Tests/WindowsSmoke.cs" Link="WindowsSmoke.cs" />
@@ -36,7 +36,7 @@
     <Compile Include="InWindowFullScreen.cs;FullScreenReturn.cs;FullScreenLights.cs;Tab.Zoom.Windows.cs;TabShortcutHint.cs" />
     <Compile Include="StatusLine.cs" />
     <Compile Include="Fold.Windows.cs" />
-    <Compile Include="Sleep.Windows.cs;Closing.Windows.cs;Archive.Windows.cs;TabMemory.cs;Reader.Windows.cs" />
+    <Compile Include="Sleep.Windows.cs;KeptPicture.Windows.cs;Closing.Windows.cs;Archive.Windows.cs;TabMemory.cs;Reader.Windows.cs" />
     <Compile Include="Curtain.Windows.cs;Hidden.Windows.cs" />
     <Compile Include="Float.Windows.cs;Float.Controls.cs;DownloadFlight.Windows.cs" />
     <Compile Include="DownloadFiles.Windows.cs" />
@@ -73,6 +73,7 @@
     <Compile Include="../../Tests/SearchTests/ReturnTakesTopTests.cs" Link="ReturnTakesTopTests.cs" />
     <Compile Include="../../Tests/SearchTests/DevTools/DeveloperNetwork.WindowsTests.cs" Link="DeveloperNetwork.WindowsTests.cs" />
     <Compile Include="../../Tests/SearchTests/DevTools/DeveloperSources.WindowsTests.cs" Link="DeveloperSources.WindowsTests.cs" />
+    <EmbeddedResource Include="../../Tests/FieldFixtures/*.html" LogicalName="Search.Windows.FieldFixtures.%(Filename)%(Extension)" />
     <Compile Include="../../Tests/SearchTests/*.WindowsTests.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../../Tests/SearchTests/FloatUnseenTests.cs" Link="FloatUnseenTests.cs" />
     <Compile Include="../../Tests/SearchTests/FoldIconsEdgeTests.cs" Link="FoldIconsEdgeTests.cs" />

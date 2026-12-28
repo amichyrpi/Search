@@ -119,7 +119,7 @@ internal sealed partial class BrowserWindow
     {
         if (!ExtensionButtonsVisible ||
             !CurrentExtensions.ExtensionPages.TryGetValue(id, out var entry) || !entry.Enabled) return;
-        var path = options ? entry.Options : side ? entry.Panel : entry.Popup;
+        var path = options ? entry.Options : side ? entry.Panel : entry.ActionPopup;
         if (ExtensionEntry.Page(id, path) is not { } address) return;
         var request = ++extensionRequest;
         var tab = Active;
@@ -128,7 +128,9 @@ internal sealed partial class BrowserWindow
         ExtensionView? opening = null;
         bool StillHere() => request == extensionRequest && ExtensionButtonsVisible && CurrentSignInStore == profile && Active == tab &&
             overlay.Children.Cast<UIElement>().FirstOrDefault() == before && entry.Enabled &&
-            ReferenceEquals(CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry) && stillHere?.Invoke() != false;
+            ReferenceEquals(CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry) &&
+            (side || entry.LiveAction?.Enabled != false && ExtensionEntry.Page(id, entry.ActionPopup) == address) &&
+            stillHere?.Invoke() != false;
         try
         {
             if (await BrowserProfile() is not { IsInPrivateModeEnabled: false } runtime || !StillHere() ||
@@ -201,6 +203,7 @@ internal sealed partial class BrowserWindow
         Uri address, bool side, Tab? tab) : IDisposable
     {
         private readonly DispatcherTimer measure = new(DispatcherPriority.Loaded) { Interval = TimeSpan.FromMilliseconds(250) };
+        private readonly DispatcherTimer action = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
         private bool disposed;
         private bool measuring;
         internal string Id => id;
@@ -254,7 +257,62 @@ internal sealed partial class BrowserWindow
                     await Measure();
                 };
             }
+            action.Tick += async (_, _) => await RefreshAction();
+            core.DOMContentLoaded += async (_, _) =>
+            {
+                if (!StillEnabled) return;
+                await RefreshAction();
+            };
             core.Navigate(address.AbsoluteUri);
+        }
+
+        private bool readingAction;
+
+        // Read the default action from an already open extension-owned page.
+        // No page bridge, user gesture, activeTab grant or synthetic click.
+        private async Task RefreshAction()
+        {
+            if (readingAction || !StillEnabled || !owner.ExtensionButtonsVisible || !Control.IsVisible ||
+                Control.CoreWebView2 is not { } core || !Uri.TryCreate(core.Source, UriKind.Absolute, out var source) ||
+                !ExtensionEntry.Owns(id, source)) return;
+            readingAction = true;
+            try
+            {
+                const string expression = """
+                    (async () => {
+                      const action = globalThis.chrome?.action;
+                      if (typeof action?.getTitle !== 'function' || typeof action.getPopup !== 'function' ||
+                          typeof action.getBadgeText !== 'function') return null;
+                      const [title, badge, popup, enabled] = await Promise.all([
+                        action.getTitle({}), action.getBadgeText({}), action.getPopup({}),
+                        typeof action.isEnabled === 'function' ? action.isEnabled() : true
+                      ]);
+                      return [chrome.runtime.id, title, badge, popup, enabled ? 'enabled' : 'disabled'];
+                    })()
+                    """;
+                var result = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", JsonSerializer.Serialize(new
+                {
+                    expression, returnByValue = true, awaitPromise = true, silent = true
+                })).WaitAsync(TimeSpan.FromSeconds(2));
+                if (!StillEnabled || !owner.ExtensionButtonsVisible || !Control.IsVisible ||
+                    core.Source != source.AbsoluteUri || result.Length > 12000) return;
+                using var json = JsonDocument.Parse(result);
+                if (!json.RootElement.TryGetProperty("result", out var reply) || !reply.TryGetProperty("value", out var value) ||
+                    value.ValueKind != JsonValueKind.Array || value.Deserialize<string[]>() is not
+                        [string sender, string label, string badge, string popup, string enabled] || sender != id ||
+                    ExtensionAction.Read(id, label, badge, popup, enabled == "enabled") is not { } state)
+                {
+                    action.Stop();
+                    return;
+                }
+                action.Start();
+                if (state == entry.LiveAction) return;
+                entry.LiveAction = state;
+                owner.app.RefreshExtensionBadge(owner.CurrentExtensions, id, entry);
+            }
+            catch (Exception error) when (error is JsonException or InvalidOperationException or COMException or TimeoutException)
+            { action.Stop(); }
+            finally { readingAction = false; }
         }
 
         private async Task Measure()
@@ -294,6 +352,7 @@ internal sealed partial class BrowserWindow
             if (disposed) return;
             disposed = true;
             measure.Stop();
+            action.Stop();
             OnSize = null;
             Control.Dispose();
         }

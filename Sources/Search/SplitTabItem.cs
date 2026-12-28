@@ -249,7 +249,9 @@ internal sealed partial class BrowserWindow
         AutomationProperties.SetAutomationId(shell, "SplitRow-" + members[0].Id);
         Design.Use(shell, Border.BackgroundProperty, "Tile");
         Design.Use(shell, Border.BorderBrushProperty, "Hairline");
-        if (!top && group != null && ParseColor(SpacePalette.Colour(group.FolderColour ?? 1)) is { } accent)
+        if (!top && !icons && group is { PinFolder: false })
+            shell.Margin = new Thickness(14, 0, group.FolderColour is > 0 ? 4 : 0, Metrics.tabGap);
+        if (!top && group is { PinFolder: true } && ParseColor(SpacePalette.Colour(group.FolderColour ?? 1)) is { } accent)
         {
             shell.BorderBrush = new SolidColorBrush(accent);
             shell.BorderThickness = new Thickness(3, 0, 1, 1);

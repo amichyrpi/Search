@@ -143,14 +143,20 @@ internal static partial class SmokeTest
         var recovery = Environment.GetEnvironmentVariable("SEARCH_SMOKE_BROWSER_RECOVERY") == "1"
             ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         var addressHistoryAndCard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_ADDRESS_HISTORY_AND_CARD") == "1";
-        if (addressHistoryAndCard) app.Prefs.Welcomed = true;
+        var authenticationOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_AUTHENTICATION") == "1";
+        if (addressHistoryAndCard || authenticationOnly) app.Prefs.Welcomed = true;
         var server = Serve(listener, timeout.Token, recovery, addressHistoryAndCard);
         var checkTransition = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FULLSCREEN_TRANSITION") == "1";
         var checkReload = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HUNG_RELOAD") == "1";
         var checkApps = Environment.GetEnvironmentVariable("SEARCH_SMOKE_APP_SITES") == "1";
         var checkTyping = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TYPING") == "1";
         var checkExtensions = Environment.GetEnvironmentVariable("SEARCH_SMOKE_EXTENSION_UPDATE") == "1";
-        if (checkTransition || checkReload || checkApps || checkTyping || checkExtensions)
+        var checkOwnMouse = Environment.GetEnvironmentVariable("SEARCH_SMOKE_OWN_PAGE_MOUSE") == "1";
+        var checkCorpus = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FIELD_CORPUS") == "1";
+        var checkPicture = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PICTURE_MENU") == "1";
+        var checkArchive = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PAGE_SAVE") == "1";
+        var checkCards = Environment.GetEnvironmentVariable("SEARCH_SMOKE_CARDS_FILL") == "1";
+        if (checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
         {
             try
             {
@@ -167,6 +173,34 @@ internal static partial class SmokeTest
                 {
                     await ExerciseHungPageReload(app, baseUrl, timeout.Token);
                     checks.Add("responsive and stuck page reloads");
+                }
+                if (checkOwnMouse)
+                {
+                    await ExerciseOwnPageMouseButtons(app, timeout.Token);
+                    checks.Add("internal page mouse navigation");
+                }
+                if (checkCorpus)
+                {
+                    await ExerciseFormFieldCorpus(app, timeout.Token);
+                    await ExercisePasswordProof(app, timeout.Token);
+                    checks.Add("form field corpus");
+                }
+                if (checkPicture)
+                {
+                    await ExercisePictureMenu(app, baseUrl, timeout.Token);
+                    checks.Add("link and image menu actions");
+                }
+                if (checkArchive)
+                {
+                    await ExercisePageSave(app, baseUrl, timeout.Token);
+                    await ExercisePdfExport(app, baseUrl, timeout.Token);
+                    checks.Add("save and reopen a web archive");
+                }
+                if (checkCards)
+                {
+                    await ExerciseSignInSettings(app, timeout.Token);
+                    await ExerciseContactFill(app, timeout.Token);
+                    checks.Add("checkout and contact fields");
                 }
                 if (checkTyping)
                 {
@@ -413,6 +447,13 @@ internal static partial class SmokeTest
         var styleOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SITE_STYLES") == "1";
         try
         {
+            if (authenticationOnly)
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                await ExerciseAuthentication(app, window, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS authentication.");
+                return;
+            }
             if (addressHistoryAndCard)
             {
                 timeout.CancelAfter(TimeSpan.FromMinutes(2));
@@ -609,7 +650,11 @@ internal static partial class SmokeTest
             await ExerciseFindFallback(window, baseUrl, timeout.Token);
             await ExercisePageFindHarness(window, baseUrl, timeout.Token);
             await ExercisePageCapture(app, baseUrl, timeout.Token);
+            await ExercisePageSave(app, baseUrl, timeout.Token);
             await ExercisePdfExport(app, baseUrl, timeout.Token);
+            await ExercisePictureMenu(app, baseUrl, timeout.Token);
+            await ExerciseOwnPageMouseButtons(app, timeout.Token);
+            await ExerciseFormFieldCorpus(app, timeout.Token);
             await ExerciseFullScreen(app, baseUrl, timeout.Token);
             await ExerciseFullScreenTransition(app, baseUrl, timeout.Token);
             await ExerciseFullScreenHelm(app, timeout.Token);
@@ -854,7 +899,7 @@ internal static partial class SmokeTest
             try { await server; }
             catch (OperationCanceledException) { }
             window.CloseRequested();
-            if (hoverOnly || styleOnly || tabDragCompleted || splitOnly || findSmokeCompleted || addressHistoryAndCard) app.Shutdown();
+            if (hoverOnly || styleOnly || tabDragCompleted || splitOnly || findSmokeCompleted || addressHistoryAndCard || authenticationOnly) app.Shutdown();
         }
         app.Shutdown();
     }
@@ -1078,6 +1123,13 @@ internal static partial class SmokeTest
                     return;
                 }
                 if (route == "/after-process-loss") recovery?.TrySetResult(hasRecoveryCookie);
+                if (route == "/menu-picture.svg")
+                {
+                    const string svg = "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><circle cx='40' cy='40' r='30'/></svg>";
+                    var response = $"HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: {svg.Length}\r\nConnection: close\r\n\r\n{svg}";
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(response), token).ConfigureAwait(false);
+                    return;
+                }
                 if (route == "/find-pdf")
                 {
                     var pdf = FindPdfFixture();

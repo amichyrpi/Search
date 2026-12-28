@@ -54,6 +54,14 @@ internal static partial class SmokeTest
                     <input id="billing" autocomplete="billing name">
                     <input id="hidden" style="opacity:0" autocomplete="email">
                     <input id="gone" style="position:absolute;left:-9999px" autocomplete="tel">
+                    <div id="payment" style="display:flex"><style>#payment input{width:60px}</style>
+                    <input id="cvv" type="tel" required>
+                    <input id="pan" type="tel" aria-label="Kartennummer" required>
+                    <input id="expiry" autocomplete="tel" required>
+                    <input id="holder" aria-label="Name on card" autocomplete="name" required>
+                    <input id="marked" autocomplete="section-checkout billing cc-number" required>
+                    <input id="retagged" autocomplete="shipping name" required>
+                    </div>
                     </form>
                     <form><label for="first">First name</label><input id="first" autocomplete="off">
                     <label for="address">Email</label><input id="address" type="email">
@@ -73,6 +81,20 @@ internal static partial class SmokeTest
             await Task.Delay(150, token);
             Check(Offer() == null, "Saving an address alone cannot enable offers.");
             prefs.FillsSavedAddresses = true;
+            foreach (var field in new[] { "cvv", "pan", "expiry", "holder", "marked" })
+            {
+                await Click(field);
+                await Task.Delay(100, token);
+                Check(await page.Execute("document.activeElement.id") == JsonSerializer.Serialize(field) && Offer() == null,
+                    "Payment fields never offer a saved address, including phone-shaped inputs and misleading contact hints.");
+            }
+            await page.Execute("""
+                document.getElementById('checkout').addEventListener('input', event => {
+                    if (event.target.id === 'full') {
+                        document.getElementById('retagged').autocomplete = 'cc-name';
+                    }
+                });
+                """);
             await Click("other");
             await Task.Delay(150, token);
             Check(Offer() == null, "A friend's email never receives the contact offer.");
@@ -94,6 +116,10 @@ internal static partial class SmokeTest
                         ['billing','gone','hidden','first','address'].every(id => value(id) === '');
                 })()
                 """, "Shipping fills empty visible fields and leaves billing, typed and unrelated values alone.", token);
+            Check(await page.Execute("""
+                document.getElementById('retagged').autocomplete === 'cc-name' &&
+                [...document.querySelectorAll('#payment input')].every(box => box.validity.valueMissing)
+                """) == "true", "No address detail reaches payment boxes, even when a page changes one during a fill.");
             await Click("first");
             (await Poll(Offer, token, "Labels identify related fields with autocomplete off."))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

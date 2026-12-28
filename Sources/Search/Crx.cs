@@ -120,7 +120,7 @@ public sealed partial class ChromeExtensionPackage
             var manifestFile = new FileInfo(manifestPath);
             if (!manifestFile.Exists || manifestFile.Length > 1024 * 1024) throw InvalidPackage();
             var manifest = JsonNode.Parse(File.ReadAllText(manifestPath)) as JsonObject ?? throw InvalidPackage();
-            if (manifest.ContainsKey("theme")) throw new InvalidDataException("Use Themes in Search settings to change the browser's appearance.");
+            if (manifest.ContainsKey("theme")) throw new InvalidDataException(ThemeUnsupported);
             manifest["key"] = Convert.ToBase64String(key.Span);
             File.WriteAllText(manifestPath, manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
             return destination;
@@ -130,6 +130,26 @@ public sealed partial class ChromeExtensionPackage
             RemoveInstall(directory, destination);
             throw;
         }
+    }
+
+    private const string ThemeUnsupported =
+        "Chrome themes aren't supported in Search. Use Change space color from the space menu or choose a background in Settings › Themes.";
+
+    // Themes have no extension actions or permissions to approve. Reject them
+    // before showing the installation prompt, even for an unpacked folder.
+    internal static string ReadManifest(string directory)
+    {
+        var manifest = new FileInfo(Path.Combine(directory, "manifest.json"));
+        if (manifest.Length > 1024 * 1024 || manifest.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("Choose a regular extension manifest under 1 MiB.");
+        var text = File.ReadAllText(manifest.FullName);
+        using var document = JsonDocument.Parse(text, new JsonDocumentOptions
+        {
+            AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip
+        });
+        if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("theme", out _))
+            throw new InvalidDataException(ThemeUnsupported);
+        return text;
     }
 
     public static bool IsManagedInstall(string root, string folder) =>

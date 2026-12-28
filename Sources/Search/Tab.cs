@@ -286,15 +286,8 @@ internal sealed partial class TabPage : IDisposable
             ObservePageTint(core);
             core.NewWindowRequested += NewWindowRequested;
             core.PermissionRequested += PermissionRequested;
-            core.BasicAuthenticationRequested += (_, args) =>
-            {
-                if (ProxyWindows.IsProxyAuthentication(args.Uri)) { args.Cancel = true; return; }
-                // A background resource on another server cannot put a sign-in
-                // prompt over the foreground tab. WebView2 owns interactive auth.
-                if (!visible && (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var server) ||
-                    !HTTPAuthentication.forPage((navigationSite ?? Source)?.IdnHost, server.IdnHost)))
-                    args.Cancel = true;
-            };
+            core.BasicAuthenticationRequested += SignInRequested;
+            core.ClientCertificateRequested += CertificateRequested;
             core.DownloadStarting += DownloadStarting;
             core.WebMessageReceived += Message;
             core.WebMessageReceived += InputMessage;
@@ -425,6 +418,7 @@ internal sealed partial class TabPage : IDisposable
         if (!show || !IsPeek && owner.Active != Tab) CancelPicker();
         if (show) UpdatePinMode();
         control.Visibility = show || owner.IsFloating(this) ? Visibility.Visible : Visibility.Hidden;
+        UpdateAuthenticationVisibility();
         if (show) WakeIfNeeded();
         if (show) RefreshReader();
     }
@@ -524,6 +518,8 @@ internal sealed partial class TabPage : IDisposable
             return;
         }
         TrackHTTPSNavigation(url, args);
+        ResetAuthentication(!args.IsRedirected && (pending != null || args.IsUserInitiated ||
+            args.NavigationKind == CoreWebView2NavigationKind.Reload));
         BeginLookup(url, args.IsRedirected);
         pending = null;
         inputRevision++;
@@ -540,6 +536,7 @@ internal sealed partial class TabPage : IDisposable
             owner.StartedNewPage(Tab);
         if (PopupGesture.LeavesDocument(url, Source, reload: false, method: null)) Gesture.Clear();
         CancelPermission();
+        ReleaseSleepingPreview();
         lastPreview = null;
         browserCapture = null;
         navigationSite = url;
@@ -945,7 +942,7 @@ internal sealed partial class TabPage : IDisposable
         if (!disposed) await core.CallDevToolsProtocolMethodAsync("Page.reload", "{\"ignoreCache\":true}");
     }
 
-    internal BitmapSource? PreviewImage => disposed || Tab.Private ? null : lastPreview;
+    internal BitmapSource? PreviewImage => disposed || Tab.Private ? null : lastPreview ?? sleepingPreview?.Read();
 
     // A hidden or suspended composition controller may wait indefinitely for its next frame.
     // Copy the current composition surface while it is still attached to the visible pane.
@@ -1007,6 +1004,7 @@ internal sealed partial class TabPage : IDisposable
             image.EndInit();
             image.Freeze();
             lastPreview = image;
+            if (Tab.Suspended) _ = ParkPreview();
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or IOException or
             NotSupportedException or ArgumentException) { }
@@ -1094,6 +1092,7 @@ internal sealed partial class TabPage : IDisposable
         ResetWebMIDI();
         DetachPullRequestStatus();
         if (downloadDropTarget != null) AcceptFileDrop(false);
+        ResetAuthentication(false);
         disposed = true;
         // NavigationCompleted is ignored after disposal, even if a pin keeps its row.
         Loading = false;
@@ -1112,6 +1111,7 @@ internal sealed partial class TabPage : IDisposable
         Tab.PlayingAudio = false;
         captureSources.Clear();
         Tab.Capture = CaptureDevices.None;
+        ReleaseSleepingPreview();
         lastPreview = null;
         if (!retainController) control.Dispose();
     }

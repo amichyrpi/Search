@@ -31,6 +31,9 @@ internal static partial class SmokeTest
                 window.beforePrintState = window.snapshot();
                 """);
             Check(await page.Execute("document.querySelector('#pane').scrollTop === 320") == "true", "The page scrolls inside its own panel.");
+            var other = window.GetPage(window.OpenTab(origin + "/different-active-page"));
+            await WaitFor(other, "/different-active-page", token);
+            await other.Execute("document.body.innerText = 'Different active page'");
             var saving = PdfExport.Save(core, output);
             Check(!await PdfExport.Save(core, output), "Repeated export cannot replace a pending layout snapshot.");
             Check(await saving.WaitAsync(token), "WebView2 exported the scrolling panel to a PDF.");
@@ -39,6 +42,34 @@ internal static partial class SmokeTest
             var pdf = await PdfDocument.LoadFromFileAsync(file);
             Check(pdf.PageCount >= 4, "The PDF includes content beyond the visible panel.");
 
+            // The browser's own PDF viewer checks the contents, independent of
+            // the Windows PDF renderer used above for the page count.
+            var viewer = window.GetPage(window.OpenTab(new Uri(output).AbsoluteUri));
+            // The PDF viewer doesn't expose an HTML document.readyState.
+            await viewer.StartAsync().WaitAsync(token);
+            for (var n = 0; n < 200 && (viewer.Loading || viewer.Core?.Source != new Uri(output).AbsoluteUri); n++)
+                await Task.Delay(50, token);
+            Check(!viewer.Loading && viewer.Core?.Source == new Uri(output).AbsoluteUri,
+                "The saved PDF loaded in the native viewer.");
+            var find = viewer.Core!.Find;
+            var options = app.Runtime.CreateFindOptions();
+            options.FindTerm = "End of report";
+            options.SuppressDefaultFindDialog = true;
+            for (var n = 0; n < 30; n++)
+            {
+                await find.StartAsync(options).WaitAsync(TimeSpan.FromSeconds(6), token);
+                if (find.MatchCount > 0) break;
+                find.Stop();
+                await Task.Delay(100, token);
+            }
+            Check(find.MatchCount == 1, "The original tab's last line is searchable in the saved PDF.");
+            find.Stop();
+            var again = Path.Combine(app.DataPath, "copied.pdf");
+            Check(await PdfExport.Save(viewer.Core, again).WaitAsync(TimeSpan.FromSeconds(15), token), "An open PDF can be exported.");
+            var saved = await PdfDocument.LoadFromFileAsync(await StorageFile.GetFileFromPathAsync(again));
+            Check(saved.PageCount == pdf.PageCount, $"Export kept {saved.PageCount} of {pdf.PageCount} PDF pages.");
+            window.Select(page.Tab);
+            await Idle(window, token);
             var locked = Path.Combine(app.DataPath, "locked-export.pdf");
             using (var handle = File.Open(locked, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
             {

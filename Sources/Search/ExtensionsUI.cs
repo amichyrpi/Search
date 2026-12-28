@@ -14,9 +14,16 @@ internal sealed partial class App
 
     internal void ExtensionsChanged(ExtensionCatalog library)
     {
+        foreach (var entry in library.ExtensionPages.Values)
+            if (!entry.Enabled) entry.LiveAction = null;
         foreach (var window in windows.Where(window => !window.IsClosed && window.CurrentExtensions == library).ToArray())
             window.RefreshExtensionViews();
         Dirty();
+    }
+
+    internal void RefreshExtensionBadge(ExtensionCatalog library, string id, ExtensionEntry entry)
+    {
+        foreach (var window in windows.ToArray()) window.RefreshExtensionBadge(library, id, entry);
     }
 
     internal void RegisterExtension(ExtensionCatalog library, CoreWebView2BrowserExtension extension, string folder)
@@ -106,8 +113,41 @@ internal sealed partial class BrowserWindow
 
     private FrameworkElement ExtensionMark(ExtensionCatalog library, string id, ExtensionEntry entry)
     {
-        if (ExtensionImage(library, id, entry, 15, actionArtwork: true) is { } icon) return icon;
-        return Design.Text(entry.Name.Length == 0 ? "+" : System.Globalization.StringInfo.GetNextTextElement(entry.Name), "Ink", 13);
+        FrameworkElement mark = ExtensionImage(library, id, entry, 15, actionArtwork: true) is { } icon ? icon :
+            Design.Text(entry.Name.Length == 0 ? "+" : System.Globalization.StringInfo.GetNextTextElement(entry.Name), "Ink", 13);
+        if (entry.LiveAction?.Badge is not { Length: > 0 } text) return mark;
+        var cell = new Grid { Width = 22, Height = 22 };
+        cell.Children.Add(mark);
+        var label = Design.Text(text, "Ground", 8);
+        label.FontWeight = FontWeights.SemiBold;
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        var badge = new Border
+        {
+            Child = label, MaxWidth = 22, HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(2, 0, 2, 0), CornerRadius = new CornerRadius(3)
+        };
+        AutomationProperties.SetAutomationId(badge, "ExtensionBadge-" + id);
+        Design.Use(badge, Border.BackgroundProperty, "Ink");
+        cell.Children.Add(badge);
+        return cell;
+    }
+
+    private static void ExtensionTip(Button button, ExtensionEntry entry)
+    {
+        button.IsEnabled = entry.LiveAction?.Enabled != false;
+        ContextMenuService.SetShowOnDisabled(button, true);
+        var label = string.IsNullOrWhiteSpace(entry.ActionLabel) ? entry.Name : entry.ActionLabel;
+        var text = entry.LiveAction?.Badge is { Length: > 0 } badge ? $"{label} ({badge})" : label;
+        button.ToolTip = text;
+        AutomationProperties.SetHelpText(button, text);
+    }
+
+    internal void RefreshExtensionBadge(ExtensionCatalog library, string id, ExtensionEntry entry)
+    {
+        if (!ExtensionButtonsVisible || CurrentExtensions != library ||
+            !extensionPinAnchors.TryGetValue(id, out var pin)) return;
+        pin.Content = ExtensionMark(library, id, entry);
+        ExtensionTip(pin, entry);
     }
 
     internal Image? ExtensionImage(ExtensionCatalog library, string id, ExtensionEntry entry, double size, bool actionArtwork)
@@ -176,6 +216,7 @@ internal sealed partial class BrowserWindow
             var button = buttons[index] = anchor = Design.Button(ExtensionMark(library, id, entry), "Open " + entry.Name,
                 () => OpenExtension(id, entry, anchor));
             AutomationProperties.SetAutomationId(button, "ExtensionPin:" + id);
+            ExtensionTip(button, entry);
             button.Loaded += (_, _) => extensionPinAnchors[id] = button;
             button.Unloaded += (_, _) =>
             {
@@ -302,8 +343,9 @@ internal sealed partial class BrowserWindow
 
     private void OpenExtension(string id, ExtensionEntry entry, FrameworkElement? anchor, Func<bool>? stillHere = null)
     {
-        if (!ExtensionButtonsVisible || !entry.Enabled || !ReferenceEquals(CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry)) return;
-        if (ExtensionEntry.Page(id, entry.Popup) != null) _ = ShowExtension(id, false, anchor, stillHere: stillHere);
+        if (!ExtensionButtonsVisible || !entry.Enabled || entry.LiveAction?.Enabled == false ||
+            !ReferenceEquals(CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry)) return;
+        if (ExtensionEntry.Page(id, entry.ActionPopup) != null) _ = ShowExtension(id, false, anchor, stillHere: stillHere);
         else if (ExtensionEntry.Page(id, entry.Panel) != null) _ = ShowExtension(id, true, stillHere: stillHere);
         else if (ExtensionEntry.Page(id, entry.Options) != null) _ = ShowExtension(id, true, options: true, stillHere: stillHere);
         else ShowSettingsCategory("Extensions");
@@ -364,6 +406,7 @@ internal sealed partial class BrowserWindow
                 name.Children.Add(mark);
                 name.Children.Add(Design.Text(entry.Name));
                 var action = Design.Button(name, "Run " + entry.Name, () => OpenExtension(id, entry, anchor));
+                ExtensionTip(action, entry);
                 action.HorizontalContentAlignment = HorizontalAlignment.Left;
                 row.Children.Add(action);
                 list.Children.Add(row);

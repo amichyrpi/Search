@@ -286,6 +286,48 @@ internal static partial class SmokeTest
             Check(!panelCore.Settings.AreHostObjectsAllowed && !panelCore.Settings.IsWebMessageEnabled &&
                 await panelCore.ExecuteScriptAsync("chrome.runtime.id") == "\"" + id + "\"",
                 "The side panel runs in its native extension context with browser host messaging disabled.");
+            var actionApi = await panelCore.ExecuteScriptAsync("""
+                ['getPopup','setPopup','getTitle','setTitle','getBadgeText','setBadgeText','disable','enable','isEnabled']
+                  .filter(name => typeof chrome.action?.[name] !== 'function')
+                """);
+            Check(actionApi == "[]", "Missing native action APIs in WebView2's extension page: " + actionApi);
+            await panelCore.ExecuteScriptAsync("""
+                Promise.all([
+                  chrome.action.setPopup({popup:'quirks.html?live=1'}),
+                  chrome.action.setTitle({title:'Amethyst status'}),
+                  chrome.action.setBadgeText({text:'42'})
+                ]).catch(error => window.actionFailure = error.message);
+                """);
+            await Until(() => library.ExtensionPages[id].LiveAction is { Title: "Amethyst status", Badge: "42" } &&
+                Find("Open " + name)?.ToolTip as string == "Amethyst status (42)",
+                "The installed extension can change the pin's badge and title through the action API.");
+            Check(VisualChildren(Find("Open " + name)!).OfType<TextBlock>().Any(label => label.Text == "42"),
+                "The native badge appears over the existing extension pin.");
+            await panelCore.ExecuteScriptAsync("chrome.action.disable()");
+            await Until(() => Find("Open " + name)?.IsEnabled == false &&
+                !AddressCommands.Extensions("ameth stat", library.ExtensionPages, includeDisabled: true).Any(),
+                "A disabled native action is unavailable on the toolbar and in the address field.");
+            Check(extension.IsEnabled && library.ExtensionPages[id].Enabled && window.OpenExtensionPanel != null,
+                "Disabling the button leaves the extension and its own panel running.");
+            await panelCore.ExecuteScriptAsync("chrome.action.enable()");
+            await Until(() => Find("Open " + name)?.IsEnabled == true, "Re-enabling the native action restores its pin.");
+            window.FocusAddress(true);
+            await Idle(window, token);
+            AddressEditor(window).Text = "> ameth stat";
+            await Until(() => Suggestions(window).SelectedItem is ListBoxItem item &&
+                AutomationProperties.GetName(item) == "Open " + name,
+                "The command field matches the live extension action title.");
+            window.AddressKey(Key.Enter);
+            await Until(() => window.OpenExtensionPopup?.Control.CoreWebView2?.Source?.EndsWith("/quirks.html?live=1") == true,
+                "The selected command uses the live popup in the extension's own origin.");
+            window.RunShortcut(Key.Escape, ModifierKeys.None);
+            await panelCore.ExecuteScriptAsync("""
+                chrome.action.setPopup({popup:'popup.html'});
+                chrome.action.setTitle({title:'Violet Toggle'});
+                chrome.action.setBadgeText({text:''});
+                """);
+            await Until(() => library.ExtensionPages[id].LiveAction is { Title: "Violet Toggle", Badge: "" } &&
+                Find("Open " + name)?.Content is Image, "Clearing a badge restores the original icon.");
 
             var normalTab = window.Active!;
             var separate = prefs.PrivateTabsInSeparateWindow;

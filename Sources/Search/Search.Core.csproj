@@ -3,7 +3,7 @@
     <TargetFramework>net8.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="AppSites.cs;ExtensionUpdate.cs;AgentControl.cs;PasswordProof.cs;MessageCodeTarget.cs;SharedPinSplit.cs;SharedSignIns.cs" />
+    <Compile Include="AppSites.cs;ExtensionUpdate.cs;Authentication.cs;AgentControl.cs;PasswordProof.cs;MessageCodeTarget.cs;SharedPinSplit.cs;SharedSignIns.cs" />
     <Compile Include="CustomFilters.cs;FilterRules.cs;FilterResponses.cs;SpaceRoutes.cs;Fold.cs;Omnibox.Layout.cs" />
     <Compile Include="History.cs;TypedAddressNavigation.cs;ImportArc.generated.cs;InternationalDomain.cs" />
     <Compile Include="AddressCommands.generated.cs;TidyTitles.cs;Scrollbars.cs;PullRequestStatus.cs" />
@@ -57,7 +57,7 @@
     <Compile Include="Keyword.cs;SiteSearch.cs;SiteSearch.generated.cs" />
     <Compile Include="Peek.cs;Registrable.cs;PinFolders.cs;BrowserPinFolders.cs;UnreadBadge.cs;LiveFolders.cs" />
     <EmbeddedResource Include="public_suffix_list.dat" LogicalName="Search.Core.public_suffix_list.dat" />
-    <Compile Include="ImportSidebars.cs;PinDrop.cs;PinIconHome.cs;SpaceGradient.cs;SpacesExport.cs" />
+    <Compile Include="ImportSidebars.cs;PinDrop.cs;RowPlacement.cs;PinIconHome.cs;SpaceGradient.cs;SpacesExport.cs" />
     <Compile Include="Address.cs;AddressCommands.cs;GoToSelection.cs;Crx.cs;Fuzzy.cs;ImportArc.cs;ImportZen.cs;Library.cs;LocalText.cs;Loot.cs;MarkdownDocument.cs;Prefs.cs;Session.cs;SettingsTransfer.cs;Shield.cs;Store.cs;WheelZoom.cs" />
     <EmbeddedResource Include="Shield.json" LogicalName="Search.Core.Shield.json" />
     <InternalsVisibleTo Include="Search.Tests" />

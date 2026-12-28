@@ -2119,17 +2119,21 @@ internal sealed partial class WpfSettings : UserControl
         if (dialog.ShowDialog() != Forms.DialogResult.OK) return;
         if (!File.Exists(Path.Combine(dialog.SelectedPath, "manifest.json")))
         { message.Text = "Choose a folder containing manifest.json."; return; }
-        if (!Confirm("Load this extension? Its requested permissions can grant it access to pages and data in this profile.")) return;
         try
         {
+            var manifest = ExtensionStore.ReadManifest(dialog.SelectedPath);
+            if (!Confirm("Load this extension? Its requested permissions can grant it access to pages and data in this profile.")) return;
             if (!browser.ExtensionsAvailable || browser.CurrentExtensions != library ||
                 await browser.BrowserProfile() is not { IsInPrivateModeEnabled: false } profile ||
                 !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
+            if (manifest != ExtensionStore.ReadManifest(dialog.SelectedPath))
+                throw new InvalidDataException("The extension manifest changed during review. Review it again before installing.");
             var extension = await profile.AddBrowserExtensionAsync(dialog.SelectedPath);
             app.RegisterExtension(library, extension, dialog.SelectedPath);
             message.Text = extension.Name + " installed.";
             Render();
         }
-        catch (Exception error) when (error is InvalidOperationException or COMException) { message.Text = error.Message; }
+        catch (Exception error) when (error is InvalidOperationException or COMException or InvalidDataException or
+            IOException or UnauthorizedAccessException or JsonException) { message.Text = error.Message; }
     }
 }

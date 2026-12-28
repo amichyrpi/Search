@@ -21,14 +21,27 @@ internal static class SearchMenu
         return styles;
     });
 
+    // A WPF submenu lives in a separate popup, but its root context menu
+    // stays open for the entire interaction. Count each root only once.
+    private static readonly HashSet<ContextMenu> OpenRoots = [];
+    internal static bool IsOpen => OpenRoots.Count != 0;
+
     internal static void Install()
     {
         // This also catches the editing menus WPF supplies for text fields.
         EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.OpenedEvent,
             new RoutedEventHandler((sender, args) =>
             {
-                if (ReferenceEquals(sender, args.OriginalSource)) Apply((ContextMenu)sender);
-            }));
+                if (!ReferenceEquals(sender, args.OriginalSource)) return;
+                var menu = (ContextMenu)sender;
+                OpenRoots.Add(menu);
+                Apply(menu);
+            }), true);
+        EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.ClosedEvent,
+            new RoutedEventHandler((sender, args) =>
+            {
+                if (ReferenceEquals(sender, args.OriginalSource)) OpenRoots.Remove((ContextMenu)sender);
+            }), true);
     }
 
     internal static ContextMenu Create()

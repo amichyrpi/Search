@@ -52,6 +52,7 @@ internal sealed partial class BrowserWindow
         new("nextTabBracket", "Next tab by position", Key.OemCloseBrackets, Ctrl | Shift, "Ctrl+Shift+]"),
         new("layout", "Move tabs to the side or top", Key.S, Ctrl | Shift, "Ctrl+Shift+S"),
         new("sidebar", "Fold or show tabs", Key.S, Ctrl, "Ctrl+S"),
+        new("view.floatingSidebar", "Toggle Floating Sidebar", Key.None, ModifierKeys.None, ""),
         new("bookmark", "Bookmark this page", Key.B, Ctrl | Shift, "Ctrl+Shift+B"),
         new("bookmarks", "Show bookmarks", Key.B, Ctrl | Alt, "Ctrl+Alt+B"),
         new("reader", "Reading mode", Key.R, Ctrl | Shift, "Ctrl+Shift+R"),
@@ -99,6 +100,7 @@ internal sealed partial class BrowserWindow
         new("view.developerMode", "Developer Mode", Key.I, Ctrl | Alt | Shift, "Ctrl+Alt+Shift+I"),
         new("extensions", "Extensions", Key.E, Ctrl | Alt, "Ctrl+Alt+E"),
         new("openFile", "Open file", Key.O, Ctrl, "Ctrl+O"),
+        new("file.savePage", "Save Page As…", Key.None, ModifierKeys.None, ""),
         new("print", "Print", Key.P, Ctrl, "Ctrl+P"),
         new("zoomIn", "Zoom in", Key.OemPlus, Ctrl, "Ctrl+="),
         new("zoomOut", "Zoom out", Key.OemMinus, Ctrl, "Ctrl+-"),
@@ -257,6 +259,7 @@ internal sealed partial class BrowserWindow
         foreach (var shortcut in Shortcuts)
         {
             if (!MatchesShortcut(shortcut, key, mods)) continue;
+            if (shortcut.Id == "view.floatingSidebar" && !CanFloatSidebar) return false;
             if (shortcut.Id is "view.dusk" or "view.duskPause" && !Prefs.DarkenPages) return false;
             if (shortcut.Id is "developer" or "view.webInspector" or "view.webConsole" or "view.inspectElement" &&
                 !HasInspectorTarget) return false;
@@ -356,6 +359,7 @@ internal sealed partial class BrowserWindow
                 break;
             case "layout": Prefs.Layout = top ? TabLayout.Sidebar : TabLayout.AcrossTop; app.PreferencesChanged(); break;
             case "sidebar": Fold(); break;
+            case "view.floatingSidebar": ToggleFloatingSidebar(); break;
             case "bookmark": BookmarkPage(); break;
             case "bookmarks.all": BookmarkAllTabs(); break;
             case "bookmarks": ShowLibrary(LibraryPage.Bookmarks); break;
@@ -419,6 +423,7 @@ internal sealed partial class BrowserWindow
                 else if (FrontPeek != null) KeepPeek(false);
                 else OpenFile();
                 break;
+            case "file.savePage": SavePage(); break;
             case "print": (target?.Core ?? CurrentMarkdown?.PreviewCore)?.ShowPrintUI(CoreWebView2PrintDialogKind.System); break;
             case "zoomIn": case "zoomOut": case "zoomReset": ZoomCommand(id); break;
         }
@@ -868,6 +873,7 @@ internal sealed partial class BrowserWindow
             ("Show hidden elements", ShowHidden),
             .. (Prefs.SitesStyles ? new (string, Action?)[] { ("Edit Site Style…", () => EditSiteStyle()) } : []),
             .. (Prefs.CapturesPages ? new (string, Action?)[] { ("Capture…", CaptureScreenshot) } : []),
+            ("Save Page As…", (peek ?? ActivePage)?.CanSaveArchive == true ? SavePage : null),
             ("Save as PDF…", SavePdf),
             ("", null),
             ("Split View", ToggleSplit),
@@ -1071,6 +1077,33 @@ internal sealed partial class BrowserWindow
         return await DeleteSeparateSignInStore(profile, store);
     }
 
+    private async void SavePage()
+    {
+        if ((peek ?? ActivePage) is not { CanSaveArchive: true } target) return;
+        var archive = target.ArchiveWriter();
+        var profile = target.Profile;
+        var isPrivate = target.Tab.Private || PrivateWindow;
+        var address = target.Source?.AbsoluteUri;
+        var dialog = new SaveFileDialog
+        {
+            Title = "Save Page As", FileName = "Page.mhtml", Filter = "Web archive|*.mhtml",
+            DefaultExt = ".mhtml", AddExtension = true, OverwritePrompt = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            if (await archive(dialog.FileName))
+                app.Fetches.Saved(this, profile, isPrivate, dialog.FileName, address);
+            else if (!closed) MessageBox.Show(this, "Choose an .mhtml file and keep the original page open until it finishes saving.",
+                "Couldn’t save the page", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException or
+            InvalidOperationException or ArgumentException or InvalidDataException or System.Text.Json.JsonException or TimeoutException or OperationCanceledException)
+        {
+            if (!closed) MessageBox.Show(this, error.Message, "Couldn’t save the page", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private async void SavePdf()
     {
         var target = peek ?? ActivePage;
@@ -1118,6 +1151,54 @@ internal sealed partial class BrowserWindow
 
 internal sealed partial class TabPage
 {
+    internal bool CanSaveArchive => !disposed && Core != null && !Loading && committedDocument == currentNavigationId &&
+        Source?.Scheme is "http" or "https" or "file";
+
+    // Capture the document identity before the picker opens. Selecting another
+    // tab is fine, but a reload of this same URL must not replace the request.
+    internal Func<string, Task<bool>> ArchiveWriter()
+    {
+        var navigation = committedDocument;
+        var core = Core;
+        var url = Source;
+        bool Current() => CanSaveArchive && navigation == committedDocument && Core == core && Source == url;
+        return async path =>
+        {
+            if (!Current() || core == null || !Path.GetExtension(path).Equals(".mhtml", StringComparison.OrdinalIgnoreCase))
+                return false;
+            var raw = await core.CallDevToolsProtocolMethodAsync("Page.captureSnapshot", """{"format":"mhtml"}""")
+                .WaitAsync(TimeSpan.FromSeconds(60));
+            if (!Current()) return false;
+            var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, $".search-{Guid.NewGuid():N}.tmp");
+            var owned = false;
+            try
+            {
+                // Both the MIME payload and its JSON wrapper can be large.
+                await Task.Run(() =>
+                {
+                    using var response = System.Text.Json.JsonDocument.Parse(raw);
+                    if (!response.RootElement.TryGetProperty("data", out var data) || data.GetString() is not { Length: > 0 } text)
+                        throw new InvalidDataException("The page did not return a web archive.");
+                    using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        owned = true;
+                        using var writer = new StreamWriter(file, new System.Text.UTF8Encoding(false));
+                        writer.Write(text);
+                    }
+                    DownloadMark.Apply(temporary);
+                });
+                if (!Current()) return false;
+                File.Move(temporary, path, overwrite: true);
+                owned = false;
+                return true;
+            }
+            finally
+            {
+                if (owned) File.Delete(temporary);
+            }
+        };
+    }
+
     internal async Task ReloadForNavigation(bool fromOrigin)
     {
         if (Core is not { } core) await StartAsync();

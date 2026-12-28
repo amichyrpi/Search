@@ -1,6 +1,23 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Search.Core;
+
+public sealed record ExtensionAction(string Title, string Badge, string? Popup, bool Enabled)
+{
+    public static ExtensionAction? Read(string id, string title, string badge, string popup, bool enabled = true)
+    {
+        if (title.Length > 512 || badge.Length > 128 || popup.Length > 4096) return null;
+        if (popup.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!Uri.TryCreate(popup, UriKind.Absolute, out var address) || !ExtensionEntry.Owns(id, address))
+                return null;
+            popup = address.PathAndQuery + address.Fragment;
+        }
+        if (popup != "" && ExtensionEntry.Page(id, popup) == null) return null;
+        return new(Address.Clean(title), Address.Clean(badge), popup == "" ? null : popup, enabled);
+    }
+}
 
 public sealed partial record ExtensionEntry(string Name, string? Popup, string? Panel, string? Options)
 {
@@ -13,6 +30,11 @@ public sealed partial record ExtensionEntry(string Name, string? Popup, string? 
     public bool Enabled { get; set; } = true;
     public string? Version { get; init; }
     public string? ActionTitle { get; init; }
+    // Both the title and popup can change during a worker's lifetime. Keep
+    // those values separate from the installed manifest and out of backups.
+    [JsonIgnore] public ExtensionAction? LiveAction { get; set; }
+    [JsonIgnore] public string? ActionPopup => LiveAction == null ? Popup : LiveAction.Popup;
+    [JsonIgnore] public string? ActionLabel => LiveAction?.Title ?? ActionTitle;
     public PopupSize? Size { get; set; }
 
     public static ExtensionEntry Read(string title, string manifest)

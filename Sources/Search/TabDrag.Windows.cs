@@ -20,8 +20,9 @@ internal sealed partial class BrowserWindow
         finally { activeGroupDrag = null; }
     }
 
-    private void AttachTabListDrop(ScrollViewer list, bool horizontal)
+    private void AttachTabListDrop(ScrollViewer list, bool horizontal, TabRunPanel run)
     {
+        (string Token, Point Point, RowDestination Destination)? pending = null;
         list.AllowDrop = true;
         list.PreviewDragOver += (_, args) => Receive(args, commit: false);
         list.PreviewDrop += (_, args) => Receive(args, commit: true);
@@ -53,6 +54,26 @@ internal sealed partial class BrowserWindow
                 {
                     DrawChrome();
                     app.Dirty();
+                }
+                return;
+            }
+
+            var previous = pending;
+            pending = null;
+            if (args.OriginalSource == run && DraggedTab(args) is { } moving && activeTabDrag is { } carry)
+            {
+                var point = args.GetPosition(run);
+                var destination = commit && previous is { } shown && shown.Token == carry.Token && shown.Point == point
+                    ? shown.Destination : GroupGapAt(run, point, moving)?.Destination;
+                if (destination == null) return;
+                args.Handled = true;
+                args.Effects = args.AllowedEffects & DragDropEffects.Move;
+                if (!commit) pending = (carry.Token, point, destination.Value);
+                else if (args.Effects != DragDropEffects.None)
+                {
+                    if (!browser.PlaceTab(moving, destination.Value))
+                        args.Effects = DragDropEffects.None;
+                    else { DrawChrome(); app.Dirty(); }
                 }
                 return;
             }
@@ -232,12 +253,41 @@ internal sealed partial class BrowserWindow
         return null;
     }
 
+    // Resolve only the exposed spaces between rows. A direct hit on a
+    // button retains the usual reorder, split and pin behavior.
+    private (RowDestination Destination, TabInsertion Line)? GroupGapAt(TabRunPanel run, Point point, Tab moving)
+    {
+        if (run.Bands.Count == 0 || moving.IsPin || !new Rect(run.RenderSize).Contains(point)) return null;
+        var axis = top ? point.X : point.Y;
+        var first = run.BandBounds(run.Bands[0]);
+        if (axis < (top ? first.Left : first.Top)) return null;
+        var frames = new List<RowFrame>();
+        foreach (var band in run.Bands)
+        {
+            var bounds = run.BandBounds(band);
+            var title = band.Heading;
+            frames.Add(new(band.Group.Id, band.Group.Id, new(bounds.Left, bounds.Top,
+                top ? title.ActualWidth : bounds.Width, top ? bounds.Height : title.ActualHeight), band.Group.Collapsed));
+        }
+        foreach (var tab in browser.Space.Tabs)
+        {
+            if (tab.IsPin || !shortcutRows.TryGetValue(tab.Id, out var row) || !run.IsAncestorOf(row)) continue;
+            var start = row.TranslatePoint(new Point(), run);
+            frames.Add(new(tab.Id, tab.GroupId, new(start.X, start.Y, row.ActualWidth, row.ActualHeight)));
+        }
+        var resolved = RowPlacement.Resolve(frames, moving.Id, point.X, point.Y, !top, icons ? 0 : 14);
+        if (resolved is not { } place || moving.Private && place.Destination.Group != null ||
+            !shortcutRows.TryGetValue(place.Line, out var line)) return null;
+        return (place.Destination, new(line, place.After, top));
+    }
+
     private readonly record struct TabInsertion(FrameworkElement Row, bool After, bool Across);
 
     private TabInsertion? TabInsertionAt(Tab moving, TabDropPoint at, bool transfers)
     {
         var screen = new Point(at.X, at.Y);
         if (!IsLoaded || InputHitTest(PointFromScreen(screen)) is not Visual hit) return null;
+        if (!transfers && hit is TabRunPanel run) return GroupGapAt(run, run.PointFromScreen(screen), moving)?.Line;
         if (TabRowAt(hit, screen) is { } location)
         {
             var (target, row, after) = location;

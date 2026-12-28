@@ -61,9 +61,9 @@ public static partial class AddressCommands
 
     public static IEnumerable<KeyValuePair<string, ExtensionEntry>> Extensions(string input,
         IEnumerable<KeyValuePair<string, ExtensionEntry>> entries, int limit = 3, bool includeDisabled = false) =>
-        Matches(input, entries.Where(item => (includeDisabled || item.Value.Enabled) &&
-            (ExtensionEntry.Page(item.Key, item.Value.Popup) != null || ExtensionEntry.Page(item.Key, item.Value.Panel) != null)),
-            item => item.Value.Name, item => item.Value.ActionTitle ?? "", 2, limit);
+        Matches(input, entries.Where(item => (includeDisabled || item.Value.Enabled) && item.Value.LiveAction?.Enabled != false &&
+            (ExtensionEntry.Page(item.Key, item.Value.ActionPopup) != null || ExtensionEntry.Page(item.Key, item.Value.Panel) != null)),
+            item => item.Value.Name, item => item.Value.ActionLabel ?? "", 2, limit);
 
     private static IEnumerable<T> Matches<T>(string input, IEnumerable<T> candidates,
         Func<T, string> title, Func<T, string> extra, int minimum, int limit)

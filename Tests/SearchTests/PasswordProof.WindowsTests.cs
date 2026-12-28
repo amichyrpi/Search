@@ -92,6 +92,12 @@ internal static partial class SmokeTest
                     $"Search rejects {path} without filling fields (result {rejected}, empty {empty}).");
             }
 
+            await Open(page, origin, "/masked-code");
+            var beforeCode = protection.SecretReads;
+            await page.Execute("document.getElementById('password').setAttribute('aria-label', 'SMS code')");
+            Check(await Fill(page) == SavedLoginFillResult.FieldsChanged && protection.SecretReads == beforeCode &&
+                await page.Execute(clear) == "true", "Even a masked SMS code marked current-password cannot receive a saved login.");
+
             await Open(page, origin, "/occupied");
             var reads = protection.SecretReads;
             Check(await Fill(page) == SavedLoginFillResult.FieldsChanged && protection.SecretReads == reads &&

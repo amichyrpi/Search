@@ -53,6 +53,10 @@ internal static partial class SmokeTest
                 front.Pinned = false;
                 front.LetGo = null;
             }
+            await page.CaptureBrowserPreview().WaitAsync(token);
+            var preview = page.PreviewImage ?? throw new InvalidOperationException("The tab should have a preview before suspension.");
+            Check(KeptPicture.Store(app.DataPath, preview, isPrivate: true) == null,
+                "A private tab cannot create a disk preview.");
             var command = window.Shortcuts.Single(item => item.Id == sleepCommand);
             Check(command.Title == "Put Tab to Sleep" && command.Key == Key.None && command.Default == "",
                 "Put Tab to Sleep starts without a shortcut.");
@@ -63,8 +67,12 @@ internal static partial class SmokeTest
             Check(window.Active == before && space.Tabs.Contains(front),
                 "The shortcut leaves the front page for the previous one and keeps its tab row.");
             Check(await window.TabMemory(front) == null && core.IsSuspended, "Hover cannot wake a sleeping page.");
+            var file = await Poll(() => page.SleepingPreviewFile, token, "The sleeping tab did not release its preview to disk.");
+            Check(File.Exists(file) && page.PreviewImage is { PixelWidth: > 0 } && core.IsSuspended,
+                "A preview can be read from its file without waking WebView2.");
             window.Select(front);
             await Idle(window, token);
+            Check(page.SleepingPreviewFile == null && !File.Exists(file), "Waking discards the temporary file.");
             Check(!core.IsSuspended && await page.Execute("""
                 document.getElementById('box').scrollTop === 188 && sessionStorage.getItem('testSleep') === 'kept'
                 """) == "true", "Waking preserved the live document, inner scroll position and session state.");

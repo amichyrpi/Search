@@ -369,6 +369,7 @@ internal sealed partial class TabPage
             {
                 PutAwayPlayer();
                 app.ForgetMediaKeys(this);
+                _ = ParkPreview();
             }
             owner.PageChanged(this);
             return true;
@@ -401,6 +402,7 @@ internal sealed partial class TabPage
         catch (Exception error) when (IsSleepRuntimeError(error)) { return false; }
 
         Tab.Suspended = false;
+        ReleaseSleepingPreview();
         wakeForActivity = false;
         // Showing the controller can resume it before this handler runs.
         if (notice.Text == WakeFailure) notice.Visibility = Visibility.Collapsed;
