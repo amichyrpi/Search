@@ -100,7 +100,8 @@ public sealed class DeveloperPerformanceTests
         Assert.Equal(5, profile.Duration);
         Assert.Collection(profile.Events,
             caller => Assert.Equal(new DeveloperPerformanceEvent("JavaScriptFrame", "caller", 1, 4), caller),
-            leaf => Assert.Equal(new DeveloperPerformanceEvent("JavaScriptFrame", "leaf", 1, 2, "https://fixture.test/a.js:4", 1), leaf));
+            leaf => Assert.Equal(new DeveloperPerformanceEvent("JavaScriptFrame", "leaf", 1, 2, "https://fixture.test/a.js:4", 1)
+                { Source = new("https://fixture.test/a.js", 4, null) }, leaf));
         Assert.Contains(new DeveloperPerformanceProfile.Activity("caller", 2, 4, 1), profile.Activities(true));
         Assert.Contains(new DeveloperPerformanceProfile.Activity("caller › leaf", 2, 2, 1), profile.Activities(false));
         Assert.Contains(new DeveloperPerformanceProfile.Activity("caller", 1, 2, 1),

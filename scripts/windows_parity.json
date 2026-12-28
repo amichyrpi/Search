@@ -958,7 +958,7 @@
     ],
     "Tests/SearchTests/IconColumnTests.swift": [
       "Partial",
-      "IconCloseTests.cs exercises middle and corner placement, dwell and background closure with the Windows controls. Split tiles and pointer drag cases remain."
+      "IconCloseTests.cs and IconColumnTests.WindowsTests.cs cover corner vs middle, dwell, tooltips, 32-point centered split tiles, and closing only the focused split member. Physical tile reordering remains unverified."
     ],
     "Tests/SearchTests/NarrowStripTests.swift": [
       "Verified",
@@ -1281,8 +1281,8 @@
       "TabShortcutHintTests.cs and SpaceShortcutHintTests.cs cover persisted settings, numbering, modifier changes, selected destinations and folded groups. Physical key delivery and foreground changes need verification."
     ],
     "Tests/SearchTests/SpaceShortcutHintTests.swift": [
-      "Partial",
-      "SpaceShortcutHintTests.cs checks order and exchanging modifiers between spaces and tabs. The carried-name and all positioning assertions remain."
+      "Verified",
+      "SpaceShortcutHintTests.cs and WindowsSpacesSmoke.cs exercise both modifier orders, rendered digit and restored dot, reordered workspaces, and carried-name bounds beyond the full left and right icon strips."
     ],
     "Tests/SearchTests/TabSwitcherTests.swift": [
       "Partial",
@@ -2630,7 +2630,7 @@
     ],
     "Tests/SearchTests/NarrowColumnTests.swift": [
       "Partial",
-      "IconCloseTests.cs, SideBar.WindowsTests.cs and FullScreenHelm.WindowsTests.cs cover alignment, spacing, live width changes, reuse and animated redistribution. A continuous inset sweep and long-title measurements remain."
+      "NarrowColumnTests.WindowsTests.cs, SideBar.WindowsTests.cs and FullScreenHelm.WindowsTests.cs measure insets, clipped title end, caption separation and footer bounds across 64 resize states. Windows uses its own caption dimensions. Concurrent smoke under load once observed unsettled caption positions."
     ],
     "Tests/SearchTests/BackupsWipeStrayTests.swift": [
       "Verified",
@@ -2870,7 +2870,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourceMaps.swift": [
       "Partial",
-      "DeveloperSourcesGrouping.cs and DeveloperSources.WindowsTests.cs cover embedded originals. External maps and full mapping table decoding still need implementation."
+      "DeveloperSourcesGrouping.cs and DeveloperSources.WindowsTests.cs decode embedded and same-origin fetched maps with 5,000 originals, validate malformed offsets and bound the mapping index. One concurrent inline load failed. Both passed in isolation, with dispatcher stalls remaining."
     ],
     "Tests/SearchTests/CloseClickTests.swift": [
       "Verified",
@@ -3191,6 +3191,22 @@
     "Sources/DevToolsFull/DeveloperScreenshots.swift": [
       "Partial",
       "Inspector.WindowsTests.cs verifies viewport and full PNGs, a selected DOM node's border box, dragged rectangle, click cancellation, and host filenames. The Windows save picker remains unverified."
+    ],
+    "Tests/SearchTests/SmartZoomTests.swift": [
+      "Partial",
+      "SmartZoomTests.cs and SmartZoom.WindowsTests.cs verify fitting and restoring a local column in a live WebView2 composition control without changing the saved page zoom. Physical gestures and animated transitions remain open."
+    ],
+    "Sources/DevToolsFull/DeveloperSourceLinks.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs verifies opening the mapped original at the sampled Performance frame column. Network initiators support ignored frames. Console and Performance toggles and mapping beyond the bounded index remain open."
+    ],
+    "Sources/Search/PopoverSide.swift": [
+      "Partial",
+      "ExtensionPopup.cs and ExtensionsUI.cs select the anchor monitor work area and turn side cards inward within 52 points of a corner. Windows uses arrowless overlay cards. Other popup types and physical multi-monitor placement remain open."
+    ],
+    "Tests/SearchTests/PopoverSideTests.swift": [
+      "Partial",
+      "ExtensionControlsTests.cs checks four corners, exact button-edge cutoff, a short work area and oversized cards. No physical two-monitor check."
     ]
   },
   "settings": {

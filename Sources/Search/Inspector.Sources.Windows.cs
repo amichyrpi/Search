@@ -49,6 +49,7 @@ internal sealed partial class InspectorView
     };
     private readonly Dictionary<SourceFile, (SourceFile Parent, string? Text)> authored = [];
     private readonly HashSet<SourceFile> scannedScripts = [];
+    private readonly Dictionary<SourceFile, DeveloperSourceLinks> sourceLinks = [];
     private CancellationTokenSource? sourceMapScan;
     private readonly Dictionary<string, Task<Memory<byte>>> largeScripts = new(StringComparer.Ordinal);
     private CoreWebView2? sourceResponseCore;
@@ -297,6 +298,7 @@ internal sealed partial class InspectorView
         SourceMapTransport = null;
         largeScripts.Clear();
         scannedScripts.Clear();
+        sourceLinks.Clear();
         authoredShown = AuthoredPage;
         authoredCharacters = 0;
         CloseConditionEditor();
@@ -339,6 +341,7 @@ internal sealed partial class InspectorView
             sourceFrames = frames.ToArray();
             sourceFiles = files.ToArray();
             var deployed = sourceFiles.ToHashSet();
+            foreach (var file in sourceLinks.Keys.Where(file => !deployed.Contains(file)).ToArray()) sourceLinks.Remove(file);
             foreach (var pair in authored.ToArray())
                 if (!deployed.Contains(pair.Value.Parent)) authored.Remove(pair.Key);
             RenderSourceTree();
@@ -708,22 +711,24 @@ internal sealed partial class InspectorView
                     var transport = script.IsEmpty ? "CDP bytes" : "WebView response";
                     if (script.IsEmpty) script = await ScriptBytes(core, file, token);
                     if (token.IsCancellationRequested || script.IsEmpty) continue;
+                    var links = new DeveloperSourceLinks(Math.Min(100_000, 200_000 - sourceLinks.Values.Sum(map => map.Count)));
                     var originals = await Task.Run(async () =>
                     {
                         if (!script.IsEmpty && DeveloperSourcesGrouping.InlineMapBytes(script) is { IsEmpty: false } decoded)
-                            return DeveloperSourcesGrouping.ReadMap(decoded, file.Url, token: token);
+                            return DeveloperSourcesGrouping.ReadMap(decoded, file.Url, token: token, links: links);
                         if (script.Span.IndexOf("sourceMappingURL="u8) < 0) return null;
                         var source = Encoding.UTF8.GetString(script.Span);
                         if (DeveloperSourcesGrouping.Reference(source) is not { } reference) return null;
                         if (reference.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
-                            return DeveloperSourcesGrouping.ReadMap(DeveloperSourcesGrouping.Decode(reference), file.Url, token: token);
+                            return DeveloperSourcesGrouping.ReadMap(DeveloperSourcesGrouping.Decode(reference), file.Url, token: token, links: links);
                         if (DeveloperSourcesGrouping.ExternalMap(root.Url, file.Url, reference) is not { } address) return null;
                         var bytes = await FetchSourceMap(address, token);
-                        return DeveloperSourcesGrouping.ReadMap(bytes, address.AbsoluteUri, token: token);
+                        return DeveloperSourcesGrouping.ReadMap(bytes, address.AbsoluteUri, token: token, links: links);
                     }, token);
                     if (originals is not { Count: > 0 } || !CurrentDocument(document) || token.IsCancellationRequested ||
                         !sourceFiles.Contains(file)) continue;
                     SourceMapTransport = transport;
+                    if (links.Count > 0) sourceLinks[file] = links;
                     var urls = AllSources.Select(source => source.Url).ToHashSet(StringComparer.Ordinal);
                     var previous = authored.Count;
                     foreach (var original in originals)
@@ -737,6 +742,7 @@ internal sealed partial class InspectorView
                         authored.Add(new SourceFile(file.FrameId, file.Loader, original.Url, language), (file, content));
                     }
                     if (authored.Count != previous) RenderSourceTree();
+                    UpdatePerformanceSourceLink();
                 }
                 catch (Exception error) when (InspectorProtocol.Unavailable(error) ||
                     error is HttpRequestException or IOException or FormatException or InvalidDataException or OperationCanceledException)

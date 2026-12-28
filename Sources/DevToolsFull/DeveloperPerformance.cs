@@ -18,6 +18,7 @@ public sealed partial class Preferences
 public sealed record DeveloperPerformanceEvent(string Type, string Title, double Start, double Duration,
     string Detail = "", int Depth = 0, double? HeapBytes = null)
 {
+    public DeveloperSourceLocation? Source { get; init; }
     public double End => Start + Duration;
     public string Category => Type switch
     {
@@ -364,7 +365,7 @@ public sealed class DeveloperPerformanceProfile
     public static List<DeveloperPerformanceEvent> Samples(JsonElement profile)
     {
         var result = new List<DeveloperPerformanceEvent>();
-        var functions = new Dictionary<int, (string Name, string Detail)>();
+        var functions = new Dictionary<int, (string Name, string Detail, DeveloperSourceLocation? Source)>();
         var parents = new Dictionary<int, int>();
         if (!profile.TryGetProperty("nodes", out var nodes) || !profile.TryGetProperty("samples", out var samples) ||
             !profile.TryGetProperty("timeDeltas", out var deltas)) return result;
@@ -375,7 +376,8 @@ public sealed class DeveloperPerformanceProfile
             var url = Url(Text(frame, "url"));
             var line = Number(frame, "lineNumber", -1);
             functions[id] = (Text(frame, "functionName") is { Length: > 0 } name ? name : "(anonymous)",
-                url != "" && line >= 0 ? $"{url}:{line + 1}" : url);
+                url != "" && line >= 0 ? $"{url}:{line + 1}" : url,
+                DeveloperSourceLocation.FromEvent("JavaScriptFrame", frame, zeroBased: true));
             if (node.TryGetProperty("children", out var children))
                 foreach (var child in children.EnumerateArray()) parents[child.GetInt32()] = id;
         }
@@ -410,7 +412,7 @@ public sealed class DeveloperPerformanceProfile
             {
                 var frame = functions[stack[depth]];
                 active.Add((stack[depth], result.Count));
-                result.Add(new("JavaScriptFrame", frame.Name, elapsed, finish - elapsed, frame.Detail, depth));
+                result.Add(new("JavaScriptFrame", frame.Name, elapsed, finish - elapsed, frame.Detail, depth) { Source = frame.Source });
             }
         }
         return result;

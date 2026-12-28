@@ -572,10 +572,7 @@ internal sealed partial class BrowserWindow
         {
             if (card.Parent != overlay) { root.LayoutUpdated -= Place; return; }
             const double frame = 16;
-            card.Width = Math.Min(size?.Width + frame ?? width, Math.Max(1, root.ActualWidth - 10));
-            card.MaxHeight = Math.Max(1, root.ActualHeight - 10);
-            if (size != null) content.Height = Math.Clamp(size.Height, 0, Math.Max(0, card.MaxHeight - frame));
-            var height = size == null ? Math.Min(card.ActualHeight, card.MaxHeight) : content.Height + frame;
+            var room = new Rect(root.RenderSize);
             ExtensionCell? cell = null;
             var edge = ExtensionCardEdge.Below;
             // Address commands have no clicked button. Resolve pins in this window
@@ -585,7 +582,9 @@ internal sealed partial class BrowserWindow
             if (live?.IsDescendantOf(root) == true)
             {
                 var at = live.TranslatePoint(new Point(), root);
-                cell = new(at.X, at.Y, live.ActualWidth, live.ActualHeight);
+                if (live.IsVisible && PresentationSource.FromVisual(live) != null &&
+                    SiteCardWorkArea(live) is { Width: > 10, Height: > 10 } visible) room = visible;
+                cell = new(at.X - room.X, at.Y - room.Y, live.ActualWidth, live.ActualHeight);
                 for (DependencyObject? parent = live; parent != root && parent != null; parent = VisualTreeHelper.GetParent(parent))
                     if (AutomationProperties.GetAutomationId(parent) == "SidebarFooter")
                     {
@@ -593,8 +592,12 @@ internal sealed partial class BrowserWindow
                         break;
                     }
             }
-            var (x, y) = ExtensionCardPlacement.At(root.ActualWidth, root.ActualHeight, card.Width, height, cell, edge);
-            card.Margin = new Thickness(x, y, 0, 0);
+            card.Width = Math.Min(size?.Width + frame ?? width, Math.Max(1, room.Width - 10));
+            card.MaxHeight = Math.Max(1, room.Height - 10);
+            if (size != null) content.Height = Math.Clamp(size.Height, 0, Math.Max(0, card.MaxHeight - frame));
+            var height = size == null ? Math.Min(card.ActualHeight, card.MaxHeight) : content.Height + frame;
+            var (x, y) = ExtensionCardPlacement.At(room.Width, room.Height, card.Width, height, cell, edge);
+            card.Margin = new Thickness(room.X + x, room.Y + y, 0, 0);
         }
     }
 }

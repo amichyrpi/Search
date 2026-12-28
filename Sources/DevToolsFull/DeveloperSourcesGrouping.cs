@@ -14,7 +14,7 @@ public static class DeveloperSourcesGrouping
     public const int MapByteLimit = 64 << 20;
     public const int OriginalLimit = 10_000;
     private const int SegmentLimit = 4_000_000;
-    public sealed record Original(string Url, string? Content);
+    public sealed record Original(string Url, string? Content, bool Ignored = false);
     public readonly record struct Position(int Line, int Column, int Source, int OriginalLine, int OriginalColumn);
 
     public static List<Original> InlineSources(string text, string scriptUrl)
@@ -97,7 +97,7 @@ public static class DeveloperSourcesGrouping
     }
 
     public static List<Original> ReadMap(ReadOnlyMemory<byte> data, string address,
-        Action<Position>? collect = null, CancellationToken token = default)
+        Action<Position>? collect = null, CancellationToken token = default, DeveloperSourceLinks? links = null)
     {
         if (data.Length > MapByteLimit || !Uri.TryCreate(address, UriKind.Absolute, out var baseUrl))
             throw new InvalidDataException("Source map exceeds the limit or has no base address.");
@@ -111,6 +111,7 @@ public static class DeveloperSourcesGrouping
         var sectionBudget = 4096;
         var urlBudget = 4 << 20;
         Add(document.RootElement, 0, 0, 0);
+        links?.Finish(originals);
         return originals;
 
         void Add(JsonElement map, int line, int column, int depth)
@@ -164,12 +165,24 @@ public static class DeveloperSourcesGrouping
                         indices[url] = index = originals.Count;
                         originals.Add(new(url, content));
                     }
-                    else if (originals[index].Content == null && content != null) originals[index] = new(url, content);
+                    else if (originals[index].Content == null && content != null)
+                        originals[index] = originals[index] with { Content = content };
                     local[i] = index;
                 }
             }
+            var ignore = map.Field("ignoreList");
+            if (ignore.ValueKind != JsonValueKind.Array) ignore = map.Field("x_google_ignoreList");
+            if (ignore.ValueKind == JsonValueKind.Array)
+                foreach (var member in ignore.EnumerateArray().Take(OriginalLimit))
+                    if (member.ValueKind == JsonValueKind.Number && member.TryGetInt32(out var id) &&
+                        id >= 0 && id < local.Length && local[id] >= 0)
+                        originals[local[id]] = originals[local[id]] with { Ignored = true };
             if (map.Text("mappings") is { } mappings)
-                ReadMappings(mappings, line, column, local, collect, ref remaining, token);
+            {
+                Action<Position>? sink = collect;
+                if (links != null && links.Accepts(mappings.Length)) sink = links.Add;
+                ReadMappings(mappings, line, column, local, sink, ref remaining, token);
+            }
         }
     }
 
@@ -238,4 +251,113 @@ public static class DeveloperSourcesGrouping
             value = 0;
         }
     }
+}
+
+public sealed record DeveloperSourceLocation(string Url, int? Line, int? Column, bool Ignored = false)
+{
+    public static bool HasSource(string? url) => !string.IsNullOrWhiteSpace(url) && url is not ("[native code]" or "undefined");
+
+    public static DeveloperSourceLocation? FromEvent(string type, JsonElement data, bool zeroBased = false)
+    {
+        if (type is not ("FunctionCall" or "EvaluateScript" or "JavaScriptFrame")) return null;
+        var call = type == "FunctionCall";
+        var address = (call ? data.Text("scriptName") : null) ?? data.Text("url");
+        if (!HasSource(address)) return null;
+        int? Coordinate(string key, string alternate)
+        {
+            var field = call && data.Field(alternate).ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+                ? data.Field(alternate) : data.Field(key);
+            if (field.ValueKind is not (JsonValueKind.Number or JsonValueKind.String) ||
+                !int.TryParse(field.ToString(), out var number)) return null;
+            return zeroBased ? number is >= 0 and < int.MaxValue ? number + 1 : null : number > 0 ? number : null;
+        }
+        var url = DeveloperPerformanceProfile.Url(address!);
+        if (url.Length == 0 && address!.Length <= 512 && !address.Contains(':') && !address.Contains('/') &&
+            !address.Contains('\\') && !address.Contains('?') && !address.Contains('#')) url = address;
+        return url.Length == 0 ? null : new(url, Coordinate("lineNumber", "scriptLine"), Coordinate("columnNumber", "scriptColumn"));
+    }
+}
+
+public sealed class DeveloperSourceLinks(int limit = 100_000)
+{
+    private readonly List<DeveloperSourcesGrouping.Position> pending = [];
+    private DeveloperSourcesGrouping.Position[] positions = [];
+    private IReadOnlyList<DeveloperSourcesGrouping.Original> sources = [];
+    private bool exceeded;
+    public int Count => positions.Length;
+
+    internal bool Accepts(int length)
+    {
+        if (length > 1_000_000 || limit <= 0) exceeded = true;
+        return !exceeded;
+    }
+
+    internal void Add(DeveloperSourcesGrouping.Position item)
+    {
+        if (pending.Count >= limit) exceeded = true;
+        if (!exceeded) pending.Add(item);
+    }
+
+    internal void Finish(IReadOnlyList<DeveloperSourcesGrouping.Original> originals)
+    {
+        if (!exceeded)
+        {
+            positions = pending.OrderBy(item => item.Line).ThenBy(item => item.Column).ToArray();
+            sources = originals;
+        }
+        pending.Clear();
+        pending.TrimExcess();
+    }
+
+    // Both ends of the UI link are one-based. A position before the first
+    // segment uses that segment only when it belongs to the same line.
+    public DeveloperSourceLocation Linked(DeveloperSourceLocation generated)
+    {
+        if (generated.Line is not > 0 || positions.Length == 0) return generated;
+        var line = generated.Line.Value - 1;
+        var column = Math.Max(1, generated.Column ?? 1) - 1;
+        int low = 0, high = positions.Length;
+        while (low < high)
+        {
+            var middle = (low + high) / 2;
+            var item = positions[middle];
+            if (item.Line < line || item.Line == line && item.Column <= column) low = middle + 1;
+            else high = middle;
+        }
+        var index = low > 0 && positions[low - 1].Line == line ? low - 1 : low;
+        if (index >= positions.Length || positions[index].Line != line) return generated;
+        var hit = positions[index];
+        if (hit.Source < 0 || hit.Source >= sources.Count ||
+            hit.OriginalLine == int.MaxValue || hit.OriginalColumn == int.MaxValue) return generated;
+        var original = sources[hit.Source];
+        return original.Content == null ? generated with { Ignored = original.Ignored } :
+            new(original.Url, hit.OriginalLine + 1, hit.OriginalColumn + 1, original.Ignored);
+    }
+}
+
+public static class DeveloperIgnoredFrames
+{
+    public static (IReadOnlyList<T> Frames, int Hidden) Filter<T>(IReadOnlyList<T> frames,
+        Func<T, bool> ignored, Func<T, bool>? boundary = null)
+    {
+        var shown = new List<T>();
+        var pending = -1;
+        var hidden = 0;
+        for (var index = 0; index < frames.Count; index++)
+        {
+            if (boundary?.Invoke(frames[index]) == true)
+            {
+                if (shown.Count > 0) pending = index;
+                continue;
+            }
+            if (ignored(frames[index])) { hidden++; continue; }
+            if (pending != -1) shown.Add(frames[pending]);
+            pending = -1;
+            shown.Add(frames[index]);
+        }
+        return shown.Count > 0 && hidden > 0 ? (shown, hidden) : (frames, 0);
+    }
+
+    public static string ToggleTitle(int count, bool showing) => showing ? "Show less" :
+        count == 1 ? "Show 1 more frame" : $"Show {count} more frames";
 }

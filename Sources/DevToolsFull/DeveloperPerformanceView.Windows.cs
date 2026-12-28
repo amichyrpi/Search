@@ -35,6 +35,7 @@ internal sealed partial class InspectorView
     private readonly TextBlock performanceCount = Design.Text("", "Muted", 11);
     private readonly TextBlock performanceStatus = Design.Text("", "Muted", 12);
     private readonly TextBlock performanceDetail = Design.Text("", "Ink", 12);
+    private Button performanceSource = null!;
     private readonly ListBox performanceList = new();
     private readonly StackPanel performanceCrumbs = new() { Orientation = Orientation.Horizontal };
     private readonly DispatcherTimer performanceTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
@@ -143,9 +144,20 @@ internal sealed partial class InspectorView
         {
             label.TextTrimming = TextTrimming.CharacterEllipsis;
             label.Margin = new Thickness(4, 3, 4, 3);
-            DockPanel.SetDock(label, label == performanceStatus ? Dock.Top : Dock.Bottom);
-            performancePane.Children.Add(label);
         }
+        DockPanel.SetDock(performanceStatus, Dock.Top);
+        performancePane.Children.Add(performanceStatus);
+        var eventDetails = new DockPanel();
+        DockPanel.SetDock(eventDetails, Dock.Bottom);
+        performanceSource = Design.Button("Open source", "Open selected event in Sources", () => _ = RevealPerformanceSource());
+        performanceSource.Visibility = Visibility.Collapsed;
+        performanceSource.Cursor = Cursors.Hand;
+        performanceSource.MaxWidth = 240;
+        AutomationProperties.SetAutomationId(performanceSource, "WebInspectorPerformanceSource");
+        DockPanel.SetDock(performanceSource, Dock.Right);
+        eventDetails.Children.Add(performanceSource);
+        eventDetails.Children.Add(performanceDetail);
+        performancePane.Children.Add(eventDetails);
         AutomationProperties.SetAutomationId(performanceStatus, "WebInspectorPerformanceStatus");
         AutomationProperties.SetAutomationId(performanceDetail, "WebInspectorPerformanceDetail");
         AutomationProperties.SetAutomationId(performanceFilmstrip, "WebInspectorPerformanceFilmstrip");
@@ -182,6 +194,7 @@ internal sealed partial class InspectorView
                 ? $"{item.Category} · {item.Type} · {item.Activity} · {item.Start:N2}–{item.End:N2} ms"
                 : performanceList.SelectedItem?.ToString() ?? "";
             performanceDetail.ToolTip = performanceDetail.Text = text;
+            UpdatePerformanceSourceLink();
             UpdateAnnotationControls();
             RedrawPerformance();
         };
@@ -207,6 +220,32 @@ internal sealed partial class InspectorView
     }
 
     private void PerformanceMessage(string text) => performanceStatus.ToolTip = performanceStatus.Text = text;
+
+    private void UpdatePerformanceSourceLink()
+    {
+        if (performanceList.SelectedItem is not DeveloperPerformanceEvent { Source: { } source })
+        {
+            performanceSource.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var linked = LinkedSource(source, sanitized: true)?.Location ?? source;
+        var suffix = linked.Line == null ? "" : ":" + linked.Line;
+        var caption = SourceName(linked.Url) + suffix;
+        var label = Design.Text(caption, "InspectorAccent", 12);
+        label.TextDecorations = TextDecorations.Underline;
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        performanceSource.Content = label;
+        performanceSource.ToolTip = $"Open {linked.Url}{suffix} in Sources";
+        AutomationProperties.SetName(performanceSource, "Open " + caption + " in Sources");
+        performanceSource.Visibility = Visibility.Visible;
+    }
+
+    private async Task RevealPerformanceSource()
+    {
+        if (performanceList.SelectedItem is not DeveloperPerformanceEvent { Source: { } location }) return;
+        if (!await OpenLinkedSource(location, InspectorTool.Performance) && !dead && tool == InspectorTool.Performance)
+            performanceDetail.Text = "Source unavailable in the current document.";
+    }
 
     private static string FrameSummary(int count) => count == 1 ? "1 screenshot" : $"{count} screenshots";
 

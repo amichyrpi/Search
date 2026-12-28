@@ -700,6 +700,7 @@ internal sealed partial class BrowserWindow
             ApplySpacePress(button);
             AddSpaceConversionMenu(button, space);
             shortcutSpaces[space.Id] = button;
+            int? shortcut = null;
             button.Margin = vertical ? new Thickness(0, 2, 0, 0) : new Thickness(1, 0, 1, 0);
             SizeSpaceButton(button, vertical ? 26 : dot ? 14 : size, vertical && dot ? 14 : 26);
             if (current)
@@ -719,6 +720,7 @@ internal sealed partial class BrowserWindow
             button.MouseEnter += (_, _) => { hovering = true; Face(); };
             button.MouseLeave += (_, _) => { hovering = false; Face(); };
             button.IsKeyboardFocusedChanged += (_, _) => Face();
+            spaceFaces[space.Id] = number => { shortcut = number; Face(); };
             Face();
             faces.Add(holding =>
             {
@@ -738,6 +740,14 @@ internal sealed partial class BrowserWindow
 
             void Face()
             {
+                if (shortcut is int number)
+                {
+                    var digit = Design.Text(number.ToString(), "Ink", 11);
+                    digit.FontWeight = FontWeights.Medium;
+                    Typography.SetNumeralAlignment(digit, FontNumeralAlignment.Tabular);
+                    button.Content = digit;
+                    return;
+                }
                 var highlighted = hovering || button.IsKeyboardFocused || carried;
                 var ink = current ? "Ink" : arc ? highlighted ? "SpaceHoverText" : "SpaceRestText" : highlighted ? "Ink" : "Muted";
                 if (dot) ink = highlighted ? "Ink" : "Muted";

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows.Automation;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
@@ -17,11 +18,21 @@ internal sealed partial class TabPage
 
     private void ObserveZoom(CoreWebView2 core)
     {
+        container.ClipToBounds = true;
+        control.SizeChanged += (_, _) => ClearSmartZoom();
+        control.IsVisibleChanged += (_, _) => ClearSmartZoom();
+        control.PreviewMouseDown += (_, args) =>
+        {
+            if (!SmartClick(args.ChangedButton, args.ClickCount, Keyboard.Modifiers)) return;
+            args.Handled = true;
+            _ = SmartZoom(args.GetPosition(control));
+        };
         core.SourceChanged += (_, args) =>
         {
             if (disposed || !args.IsNewDocument) return;
             // Host-applied WebView2 zoom carries over to the next navigation.
             // Replace it as soon as the new document commits, including redirects.
+            ClearSmartZoom();
             zoomApplied = false;
             Tab.Zoom = null;
             SetZoom();
@@ -29,9 +40,98 @@ internal sealed partial class TabPage
         control.ZoomFactorChanged += (_, _) =>
         {
             if (disposed || Core == null) return;
+            ClearSmartZoom();
             if (Tab.Zoom != null) Tab.Zoom = control.ZoomFactor;
             if (zoomControls?.TryGetTarget(out var controls) == true) controls.Refresh();
         };
+    }
+
+    internal static bool SmartClick(MouseButton button, int clicks, ModifierKeys modifiers) =>
+        button == MouseButton.Left && clicks == 2 && modifiers == (ModifierKeys.Control | ModifierKeys.Alt);
+
+    private bool smartZooming;
+
+    private void ClearSmartZoom()
+    {
+        if (smartTransform == null) return;
+        control.ClearValue(UIElement.RenderTransformProperty);
+        smartTransform = null;
+    }
+
+    private MatrixTransform? smartTransform;
+
+    internal async Task<bool> SmartZoom(Point point)
+    {
+        if (smartZooming || !control.IsVisible || Core is not { Settings.IsPinchZoomEnabled: true } core ||
+            Loading || !new Rect(control.RenderSize).Contains(point)) return false;
+        if (smartTransform != null)
+        {
+            ClearSmartZoom();
+            return true;
+        }
+        var navigation = currentNavigationId;
+        var size = control.RenderSize;
+        var zoom = PageScale;
+        bool Current() => Core == core && navigation == currentNavigationId && control.IsVisible &&
+            size == control.RenderSize && zoom == PageScale;
+        smartZooming = true;
+        try
+        {
+            var x = point.X / zoom;
+            var y = point.Y / zoom;
+            using var tree = await Call("Page.getFrameTree", new { });
+            if (!Current()) return false;
+            var frameId = tree.RootElement.GetProperty("frameTree").GetProperty("frame").GetProperty("id").GetString();
+            using var world = await Call("Page.createIsolatedWorld", new { frameId, worldName = "Search.SmartZoom" });
+            if (!Current()) return false;
+            var executionContextId = world.RootElement.GetProperty("executionContextId").GetInt32();
+            // Choose the innermost useful column in the renderer's isolated world.
+            using var block = await Call("Runtime.callFunctionOn", new
+            {
+                executionContextId, returnByValue = true, arguments = new[] { new { value = x }, new { value = y } },
+                functionDeclaration = """
+                    function(x,y) {
+                      const v = visualViewport, s = v.scale, width = v.width * s;
+                      const el = document.elementFromPoint(x / s + v.offsetLeft, y / s + v.offsetTop);
+                      if (!el || el.closest('a,button,input,textarea,select,[contenteditable=true]')) return null;
+                      let best;
+                      for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
+                        const r = e.getBoundingClientRect(), d = getComputedStyle(e).display;
+                        if (r.width < 80 || r.height < 16 || d === 'inline' || d === 'contents') continue;
+                        if (!best) best = r;
+                        if (r.width >= Math.max(240, v.width * .2)) { best = r; break; }
+                      }
+                      const r = best || el.getBoundingClientRect();
+                      return [s,width,r.left-v.offsetLeft,r.width,v.pageLeft,v.pageTop];
+                    }
+                    """
+            });
+            if (!Current() || !block.RootElement.GetProperty("result").TryGetProperty("value", out var box) ||
+                box.ValueKind != JsonValueKind.Array || box.GetArrayLength() != 6) return false;
+            var scale = box[0].GetDouble();
+            var width = box[1].GetDouble();
+            var startX = box[4].GetDouble();
+            var startY = box[5].GetDouble();
+            var target = PageZoom.SmartTarget(x, y, scale, width, box[2].GetDouble(), box[3].GetDouble(), startX, startY);
+            if (scale > 1.05)
+            {
+                await ResetPinch(core);
+                return Current();
+            }
+            // Magnify the composition surface without reflowing or saving a site zoom.
+            var ratio = target.Scale;
+            var dx = Math.Clamp((target.X - startX) * zoom * ratio, 0, size.Width * (ratio - 1));
+            var dy = Math.Clamp((target.Y - startY) * zoom * ratio, 0, size.Height * (ratio - 1));
+            smartTransform = new MatrixTransform(ratio, 0, 0, ratio, -dx, -dy);
+            control.RenderTransform = smartTransform;
+            return true;
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or
+            TaskCanceledException or JsonException or KeyNotFoundException or TimeoutException) { return false; }
+        finally { smartZooming = false; }
+
+        async Task<JsonDocument> Call(string method, object args) => JsonDocument.Parse(
+            await core.CallDevToolsProtocolMethodAsync(method, JsonSerializer.Serialize(args)).WaitAsync(TimeSpan.FromSeconds(2)));
     }
 
     internal void SetZoom(double? newValue = null) => ApplyZoom(newValue, reset: false);
@@ -71,6 +171,7 @@ internal sealed partial class TabPage
 
     internal void ResetZoom()
     {
+        ClearSmartZoom();
         ApplyZoom(null, reset: true);
         if (Core is { } core) _ = ResetPinch(core);
     }
@@ -182,7 +283,7 @@ internal sealed partial class WpfSettings
                 Prefs.DefaultZoom = wanted;
                 Changed();
             });
-        controls.ToolTip = "Where every site starts. Ctrl++ and Ctrl+− are kept for each site.";
+        controls.ToolTip = "Where every site starts. Ctrl++ and Ctrl+− are kept for each site. Ctrl+Alt+double-click a column to zoom in or back out.";
         Row("Page zoom", controls);
     }
 }

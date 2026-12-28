@@ -166,6 +166,20 @@ public static class ExtensionCardPlacement
 
         var y = cell.Bottom + gap;
         var x = cell.X;
+        // The Windows card has no arrow. Near a corner, turn it inward when
+        // the 52-point safe attachment would lie beyond the button itself.
+        const double clearance = 52;
+        if (edge != ExtensionCardEdge.Below && windowHeight >= clearance * 2)
+        {
+            var middle = cell.Y + cell.Height / 2;
+            var target = Math.Clamp(middle, clearance, windowHeight - clearance);
+            if (Math.Abs(target - middle) > cell.Height / 2)
+            {
+                var inside = target > middle ? cell.Bottom + gap : cell.Y - height - gap;
+                if (inside >= inset && inside <= maxY)
+                    return (Math.Clamp(cell.X + (cell.Width - width) / 2, inset, maxX), inside);
+            }
+        }
         switch (edge)
         {
             case ExtensionCardEdge.Below:

@@ -125,7 +125,7 @@ public sealed record DeveloperInitiatorFrame(string Function, string Url, int? L
             if (stack.Field("callFrames") is not { ValueKind: JsonValueKind.Array } frames) continue;
             foreach (var frame in frames.EnumerateArray())
             {
-                if (frame.Text("url") is not { Length: > 0 } url || url == "[native code]") continue;
+                if (frame.Text("url") is not { Length: > 0 } url || !DeveloperSourceLocation.HasSource(url)) continue;
                 result.Add(new(frame.Text("functionName") is { Length: > 0 } function ? function : "(anonymous)",
                     url, Position(frame.Integer("lineNumber")), Position(frame.Integer("columnNumber"))));
                 if (result.Count == 100) return result;

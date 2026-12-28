@@ -14,6 +14,8 @@ internal sealed partial class InspectorView
     };
     private readonly StackPanel initiatorActions = new() { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
     private readonly ComboBox initiatorFrames = new() { MaxWidth = 340 };
+    private Button showIgnoredFrames = null!;
+    private bool includeIgnoredFrames;
     private IReadOnlyList<DeveloperNetworkCookie>? cookieRows;
 
     private void BuildRequestPanels(StackPanel controls, Grid content)
@@ -59,28 +61,21 @@ internal sealed partial class InspectorView
         StyleList(initiatorFrames, "WebInspectorNetworkStack", "Request call stack");
         initiatorActions.Children.Add(initiatorFrames);
         initiatorActions.Children.Add(Design.Button("Open source", "Open initiator in Sources", () => _ = RevealInitiator()));
+        showIgnoredFrames = Design.Button("Show more", "Include ignored frames", () =>
+        {
+            if (responseRequest is not { } current || responseSelector.SelectedItem as string != "Initiator") return;
+            includeIgnoredFrames = !includeIgnoredFrames;
+            ShowRequestPanel(current);
+        });
+        initiatorActions.Children.Add(showIgnoredFrames);
         controls.Children.Add(initiatorActions);
     }
 
     private async Task RevealInitiator()
     {
         if (responseRequest is not { } request || initiatorFrames.SelectedItem is not DeveloperInitiatorFrame frame) return;
-        var document = Target.InspectorDocument;
-        await RefreshSources();
-        if (!CurrentDocument(document) || responseRequest != request || tool != InspectorTool.Network) return;
-        var file = sourceFiles.FirstOrDefault(source => source.Url == frame.Url && source.FrameId == request.FrameId)
-            ?? sourceFiles.FirstOrDefault(source => source.Url == frame.Url);
-        if (file == null) { responseStatus.Text = "Source unavailable."; return; }
-        ShowTool(InspectorTool.Sources);
-        SelectSourceItem(file);
-        await OpenSource(file);
-        if (!CurrentDocument(document) || selectedSource != file || tool != InspectorTool.Sources) return;
-        sourceText.UpdateLayout();
-        var index = (frame.Line ?? 1) - 1;
-        if (index >= sourceText.LineCount) return;
-        var offset = sourceText.GetCharacterIndexFromLineIndex(index);
-        if (offset >= 0)
-            RevealSourceMatch(offset + Math.Min((frame.Column ?? 1) - 1, sourceText.GetLineLength(index)), 0);
+        if (!await OpenLinkedSource(new(frame.Url, frame.Line, frame.Column), InspectorTool.Network, request.FrameId)
+            && !dead && responseRequest == request) responseStatus.Text = "Source unavailable.";
     }
 
     private void ResetRequestPanels()
@@ -125,13 +120,22 @@ internal sealed partial class InspectorView
                 if (text.Length == 0) text = "Timing unavailable.";
                 break;
             case "Initiator":
-                text = DeveloperNetworkDetails.Initiator(request, NetworkRequests);
-                if (responseRequest != request && request.CallStack.Count != 0 && importedRequests == null)
+                IReadOnlyList<DeveloperInitiatorFrame> stack = request.CallStack;
+                if (request.CallStack.Count != 0 && importedRequests == null)
                 {
+                    if (responseRequest != request) includeIgnoredFrames = false;
+                    var filtered = DeveloperIgnoredFrames.Filter(stack, frame =>
+                        LinkedSource(new(frame.Url, frame.Line, frame.Column), request.FrameId)?.Location.Ignored == true);
+                    showIgnoredFrames.Visibility = filtered.Hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    showIgnoredFrames.Content = DeveloperIgnoredFrames.ToggleTitle(filtered.Hidden, includeIgnoredFrames);
+                    if (!includeIgnoredFrames) stack = filtered.Frames;
                     initiatorActions.Visibility = Visibility.Visible;
-                    initiatorFrames.ItemsSource = request.CallStack;
-                    initiatorFrames.SelectedIndex = 0;
+                    var selected = initiatorFrames.SelectedItem;
+                    initiatorFrames.ItemsSource = stack;
+                    if (selected != null && initiatorFrames.Items.Contains(selected)) initiatorFrames.SelectedItem = selected;
+                    else initiatorFrames.SelectedIndex = 0;
                 }
+                text = DeveloperNetworkDetails.Initiator(request, NetworkRequests, stack);
                 break;
             default:
                 return false;

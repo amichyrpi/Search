@@ -1358,7 +1358,9 @@ internal sealed partial class BrowserWindow
         System.Windows.Shapes.Path? loadingRing = null;
         var loading = sidebarRow && pageLoading;
         var peeking = !compact && !openedIcon && PeeksFor(tab).Count > 0;
-        var trailing = sidebarRow && !loading && !peeking ? 10 : 7;
+        // The ellipsis has its own side bearing and backs up by up to one
+        // glyph. Keep the text slot as wide as the other row-end controls.
+        const double trailing = 7;
         if (!compact && !openedIcon)
         {
             var delete = tab.Pinned && Prefs.PinCrossDeletes;
@@ -1598,6 +1600,7 @@ internal sealed partial class BrowserWindow
         // row being opened, not for every tab on every navigation or title change.
         button.ContextMenu = new ContextMenu { Tag = (Func<ContextMenu>)(() => TabMenu(tab)) };
         button.ContextMenuOpening += (_, _) => PrepareTabMenu(button);
+        if (icons) DescribeIconTile(button, tab);
         AttachPreview(button, tab);
         if (selected && addressAnchor is null) addressAnchor = button;
         bool ChildAction(object source)

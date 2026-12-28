@@ -262,6 +262,46 @@ internal sealed partial class InspectorView
         RevealSourceMatch(formattedSource?.ToFormatted(offset) ?? offset, 0);
     }
 
+    // Recorded and imported links are only lookups into this inspected
+    // document. Never navigate, fetch or open a filesystem path from a trace.
+    private (SourceFile File, DeveloperSourceLocation Location)? LinkedSource(DeveloperSourceLocation location,
+        string? frameId = null, bool sanitized = false)
+    {
+        if (!DeveloperSourceLocation.HasSource(location.Url)) return null;
+        var file = sourceFiles.FirstOrDefault(item => item.Url == location.Url && item.FrameId == frameId)
+            ?? sourceFiles.FirstOrDefault(item => item.Url == location.Url);
+        if (file == null && sanitized)
+        {
+            var matches = sourceFiles.Where(item => DeveloperPerformanceProfile.Url(item.Url) == location.Url).Take(2).ToArray();
+            if (matches.Length == 1) file = matches[0];
+        }
+        if (file == null) return null;
+        var generated = location with { Url = file.Url };
+        if (!sourceLinks.TryGetValue(file, out var map)) return (file, generated);
+        var linked = map.Linked(generated);
+        if (linked.Url != generated.Url)
+        {
+            var original = authored.FirstOrDefault(pair => pair.Value.Parent == file && pair.Key.Url == linked.Url &&
+                pair.Value.Text != null).Key;
+            if (original != null) return (original, linked);
+        }
+        return (file, generated with { Ignored = linked.Ignored });
+    }
+
+    private async Task<bool> OpenLinkedSource(DeveloperSourceLocation source, InspectorTool panel, string? frameId = null)
+    {
+        var document = Target.InspectorDocument;
+        if (sourceFiles.Length == 0) await RefreshSources();
+        if (!CurrentDocument(document) || tool != panel || !Target.CanUseInspector ||
+            LinkedSource(source, frameId, panel == InspectorTool.Performance) is not { } target) return false;
+        ShowTool(InspectorTool.Sources);
+        HideCopies();
+        if (editingSnippet != null) CloseSnippet();
+        sourceText.Focus();
+        await OpenAtLocation(target.File, target.Location.Line, target.Location.Column);
+        return CurrentDocument(document) && selectedSource == target.File;
+    }
+
     private void RememberSourcePosition()
     {
         if (currentFile is not { } tab || sourceText.Text.Length == 0) return;

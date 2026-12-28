@@ -71,13 +71,14 @@ public static class DeveloperNetworkDetails
         return text.ToString().Trim();
     }
 
-    public static string Initiator(DeveloperNetworkRequest request, IEnumerable<DeveloperNetworkRequest> recording)
+    public static string Initiator(DeveloperNetworkRequest request, IEnumerable<DeveloperNetworkRequest> recording,
+        IReadOnlyList<DeveloperInitiatorFrame>? displayed = null)
     {
         var text = new StringBuilder();
         if (request.CallStack.Count > 0)
         {
             text.AppendLine("Request call stack");
-            foreach (var frame in request.CallStack) text.AppendLine(frame.Text);
+            foreach (var frame in displayed ?? request.CallStack) text.AppendLine(frame.Text);
             text.AppendLine();
         }
         text.AppendLine("Request initiator chain");

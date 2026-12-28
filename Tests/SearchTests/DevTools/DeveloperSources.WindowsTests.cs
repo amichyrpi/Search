@@ -22,8 +22,8 @@ internal static partial class SmokeTest
         Directory.CreateDirectory(Path.Combine(fixture.FullName, "assets", "deep", "nested"));
         const string minified = "function compact(x){const value=x*2;window.mini=value;}";
         await File.WriteAllTextAsync(Fixture("assets/deep/nested/mini.js").LocalPath, minified, token);
-        const string map = """{"version":3,"sourceRoot":"webpack://fixture/","sources":["src/models/run.ts"],"sourcesContent":["const authoredMarker: number = 4;"],"names":[],"mappings":"AAAA"}""";
-        await File.WriteAllTextAsync(Fixture("assets/mapped.js").LocalPath, "window.mapped = 4;\n//# sourceMappingURL=data:application/json;base64," +
+        const string map = """{"version":3,"sourceRoot":"webpack://fixture/","sources":["src/models/run.ts"],"sourcesContent":["const authoredMarker: number = 4;"],"names":[],"mappings":"AAAM"}""";
+        await File.WriteAllTextAsync(Fixture("assets/mapped.js").LocalPath, "window.mapped = 4; function mappedWork(){const until=performance.now()+120;while(performance.now()<until){}}\n//# sourceMappingURL=data:application/json;base64," +
             Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(map)), token);
         var script = Fixture("assets/app.js");
         await File.WriteAllTextAsync(script.LocalPath, "const marker = 'Needle';\r\n\r\n//" + new string(' ', 220) + "second needle\r\n", token);
@@ -288,6 +288,25 @@ internal static partial class SmokeTest
                 quick.Text = text;
                 DockKey(Key.Enter);
             }
+            Menu(">show performance");
+            var profileButton = Find<Button>(inspector, "WebInspectorPerformanceRecord");
+            var profileEvents = Find<ListBox>(inspector, "WebInspectorPerformanceEvents");
+            DockKey(Key.E, ModifierKeys.Control);
+            await Until(() => profileButton.IsEnabled && AutomationProperties.GetName(profileButton) == "Stop recording",
+                "Could not start sampling the mapped script.");
+            await page.Execute("mappedWork(); void 0;");
+            DockKey(Key.E, ModifierKeys.Control);
+            await Until(() => profileButton.IsEnabled, "Could not stop sampling the mapped script.");
+            profileEvents.SelectedItem = profileEvents.Items.OfType<DeveloperPerformanceEvent>().First(row => row.Title == "mappedWork");
+            var location = Find<Button>(inspector, "WebInspectorPerformanceSource");
+            Check(location.IsVisible && AutomationProperties.GetName(location) == "Open run.ts:1 in Sources",
+                "The sampled script must link to its authored TypeScript location.");
+
+            location.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => source.IsVisible && source.Text.Contains("authoredMarker") && source.SelectionStart == 6,
+                "A Performance source link did not open the authored column.");
+            Menu(">show performance");
+            Find<Button>(inspector, "WebInspectorPerformanceClear").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Menu(">show network");
             await Until(() => Find<ListView>(inspector, "WebInspectorNetworkRequests").IsVisible,
                 "The command menu did not switch from Sources to Network.");

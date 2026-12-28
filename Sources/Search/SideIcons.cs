@@ -33,6 +33,26 @@ internal sealed partial class BrowserWindow
         return false;
     }
 
+    private void DescribeIconTile(Button tile, Tab tab)
+    {
+        void Describe()
+        {
+            var lines = new List<string> { tab.Label };
+            if (AtRest.Of(RestAddress(tab)) is { } address) lines.Add(address.Text);
+            var marks = new List<string>();
+            if (tab.Private) marks.Add("Private");
+            if (tab.Capture != CaptureDevices.None) marks.Add(tab.Capture.ToString());
+            if (tab.ShowsSpeaker && web.GetValueOrDefault(tab.Id)?.Loading != true)
+                marks.Add(tab.Muted ? "Muted" : "Playing sound");
+            if (marks.Count > 0) lines.Add(string.Join(" · ", marks));
+            var tip = string.Join("\n", lines);
+            tile.ToolTip = tip;
+            AutomationProperties.SetHelpText(tile, tip);
+        }
+        Describe();
+        tile.ToolTipOpening += (_, _) => Describe();
+    }
+
     private void AttachIconClose(Button tile, FrameworkElement content, Tab tab, bool middle)
     {
         var host = new Grid { Width = 24, Height = 24 };

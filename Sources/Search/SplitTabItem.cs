@@ -265,6 +265,11 @@ internal sealed partial class BrowserWindow
                 top ? 4 : 0, Metrics.tabGap), ClipToBounds = true
         };
         if (top) shell.Width = Math.Max(145, members.Length * 84);
+        else if (icons)
+        {
+            shell.Width = Metrics.iconTile + shell.BorderThickness.Left + shell.BorderThickness.Right;
+            shell.HorizontalAlignment = HorizontalAlignment.Center;
+        }
         AutomationProperties.SetAutomationId(shell, "SplitRow-" + members[0].Id);
         Design.Use(shell, Border.BackgroundProperty, "Tile");
         Design.Use(shell, Border.BorderBrushProperty, "Hairline");

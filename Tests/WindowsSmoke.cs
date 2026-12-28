@@ -190,7 +190,9 @@ internal static partial class SmokeTest
         var checkWash = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SPACE_WASH") == "1";
         var checkData = Environment.GetEnvironmentVariable("SEARCH_SMOKE_DATA_FILES") == "1";
         var checkPrinting = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PRINT") == "1";
-        if (checkPrinting || checkData || checkWash || checkTrouble || checkSettings || checkLocalPlan || checkQuestions || checkContact || checkRemoval || checkHomeFocus || checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
+        var checkZoom = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SMART_ZOOM") == "1";
+        var checkHints = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SHORTCUT_HINTS") == "1";
+        if (checkZoom || checkHints || checkPrinting || checkData || checkWash || checkTrouble || checkSettings || checkLocalPlan || checkQuestions || checkContact || checkRemoval || checkHomeFocus || checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
         {
             try
             {
@@ -202,6 +204,17 @@ internal static partial class SmokeTest
                 {
                     await ExerciseSpaceLookPreview(app, timeout.Token);
                     checks.Add("space colour preview and glide");
+                }
+                if (checkZoom)
+                {
+                    await ExerciseSmartZoom(app, baseUrl, timeout.Token);
+                    checks.Add("smart zoom");
+                }
+                if (checkHints)
+                {
+                    await ExerciseShortcutHints(app, timeout.Token);
+                    await ExerciseSpaceButtonDrag(app, timeout.Token);
+                    checks.Add("space and tab shortcut hints and dragging on both sides");
                 }
                 if (checkPrinting)
                 {

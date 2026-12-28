@@ -28,7 +28,8 @@ public static class DeveloperPerformanceTrace
                     name = item.Type switch { "RecalculateStyles" => "UpdateLayoutTree", "Composite" => "CompositeLayers",
                         "GCEvent" => "MajorGC", _ => item.Type }, ph = "X", cat = "devtools.timeline", pid = 1, tid = 1,
                     ts = item.Start * 1000, dur = item.Duration * 1000,
-                    args = new { data = new { name = item.Title, detail = item.Detail },
+                    args = new { data = new { name = item.Title, detail = item.Detail, url = item.Source?.Url,
+                            lineNumber = item.Source?.Line, columnNumber = item.Source?.Column },
                         search = new { type = item.Type, depth = item.Depth, heap = item.HeapBytes } }
                 });
                 if (json.BytesCommitted + json.BytesPending > ByteLimit) throw new InvalidDataException("Profile exceeds 32 MiB.");
@@ -181,7 +182,8 @@ public static class DeveloperPerformanceTrace
             var heap = Number(search, "heap", -1);
             var entry = new DeveloperPerformanceEvent(type, title, start, phase == "X" ? Math.Max(0, Number(item, "dur") / 1000) : 0, detail,
                 (int)Math.Clamp(Number(search, "depth", stack?.Count ?? 0), 0, 64),
-                type == "Memory" && heap >= 0 ? heap : null);
+                type == "Memory" && heap >= 0 ? heap : null)
+                { Source = DeveloperSourceLocation.FromEvent(type, data) };
             if (phase == "B")
             {
                 if (stack == null) stacks[thread] = stack = new();
@@ -234,7 +236,7 @@ public static class DeveloperPerformanceTrace
             var title = Text(data, "name") is { Length: > 0 } text ? text : name;
             var address = Text(data, "url") is { Length: > 0 } url ? url : Text(data, "scriptName");
             spans.Add(new(name, title, start * 1000, Math.Max(0, Number(entry, "endTime", start) - start) * 1000,
-                Url(address), depth));
+                Url(address), depth) { Source = DeveloperSourceLocation.FromEvent(name, data) });
             if (Child(entry, "children") is { ValueKind: JsonValueKind.Array } nested)
                 foreach (var child in nested.EnumerateArray()) ReadWebKit(child, depth + 1);
         }

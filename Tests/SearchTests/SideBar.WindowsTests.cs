@@ -13,6 +13,7 @@ internal static partial class SmokeTest
     private static async Task ExerciseSidebarVisuals(App app, CancellationToken token)
     {
         Check(app.IsTest, "Sidebar visuals use a test profile.");
+        await ExerciseNarrowColumn(app, token);
         var prefs = app.Prefs;
         var before = (prefs.Layout, prefs.Sidebar, prefs.SidebarWidth, prefs.SidebarOnRight, prefs.HideSidebarUntilHover,
             prefs.ShowSidebarButton, prefs.ShowBack, prefs.ShowForward, prefs.ShowReload, prefs.AlwaysShowAddress, prefs.ArcSidebar,

@@ -6,6 +6,69 @@ namespace Search.Tests;
 
 public sealed class DevToolsFullTests
 {
+    [Theory]
+    [InlineData("ignoreList")]
+    [InlineData("x_google_ignoreList")]
+    public void SourceLinksResolveAuthoredColumnsAndIgnoredFrames(string ignoreKey)
+    {
+        const string address = "https://example.test/compiled.js";
+        var json = """
+            {"version":3,"sources":["app.ts","vendor.ts"],"sourcesContent":["app","vendor"],
+            "ignored":[1],"mappings":"EAAM,ECCA,E;ADAL"}
+            """.Replace("ignored", ignoreKey);
+        var map = new DeveloperSourceLinks();
+        DeveloperSourcesGrouping.ReadMap(System.Text.Encoding.UTF8.GetBytes(json), address, links: map);
+        Assert.Equal(4, map.Count);
+        Assert.Equal(new DeveloperSourceLocation("https://example.test/app.ts", 1, 7), map.Linked(new(address, 1, 1)));
+        Assert.Equal(new DeveloperSourceLocation("https://example.test/app.ts", 1, 7), map.Linked(new(address, 1, 4)));
+        Assert.Equal(new DeveloperSourceLocation("https://example.test/vendor.ts", 2, 7, true), map.Linked(new(address, 1, 5)));
+        Assert.Equal(new DeveloperSourceLocation(address, 1, 8), map.Linked(new(address, 1, 8)));
+        Assert.Equal(new DeveloperSourceLocation(address, 3, 1), map.Linked(new(address, 3, 1)));
+        Assert.Equal(new DeveloperSourceLocation(address, null, null), map.Linked(new(address, null, null)));
+        var bounded = new DeveloperSourceLinks(2);
+        DeveloperSourcesGrouping.ReadMap(System.Text.Encoding.UTF8.GetBytes(json), address, links: bounded);
+        Assert.Equal(0, bounded.Count);
+        Assert.Equal(new DeveloperSourceLocation(address, 1, 5), bounded.Linked(new(address, 1, 5)));
+    }
+
+    [Fact]
+    public void IgnoreListedFramesPreserveOnlyInteriorBoundariesAndNeverHideEntireStacks()
+    {
+        var filtered = DeveloperIgnoredFrames.Filter<string>(["async", "lib", "app", "async", "lib", "await", "main", "async", "lib"],
+            text => text == "lib", text => text is "async" or "await");
+        Assert.Equal(["app", "await", "main"], filtered.Frames);
+        Assert.Equal(3, filtered.Hidden);
+        Assert.Equal("Show 3 more frames", DeveloperIgnoredFrames.ToggleTitle(filtered.Hidden, false));
+        Assert.Equal("Show 1 more frame", DeveloperIgnoredFrames.ToggleTitle(1, false));
+        Assert.Equal("Show less", DeveloperIgnoredFrames.ToggleTitle(1, true));
+        var only = DeveloperIgnoredFrames.Filter<string>(["lib", "async", "lib"], _ => true, text => text == "async");
+        Assert.Equal(0, only.Hidden);
+        Assert.Equal(["lib", "async", "lib"], only.Frames);
+        Assert.False(DeveloperSourceLocation.HasSource("[native code]"));
+        Assert.False(DeveloperSourceLocation.HasSource("undefined"));
+        Assert.False(DeveloperSourceLocation.HasSource(""));
+    }
+
+    [Fact]
+    public void PerformanceLocationsSurviveTraceRoundTripWithoutCredentialsOrQuery()
+    {
+        using var entry = JsonDocument.Parse("""
+            {"scriptName":"https://u:pass@fixture.test/script.js?token=hidden","scriptLine":"21","scriptColumn":"12",
+             "url":"https://fixture.test/alt.js","lineNumber":3,"columnNumber":0}
+            """);
+        var call = DeveloperSourceLocation.FromEvent("FunctionCall", entry.RootElement);
+        Assert.Equal(new DeveloperSourceLocation("https://fixture.test/script.js", 21, 12), call);
+        Assert.Equal(new DeveloperSourceLocation("https://fixture.test/alt.js", 3, null),
+            DeveloperSourceLocation.FromEvent("EvaluateScript", entry.RootElement));
+        Assert.Equal(new DeveloperSourceLocation("https://fixture.test/alt.js", 4, 1),
+            DeveloperSourceLocation.FromEvent("JavaScriptFrame", entry.RootElement, zeroBased: true));
+        Assert.Null(DeveloperSourceLocation.FromEvent("Layout", entry.RootElement));
+        var profile = new DeveloperPerformanceProfile([new("FunctionCall", "test", 0, 5) { Source = call }], 10, "example");
+        var bytes = DeveloperPerformanceTrace.Export(profile);
+        Assert.DoesNotContain("token", System.Text.Encoding.UTF8.GetString(bytes));
+        Assert.Equal(call, Assert.Single(DeveloperPerformanceTrace.Import(bytes, "copy").Events).Source);
+    }
+
     private static string Vlq(long value)
     {
         const string digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
