@@ -738,6 +738,7 @@ internal sealed partial class BrowserWindow : Window
             app.VisitLibrary(space).Retitle(target.Tab.Url, title);
         if (space != browser.Space) return;
         QueuePageChrome();
+        if (pendingSiteInformation == target.Tab) PresentSiteInformation(target);
         UpdateTitle();
         app.Dirty();
     }

@@ -905,24 +905,20 @@ internal sealed partial class BrowserWindow
         };
         Design.Use(card, Border.BackgroundProperty, "Ground");
         Design.Use(card, Border.BorderBrushProperty, "Hairline");
+        if (trailing is { } alignAtEnd && anchor?.IsLoaded == true && anchor.IsDescendantOf(root))
+        {
+            AutomationProperties.SetAutomationId(card, "SiteCard");
+            // Keep the text out of the shadow bitmap, including at fractional DPI.
+            card.Effect = null;
+            card.HorizontalAlignment = HorizontalAlignment.Left;
+            overlay.Children.Add(AddressMotion.WithShadow(card, 21, .17, 5));
+            FollowSiteCard(card, anchor, width, alignAtEnd);
+            return;
+        }
         if (trailing != null) AutomationProperties.SetAutomationId(card, "SiteCard");
         overlay.Children.Add(card);
         if (anchor?.IsLoaded == true && anchor.IsDescendantOf(root))
         {
-            if (trailing is { } alignAtEnd)
-            {
-                var room = SiteCardWorkArea(anchor);
-                if (room.Width <= 16 || room.Height <= 16) return;
-                card.Width = Math.Min(card.Width, room.Width - 16);
-                card.Margin = new Thickness();
-                card.Measure(new Size(card.Width, room.Height - 16));
-                var spot = new Rect(anchor.TranslatePoint(new Point(), root), anchor.RenderSize);
-                var frame = SiteCardPlacement(card.DesiredSize, spot, room, alignAtEnd);
-                card.HorizontalAlignment = HorizontalAlignment.Left;
-                card.MaxHeight = frame.Height;
-                card.Margin = new Thickness(frame.Left, frame.Top, 0, 0);
-                return;
-            }
             var origin = anchor.TranslatePoint(new Point(0, anchor.ActualHeight + 3), root);
             card.HorizontalAlignment = HorizontalAlignment.Left;
             card.Margin = new Thickness(Math.Clamp(origin.X, 5, Math.Max(5, ActualWidth - card.Width - 8)),
@@ -946,6 +942,7 @@ internal sealed partial class BrowserWindow
 
     private void DismissOverlay(bool restorePageFocus)
     {
+        pendingSiteInformation = null;
         RemoveHomeFade();
         var returnKeys = restorePageFocus && address?.IsKeyboardFocusWithin == true;
         if (address != null) RemoveHandler(Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler(OutsideAddress));

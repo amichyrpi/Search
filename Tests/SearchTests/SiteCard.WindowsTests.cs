@@ -37,6 +37,62 @@ internal static partial class SmokeTest
         prefs.AddressAbovePage = false;
         await VerifyCard(trailing: false);
 
+        var home = window.ActiveProfileSpace;
+        var one = new Tab { Url = origin + "/site-card-one", Title = "First site" };
+        var two = new Tab { Url = origin + "/site-card-two", Title = "Second site" };
+        var sidebar = (prefs.PinPreviews, prefs.TabPreviews, prefs.Sidebar);
+        home.Tabs.Insert(0, one);
+        try
+        {
+            async Task<Rect?> Anchor(Tab tab, bool previews)
+            {
+                prefs.PinPreviews = prefs.TabPreviews = previews;
+                window.RefreshPreferences();
+                await Idle(window, token);
+                return window.PreviewPosition(tab);
+            }
+
+            Check(await Anchor(one, false) == null, "A row without previews owns no hover anchor.");
+            var start = await Anchor(one, true);
+            home.Tabs.Insert(0, two);
+            var moved = await Anchor(one, true);
+            Check(start.HasValue && moved.HasValue && moved.Value.Y > start.Value.Y,
+                "The preview follows its moved row.");
+            home.Tabs.Remove(one);
+            Check(await Anchor(two, true) == start && window.PreviewPosition(one) == null,
+                "Only the new occupant can claim a reused position.");
+            Check(await Anchor(two, false) == null && window.PreviewPosition(one) == null,
+                "Turning off previews invalidates both rows.");
+            home.Tabs.Insert(0, one);
+            Check(await Anchor(two, true) == moved, "Re-enabling preview uses the latest position.");
+
+            foreach (var icon in new[] { false, true })
+            {
+                prefs.Sidebar = icon ? SidebarState.Icons : SidebarState.Full;
+                window.RefreshPreferences();
+                await Idle(window, token);
+                var target = icon ? one : two;
+                var row = window.VisibleTabButton(target)!;
+                BrowserWindow.PrepareTabMenu(row)!.Items.OfType<MenuItem>()
+                    .Single(item => Equals(item.Header, "Site Information…"))
+                    .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await WaitFor(window.GetPage(target), icon ? "/site-card-one" : "/site-card-two", token);
+                var end = Environment.TickCount64 + 5000;
+                Border? Part(string id) => VisualChildren(window).OfType<Border>().FirstOrDefault(item =>
+                    item.IsVisible && AutomationProperties.GetAutomationId(item) == id);
+                while (Part("SiteCard") == null && Environment.TickCount64 < end) await Task.Delay(20, token);
+                await Idle(window, token);
+                Check(window.Active == target && Part("SiteCard") != null && (Part("TabAddressField") != null) == !icon,
+                    $"Site Information targets a sleeping background {(icon ? "icon" : "row")} after navigation.");
+                window.RunShortcut(Key.Escape, ModifierKeys.None);
+            }
+        }
+        finally
+        {
+            (prefs.PinPreviews, prefs.TabPreviews, prefs.Sidebar) = sidebar;
+            window.Select(page.Tab);
+        }
+
         async Task VerifyCard(bool trailing)
         {
             window.RefreshPreferences();
@@ -53,7 +109,20 @@ internal static partial class SmokeTest
             var expected = trailing ? lineStart.X + line.ActualWidth - menu.ActualWidth : Math.Max(8, lineStart.X - 12);
             Check(Math.Abs(cardStart.X - expected) < 2 && Math.Abs(cardStart.Y - lineStart.Y - line.ActualHeight - 12) < 2,
                 $"The visible site card follows its address line ({prefs.Layout}, above page: {prefs.AddressAbovePage}).");
+            var oldWidth = window.Width;
+            window.Width = Math.Max(window.MinWidth, oldWidth - 150);
+            window.RefreshPreferences();
+            await Idle(window, token);
+            var revised = VisualChildren(window).OfType<Button>().Single(button =>
+                button.IsVisible && AutomationProperties.GetAutomationId(button) == "AddressLine");
+            var newStart = revised.TranslatePoint(new Point(), window);
+            var moved = menu.TranslatePoint(new Point(), window);
+            var goal = trailing ? newStart.X + revised.ActualWidth - menu.ActualWidth : Math.Max(8, newStart.X - 12);
+            Check(menu.IsVisible && menu.Effect == null && revised != line && Math.Abs(moved.X - goal) < 2 &&
+                  Math.Abs(moved.Y - newStart.Y - revised.ActualHeight - 12) < 2,
+                $"The same site card stays under its redrawn address line. Expected x {goal}, got {moved}.");
             window.RunShortcut(Key.Escape, ModifierKeys.None);
+            window.Width = oldWidth;
         }
     }
 
@@ -127,4 +196,10 @@ internal static partial class SmokeTest
 
         static void Press(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
+}
+
+internal sealed partial class BrowserWindow
+{
+    internal Rect? PreviewPosition(Tab tab) =>
+        CanPreviewTab(tab) && VisibleTabButton(tab) is { } anchor ? HoverScreenBounds(anchor) : null;
 }

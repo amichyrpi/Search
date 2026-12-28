@@ -545,6 +545,8 @@ internal sealed partial class BrowserWindow
         field.Height = Omnibox.FieldHeight;
         addressSurface = field;
         AutomationProperties.SetAutomationId(field, "FloatingAddressField");
+        PanelGround(field);
+        PanelGround(suggestions);
         suggestions.Margin = new Thickness(0, Omnibox.SuggestionGap, 0, 0);
         var layers = new Grid();
         if (!switchMode && !SystemParameters.HighContrast && HomeWall() == null)

@@ -470,13 +470,14 @@ internal sealed partial class BrowserWindow
         HighlightCard(animate: false);
     }
 
-    private static Border SwitcherPanel(FrameworkElement content, double padding, double radius, string id)
+    private Border SwitcherPanel(FrameworkElement content, double padding, double radius, string id)
     {
         var panel = new Border { Child = content, Padding = new Thickness(padding - 1), CornerRadius = new CornerRadius(radius),
             BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
         Design.Use(panel, Border.BackgroundProperty, "Ground");
         Design.Use(panel, Border.BorderBrushProperty, "Hairline");
         AutomationProperties.SetAutomationId(panel, id);
+        PanelGround(panel);
         return panel;
     }
 

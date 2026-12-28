@@ -22,7 +22,8 @@ internal static partial class SmokeTest
         var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] }, show: false);
         window.ShowInTaskbar = window.ShowActivated = false;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
-        window.Left = window.Top = -30000;
+        // Keep native hit-test coordinates in signed 16-bit range at high DPI.
+        window.Left = window.Top = -8000;
         window.Show();
         try
         {
@@ -38,6 +39,9 @@ internal static partial class SmokeTest
 
             p.PageCard = false;
             p.HideSidebarUntilHover = true;
+            window.RefreshPreferences();
+            await Idle(window, token);
+            await ExercisePageTop(window, view, token);
             foreach (var right in new[] { false, true })
             {
                 p.SidebarOnRight = right;
@@ -108,6 +112,7 @@ internal static partial class SmokeTest
                 await Sample(emptyPage, 660);
                 Check(window.IsFloatingColumn, $"Blank space in the wider {side} WebView band reveals the column at {emptyPage}.");
                 window.ShowEdgeColumn(false);
+                await ExerciseColumnCoverHover(window, view, app.Prefs, right, token);
             }
             p.HideSidebarUntilHover = false;
 
@@ -371,6 +376,101 @@ internal static partial class SmokeTest
             (p.Sidebar, p.Layout, p.PageCard, p.FloatingColumn, p.SquareFolded, p.SlidesColumn,
                 p.FoldStaysPut, p.HideSidebarUntilHover, p.InstantMotion, p.SidebarOnRight, p.FoldToIcons, p.Narrowed, p.ShowSidebarButton, p.AddressAbovePage) = before;
             app.PreferencesChanged();
+        }
+    }
+
+    private static async Task ExercisePageTop(BrowserWindow window, TabPage page, CancellationToken token)
+    {
+        var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        var center = window.ActualWidth / 2;
+        Point At(double y) => window.PointFromScreen(Rounded(new Point(center, y)));
+        Point Rounded(Point point)
+        {
+            var screen = window.PointToScreen(point);
+            return new Point(Math.Round(screen.X), Math.Round(screen.Y));
+        }
+        bool Caption(Point point)
+        {
+            var p = Rounded(point);
+            var packed = (nint)((uint)(ushort)(short)p.X | (uint)(ushort)(short)p.Y << 16);
+            return SendMessage(handle, 0x0084, 0, packed) == 2;
+        }
+        var blank = At(10);
+        await window.CheckPageTop(page, blank);
+        Check(Caption(blank), $"Empty page space at the top moves the window. Page origin {page.View.TranslatePoint(new Point(), window)}.");
+        Check(!Caption(At(3)) && !Caption(At(15)), "The top resize frame and body stay outside the drag band.");
+        await page.Execute("""
+            const holder = document.createElement('div');
+            holder.id = 'top-fixture';
+            holder.style.cssText = 'position:fixed;left:25%;width:50%;top:0;height:36px';
+            document.body.append(holder);
+            holder.attachShadow({mode:'open'}).innerHTML = '<input style="width:100%;height:100%">';
+            """);
+        await window.CheckPageTop(page, blank);
+        Check(!Caption(blank), "The band leaves an input inside a shadow root to the page.");
+        await page.Execute("""
+            const fixture = document.getElementById('top-fixture');
+            fixture.shadowRoot.innerHTML = '';
+            fixture.remove();
+            document.body.insertAdjacentHTML('beforeend',
+              '<div id="top-text" style="position:fixed;top:0;left:0;width:100%;text-align:center;font:20px/24px monospace">MMMMMMMMM</div>');
+            """);
+        await window.CheckPageTop(page, blank);
+        Check(!Caption(blank), "The band leaves selectable text to the page.");
+        await page.Execute("document.getElementById('top-text').remove()");
+        await window.CheckPageTop(page, blank);
+        Check(Caption(blank), "Removing the field and text restores the native drag band.");
+        var root = (Panel)window.Content;
+        var cover = new Border { Background = Brushes.Transparent };
+        Panel.SetZIndex(cover, int.MaxValue);
+        root.Children.Add(cover);
+        try
+        {
+            await Idle(window, token);
+            Check(!Caption(blank), "An overlay invalidates a blank-page hit immediately.");
+        }
+        finally { root.Children.Remove(cover); }
+    }
+
+    private static async Task ExerciseColumnCoverHover(BrowserWindow window, TabPage page, Preferences prefs,
+        bool right, CancellationToken token)
+    {
+        var instant = prefs.InstantMotion;
+        var root = (Panel)window.Content;
+        var overlay = new Border { Background = Brushes.Transparent };
+        Panel.SetZIndex(overlay, int.MaxValue);
+        async Task<bool> Hovered() => await page.Execute("document.querySelector('button').matches(':hover')") == "true";
+        try
+        {
+            prefs.InstantMotion = true;
+            await Idle(window, token);
+            var x = right ? await page.Execute("innerWidth - 22") : "22";
+            await page.Core!.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                $$"""{"type":"mouseMoved","x":{{x}},"y":25}""").WaitAsync(token);
+            Check(await Hovered(), "The pointer starts on the site's edge button.");
+            var point = page.View.TranslatePoint(new Point(right ? page.View.ActualWidth - 22 : 22, 25), window);
+            window.ShowEdgeColumn(true);
+            await Idle(window, token);
+            await window.LeavingPage(page, point);
+            Check(window.IsFloatingColumn && await Hovered(), "A floating sidebar keeps the underlying rail hovered.");
+            window.ShowEdgeColumn(false);
+            await Idle(window, token);
+            await window.LeavingColumn(point);
+            Check(await Hovered(), "Returning from the sidebar keeps the same page hover.");
+
+            window.ShowEdgeColumn(true);
+            await Idle(window, token);
+            await window.LeavingPage(page, point);
+            root.Children.Add(overlay);
+            await Idle(window, token);
+            await window.LeavingColumn(point);
+            Check(!await Hovered(), "A full-window overlay above the sidebar ends the site's hover.");
+        }
+        finally
+        {
+            root.Children.Remove(overlay);
+            window.ShowEdgeColumn(false);
+            prefs.InstantMotion = instant;
         }
     }
 }

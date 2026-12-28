@@ -224,6 +224,41 @@ internal sealed partial class BrowserWindow
     private string? BookmarkProfileLabel() => app.ManagedProfileSpaces().Any(space => App.ProfileName(space.Profile) != CurrentProfile)
         ? AddressProfileName(CurrentProfile, browser.Space.Name) : null;
 
+    private Tab? pendingSiteInformation;
+
+    private Button? SiteInformationTile(Tab tab) =>
+        tab.SharedPinKey is { } key && shortcutRows.GetValueOrDefault(key) is Button { IsVisible: true } shared
+            ? shared : VisibleTabButton(tab);
+
+    private void ShowSiteInformation(Tab tab)
+    {
+        if (closed || !browser.Space.Tabs.Contains(tab) || !Address.IsBookmark(tab.Url)) return;
+        DismissOverlay();
+        if (peek != null) ClosePeek();
+        Select(tab, focus: false);
+        if (ActivePage is not { } target || target.Tab != tab) return;
+        // Sleeping and restored pins do not yet have a document. Keep the
+        // request with this tab until WebView2 supplies the actual origin.
+        pendingSiteInformation = tab;
+        PresentSiteInformation(target);
+    }
+
+    private void PresentSiteInformation(TabPage target)
+    {
+        if (target.Source is not { Scheme: "https" or "http" }) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (pendingSiteInformation != target.Tab) return;
+            pendingSiteInformation = null;
+            if (closed || target.IsDisposed || target != (peek ?? ActivePage) ||
+                target.Source is not { Scheme: "https" or "http" }) return;
+            UpdateLayout();
+            var tab = target.Tab;
+            if (RenameRow(tab) != null && !icons && !OpeningIcons) EditTabAddress(tab);
+            else ShowSiteCard(SiteInformationTile(tab) ?? PaneAddressAnchor ?? addressAnchor);
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
     private void ShowSiteCard() => ShowSiteCard(PaneAddressAnchor ?? addressAnchor);
 
     private void ShowSiteCard(FrameworkElement? anchor) =>
@@ -245,6 +280,51 @@ internal sealed partial class BrowserWindow
         var flip = size.Height > belowRoom && aboveRoom > belowRoom;
         var height = Math.Min(size.Height, flip ? aboveRoom : belowRoom);
         return new Rect(Math.Clamp(x, left, right - width), flip ? above - height : below, width, height);
+    }
+
+    private void FollowSiteCard(Border card, FrameworkElement anchor, double width, bool trailing)
+    {
+        var target = peek ?? ActivePage;
+        var tile = target != null && SiteInformationTile(target.Tab) == anchor;
+        var lastSpot = Rect.Empty;
+        var lastRoom = Rect.Empty;
+        void Follow(object? sender, EventArgs args)
+        {
+            if (!card.IsDescendantOf(overlay)) return;
+            if (target != (peek ?? ActivePage)) { DismissOverlay(); return; }
+            if (!anchor.IsDescendantOf(root))
+            {
+                var current = tile && target != null ? SiteInformationTile(target.Tab) :
+                    anchor is RestingAddressButton ? PaneAddressAnchor ?? addressAnchor : null;
+                if (current == null || !current.IsDescendantOf(root)) { DismissOverlay(); return; }
+                anchor = current;
+                trailing = current is RestingAddressButton { CardAtEnd: true };
+            }
+            var spot = new Rect(anchor.TranslatePoint(new Point(), root), anchor.RenderSize);
+            var room = SiteCardWorkArea(anchor);
+            if (room.Width <= 16 || room.Height <= 16 || (spot == lastSpot && room == lastRoom)) return;
+            lastSpot = spot;
+            lastRoom = room;
+            card.Width = Math.Min(width, room.Width - 16);
+            card.MaxHeight = room.Height - 16;
+            card.Margin = new Thickness();
+            card.Measure(new Size(card.Width, card.MaxHeight));
+            var frame = SiteCardPlacement(card.DesiredSize, spot, room, trailing);
+            card.MaxHeight = frame.Height;
+            card.Margin = new Thickness(frame.Left, frame.Top, 0, 0);
+        }
+        card.Loaded += (_, _) =>
+        {
+            LocationChanged += Follow;
+            card.LayoutUpdated += Follow;
+            Follow(null, EventArgs.Empty);
+        };
+        card.Unloaded += (_, _) =>
+        {
+            LocationChanged -= Follow;
+            card.LayoutUpdated -= Follow;
+        };
+        Follow(null, EventArgs.Empty);
     }
 
     private Rect SiteCardWorkArea(FrameworkElement anchor)

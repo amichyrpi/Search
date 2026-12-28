@@ -1,5 +1,6 @@
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
+using Microsoft.Web.WebView2.Wpf;
 
 namespace Search.Windows;
 
@@ -10,6 +11,7 @@ internal static partial class SmokeTest
         const string passingPlan = """
             {"steps":[
               {"op":"open","fixture":"first"},
+              {"op":"reload"},
               {"op":"assertTitle","title":"First test page"},
               {"op":"open","fixture":"second"},
               {"op":"assertUrl","url":"search-test://fixtures/second"},
@@ -29,6 +31,7 @@ internal static partial class SmokeTest
         var before = window.Active;
         var folder = Directory.CreateTempSubdirectory("Search-automation-smoke-").FullName;
         var path = Path.Combine(folder, "plan.json");
+        var profiles = new List<string>();
         try
         {
             prefs.EnableLocalAutomation = false;
@@ -50,17 +53,65 @@ internal static partial class SmokeTest
             Check(!window.Capture().Spaces.SelectMany(space => space.Tabs)
                 .Any(tab => tab.Url.StartsWith("search-test:", StringComparison.Ordinal)),
                 "The isolated test tab isn't added to the browser session.");
+            var first = Controller(review);
+            Check(!Control(review, "LocalAutomationApprove").IsEnabled, "An approved plan cannot be replayed.");
+
+            var other = app.OpenWindow();
+            try
+            {
+                var previousActive = other.Active;
+                other.ChooseLocalAutomationPlan();
+                var suite = other.OwnedWindows.OfType<LocalAutomationWindow>().Single();
+                Press(suite, "LocalAutomationBenchmarks");
+                await WaitForOutcome(suite, result => result == "5 steps ready for review.");
+                Check(!other.IsLocalAutomationRunning && Tabs(suite).Items.Count == 0,
+                    "Built-in benchmarks require a separate approval before creating a test tab.");
+                Press(suite, "LocalAutomationApprove");
+                await WaitForOutcome(suite, result => result.StartsWith("Passed ", StringComparison.Ordinal));
+                var rows = VisualChildren(suite).OfType<ListBox>().Single(box => box.Name == "LocalAutomationSteps");
+                foreach (var expected in new[] { "ranking · 100", "typing · 20", "rowOrder · 40", "finding · 20" })
+                    Check(rows.Items.OfType<string>().Any(row => row.Contains(expected + " samples · median ") && row.Contains(" ms · total ")),
+                        $"Expected measured benchmark results for {expected}.");
+                var second = Controller(suite);
+                Check(!string.Equals(first.Environment.UserDataFolder, second.Environment.UserDataFolder, StringComparison.OrdinalIgnoreCase),
+                    "Independent review windows must have separate disposable profile folders.");
+                review.Hide();
+                review.Show();
+                Check(first.Source == "search-test://fixtures/second" && second.Source == "search-test://fixtures/first" &&
+                    window.Active == before && other.Active == previousActive,
+                    "Changing the visible window preserves fixture ownership and both browser selections.");
+            }
+            finally
+            {
+                other.CancelLocalAutomation();
+                other.Close();
+            }
             review.Close();
 
             File.WriteAllText(path, cancellablePlan);
             var running = ReviewPlan();
             Press(running, "LocalAutomationApprove");
             await WaitForOutcome(running, result => result.StartsWith("Running step 2", StringComparison.Ordinal));
+            _ = Controller(running);
             Press(running, "LocalAutomationStop");
             await WaitForOutcome(running, result => result == "Run cancelled.");
             Check(!window.IsLocalAutomationRunning && Tabs(running) is { IsVisible: false, Items.Count: 0 },
                 $"Cancelling removes the isolated test tab. Running {window.IsLocalAutomationRunning}, " +
                 $"visible {Tabs(running).IsVisible}, tabs {Tabs(running).Items.Count}.");
+            running.Close();
+
+            var revoked = ReviewPlan();
+            prefs.EnableLocalAutomation = false;
+            prefs.EnableLocalAutomation = true;
+            Press(revoked, "LocalAutomationApprove");
+            await WaitForOutcome(revoked, result => result.StartsWith("Approval expired.", StringComparison.Ordinal));
+            Check(!window.IsLocalAutomationRunning && Tabs(revoked).Items.Count == 0 &&
+                !Control(revoked, "LocalAutomationApprove").IsEnabled,
+                "Revoking then restoring opt-in invalidates approvals from the earlier session.");
+            for (var attempt = 0; attempt < 90 && profiles.Any(Directory.Exists); attempt++)
+                await Task.Delay(100, token);
+            Check(profiles.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 3 && !profiles.Any(Directory.Exists),
+                "Each approved run must dispose its own temporary profile after closing or cancelling.");
         }
         finally
         {
@@ -97,9 +148,24 @@ internal static partial class SmokeTest
         static TabControl Tabs(LocalAutomationWindow review) =>
             VisualChildren(review).OfType<TabControl>().Single(element => element.Name == "LocalAutomationTabs");
 
+        Microsoft.Web.WebView2.Core.CoreWebView2 Controller(LocalAutomationWindow review)
+        {
+            var tab = (TabItem)Tabs(review).Items[0];
+            var web = ((WebView2CompositionControl)tab.Content).CoreWebView2;
+            profiles.Add(web.Environment.UserDataFolder);
+            Check(web.Profile.IsInPrivateModeEnabled && web.Profile.ProfileName == "LocalAutomation" &&
+                !web.Settings.IsScriptEnabled && !web.Settings.AreHostObjectsAllowed && !web.Settings.IsWebMessageEnabled &&
+                !web.Profile.IsGeneralAutofillEnabled && !web.Profile.IsPasswordAutosaveEnabled,
+                "Benchmark fixtures must use a private controller without scripting, host access or autofill.");
+            return web;
+        }
+
+        static Button Control(LocalAutomationWindow review, string name) =>
+            VisualChildren(review).OfType<Button>().Single(element => element.Name == name);
+
         static void Press(LocalAutomationWindow review, string name)
         {
-            var button = VisualChildren(review).OfType<Button>().Single(element => element.Name == name);
+            var button = Control(review, name);
             ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
         }
     }

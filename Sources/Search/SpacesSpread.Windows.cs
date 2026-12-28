@@ -480,6 +480,7 @@ internal sealed partial class BrowserWindow
         if (!tab.IsPin) choices.Add(("Close tab", () => CloseFromSpread(space, tab)));
         if (Address.IsBookmark(tab.Url))
         {
+            choices.Add(("Site Information…", () => { if (OpenFromSpread(space, tab)) ShowSiteInformation(tab); }));
             choices.Add(("Copy address", () => CopyAddress(tab.Url)));
             if (ShareAddress(tab) != null) choices.Add(("Share…", () => ShareTabs([tab])));
             choices.Add(("Copy clean address", () => CopyAddress(tab.Url, true)));

@@ -41,6 +41,13 @@ internal static partial class SmokeTest
 
     internal static async Task Run(App app)
     {
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_GLASS_SHADER") == "1")
+        {
+            await CheckGlassRefraction();
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS panel materials and liquid tab refraction.");
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_BOOKMARK_DRAG") is { Length: > 0 } desktop)
         {
             using var bookmarks = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -144,7 +151,8 @@ internal static partial class SmokeTest
             ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         var addressHistoryAndCard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_ADDRESS_HISTORY_AND_CARD") == "1";
         var authenticationOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_AUTHENTICATION") == "1";
-        if (addressHistoryAndCard || authenticationOnly) app.Prefs.Welcomed = true;
+        var checkSiteCard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SITE_CARD") == "1";
+        if (checkSiteCard || addressHistoryAndCard || authenticationOnly) app.Prefs.Welcomed = true;
         var server = Serve(listener, timeout.Token, recovery, addressHistoryAndCard);
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_LIBRARY") == "1")
         {
@@ -587,6 +595,13 @@ internal static partial class SmokeTest
                 timeout.CancelAfter(TimeSpan.FromMinutes(2));
                 await ExerciseAuthentication(app, window, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS authentication.");
+                return;
+            }
+            if (checkSiteCard)
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                await ExerciseSiteCardPlacement(window, app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS live site card placement and tab menus.");
                 return;
             }
             if (addressHistoryAndCard)
@@ -1037,7 +1052,7 @@ internal static partial class SmokeTest
             try { await server; }
             catch (OperationCanceledException) { }
             window.CloseRequested();
-            if (hoverOnly || styleOnly || tabDragCompleted || splitOnly || findSmokeCompleted || addressHistoryAndCard || authenticationOnly) app.Shutdown();
+            if (hoverOnly || styleOnly || tabDragCompleted || splitOnly || findSmokeCompleted || checkSiteCard || addressHistoryAndCard || authenticationOnly) app.Shutdown();
         }
         app.Shutdown();
     }

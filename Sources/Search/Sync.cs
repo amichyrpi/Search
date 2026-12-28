@@ -345,7 +345,9 @@ public static class SyncSettings
         Flag("search.suggest", p => p.SearchSuggestions, (p, value) => p.SearchSuggestions = value),
         Flag("spaces", p => p.UsesSpaces, (p, value) => p.UsesSpaces = value),
         Flag("pins.list", p => p.ListPins, (p, value) => p.ListPins = value),
-        Flag("pins.home", p => p.PinsGoHome, (p, value) => p.PinsGoHome = value),
+        // Older clients still read this retired preference. A remote
+        // value must never replace a local choice or the current default.
+        new("set:pins.home", p => SyncMerge.Text(p.PinsGoHome), (_, _) => false, text => text is "true" or "false"),
         Choice("tabs.newPlace", p => p.NewTabPosition, (p, value) => p.NewTabPosition = value,
             ("end", NewTabPlacement.End), ("next", NewTabPlacement.BesideCurrent), ("top", NewTabPlacement.Top)),
         Flag("tabs.shortcuts", p => p.ShowsTabShortcuts, (p, value) => p.ShowsTabShortcuts = value),

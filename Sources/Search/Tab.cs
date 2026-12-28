@@ -23,6 +23,7 @@ internal sealed partial class TabPage : IDisposable
     internal PopupGesture Gesture { get; } = new();
     private bool pointerLocked;
     private Task? initialization;
+    private CancellationTokenSource? startingPage;
     private string? script;
     private string? currentScript;
     private readonly SemaphoreSlim documentScriptUpdate = new(1, 1);
@@ -95,6 +96,16 @@ internal sealed partial class TabPage : IDisposable
             if (!IsPeek && this.owner.KeepsHomeKeys) args.Handled = true;
         };
         control.GotKeyboardFocus += (_, _) => this.owner.PageFocused(this);
+        control.PreviewMouseMove += (_, args) =>
+        {
+            if (!disposed && !IsPeek && control.IsVisible && args.LeftButton == MouseButtonState.Released)
+                _ = this.owner.CheckPageTop(this, args.GetPosition(this.owner));
+        };
+        control.MouseLeave += (_, args) =>
+        {
+            if (!disposed && !IsPeek && control.IsVisible)
+                _ = this.owner.LeavingPage(this, args.GetPosition(this.owner));
+        };
         control.MouseDown += (_, _) =>
         {
             this.owner.PageFocused(this);
@@ -135,7 +146,18 @@ internal sealed partial class TabPage : IDisposable
     internal Task StartAsync()
     {
         AwaitingReload = false;
-        return initialization ??= InitializeAsync();
+        return initialization ??= StartUntilClosed();
+    }
+
+    private async Task StartUntilClosed()
+    {
+        // Disposing WebView2 can leave controller creation or one of the
+        // subsequent script registrations pending. Release all startup
+        // callers when the tab closes, whichever step was in flight.
+        using var startup = startingPage = new CancellationTokenSource();
+        try { await InitializeAsync().WaitAsync(startup.Token); }
+        catch (OperationCanceledException) when (disposed) { }
+        finally { startingPage = null; }
     }
 
     internal void MarkProcessLost()
@@ -150,6 +172,10 @@ internal sealed partial class TabPage : IDisposable
     {
         try
         {
+            // Show can raise Loaded synchronously, including for a window
+            // reopened and closed in the same command. Publish the shared
+            // startup task before mounting or requesting a native controller.
+            await Dispatcher.Yield(DispatcherPriority.Loaded);
             if (disposed) return;
             owner.AttachForStartup(View);
             var options = app.Runtime.CreateCoreWebView2ControllerOptions();
@@ -1175,6 +1201,7 @@ internal sealed partial class TabPage : IDisposable
         if (downloadDropTarget != null) AcceptFileDrop(false);
         ResetAuthentication(false);
         disposed = true;
+        startingPage?.Cancel();
         // NavigationCompleted is ignored after disposal, even if a pin keeps its row.
         Loading = false;
         SetDocumentLoad(null);

@@ -203,11 +203,12 @@ public sealed class SyncTests
         Assert.Equal("https://finder.test/%s?q=%s", prefs.CustomEngine().Template);
         Assert.Equal("https://suggest.test/?q=%s", prefs.CustomEngine().Suggestions);
         Assert.False(prefs.SiteIcons);
-        Assert.True(prefs.PinsGoHome);
+        Assert.False(prefs.PinsGoHome); // Retired settings preserve local choices.
         Assert.Equal((int)TabLife.Week, prefs.CloseAfterHours);
         Assert.False(SyncSettings.Apply(agreed, prefs, personal));
         var captured = SyncSettings.Items(prefs, personal, agreed);
-        foreach (var (key, value) in agreed) Assert.Equal(value, captured[key]);
+        foreach (var (key, value) in agreed)
+            Assert.Equal(key == "set:pins.home" ? "false" : value, captured[key]);
 
         prefs.ChooseSearchEngine(prefs.CustomEngine());
         prefs.SiteIcons = true;
@@ -229,6 +230,7 @@ public sealed class SyncTests
             Assert.Equal("\"custom\"", items.GetProperty("set:search.engine").GetProperty("v").GetString());
             Assert.Equal(windows.Device, items.GetProperty("set:search.engine").GetProperty("d").GetString());
             Assert.Equal(Now + 2, items.GetProperty("set:search.engine").GetProperty("t").GetDouble());
+            Assert.Equal("false", items.GetProperty("set:pins.home").GetProperty("v").GetString());
             Assert.Equal(mac, items.GetProperty("set:search.custom").GetProperty("d").GetString());
         }
         Assert.Equal(snapshot, File.ReadAllText(macFile));

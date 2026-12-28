@@ -241,19 +241,9 @@ internal sealed partial class TabPage
         };
         menu.Tag = addresses != null;
         AutomationProperties.SetAutomationId(menu, "SavedLoginOffers");
-        if (enableFilter != null && owner.LoginOfferGlass && !popup)
-        {
-            // Keep the text legible even over a page of opposite brightness.
-            var tint = ((Brush)owner.FindResource("Ground")).Clone();
-            tint.Opacity = app.Prefs.GlassStyle == GlassStyle.Liquid ? .92 : .96;
-            menu.Background = tint;
-            menu.BorderBrush = owner.LoginOfferEdge;
-        }
-        else
-        {
-            Design.Use(menu, Border.BackgroundProperty, "Ground");
-            Design.Use(menu, Border.BorderBrushProperty, "Hairline");
-        }
+        Design.Use(menu, Border.BackgroundProperty, "Ground");
+        Design.Use(menu, Border.BorderBrushProperty, "Hairline");
+        if (enableFilter != null && !popup) owner.PanelGround(menu, control);
         var fillRevision = app.Prefs.PasswordFillRevision;
         var all = new List<(string Label, Button Row)>();
         foreach (var (text, name, choose) in choices)

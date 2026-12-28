@@ -18,8 +18,8 @@ internal sealed partial class BrowserWindow
 
     internal void ChooseLocalAutomationPlan()
     {
-        if (!CanStartLocalAutomation) return;
-        var window = new LocalAutomationWindow(() => !closed && !PrivateWindow && Prefs.EnableLocalAutomation)
+        if (!CanStartLocalAutomation || Prefs.LocalAutomationSession is not { } session) return;
+        var window = new LocalAutomationWindow(() => !closed && !PrivateWindow && Prefs.LocalAutomationSession == session)
         {
             Owner = this
         };
@@ -34,10 +34,11 @@ internal sealed partial class BrowserWindow
 internal sealed class LocalAutomationWindow : Window
 {
     private readonly Func<bool> enabled;
-    private readonly TextBlock outcome = Design.Text("Choose a JSON file to review its steps.", "Muted");
+    private readonly TextBlock outcome = Design.Text("Choose a JSON file or review the built-in benchmarks.", "Muted");
     private readonly ListBox steps = new() { MinHeight = 95, MaxHeight = 175 };
     private readonly TabControl tabs = new() { Visibility = Visibility.Collapsed };
     private readonly Button choose;
+    private readonly Button benchmarks;
     private readonly Button run;
     private readonly Button cancel;
     private LocalAutomationPlan? plan;
@@ -53,7 +54,7 @@ internal sealed class LocalAutomationWindow : Window
         Title = "Search — Local Automation";
         Width = 650;
         Height = 580;
-        MinWidth = 475;
+        MinWidth = 530;
         MinHeight = 460;
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -79,16 +80,22 @@ internal sealed class LocalAutomationWindow : Window
             Content = new TextBox
             {
                 IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+                MaxHeight = 90, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Text = """
                     {"steps":[
                       {"op":"open","fixture":"first"},
+                      {"op":"reload"},
                       {"op":"assertTitle","title":"First test page"},
                       {"op":"open","fixture":"second"},
                       {"op":"wait","ms":200},
                       {"op":"back"},
                       {"op":"assertUrl","url":"search-test://fixtures/first"},
                       {"op":"forward"},
-                      {"op":"assertTitle","title":"Second test page"}
+                      {"op":"assertTitle","title":"Second test page"},
+                      {"op":"benchmark","scenario":"ranking"},
+                      {"op":"benchmark","scenario":"typing"},
+                      {"op":"benchmark","scenario":"rowOrder"},
+                      {"op":"benchmark","scenario":"finding"}
                     ]}
                     """
             }
@@ -101,9 +108,12 @@ internal sealed class LocalAutomationWindow : Window
         DockPanel.SetDock(footer, Dock.Bottom);
         layout.Children.Add(footer);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-        DockPanel.SetDock(buttons, Dock.Right);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        buttons.Margin = new Thickness(0, 6, 0, 0);
+        DockPanel.SetDock(buttons, Dock.Bottom);
         footer.Children.Add(buttons);
         choose = Button("Choose JSON…", "LocalAutomationChoose", PickFile);
+        benchmarks = Button("Review benchmarks", "LocalAutomationBenchmarks", () => Review(LocalAutomationPlan.Benchmarks));
         run = Button("Approve and run", "LocalAutomationApprove", async () => await Run());
         run.IsEnabled = false;
         cancel = Button("Close", "LocalAutomationStop", () =>
@@ -112,6 +122,7 @@ internal sealed class LocalAutomationWindow : Window
             else Close();
         });
         buttons.Children.Add(choose);
+        buttons.Children.Add(benchmarks);
         buttons.Children.Add(run);
         buttons.Children.Add(cancel);
         outcome.Name = "LocalAutomationOutcome";
@@ -152,7 +163,15 @@ internal sealed class LocalAutomationWindow : Window
         if (dialog.ShowDialog(this) == true) LoadPlanFile(dialog.FileName);
     }
 
-    internal void LoadPlanFile(string path)
+    internal void LoadPlanFile(string path) => Review(() =>
+    {
+        using var stream = File.OpenRead(LocalPlanPath(path));
+        var buffer = new byte[LocalAutomationPlan.MaxBytes + 1];
+        var length = stream.ReadAtLeast(buffer, buffer.Length, false);
+        return LocalAutomationPlan.Parse(buffer.AsMemory(0, length));
+    });
+
+    private void Review(Func<LocalAutomationPlan> load)
     {
         if (!enabled() || IsRunning || closed) return;
         plan = null;
@@ -161,10 +180,7 @@ internal sealed class LocalAutomationWindow : Window
         _ = ReleasePage();
         try
         {
-            using var stream = File.OpenRead(LocalPlanPath(path));
-            var buffer = new byte[LocalAutomationPlan.MaxBytes + 1];
-            var length = stream.ReadAtLeast(buffer, buffer.Length, false);
-            plan = LocalAutomationPlan.Parse(buffer.AsMemory(0, length));
+            plan = load();
             foreach (var step in plan.Steps) steps.Items.Add(step.Description);
             outcome.Text = $"{plan.Steps.Count} steps ready for review.";
             run.IsEnabled = true;
@@ -194,14 +210,20 @@ internal sealed class LocalAutomationWindow : Window
 
     private async Task Run()
     {
-        if (!enabled() || IsRunning || closed || plan is not { } approved) return;
+        if (IsRunning || closed || plan is not { } approved) return;
         plan = null;
+        if (!enabled())
+        {
+            choose.IsEnabled = benchmarks.IsEnabled = run.IsEnabled = false;
+            outcome.Text = "Approval expired. Reopen local automation to review a plan.";
+            return;
+        }
         using var cancellation = new CancellationTokenSource();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token, deadline.Token);
         var token = linked.Token;
         runCancellation = cancellation;
-        choose.IsEnabled = run.IsEnabled = false;
+        choose.IsEnabled = benchmarks.IsEnabled = run.IsEnabled = false;
         cancel.Content = "Cancel run";
         outcome.Text = "Starting the isolated test tab…";
         var total = Stopwatch.StartNew();
@@ -220,10 +242,12 @@ internal sealed class LocalAutomationWindow : Window
                 var step = approved.Steps[index];
                 var elapsed = Stopwatch.StartNew();
                 outcome.Text = $"Running step {index + 1} of {approved.Steps.Count}.";
-                await active.Execute(step, token);
+                var measurement = await active.Execute(step, token);
                 token.ThrowIfCancellationRequested();
                 if (!enabled()) throw new OperationCanceledException();
-                steps.Items[index] = $"Passed · {elapsed.ElapsedMilliseconds} ms · {step.Description}";
+                steps.Items[index] = measurement is { } timing
+                    ? $"Passed · {step.Value} · {timing.Samples} samples · median {timing.MedianMs:0.###} ms · total {timing.TotalMs:0.###} ms"
+                    : $"Passed · {elapsed.ElapsedMilliseconds} ms · {step.Description}";
                 steps.ScrollIntoView(steps.Items[index]);
             }
             result = $"Passed {index} steps in {total.ElapsedMilliseconds} ms.";
@@ -250,7 +274,7 @@ internal sealed class LocalAutomationWindow : Window
             runCancellation = null;
             if (!closed)
             {
-                choose.IsEnabled = true;
+                choose.IsEnabled = benchmarks.IsEnabled = true;
                 cancel.Content = "Close";
                 if (result != null) outcome.Text = result;
             }
@@ -291,6 +315,7 @@ internal sealed class LocalAutomationPage : IDisposable
 
     private string? profileFolder;
     private Task? initialization;
+    private Task? browserExit;
     private CoreWebView2? core;
     private bool disposed;
     private bool navigating;
@@ -320,6 +345,11 @@ internal sealed class LocalAutomationPage : IDisposable
         var controller = environment.CreateCoreWebView2ControllerOptions();
         controller.ProfileName = "LocalAutomation";
         controller.IsInPrivateModeEnabled = true;
+        // The last controller releases its profile asynchronously. Deleting while Chromium
+        // is still flushing can leave a newly recreated folder after a successful delete.
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
+        browserExit = exited.Task;
         await View.EnsureCoreWebView2Async(environment, controller);
         token.ThrowIfCancellationRequested();
         if (disposed || View.CoreWebView2 is not { Profile.IsInPrivateModeEnabled: true } web ||
@@ -371,6 +401,7 @@ internal sealed class LocalAutomationPage : IDisposable
                 <style>body { font: 16px system-ui; margin: 3em; background: #e8f3fb; color: #17364b; }</style>
                 <h1>{{fixture.Title}}</h1>
                 <p>Built-in offline fixture: {{fixture.Name}}</p>
+                <p>{{LocalBenchmark.Phrase}}</p>
                 """;
             args.Response = environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html), writable: false),
                 200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n" +
@@ -382,7 +413,7 @@ internal sealed class LocalAutomationPage : IDisposable
         }
     }
 
-    internal async Task Execute(LocalAutomationPlan.Step step, CancellationToken token)
+    internal async Task<LocalBenchmark.Result?> Execute(LocalAutomationPlan.Step step, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var web = core ?? throw new InvalidOperationException();
@@ -399,6 +430,12 @@ internal sealed class LocalAutomationPage : IDisposable
                 if (!web.CanGoForward) throw new LocalAutomationFailure("There is no next test page.");
                 await Navigate(web, web.GoForward, token);
                 break;
+            case LocalAutomationPlan.Operation.Reload:
+                await Navigate(web, web.Reload, token);
+                break;
+            case LocalAutomationPlan.Operation.Benchmark:
+                if (step.Value == "finding") return await MeasureFind(web, token);
+                return await Task.Run(() => LocalBenchmark.Measure(step.Value, token), token);
             case LocalAutomationPlan.Operation.AssertTitle:
                 if (!string.Equals(web.DocumentTitle, step.Value, StringComparison.Ordinal))
                     throw new LocalAutomationFailure("The title didn't match.");
@@ -410,6 +447,35 @@ internal sealed class LocalAutomationPage : IDisposable
             case LocalAutomationPlan.Operation.Wait:
                 await Task.Delay(step.Milliseconds, token);
                 break;
+            default:
+                throw new LocalAutomationFailure("Unknown test operation.");
+        }
+        return null;
+    }
+
+    private async Task<LocalBenchmark.Result> MeasureFind(CoreWebView2 web, CancellationToken token)
+    {
+        var search = web.Find;
+        var options = web.Environment.CreateFindOptions();
+        options.SuppressDefaultFindDialog = true;
+        var times = new double[LocalBenchmark.Phrase.Length];
+        try
+        {
+            for (var i = 0; i < times.Length; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                options.FindTerm = LocalBenchmark.Phrase[..(i + 1)];
+                var start = Stopwatch.GetTimestamp();
+                await search.StartAsync(options).WaitAsync(token);
+                token.ThrowIfCancellationRequested();
+                times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                if (search.MatchCount < 1) throw new LocalAutomationFailure("Find missed the built-in phrase.");
+            }
+            return LocalBenchmark.Result.Summarize(times);
+        }
+        finally
+        {
+            if (!disposed) search.Stop();
         }
     }
 
@@ -439,16 +505,21 @@ internal sealed class LocalAutomationPage : IDisposable
         disposed = true;
         core = null;
         View.Dispose();
-        if (profileFolder is { } folder) Cleanup = Task.Run(() => RemoveProfile(folder, initialization));
+        if (profileFolder is { } folder) Cleanup = Task.Run(() => RemoveProfile(folder, initialization, browserExit));
     }
 
-    private static async Task RemoveProfile(string folder, Task? initialization)
+    private static async Task RemoveProfile(string folder, Task? initialization, Task? browserExit)
     {
         // Controller creation can still be returning while the run is being cancelled.
         if (initialization is not null)
         {
             try { await initialization.ConfigureAwait(false); }
             catch (Exception) { }
+        }
+        if (browserExit != null)
+        {
+            try { await browserExit.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); }
+            catch (TimeoutException) { } // Controller creation may have failed before launching a process.
         }
         for (var attempt = 0; attempt < 20; attempt++)
         {

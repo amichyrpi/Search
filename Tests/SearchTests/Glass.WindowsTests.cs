@@ -7,8 +7,48 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
-    private static void CheckGlassRefraction()
+    private static async Task CheckGlassRefraction()
     {
+        var source = new Grid { Background = Brushes.Blue };
+        var swatch = new Border { Background = Brushes.Red, Width = 96, HorizontalAlignment = HorizontalAlignment.Left };
+        source.Children.Add(swatch);
+        source.Measure(new Size(192, 112));
+        source.Arrange(new Rect(0, 0, 192, 112));
+        var material = new PanelMaterial();
+        var sample = new Border { Background = material.Brush, Width = 128, Height = 64,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        var fixture = new Window
+        {
+            ShowInTaskbar = false, ShowActivated = false, WindowStyle = WindowStyle.None,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -30000, Top = -30000,
+            Width = 192, Height = 112, Content = new Grid { Children = { source, sample } }
+        };
+        fixture.Show();
+        fixture.UpdateLayout();
+        async Task<byte[]> Sample(GlassStyle style)
+        {
+            material.Update(source, new Rect(32, 24, 128, 64), 12, style, Brushes.Black);
+            fixture.UpdateLayout();
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var shot = new RenderTargetBitmap(128, 64, 96, 96, PixelFormats.Pbgra32);
+            shot.Render(sample);
+            var bytes = new byte[128 * 4];
+            shot.CopyPixels(new Int32Rect(0, 32, 128, 1), bytes, bytes.Length, 0);
+            return bytes;
+        }
+        var frosted = await Sample(GlassStyle.Frosted);
+        var liquid = await Sample(GlassStyle.Liquid);
+        Check(frosted[82] > 24 && frosted[400] > 24 && liquid[82] > frosted[82] + 10 &&
+            liquid[400] > frosted[400] + 10 && frosted[64 * 4] > 0 && frosted[64 * 4 + 2] > 0,
+            $"Glass samples and diffuses the two colours behind the panel. Frosted {frosted[82]}/{frosted[400]}, " +
+            $"Liquid {liquid[82]}/{liquid[400]}, seam {frosted[256]}/{frosted[258]}. " +
+            $"Source {source.RenderSize}, sample {sample.RenderSize}, swatch {swatch.RenderSize} " +
+            string.Join(" ", Enumerable.Range(0, 16).Select(i => $"{liquid[i * 32 + 2]}/{liquid[i * 32]}/{liquid[i * 32 + 3]}")));
+        swatch.Background = Brushes.Lime;
+        var changed = await Sample(GlassStyle.Liquid);
+        Check(changed[81] > 45 && changed[82] == 0, "Glass follows the content behind it.");
+        material.Disconnect();
+        fixture.Close();
         foreach (var horizontal in new[] { false, true })
         {
             var bars = new Grid { Background = Brushes.Black };
@@ -44,7 +84,7 @@ internal static partial class SmokeTest
 
     private static async Task ExerciseGlass(App app, string origin, CancellationToken token)
     {
-        CheckGlassRefraction();
+        await CheckGlassRefraction();
         Check(!BrowserWindow.ShowColumnSeam(false, true, false, false) &&
             !BrowserWindow.ShowColumnSeam(true, true, false, false) &&
             BrowserWindow.ShowColumnSeam(false, false, false, true), "Glass merges with the page but a folded overlay keeps its seam.");
@@ -167,6 +207,19 @@ internal static partial class SmokeTest
                 return;
             }
 
+            async Task CheckPanel()
+            {
+                window.FocusAddress(true);
+                await Idle(window, token);
+                var field = VisualChildren(window).OfType<Border>().Single(item =>
+                    AutomationProperties.GetAutomationId(item) == "FloatingAddressField");
+                Check(field.Background is VisualBrush && field.Effect == null && AddressEditor(window).Effect == null,
+                    "Glass paints the floating field behind its native-resolution text.");
+                Check(window.RunShortcut(Key.Escape, ModifierKeys.None), "Dismiss the glass field.");
+                await Idle(window, token);
+                Check(field.Background is not VisualBrush, "Removing the field disconnects the live brush.");
+            }
+            await CheckPanel();
             if (Environment.GetEnvironmentVariable("SEARCH_REQUIRE_GLASS_PANES") == "1")
                 Check(window.UsesDesktopGlass && SystemParameters.ClientAreaAnimation, "The desktop compositor and motion are required for live pane verification.");
             var source = (HwndSource)PresentationSource.FromVisual(window);
@@ -249,6 +302,7 @@ internal static partial class SmokeTest
             p.PageCard = p.GlassPages = true;
             p.GlassStyle = GlassStyle.Liquid;
             await Apply();
+            await CheckPanel();
             await Task.Delay(390, token);
             Check(window.GlassHole == null && window.PagesOnGlass && card.HasCard && card.Child?.Clip != null && view.DefaultBackgroundColor.A == 0,
                 "Pages on glass clips the transparent WebView to the rounded card.");

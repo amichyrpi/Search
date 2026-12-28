@@ -258,7 +258,7 @@
     ],
     "Sources/Search/SiteCard.swift": [
       "Partial",
-      "SiteCard.WindowsTests.cs checks multiple anchor placements. CaptureChoicesTests.WindowsTests.cs and BookmarkTransfer.WindowsTests.cs verify profile permissions, host checks and the native certificate viewer. Following a moving anchor across displays remains unverified."
+      "SiteCard.WindowsTests.cs checks multiple anchor placements. CaptureChoicesTests.WindowsTests.cs and BookmarkTransfer.WindowsTests.cs verify profile permissions, host checks and the native certificate viewer. Following a moving anchor across displays remains unverified. The tab menu now opens Site Information for dormant or inactive tabs and follows a moving anchor on one monitor."
     ],
     "Sources/Search/Privacy.swift": [
       "Partial",
@@ -406,7 +406,7 @@
     ],
     "Sources/Search/Glass.swift": [
       "Partial",
-      "DesktopGlass.Windows.cs and Glass.cs use two blur radii, full material during reflow and a cutout under opaque pages. Glass.WindowsTests.cs covers transitions and material settings. Matching macOS refraction at window edges remains open."
+      "DesktopGlass.Windows.cs and Glass.cs use two blur radii, full material during reflow and a cutout under opaque pages. Glass.WindowsTests.cs covers transitions and material settings. Matching macOS refraction at window edges remains open. Glass.WindowsTests.cs also measures Frosted and Liquid panel transmission, refraction and changing source colours. PanelGround.Windows.cs keeps text separate from the filtered backdrop on fields, switchers and login offers."
     ],
     "Sources/Search/LiquidTab.swift": [
       "Partial",
@@ -2381,8 +2381,8 @@
       "SideDivider.WindowsTests.cs measures rendered dividers across all eleven combinations of bookmarks, squares, listed pins, groups and folders."
     ],
     "Tests/SearchTests/SiteCardPlacementTests.swift": [
-      "Partial",
-      "SiteCard.WindowsTests.cs exercises the panel anchor and screen bounds. Rebinding a reused row to a new preview remains."
+      "Verified",
+      "SiteCard.WindowsTests.cs exercises top and side alignment, screen clamping, live resize, and rebinding the current tab and previews when reusing and retiring a row."
     ],
     "Tests/SearchTests/DragStripDoubleClickTests.swift": [
       "Partial",
@@ -2991,6 +2991,30 @@
     "Sources/DevToolsFull/DeveloperShortcutBindings.swift": [
       "Partial",
       "DeveloperShortcutBindingsTests.cs verifies preset resolution, conflict detection and editing. The dock supports recording and resetting the shortcuts of implemented panels. Other Full actions remain."
+    ],
+    "Tests/SearchTests/ColumnCoverHoverTests.swift": [
+      "Verified",
+      "FoldIconsEdgeTests.cs exercises a real WebView2 hover under the floating column on each side and clears the hover when another overlay covers the same area."
+    ],
+    "Tests/SearchTests/TopEdgeTests.swift": [
+      "Partial",
+      "FoldIconsEdgeTests.cs exercises the native 12-DIP caption band on blank web content, inputs, a shadow tree, text, overlays and resize edges. MenuBarOverPage.WindowsTests.cs checks full-screen reveal. Native title bar slide geometry differs."
+    ],
+    "Sources/Search/BenchSeams.swift": [
+      "Partial",
+      "LocalAutomationTests.cs and LocalAutomation.WindowsTests.cs exercise bounded ranking, typing, row ordering and finding scenarios with local fixtures. Native frame sampling and full release benchmark coverage remain."
+    ],
+    "Tests/SearchTests/SpeedBenchTests.swift": [
+      "Partial",
+      "LocalAutomationTests.cs and LocalAutomation.WindowsTests.cs exercise bounded ranking, typing, row ordering and finding scenarios with local fixtures. Native frame sampling and full release benchmark coverage remain."
+    ],
+    "Tests/SearchTests/BenchAuthorizationTests.swift": [
+      "Partial",
+      "LocalAutomation.WindowsTests.cs checks opt-in invalidation, private fixture isolation and reloading the isolated store. This runner does not offer a remote endpoint or open live profiles."
+    ],
+    "Tests/SearchTests/BenchOpenStoreTests.swift": [
+      "Partial",
+      "LocalAutomation.WindowsTests.cs checks opt-in invalidation, private fixture isolation and reloading the isolated store. This runner does not offer a remote endpoint or open live profiles."
     ]
   },
   "settings": {
@@ -3016,7 +3040,7 @@
     ],
     "window.glass.style": [
       "Partial",
-      "Frosted and Liquid use separate acrylic tints and edge lighting with DWM desktop acrylic as fallback. Glass.WindowsTests.cs probes live desktop colours, sidebar and page pixels before and after maximizing. GlassSettings.WindowsTests.cs covers both choices and persistence. Windows composition differs from Apple refraction."
+      "Frosted and Liquid use separate acrylic tints and edge lighting with DWM desktop acrylic as fallback. Glass.WindowsTests.cs probes live desktop colours, sidebar and page pixels before and after maximizing. GlassSettings.WindowsTests.cs covers both choices and persistence. Windows composition differs from Apple refraction. Glass.WindowsTests.cs also measures Frosted and Liquid panel transmission, refraction and changing source colours. PanelGround.Windows.cs keeps text separate from the filtered backdrop on fields, switchers and login offers."
     ],
     "window.glass.clear": [
       "Verified",
@@ -4128,7 +4152,7 @@
     ],
     "bench": [
       "Partial",
-      "About accepts approved plans in an isolated WebView2 profile. LocalAutomation.WindowsTests.cs covers fixture navigation, cancellation and validation. Full bench support remains."
+      "About accepts approved plans in an isolated WebView2 profile. LocalAutomation.WindowsTests.cs covers fixture navigation, cancellation and validation. Full bench support remains. LocalAutomationTests.cs also checks four bounded speed scenarios and limits."
     ],
     "passwords.generate": [
       "Partial",

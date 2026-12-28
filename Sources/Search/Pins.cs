@@ -232,6 +232,10 @@ internal sealed partial class BrowserWindow
         };
         button.ContextMenu = live is { SharedPinId: not null } ? new ContextMenu { Tag = (Func<ContextMenu>)(() => TabMenu(live)) } : Design.Menu([
             ("Open in new tab", () => OpenTab(pin.Url)),
+            ("Site Information…", Address.IsBookmark(pin.Url) ? () =>
+            {
+                if (Library.SharedPins.Contains(pin)) ShowSiteInformation(OpenSharedPin(pin, focusPane: true));
+            } : null),
             ("Rename pin", () =>
             {
                 if (AskText("Rename pin", pin.Title) is not { Length: > 0 } name) return;
