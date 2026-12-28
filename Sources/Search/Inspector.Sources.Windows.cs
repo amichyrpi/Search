@@ -17,6 +17,8 @@ internal sealed partial class InspectorView
     private readonly DockPanel sourcesPane = new() { Margin = new Thickness(5, 3, 5, 3) };
     private readonly TreeView sourceTree = new();
     private readonly ListBox sourceResults = new() { Visibility = Visibility.Collapsed };
+    private IReadOnlyList<SourceMatch> sourceMatches = [];
+    private readonly HashSet<SourceFile> collapsedMatches = [];
     private readonly TextBox sourceQuery = new();
     private readonly DockPanel sourceSearchBar = new();
     private readonly Grid sourceNavigator = new();
@@ -118,6 +120,11 @@ internal sealed partial class InspectorView
             }
         };
         StyleList(sourceResults, "WebInspectorSourcesResults", "Source search results");
+        var collapse = new MenuItem { Header = "Collapse all search results" };
+        var expand = new MenuItem { Header = "Expand all search results" };
+        collapse.Click += (_, _) => SetSourceResultsExpanded(false);
+        expand.Click += (_, _) => SetSourceResultsExpanded(true);
+        sourceResults.ContextMenu = new ContextMenu { Items = { collapse, expand } };
         var preview = new FrameworkElementFactory(typeof(ContentPresenter));
         preview.SetBinding(ContentPresenter.ContentProperty, new System.Windows.Data.Binding(nameof(SourceMatch.Preview)));
         sourceResults.ItemTemplate = new DataTemplate { VisualTree = preview };
@@ -125,7 +132,15 @@ internal sealed partial class InspectorView
         {
             if (sourceResults.SelectedItem is SourceMatch match)
             {
+                if (match.Count > 0)
+                {
+                    collapsedMatches.Remove(match.File);
+                    RenderSourceMatches();
+                    sourceResults.SelectedItem = sourceMatches.First(item => item.File == match.File);
+                    return;
+                }
                 if (SearchingDrawer) ShowTool(InspectorTool.Sources);
+                HideCopies();
                 if (editingSnippet != null) CloseSnippet();
                 _ = OpenSource(match.File, match.Line.First.Offset, match.Line.First.Length);
                 SelectSourceItem(match.File);
@@ -195,6 +210,7 @@ internal sealed partial class InspectorView
 
     private void FocusSources()
     {
+        if (EditingCopy) { copyEditor.Focus(); return; }
         if (sourceTree.IsVisible) sourceTree.Focus();
         else sourceQuery.Focus();
     }
@@ -450,6 +466,7 @@ internal sealed partial class InspectorView
             }
         }
         sourceText.Text = formattedSource?.Text ?? loaded.Text;
+        tab.Truncated = loaded.Truncated;
         UpdateFormatButton();
         UpdateSourceMarkers();
         RefreshQuickOpen();
@@ -505,6 +522,8 @@ internal sealed partial class InspectorView
     private void ResetSourceSearch()
     {
         sourceSearchRevision++;
+        sourceMatches = [];
+        collapsedMatches.Clear();
         sourceResults.ItemsSource = null;
         var all = sourceSearchAll.IsChecked == true;
         var showResults = all && sourceQuery.Text.Length > 0;
@@ -529,6 +548,7 @@ internal sealed partial class InspectorView
             FindInOpenSource(previous, fromStart: false);
             return;
         }
+        if (collapsedMatches.Count > 0) SetSourceResultsExpanded(true);
         if (sourceResults.ItemsSource is null) _ = SearchLoadedSources(previous);
         else if (sourceResults.Items.Count > 0)
         {
@@ -608,7 +628,9 @@ internal sealed partial class InspectorView
             }
             if (results.Count == SourceMatchLimit) break;
         }
-        sourceResults.ItemsSource = results;
+        sourceMatches = results;
+        collapsedMatches.Clear();
+        RenderSourceMatches();
         SetSourceSearchStatus(results.Count switch
         {
             0 => "No matches.",
@@ -616,6 +638,28 @@ internal sealed partial class InspectorView
             _ => $"{results.Count} matching {(results.Count == 1 ? "line" : "lines")}"
         });
         if (results.Count > 0) sourceResults.SelectedIndex = previous ? results.Count - 1 : 0;
+    }
+
+    private void SetSourceResultsExpanded(bool expanded)
+    {
+        if (sourceMatches.Count == 0) return;
+        collapsedMatches.Clear();
+        if (!expanded) collapsedMatches.UnionWith(sourceMatches.Select(item => item.File));
+        RenderSourceMatches();
+    }
+
+    private void RenderSourceMatches()
+    {
+        if (collapsedMatches.Count == 0)
+        {
+            sourceResults.ItemsSource = sourceMatches;
+            return;
+        }
+        var rows = new List<SourceMatch>();
+        foreach (var group in sourceMatches.GroupBy(item => item.File))
+            if (collapsedMatches.Contains(group.Key)) rows.Add(group.First() with { Count = group.Count() });
+            else rows.AddRange(group);
+        sourceResults.ItemsSource = rows;
     }
 
     private void RevealSourceMatch(int offset, int length)
@@ -664,13 +708,19 @@ internal sealed partial class InspectorView
         internal bool Script => Language == "js";
     }
     private sealed record SourceBranch(string FrameId, string Origin, string Path);
-    private sealed record SourceMatch(SourceFile File, DeveloperSourcesSearch.Line Line)
+    private sealed record SourceMatch(SourceFile File, DeveloperSourcesSearch.Line Line, int Count = 0)
     {
         public TextBlock Preview
         {
             get
             {
                 var preview = new TextBlock { ToolTip = File.Url };
+                if (Count > 0)
+                {
+                    preview.Text = ToString();
+                    preview.FontWeight = FontWeights.SemiBold;
+                    return preview;
+                }
                 preview.Inlines.Add($"{SourceName(File.Url)}:{Line.Number}:{Line.Column}  ");
                 var start = 0;
                 foreach (var range in Line.Highlights)
@@ -688,7 +738,8 @@ internal sealed partial class InspectorView
                 return preview;
             }
         }
-        public override string ToString() => $"{SourceName(File.Url)}:{Line.Number}:{Line.Column}  {Line.Preview}";
+        public override string ToString() => Count > 0 ? $"▶ {SourceName(File.Url)} ({Count})" :
+            $"{SourceName(File.Url)}:{Line.Number}:{Line.Column}  {Line.Preview}";
     }
 }
 
@@ -750,18 +801,21 @@ internal sealed class SourceLineNumbers : FrameworkElement
         if (editor.Text.Length == 0) return;
         var first = editor.GetFirstVisibleLineIndex();
         if (first < 0) return;
-        var last = Math.Min(lineCount - 1, editor.GetLastVisibleLineIndex());
+        // After switching panels the viewport can still describe the
+        // preceding document until WPF has laid out the new text.
+        var last = Math.Min(Math.Min(lineCount, editor.LineCount) - 1, editor.GetLastVisibleLineIndex());
         var brush = (Brush)GetValue(TextElement.ForegroundProperty);
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         var typeface = new Typeface(editor.FontFamily, editor.FontStyle, editor.FontWeight, editor.FontStretch);
         for (var line = first; line <= last; line++)
         {
+            if (line >= editor.LineCount) break;
             var index = editor.GetCharacterIndexFromLineIndex(line);
             if (index < 0) continue;
             var caret = editor.GetRectFromCharacterIndex(index);
             if (caret.IsEmpty) continue;
             if (line + 1 == executionLine)
-                drawing.DrawRectangle(SystemColors.HighlightBrush, null, new Rect(11, caret.Y, ActualWidth - 11, caret.Height));
+                drawing.DrawRectangle(SystemColors.HighlightBrush, null, new Rect(11, caret.Y, Math.Max(0, ActualWidth - 11), caret.Height));
             if (breakpoints.TryGetValue(line + 1, out var condition))
             {
                 var middle = caret.Y + caret.Height / 2;

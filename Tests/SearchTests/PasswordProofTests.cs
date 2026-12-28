@@ -143,6 +143,47 @@ public sealed class PasswordProofTests
         Assert.Equal(2, fixture.Verifications);
     }
 
+    [Fact]
+    public async Task CardConsentIsScopedAndDoesNotExtendOnReuse()
+    {
+        var time = new ManualTime();
+        var proof = new PasswordProof(time);
+        var window = new object();
+        var site = SavedLoginSite.For("home", new Uri("https://checkout.example"), true)!;
+        int reads = 0, asks = 0, checks = 0;
+        var allow = false;
+        var valid = true;
+        Task<bool> Ask() { asks++; return Task.FromResult(allow); }
+        Task<bool> CheckFields() { checks++; return Task.FromResult(valid); }
+        Task<bool> Select(object view, SavedLoginSite origin) =>
+            proof.CardFillAsync(view, origin, () => true, Ask, CheckFields, () => reads++);
+
+        Assert.False(await Select(window, site));
+        allow = true;
+        Assert.True(await Select(window, site));
+        allow = false;
+        time.Advance(59);
+        valid = false;
+        Assert.False(await Select(window, site));
+        valid = true;
+        Assert.True(await Select(window, site));
+        Assert.Equal((2, 3, 2), (asks, checks, reads));
+        Assert.False(await Select(new object(), site));
+        Assert.False(await Select(window, SavedLoginSite.For("other", new Uri(site.Origin), true)!));
+        Assert.False(await Select(window, SavedLoginSite.For("home", new Uri("https://elsewhere.example"), true)!));
+        Assert.False(await proof.ManageAsync(() => true, Ask, () => reads++));
+        time.Advance(1);
+        Assert.False(await Select(window, site));
+        Assert.Equal((7, 3, 2), (asks, checks, reads));
+        allow = true;
+        Assert.True(await Select(window, site));
+        proof.SetSessionAvailable(false);
+        proof.SetSessionAvailable(true);
+        allow = false;
+        Assert.False(await Select(window, site));
+        Assert.Equal(3, reads);
+    }
+
     private sealed class ManualTime : TimeProvider
     {
         private long ticks;

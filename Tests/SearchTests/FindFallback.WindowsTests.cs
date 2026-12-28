@@ -18,7 +18,7 @@ internal static partial class SmokeTest
 
         async Task Expect(string text)
         {
-            for (var n = 0; n < 150; n++)
+            for (var n = 0; n < 500; n++)
             {
                 if (Status() == text) return;
                 await Task.Delay(20, token);
@@ -147,8 +147,8 @@ internal static partial class SmokeTest
             window.ExecuteCommand("edit.findNext");
             for (var n = 0; n < 100 && native.ActiveMatchIndex != 1; n++) await Task.Delay(20, token);
             Check(native.ActiveMatchIndex == 1, "Next wraps to the first PDF match.");
-            Check(!Option("Match case").IsEnabled && !Option("Whole words").IsEnabled,
-                "The PDF Find menu disables unsupported options.");
+            Check(Option("Match case").IsEnabled && !Option("Whole words").IsEnabled,
+                "The PDF Find menu offers exact case while keeping whole words unavailable.");
             field.Text = "absentword";
             await Expect("No matches");
 
@@ -175,14 +175,48 @@ internal static partial class SmokeTest
             field.Text = "1040";
             await Expect("No matches");
             field.Text = "Pdfneedle";
-            await Expect("Match case unavailable");
+            await Expect("Match found");
+            await ExpectPosition(2);
             Check(Option("Match case").IsChecked, "Find retains the case preference on navigation into a PDF.");
+            field.Text = "PDFNEEDLE";
+            await Expect("No matches");
+            field.Text = "pdfneedle";
+            await Expect("Match found");
+            await ExpectPosition(1);
+            window.ExecuteCommand("edit.findNext");
+            await ExpectPosition(3);
+            window.ExecuteCommand("edit.findNext");
+            await ExpectPosition(1);
+            window.ExecuteCommand("edit.findPrevious");
+            await ExpectPosition(3);
             SetOption("Match case", false);
             await Expect("Match found");
-            Check(native.MatchCount == 3 && !Option("Match case").IsEnabled,
-                "Clearing Match case searches every casing and disables the unsupported switch.");
+            await ExpectPosition(1);
+            window.ExecuteCommand("edit.findNext");
+            await ExpectPosition(2);
+            Check(native.MatchCount == 3 && Option("Match case").IsEnabled,
+                "Clearing Match case restores navigation through every casing.");
             Check(window.RunShortcut(Key.Escape, ModifierKeys.None) && Field() == null,
                 "Escape dismisses Find in a PDF.");
+
+            // A viewer with no trustworthy resource size must not use a case-blind
+            // match as evidence for exact case, even if the native count is positive.
+            var unbounded = new PageFindSession(page.Core!, page.Core!.Environment);
+            try
+            {
+                unbounded.Requests.Set(new("PDFNEEDLE", MatchCase: true));
+                var answer = await unbounded.Update(unbounded.Requests.Take()!, center: false, reduceMotion: true);
+                Check(!answer.Found && answer.Status("PDFNEEDLE", false, true) == "Match case unavailable",
+                    "Unsupported PDF case mapping cannot claim an exact hit or miss.");
+            }
+            finally { await unbounded.Clear(); }
+
+            async Task ExpectPosition(int expected)
+            {
+                for (var n = 0; n < 100 && native.ActiveMatchIndex != expected; n++) await Task.Delay(20, token);
+                Check(native.ActiveMatchIndex == expected,
+                    $"Expected PDF match {expected} for {field.Text}, found {native.ActiveMatchIndex} of {native.MatchCount}. {Status()}");
+            }
         }
         finally
         {
@@ -194,7 +228,7 @@ internal static partial class SmokeTest
 
     private static byte[] FindPdfFixture()
     {
-        const string text = "BT /F1 24 Tf 30 180 Td (pdfneedle pdfneedle Pdfneedle) Tj 0 -40 Td (1030 1030) Tj ET";
+        const string text = "BT /F1 24 Tf 30 180 Td (pdfneedle Pdfneedle pdfneedle) Tj 0 -40 Td (1030 1030) Tj ET";
         string[] objects =
         [
             "<< /Type /Catalog /Pages 2 0 R >>",

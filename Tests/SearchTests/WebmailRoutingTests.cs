@@ -5,6 +5,11 @@ using System.Windows.Automation;
 
 namespace Search.Windows;
 
+internal sealed partial class BrowserWindow
+{
+    internal void ReturnFromDefaultAppsForTest() => OnActivated(EventArgs.Empty);
+}
+
 internal static partial class SmokeTest
 {
     private static async Task ExerciseWebmail(App app, BrowserWindow window, CancellationToken token)
@@ -93,6 +98,22 @@ internal static partial class SmokeTest
         var deliveries = new List<(MailRoute Route, Tab? Source)>();
         app.DeliverMailForTest = (route, source) => deliveries.Add((route, source));
         app.ComposePageForTest = target => new Uri(origin + "/mail-compose" + target.Query);
+        const string executable = @"W:\Test Programs\Search.exe";
+        const string capabilities = @"Software\Clients\StartMenuInternet\SearchBrowser\Capabilities";
+        const string associations = capabilities + @"\URLAssociations";
+        var registry = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var launches = new List<string>();
+        string? Read(string key, string name) => registry.GetValueOrDefault(key + "|" + name);
+        app.RegistrationForTest = new(executable, Read, entry => registry[entry.Key + "|" + entry.Name] = entry.Value,
+            uri =>
+            {
+                Check(Read(@"Software\RegisteredApplications", BrowserRegistration.ApplicationName) == capabilities &&
+                    Read(associations, "http") == BrowserRegistration.Protocol &&
+                    Read(associations, "https") == BrowserRegistration.Protocol &&
+                    Read(associations, "mailto") == (launches.Count == 0 ? null : BrowserRegistration.MailProtocol),
+                    "The requested capabilities are registered before opening Default apps.");
+                launches.Add(uri);
+            });
         try
         {
             prefs.OpenLinksInLittle = prefs.AsksSpaceForLinks = prefs.LinksFindTabs = prefs.PrivateTabsInSeparateWindow = false;
@@ -112,6 +133,12 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(!HasName(mailSetting) && HasName("Make Search the default browser"),
                 "General offers the default browser action and hides the email action while Your mail app is selected.");
+            Check(registry.Count == 0 && launches.Count == 0, "Opening General never registers handlers.");
+            ClickDefault("Make Search the default browser");
+            window.ReturnFromDefaultAppsForTest();
+            await Idle(window, token);
+            Check(launches.Count == 1 && HasName("Make Search the default browser"),
+                "Returning without a selection keeps Make default available.");
             var picker = VisualChildren(settings).OfType<Button>().Single(button =>
                 AutomationProperties.GetName(button) == "Email links open in");
             picker.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, picker));
@@ -124,9 +151,27 @@ internal static partial class SmokeTest
                 HasName("Make Search the default email handler") &&
                 VisualChildren(settings).OfType<TextBlock>().Any(label => label.Text == "Email links from other apps go to Fixture Mail now"),
                 "Choosing Gmail offers registration and identifies the current Windows email app.");
-            app.DefaultAssociationForTest = (scheme, field) => field == DefaultBrowser.AssociationString.ProgId
-                ? (scheme == "mailto" ? BrowserRegistration.MailProtocol : BrowserRegistration.Protocol) : null;
-            settings.Refresh();
+            Check(launches.Count == 1 && Read(associations, "mailto") == null,
+                "Selecting a webmail provider does not offer a Windows handler until requested.");
+            ClickDefault("Make Search the default email handler");
+            Check(launches.Count == 2 && launches.All(uri => uri == "ms-settings:defaultapps?registeredAppUser=Search%20Browser"),
+                "Both actions open the per-user Default apps page for Search.");
+            var handler = @"W:\Older Copy\Search.exe";
+            app.DefaultAssociationForTest = (scheme, field) => field switch
+            {
+                DefaultBrowser.AssociationString.ProgId => Read(associations, scheme),
+                DefaultBrowser.AssociationString.Executable => scheme == "http" ? executable : handler,
+                DefaultBrowser.AssociationString.FriendlyAppName => "Older Search",
+                _ => null
+            };
+            window.ReturnFromDefaultAppsForTest();
+            await Idle(window, token);
+            Check(HasName("Make Search the default email handler") && HasName("Make Search the default browser") &&
+                DefaultBrowser.PickMailApp && VisualChildren(settings).OfType<TextBlock>()
+                    .Any(label => label.Text == "Email links from other apps go to Older Search now"),
+                "Another copy handling HTTPS and mail keeps both actions available and cannot receive forwarded mail.");
+            handler = executable.ToUpperInvariant();
+            window.ReturnFromDefaultAppsForTest();
             await Idle(window, token);
             Check(HasName("Search is the default email handler") && HasName("Search is the default browser") &&
                 VisualChildren(settings).OfType<TextBlock>().Any(label => label.Text == "Email links from other apps open here"),
@@ -182,6 +227,7 @@ internal static partial class SmokeTest
         }
         finally
         {
+            app.RegistrationForTest = null;
             app.ComposePageForTest = null;
             foreach (var little in app.LittleWindows().Except(initialLittleWindows)) little.CloseRequested();
             privateWindow?.CloseRequested();
@@ -203,6 +249,13 @@ internal static partial class SmokeTest
 
         bool HasName(string name) => VisualChildren(window).OfType<FrameworkElement>()
             .Any(element => AutomationProperties.GetName(element) == name);
+
+        void ClickDefault(string name)
+        {
+            var button = VisualChildren(window).OfType<Button>().Single(item => AutomationProperties.GetName(item) == name);
+            Check(button.IsEnabled && button.IsVisible, name);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
+        }
 
         bool IsCompose(Tab tab) => tab.Url.StartsWith(origin + "/mail-compose?", StringComparison.Ordinal);
 

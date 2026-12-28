@@ -17,12 +17,14 @@ public enum DeveloperShortcutAction
     ToggleDeviceToolbar, SearchAllFiles, ZoomIn, ZoomOut, ResetZoom, FocusConsole,
     PauseResume, StepOver, StepInto, StepOut, NextCallFrame, PreviousCallFrame, ToggleBreakpoints,
     GoToLine, NextTab, PreviousTab, ToggleNavigator, ToggleDebuggerSidebar,
-    ClearConsole, SearchConsole, RecordNetwork, SearchNetwork
+    ClearConsole, SearchConsole, RecordNetwork, SearchNetwork,
+    RecordPerformance, RecordReload, SaveProfile, LoadProfile, SearchPerformance,
+    Step, ExpandSearchResults, CollapseSearchResults, SaveAll
 }
 
 public sealed record DeveloperShortcut(DeveloperShortcutAction Action, string Title, string Group, params string[] Defaults)
 {
-    public string? Panel => Group is "Sources" or "Console" or "Network" ? Group : null;
+    public string? Panel => Group is "Sources" or "Console" or "Network" or "Performance" ? Group : null;
 
     public bool Overlaps(DeveloperShortcut other) => Panel == null || other.Panel == null || Panel == other.Panel;
 
@@ -71,7 +73,16 @@ public sealed class DeveloperShortcutBindings : IJsonOnDeserialized
         new(DeveloperShortcutAction.ClearConsole, "Clear console", "Console", "Ctrl+L", "Alt+L"),
         new(DeveloperShortcutAction.SearchConsole, "Search messages", "Console", "Ctrl+F"),
         new(DeveloperShortcutAction.RecordNetwork, "Start or stop recording network log", "Network", "Ctrl+E"),
-        new(DeveloperShortcutAction.SearchNetwork, "Search network log", "Network", "Ctrl+F")
+        new(DeveloperShortcutAction.SearchNetwork, "Search network log", "Network", "Ctrl+F"),
+        new(DeveloperShortcutAction.RecordPerformance, "Start or stop recording performance", "Performance", "Ctrl+E"),
+        new(DeveloperShortcutAction.RecordReload, "Start profiling and reload page", "Performance", "Ctrl+Shift+E"),
+        new(DeveloperShortcutAction.SaveProfile, "Save profile", "Performance", "Ctrl+Alt+S"),
+        new(DeveloperShortcutAction.LoadProfile, "Load profile", "Performance", "Ctrl+Alt+O"),
+        new(DeveloperShortcutAction.SearchPerformance, "Search the timeline", "Performance", "Ctrl+F"),
+        new(DeveloperShortcutAction.Step, "Step", "Debugger", "F9"),
+        new(DeveloperShortcutAction.ExpandSearchResults, "Expand all search results", "Search", "Ctrl+Alt+Shift+]"),
+        new(DeveloperShortcutAction.CollapseSearchResults, "Collapse all search results", "Search", "Ctrl+Alt+Shift+["),
+        new(DeveloperShortcutAction.SaveAll, "Save all", "Sources", "Ctrl+Alt+S")
     ];
 
     public DeveloperShortcutPreset Preset { get; set; }

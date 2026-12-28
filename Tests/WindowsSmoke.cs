@@ -185,7 +185,8 @@ internal static partial class SmokeTest
         var checkCards = Environment.GetEnvironmentVariable("SEARCH_SMOKE_CARDS_FILL") == "1";
         var checkQuestions = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PAGE_QUESTIONS") == "1";
         var checkLocalPlan = Environment.GetEnvironmentVariable("SEARCH_SMOKE_LOCAL_AUTOMATION") == "1";
-        if (checkLocalPlan || checkQuestions || checkContact || checkRemoval || checkHomeFocus || checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
+        var checkSettings = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SETTINGS") == "1";
+        if (checkSettings || checkLocalPlan || checkQuestions || checkContact || checkRemoval || checkHomeFocus || checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
         {
             try
             {
@@ -193,6 +194,17 @@ internal static partial class SmokeTest
                 app.Prefs.Welcomed = true;
                 app.OpenWindow(show: false);
                 var checks = new List<string>();
+                if (checkSettings)
+                {
+                    timeout.CancelAfter(TimeSpan.FromMinutes(4));
+                    await ExerciseSettingsSwitcher(app, timeout.Token);
+                    await ExerciseSettingsScroll(app, timeout.Token);
+                    ExerciseSettingsFindTiming();
+                    await ExerciseSettingsIndex(app, timeout.Token);
+                    await ExerciseSettingsParity(app, timeout.Token);
+                    await ExerciseThemesPage(app, timeout.Token);
+                    checks.Add("settings search, layout, controls and themes");
+                }
                 if (checkLocalPlan)
                 {
                     await ExerciseLocalAutomation(app, timeout.Token);
@@ -255,6 +267,7 @@ internal static partial class SmokeTest
                 if (checkCards)
                 {
                     await ExerciseSignInSettings(app, timeout.Token);
+                    await ExerciseSavedAddresses(app, timeout.Token);
                     await ExerciseContactFill(app, timeout.Token);
                     checks.Add("checkout and contact fields");
                 }

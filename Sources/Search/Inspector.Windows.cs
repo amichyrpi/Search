@@ -161,7 +161,7 @@ internal sealed partial class BrowserWindow
     }
 }
 
-internal enum InspectorTool { Elements, Console, Sources, Network, Lighthouse, Recorder, CSSOverview }
+internal enum InspectorTool { Elements, Console, Sources, Network, Performance, Lighthouse, Recorder, CSSOverview }
 
 internal sealed partial class InspectorView : Border
 {
@@ -313,7 +313,8 @@ internal sealed partial class InspectorView : Border
         lighthouseTab = ToolTab("Lighthouse", InspectorTool.Lighthouse);
         recorderTab = ToolTab("Recorder", InspectorTool.Recorder);
         AutomationProperties.SetAutomationId(recorderTab.Child, "WebInspectorRecorderTab");
-        tabs = new ToolStrip(SelectTool, elementsTab, consoleTab, sourcesTab, networkTab, lighthouseTab, recorderTab,
+        tabs = new ToolStrip(SelectTool, elementsTab, consoleTab, sourcesTab, networkTab,
+            ToolTab("Performance", InspectorTool.Performance), lighthouseTab, recorderTab,
             ToolTab("CSS overview", InspectorTool.CSSOverview));
 
         var close = Design.Button(Design.Icon("\uE711"), "Close Web Inspector", () => owner.CloseWebInspector());
@@ -420,6 +421,7 @@ internal sealed partial class InspectorView : Border
         console.ItemsSource = visibleMessages;
         consolePane.Children.Add(console);
         BuildNetworkPane();
+        BuildPerformance(prefs);
         BuildSourcesPane();
         Recorder = new InspectorRecorderPane(target);
         Recorder.Changed += () => ((Button)recorderTab.Child).Content = Recorder.Recording ? "Recorder •" : "Recorder";
@@ -428,6 +430,7 @@ internal sealed partial class InspectorView : Border
         tools.Children.Add(consolePane);
         tools.Children.Add(sourcesPane);
         tools.Children.Add(networkPane);
+        tools.Children.Add(performancePane);
         tools.Children.Add(auditPane);
         tools.Children.Add(Recorder);
         tools.Children.Add(cssPane);
@@ -501,6 +504,7 @@ internal sealed partial class InspectorView : Border
         consolePane.Visibility = clear.Visibility = value == InspectorTool.Console ? Visibility.Visible : Visibility.Collapsed;
         actions.Visibility = isElements || value == InspectorTool.Console ? Visibility.Visible : Visibility.Collapsed;
         networkPane.Visibility = isNetwork ? Visibility.Visible : Visibility.Collapsed;
+        performancePane.Visibility = value == InspectorTool.Performance ? Visibility.Visible : Visibility.Collapsed;
         sourcesPane.Visibility = value == InspectorTool.Sources ? Visibility.Visible : Visibility.Collapsed;
         auditPane.Visibility = isAudit ? Visibility.Visible : Visibility.Collapsed;
         Recorder.Visibility = isRecorder ? Visibility.Visible : Visibility.Collapsed;
@@ -662,6 +666,7 @@ internal sealed partial class InspectorView : Border
         else if (tool == InspectorTool.Sources) FocusSources();
         else if (tool == InspectorTool.CSSOverview) cssCapture?.Focus();
         else if (tool == InspectorTool.Network) networkList.Focus();
+        else if (tool == InspectorTool.Performance) recordPerformance.Focus();
         else if (tool == InspectorTool.Lighthouse) (auditPane.Child as LiteAuditPanel)?.FocusRun();
         else if (tool == InspectorTool.Recorder) Recorder.FocusSteps();
         else elements.Focus();
@@ -670,6 +675,7 @@ internal sealed partial class InspectorView : Border
     internal void Find(InspectorFind find, bool fromStart = false)
     {
         if (tool == InspectorTool.Network && FindInNetworkResponse(find)) return;
+        if (tool == InspectorTool.Performance) { FindPerformance(find); return; }
         if (tool == InspectorTool.Sources)
         {
             FindSource(find);

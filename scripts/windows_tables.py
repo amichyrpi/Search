@@ -389,7 +389,7 @@ def settings_keywords(_):
         "field.top": "Enter takes the top suggestion",
         "fullscreen.keepsWindow": "Keep browsing in a separate window",
         "passwords.save": "Offer to save sign-ins",
-        "cards.fill": "Addresses saved in Search",
+        "cards.fill": "Addresses and cards saved in Search",
         "privacy.httpsFirst": "Try HTTPS first",
         "devtools": "Enable developer tools",
         "motion.light": "Save power in Energy Saver",

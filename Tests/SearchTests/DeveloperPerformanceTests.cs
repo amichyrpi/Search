@@ -1,0 +1,192 @@
+using System.Text;
+using System.Text.Json;
+using Search.Core;
+using Xunit;
+
+namespace Search.Tests;
+
+public sealed class DeveloperPerformanceTests
+{
+    private static DeveloperPerformanceProfile Load(string input) =>
+        DeveloperPerformanceTrace.Import(Encoding.UTF8.GetBytes(input), "fixture");
+
+    [Fact]
+    public void CpuProfileCoalescesSamplesAndAccountsForDirectChildren()
+    {
+        var profile = Load("""
+            {"startTime":0,"endTime":5000,"timeDeltas":[1000,1000,1000],"samples":[3,3,2],"nodes":[
+                {"id":1,"callFrame":{"functionName":"(root)"},"children":[2]},
+                {"id":2,"callFrame":{"functionName":"caller"},"children":[3]},
+                {"id":3,"callFrame":{"functionName":"leaf","url":"https://me:password@fixture.test/a.js?token=redacted#fragment","lineNumber":3}}
+            ]}
+            """);
+        Assert.Equal(5, profile.Duration);
+        Assert.Collection(profile.Events,
+            caller => Assert.Equal(new DeveloperPerformanceEvent("JavaScriptFrame", "caller", 1, 4), caller),
+            leaf => Assert.Equal(new DeveloperPerformanceEvent("JavaScriptFrame", "leaf", 1, 2, "https://fixture.test/a.js:4", 1), leaf));
+        Assert.Contains(new DeveloperPerformanceProfile.Activity("caller", 2, 4, 1), profile.Activities(true));
+        Assert.Contains(new DeveloperPerformanceProfile.Activity("caller › leaf", 2, 2, 1), profile.Activities(false));
+        Assert.Contains(new DeveloperPerformanceProfile.Activity("caller", 1, 2, 1),
+            profile.Activities(true, new PerformanceRange(2, 4)));
+        Assert.Equal("script.js", DeveloperPerformanceProfile.Url("file:///private/project/script.js?token=a"));
+        Assert.Empty(DeveloperPerformanceProfile.Url("data:text/javascript,secret"));
+    }
+
+    [Fact]
+    public void IndependentNetworkTimingKeepsRedirectsAndOmitsHeadersAndQueries()
+    {
+        var traffic = new DeveloperPerformanceTraffic();
+        void Apply(string method, string json, double elapsed)
+        {
+            using var doc = JsonDocument.Parse(json);
+            traffic.Apply("Network." + method, doc.RootElement, elapsed);
+        }
+        Apply("requestWillBeSent", """
+            {"requestId":"1","timestamp":2,"request":{"url":"https://test.invalid/start?token=hidden","headers":{"Authorization":"private"}}}
+            """, 50);
+        Apply("requestWillBeSent", """
+            {"requestId":"1","timestamp":2.5,"type":"Document","request":{"url":"https://test.invalid/next#secret"}}
+            """, 550);
+        Apply("responseReceived", """{"requestId":"1","timestamp":3,"response":{"status":200}}""", 1050);
+        Apply("loadingFinished", """{"requestId":"1","timestamp":3.5}""", 1550);
+        Assert.Collection(traffic.Events(2000),
+            first => Assert.Equal(new DeveloperPerformanceEvent("NetworkRequest","Resource · redirect",50,500,"https://test.invalid/start"), first),
+            next => Assert.Equal(new DeveloperPerformanceEvent("NetworkRequest","Document · 200",550,1000,"https://test.invalid/next"), next));
+    }
+
+    [Fact]
+    public void ChromeTraceSelectsRendererAndConvertsMicroseconds()
+    {
+        var profile = Load("""
+            {"traceEvents":[
+                {"pid":4,"tid":3,"ph":"M","name":"thread_name","args":{"name":"CrRendererMain"}},
+                {"pid":4,"tid":4,"ph":"X","name":"Background","ts":1,"dur":10},
+                {"pid":4,"tid":3,"ph":"B","name":"EvaluateScript","ts":20000},
+                {"pid":4,"tid":3,"ph":"i","name":"TimeStamp","ts":21000,"args":{"data":{"message":"user timing"}}},
+                {"pid":4,"tid":3,"ph":"E","ts":23000},
+                {"pid":4,"tid":3,"ph":"X","name":"Layout","ts":26000,"dur":1500}
+            ]}
+            """);
+        Assert.Equal(7.5, profile.Duration);
+        Assert.Collection(profile.Events,
+            script => Assert.Equal(new DeveloperPerformanceEvent("EvaluateScript", "EvaluateScript", 0, 3), script),
+            mark => Assert.Equal(new DeveloperPerformanceEvent("TimeStamp", "TimeStamp", 1, 0, "user timing", 1), mark),
+            layout => Assert.Equal(new DeveloperPerformanceEvent("Layout", "Layout", 6, 1.5), layout));
+    }
+
+    [Fact]
+    public void NestedWebKitRecordsAndTraceRoundTripRetainTimingAndMetrics()
+    {
+        var profile = Load("""
+            {"records":[{"type":"RenderingFrame","startTime":10,"endTime":11,
+                "children":[{"type":"Paint","startTime":10.25,"endTime":10.5,"data":{"name":"Page"}}]}]}
+            """);
+        Assert.Equal(1000, profile.Duration);
+        Assert.Equal(new DeveloperPerformanceEvent("Paint", "Page", 250, 250, "", 1), profile.Events[1]);
+        var recording = new DeveloperPerformanceProfile(profile.Events, 1200, "fixture", new() { ["JSHeapUsedSize"] = 1024 });
+        recording.Annotations.Add(new(Guid.NewGuid(), "Page render", new PerformanceRange(0, 1000)));
+        recording.Annotations.Add(DeveloperPerformanceAnnotation.Link(profile.Events[0], profile.Events[1]));
+        var bytes = DeveloperPerformanceTrace.Export(recording);
+        using var document = JsonDocument.Parse(bytes);
+        Assert.Equal("CrRendererMain", document.RootElement[1].GetProperty("args").GetProperty("name").GetString());
+        var copy = DeveloperPerformanceTrace.Import(bytes, "copy");
+        Assert.Equal(recording.Events, copy.Events);
+        Assert.Equal(1200, copy.Duration);
+        Assert.Equal(1024, copy.Metrics["JSHeapUsedSize"]);
+        Assert.Equal(recording.Annotations, copy.Annotations);
+        Assert.Equal(1, copy.Annotations[1].To!.Find(copy.Events));
+    }
+
+    [Fact]
+    public void TraceChoosesBusiestMainAndKeepsSeparateThreadStacksWithoutMetadata()
+    {
+        var renderer = Load("""
+            [{"pid":1,"tid":1,"ph":"M","name":"thread_name","args":{"name":"CrRendererMain"}},
+             {"pid":2,"tid":1,"ph":"M","name":"thread_name","args":{"name":"CrRendererMain"}},
+             {"pid":1,"tid":1,"ph":"X","name":"Preload","ts":10},
+             {"pid":2,"tid":1,"ph":"R","name":"MarkDOMContent","ts":150},
+             {"pid":2,"tid":1,"ph":"R","name":"from-page","cat":"blink.user_timing","ts":152}]
+            """);
+        Assert.Collection(renderer.Events,
+            entry => Assert.Equal("PageTiming", entry.Type),
+            entry => Assert.Equal("Mark", entry.Type));
+        var mixed = Load("""
+            [{"tid":1,"ph":"B","name":"Layout","ts":2000},
+             {"tid":2,"ph":"B","name":"Paint","ts":3000},
+             {"tid":1,"ph":"E","ts":4500},
+             {"tid":2,"ph":"E","ts":5000}]
+            """);
+        Assert.Equal(2.5, mixed.Events[0].Duration);
+        Assert.Equal(2, mixed.Events[1].Duration);
+    }
+
+    [Fact]
+    public void FindMatchesDetailsAndTypeCapsAndWraps()
+    {
+        DeveloperPerformanceEvent[] events =
+            [new("Mark","Café",0,0), new("Layout","Frame",1,2,"cafe.js"),new("Measure","Init",4,1)];
+        Assert.Equal([0,1], DeveloperPerformanceFind.Matches("  CAFE ", events));
+        Assert.Equal([2], DeveloperPerformanceFind.Matches("measure", events));
+        Assert.Empty(DeveloperPerformanceFind.Matches("  ", events));
+        Assert.Equal(10000, DeveloperPerformanceFind.Matches("mark", Enumerable.Repeat(events[0],11000).ToArray()).Count());
+        Assert.Equal(-1, DeveloperPerformanceFind.Step(-1,0,false));
+        Assert.Equal(1, DeveloperPerformanceFind.Step(-1,2,true));
+        Assert.Equal(0, DeveloperPerformanceFind.Step(1,2,false));
+        Assert.Equal(1, DeveloperPerformanceFind.Step(0,2,true));
+        Assert.Equal("2 of 2", DeveloperPerformanceFind.Status(1,2));
+        Assert.Equal("No matches", DeveloperPerformanceFind.Status(-1,0));
+    }
+
+    [Fact]
+    public void ZoomReplacesDescendantsAtNearestContainingBreadcrumb()
+    {
+        var path = new DeveloperPerformanceBreadcrumbs(100);
+        path.Push(new(5,95));
+        path.Push(new(20,40));
+        path.Push(new(10,30));
+        Assert.Equal(3, path.Ranges.Count);
+        Assert.Equal(new PerformanceRange(10,30), path.Current);
+        path.Select(0);
+        path.Push(new(55,80));
+        path.Push(new(55,80));
+        path.Push(new(75,70));
+        Assert.Equal(2, path.Ranges.Count);
+        Assert.Equal(new PerformanceRange(55,80), path.Current);
+        Assert.Equal("Full range (100 ms)", path.Label(0));
+        Assert.Equal("25 ms", path.Label(1));
+        path.Select(0);
+        Assert.Equal(2, path.Ranges.Count);
+        path.Reset(1250);
+        Assert.Single(path.Ranges);
+        Assert.Equal("Full range (1.25 s)", path.Label(0));
+        Assert.Equal("", path.Label(1));
+        Assert.Equal("120 µs", DeveloperPerformanceRuler.Label(.12));
+        Assert.Equal(20, DeveloperPerformanceRuler.Step(100, 400));
+        Assert.Equal([20d, 40d, 60d, 80d], DeveloperPerformanceRuler.Ticks(new(5, 95), 400));
+    }
+
+    [Fact]
+    public void HistoryKeepsFiveMostRecentSessionsAndCaptureSettingsRoundTrip()
+    {
+        var history = new DeveloperPerformanceHistory();
+        for (var index = 0; index < 6; index++)
+            history.Add(new DeveloperPerformanceProfile([new("Mark","Start",0,0)], 5, "recording " + index));
+        history.Add(history.Entries[2]);
+        Assert.Equal(5, history.Entries.Count);
+        Assert.Equal("recording 5",history.Entries[0].Label);
+        Assert.Equal("recording 1",history.Entries[^1].Label);
+        history.Clear();
+        Assert.Empty(history.Entries);
+        var prefs = new Preferences { InspectorPerformanceMemory = true, InspectorDisableJavaScriptSamples = true };
+        var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(prefs));
+        Assert.True(restored!.InspectorPerformanceMemory);
+        Assert.True(restored.InspectorDisableJavaScriptSamples);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("""{"traceEvents":[{"ph":"E","ts":30}]}""")]
+    [InlineData("""{"nodes":[],"samples":[],"timeDeltas":[]}""")]
+    public void RejectsEmptyOrUnrecognizedTraces(string text) => Assert.Throws<InvalidDataException>(() => Load(text));
+}

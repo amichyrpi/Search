@@ -161,6 +161,18 @@ internal sealed partial class InspectorView
         switch (key, modifiers)
         {
             case (Key.Escape, ModifierKeys.None) when conditionEditor.IsKeyboardFocusWithin: CloseConditionEditor(); return true;
+            case (Key.Escape, ModifierKeys.None) when tool == InspectorTool.Performance && (linkFrom != null || annotationBar.IsVisible):
+                CancelAnnotation();
+                performanceList.Focus();
+                return true;
+            case (Key.Escape, ModifierKeys.None) when performanceQuery.IsKeyboardFocusWithin:
+                performanceQuery.Clear();
+                performanceList.Focus();
+                return true;
+            case (Key.Escape, ModifierKeys.None) when tool == InspectorTool.Sources && EditingCopy && !DrawerOpen:
+                HideCopies(); FocusSources(); return true;
+            case (Key.S, ModifierKeys.Control) when tool == InspectorTool.Sources && EditingCopy &&
+                KeepsEditingKey(key, modifiers): _ = SaveCopies(false); return true;
             case (Key.Escape, ModifierKeys.None) when tool == InspectorTool.Network && networkList.SelectedItem != null &&
                 !drawer.IsKeyboardFocusWithin: networkList.SelectedIndex = -1; return true;
             case (Key.Enter, ModifierKeys.Control) when snippetEditor.IsKeyboardFocusWithin:
@@ -175,7 +187,7 @@ internal sealed partial class InspectorView
         var action = Bindings.Resolve(Gesture(key, modifiers), KeyPanel, out var removed);
         if (action.HasValue) return DispatchShortcut(action.Value);
         if (removed) return true;
-        if (drawer.IsKeyboardFocusWithin || snippetEditor.IsKeyboardFocusWithin || quickBox.IsVisible) return false;
+        if (drawer.IsKeyboardFocusWithin || snippetEditor.IsKeyboardFocusWithin || copyPane.IsKeyboardFocusWithin || quickBox.IsVisible) return false;
         if (SearchingDrawer && tool == InspectorTool.Sources && key == Key.F && modifiers == ModifierKeys.Control)
             ShowDrawer(null, focus: false);
         return TrySourceKey(key, modifiers);
@@ -201,11 +213,41 @@ internal sealed partial class InspectorView
         });
         yield return Row("Create new snippet", "Sources", () => EditSnippet(snippets.Create()));
         yield return Row("Search in all files", "Sources", () => ShowDrawer(true), Shortcut(DeveloperShortcutAction.SearchAllFiles));
+        if (sourceMatches.Count > 0)
+        {
+            yield return Row("Expand all search results", "Search", () => SetSourceResultsExpanded(true),
+                Shortcut(DeveloperShortcutAction.ExpandSearchResults));
+            yield return Row("Collapse all search results", "Search", () => SetSourceResultsExpanded(false),
+                Shortcut(DeveloperShortcutAction.CollapseSearchResults));
+        }
         yield return Row("Open file", "Sources", () => ShowQuickOpen(""), Shortcut(DeveloperShortcutAction.OpenFile));
+        if (copyButton.IsEnabled) yield return Row("Edit local copy", "Sources", EditSourceCopy);
+        if (sourceCopies.Count > 0)
+        {
+            yield return Row("Show local copies", "Sources", ShowCopies);
+            yield return Row("Save all", "Sources", () => _ = SaveCopies(true), Shortcut(DeveloperShortcutAction.SaveAll));
+        }
         yield return Row("Go to line", "Sources", () => ShowQuickOpen(":"), Shortcut(DeveloperShortcutAction.GoToLine));
         yield return Row("Go to symbol", "Sources", () => ShowQuickOpen("@"), Shortcut(DeveloperShortcutAction.GoToSymbol));
         yield return Row("Clear console", "Console", messages.Clear, Shortcut(DeveloperShortcutAction.ClearConsole));
         yield return Row("Focus console", "Console", FocusConsole, Shortcut(DeveloperShortcutAction.FocusConsole));
+        if (!performanceBusy)
+        {
+            SourceChoice PerformanceCommand(string title, DeveloperShortcutAction action) =>
+                Row(title, "Performance", () => { SelectTool(InspectorTool.Performance); DispatchShortcut(action); }, Shortcut(action));
+            yield return PerformanceCommand(RecordingPerformance ? "Stop recording performance" : "Start recording performance",
+                DeveloperShortcutAction.RecordPerformance);
+            if (!RecordingPerformance)
+            {
+                yield return PerformanceCommand("Start profiling and reload page", DeveloperShortcutAction.RecordReload);
+                yield return PerformanceCommand("Load profile", DeveloperShortcutAction.LoadProfile);
+                if (performanceProfile != null)
+                {
+                    yield return PerformanceCommand("Save profile", DeveloperShortcutAction.SaveProfile);
+                    yield return PerformanceCommand("Search the timeline", DeveloperShortcutAction.SearchPerformance);
+                }
+            }
+        }
         yield return Row(preserveConsole ? "Do not preserve log upon navigation" : "Preserve log upon navigation",
             "Console", () => preserveConsole = !preserveConsole);
         var paused = debugger.PauseReason != null;
@@ -214,6 +256,7 @@ internal sealed partial class InspectorView
         if (paused)
         {
             yield return Row("Step over next function call", "Debugger", () => RunDebugger("Debugger.stepOver"), Shortcut(DeveloperShortcutAction.StepOver));
+            yield return Row("Step", "Debugger", StepNext, Shortcut(DeveloperShortcutAction.Step));
             yield return Row("Step into next function call", "Debugger", () => RunDebugger("Debugger.stepInto"), Shortcut(DeveloperShortcutAction.StepInto));
             yield return Row("Step out of current function", "Debugger", () => RunDebugger("Debugger.stepOut"), Shortcut(DeveloperShortcutAction.StepOut));
             yield return Row("Select next call frame", "Debugger", () => Frame(1), Shortcut(DeveloperShortcutAction.NextCallFrame));
@@ -258,6 +301,7 @@ internal sealed partial class InspectorView
         snippets = Target.InspectorSnippets();
         var layer = new Grid();
         layer.Children.Add(split);
+        BuildCopyEditor(layer);
         layer.Children.Add(snippetEditor);
         Design.Use(snippetEditor, Panel.BackgroundProperty, "Ground");
         var bar = new DockPanel();
@@ -305,6 +349,7 @@ internal sealed partial class InspectorView
     private void EditSnippet(DeveloperSnippets.Snippet snippet)
     {
         if (!snippets.Items.Contains(snippet)) return;
+        HideCopies();
         ShowTool(InspectorTool.Sources);
         editingSnippet = null;
         snippetTitle.Text = snippet.Name;

@@ -14,11 +14,11 @@ public static partial class PageFind
 
     public sealed record Result(int? Count = null, int? Index = null, bool More = false,
         bool Found = false, bool NativeFallback = false, bool Available = true,
-        bool Stale = false, Indicator? Mark = null, bool IsPdf = false)
+        bool Stale = false, Indicator? Mark = null, bool IsPdf = false, bool PdfCaseVerified = false)
     {
-        // The PDF viewer ignores case sensitivity. An inherited Match case preference
-        // still permits exact searches for numbers, punctuation and uncased scripts.
-        private static bool HasCase(string query)
+        // The PDF viewer ignores case sensitivity. Numbers, punctuation and uncased
+        // scripts don't require a second pass over the document's text.
+        internal static bool HasCase(string query)
         {
             foreach (var rune in query.EnumerateRunes())
                 if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter
@@ -29,7 +29,7 @@ public static partial class PageFind
 
         public string? UnavailableOption(bool wholeWords, bool matchCase, string? query) =>
             NativeFallback && wholeWords ? "Whole words unavailable" :
-            IsPdf && matchCase && (query == null || HasCase(query)) ? "Match case unavailable" : null;
+            IsPdf && !PdfCaseVerified && matchCase && (query == null || HasCase(query)) ? "Match case unavailable" : null;
 
         public bool Missed(bool wholeWords, bool matchCase = false, string? query = null) =>
             Available && !Found && UnavailableOption(wholeWords, matchCase, query) == null;
@@ -47,6 +47,25 @@ public static partial class PageFind
 
     public static readonly Result Unavailable = new(Available: false);
     public static readonly Result Stale = new(Available: false, Stale: true);
+
+    // WebView2 exposes one-based PDF match positions but ignores IsCaseSensitive.
+    // Map exact matches to those positions only when both engines counted the same
+    // occurrences. Differing line breaks, ligatures or missing text can make them disagree.
+    internal static int[]? PdfCasePositions(string text, string query, int nativeCount)
+    {
+        if (query.Length == 0 || nativeCount < 1) return null;
+        var exact = new List<int>();
+        var count = 0;
+        for (var start = 0; start < text.Length;)
+        {
+            var found = text.IndexOf(query, start, StringComparison.OrdinalIgnoreCase);
+            if (found < 0) break;
+            if (++count > nativeCount) return null;
+            if (text.AsSpan(found, query.Length).SequenceEqual(query)) exact.Add(count);
+            start = found + query.Length;
+        }
+        return count == nativeCount ? exact.ToArray() : null;
+    }
 
     public static Result Read(JsonElement value)
     {

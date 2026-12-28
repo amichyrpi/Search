@@ -352,7 +352,7 @@ internal sealed partial class TabPage
               offered = { id: String(++serial), focused, password, typed: '', ...fields };
             } else {
               // Classification is requested by the native view only if the user opted in.
-              if (!['text', 'email', 'tel', 'textarea'].includes(focused.type)) return;
+              if (!['text', 'email', 'tel', 'textarea', 'number'].includes(focused.type)) return;
               offered = { id: 'contact:' + (++serial), focused, form: focused.form, href: location.href };
             }
             const id = offered.id;
@@ -376,10 +376,13 @@ internal sealed partial class TabPage
           for (const event of ['focusout', 'scroll', 'resize', 'pagehide', 'pointerdown'])
             addEventListener(event, dismiss, true);
 
+          function cardTarget(id) {
+            return typeof id === 'string' && id.startsWith('contact:') && offered?.id === id &&
+              offered.href === location.href && offered.focused === document.activeElement &&
+              offered.focused.form === offered.form && canFill(offered.focused);
+          }
           function contactKind(id) {
-            if (!id.startsWith('contact:') || offered?.id !== id || offered.href !== location.href ||
-                offered.focused !== document.activeElement || offered.focused.form !== offered.form ||
-                !canFill(offered.focused) || !contacts.seen(offered.focused)) return null;
+            if (!cardTarget(id) || !contacts.seen(offered.focused)) return null;
             // A field can change from shipping to billing without losing
             // focus, its form owner or its autocomplete kind.
             const field = contacts.contactKind(offered.focused);
@@ -388,7 +391,7 @@ internal sealed partial class TabPage
             return contacts.contactBox(offered.focused);
           }
           globalThis.searchSavedLogins = Object.freeze({
-            contactKind,
+            contactKind, cardTarget,
             contact(id, kind, data, alone) {
               if (!kind || contactKind(id) !== kind) return false;
               const box = contacts.boxId(offered.focused);

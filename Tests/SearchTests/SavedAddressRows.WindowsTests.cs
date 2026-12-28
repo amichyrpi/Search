@@ -82,6 +82,8 @@ internal static partial class SmokeTest
             window.Navigate(origin + "/address");
             await WaitFor(page, "/address", token);
             await Idle(window, token);
+            Check(await page.Execute(CardCheckoutFixture) == "true",
+                "Checkout fills revalidate field identities, skip hidden, gift and changed boxes, handle expiry shapes and leave the security code empty.");
             async Task<Button> PostalOffer()
             {
                 using var rect = JsonDocument.Parse((await page.Execute("document.getElementById('zip').getBoundingClientRect().toJSON()"))!);
@@ -123,4 +125,55 @@ internal static partial class SmokeTest
             SavedAddresses.Remove(app.DataPath, fixture.Id);
         }
     }
+
+    // Exercise the same checkout script in the synthetic page, with a stub for
+    // the isolated world's trusted-click check. No real card or Hello prompt.
+    private const string CardCheckoutFixture = """
+        (() => {
+          const form = document.createElement('form');
+          form.innerHTML = `
+            <input id="pan" autocomplete="cc-number">
+            <input id="expires" autocomplete="cc-exp" placeholder="MM / YY">
+            <input id="compact" autocomplete="cc-exp" maxlength="4">
+            <input id="shortYear" autocomplete="cc-exp-year" maxlength="2">
+            <input id="holder" autocomplete="cc-name" value="Already typed">
+            <input id="relabel" autocomplete="cc-name">
+            <input id="trap" autocomplete="cc-number" hidden>
+            <input id="gift" aria-label="Gift card number">
+            <input id="code" autocomplete="cc-csc">
+            <select id="month" aria-label="Expiry month"><option value="">MM</option><option value="8">08</option></select>
+            <select id="year" aria-label="Expiry year"><option value="">YYYY</option><option value="2029">2029</option></select>`;
+          document.body.append(form);
+          const box = id => form.querySelector('#' + id);
+          const values = JSON.stringify({'cc-number':'4242424242424242','cc-exp-month':'08','cc-exp-year':'2029',
+            'cc-name':'Sample Person','cc-csc':'never'});
+          const key = 'contact:fixture';
+          globalThis.searchSavedLogins = {cardTarget:id => id === key};
+          const prepare =
+        """ + TabPage.PreparePaymentCard + """
+          ;
+          try {
+            box('code').focus();
+            if (prepare(key)) return false;
+            box('gift').focus();
+            if (prepare(key)) return false;
+            box('pan').focus();
+            if (prepare('wrong') || !prepare(key) || searchPaymentPick.kinds(key).includes('cc-csc') ||
+                searchPaymentPick.fill('wrong', values)) return false;
+            box('pan').autocomplete = 'cc-name';
+            if (searchPaymentPick.fill(key, values)) return false;
+            box('pan').autocomplete = 'cc-number';
+            if (!prepare(key)) return false;
+            box('pan').addEventListener('input', () => box('relabel').autocomplete = 'email');
+            return searchPaymentPick.fill(key, values) && box('pan').value === '4242424242424242' &&
+              box('expires').value === '08 / 29' && box('compact').value === '0829' && box('shortYear').value === '29' &&
+              box('month').value === '8' && box('year').value === '2029' && box('holder').value === 'Already typed' &&
+              ['relabel','trap','gift','code'].every(id => box(id).value === '') && document.activeElement === box('code');
+          } finally {
+            form.remove();
+            delete globalThis.searchSavedLogins;
+            delete globalThis.searchPaymentPick;
+          }
+        })()
+        """;
 }

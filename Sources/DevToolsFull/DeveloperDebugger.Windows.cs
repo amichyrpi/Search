@@ -38,7 +38,7 @@ internal sealed partial class InspectorView
         {
             if (SourceEditorKey(key, modifiers)) return true;
         }
-        else if (key is not (Key.F8 or Key.F10 or Key.F11 or Key.OemPeriod or Key.OemComma)) return false;
+        else if (key is not (Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.OemPeriod or Key.OemComma)) return false;
         var paused = debugger.PauseReason is not null;
         switch (key, modifiers)
         {
@@ -55,6 +55,7 @@ internal sealed partial class InspectorView
             case (Key.F8, ModifierKeys.None):
                 RunDebugger(paused ? "Debugger.resume" : "Debugger.pause");
                 break;
+            case (Key.F9, ModifierKeys.None) when paused: StepNext(); break;
             case (Key.F10, ModifierKeys.None) when paused: RunDebugger("Debugger.stepOver"); break;
             case (Key.F11, ModifierKeys.None) when paused: RunDebugger("Debugger.stepInto"); break;
             case (Key.F11, ModifierKeys.Shift) when paused: RunDebugger("Debugger.stepOut"); break;
@@ -149,6 +150,7 @@ internal sealed partial class InspectorView
         {
             if (debuggerActivation is null) return;
             debugger.Paused(message);
+            HideCopies();
             if (editingSnippet != null) CloseSnippet();
             ShowTool(InspectorTool.Sources);
             ShowDebuggerState();
@@ -471,9 +473,13 @@ internal sealed partial class InspectorView
         finally { changingBreakpoints = false; }
     }
 
-    private async void RunDebugger(string method)
+    // CDP offers synchronous stepping via stepInto, without scheduling a
+    // pause in a subsequently triggered asynchronous task.
+    private void StepNext() => RunDebugger("Debugger.stepInto", new { breakOnAsyncCall = false });
+
+    private async void RunDebugger(string method, object? arguments = null)
     {
-        try { await SendDebugger(method, null); }
+        try { await SendDebugger(method, arguments); }
         catch (Exception error) when (InspectorProtocol.Unavailable(error))
         {
             if (!dead) debuggerStatus.Text = "Debugger command unavailable.";

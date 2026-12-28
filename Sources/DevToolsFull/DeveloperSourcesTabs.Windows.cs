@@ -8,7 +8,7 @@ internal sealed partial class InspectorView
     private sealed class OpenFile(SourceFile file)
     {
         internal SourceFile File = file;
-        internal bool Pretty;
+        internal bool Pretty, Truncated;
         internal int Start, Length;
         internal double X, Y;
     }
@@ -38,6 +38,11 @@ internal sealed partial class InspectorView
         AutomationProperties.SetAutomationId(prettyButton, "WebInspectorSourceFormat");
         prettyButton.IsEnabled = false;
         row.Children.Add(prettyButton);
+        copyButton = Design.Button("Edit copy", "Edit a local copy of this source", EditSourceCopy);
+        copyButton.IsEnabled = false;
+        sourceText.TextChanged += (_, _) => copyButton.IsEnabled = false;
+        AutomationProperties.SetAutomationId(copyButton, "WebInspectorEditSourceCopy");
+        row.Children.Add(copyButton);
         AutomationProperties.SetAutomationId(sourceTabs, "WebInspectorSourceTabs");
         row.Children.Add(new ScrollViewer { Content = sourceTabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
@@ -235,6 +240,7 @@ internal sealed partial class InspectorView
             return;
         }
         ShowTool(InspectorTool.Sources);
+        HideCopies();
         if (editingSnippet != null) CloseSnippet();
         sourceText.Focus();
         if (choice.File is { } file) _ = OpenAtLocation(file, choice.Line, choice.Column);
@@ -410,6 +416,7 @@ internal sealed partial class InspectorView
 
     private void UpdateFormatButton()
     {
+        copyButton.IsEnabled = currentFile is { Truncated: false };
         prettyButton.IsEnabled = sourceText.Text.Length > 0;
         prettyButton.Content = formattedSource is null ? "{ }" : "Raw";
         prettyButton.ToolTip = formattedSource is null ? "Pretty-print source" : "Show original source";

@@ -9,7 +9,7 @@ internal static partial class SmokeTest
     {
         Check(app.IsTest, "Sources smoke requires an isolated test profile.");
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
-        lifetime.CancelAfter(TimeSpan.FromSeconds(45));
+        lifetime.CancelAfter(TimeSpan.FromSeconds(90));
         token = lifetime.Token;
         var fixture = Directory.CreateDirectory(Path.Combine(app.DataPath, "sources"));
         Directory.CreateDirectory(Path.Combine(fixture.FullName, "assets"));
@@ -308,10 +308,23 @@ internal static partial class SmokeTest
                 Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
             await Until(() => source.IsVisible && source.SelectedText == "fixture-style" && results.IsDescendantOf(drawer),
                 "Drawer results reveal the selected source while the search stays open.");
+            query.Text = "needle";
+            query.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
+                Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            await Until(() => results.Items.Count >= 2, "Drawer search missed the second matching source line.");
+            var totalHits = results.Items.Count;
+            const ModifierKeys grouping = ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Shift;
+            DockKey(Key.OemOpenBrackets, grouping);
+            Check(results.Items.Count < totalHits && results.Items[0].ToString()!.Contains("(2)"),
+                "Collapse all lists a file and count for each group of search results.");
+            DockKey(Key.OemCloseBrackets, grouping);
+            Check(results.Items.Count == totalHits, "Expand all restores each matching line.");
             DockKey(Key.Escape);
             Check(!drawer.IsVisible && query.IsVisible && !query.IsDescendantOf(drawer),
                 "Closing drawer search returns the field to Sources.");
             query.Clear();
+            await Until(() => source.Text.Contains("'Needle'"), "The matching script was not loaded.");
+            await ExerciseLocalCopies();
             Menu(">create new snippet");
             var snippetName = Find<TextBox>(inspector, "WebInspectorSnippetTitle");
             var snippet = Find<TextBox>(inspector, "WebInspectorSnippetText");
@@ -365,11 +378,149 @@ internal static partial class SmokeTest
                 "Navigation left the previous document's source visible.");
             Check(!page.Core!.Settings.AreDevToolsEnabled && ExternalInspector(page.Core.BrowserProcessId, "second.html") == 0,
                 "Sources stays inside Search's dock.");
+            await ExercisePerformance();
             await page.Execute("setTimeout(() => { debugger; window.afterDetach = true; }, 100); void 0;");
             await Until(() => stack.Items.Count > 0, "The debugger did not pause after navigation.");
+            var beforeStep = stack.SelectedItem;
+            DockKey(Key.F9);
+            await Until(() => stack.SelectedItem != null && !Equals(stack.SelectedItem, beforeStep),
+                "F9 did not advance to the next synchronous statement.");
             Check(window.CloseWebInspector(), "The paused inspector did not close.");
             Check(await page.Execute("window.afterDetach").WaitAsync(TimeSpan.FromSeconds(5), token) == "true",
                 "Closing a paused debugger resumes the inspected document.");
+
+            async Task ExerciseLocalCopies()
+            {
+                var editor = Find<TextBox>(inspector, "WebInspectorSourceCopyText");
+                var copies = Find<ComboBox>(inspector, "WebInspectorSourceCopies");
+                var message = Find<TextBlock>(inspector, "WebInspectorSourceCopyStatus");
+                var paths = new[] { Path.Combine(fixture.FullName, "copy-1.txt"), Path.Combine(fixture.FullName, "copy-2.txt") };
+                var pick = inspector.ChooseSourceDestination;
+                var choicesMade = 0;
+                try
+                {
+                    inspector.ChooseSourceDestination = _ => choicesMade < paths.Length ? paths[choicesMade++] : null;
+                    Menu(">edit local copy");
+                    Check(editor.IsVisible && editor.Text == source.Text && !editor.IsReadOnly,
+                        "Edit local copy starts with the selected source.");
+                    editor.Text = "first copy";
+                    Menu(">edit local copy");
+                    editor.Text = "second copy";
+                    DockKey(Key.S, ModifierKeys.Control | ModifierKeys.Alt);
+                    await Until(() => message.Text.StartsWith("Saved 2"), "Save all did not save both edited copies.");
+                    Check(await File.ReadAllTextAsync(paths[0], token) == "first copy" &&
+                        await File.ReadAllTextAsync(paths[1], token) == "second copy" &&
+                        (await File.ReadAllTextAsync(script.LocalPath, token)).Contains("'Needle'"),
+                        "Save all writes to the selected paths and preserves the inspected files.");
+                    copies.SelectedIndex = 0;
+                    editor.Text = "revised";
+                    DockKey(Key.S, ModifierKeys.Control | ModifierKeys.Alt);
+                    await Until(() => message.Text.StartsWith("Saved ") && !message.Text.StartsWith("Saved 2"),
+                        "A subsequent Save all did not reuse the selected destination.");
+                    Check(choicesMade == 2 && await File.ReadAllTextAsync(paths[0], token) == "revised",
+                        "A subsequent Save all writes only the edited copy.");
+                    DockKey(Key.Escape);
+                    Check(source.IsVisible && source.IsReadOnly && source.Text.Contains("'Needle'"),
+                        "Exiting the editor returns to the original source.");
+                }
+                finally { inspector.ChooseSourceDestination = pick; }
+            }
+
+            async Task ExercisePerformance()
+            {
+                Menu(">show performance");
+                var button = Find<Button>(inspector, "WebInspectorPerformanceRecord");
+                var log = Find<ListBox>(inspector, "WebInspectorPerformanceEvents");
+                var history = Find<ComboBox>(inspector, "WebInspectorPerformanceHistory");
+                var mode = Find<ComboBox>(inspector, "WebInspectorPerformanceMode");
+                var memory = Find<CheckBox>(inspector, "WebInspectorPerformanceMemory");
+                var disable = Find<CheckBox>(inspector, "WebInspectorPerformanceDisableSamples");
+                var report = Find<TextBlock>(inspector, "WebInspectorPerformanceStatus");
+                var search = Find<TextBox>(inspector, "WebInspectorPerformanceQuery");
+                var count = Find<TextBlock>(inspector, "WebInspectorPerformanceCount");
+                Check(button.IsVisible && log.IsVisible, "Show Performance opens the embedded panel.");
+                memory.IsChecked = true;
+                disable.IsChecked = false;
+                DockKey(Key.E, ModifierKeys.Control);
+                await Until(() => button.IsEnabled && AutomationProperties.GetName(button) == "Stop recording",
+                    "Ctrl+E did not start performance recording.");
+                await other.Execute("performance.mark('fixture-private'); void 0;");
+                await page.Execute("""
+                    performance.mark('fixture-begin');
+                    function fixtureWork() {
+                        const until = performance.now() + 90;
+                        while (performance.now() < until) { }
+                    }
+                    fixtureWork();
+                    performance.measure('fixture-measure', 'fixture-begin');
+                    void 0;
+                    """);
+                DockKey(Key.E, ModifierKeys.Control);
+                await Until(() => button.IsEnabled, "Ctrl+E did not stop performance recording.");
+                var entries = log.Items.OfType<DeveloperPerformanceEvent>().ToArray();
+                Check(entries.Any(entry => entry.Title == "fixture-measure" && entry.Duration >= 80) &&
+                    entries.All(entry => entry.Title != "fixture-private") && report.Text.Contains("JS heap"),
+                    "Performance timings and heap metrics must describe only the current tab. " + report.Text);
+                Check(entries.Any(entry => entry.Type == "JavaScriptFrame" && entry.Title == "fixtureWork" && entry.Duration > 0),
+                    "The recording must contain sampled JavaScript from the inspected controller.");
+                var chart = Find<DeveloperPerformanceChart>(inspector, "WebInspectorPerformanceChart");
+                await Until(() => chart.ActualHeight >= 32 && log.ActualHeight >= 28 && VisualTreeHelper.GetDrawing(chart)?.Children.Count > 0,
+                    "The chart and events list must share the dock at the default size.");
+                mode.SelectedIndex = 5;
+                Check(log.Items.Count >= 2 && log.Items.OfType<DeveloperPerformanceEvent>().All(row => row.HeapBytes > 0),
+                    "The Memory view contains actual heap measurements from both ends of the recording.");
+                mode.SelectedIndex = 0;
+                DockKey(Key.F, ModifierKeys.Control);
+                search.Text = "FIXTURE-";
+                Check(count.Text == "1 of 2" && log.SelectedItem is DeveloperPerformanceEvent { Title: "fixture-begin" },
+                    "Timeline search selects the matching mark.");
+                inspector.Find(InspectorFind.Next);
+                Check(count.Text == "2 of 2" && log.SelectedItem is DeveloperPerformanceEvent { Title: "fixture-measure" },
+                    "Next match jumps to the matching measure.");
+                void ProfileCommand(string id) =>
+                    Find<Button>(inspector, "WebInspectorPerformance" + id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                ProfileCommand("Annotate");
+                Find<TextBox>(inspector, "WebInspectorPerformanceNote").Text = "Fixture measurement";
+                ProfileCommand("AddNote");
+                Check(log.SelectedItem is DeveloperPerformanceAnnotation { Label: "Fixture measurement" },
+                    "The annotation belongs to the selected recording.");
+                inspector.Find(InspectorFind.Next);
+                ProfileCommand("Link");
+                inspector.Find(InspectorFind.Next);
+                ProfileCommand("Link");
+                Check(log.SelectedItem is DeveloperPerformanceAnnotation { From.Name: "fixture-begin", To.Name: "fixture-measure" },
+                    "Link connects two timeline events.");
+                mode.SelectedIndex = 1;
+                Check(log.Items.OfType<DeveloperPerformanceProfile.Activity>().Any(row => row.Name.Contains("fixtureWork") && row.Self > 0),
+                    "Bottom-up lists sampled work by self time.");
+                mode.SelectedIndex = 2;
+                Check(log.Items.OfType<DeveloperPerformanceProfile.Activity>().Any(row => row.Name.Contains("fixtureWork")),
+                    "Call tree shows the sampled function.");
+                var path = Path.Combine(fixture.FullName, "recording.json");
+                Check(await inspector.TransferPerformance(false, path) && await inspector.TransferPerformance(true, path) &&
+                    history.Items.Count == 2 && entries.Length == log.Items.Count &&
+                    entries.Zip(log.Items.OfType<DeveloperPerformanceEvent>()).All(pair =>
+                        pair.First.Title == pair.Second.Title && Math.Abs(pair.First.Duration - pair.Second.Duration) < 0.001),
+                    "A saved trace must restore the events in a separate history entry.");
+                mode.SelectedIndex = 3;
+                Check(log.Items.Count == 2, "Both annotations survive export and import.");
+                ProfileCommand("DeleteNote");
+                Check(log.Items.Count == 1, "Remove deletes the selected annotation.");
+                disable.IsChecked = true;
+                DockKey(Key.E, ModifierKeys.Control | ModifierKeys.Shift);
+                await Until(() => history.Items.Count == 3 && button.IsEnabled, "Reload profiling did not stop at load.");
+                Check(log.Items.OfType<DeveloperPerformanceEvent>().Any(row => row.Title == "Load") &&
+                    log.Items.OfType<DeveloperPerformanceEvent>().All(row => row.Type != "JavaScriptFrame"),
+                    "Reload records navigation milestones with optional JavaScript sampling disabled.");
+                history.SelectedIndex = 2;
+                Check(log.Items.OfType<DeveloperPerformanceEvent>().Any(row => row.Title == "fixture-measure"),
+                    "Choosing an earlier recording restores it.");
+                mode.SelectedIndex = 3;
+                Check(log.Items.Count == 2, "Editing a loaded trace leaves earlier annotations intact.");
+                Find<Button>(inspector, "WebInspectorPerformanceClear").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(history.Items.Count == 0 && log.Items.Count == 0, "Clear removes the dock recording history.");
+                inspector.ShowTool(InspectorTool.Sources);
+            }
         }
         finally
         {

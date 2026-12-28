@@ -253,6 +253,11 @@ internal sealed partial class InspectorView
                 return true;
             case ShortcutAction.SearchNetwork: Find(InspectorFind.Field); return true;
             case ShortcutAction.RecordNetwork: ToggleNetworkRecording(); return true;
+            case ShortcutAction.RecordPerformance: _ = TogglePerformance(); return true;
+            case ShortcutAction.RecordReload: _ = TogglePerformance(true); return true;
+            case ShortcutAction.SaveProfile: _ = TransferPerformance(false); return true;
+            case ShortcutAction.LoadProfile: _ = TransferPerformance(true); return true;
+            case ShortcutAction.SearchPerformance: FindPerformance(InspectorFind.Field); return true;
             case ShortcutAction.ToggleDrawer: ShowDrawer(DrawerOpen ? null : drawerSearch); return true;
             case ShortcutAction.ToggleDockSide: moveDock(Placement == InspectorDock.Bottom ? InspectorDock.Right : InspectorDock.Bottom); return true;
             case ShortcutAction.ToggleDeviceToolbar:
@@ -268,6 +273,10 @@ internal sealed partial class InspectorView
                 return true;
             case ShortcutAction.PauseResume: return TrySourceKey(Key.F8, ModifierKeys.None);
             case ShortcutAction.StepOver: return TrySourceKey(Key.F10, ModifierKeys.None);
+            case ShortcutAction.Step: return TrySourceKey(Key.F9, ModifierKeys.None);
+            case ShortcutAction.ExpandSearchResults: SetSourceResultsExpanded(true); return true;
+            case ShortcutAction.CollapseSearchResults: SetSourceResultsExpanded(false); return true;
+            case ShortcutAction.SaveAll: _ = SaveCopies(true); return true;
             case ShortcutAction.StepInto: return TrySourceKey(Key.F11, ModifierKeys.None);
             case ShortcutAction.StepOut: return TrySourceKey(Key.F11, ModifierKeys.Shift);
             case ShortcutAction.NextCallFrame: return TrySourceKey(Key.OemPeriod, ModifierKeys.Control);

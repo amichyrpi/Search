@@ -30,6 +30,7 @@ public sealed class DeveloperShortcutBindingsTests
     public void EveryDefaultShortcutResolvesInItsOwnPanel()
     {
         var bindings = new DeveloperShortcutBindings();
+        Assert.Equal(39, DeveloperShortcutBindings.Actions.Count);
         Assert.Equal(Enum.GetValues<Action>().Length, DeveloperShortcutBindings.Actions.Count);
         foreach (var item in DeveloperShortcutBindings.Actions)
         {
@@ -42,6 +43,23 @@ public sealed class DeveloperShortcutBindingsTests
         }
         Assert.Null(bindings.Resolve("Ctrl+F", "Elements", out var reserved));
         Assert.False(reserved);
+    }
+
+    [Fact]
+    public void PerformanceAndSourcesKeepTheSameKeysInSeparatePanels()
+    {
+        var bindings = new DeveloperShortcutBindings();
+        Assert.Equal(Action.SaveAll, bindings.Resolve("Ctrl+Alt+S", "Sources", out _));
+        Assert.Equal(Action.SaveProfile, bindings.Resolve("Ctrl+Alt+S", "Performance", out _));
+        Assert.Equal(Action.RecordPerformance, bindings.Resolve("Ctrl+E", "Performance", out _));
+        Assert.Equal(Action.RecordNetwork, bindings.Resolve("Ctrl+E", "Network", out _));
+        Assert.Equal(Action.Step, bindings.Resolve("F9", "Performance", out _));
+        Assert.Equal(Action.CollapseSearchResults, bindings.Resolve("Ctrl+Alt+Shift+[", "Network", out _));
+        bindings.Set(Action.RecordPerformance, "F9");
+        Assert.Equal(Action.Step, Assert.Single(bindings.Conflicts(Action.RecordPerformance)).Action);
+        Assert.Equal(Action.RecordPerformance, bindings.Resolve("F9", "Performance", out _));
+        Assert.Equal(Action.Step, bindings.Resolve("F9", "Network", out _));
+        Assert.Equal(Action.RecordNetwork, bindings.Resolve("Ctrl+E", "Network", out _));
     }
 
     [Fact]

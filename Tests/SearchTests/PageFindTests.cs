@@ -87,6 +87,24 @@ public sealed class PageFindTests
     }
 
     [Fact]
+    public void PdfCasePositionsUseTheViewersOrderAndRequireMatchingCounts()
+    {
+        const string text = "word WORD Word word";
+        Assert.Equal([1, 4], PageFind.PdfCasePositions(text, "word", 4)!);
+        Assert.Equal([3], PageFind.PdfCasePositions(text, "Word", 4)!);
+        Assert.Empty(PageFind.PdfCasePositions(text, "wOrd", 4)!);
+        Assert.Null(PageFind.PdfCasePositions(text, "word", 3));
+        Assert.Null(PageFind.PdfCasePositions(text, "word", 5));
+        Assert.Null(PageFind.PdfCasePositions(text, "", 4));
+        Assert.Equal([2], PageFind.PdfCasePositions("Été été", "été", 2)!);
+        var pdf = Read("""{"status":"pdf"}""") with { PdfCaseVerified = true };
+        Assert.True(pdf.Missed(false, true, "wOrd"));
+        Assert.Equal("No matches", pdf.Status("wOrd", false, true));
+        Assert.Equal("Whole words unavailable", pdf.Status("word", true, true));
+        Assert.Equal("Match found", (pdf with { Found = true }).Status("word", false, true));
+    }
+
+    [Fact]
     public void PdfFallbackDoesNotReportAnExactCaseMatch()
     {
         var pdf = Read("""{"status":"pdf"}""");

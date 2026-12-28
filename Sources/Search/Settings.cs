@@ -961,10 +961,10 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Suggest strong passwords", Prefs.GeneratesPasswords, value => Prefs.GeneratesPasswords = value,
                     "passwords.generate generate new password sign up", Prefs.FillsPasswords && Prefs.SavePasswords);
                 Section("Filling in forms", "character.cursor.ibeam");
-                Toggle("Addresses saved in Search", Prefs.FillsSavedAddresses, value => Prefs.FillsSavedAddresses = value,
+                Toggle("Addresses and cards saved in Search", Prefs.FillsSavedAddresses, value => Prefs.FillsSavedAddresses = value,
                     "cards.fill checkout shipping billing address", rerender: true);
                 if (Prefs.FillsSavedAddresses)
-                    Button("Saved addresses", "Manage addresses…", () => SavedAddresses.Edit(browser, app.DataPath));
+                    Button("Saved addresses and cards", "Manage addresses and cards…", () => SavedAddresses.Edit(browser, app.DataPath));
                 Toggle("Use WebView2 form autofill", Prefs.NativeAutofill, value => Prefs.NativeAutofill = value,
                     "Offer to fill addresses and other form fields");
                 Button("Clear saved passwords in this profile", "Clear passwords", () => _ = ClearPasswords());

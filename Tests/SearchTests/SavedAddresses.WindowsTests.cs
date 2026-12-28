@@ -8,7 +8,7 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
-    private static Task ExerciseSavedAddresses(App app, CancellationToken token)
+    private static async Task ExerciseSavedAddresses(App app, CancellationToken token)
     {
         Check(app.IsTest, "Saved address checks require a disposable profile.");
         var directory = Path.Combine(app.DataPath, "address-book-" + Guid.NewGuid().ToString("N"));
@@ -25,11 +25,12 @@ internal static partial class SmokeTest
         owner.Show();
         try
         {
+            await ExerciseCardShelf(directory);
             var revision = SavedAddresses.Revision;
             Check(!SavedAddresses.Offers(directory, "name").Any() && !File.Exists(path), "A fresh address book has no rows.");
-            InDialog(owner, "Saved Addresses", () => SavedAddresses.Edit(owner, directory), manager =>
+            InDialog(owner, "Saved Cards and Addresses", () => SavedAddresses.Edit(owner, directory), manager =>
             {
-                Check(HasText(manager, "No saved addresses"), "The manager shows the empty address book.");
+                Check(HasText(manager, "No saved cards") && HasText(manager, "No saved addresses"), "The manager shows the empty address book.");
                 InDialog(manager, "Add an Address", () => Click(manager, "Add Address…"), editor =>
                 {
                     Click(editor, "Add");
@@ -145,7 +146,6 @@ internal static partial class SmokeTest
             if (File.Exists(path)) File.Delete(path);
             if (Directory.Exists(directory)) Directory.Delete(directory);
         }
-        return Task.CompletedTask;
 
         void InDialog(Window parent, string title, Action open, Action<Window> interact)
         {

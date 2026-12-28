@@ -82,7 +82,7 @@ internal sealed partial class App
     internal bool TryJoinProfileSpace(BrowserWindow from, Workspace space, bool precise = false, int? direction = null) =>
         TryJoinProfileSpace(from, space, out _, precise, direction);
 
-    private bool TryJoinProfileSpace(BrowserWindow from, Workspace space, out BrowserWindow? target,
+    internal bool TryJoinProfileSpace(BrowserWindow from, Workspace space, out BrowserWindow? target,
         bool precise = false, int? direction = null)
     {
         target = null;
@@ -294,7 +294,7 @@ internal sealed partial class BrowserWindow
         };
     }
 
-    internal void AnimateProfileArrival(int direction, bool precise) => SlideToSpace(direction, precise);
+    internal void AnimateProfileArrival(int direction, bool precise) => SlideToSpace(direction, precise, profile: true);
 
     private Rect ProfileWindowBounds()
     {

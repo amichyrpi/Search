@@ -127,6 +127,7 @@ internal sealed partial class TabPage
             inspector.Recorder.DocumentReady();
             _ = inspector.RefreshElements();
         };
+        core.NavigationCompleted += (_, _) => Inspector?.PerformanceLoaded();
         core.ProcessFailed += (_, args) =>
         {
             if (args.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.BrowserProcessExited)
@@ -232,6 +233,7 @@ internal sealed partial class InspectorView
         foreach (var name in DeveloperNetworkLog.Events)
             Subscribe(name, message =>
             {
+                performanceCapture?.OnNetworkEvent(name, message);
                 if (recordNetwork && networkLog.Apply(name, message)) RefreshNetworkSoon();
             });
         Subscribe("Page.domContentEventFired", message =>
@@ -324,6 +326,7 @@ internal sealed partial class InspectorView
 
     internal void CloseProtocol()
     {
+        ClosePerformance();
         CancelPick();
         CloseDebugger();
         dead = true;

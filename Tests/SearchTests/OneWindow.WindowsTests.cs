@@ -99,8 +99,11 @@ internal static partial class SmokeTest
                 "A chosen external link opens under the correct profile and space in the merged window.");
             await WaitFor(right.GetPage(right.Active!), "/one-window-routed", token);
             right.ChangeSpace(work);
+            Check(!right.CarryColumn(personal, -1, false, true), "A windowed profile leaves its rows in place.");
+            await ExerciseProfileGlide(right, left, prefs, token);
             right.ExecuteCommand("fullscreen");
             Check(right.WindowFillsScreen, "The active profile enters browser full screen.");
+            await ExerciseColumnCarry(right, left, work, personal, otherWork, prefs, token);
             Check(app.TryJoinProfile(right, personal.Profile), "The profile command returns to the first profile in full screen.");
             await Idle(left, token);
             Check(left.WindowFillsScreen && !right.WindowFillsScreen && left.IsVisible && !right.IsVisible &&
@@ -181,6 +184,96 @@ internal static partial class SmokeTest
                 Name = name, Profile = "Profile-" + Guid.NewGuid().ToString("N"),
                 ActiveId = tab.Id, Tabs = [tab]
             };
+        }
+    }
+
+    private static async Task ExerciseProfileGlide(BrowserWindow work, BrowserWindow personal,
+        Preferences prefs, CancellationToken token)
+    {
+        var saved = prefs.InstantMotion;
+        try
+        {
+            foreach (var reduced in new[] { false, true })
+            {
+                prefs.InstantMotion = reduced;
+                await Step(work, personal, -1);
+                await Step(personal, work, 1);
+            }
+        }
+        finally { prefs.InstantMotion = saved; }
+
+        async Task Step(BrowserWindow from, BrowserWindow to, int step)
+        {
+            ScrollViewer List(BrowserWindow window) => VisualChildren(window).OfType<ScrollViewer>()
+                .Single(item => AutomationProperties.GetName(item) == "Tab list");
+            var old = List(from);
+            from.ExecuteCommand(step < 0 ? "spaces.previous" : "spaces.next");
+            Check(from.IsTucked && to.IsVisible && !to.IsTucked && !from.ScrollTabs(old, 120, 0, false),
+                "Only the visible profile can take the next space gesture.");
+            var rows = (FrameworkElement)List(to).Content;
+            if (prefs.InstantMotion || !SystemParameters.ClientAreaAnimation)
+                Check(rows.RenderTransform.Value.OffsetX == 0, "Reduced motion leaves arriving profile rows at rest.");
+            else
+            {
+                var start = rows.RenderTransform.Value.OffsetX;
+                Check(step * start > 0 && step * start <= prefs.SidebarWidth * .4 + 1,
+                    $"The next profile enters from its side, up to 40% of the column away. Offset {start}, step {step}.");
+                await Poll(() => Math.Abs(rows.RenderTransform.Value.OffsetX) < .1 ? rows : null, token,
+                    "The moving profile rows should settle.");
+            }
+            await Idle(to, token);
+        }
+    }
+
+    private static async Task ExerciseColumnCarry(BrowserWindow from, BrowserWindow to, Workspace work,
+        Workspace personal, Workspace other, Preferences prefs, CancellationToken token)
+    {
+        var saved = (prefs.InstantMotion, prefs.SidebarOnRight);
+        try
+        {
+            prefs.InstantMotion = true;
+            Check(!from.CarryColumn(personal, -1, false, true), "Instant motion skips the outgoing picture.");
+            prefs.InstantMotion = false;
+            Check(!from.CarryColumn(personal, -1, false, false), "Reduced system motion skips the outgoing picture.");
+            foreach (var right in new[] { false, true })
+            {
+                prefs.SidebarOnRight = right;
+                from.RefreshPreferences();
+                await Idle(from, token);
+                var list = VisualChildren(from).OfType<ScrollViewer>()
+                    .Single(item => AutomationProperties.GetName(item) == "Tab list");
+                var root = (Panel)from.Content;
+                var origin = list.TranslatePoint(new Point(), root);
+                Check(from.CarryColumn(personal, -1, false, true), "A full-screen profile carries its sidebar rows.");
+                var clip = from.CarriedColumn ?? throw new InvalidOperationException("The column picture is missing.");
+                Check(clip.ClipToBounds && !clip.IsHitTestVisible && clip.Child is Image
+                    { Source: System.Windows.Media.Imaging.BitmapSource, RenderTransform: TranslateTransform { HasAnimatedProperties: true } }
+                    && list.Opacity == 0 && Math.Abs(clip.Height - list.ActualHeight) <= 1 &&
+                    Math.Abs(clip.Margin.Top - origin.Y) <= 1 && clip.Width > list.ActualWidth &&
+                    Math.Abs(right ? root.ActualWidth - clip.Width - clip.Margin.Left : clip.Margin.Left) <= 1,
+                    "The outgoing rows are clipped to their side between the toolbar and footer.");
+                Check(from.CarryColumn(personal, -1, false, true) && from.CarriedColumn == clip && !from.IsTucked,
+                    "Another switch while the rows are parked leaves the first picture alone.");
+                from.ChangeSpace(other);
+                await Idle(from, token);
+                Check(from.CarriedColumn == null && list.Opacity == 1 && !from.IsTucked && from.ActiveProfileSpace == other,
+                    "A different selection cancels the queued switch and restores the parked rows.");
+                from.ChangeSpace(work);
+            }
+            await Idle(from, token);
+            Check(from.CarryColumn(personal, -1, true, true) && !from.IsTucked, "The profile switch waits one turn.");
+            await Idle(to, token);
+            Check(from.IsTucked && !to.IsTucked && to.WindowFillsScreen && to.ActiveProfileSpace == personal,
+                "The next turn switches to the requested full-screen profile.");
+            await Poll(() => to.CarriedColumn == null ? to : null, token, "The outgoing column picture should retire.");
+            Check(to.CarryColumn(work, 1, false, true), "The forward switch carries the other column.");
+            await Idle(from, token);
+            Check(!from.IsTucked && from.WindowFillsScreen && from.ActiveProfileSpace == work,
+                "Reversing the step restores the original profile.");
+        }
+        finally
+        {
+            (prefs.InstantMotion, prefs.SidebarOnRight) = saved;
         }
     }
 }

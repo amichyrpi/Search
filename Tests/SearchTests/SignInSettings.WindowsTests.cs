@@ -61,20 +61,20 @@ internal static partial class SmokeTest
             {
                 find.Text = query;
                 await WaitForSettingsSearch(window, settings, query, token);
-                Check(Control<CheckBox>("Addresses saved in Search").IsChecked == false &&
+                Check(Control<CheckBox>("Addresses and cards saved in Search").IsChecked == false &&
                     VisualChildren(settings).OfType<TextBlock>().Any(label =>
-                        label.Text.Contains("cannot save or fill payment cards", StringComparison.Ordinal)),
-                    "A payment card search explains the address-only Windows option.");
+                        label.Text.Contains("choose a saved payment card", StringComparison.Ordinal)),
+                    "A payment card search explains how to fill a card in Windows.");
             }
             settings.SwitchTo("Passwords");
             await Idle(window, token);
-            await Toggle("Addresses saved in Search", true);
-            Check(prefs.FillsSavedAddresses && Control<Button>("Manage addresses…").IsEnabled,
+            await Toggle("Addresses and cards saved in Search", true);
+            Check(prefs.FillsSavedAddresses && Control<Button>("Manage addresses and cards…").IsEnabled,
                 "Saved addresses can be used without access to Windows Contacts.");
             Check(prefs.NativeAutofill == nativeAutofill &&
                 Control<CheckBox>("Use WebView2 form autofill").IsChecked == nativeAutofill,
                 "Address filling leaves WebView2 form storage unchanged.");
-            await Toggle("Addresses saved in Search", false);
+            await Toggle("Addresses and cards saved in Search", false);
             await Toggle("Offer codes from Messages", true);
 
             Check(prefs.ProvePasswordFill && prefs.OffersMessageCodes, "Both password switches update the live settings.");

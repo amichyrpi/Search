@@ -1,4 +1,5 @@
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace Search.Windows;
@@ -83,7 +84,7 @@ internal sealed partial class BrowserWindow
         return true;
     }
 
-    private bool CanStepSpaces => Prefs.UsesSpaces && !PrivateWindow && !little &&
+    private bool CanStepSpaces => Prefs.UsesSpaces && !PrivateWindow && !little && !IsTucked &&
         SpaceScroller is { IsVisible: true } && !closed;
 
     private Workspace? AdjacentProfileSpace(int step)
@@ -101,6 +102,7 @@ internal sealed partial class BrowserWindow
     private bool MoveBySpace(int step, bool precise = false)
     {
         if (!CanStepSpaces) return false;
+        if (columnSwitchPending) return true;
         if (step < 0 && spaceCreation != null)
         {
             // The creation card is one stop past the last space. Return to
@@ -109,7 +111,7 @@ internal sealed partial class BrowserWindow
         }
         else if (AdjacentProfileSpace(step) is { } next)
         {
-            if (!app.TryJoinProfileSpace(this, next, precise, step)) GoToSpace(next, precise);
+            GoToSpace(next, precise, step);
         }
         else if (step > 0 && precise && spaceCreation == null && !WebsitePopup &&
                  (Prefs.ProfilesInOneWindow ? app.OneWindowSpaces(this).LastOrDefault() : SpaceRows.LastOrDefault()) ==
@@ -150,8 +152,151 @@ internal sealed partial class BrowserWindow
 
     // Interactive switches can preview a single Home pane. Data operations
     // such as moving a tab or removing a profile still use ChangeSpace directly.
-    private void GoToSpace(Workspace space, bool precise = false) =>
+    private void GoToSpace(Workspace space, bool precise = false, int? step = null)
+    {
+        if (columnSwitchPending) return;
+        if (Prefs.ProfilesInOneWindow && CurrentProfile != App.ProfileName(space.Profile))
+        {
+            var spaces = app.OneWindowSpaces(this).ToList();
+            var destination = spaces.IndexOf(space);
+            if (destination < 0) return;
+            step ??= Math.Sign(destination - spaces.IndexOf(browser.Space));
+            if (fullScreen && CarryColumn(space, step.Value, precise, SystemParameters.ClientAreaAnimation)) return;
+        }
+        if (step is { } move && app.TryJoinProfileSpace(this, space, precise, move)) return;
         PresentSpace(space, precise, SystemParameters.ClientAreaAnimation);
+    }
+
+    private bool columnSwitchPending;
+    internal Border? CarriedColumn { get; private set; }
+
+    // Keep the toolbars, footer and inner separator stationary. Only snapshot
+    // the sidebar visual, never the adjacent document or a separate panel.
+    internal bool CarryColumn(Workspace to, int step, bool precise, bool animations)
+    {
+        if (columnSwitchPending) return true;
+        if (!animations || Prefs.InstantMotion || !fullScreen || top || barHidden || OverPage || icons ||
+            closed || !IsVisible || IsTucked || PrivateWindow || Active?.Private == true || fullScreenPage != null ||
+            sidebar.Parent != scene || !sidebar.IsVisible || step == 0) return false;
+        var index = Grid.GetColumn(sidebar);
+        var width = scene.ColumnDefinitions[index].ActualWidth;
+        var right = Prefs.SidebarOnRight;
+        var origin = scene.TranslatePoint(new Point(right ? scene.ActualWidth - width + 1 : 0, 0), root);
+        if (width <= 1 || scene.ActualHeight <= 0) return false;
+        var band = new Rect(origin, new Size(width - 1, scene.ActualHeight));
+        FrameworkElement rows = sidebar;
+        if (tabScroller is { IsVisible: true, ActualHeight: > 0 } list && sidebar.IsAncestorOf(list))
+        {
+            var seen = Rect.Intersect(band, new Rect(list.TranslatePoint(new Point(), root), list.RenderSize));
+            if (!seen.IsEmpty && seen.Height > 0)
+            {
+                band = new Rect(origin.X, seen.Y, width - 1, seen.Height);
+                rows = list;
+            }
+        }
+        var bitmap = SnapshotRows(band);
+        if (bitmap == null) return false;
+        var slide = new TranslateTransform();
+        var clip = new Border
+        {
+            Width = band.Width, Height = band.Height, Margin = new Thickness(band.X, band.Y, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            ClipToBounds = true, IsHitTestVisible = false,
+            Child = new Image { Source = bitmap, Stretch = Stretch.Fill, RenderTransform = slide }
+        };
+        var animation = new DoubleAnimationUsingKeyFrames();
+        var distance = step * width;
+        // The release's critically damped spring (mass 1, stiffness 1156,
+        // damping 68). A wheel packet has no finger velocity.
+        for (var frame = 0; frame <= 48; frame++)
+        {
+            var seconds = frame / 120d;
+            var x = SwipeGlide.offset(seconds, distance, 0, false) - distance;
+            animation.KeyFrames.Add(new LinearDoubleKeyFrame(x, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(seconds))));
+        }
+        BrowserWindow host = this;
+        animation.Completed += (_, _) => host.RemoveCarriedColumn(clip);
+        AttachCarriedColumn(clip);
+        slide.BeginAnimation(TranslateTransform.XProperty, animation);
+        var opacity = rows.Opacity;
+        rows.SetCurrentValue(OpacityProperty, 0d);
+        var before = browser.Space;
+        columnSwitchPending = true;
+        // Give the compositor one turn to submit the outgoing rows before
+        // switching HWNDs. Recheck both spaces after that turn.
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            columnSwitchPending = false;
+            try
+            {
+                if (closed || !IsVisible || !fullScreen || IsTucked || browser.Space != before ||
+                    !Prefs.ProfilesInOneWindow || !app.OneWindowSpaces(this).Contains(to)) return;
+                if (app.TryJoinProfileSpace(this, to, out var next, precise, step) && next is { WindowFillsScreen: true } &&
+                    next != this && slide.HasAnimatedProperties && Math.Abs(slide.X) < width - 1)
+                {
+                    RemoveCarriedColumn(clip);
+                    host = next;
+                    next.AttachCarriedColumn(clip);
+                }
+            }
+            finally
+            {
+                RemoveCarriedColumn(clip);
+                rows.SetCurrentValue(OpacityProperty, opacity);
+            }
+        });
+        return true;
+    }
+
+    private BitmapSource? SnapshotRows(Rect band)
+    {
+        var dpi = VisualTreeHelper.GetDpi(root);
+        var visual = new DrawingVisual();
+        using (var context = visual.RenderOpen())
+            context.DrawRectangle(new VisualBrush(sidebar)
+            {
+                ViewboxUnits = BrushMappingMode.Absolute,
+                Viewbox = new Rect(root.TranslatePoint(band.TopLeft, sidebar), band.Size)
+            }, null, new Rect(band.Size));
+        try
+        {
+            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(band.Width * dpi.DpiScaleX),
+                (int)Math.Ceiling(band.Height * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            bitmap.Freeze();
+            return bitmap;
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or
+            System.Runtime.InteropServices.COMException) { return null; }
+    }
+
+    private void AttachCarriedColumn(Border clip)
+    {
+        if (CarriedColumn is { } old) RemoveCarriedColumn(old);
+        CarriedColumn = clip;
+        root.Children.Add(clip);
+        IsVisibleChanged += EndColumnCarry;
+        SizeChanged += EndColumnCarryOnResize;
+    }
+
+    private void EndColumnCarry(object sender, DependencyPropertyChangedEventArgs args)
+    {
+        if (!IsVisible && CarriedColumn is { } clip) RemoveCarriedColumn(clip);
+    }
+
+    private void EndColumnCarryOnResize(object sender, SizeChangedEventArgs args)
+    {
+        if (!fullScreen && CarriedColumn is { } clip) RemoveCarriedColumn(clip);
+    }
+
+    private void RemoveCarriedColumn(Border clip)
+    {
+        if (CarriedColumn != clip) return;
+        CarriedColumn = null;
+        root.Children.Remove(clip);
+        IsVisibleChanged -= EndColumnCarry;
+        SizeChanged -= EndColumnCarryOnResize;
+    }
 
     internal void PresentSpace(Workspace space, bool precise, bool animations)
     {
@@ -243,12 +388,13 @@ internal sealed partial class BrowserWindow
     }
 
     // Only the tab list slides. The page and caption buttons stay in place.
-    private void SlideToSpace(int direction, bool precise)
+    private void SlideToSpace(int direction, bool precise, bool profile = false)
     {
         if (direction == 0 || Prefs.InstantMotion || !SystemParameters.ClientAreaAnimation ||
             tabScroller?.Content is not FrameworkElement list || barHidden) return;
-        var distance = direction * (top ? 120 : LiveColumnWidth);
-        var glide = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
+        var distance = direction * (profile ? .4 * (top ? Math.Max(30, tabScroller.ActualHeight) : LiveColumnWidth)
+            : top ? 120 : LiveColumnWidth);
+        var glide = new DoubleAnimationUsingKeyFrames();
         // A wheel packet has no finger velocity. Keep the default release
         // curve for those switches, irrespective of the click/key preference.
         var snappy = Prefs.SnappySpaces && !precise;
@@ -260,7 +406,14 @@ internal sealed partial class BrowserWindow
             glide.KeyFrames.Add(new LinearDoubleKeyFrame(settled ? 0 : x, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(seconds))));
             if (settled) break;
         }
-        var slide = new TranslateTransform();
+        // WPF's clock first ticks on the next render pass. Position the
+        // arriving rows before that pass so they cannot flash at rest.
+        var slide = new TranslateTransform(distance, 0);
+        glide.Completed += (_, _) =>
+        {
+            slide.X = 0;
+            slide.BeginAnimation(TranslateTransform.XProperty, null);
+        };
         list.RenderTransform = slide;
         slide.BeginAnimation(TranslateTransform.XProperty, glide);
     }

@@ -122,6 +122,8 @@ internal sealed partial class TabPage
         var addressRevision = SavedAddresses.Revision;
         bool Current() => owner.IsActive && PasswordDocument() == target && sources == app.Prefs.AddressFillRevision &&
             addressRevision == SavedAddresses.Revision;
+        if (await OfferPaymentCard(target, context, id, revision, left, top, bottom, width)) return;
+        if (!Current() || revision != loginOfferRevision) return;
         using var response = JsonDocument.Parse(await target.Core.CallDevToolsProtocolMethodAsync(
             "Runtime.callFunctionOn", JsonSerializer.Serialize(new
             {

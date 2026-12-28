@@ -270,7 +270,7 @@
     ],
     "Sources/Search/PageFind.swift": [
       "Partial",
-      "PageFind.generated.cs uses the release script. PageFindHarness.cs, PageFindTests.cs and FindFallback.WindowsTests.cs cover HTML, live forms, frames, selection and PDF navigation including uncased queries. As on macOS, PDF whole words is unavailable. WebView2 ignores case for cased PDF text."
+      "PageFind.generated.cs uses the release script. PageFindHarness.cs, PageFindTests.cs and FindFallback.WindowsTests.cs cover HTML, live forms, frames, selection and PDF navigation including uncased queries. As on macOS, PDF whole words is unavailable. FindFallback.WindowsTests.cs checks PDF case-sensitive matching, misses, skips and wrapping. Cased searches require bounded, unencoded PDF data and matching native hit counts."
     ],
     "Sources/Search/Shield.swift": [
       "Partial",
@@ -2050,7 +2050,7 @@
     ],
     "Tests/SearchTests/DefaultsOnTests.swift": [
       "Partial",
-      "DefaultsOnTests.cs checks 55 switches and six choices in fresh and earlier profiles, including pins, the player, sleep, Peek and display refresh. It round-trips their changed values. Legacy sync and platform typing defaults still need coverage."
+      "DefaultsOnTests.cs checks 55 switches and six choices in fresh and earlier profiles, including pins, the player, sleep, Peek and display refresh. It round-trips their changed values. SyncTests.cs checks legacy pin settings in both directions. The full retired set and platform typing defaults still need coverage."
     ],
     "Tests/SearchTests/SitePanelStylesTests.swift": [
       "Verified",
@@ -2174,11 +2174,11 @@
     ],
     "Sources/Search/Cards.swift": [
       "Partial",
-      "Cards.cs stores manually saved addresses under Windows user protection. Payment cards remain incomplete."
+      "SavedCards.WindowsTests.cs checks synthetic brands, expiry, selection and protected storage. PasswordProofTests.cs bounds reuse to one minute per profile, window and origin. SavedAddressRows.WindowsTests.cs exercises checkout, changed fields and skipping security codes. Payment frames, save prompts and live Windows Hello remain open."
     ],
     "Sources/Search/CardsUI.swift": [
       "Partial",
-      "CardsUI.cs supports editing and removing protected saved addresses. Payment cards remain incomplete."
+      "SavedCards.WindowsTests.cs checks synthetic brands, expiry, selection and protected storage. PasswordProofTests.cs bounds reuse to one minute per profile, window and origin. SavedAddressRows.WindowsTests.cs exercises checkout, changed fields and skipping security codes. Payment frames, save prompts and live Windows Hello remain open."
     ],
     "Tests/SearchTests/CaptureChoicesTests.swift": [
       "Partial",
@@ -2970,7 +2970,7 @@
     ],
     "Tests/SearchTests/SavedCardsTests.swift": [
       "Partial",
-      "SavedAddressRows.WindowsTests.cs exercises postal labels, matching form ownership, billing and shipping separation and renamed fields in a disposable WebView2 profile. Full payment-card behavior remains."
+      "SavedCards.WindowsTests.cs checks synthetic brands, expiry, selection and protected storage. PasswordProofTests.cs bounds reuse to one minute per profile, window and origin. SavedAddressRows.WindowsTests.cs exercises checkout, changed fields and skipping security codes. Payment frames, save prompts and live Windows Hello remain open."
     ],
     "Sources/Search/PageQuestions.swift": [
       "Partial",
@@ -2989,8 +2989,8 @@
       "OmniboxTransition.WindowsTests.cs checks two launch and dismissal cycles with split support on and off, keyboard focus, first input, both sidebar sides, page and window centering and the right pane of a live split."
     ],
     "Sources/DevToolsFull/DeveloperShortcutBindings.swift": [
-      "Partial",
-      "DeveloperShortcutBindingsTests.cs verifies preset resolution, conflict detection and editing. The dock supports recording and resetting the shortcuts of implemented panels. Other Full actions remain."
+      "Verified",
+      "DeveloperShortcutBindingsTests.cs checks all 39 actions, key recording, presets, persistence and conflicts. The WebView2 dock exercises command dispatch. Windows uses CDP stepping and Save All targets editable local copies."
     ],
     "Tests/SearchTests/ColumnCoverHoverTests.swift": [
       "Verified",
@@ -3015,6 +3015,58 @@
     "Tests/SearchTests/BenchOpenStoreTests.swift": [
       "Partial",
       "LocalAutomation.WindowsTests.cs checks opt-in invalidation, private fixture isolation and reloading the isolated store. This runner does not offer a remote endpoint or open live profiles."
+    ],
+    "Sources/Search/ColumnCarry.swift": [
+      "Verified",
+      "OneWindow.WindowsTests.cs checks left and right row-band clipping, stationary header and footer, duplicate requests, cancellation, completion and reduced motion in the full-screen profile switch. SpaceSwipe.cs captures the visible column rows."
+    ],
+    "Tests/SearchTests/ColumnCarryTests.swift": [
+      "Verified",
+      "OneWindow.WindowsTests.cs checks left and right row-band clipping, stationary header and footer, duplicate requests, cancellation, completion and reduced motion in the full-screen profile switch. SpaceSwipe.cs captures the visible column rows."
+    ],
+    "Tests/SearchTests/OneWindowGlideTests.swift": [
+      "Verified",
+      "OneWindow.WindowsTests.cs checks the signed 40% arrival offset for previous and next profiles, settling and reduced motion."
+    ],
+    "Tests/SearchTests/OneWindowSwipeTests.swift": [
+      "Partial",
+      "OneWindow.WindowsTests.cs checks tucked windows, profile movement and reuse of the live controller. Windows does not create another profile window during the gesture."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceBreadcrumbs.swift": [
+      "Verified",
+      "DeveloperPerformanceTests.cs exercises reset, nested zoom, changing the selected parent, nearest containing range, replacement and the release time labels. DeveloperSources.WindowsTests.cs exercises the dock."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceHistoryMenu.swift": [
+      "Verified",
+      "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise the five-recording history, active selection and switching back with the original annotations."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformance.swift": [
+      "Partial",
+      "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceCPU.swift": [
+      "Partial",
+      "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceFind.swift": [
+      "Partial",
+      "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceTracks.swift": [
+      "Partial",
+      "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceTrace.swift": [
+      "Partial",
+      "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceView.swift": [
+      "Partial",
+      "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain."
+    ],
+    "Tests/SearchTests/DevTools/DevToolsFullPerformanceTests.swift": [
+      "Partial",
+      "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain."
     ]
   },
   "settings": {
@@ -3076,7 +3128,7 @@
     ],
     "general.default": [
       "Partial",
-      "BrowserRegistrationTests.cs verifies HTTP, HTTPS and HTML capabilities and rejects invalid protocol arguments. The real Windows Default Apps flow remains unverified."
+      "BrowserRegistrationTests.cs verifies HTTP, HTTPS and HTML capabilities and rejects invalid protocol arguments. The real Windows Default Apps flow remains unverified. WebmailRoutingTests.cs uses intercepted launches to check registration order, the Settings destination, cancellation and refreshed selection for the running copy."
     ],
     "mail.webmail": [
       "Verified",
@@ -3404,7 +3456,7 @@
     ],
     "cards.fill": [
       "Partial",
-      "ContactFillTests.WindowsTests.cs and SignInSettings.WindowsTests.cs check protected address storage, mixed checkout forms and fields relabelled during filling. Payment-card filling remains incomplete. SavedAddressRows.WindowsTests.cs checks that stale offers cannot fill another form."
+      "SignInSettings.WindowsTests.cs exercises the address and card toggle and manager link. SavedCards.WindowsTests.cs checks synthetic brands, expiry, selection and protected storage. PasswordProofTests.cs bounds reuse to one minute per profile, window and origin. SavedAddressRows.WindowsTests.cs exercises checkout, changed fields and skipping security codes. Payment frames, save prompts and live Windows Hello remain open."
     ],
     "passkeys": [
       "Partial",
@@ -3456,7 +3508,7 @@
     ],
     "devtools": [
       "Partial",
-      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing."
+      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. Workspace overrides remain open."
     ],
     "updates.version": [
       "Verified",
@@ -3848,7 +3900,7 @@
     ],
     "mail.default": [
       "Partial",
-      "DefaultBrowser.cs registers per-user mailto capabilities on request. BrowserRegistrationTests.cs verifies the handler commands and WebmailRoutingTests.cs checks the picker fallback. Actual Default Apps selection is untested."
+      "DefaultBrowser.cs registers per-user mailto capabilities on request. BrowserRegistrationTests.cs verifies the handler commands and WebmailRoutingTests.cs checks the picker fallback. Actual Default Apps selection is untested. WebmailRoutingTests.cs uses intercepted launches to check registration order, the Settings destination, cancellation and refreshed selection for the running copy."
     ],
     "find.center": [
       "Verified",
@@ -4318,7 +4370,7 @@
     ],
     "Find in page and screenshots": [
       "Partial",
-      "WebView2 fixtures exercise hidden and cross-origin frames, Find, selection, PNG pixels, cropped captures, PDF fallback and screenshot watching. FindFallback.WindowsTests.cs checks PDF wrap, misses and uncased-script handling. Cased PDF matching and native clipboard transfer remain open."
+      "WebView2 fixtures exercise hidden and cross-origin frames, selection, captures and screenshot watching. FindFallback.WindowsTests.cs checks PDF case-sensitive matching, misses, skips and wrapping. Cased searches require bounded, unencoded PDF data and matching native hit counts. CapturePageTests.cs verifies PNG and bitmap handoff through private OLE formats. The system clipboard is unverified."
     ],
     "Docked Web Inspector entry point": [
       "Verified",
@@ -4326,7 +4378,7 @@
     ],
     "Developer Tools Lite, Full and their tests": [
       "Partial",
-      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock."
+      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, timeline search, trace exchange and history."
     ],
     "Settings and spaces file transfer": [
       "Verified",

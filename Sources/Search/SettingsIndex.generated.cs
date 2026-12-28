@@ -240,7 +240,7 @@ internal sealed partial class WpfSettings
         new("passwords.messages", "Offer codes from Messages", "message", "Passwords", "Your passwords", "passwords.messages iMessage SMS OTP 2FA autofill verification code"),
         new("passkeys", "Offer passkeys", "person.badge.key", "Passwords", "Your passwords", "passkeys webauthn touch id"),
         new("passwords.generate", "Suggest strong passwords", "key.fill", "Passwords", "Apple Passwords", "passwords.generate generate password sign up icloud keychain"),
-        new("cards.fill", "Addresses saved in Search", "creditcard", "Passwords", "Filling in forms", "cards.fill credit card debit card payment checkout autofill wallet visa mastercard address shipping billing"),
+        new("cards.fill", "Addresses and cards saved in Search", "creditcard", "Passwords", "Filling in forms", "cards.fill credit card debit card payment checkout autofill wallet visa mastercard address shipping billing"),
         new("shield", "Block ads and trackers", "shield.lefthalf.filled", "Privacy", "Blocking", "shield adblock ad blocker ads youtube allowlist whitelist filters easylist ublock shield.custom"),
         new("sites.keep", "Stop trackers following you between sites", "eye.slash", "Privacy", "Blocking", "sites.keep itp cookies tracking cross-site intelligent tracking prevention"),
         new("privacy.clickIDs", "Remove click trackers from links", "scissors", "Privacy", "Blocking", "privacy.clickIDs gclid fbclid click id link tracking tracking parameters"),

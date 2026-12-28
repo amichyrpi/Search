@@ -68,7 +68,7 @@ internal sealed class PasswordProofWindows
     internal static Task<bool> Verify(BrowserWindow window, string origin, Func<bool> isCurrent) =>
         VerifyAction(window, "fill a saved Search login for " + origin, isCurrent);
 
-    internal static async Task<bool> VerifyAction(BrowserWindow window, string action, Func<bool> isCurrent)
+    internal static async Task<bool> VerifyAction(Window window, string action, Func<bool> isCurrent)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) || !window.IsActive) return false;
         var handle = new WindowInteropHelper(window).Handle;
