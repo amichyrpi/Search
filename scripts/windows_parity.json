@@ -5278,7 +5278,7 @@
     ],
     "Visual layout and layout preferences": [
       "Partial",
-      "Desktop tests cover Welcome, settings rail, sidebar, page cards, blur, window outlines, resize targets and shadows. Design.WindowsTests.cs tests capsules at 100%, 125%, 150% and 200%. Strict desktop compositor checks passed for split gutters, glass pixels, maximize and restore, and native caption hit targets in custom placements. Matching macOS Liquid refraction and other visual differences remains."
+      "Desktop tests cover Welcome, settings rail, sidebar, page cards, blur, window outlines, resize targets and shadows. Design.WindowsTests.cs tests capsules at 100%, 125%, 150% and 200%. Strict desktop compositor checks cover split gutters, glass pixels, maximize and restore, and native caption hit targets in custom placements. One Liquid contrast sample failed on the latest code build. Two unchanged repeats passed with the browser controls and web page visible. The first-sample failure and matching macOS Liquid refraction remain open."
     ],
     "Tab switching, naming, and moving": [
       "Partial",
