@@ -69,9 +69,27 @@ internal sealed partial class InspectorView
         var consoleSettings = PreferenceGroup("Console");
         Toggle(consoleSettings, "PreserveConsole", "Preserve log upon navigation", () => preserveConsole,
             value => preserveConsole = value);
+        Toggle(consoleSettings, "ConsoleLogRequests", "Log XMLHttpRequests", () => consoleLogRequests,
+            value => ChangeConsoleOptions(consoleNetworkMessages, consoleCorsErrors, value, consoleTimestamps, consoleGroupSimilar));
+        Toggle(consoleSettings, "ConsoleNetworkMessages", "Show network messages", () => consoleNetworkMessages,
+            value => ChangeConsoleOptions(value, consoleCorsErrors, consoleLogRequests, consoleTimestamps, consoleGroupSimilar));
+        Toggle(consoleSettings, "ConsoleCorsErrors", "Show CORS errors in console", () => consoleCorsErrors,
+            value => ChangeConsoleOptions(consoleNetworkMessages, value, consoleLogRequests, consoleTimestamps, consoleGroupSimilar));
+        Toggle(consoleSettings, "ConsoleEagerEvaluation", "Eager evaluation", () => consoleEagerEvaluation,
+            value => ChangeConsoleEvaluation(value, consoleHistoryAutocomplete, consoleUserActivation));
+        Toggle(consoleSettings, "ConsoleHistoryAutocomplete", "Autocomplete from history", () => consoleHistoryAutocomplete,
+            value => ChangeConsoleEvaluation(consoleEagerEvaluation, value, consoleUserActivation));
+        Toggle(consoleSettings, "ConsoleUserActivation", "Treat code evaluation as user action", () => consoleUserActivation,
+            value => ChangeConsoleEvaluation(consoleEagerEvaluation, consoleHistoryAutocomplete, value));
+        Toggle(consoleSettings, "ConsoleGroupSimilar", "Group similar messages in console", () => consoleGroupSimilar,
+            value => ChangeConsoleOptions(consoleNetworkMessages, consoleCorsErrors, consoleLogRequests, consoleTimestamps, value));
+        Toggle(consoleSettings, "ConsoleTimestamps", "Show timestamps", () => consoleTimestamps,
+            value => ChangeConsoleOptions(consoleNetworkMessages, consoleCorsErrors, consoleLogRequests, value, consoleGroupSimilar));
         AsyncToggle(consoleSettings, "CustomFormatters", "Enable custom formatters", () => customFormatters.IsChecked,
             value => ChangeCustomFormatters(value));
         var sources = PreferenceGroup("Sources");
+        Toggle(sources, "SearchContentScripts", "Search in anonymous and content scripts",
+            () => searchContentScripts, ChangeSearchContentScripts);
         SourceMapToggle("JavaScriptSourceMaps", "Enable JavaScript source maps", javascript: true);
         SourceMapToggle("CSSSourceMaps", "Enable CSS source maps", javascript: false);
         Toggle(sources, "AutoRevealSources", "Automatically reveal files in sidebar",
@@ -194,6 +212,12 @@ internal sealed partial class InspectorView
         Target.RememberInspectorPresentation(prefs => prefs.InspectorSourceScrollPastEnd = value);
     }
 
+    private void ChangeSearchContentScripts(bool value)
+    {
+        ApplySearchContentScripts(value);
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorSearchContentScripts = value);
+    }
+
     private void ApplySourceScrollPastEnd(bool value)
     {
         sourceText.ScrollPastEnd = copyEditor.ScrollPastEnd = value;
@@ -203,6 +227,7 @@ internal sealed partial class InspectorView
     {
         if (Target.Tab.Private && painted) return;
         ApplySourceMapSettings(prefs);
+        ApplySearchContentScripts(prefs.InspectorSearchContentScripts);
         ApplyShowComments(prefs.InspectorShowComments);
         ApplyUserAgentShadow(prefs.InspectorShowUserAgentShadow);
         ApplyWrapDOMLines(prefs.InspectorWrapDOMLines);
@@ -214,6 +239,10 @@ internal sealed partial class InspectorView
         ApplySourceScrollPastEnd(prefs.InspectorSourceScrollPastEnd);
         foldPreview.IsChecked = prefs.InspectorFoldQuickSource;
         ApplyNetworkTypeColors(prefs.InspectorNetworkTypeColors);
+        ApplyConsoleOptions(prefs.InspectorConsoleNetworkMessages, prefs.InspectorConsoleCorsErrors,
+            prefs.InspectorConsoleLogRequests, prefs.InspectorConsoleTimestamps, prefs.InspectorConsoleGroupSimilar);
+        ApplyConsoleEvaluation(prefs.InspectorConsoleEagerEvaluation, prefs.InspectorConsoleHistoryAutocomplete,
+            prefs.InspectorConsoleUserActivation);
         if (inspectedCore != null && customFormatters.IsEnabled && customFormatters.IsChecked != prefs.InspectorCustomFormatters)
             _ = ChangeCustomFormatters(prefs.InspectorCustomFormatters, remember: false);
     }

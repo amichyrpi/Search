@@ -461,7 +461,7 @@ internal static partial class SmokeTest
             try
             {
                 app.Prefs.Welcomed = true;
-                await ExerciseDeveloperSources(app, timeout.Token);
+                await ExerciseDeveloperSources(app, baseUrl, timeout.Token);
                 await ExerciseDeveloperMode(app, baseUrl, timeout.Token);
                 await ExerciseWebInspector(app, baseUrl, timeout.Token);
                 await ExerciseDeveloperLite(app, baseUrl, timeout.Token);
@@ -969,7 +969,7 @@ internal static partial class SmokeTest
             CaptivePortalWindowsTests.Run();
             await ExerciseFrameRate(app, baseUrl, timeout.Token);
             await ExerciseSitePanelFrameRate(app, baseUrl, timeout.Token);
-            await ExerciseDeveloperSources(app, timeout.Token);
+            await ExerciseDeveloperSources(app, baseUrl, timeout.Token);
             await ExerciseWebInspector(app, baseUrl, timeout.Token);
             await ExerciseDeveloperNetwork(app, timeout.Token);
             await ExerciseRecorder(app, timeout.Token);
@@ -1470,6 +1470,7 @@ internal static partial class SmokeTest
                     """["coffeebean",["coffeebean roastery","CoffeeBean","coffeebean roastery"]]""" :
                     path.StartsWith("/hide-policy/", StringComparison.Ordinal) ? HidePolicyFixture(path) :
                     path == "/hide-private" ? "<!doctype html><div id=saved>Saved banner</div><div id=other>Other banner</div><div id=card>Private card</div>" :
+                    path == "/devtools-script-search" ? "<!doctype html><title>Local Sources search fixture</title><p>Loopback fixture</p>" :
                     path == "/site-panel-style" ? """
                         <!doctype html><script>window.earlySiteStyle = !!document.getElementById('office-style')</script><p>Test</p>
                         """ :

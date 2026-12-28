@@ -417,7 +417,8 @@ internal sealed partial class InspectorView
         foreach (var tab in openFiles.ToArray())
         {
             if (sourceItems.ContainsKey(tab.File)) continue;
-            if (sourceFiles.FirstOrDefault(file => file.Url == tab.File.Url && file.FrameId == tab.File.FrameId) is { } updated)
+            if (tab.File.ScriptId is null &&
+                sourceFiles.FirstOrDefault(file => file.Url == tab.File.Url && file.FrameId == tab.File.FrameId) is { } updated)
                 tab.File = updated;
             else openFiles.Remove(tab);
         }
@@ -428,7 +429,8 @@ internal sealed partial class InspectorView
     private void ActivateSourceTab(SourceFile file)
     {
         RememberSourcePosition();
-        currentFile = openFiles.Find(tab => tab.File.Url == file.Url);
+        currentFile = openFiles.Find(tab => file.ScriptId is null && tab.File.ScriptId is null
+            ? tab.File.Url == file.Url : tab.File == file);
         if (currentFile is null) openFiles.Add(currentFile = new OpenFile(file));
         currentFile.File = file;
         formattedSource = null;

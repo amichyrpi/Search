@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
@@ -75,7 +76,7 @@ internal static partial class SmokeTest
             "Storage URL decode preference survives settings serialization.");
     }
 
-    private static async Task ExerciseDeveloperSources(App app, CancellationToken token)
+    private static async Task ExerciseDeveloperSources(App app, string origin, CancellationToken token)
     {
         Check(app.IsTest, "Sources smoke requires an isolated test profile.");
         CheckSourceTools();
@@ -111,8 +112,19 @@ internal static partial class SmokeTest
         var prefs = app.Prefs;
         var saved = (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored,
             prefs.DeveloperJavaScriptSourceMaps, prefs.DeveloperCSSSourceMaps, prefs.InspectorAutoRevealSources,
-            prefs.InspectorSourceScrollPastEnd);
+            prefs.InspectorSourceScrollPastEnd, prefs.InspectorSearchContentScripts);
+        var fixtureFolder = Path.Combine(app.DataPath, "devtools-content-search-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fixtureFolder);
+        File.WriteAllText(Path.Combine(fixtureFolder, "manifest.json"), """
+            {"manifest_version":3,"name":"Disposable Sources search fixture","version":"1",
+             "host_permissions":["http://127.0.0.1/*"],
+             "content_scripts":[{"matches":["http://127.0.0.1/*"],"run_at":"document_start","js":["content.js"]}]}
+            """);
+        File.WriteAllText(Path.Combine(fixtureFolder, "content.js"),
+            "document.documentElement.dataset.searchContentMarker = 'SearchContentMarker731';");
+        CoreWebView2BrowserExtension? contentFixture = null;
         prefs.InspectorAutoRevealSources = prefs.InspectorSourceScrollPastEnd = true;
+        prefs.InspectorSearchContentScripts = false;
         prefs.DeveloperJavaScriptSourceMaps = prefs.DeveloperCSSSourceMaps = true;
         prefs.GroupSourcesByAuthored = false;
         prefs.InspectorWatches = [];
@@ -128,6 +140,65 @@ internal static partial class SmokeTest
             await WaitFor(page, Fixture("first.html").AbsolutePath, token);
             window.ShowWebInspector(page);
             var inspector = page.Inspector!;
+            await Idle(window, token);
+            contentFixture = await page.Core!.Profile.AddBrowserExtensionAsync(fixtureFolder).WaitAsync(token);
+            var loopback = window.OpenTab(origin + "/devtools-script-search");
+            var loopbackPage = window.GetPage(loopback);
+            await WaitFor(loopbackPage, "/devtools-script-search", token);
+            Check(await loopbackPage.Execute("document.documentElement.dataset.searchContentMarker") == "\"SearchContentMarker731\"",
+                "The disposable local content script ran on the loopback fixture.");
+            window.ShowWebInspector(loopbackPage);
+            var searchInspector = loopbackPage.Inspector!;
+            await Idle(window, token);
+            ClickInspectorTab(searchInspector, "Sources");
+            var searchAll = Find<CheckBox>(searchInspector, "WebInspectorSourcesSearchAll");
+            var searchTree = Find<TreeView>(searchInspector, "WebInspectorSourcesTree");
+            var searchQuery = Find<TextBox>(searchInspector, "WebInspectorSourcesSearch");
+            var searchResults = Find<ListBox>(searchInspector, "WebInspectorSourcesResults");
+            var searchStatus = Find<TextBlock>(searchInspector, "WebInspectorSourcesSearchStatus");
+            Check(await loopbackPage.Execute("eval('globalThis.searchEvalMarker = \\\"SearchEvalMarker731\\\"'); globalThis.searchEvalMarker") == "\"SearchEvalMarker731\"",
+                "An inert eval completes on the loopback page before script searching is enabled.");
+            searchAll.IsChecked = true;
+            async Task SearchMarker(string marker, bool present)
+            {
+                searchQuery.Text = marker;
+                searchInspector.Find(InspectorFind.Next);
+                await Until(() => present ? searchResults.Items.Count > 0 : searchStatus.Text == "No matches.",
+                    $"Sources search did not report the expected {marker} result with the preference {(present ? "on" : "off")}.");
+            }
+            await SearchMarker("SearchEvalMarker731", present: false);
+            await SearchMarker("SearchContentMarker731", present: false);
+            Check(searchInspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Open Sources preferences for script search.");
+            await ShowInspectorPreferences(searchInspector, window, token);
+            SetInspectorPreference(searchInspector, "SearchContentScripts", true);
+            Check(prefs.InspectorSearchContentScripts, "The Sources script search preference is saved.");
+            Check(searchInspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to loopback Sources search.");
+            await Until(() => Items(searchTree, "content.js").Any() || Items(searchTree, "(anonymous script").Any(),
+                "Enabling script search did not add the loopback content script to Sources.");
+            await SearchMarker("SearchEvalMarker731", present: true);
+            await SearchMarker("SearchContentMarker731", present: true);
+            var debuggerStatus = Find<TextBlock>(searchInspector, "WebInspectorDebuggerStatus");
+            Check(await loopbackPage.Execute("eval('debugger; globalThis.searchEvalAfterEnable = 9'); globalThis.searchEvalAfterEnable")
+                    .WaitAsync(TimeSpan.FromSeconds(3), token) == "9" &&
+                debuggerStatus.Text != "Paused on breakpoint",
+                "Enabling script search does not pause the inspected page and later eval still completes.");
+            await loopbackPage.Execute("""
+                window.searchPauseTicker = setInterval(() => window.searchPauseTicks = (window.searchPauseTicks ?? 0) + 1, 25);
+                void 0;
+                """);
+            var debuggerPause = Find<Button>(searchInspector, "WebInspectorDebuggerPause");
+            debuggerPause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Equals(debuggerPause.Content, "Resume"),
+                "An explicit debugger pause was suppressed while script search was enabled.");
+            debuggerPause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Equals(debuggerPause.Content, "Pause"),
+                "The explicit debugger resume did not resume the loopback page.");
+            await loopbackPage.Execute("clearInterval(window.searchPauseTicker); void 0;");
+            Check(searchInspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Reopen Sources preferences to disable script search.");
+            await ShowInspectorPreferences(searchInspector, window, token);
+            SetInspectorPreference(searchInspector, "SearchContentScripts", false);
+            Check(searchInspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return after disabling script search.");
+            window.Select(first);
             await Idle(window, token);
             ClickInspectorTab(inspector, "Sources");
             var tree = Find<TreeView>(inspector, "WebInspectorSourcesTree");
@@ -481,7 +552,7 @@ internal static partial class SmokeTest
             snippetName.Text = "Fixture arithmetic";
             snippet.Text = "window.fixtureArithmetic = 21 * 2";
             Menu("!fxarith");
-            await Until(() => drawer.IsVisible && console.Items.Cast<string>().Contains("42"),
+            await Until(() => drawer.IsVisible && ConsoleText(console).Contains("42"),
                 "Run snippet shows the actual evaluation result in the console drawer.");
             Check(await page.Execute("window.fixtureArithmetic") == "42", "The chosen snippet ran in the inspected target.");
             Menu(">clear console");
@@ -1175,10 +1246,16 @@ internal static partial class SmokeTest
         }
         finally
         {
+            if (contentFixture is { } extension)
+                try { await extension.RemoveAsync().WaitAsync(token); }
+                catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            try { Directory.Delete(fixtureFolder, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             if (!window.IsClosed) window.Close();
             (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored,
                 prefs.DeveloperJavaScriptSourceMaps, prefs.DeveloperCSSSourceMaps, prefs.InspectorAutoRevealSources,
-                prefs.InspectorSourceScrollPastEnd) = saved;
+                prefs.InspectorSourceScrollPastEnd, prefs.InspectorSearchContentScripts) = saved;
         }
 
         Uri Fixture(string path) => new(Path.Combine(fixture.FullName, path));

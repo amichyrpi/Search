@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Windows.Automation;
 using System.Windows.Data;
 
@@ -311,31 +312,150 @@ internal static partial class SmokeTest
             var console = Element<ListBox>(inspector, "WebInspectorConsole");
             var prompt = Element<TextBox>(inspector, "WebInspectorPrompt");
             var consoleFilter = Element<TextBox>(inspector, "WebInspectorFilter");
+            const string activationOff = "String(navigator.userActivation.isActive) + '-fixture-activation-off'";
+            const string activationOn = "String(navigator.userActivation.isActive) + '-fixture-activation-on'";
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Open the Console preferences.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "ConsoleUserActivation", false);
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to Console.");
+            // The earlier synthetic page actions can leave native transient activation.
+            // Observe its expiry using a protocol read that does not activate the document.
+            for (var attempt = 0; attempt < 80; attempt++)
+            {
+                var state = await InspectorProtocol.Call(page.Core!, "Runtime.evaluate",
+                    new { expression = "navigator.userActivation.isActive", userGesture = false, returnByValue = true });
+                if (!state.GetProperty("result").GetProperty("value").GetBoolean()) break;
+                if (attempt == 79) throw new InvalidOperationException("The fixture document never lost transient activation.");
+                await Task.Delay(100, token);
+            }
+            Submit(prompt, activationOff);
+            await Until(() => ConsoleText(console).Any(line => !line.StartsWith("> ", StringComparison.Ordinal) &&
+                line.EndsWith("-fixture-activation-off", StringComparison.Ordinal)), "The activation probe did not return.");
+            Check(ConsoleText(console).Contains("false-fixture-activation-off"),
+                "Submitted code added user activation despite the disabled setting: " +
+                string.Join(", ", ConsoleText(console).Where(line => line.EndsWith("-fixture-activation-off", StringComparison.Ordinal))));
             Submit(prompt, "{fixture: 27, label: 'ready'}");
-            await Until(() => console.Items.Contains("{fixture: 27, label: \"ready\"}"), "Console did not preview an object literal.");
+            await Until(() => ConsoleText(console).Contains("{fixture: 27, label: \"ready\"}"), "Console did not preview an object literal.");
             const string historyCommand = "await Promise.resolve('fixture-promise')";
             Submit(prompt, historyCommand);
-            await Until(() => console.Items.Contains("fixture-promise"), "Console did not await the promise.");
+            await Until(() => ConsoleText(console).Contains("fixture-promise"), "Console did not await the promise.");
             prompt.Text = "fixture draft";
             KeyDown(prompt, Key.Up);
             Check(prompt.Text == historyCommand, "Console Up recalls the latest command.");
             KeyDown(prompt, Key.Down);
             Check(prompt.Text == "fixture draft", "Console Down restores the unsent draft.");
             await page.Execute("console.warn('fixture-warning'); setTimeout(() => { throw new Error('fixture-async-error'); }, 0)");
-            await Until(() => console.Items.Contains("[warning] fixture-warning") &&
-                console.Items.Cast<string>().Any(line => line.StartsWith("Error: Error: fixture-async-error", StringComparison.Ordinal)),
+            await Until(() => ConsoleText(console).Contains("[warning] fixture-warning") &&
+                ConsoleText(console).Any(line => line.StartsWith("Error: Error: fixture-async-error", StringComparison.Ordinal)),
                 "Console did not capture the page warning and uncaught error.");
             consoleFilter.Text = "FIXTURE-WARNING";
-            Check(console.Items.Cast<string>().SequenceEqual(["[warning] fixture-warning"]), "Console filters output without regard to case.");
+            Check(ConsoleText(console).SequenceEqual(["[warning] fixture-warning"]), "Console filters output without regard to case.");
             consoleFilter.Clear();
+            var historyHint = Element<TextBlock>(inspector, "WebInspectorConsoleHistoryHint");
+            var eagerPreview = Element<TextBlock>(inspector, "WebInspectorConsoleEagerPreview");
+            prompt.Text = "await Promise.";
+            prompt.CaretIndex = prompt.Text.Length;
+            Check(historyHint.IsVisible && historyHint.Text == historyCommand, "The prompt suggests a matching earlier command.");
+            KeyDown(prompt, Key.Tab);
+            Check(prompt.Text == historyCommand && prompt.CaretIndex == historyCommand.Length,
+                "Tab accepts the history suggestion without evaluating it.");
+            var consoleCount = console.Items.Count;
+            prompt.Text = "6 * 7";
+            await Until(() => eagerPreview.IsVisible && eagerPreview.Text == "42", "Eager evaluation did not preview the expression.");
+            Check(console.Items.Count == consoleCount, "An eager preview is not a Console entry.");
+            prompt.Text = "globalThis.fixturePreviewSideEffect = true";
+            await Task.Delay(250, token);
+            Check(await page.Execute("typeof globalThis.fixturePreviewSideEffect") == "\"undefined\"" &&
+                !eagerPreview.IsVisible, "Preview suppresses side effects and their error output.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Open the Console preferences.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "ConsoleLogRequests", true);
+            SetInspectorPreference(inspector, "ConsoleTimestamps", true);
+            SetInspectorPreference(inspector, "ConsoleEagerEvaluation", false);
+            SetInspectorPreference(inspector, "ConsoleHistoryAutocomplete", false);
+            SetInspectorPreference(inspector, "ConsoleUserActivation", false);
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to Console.");
+            prompt.Text = "await Promise.";
+            prompt.CaretIndex = prompt.Text.Length;
+            Check(!historyHint.IsVisible && !eagerPreview.IsVisible, "Disabling prompt assistance removes its two hints.");
+            await page.Execute("""
+                const request = new XMLHttpRequest();
+                request.open('GET', '/developer-console-xhr');
+                request.send();
+                void 0;
+                """);
+            await Until(() => console.Items.Cast<InspectorConsoleEntry>().Any(row => row.Network &&
+                row.Text.Contains("[XHR] finished loading: GET", StringComparison.Ordinal) &&
+                row.Text.Contains("/developer-console-xhr", StringComparison.Ordinal)), "The XHR did not appear in Console.");
+            var xhr = console.Items.Cast<InspectorConsoleEntry>().Single(row => row.Network &&
+                row.Text.Contains("/developer-console-xhr", StringComparison.Ordinal));
+            console.ScrollIntoView(xhr);
+            await Idle(window, token);
+            Check(VisualChildren(console).OfType<TextBlock>().Any(label => label.Text == xhr.Timestamp),
+                "The Console renders the timestamp next to the entry.");
+            var corsTarget = origin.Replace("127.0.0.1", "localhost", StringComparison.Ordinal) + "/developer-console-cross-origin";
+            await page.Execute($"void fetch({JsonSerializer.Serialize(corsTarget)}).catch(() => {{}})");
+            await Until(() => console.Items.Cast<InspectorConsoleEntry>().Any(row => row.Cors &&
+                row.Text.Contains("/developer-console-cross-origin", StringComparison.Ordinal)),
+                "The cross-origin fixture did not produce a browser CORS log.");
+            await page.Execute("""
+                for (let i = 0; i != 3; i++) console.log('fixture-repeated-console');
+                console.log('fixture-repeated-console');
+                """);
+            await Until(() =>
+            {
+                var repeated = console.Items.Cast<InspectorConsoleEntry>()
+                    .Where(row => row.Text == "[log] fixture-repeated-console").ToArray();
+                return repeated.Length == 2 && repeated.Any(row => row.Repeats?.Label == "3");
+            }, "Logs group by location and show the repeat count.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Open the Console filters.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "ConsoleGroupSimilar", false);
+            Check(ConsoleText(console).Count(line => line == "[log] fixture-repeated-console") == 4,
+                "Disabling grouping expands all previous log entries.");
+            SetInspectorPreference(inspector, "ConsoleGroupSimilar", true);
+            Check(ConsoleText(console).Count(line => line == "[log] fixture-repeated-console") == 2,
+                "Re-enabling grouping restores the combined rows.");
+            SetInspectorPreference(inspector, "ConsoleCorsErrors", false);
+            Check(!console.Items.Cast<InspectorConsoleEntry>().Any(row => row.Cors) && console.Items.Contains(xhr),
+                "Hiding CORS errors preserves the ordinary XHR log.");
+            SetInspectorPreference(inspector, "ConsoleCorsErrors", true);
+            SetInspectorPreference(inspector, "ConsoleNetworkMessages", false);
+            Check(!console.Items.Cast<InspectorConsoleEntry>().Any(row => row.Network) &&
+                ConsoleText(console).Contains("[warning] fixture-warning"),
+                "Hiding network messages preserves page Console calls.");
+            SetInspectorPreference(inspector, "ConsoleNetworkMessages", true);
+            SetInspectorPreference(inspector, "ConsoleLogRequests", false);
+            SetInspectorPreference(inspector, "ConsoleTimestamps", false);
+            SetInspectorPreference(inspector, "ConsoleEagerEvaluation", true);
+            SetInspectorPreference(inspector, "ConsoleHistoryAutocomplete", true);
+            SetInspectorPreference(inspector, "ConsoleUserActivation", true);
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to Console after restoring defaults.");
+            Submit(prompt, activationOn);
+            await Until(() => ConsoleText(console).Contains("true-fixture-activation-on"),
+                "Submitted code did not observe the enabled user activation setting.");
+            console.ScrollIntoView(xhr);
+            await Idle(window, token);
+            Check(console.Items.Contains(xhr) && !VisualChildren(console).OfType<TextBlock>().Any(label => label.Text == xhr.Timestamp),
+                "Restoring network messages reveals the previous row and removes the timestamp column.");
+            await page.Execute("""
+                void fetch('/developer-console-no-request-log').then(response => response.text())
+                    .then(() => console.log('fixture-no-request-log-complete'));
+                """);
+            await Until(() => ConsoleText(console).Contains("[log] fixture-no-request-log-complete"),
+                "The local fetch did not complete after disabling request logging.");
+            Check(!console.Items.Cast<InspectorConsoleEntry>().Any(row => row.Network &&
+                row.Text.Contains("/developer-console-no-request-log", StringComparison.Ordinal)),
+                "Turning off request logging leaves subsequent fetches out of Console.");
+
             await page.Execute("console.clear(); console.log('fixture-after-console-clear')");
-            await Until(() => console.Items.Cast<string>().SequenceEqual(["[log] fixture-after-console-clear"]),
+            await Until(() => ConsoleText(console).SequenceEqual(["[log] fixture-after-console-clear"]),
                 "Page-side Console Clear did not remove prior output.");
 
             prompt.Text = "unsent fixture draft from the old document";
             window.Navigate(origin + "/developer-document-redirect");
             await WaitFor(page, "/developer-next-document", token);
-            Check(!console.Items.Contains("[log] fixture-after-console-clear") && prompt.Text == "",
+            Check(!ConsoleText(console).Contains("[log] fixture-after-console-clear") && prompt.Text == "",
                 "A new document clears the old console output and unsent prompt.");
             inspector.ShowTool(InspectorTool.Network);
             await Until(() => list.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-next-document"),
@@ -372,7 +492,7 @@ internal static partial class SmokeTest
                 }];
                 console.log({formatFixture: true});
                 """);
-            await Until(() => console.Items.Contains("[log] fixture-custom-header"),
+            await Until(() => ConsoleText(console).Contains("[log] fixture-custom-header"),
                 "Enabling the setting did not show the page's inert custom header.");
             SetInspectorPreference(inspector, "CustomFormatters", false);
             await Until(() => formatter.IsEnabled && formatter.IsChecked == false,
@@ -382,13 +502,13 @@ internal static partial class SmokeTest
             SetInspectorPreference(inspector, "TypeColors", true);
             Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Closing Preferences returns to the current panel.");
             await page.Execute("console.log('fixture-preserve-across-navigation')");
-            await Until(() => console.Items.Contains("[log] fixture-preserve-across-navigation"), "Console did not capture the preservation fixture.");
+            await Until(() => ConsoleText(console).Contains("[log] fixture-preserve-across-navigation"), "Console did not capture the preservation fixture.");
             window.Navigate(origin + "/developer-preserve-target");
             await WaitFor(page, "/developer-preserve-target", token);
             await Until(() => list.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-preserve-target"),
                 "Network did not capture the new document with Preserve log enabled.");
             Check(list.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-next-document") &&
-                console.Items.Contains("[log] fixture-preserve-across-navigation"),
+                ConsoleText(console).Contains("[log] fixture-preserve-across-navigation"),
                 "The two preserve preferences retain Console messages and Network requests across navigation.");
 
             void ToggleOption(string name, bool enabled)
@@ -426,7 +546,7 @@ internal static partial class SmokeTest
             KeyDown(privatePrompt, Key.Up);
             Check(privatePrompt.Text == "", "The private console cannot recall regular commands.");
             Submit(privatePrompt, "'fixture-private-command'");
-            await Until(() => privateConsole.Items.Contains("fixture-private-command"), "The private console did not evaluate its command.");
+            await Until(() => ConsoleText(privateConsole).Contains("fixture-private-command"), "The private console did not evaluate its command.");
             await secretPage.Execute("fetch('/developer-private-fetch'); void 0");
             secretInspector.ShowTool(InspectorTool.Network);
             var privateList = Element<ListView>(secretInspector, "WebInspectorNetworkRequests");
@@ -440,7 +560,8 @@ internal static partial class SmokeTest
                 "Returning to the regular tab keeps its own Network inspector without private traffic.");
             inspector.ShowTool(InspectorTool.Console);
             KeyDown(prompt, Key.Up);
-            Check(prompt.Text == historyCommand && !console.Items.Contains("fixture-private-command"),
+            Check(prompt.Text == activationOn &&
+                !ConsoleText(console).Contains("fixture-private-command"),
                 "The regular console cannot recall or show private commands.");
             window.Select(secret, focus: false);
             Check(window.CloseWebInspector() && !secretPage.WebInspectorOpen, "Closing detaches the private inspector.");

@@ -33,6 +33,8 @@ public sealed partial class Preferences
 
     [JsonPropertyName("DeveloperSourcesAutoReveal")]
     public bool InspectorAutoRevealSources { get; set; } = true;
+    [JsonPropertyName("DeveloperSourcesSearchContentScripts")]
+    public bool InspectorSearchContentScripts { get; set; }
     [JsonPropertyName("DeveloperSourcesScrollPastEnd")]
     public bool InspectorSourceScrollPastEnd { get; set; } = true;
     [JsonPropertyName("DeveloperSourcesTabMovesFocus")]
@@ -43,6 +45,25 @@ public sealed partial class Preferences
 
     [JsonPropertyName("developerTools.network.colorCodeResourceTypes")]
     public bool InspectorNetworkTypeColors { get; set; } = true;
+
+    [JsonPropertyName("developerTools.console.networkMessages")]
+    public bool InspectorConsoleNetworkMessages { get; set; } = true;
+    [JsonPropertyName("developerTools.console.corsErrors")]
+    public bool InspectorConsoleCorsErrors { get; set; } = true;
+    [JsonPropertyName("developerTools.console.logXMLHttpRequests")]
+    public bool InspectorConsoleLogRequests { get; set; }
+    [JsonPropertyName("developerTools.console.showTimestamps")]
+    public bool InspectorConsoleTimestamps { get; set; }
+
+    [JsonPropertyName("developerTools.console.eagerEvaluation")]
+    public bool InspectorConsoleEagerEvaluation { get; set; } = true;
+    [JsonPropertyName("developerTools.console.historyAutocomplete")]
+    public bool InspectorConsoleHistoryAutocomplete { get; set; } = true;
+    [JsonPropertyName("developerTools.console.userActivation")]
+    public bool InspectorConsoleUserActivation { get; set; } = true;
+
+    [JsonPropertyName("developerTools.console.groupSimilar")]
+    public bool InspectorConsoleGroupSimilar { get; set; } = true;
 
     [JsonPropertyName("developerTools.console.customFormatters")]
     public bool InspectorCustomFormatters { get; set; }

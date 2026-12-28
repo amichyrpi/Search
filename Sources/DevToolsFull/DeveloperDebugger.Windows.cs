@@ -144,7 +144,7 @@ internal sealed partial class InspectorView
     }
 
     private readonly Dictionary<string, string> functionScripts = [];
-    private readonly Dictionary<string, string> loggedFunctions = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<InspectorConsoleEntry, string> loggedFunctions = new(ReferenceEqualityComparer.Instance);
     private readonly MenuItem customFormatters = new() { Header = "Enable page custom formatters", IsCheckable = true };
 
     private void BuildConsoleMenu()
@@ -160,13 +160,13 @@ internal sealed partial class InspectorView
         var definition = new MenuItem { Header = "Show function definition", ToolTip = "Starts the debugger for this inspector" };
         definition.Click += (_, _) =>
         {
-            if (console.SelectedItem is string line && loggedFunctions.TryGetValue(line, out var handle))
+            if (console.SelectedItem is InspectorConsoleEntry line && loggedFunctions.TryGetValue(line, out var handle))
                 _ = RevealFunction(handle);
         };
         var styled = new MenuItem { Header = "Copy styled selection" };
         styled.Click += (_, _) =>
         {
-            var rows = console.SelectedItems.Cast<string>().ToArray();
+            var rows = console.SelectedItems.Cast<InspectorConsoleEntry>().Select(row => row.Text).ToArray();
             if (rows.Length == 0) return;
             try { Clipboard.SetDataObject(StyledConsoleCopy(rows), true); }
             catch (System.Runtime.InteropServices.COMException) { }
@@ -176,7 +176,7 @@ internal sealed partial class InspectorView
         {
             preserve.IsChecked = preserveConsole;
             styled.IsEnabled = console.SelectedItems.Count != 0;
-            definition.IsEnabled = console.SelectedItems.Count == 1 && console.SelectedItem is string line && loggedFunctions.ContainsKey(line);
+            definition.IsEnabled = console.SelectedItems.Count == 1 && console.SelectedItem is InspectorConsoleEntry line && loggedFunctions.ContainsKey(line);
         };
         console.PreviewMouseRightButtonDown += (_, args) =>
         {
@@ -188,7 +188,7 @@ internal sealed partial class InspectorView
         messages.CollectionChanged += (_, args) =>
         {
             if (messages.Count == 0) loggedFunctions.Clear();
-            if (args.OldItems != null) foreach (string line in args.OldItems) loggedFunctions.Remove(line);
+            if (args.OldItems != null) foreach (InspectorConsoleEntry line in args.OldItems) loggedFunctions.Remove(line);
         };
     }
 
@@ -265,6 +265,7 @@ internal sealed partial class InspectorView
         Subscribe("Debugger.scriptParsed", message =>
         {
             debugger.ScriptParsed(message);
+            RecordSearchScript(message);
             if (message.TryGetProperty("scriptId", out var id) && id.GetString() is { } key &&
                 message.TryGetProperty("url", out var url) && url.GetString() is { Length: > 0 } address)
                 functionScripts[key] = address;
@@ -278,7 +279,7 @@ internal sealed partial class InspectorView
                 type.GetString() != "function" || !arguments[0].TryGetProperty("objectId", out var handle) ||
                 handle.GetString() is not { } id) return;
             var line = messages[^1];
-            if (line.StartsWith("[" + message.GetProperty("type").GetString() + "] ", StringComparison.Ordinal))
+            if (line.Text.StartsWith("[" + message.GetProperty("type").GetString() + "] ", StringComparison.Ordinal))
                 loggedFunctions[line] = id;
         });
         Subscribe("Debugger.paused", message =>
@@ -736,14 +737,35 @@ internal sealed partial class InspectorView
 
     private async Task<JsonElement> SendDebugger(string method, object? arguments)
     {
-        // Enabling the domain makes JavaScript debugger statements stop the
-        // page. Do so only when the user explicitly starts debugging.
+        // Explicit debugger commands can pause. Passive script discovery
+        // installs the pause policy before enabling the debugger.
         if (inspectedCore is not { } core || dead) throw new InvalidOperationException();
         if (debuggerActivation is null or { IsFaulted: true })
             debuggerActivation = InspectorProtocol.Call(core, "Debugger.enable");
         await debuggerActivation;
+        // Search enables Debugger only to obtain script source. It suppresses
+        // all pause causes until the user explicitly invokes a debugger action.
+        await InspectorProtocol.Call(core, "Debugger.setSkipAllPauses", new { skip = false });
         if (dead) throw new InvalidOperationException();
         return await InspectorProtocol.Call(core, method, arguments);
+    }
+
+    private async Task EnableScriptSearch()
+    {
+        if (inspectedCore is not { } core || dead || debuggerActivation is { IsFaulted: false }) return;
+        try
+        {
+            debuggerActivation = StartPassiveDebugger(core);
+            await debuggerActivation;
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+    }
+
+    private async Task<JsonElement> StartPassiveDebugger(CoreWebView2 core)
+    {
+        await InspectorProtocol.Call(core, "Debugger.setSkipAllPauses", new { skip = true });
+        if (dead || inspectedCore != core) throw new InvalidOperationException();
+        return await InspectorProtocol.Call(core, "Debugger.enable", new { maxScriptsCacheSize = 16 * 1024 * 1024 });
     }
 
     private void CloseDebugger()

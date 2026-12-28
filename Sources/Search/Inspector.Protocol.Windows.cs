@@ -261,14 +261,18 @@ internal sealed partial class InspectorView
         {
             var type = message.GetProperty("type").GetString();
             if (type == "clear") { messages.Clear(); return; }
-            var arguments = message.GetProperty("args").EnumerateArray().Select(DeveloperConsoleObjects.Describe);
-            AddMessage($"[{type}] {string.Join(" ", arguments)}");
+            var args = message.GetProperty("args");
+            var arguments = args.EnumerateArray().Select(DeveloperConsoleObjects.Describe);
+            AddMessage($"[{type}] {string.Join(" ", arguments)}", stamp: ConsoleTimestamp(message),
+                repeatScope: ConsoleRepeatScope(type, message, args));
         });
         Subscribe("Runtime.exceptionThrown", message =>
             AddMessage("Error: " + DeveloperConsoleObjects.ExceptionText(message.GetProperty("exceptionDetails"))));
+        Subscribe("Log.entryAdded", ReadBrowserLog);
         foreach (var name in DeveloperNetworkLog.Events)
             Subscribe(name, message =>
             {
+                ReadConsoleRequest(name, message);
                 performanceCapture?.OnNetworkEvent(name, message);
                 if (recordNetwork && networkLog.Apply(name, message)) RefreshNetworkSoon();
             });
@@ -306,6 +310,7 @@ internal sealed partial class InspectorView
         Subscribe("Overlay.inspectModeCanceled", _ => CancelPick());
         StartSources();
         _ = EnableConsole();
+        _ = EnableBrowserLog(core);
         _ = EnableNetwork(core);
         _ = EnableNavigationEvents(core);
         _ = RefreshElements();
@@ -368,6 +373,7 @@ internal sealed partial class InspectorView
     internal void CloseProtocol()
     {
         ClearDOMHover();
+        CancelConsolePreview();
         StopOverrides();
         CloseDiagnostics();
         ClosePerformance();
@@ -405,6 +411,8 @@ internal sealed partial class InspectorView
         detailsRevision++;
         ResetElementDetails();
         if (!preserveConsole) messages.Clear();
+        consoleRequests.Clear();
+        CancelConsolePreview();
         prompt.Clear();
         historyCursor.Reset();
     }
@@ -630,7 +638,7 @@ internal sealed partial class InspectorView
             }
             var result = await InspectorProtocol.Call(core, "Runtime.evaluate", new
             {
-                expression, objectGroup, awaitPromise = true, userGesture = false, returnByValue = false,
+                expression, objectGroup, awaitPromise = true, userGesture = consoleUserActivation, returnByValue = false,
                 generatePreview = true, replMode = true
             });
             if (!CurrentDocument(document)) return;

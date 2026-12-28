@@ -60,7 +60,7 @@
     <Compile Include="../DevToolsFull/DeveloperCoverage.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperIssues.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperApplication.Windows.cs" />
-    <Compile Include="../DevToolsFull/DeveloperDebugger.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperDebugger.Windows.cs;../DevToolsFull/DeveloperConsolePresentation.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesTabs.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperCommandMenu.Windows.cs;../DevToolsFull/DeveloperScreenshots.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperShortcutBindings.Windows.cs;../DevToolsFull/DeveloperPreferences.Windows.cs" />

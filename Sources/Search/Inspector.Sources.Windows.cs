@@ -59,7 +59,12 @@ internal sealed partial class InspectorView
     private int authoredCharacters;
     internal int AuthoredSourceCount => authored.Count;
     internal string? SourceMapTransport { get; private set; }
-    private IEnumerable<SourceFile> AllSources => sourceFiles.Concat(authored.Keys);
+    private const int SearchScriptLimit = 300;
+    private bool searchContentScripts;
+    private readonly Dictionary<string, SourceFile> inspectedScripts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SourceFile> pendingSearchScripts = new(StringComparer.Ordinal);
+    private IEnumerable<SourceFile> AllSources => sourceFiles.Concat(authored.Keys)
+        .Concat(searchContentScripts ? inspectedScripts.Values : []);
     private bool groupSources;
     private bool autoRevealSources = true;
     private readonly TextBlock sourceStatus = new() { Text = "Select a file to view its source." };
@@ -75,6 +80,64 @@ internal sealed partial class InspectorView
     private int sourceSearchRevision;
     private bool? javaScriptSourceMaps;
     private bool? cssSourceMaps;
+
+    private void RecordSearchScript(JsonElement message)
+    {
+        if (!message.TryGetProperty("scriptId", out var idValue) ||
+            idValue.GetString() is not { Length: > 0 } scriptId ||
+            !message.TryGetProperty("executionContextAuxData", out var context) ||
+            !context.TryGetProperty("frameId", out var frameValue) || frameValue.GetString() is not { } frameId ||
+            !message.TryGetProperty("executionContextId", out var contextId) || !contextId.TryGetInt32(out var id)) return;
+        var url = message.TryGetProperty("url", out var urlValue) ? urlValue.GetString() ?? "" : "";
+        var contentScript = message.TryGetProperty("isContentScript", out var contentValue) && contentValue.ValueKind == JsonValueKind.True ||
+            url.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase);
+        if (url.Length != 0 && !contentScript) return;
+        var sourceUrl = url.Length == 0 ? $"(anonymous script {scriptId})" : url;
+        if (pendingSearchScripts.Count >= SearchScriptLimit) return;
+        pendingSearchScripts.TryAdd(scriptId, new SourceFile(frameId, "", sourceUrl, "js", scriptId, id));
+        if (searchContentScripts) ScheduleSourceRefresh();
+    }
+
+    private void ApplySearchContentScripts(bool value)
+    {
+        if (searchContentScripts == value) return;
+        searchContentScripts = value;
+        if (value)
+        {
+            _ = EnableScriptSearch();
+            ScheduleSourceRefresh();
+        }
+        else
+        {
+            inspectedScripts.Clear();
+            RenderSourceTree();
+            ResetSourceSearch();
+        }
+    }
+
+    private bool MaterializeSearchScripts()
+    {
+        if (!searchContentScripts) return false;
+        var added = false;
+        foreach (var pair in pendingSearchScripts)
+            if (sourceFrames.Any(frame => frame.Id == pair.Value.FrameId))
+                added |= inspectedScripts.TryAdd(pair.Key, pair.Value);
+        return added;
+    }
+
+    private void ForgetSearchScripts(int? contextId)
+    {
+        var removed = false;
+        foreach (var key in pendingSearchScripts.Where(pair => contextId is null || pair.Value.ContextId == contextId)
+                     .Select(pair => pair.Key).ToArray())
+        {
+            pendingSearchScripts.Remove(key);
+            removed |= inspectedScripts.Remove(key);
+        }
+        if (!removed) return;
+        ResetSourceSearch();
+        RenderSourceTree();
+    }
 
     private void BuildSourcesPane()
     {
@@ -219,6 +282,13 @@ internal sealed partial class InspectorView
     private void StartSources()
     {
         StartDebugger();
+        if (searchContentScripts) _ = EnableScriptSearch();
+        Subscribe("Runtime.executionContextDestroyed", message =>
+        {
+            if (message.TryGetProperty("executionContextId", out var context) && context.TryGetInt32(out var id))
+                ForgetSearchScripts(id);
+        });
+        Subscribe("Runtime.executionContextsCleared", _ => ForgetSearchScripts(null));
         MonitorSourceResponses();
         foreach (var name in new[] { "Page.frameNavigated", "Page.frameDetached", "Page.loadEventFired", "Network.loadingFinished" })
             Subscribe(name, _ => ScheduleSourceRefresh());
@@ -321,6 +391,8 @@ internal sealed partial class InspectorView
         sourceItems.Clear();
         sourceFrames = [];
         sourceFiles = [];
+        inspectedScripts.Clear();
+        pendingSearchScripts.Clear();
         authored.Clear();
         sourceText.Clear();
         sourceStatus.Text = "Loading page resources…";
@@ -384,11 +456,22 @@ internal sealed partial class InspectorView
             ReadSourceFrame(result.GetProperty("frameTree"), null, frames, files);
             if (sourceFrames.SequenceEqual(frames) && sourceFiles.SequenceEqual(files))
             {
+                if (MaterializeSearchScripts())
+                {
+                    RenderSourceTree();
+                    if (sourceSearchAll.IsChecked == true) ResetSourceSearch();
+                }
                 ScanSourceMaps();
                 return;
             }
             sourceFrames = frames.ToArray();
             sourceFiles = files.ToArray();
+            var liveFrames = sourceFrames.Select(frame => frame.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var scriptId in pendingSearchScripts.Where(pair => !liveFrames.Contains(pair.Value.FrameId))
+                         .Select(pair => pair.Key).ToArray()) pendingSearchScripts.Remove(scriptId);
+            foreach (var scriptId in inspectedScripts.Where(pair => !liveFrames.Contains(pair.Value.FrameId))
+                         .Select(pair => pair.Key).ToArray()) inspectedScripts.Remove(scriptId);
+            MaterializeSearchScripts();
             var deployed = sourceFiles.ToHashSet();
             foreach (var file in sourceLinks.Keys.Where(file => !deployed.Contains(file)).ToArray()) sourceLinks.Remove(file);
             foreach (var pair in authored.ToArray())
@@ -445,7 +528,8 @@ internal sealed partial class InspectorView
         var expansion = LoadedNodes(sourceTree).Where(item => item.Tag is SourceBranch)
             .ToDictionary(item => (SourceBranch)item.Tag, item => item.IsExpanded);
         var byParent = sourceFrames.ToLookup(frame => frame.Parent);
-        var byFrame = sourceFiles.ToLookup(file => file.FrameId);
+        var byFrame = sourceFiles.Concat(searchContentScripts ? inspectedScripts.Values : [])
+            .ToLookup(file => file.FrameId);
         // The entire map is searchable. Instantiate only one page of WPF
         // tree controls at a time, keeping an open original selectable.
         var visibleOriginals = authored.Keys.Take(authoredShown).Concat(openFiles.Select(tab => tab.File)
@@ -480,7 +564,8 @@ internal sealed partial class InspectorView
             prettyButton.IsEnabled = false;
             sourceTextRevision++;
             sourceText.Clear();
-            var replacement = sourceFiles.FirstOrDefault(file => file.FrameId == selected.FrameId && file.Url == selected.Url);
+            var replacement = selected.ScriptId is null
+                ? sourceFiles.FirstOrDefault(file => file.FrameId == selected.FrameId && file.Url == selected.Url) : null;
             if (replacement is not null) SelectSourceItem(replacement);
         }
 
@@ -865,8 +950,10 @@ internal sealed partial class InspectorView
     {
         try
         {
-            var text = authored.TryGetValue(file, out var original) ? original.Text :
-                await ResourceText(core, file, CancellationToken.None);
+            var text = authored.TryGetValue(file, out var original) ? original.Text : file.ScriptId is { } scriptId
+                ? (await InspectorProtocol.Call(core, "Debugger.getScriptSource", new { scriptId }))
+                    .GetProperty("scriptSource").GetString()
+                : await ResourceText(core, file, CancellationToken.None);
             if (text == null) return null;
             if (text.Length <= SourceTextLimit) return (text, false);
             var length = char.IsHighSurrogate(text[SourceTextLimit - 1]) ? SourceTextLimit - 1 : SourceTextLimit;
@@ -1062,7 +1149,8 @@ internal sealed partial class InspectorView
     }
 
     private sealed record SourceFrame(string Id, string? Parent, string Url, string Name);
-    private sealed record SourceFile(string FrameId, string Loader, string Url, string Language = "html")
+    private sealed record SourceFile(string FrameId, string Loader, string Url, string Language = "html",
+        string? ScriptId = null, int? ContextId = null)
     {
         internal bool Script => Language == "js";
     }

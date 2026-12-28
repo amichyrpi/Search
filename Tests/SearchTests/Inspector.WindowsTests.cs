@@ -116,7 +116,7 @@ internal static partial class SmokeTest
             }
             throw new InvalidOperationException(reason);
         }
-        bool ConsoleHas(string text) => Element<ListBox>("WebInspectorConsole")?.Items.Cast<string>().Any(
+        bool ConsoleHas(string text) => Element<ListBox>("WebInspectorConsole") is { } output && ConsoleText(output).Any(
             line => line.Contains(text, StringComparison.Ordinal)) == true;
         MenuItem? MenuEntry(string title) => window.BuildMainMenu(window).Items.OfType<MenuItem>()
             .FirstOrDefault(item => Equals(item.Header, title));
@@ -476,7 +476,7 @@ internal static partial class SmokeTest
                 Math.Abs(secondInspector.ActualHeight - prefs.DeveloperDockHeight) <= 1 &&
                 secondInspector.ToolOrder.SequenceEqual(inspector.ToolOrder),
                 "A newly created inspector on another page restores the selected edge, height, and tab order.");
-            Check(!Element<ListBox>("WebInspectorConsole")!.Items.Contains("INSPECTOR MARKER"),
+            Check(!ConsoleText(Element<ListBox>("WebInspectorConsole")!).Contains("INSPECTOR MARKER"),
                 "The second page does not evaluate in the first page's document.");
             Check(!ConsoleHas("inspector-console-warning"), "The inspector keeps logs with the page that produced them.");
             window.Select(first);
@@ -603,6 +603,9 @@ internal static partial class SmokeTest
                 prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts, prefs.InspectorToolOrder) = saved;
         }
     }
+    private static IEnumerable<string> ConsoleText(ListBox output) =>
+        output.Items.Cast<InspectorConsoleEntry>().Select(row => row.Text);
+
     private static async Task ShowInspectorPreferences(InspectorView inspector, BrowserWindow window, CancellationToken token)
     {
         var preferences = VisualChildren(inspector).OfType<Button>().Single(button =>

@@ -3406,7 +3406,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSettingsView.swift": [
       "Partial",
-      "DeveloperShortcutBindings.Windows.cs supports shortcut capture, presets, conflict handling and reset. DeveloperPreferences.Windows.cs shares Appearance, Global, Elements, Console, Sources, Network and Performance settings with their live panels. DevTools smoke tests cover theme, docking, zoom, comment visibility, browser shadow DOM, word wrap, hover highlight settings, independent JavaScript and CSS source maps, automatic file reveal, past-end scrolling, inline values, indentation, logging, caching and flame-chart navigation. Several release controls and separate workspace, ignore-list and throttling sections remain."
+      "DeveloperShortcutBindings.Windows.cs supports shortcut capture, presets, conflict handling and reset. DeveloperPreferences.Windows.cs shares Appearance, Global, Elements, Console, Sources, Network and Performance settings with their live panels. DevTools smoke tests cover theme, docking, zoom, comment visibility, browser shadow DOM, word wrap, hover highlight settings, independent JavaScript and CSS source maps, automatic file reveal, past-end scrolling, script search, inline values, indentation, Console filtering and preview, logging, caching and flame-chart navigation. Several release controls and separate workspace, ignore-list and throttling sections remain."
     ],
     "Sources/DevToolsFull/DeveloperControls.swift": [
       "Partial",
@@ -3550,11 +3550,11 @@
     ],
     "Sources/DevToolsFull/DeveloperConsoleScript.swift": [
       "Partial",
-      "Inspector.Protocol.Windows.cs receives Runtime.consoleAPICalled arguments and exceptions and requests Runtime.evaluate previews. DeveloperConsoleObjects.cs decodes primitives and preview properties. WebView2 supplies these directly. No completion service, eager preview or interactive console property tree."
+      "Inspector.Protocol.Windows.cs receives Runtime.consoleAPICalled arguments and exceptions and requests Runtime.evaluate previews. DeveloperConsoleObjects.cs decodes primitives and preview properties. WebView2 supplies these directly. Console uses a side-effect-checked eager preview and history prefix completion. Property completion and interactive console property trees remain."
     ],
     "Sources/DevToolsFull/DeveloperConsoleSettings.swift": [
       "Partial",
-      "The Console menu and DevTools Preferences share preserve-log and custom-formatters controls. DeveloperNetwork.WindowsTests.cs checks retaining messages across navigation and rendering a formatter header on a loopback page. DeveloperShortcutBindingsTests.cs checks formatter defaults and persistence. Additional Console preferences, live expressions and sidebar counts remain."
+      "DeveloperConsolePresentation.Windows.cs and DeveloperPreferences.Windows.cs implement request logging, network and CORS filters, timestamps, repeated-log counts, history completion, eager preview and explicit-evaluation user activation. DeveloperNetwork.WindowsTests.cs verifies these controls on loopback alongside navigation log retention and custom formatters. DeveloperShortcutBindingsTests.cs checks defaults and persistence. Windows offers one matching history completion per prefix. Sidebar counts and live expressions remain."
     ],
     "Sources/DevToolsFull/DeveloperConsoleStyledCopy.swift": [
       "Partial",
@@ -3598,7 +3598,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourcesPreferences.swift": [
       "Partial",
-      "DeveloperPreferences.Windows.cs shares indentation, Tab focus, inline values, automatic file reveal, past-end scrolling and Quick source folding with Sources. DeveloperSources.WindowsTests.cs opens a file without unfolding its navigator branch while auto-reveal is off, then locates it when the preference is restored. The live editor scrolls the last line to the top without changing its text or line count. DeveloperShortcutBindingsTests.cs verifies persisted choices. Anonymous and content-script search and folding in the full editor remain."
+      "DeveloperPreferences.Windows.cs shares indentation, Tab focus, inline values, automatic file reveal, past-end scrolling and Quick source folding with Sources. DeveloperSources.WindowsTests.cs opens a file without unfolding its navigator branch while auto-reveal is off, then locates it when the preference is restored. The live editor scrolls the last line to the top without changing its text or line count. DeveloperShortcutBindingsTests.cs verifies persisted choices. The desktop test finds anonymous and content scripts by debugger script ID while preserving explicit pause and resume. Script discovery is bounded to 300 inspected-frame scripts. Folding in the full editor remains."
     ],
     "Sources/DevToolsFull/SourceCarets.swift": [
       "Partial",
@@ -5278,7 +5278,7 @@
     ],
     "Visual layout and layout preferences": [
       "Partial",
-      "Desktop tests cover Welcome, settings rail, sidebar, page cards, blur, window outlines, resize targets and shadows. Design.WindowsTests.cs tests capsules at 100%, 125%, 150% and 200%. Caption tests exercise native hit targets and commands in custom placements. Liquid and other visual differences remain."
+      "Desktop tests cover Welcome, settings rail, sidebar, page cards, blur, window outlines, resize targets and shadows. Design.WindowsTests.cs tests capsules at 100%, 125%, 150% and 200%. Strict desktop compositor checks passed for split gutters, glass pixels, maximize and restore, and native caption hit targets in custom placements. Matching macOS Liquid refraction and other visual differences remains."
     ],
     "Tab switching, naming, and moving": [
       "Partial",

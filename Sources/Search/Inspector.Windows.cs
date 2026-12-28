@@ -219,7 +219,7 @@ internal sealed partial class InspectorView : Border
     private readonly TextBox details = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap };
     private readonly TreeView elements = new();
     private readonly ListBox console = new();
-    private readonly ObservableCollection<string> messages = [];
+    private readonly ObservableCollection<InspectorConsoleEntry> messages = [];
     private readonly ICollectionView visibleMessages;
     private readonly DockPanel elementPane = new();
     private readonly DockPanel consolePane = new();
@@ -456,6 +456,12 @@ internal sealed partial class InspectorView : Border
         SetEntry(prompt, "WebInspectorPrompt", "JavaScript expression");
         prompt.PreviewKeyDown += (_, args) =>
         {
+            if (Keyboard.Modifiers == ModifierKeys.None && args.Key is Key.Tab or Key.Right &&
+                AcceptConsoleHistoryCompletion())
+            {
+                args.Handled = true;
+                return;
+            }
             if (Keyboard.Modifiers == ModifierKeys.None && args.Key is Key.Up or Key.Down &&
                 historyCursor.Move(args.Key == Key.Up ? -1 : 1, prompt.Text, history) is { } recalled)
             {
@@ -475,6 +481,7 @@ internal sealed partial class InspectorView : Border
         };
         DockPanel.SetDock(prompt, Dock.Bottom);
         consolePane.Children.Add(prompt);
+        BuildConsoleAssistance();
         StyleList(console, "WebInspectorConsole", "Console output");
         console.FontFamily = ChromeFonts.Mono;
         console.SelectionMode = SelectionMode.Extended;
@@ -482,11 +489,11 @@ internal sealed partial class InspectorView : Border
         {
             if (args.Key != Key.C || Keyboard.Modifiers != ModifierKeys.Control || console.SelectedItems.Count == 0) return;
             args.Handled = true;
-            try { Clipboard.SetText(string.Join(Environment.NewLine, console.SelectedItems.Cast<string>())); }
+            try { Clipboard.SetText(string.Join(Environment.NewLine, console.SelectedItems.Cast<InspectorConsoleEntry>().Select(row => row.Text))); }
             catch (System.Runtime.InteropServices.COMException) { }
         };
         visibleMessages = CollectionViewSource.GetDefaultView(messages);
-        visibleMessages.Filter = item => item is string line && line.Contains(ConsoleQuery, StringComparison.OrdinalIgnoreCase);
+        visibleMessages.Filter = item => item is InspectorConsoleEntry line && ConsoleLineVisible(line);
         filter.TextChanged += (_, _) =>
         {
             visibleMessages.Refresh();
@@ -941,11 +948,4 @@ internal sealed partial class InspectorView : Border
         }
     }
 
-    private void AddMessage(string line)
-    {
-        if (messages.Count >= 400) messages.RemoveAt(0);
-        if (line.Length > 8192) line = line[..8192] + "…";
-        messages.Add(line);
-        if (console.IsVisible && visibleMessages.Contains(line)) console.ScrollIntoView(line);
-    }
 }
