@@ -11,8 +11,8 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
 | Swift application, build, and plugin files | 101 | 372 | 0 | 14 | 100.0% | 21.4% |
-| Swift regression and test support files | 332 | 193 | 0 | 8 | 100.0% | 63.2% |
-| All v1.0.30 Swift files | 433 | 565 | 0 | 22 | 100.0% | 43.4% |
+| Swift regression and test support files | 333 | 192 | 0 | 8 | 100.0% | 63.4% |
+| All v1.0.30 Swift files | 434 | 564 | 0 | 22 | 100.0% | 43.5% |
 | v1.0.30 Settings index | 258 | 22 | 0 | 11 | 100.0% | 92.1% |
 | User-facing features | 23 | 26 | 0 | 1 | 100.0% | 46.9% |
 
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
-| Tests/SearchTests | 327 | 186 | 0 | 8 | 100.0% | 63.7% |
+| Tests/SearchTests | 328 | 185 | 0 | 8 | 100.0% | 63.9% |
 | scripts | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 
 ## User-facing features
@@ -1116,7 +1116,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/HistoryLoadingTests.swift](Tests/SearchTests/HistoryLoadingTests.swift) | Partial | 0% | HistoryLoadingTests.cs checks recovery from a corrupt profile, preservation of a good backup, 2,000 entries, large visit counts, edit and clear. Windows reads synchronously without in-flight replay. |
 | [Tests/SearchTests/HistoryMenuKeysTests.swift](Tests/SearchTests/HistoryMenuKeysTests.swift) | Verified | 100% | Shortcuts.cs leaves both history menus unassigned. AddressCommandTests.cs and TabHistory.WindowsTests.cs check command availability, Ctrl+Alt+F10, button anchoring and page fallback. |
 | [Tests/SearchTests/HistoryMultiSelectTests.swift](Tests/SearchTests/HistoryMultiSelectTests.swift) | Verified | 100% | HistoryPickTests.cs covers ordered selections, Ctrl toggles, Shift ranges, keyboard movement and surviving results. |
-| [Tests/SearchTests/HistoryQuitTests.swift](Tests/SearchTests/HistoryQuitTests.swift) | Partial | 0% | App.ExitSearch calls Save. HistoryQuitTests.cs verifies immediate Store.Write and reload. WPF quit timing remains untested. |
+| [Tests/SearchTests/HistoryQuitTests.swift](Tests/SearchTests/HistoryQuitTests.swift) | Verified | 100% | The isolated WindowsSmoke.cs history-quit fixture records one visit and immediately calls the real App.ExitSearch path. During WPF exit it opens the persisted library and checks that the only visit has the expected URL and title. |
 | [Tests/SearchTests/HistoryRemovalSuggestionTests.swift](Tests/SearchTests/HistoryRemovalSuggestionTests.swift) | Verified | 100% | HistoryLoadingTests.cs and HistoryBatchRemovalTests.cs cover all five outcomes: hidden home removal from completion and disk, keeping other pages and explicit homes after selection deletion, keeping a saved explicit home after the first edit, origin isolation and imported icon retention. Windows loads before edits, so the two early-edit cases run immediately after synchronous load. |
 | [Tests/SearchTests/HomeBackgroundSidebarTests.swift](Tests/SearchTests/HomeBackgroundSidebarTests.swift) | Verified | 100% | The HomeGrid, HomeTiles, HomeBackgroundSidebar and HomeFieldTuning xUnit fixtures cover layout, data limits and isolation. HomeTiles.WindowsTests.cs exercises the live WPF controls and page transitions. |
 | [Tests/SearchTests/HomeFieldTuningTests.swift](Tests/SearchTests/HomeFieldTuningTests.swift) | Verified | 100% | The HomeGrid, HomeTiles, HomeBackgroundSidebar and HomeFieldTuning xUnit fixtures cover layout, data limits and isolation. HomeTiles.WindowsTests.cs exercises the live WPF controls and page transitions. |

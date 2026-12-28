@@ -41,6 +41,34 @@ internal static partial class SmokeTest
 
     internal static async Task Run(App app)
     {
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_HISTORY_QUIT") == "1")
+        {
+            var folder = new DirectoryInfo(app.DataPath);
+            Check(app.IsTest && folder.Root.Name.Length == 3 && !folder.Root.Name.Equals(@"C:\", StringComparison.OrdinalIgnoreCase) &&
+                !folder.EnumerateFiles("*.json").Any(), "History quit requires a fresh disposable profile off C:.");
+            for (DirectoryInfo? directory = folder; directory != null; directory = directory.Parent)
+                Check(!directory.Attributes.HasFlag(FileAttributes.ReparsePoint), "History quit requires a nonredirected profile.");
+
+            const string address = "https://history-quit.example/";
+            const string title = "Last page";
+            app.Prefs.Welcomed = true;
+            app.Library("Default").Record(new Tab { Url = address, Title = title });
+            app.Exit += (_, args) =>
+            {
+                var store = new Store(app.DataPath);
+                var reopened = store.Read("library-Default", () => new Library());
+                reopened.LoadHistory();
+                var visits = History.Everything(reopened.History).ToArray();
+                var saved = visits is [{ Url: address, Title: title }];
+                args.ApplicationExitCode = saved ? 0 : 1;
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), saved
+                    ? "PASS graceful Search exit writes the immediately preceding history visit."
+                    : "FAIL the history visit was missing or incorrect after Search exited.");
+            };
+            app.SaveInSmokeTest = true;
+            app.ExitSearch();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_GLASS_SHADER") == "1")
         {
             await CheckGlassRefraction();

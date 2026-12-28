@@ -33,6 +33,9 @@ internal sealed partial class App : Application
     internal string DataPath => store.DirectoryPath;
     internal bool IsExiting => exiting;
     internal bool IsTest { get; }
+#if SEARCH_SMOKE_TESTS
+    internal bool SaveInSmokeTest { get; set; }
+#endif
     internal bool SeparateProfileExtensions { get; }
     internal bool HasLaunchTarget => initialUrl is not null;
 
@@ -448,7 +451,11 @@ internal sealed partial class App : Application
     private void Save()
     {
         saveTimer.Stop();
+#if SEARCH_SMOKE_TESTS
+        if (IsTest && !SaveInSmokeTest) return;
+#else
         if (IsTest) return;
+#endif
         try
         {
             SaveProfileLayouts();

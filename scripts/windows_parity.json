@@ -2229,8 +2229,8 @@
       "HistoryLoadingTests.cs checks recovery from a corrupt profile, preservation of a good backup, 2,000 entries, large visit counts, edit and clear. Windows reads synchronously without in-flight replay."
     ],
     "Tests/SearchTests/HistoryQuitTests.swift": [
-      "Partial",
-      "App.ExitSearch calls Save. HistoryQuitTests.cs verifies immediate Store.Write and reload. WPF quit timing remains untested."
+      "Verified",
+      "The isolated WindowsSmoke.cs history-quit fixture records one visit and immediately calls the real App.ExitSearch path. During WPF exit it opens the persisted library and checks that the only visit has the expected URL and title."
     ],
     "Sources/Search/Store.swift": [
       "Partial",

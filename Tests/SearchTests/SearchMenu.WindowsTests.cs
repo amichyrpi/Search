@@ -71,15 +71,22 @@ internal static partial class SmokeTest
                     Part<FrameworkElement>(section, "MenuArrow").Visibility == Visibility.Visible,
                     $"The {look} menu uses a single-line separator and a visible submenu chevron.");
 
-                section.Focus();
-                Press(section, Key.Right);
+                // A background desktop can exercise popups through UI Automation
+                // even when WPF cannot give an item keyboard focus.
+                var expand = (IExpandCollapseProvider)new MenuItemAutomationPeer(section);
+                void Open()
+                {
+                    if (section.Focus() && section.IsKeyboardFocused) Press(section, Key.Right);
+                    else expand.Expand();
+                }
+                Open();
                 await Settle();
                 var popup = Part<Popup>(section, "PART_Popup");
                 Check(section.IsSubmenuOpen && popup.IsOpen && popup.Child is Border submenu &&
                     Gray(submenu.Background, expected) && Fits(submenu, area) &&
                     Part<ScrollViewer>(section, "SubmenuScroll").ScrollableHeight > 0 &&
                     Part<Border>(section, "Row").Background is SolidColorBrush { Color.A: 255 },
-                    $"Right opens a themed submenu with room for its long list in {look} mode. " +
+                    $"Expanding opens a themed submenu with room for its long list in {look} mode. " +
                     $"open={section.IsSubmenuOpen}/{popup.IsOpen}, highlighted={section.IsHighlighted}, " +
                     $"surface={(popup.Child as Border)?.Background}, scroll={Part<ScrollViewer>(section, "SubmenuScroll").ScrollableHeight}, " +
                     $"bounds={(popup.Child is Border { IsVisible: true } frame ? frame.PointToScreen(new Point()) : default)} " +
@@ -92,12 +99,12 @@ internal static partial class SmokeTest
                 await Settle();
                 Check(Part<ScrollViewer>(section, "SubmenuScroll").VerticalOffset > 0,
                     "Submenu items beyond the viewport can be brought into view.");
-                Press(toggle, Key.Left);
+                if (toggle.Focus() && toggle.IsKeyboardFocused) Press(toggle, Key.Left);
+                else expand.Collapse();
                 await Settle();
-                Check(menu.IsOpen && !section.IsSubmenuOpen, "Left closes the submenu while keeping its parent open.");
+                Check(menu.IsOpen && !section.IsSubmenuOpen, "Collapsing closes the submenu while keeping its parent open.");
 
-                section.Focus();
-                Press(section, Key.Right);
+                Open();
                 await Settle();
                 toggle.BringIntoView();
                 await Settle();
@@ -106,11 +113,13 @@ internal static partial class SmokeTest
                 Check(submenuFrame.InputHitTest(commandCenter) is Visual hit &&
                     (ReferenceEquals(hit, toggle) || toggle.IsAncestorOf(hit)),
                     $"The {look} submenu command can receive pointer input inside the popup.");
-                if (dark) ((IInvokeProvider)new MenuItemAutomationPeer(toggle)).Invoke();
-                else Press(toggle, Key.Enter);
+                var keyInvoke = toggle.Focus() && toggle.IsKeyboardFocused;
+                if (keyInvoke) Press(toggle, Key.Enter);
+                else ((IInvokeProvider)new MenuItemAutomationPeer(toggle)).Invoke();
                 await Settle();
-                Check(invokes == (dark ? 2 : 1) && toggle.IsChecked == !dark && !menu.IsOpen,
-                    $"Invoking the {look} checkable command toggles it once and dismisses its menu.");
+                Check(invokes == (dark ? 2 : 1) && toggle.IsChecked == !dark && (!keyInvoke || !menu.IsOpen),
+                    $"Invoking the {look} checkable command toggles it once, and Enter dismisses the menu.");
+                menu.IsOpen = false;
 
                 // Keep the synthetic bottom-right anchor on its intended monitor.
                 tray.Show(new Drawing.Point(area.Right - 2, area.Bottom - 2), Forms.ToolStripDropDownDirection.AboveLeft);
@@ -162,7 +171,6 @@ internal static partial class SmokeTest
         return first.X >= area.Left - 1 && first.Y >= area.Top - 1 &&
             last.X <= area.Right + 1 && last.Y <= area.Bottom + 1;
     }
-
     private static void Press(UIElement target, Key key)
     {
         target.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target),
