@@ -266,20 +266,27 @@ internal sealed partial class BrowserWindow
     }
 
     private bool ConfirmExtensionUpdate(ExtensionEntry installed, ExtensionEntry candidate, string? reloadFolder = null)
+        => ReviewExtensionChange(this, reloadFolder == null ? "Update" : "Reload",
+            reloadFolder == null ? $"Update {installed.Name} from {installed.Version} to {candidate.Version}?"
+                : $"Reload {installed.Name} with the permissions below?",
+            ExtensionSiteAccessView.Details(candidate.SiteAccess, true), reloadFolder,
+            candidate.Name != installed.Name ? candidate.Name : null);
+
+    private bool ReviewExtensionChange(Window owner, string verb, string question, FrameworkElement details,
+        string? reloadFolder = null, string? newName = null)
     {
         if (app.IsTest && app.ReviewExtensionForTest == null) return false;
         var content = new StackPanel { Margin = new Thickness(18) };
         var dialog = new Window
         {
-            Owner = this, ShowInTaskbar = false, Content = content, Title = reloadFolder == null ? "Review Update" : "Review Reload",
+            Owner = owner, ShowInTaskbar = false, Content = content, Title = verb == "Add" ? "Add extension" : "Review " + verb,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.Height,
             ResizeMode = ResizeMode.NoResize, Width = 480, FontFamily = FontFamily
         };
         Design.Apply(dialog, Prefs.Look);
         Design.Use(dialog, BackgroundProperty, "Ground");
-        var heading = Design.Text(reloadFolder == null
-            ? $"Update {installed.Name} from {installed.Version} to {candidate.Version}?"
-            : $"Reload {installed.Name} with the permissions below?", "Ink", 16);
+        var heading = Design.Text(question, "Ink", 16);
+        heading.MaxHeight = 88;
         heading.TextWrapping = TextWrapping.Wrap;
         content.Children.Add(heading);
         if (reloadFolder != null)
@@ -288,17 +295,16 @@ internal sealed partial class BrowserWindow
             path.TextWrapping = TextWrapping.Wrap;
             content.Children.Add(path);
         }
-        if (candidate.Name != installed.Name) content.Children.Add(Design.Text("New name: " + candidate.Name));
+        if (newName != null) content.Children.Add(Design.Text("New name: " + newName));
         content.Children.Add(new ScrollViewer
         {
-            Content = ExtensionSiteAccessView.Details(candidate.SiteAccess, true),
+            Content = details,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 340, Margin = new Thickness(0, 10, 0, 14)
         });
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
         var cancel = Design.Button("Cancel", "Cancel", () => dialog.DialogResult = false);
         cancel.IsDefault = cancel.IsCancel = true;
         actions.Children.Add(cancel);
-        var verb = reloadFolder == null ? "Update" : "Reload";
         actions.Children.Add(Design.Button(verb, verb + " extension", () => dialog.DialogResult = true, "Tile"));
         content.Children.Add(actions);
         if (app.IsTest) dialog.ContentRendered += (_, _) => app.ReviewExtensionForTest?.Invoke(dialog);

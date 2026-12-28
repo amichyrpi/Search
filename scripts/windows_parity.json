@@ -342,7 +342,7 @@
     ],
     "Sources/Search/ImportPanel.swift": [
       "Partial",
-      "ArcImport.WindowsTests.cs and ZenImport.WindowsTests.cs exercise the Windows preview and profile-selection flow. ImportSidebarsTests.cs exercises Arc, Ardia and Yab folders, spaces, and local Dia exports. Protected Dia data and Mac-only source integrations remain."
+      "ArcImport.WindowsTests.cs and ZenImport.WindowsTests.cs exercise the Windows preview and profile-selection flow. ImportSidebarsTests.cs exercises Arc, Ardia and Yab folders, spaces, and local Dia exports. Protected Dia data and Mac-only source integrations remain. BrowserImport.WindowsTests.cs and ExtensionUpdate.WindowsTests.cs cover browser history and per-extension review through General."
     ],
     "Sources/Search/ImportSidebars.swift": [
       "Partial",
@@ -2289,8 +2289,8 @@
       "TabCloseParityTests.cs and TabDrag.WindowsTests.cs cover ordered selection moves, grouping and undo, filing loose web tabs into pin folders, and live cross-window transfers. Mixed-monitor behavior and the global undo stack across windows remain unverified."
     ],
     "Tests/SearchTests/TabSelectionTests.swift": [
-      "Partial",
-      "CloseTabsBelowTests.cs, CopyAddressTabTests.cs, PinCommandClickTests.cs and SplitLayoutTests.cs exercise range and toggle selection, copies, pinning and split membership. Multi-tab drag across layouts remains unverified."
+      "Verified",
+      "TabSelectionTests.cs, TabSelectionTests.WindowsTests.cs and TabDrag.WindowsTests.cs exercise Ctrl and Shift, both halves of a split, selected and unselected drags, forward and reverse reordering, cancellation and preserving focus in both layouts. CloseTabsBelowTests.cs, CopyAddressTabTests.cs and PinCommandClickTests.cs cover closing, copying and pinning."
     ],
     "Sources/Search/TabLift.swift": [
       "Partial",
@@ -3227,6 +3227,22 @@
     "Tests/SearchTests/BrowserDiscoveryTests.swift": [
       "Verified",
       "BrowserDiscoveryTests.cs covers Chromium and Gecko variants, Zen sessions, extension-only profiles, chosen folder isolation, empty and missing folders, simulated denied access, partial discovery and retry. BrowserImport.WindowsTests.cs checks the folder picker results. Windows imports passwords only from a selected export."
+    ],
+    "Tests/SearchTests/SidePanelKeysTests.swift": [
+      "Verified",
+      "SidePanelKeys.WindowsTests.cs verifies that a WebView2 panel with an autofocused textarea leaves keystrokes with the active editor while loading and receives them after deliberate focus transfer."
+    ],
+    "Tests/SearchTests/SidePanelRetirementTests.swift": [
+      "Verified",
+      "SidePanelRetirement.WindowsTests.cs holds the private WebView2 panel while closing its window and verifies teardown, isolation of a second window, and preservation of its controller and page on last-window tray hide and reopen. WebView2 owns controller bindings."
+    ],
+    "Tests/SearchTests/ScriptProfilesTests.swift": [
+      "Partial",
+      "ScriptProfiles.WindowsTests.cs verifies Windows UI Automation names, persistent profile identifiers across renames, missing entries, switching and bringing existing profile windows forward. External name-based profile lookup remains open."
+    ],
+    "Tests/SearchTests/ScriptLittleWindowTests.swift": [
+      "Partial",
+      "ScriptLittleWindow.WindowsTests.cs checks regular and private Little windows, denies local plans for individual private tabs and excludes their spaces from the profile picker. Windows has no equivalent live tab scripting enumeration yet."
     ]
   },
   "settings": {
@@ -3295,8 +3311,8 @@
       "Settings.cs offers the Windows handler and four webmail providers. WebmailTests.cs and WebmailRoutingTests.cs exercise recipient handling and routing without sending mail."
     ],
     "general.import": [
-      "Partial",
-      "BrowserImport.WindowsTests.cs, WelcomeImport and WebKitImportTests.cs exercise Chromium, Firefox, copied Safari and Orion data, profiles, sessions, pins and eligible extensions. General also routes user-selected password CSV exports to the active profile, tested in SavedPasswords.WindowsTests.cs with synthetic data. Encrypted browser stores are not read directly."
+      "Verified",
+      "BrowserImport.WindowsTests.cs drives General through profile, bookmark replacement, history, hidden visits, session and Safari imports. SavedPasswords.WindowsTests.cs imports a selected browser CSV export. ExtensionUpdate.WindowsTests.cs declines and then approves a signed synthetic Store package in that dialog and checks the isolated WebView2 profile. Windows uses exported passwords, never direct access to encrypted browser stores."
     ],
     "general.exportBookmarks": [
       "Verified",

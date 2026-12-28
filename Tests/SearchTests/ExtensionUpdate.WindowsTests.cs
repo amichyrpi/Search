@@ -182,8 +182,70 @@ internal static partial class SmokeTest
                 !catalog.ExtensionPages.ContainsKey(id) && !catalog.ExtensionFolders.ContainsKey(id) &&
                 !(await profile.GetBrowserExtensionsAsync()).Any(item => item.Id == id),
                 "A late load cannot restore a removed extension.");
+            await ImportSignedPackage();
             await ExerciseUnpackedExtension(app, window, token);
             await ExerciseExtensionRulesAndPins(app, window, space, token);
+
+            async Task ImportSignedPackage()
+            {
+                using var scratch = new BrowserImportFixtures();
+                Directory.CreateDirectory(Path.Combine(scratch.Default, "Extensions"));
+                File.WriteAllText(Path.Combine(scratch.Default, "Preferences"), $$$"""
+                    {"extensions":{"settings":{"{{{id}}}":{"from_webstore":true} } } }
+                    """);
+                var browser = ImportBrowsers.InFolder("Fixture Chrome", scratch.Browser)!;
+                Check(ImportBrowsers.ExtensionIds(browser.MostRecent).SequenceEqual([id]), "One eligible Store fixture.");
+                var before = (app.ReviewExtensionForTest, window.TestBrowserImportSources);
+                window.TestBrowserImportSources = () => [browser];
+                fixture.Package = Bundle("1");
+                Window? importer = null;
+                try
+                {
+                    _ = window.Dispatcher.InvokeAsync(() => window.BringThingsOver());
+                    importer = await Poll(() => app.Windows.OfType<Window>().FirstOrDefault(candidate =>
+                        candidate.Owner == window && candidate.Title == "Bring things over"), token, "Missing browser import.");
+                    var option = VisualChildren(importer).OfType<CheckBox>().Single(item =>
+                        AutomationProperties.GetName(item) == "Extensions");
+                    while (!option.IsEnabled) await Task.Delay(20, token);
+                    foreach (var item in VisualChildren(importer).OfType<CheckBox>().ToList()) item.IsChecked = item == option;
+                    var bring = VisualChildren(importer).OfType<Button>().Single(item =>
+                        AutomationProperties.GetAutomationId(item) == "BringBrowserData");
+                    var note = VisualChildren(importer).OfType<TextBlock>().Single(item =>
+                        AutomationProperties.GetAutomationId(item) == "BrowserImportStatus");
+                    foreach (var accept in new[] { false, true })
+                    {
+                        var reviews = 0;
+                        app.ReviewExtensionForTest = prompt =>
+                        {
+                            reviews++;
+                            var buttons = VisualChildren(prompt).OfType<Button>().ToList();
+                            var cancel = buttons.Single(button => AutomationProperties.GetName(button) == "Cancel");
+                            var add = buttons.Single(button => AutomationProperties.GetName(button) == "Add extension");
+                            var text = VisualChildren(prompt).OfType<TextBlock>().Select(block => block.Text).ToArray();
+                            Check(prompt.Owner == importer && cancel.IsDefault && cancel.IsCancel && !add.IsDefault &&
+                                text.Any(line => line.Contains("Search update fixture")) && text.Any(line => line.Contains("storage")),
+                                "The importer shows the signed extension's name and permissions and defaults to Cancel.");
+                            var choice = accept ? add : cancel;
+                            choice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, choice));
+                        };
+                        Check(bring.IsEnabled, "An extension can be brought over without any other data.");
+                        bring.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, bring));
+                        while (!bring.IsEnabled) await Task.Delay(20, token);
+                        Check(reviews == 1 && catalog.ExtensionPages.ContainsKey(id) == accept &&
+                            (await profile.GetBrowserExtensionsAsync()).Any(item => item.Id == id) == accept &&
+                            note.Text.Contains(accept ? "1 extension installed" : "0 extensions installed"),
+                            $"Import should review once and install only on approval ({accept}, {reviews}). " + note.Text);
+                    }
+                    await (await profile.GetBrowserExtensionsAsync()).Single(item => item.Id == id).RemoveAsync();
+                    catalog.ForgetExtension(id);
+                    catalog.ExtensionFolders.Remove(id);
+                }
+                finally
+                {
+                    importer?.Close();
+                    (app.ReviewExtensionForTest, window.TestBrowserImportSources) = before;
+                }
+            }
 
             async Task InstallSignedPackage()
             {

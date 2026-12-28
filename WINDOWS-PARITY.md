@@ -11,9 +11,9 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
 | Swift application, build, and plugin files | 94 | 246 | 134 | 13 | 71.7% | 19.8% |
-| Swift regression and test support files | 312 | 134 | 79 | 8 | 85.0% | 59.4% |
-| All v1.0.30 Swift files | 406 | 380 | 213 | 21 | 78.7% | 40.6% |
-| v1.0.30 Settings index | 258 | 24 | 0 | 9 | 100.0% | 91.5% |
+| Swift regression and test support files | 315 | 135 | 75 | 8 | 85.7% | 60.0% |
+| All v1.0.30 Swift files | 409 | 381 | 209 | 21 | 79.1% | 40.9% |
+| v1.0.30 Settings index | 259 | 23 | 0 | 9 | 100.0% | 91.8% |
 | User-facing features | 23 | 26 | 0 | 1 | 100.0% | 46.9% |
 
 ## Swift file coverage by target
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 309 | 131 | 73 | 8 | 85.8% | 60.2% |
+| Tests/SearchTests | 312 | 132 | 69 | 8 | 86.5% | 60.8% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -103,7 +103,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | appearance | 75 | 1 | 0 | 0 | 100.0% | 98.7% |
 | browsing | 31 | 5 | 0 | 0 | 100.0% | 86.1% |
 | extensions | 0 | 1 | 0 | 1 | 100.0% | 0.0% |
-| general | 16 | 3 | 0 | 3 | 100.0% | 84.2% |
+| general | 17 | 2 | 0 | 3 | 100.0% | 89.5% |
 | keyboard | 23 | 2 | 0 | 0 | 100.0% | 92.0% |
 | passwords | 3 | 5 | 0 | 4 | 100.0% | 37.5% |
 | privacy | 8 | 3 | 0 | 0 | 100.0% | 72.7% |
@@ -118,7 +118,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Open links from other apps | general | `general.default` | Partial | 0% | BrowserRegistrationTests.cs verifies HTTP, HTTPS and HTML capabilities and rejects invalid protocol arguments. The real Windows Default Apps flow remains unverified. WebmailRoutingTests.cs uses intercepted launches to check registration order, the Settings destination, cancellation and refreshed selection for the running copy. |
 | Email links open in | general | `mail.webmail` | Verified | 100% | Settings.cs offers the Windows handler and four webmail providers. WebmailTests.cs and WebmailRoutingTests.cs exercise recipient handling and routing without sending mail. |
 | Make Search open email links | general | `mail.default` | Partial | 0% | DefaultBrowser.cs registers per-user mailto capabilities on request. BrowserRegistrationTests.cs verifies the handler commands and WebmailRoutingTests.cs checks the picker fallback. Actual Default Apps selection is untested. WebmailRoutingTests.cs uses intercepted launches to check registration order, the Settings destination, cancellation and refreshed selection for the running copy. |
-| Bring things over | general | `general.import` | Partial | 0% | BrowserImport.WindowsTests.cs, WelcomeImport and WebKitImportTests.cs exercise Chromium, Firefox, copied Safari and Orion data, profiles, sessions, pins and eligible extensions. General also routes user-selected password CSV exports to the active profile, tested in SavedPasswords.WindowsTests.cs with synthetic data. Encrypted browser stores are not read directly. |
+| Bring things over | general | `general.import` | Verified | 100% | BrowserImport.WindowsTests.cs drives General through profile, bookmark replacement, history, hidden visits, session and Safari imports. SavedPasswords.WindowsTests.cs imports a selected browser CSV export. ExtensionUpdate.WindowsTests.cs declines and then approves a signed synthetic Store package in that dialog and checks the isolated WebView2 profile. Windows uses exported passwords, never direct access to encrypted browser stores. |
 | Export spaces | general | `general.exportSpaces` | Verified | 100% | `WindowsSpacesSmoke.cs` checks both native file writers and the Settings action. `SpacesExportTests.cs` exercises the exported hierarchy and privacy filtering. |
 | Export bookmarks | general | `general.exportBookmarks` | Verified | 100% | BookmarksExportTests.cs checks atomic HTML export, profile naming, empty folders, nesting, duplicate names and reimport. |
 | Sync with iCloud | general | `icloud` | macOS only | — | This setting controls an Apple-specific platform exclusion. |
@@ -715,7 +715,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/ImportArc.swift](Sources/Search/ImportArc.swift) | Partial | 0% | ImportArc.cs and ArcImport.WindowsTests.cs cover detected Arc profiles, All profiles, selectable spaces and pins, and the post-import setup and undo. ImportSidebarsTests.cs checks profile-scoped SQLite favicon lookup, and ArcImport.WindowsTests.cs restores an imported icon from a saved library. Direct verification with a live Arc installation remains. |
 | [Sources/Search/ImportFile.swift](Sources/Search/ImportFile.swift) | Partial | 0% | ImportFile.cs reads Chromium and Firefox bookmarks, including SQLite snapshots. ImportHistory.cs merges selected history files and caps database imports at 3,000 visits. Automatic profile discovery remains. |
 | [Sources/Search/ImportGeckoTabs.swift](Sources/Search/ImportGeckoTabs.swift) | Verified | 100% | ZenImportTests.cs and BrowserImport.WindowsTests.cs cover Firefox groups, Zen spaces, newest session selection, closed windows, privacy, pin exclusions and bounded import. |
-| [Sources/Search/ImportPanel.swift](Sources/Search/ImportPanel.swift) | Partial | 0% | ArcImport.WindowsTests.cs and ZenImport.WindowsTests.cs exercise the Windows preview and profile-selection flow. ImportSidebarsTests.cs exercises Arc, Ardia and Yab folders, spaces, and local Dia exports. Protected Dia data and Mac-only source integrations remain. |
+| [Sources/Search/ImportPanel.swift](Sources/Search/ImportPanel.swift) | Partial | 0% | ArcImport.WindowsTests.cs and ZenImport.WindowsTests.cs exercise the Windows preview and profile-selection flow. ImportSidebarsTests.cs exercises Arc, Ardia and Yab folders, spaces, and local Dia exports. Protected Dia data and Mac-only source integrations remain. BrowserImport.WindowsTests.cs and ExtensionUpdate.WindowsTests.cs cover browser history and per-extension review through General. |
 | [Sources/Search/ImportRecord.swift](Sources/Search/ImportRecord.swift) | Partial | 0% | Imported bookmark ownership follows the destination profile. Full import reversal evidence is pending. |
 | [Sources/Search/ImportSession.swift](Sources/Search/ImportSession.swift) | Verified | 100% | BrowserImport.WindowsTests.cs exercises Chromium window order, selection, pins, short group records, pruning, torn frames, legacy and latest files, redirected paths, caps and importing sleeping tabs once. |
 | [Sources/Search/ImportSidebars.swift](Sources/Search/ImportSidebars.swift) | Partial | 0% | ImportSidebarsTests.cs exercises Arc, Ardia and Yab folders, spaces, and local Dia exports. Encrypted Dia databases require the originating Mac. |
@@ -1282,8 +1282,8 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/SceneSlotSizingTests.swift](Tests/SearchTests/SceneSlotSizingTests.swift) | Verified | 100% | PageRoom.WindowsTests.cs resizes the window through ten sizes, compares the root to its available space, and verifies the regular minimum against the work area. |
 | [Tests/SearchTests/ScreenPermissionTests.swift](Tests/SearchTests/ScreenPermissionTests.swift) | Partial | 0% | PageQuestions.WindowsTests.cs checks origin and tab ownership, one-time and saved decisions, private tabs, request dismissal, navigation and stale answers. WebView2 delivers location and handles screen selection. OS sensor refusal and the full concurrent-window matrix are unverified. |
 | [Tests/SearchTests/ScreenshotsTests.swift](Tests/SearchTests/ScreenshotsTests.swift) | Verified | 100% | Screenshots.WindowsTests.cs checks screenshot names and file types, alternate folders, creation, renames, filtering pre-existing files, watcher changes and original file paths. |
-| [Tests/SearchTests/ScriptLittleWindowTests.swift](Tests/SearchTests/ScriptLittleWindowTests.swift) | Open | 0% | — |
-| [Tests/SearchTests/ScriptProfilesTests.swift](Tests/SearchTests/ScriptProfilesTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/ScriptLittleWindowTests.swift](Tests/SearchTests/ScriptLittleWindowTests.swift) | Partial | 0% | ScriptLittleWindow.WindowsTests.cs checks regular and private Little windows, denies local plans for individual private tabs and excludes their spaces from the profile picker. Windows has no equivalent live tab scripting enumeration yet. |
+| [Tests/SearchTests/ScriptProfilesTests.swift](Tests/SearchTests/ScriptProfilesTests.swift) | Partial | 0% | ScriptProfiles.WindowsTests.cs verifies Windows UI Automation names, persistent profile identifiers across renames, missing entries, switching and bringing existing profile windows forward. External name-based profile lookup remains open. |
 | [Tests/SearchTests/ScrollRelayTests.swift](Tests/SearchTests/ScrollRelayTests.swift) | Verified | 100% | TabReading.WindowsTests.cs measures changed document height with progress off, scrolls across live disable and enable, changes layout and resets on navigation. SwitcherVisuals.WindowsTests.cs verifies little window size on first reveal. |
 | [Tests/SearchTests/ScrollbarsTests.swift](Tests/SearchTests/ScrollbarsTests.swift) | Verified | 100% | ScrollbarsTests.cs and Scrollbars.WindowsTests.cs verify default off, live updates, native and browser overlays, nested two-axis scrolling, frame updates, restoration and subsequent navigation. |
 | [Tests/SearchTests/SearchWebsiteTests.swift](Tests/SearchTests/SearchWebsiteTests.swift) | Verified | 100% | SearchWebsiteTests.WindowsTests.cs checks the HTTPS address and verifies the enabled Search Website commands in the live main menu and About settings. |
@@ -1306,9 +1306,9 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/ShutHushTests.swift](Tests/SearchTests/ShutHushTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/SideBookmarksTests.swift](Tests/SearchTests/SideBookmarksTests.swift) | Verified | 100% | The sidebar fixture exercises folders, available width, exact fits and spacing. |
 | [Tests/SearchTests/SideDividerTests.swift](Tests/SearchTests/SideDividerTests.swift) | Verified | 100% | SideDivider.WindowsTests.cs measures rendered dividers across all eleven combinations of bookmarks, squares, listed pins, groups and folders. |
-| [Tests/SearchTests/SidePanelKeysTests.swift](Tests/SearchTests/SidePanelKeysTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/SidePanelKeysTests.swift](Tests/SearchTests/SidePanelKeysTests.swift) | Verified | 100% | SidePanelKeys.WindowsTests.cs verifies that a WebView2 panel with an autofocused textarea leaves keystrokes with the active editor while loading and receives them after deliberate focus transfer. |
 | [Tests/SearchTests/SidePanelPrivacyTests.swift](Tests/SearchTests/SidePanelPrivacyTests.swift) | Partial | 0% | ExtensionPopupSizingTests.cs exercises a real WebView2 extension panel held behind a private tab and restored with its live state when the tab closes. Windows keeps extensions out of private tabs. Per-extension private exceptions remain unavailable. |
-| [Tests/SearchTests/SidePanelRetirementTests.swift](Tests/SearchTests/SidePanelRetirementTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/SidePanelRetirementTests.swift](Tests/SearchTests/SidePanelRetirementTests.swift) | Verified | 100% | SidePanelRetirement.WindowsTests.cs holds the private WebView2 panel while closing its window and verifies teardown, isolation of a second window, and preservation of its controller and page on last-window tray hide and reopen. WebView2 owns controller bindings. |
 | [Tests/SearchTests/SidePanelShieldTests.swift](Tests/SearchTests/SidePanelShieldTests.swift) | Verified | 100% | ShieldSettings.WindowsTests.cs checks both a live tab and a website panel on the same host, then verifies host-specific network and cosmetic rules, pause and reload against an unrelated site. |
 | [Tests/SearchTests/SidePanelToolbarTests.swift](Tests/SearchTests/SidePanelToolbarTests.swift) | Partial | 0% | Generated tests cover web-only destinations and editing. The full long-site layout needs verification. |
 | [Tests/SearchTests/SidebarDefaultTests.swift](Tests/SearchTests/SidebarDefaultTests.swift) | Partial | 0% | SidebarLayoutTests.cs covers new, saved and migrated layouts. Detection of legacy installations and isolated Swift test worlds differs. |
@@ -1383,7 +1383,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/TabNavigationTests.swift](Tests/SearchTests/TabNavigationTests.swift) | Verified | 100% | TabNavigation.WindowsTests.cs checks WebView2-owned history state, modified clicks and swipes through both directions, cancellation before headers and a response arriving at release. |
 | [Tests/SearchTests/TabRenameTests.swift](Tests/SearchTests/TabRenameTests.swift) | Verified | 100% | TabRenameTests.WindowsTests.cs checks loose and pinned tabs across the top, listed pins, square tiles, and icons-only mode. It exercises Rename, Enter, Escape and clearing a name. |
 | [Tests/SearchTests/TabRunWheelTests.swift](Tests/SearchTests/TabRunWheelTests.swift) | Verified | 100% | TabRunWheelTests.generated.cs binds the three calculation tests. TabRunWheelTests.cs sends wheel input to the WPF strip, checks overflow and clipping, and exercises space switching. |
-| [Tests/SearchTests/TabSelectionTests.swift](Tests/SearchTests/TabSelectionTests.swift) | Partial | 0% | CloseTabsBelowTests.cs, CopyAddressTabTests.cs, PinCommandClickTests.cs and SplitLayoutTests.cs exercise range and toggle selection, copies, pinning and split membership. Multi-tab drag across layouts remains unverified. |
+| [Tests/SearchTests/TabSelectionTests.swift](Tests/SearchTests/TabSelectionTests.swift) | Verified | 100% | TabSelectionTests.cs, TabSelectionTests.WindowsTests.cs and TabDrag.WindowsTests.cs exercise Ctrl and Shift, both halves of a split, selected and unselected drags, forward and reverse reordering, cancellation and preserving focus in both layouts. CloseTabsBelowTests.cs, CopyAddressTabTests.cs and PinCommandClickTests.cs cover closing, copying and pinning. |
 | [Tests/SearchTests/TabShareTests.swift](Tests/SearchTests/TabShareTests.swift) | Verified | 100% | TabShare.WindowsTests.cs checks tab targeting, link safety and single and multiple link packages using Windows DataTransferManager. |
 | [Tests/SearchTests/TabShortcutHintTests.swift](Tests/SearchTests/TabShortcutHintTests.swift) | Partial | 0% | TabShortcutHintTests.cs and SpaceShortcutHintTests.cs cover persisted settings, numbering, modifier changes, selected destinations and folded groups. Physical key delivery and foreground changes need verification. |
 | [Tests/SearchTests/TabSpeakerClickTests.swift](Tests/SearchTests/TabSpeakerClickTests.swift) | Verified | 100% | The matching WPF test invokes the ordinary tab speaker in the column and strip, checks WebView2 mute state and preserves selection. |

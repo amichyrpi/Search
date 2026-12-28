@@ -257,6 +257,16 @@ internal static partial class SmokeTest
         var session = BrowserImportFixtures.Session(BrowserImportFixtures.Window(7, 1),
             BrowserImportFixtures.Navigation(1, 0, "https://imported-tab.example/"));
         File.WriteAllBytes(Path.Combine(scratch.Default, "Sessions", "Session_100"), session);
+        var opened = OpenArcFixtureDb(Path.Combine(scratch.Default, "History"), out var historyDb);
+        try
+        {
+            Check(opened == 0 && WriteArcFixtureDb(historyDb, """
+                CREATE TABLE urls (url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER, hidden INTEGER);
+                INSERT INTO urls VALUES ('https://imported-visit.example/', 'Fixture visit', 5, 13344473600123456, 0);
+                INSERT INTO urls VALUES ('https://hidden-visit.example/', 'Hidden visit', 1, 13344473600123456, 1);
+                """, 0, 0, 0) == 0, "The synthetic browser history was written.");
+        }
+        finally { if (historyDb != 0) CloseArcFixtureDb(historyDb); }
         var other = Directory.CreateDirectory(Path.Combine(scratch.Browser, "Profile 1")).FullName;
         var otherMarks = Path.Combine(other, "Bookmarks");
         File.WriteAllText(otherMarks, BrowserImportFixtures.Bookmarks.Replace("imported-mark", "second-profile", StringComparison.Ordinal));
@@ -304,6 +314,11 @@ internal static partial class SmokeTest
             tabs.IsChecked = true;
             var note = VisualChildren(dialog).OfType<TextBlock>().Single(item => AutomationProperties.GetAutomationId(item) == "BrowserImportStatus");
             await BringAndWait("open tab added");
+            Check(note.Text.Contains("history entry added or updated", StringComparison.Ordinal) &&
+                window.Library.History.Single(visit => visit.Url == "https://imported-visit.example/") is
+                    { Title: "Fixture visit", Count: 5 } &&
+                window.Library.History.All(visit => visit.Url != "https://hidden-visit.example/"),
+                "General imports history from the same profile, preserving counts and skipping hidden visits.");
             Check(note.Text.Contains("bookmark added", StringComparison.Ordinal) &&
                 window.Library.Bookmarks.Any(item => item.Url == "https://imported-mark.example/") &&
                 window.Library.Bookmarks.All(item => item.Url != "https://second-profile.example/") &&

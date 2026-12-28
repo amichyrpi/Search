@@ -164,11 +164,17 @@ public sealed partial class Browser
     public bool PlaceTab(Tab tab, RowDestination destination) => !tab.IsPin &&
         DropTab(tab, DropZone.Loose, int.MaxValue, destination.Group, destination);
 
+    private bool CarriesLooseSelection(Tab tab) =>
+        !tab.IsPin && Selection.Count > 1 && Selection.Contains(tab.Id);
+
     private bool DropTab(Tab tab, DropZone zone, int slot, Guid? folder, RowDestination? destination, Tab? afterPin = null)
     {
         if (zone == DropZone.None || !Space.Tabs.Contains(tab) || tab.SharedPinUrl is not null) return false;
         var pin = zone != DropZone.Loose;
-        var groupMove = destination.HasValue || folder.HasValue || tab.GroupId.HasValue ||
+        // A selected block also travels together between ordinary ungrouped rows.
+        var carryPicks = !pin && CarriesLooseSelection(tab);
+        var blockMove = carryPicks ||
+            destination.HasValue || folder.HasValue || tab.GroupId.HasValue ||
             zone == DropZone.Listed && prefs.PinFolders && Space.Groups.Exists(group => group.PinFolder);
         var split = Space.Splits.Find(ids => ids.Contains(tab.Id));
         if (!pin && folder != null && (tab.Private || !Space.Groups.Exists(group => group.Id == folder && !group.PinFolder))) return false;
@@ -176,11 +182,11 @@ public sealed partial class Browser
         bool CanPin(Tab item) => !item.Private && item.SharedPinUrl is null &&
             (item.Pinned || !Address.IsInternal(item.Url)) &&
             (!folder.HasValue || SplitOf(item) == null);
-        var unit = pin || groupMove ? SplitMembers(tab) : PinUnit(tab).ToArray();
+        var unit = pin || blockMove ? SplitMembers(tab) : PinUnit(tab).ToArray();
         if (pin && !unit.All(CanPin)) return false;
 
-        var before = groupMove ? MoveScene.Capture(Space) : null;
-        var moving = groupMove ? TabsForMove(tab, item => pin ? CanPin(item) : !item.IsPin)
+        var before = blockMove ? MoveScene.Capture(Space) : null;
+        var moving = blockMove ? TabsForMove(tab, item => pin ? CanPin(item) : !item.IsPin)
             .SelectMany(SplitMembers).Concat(unit).ToHashSet() : unit.ToHashSet();
         if (pin && !moving.All(CanPin) || moving.Any(item => item.SharedPinUrl != null) ||
             folder != null && moving.Any(item => item.Private)) return false;
@@ -203,7 +209,7 @@ public sealed partial class Browser
         })).Where(item => !item.Pinned || PinUnit(item)[0] == item).ToArray();
         var next = candidates.Skip(Math.Max(0, slot)).FirstOrDefault(item => !moving.Contains(item));
         var end = candidates.LastOrDefault(item => !moving.Contains(item));
-        var ordered = groupMove ? Space.Tabs.Where(moving.Contains).ToArray() : unit;
+        var ordered = blockMove ? Space.Tabs.Where(moving.Contains).ToArray() : unit;
         var previous = ordered.Select(item => item.GroupId).ToArray();
         if (afterPin != null && (zone != DropZone.Listed || !candidates.Contains(afterPin) || moving.Contains(afterPin)))
             return false;
@@ -236,7 +242,7 @@ public sealed partial class Browser
         if (before != null)
         {
             RemoveEmptyGroups(previous);
-            RememberTabMove(before);
+            RememberTabMove(before, preserveSelection: carryPicks && previous.All(group => group == folder));
         }
         return true;
     }

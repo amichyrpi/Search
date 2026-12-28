@@ -11,15 +11,16 @@ internal sealed partial class BrowserWindow
 {
     private LocalAutomationWindow? automationWindow;
 
+    private bool AutomationAvailable => !closed && !PrivateWindow && Active is not { Private: true };
     internal bool CanStartLocalAutomation =>
-        !closed && !PrivateWindow && Prefs.EnableLocalAutomation && automationWindow is null;
+        AutomationAvailable && Prefs.EnableLocalAutomation && automationWindow is null;
 
     internal bool IsLocalAutomationRunning => automationWindow is { IsRunning: true };
 
     internal void ChooseLocalAutomationPlan()
     {
         if (!CanStartLocalAutomation || Prefs.LocalAutomationSession is not { } session) return;
-        var window = new LocalAutomationWindow(() => !closed && !PrivateWindow && Prefs.LocalAutomationSession == session)
+        var window = new LocalAutomationWindow(() => AutomationAvailable && Prefs.LocalAutomationSession == session)
         {
             Owner = this
         };

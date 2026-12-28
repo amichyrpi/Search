@@ -426,8 +426,12 @@ internal sealed partial class BrowserWindow
             if (!canConfirm() || !stillHere() || !(approve?.Invoke(name, access) ?? ConfirmStoreInstall()) || !stillHere())
                 return false;
 
-            bool ConfirmStoreInstall() => MessageBox.Show(owner, $"Add {name}?\n\n{access}", "Search",
-                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+            bool ConfirmStoreInstall()
+            {
+                var details = Design.Text(access, "Ink", 13);
+                details.TextWrapping = TextWrapping.Wrap;
+                return ReviewExtensionChange(owner, "Add", $"Add {name}?", details);
+            }
 
             installed = await profile.GetBrowserExtensionsAsync();
             if (!stillHere() || AlreadyInstalled(installed, id, status)) return false;

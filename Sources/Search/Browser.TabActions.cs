@@ -159,13 +159,13 @@ public sealed partial class Browser
             Folders.SequenceEqual(space.Groups.Select(group => (group, group.ParentId, group.AfterPin)));
     }
 
-    private void RememberTabMove(MoveScene before)
+    private void RememberTabMove(MoveScene before, bool preserveSelection = false)
     {
         if (before.Matches(Space)) return;
         ForgetCloseUndo();
         ForgetSplitUndo();
         lastTabMove = (before, MoveScene.Capture(Space));
-        Selection.Clear();
+        if (!preserveSelection) Selection.Clear();
     }
 
     public bool UndoTabMove()

@@ -47,7 +47,7 @@ internal static partial class SmokeTest
                 store.Save(alpha, new("sample-alpha", "duplicate-fixture")) == SavedPasswordWriteResult.Duplicate,
                 "Adding a second account at one origin preserves the first and rejects duplicate usernames.");
             store.Save(other, new("separate-profile", "other-secret-fixture"));
-            WriteLegacyFixture(legacy, new("sample-legacy", "legacy-secret-fixture"), indexed: false);
+            var legacyPath = WriteLegacyFixture(legacy, new("sample-legacy", "legacy-secret-fixture"), indexed: false);
             WriteLegacyFixture(beta, new("sample-beta", "beta-secret-fixture"), indexed: true);
             var reopened = new WindowsSavedLoginStore(data, protection.Protect, protection.Unprotect);
             var entries = reopened.List(profile, out var unlisted);
@@ -58,8 +58,16 @@ internal static partial class SmokeTest
             var raw = reopened.List(legacy).Single();
             Check(raw.UserName is null && protection.SecretReads == 0 &&
                 store.Save(legacy, new("new-legacy-site-account", "coexisting-fixture")) == SavedPasswordWriteResult.Saved &&
-                reopened.List(legacy).Count == 2 && reopened.Read(raw)?.UserName == "sample-legacy" &&
-                reopened.List(profile, out unlisted).Count == 5 && unlisted == 0 &&
+                reopened.List(legacy).Count == 2,
+                "A new account coexists with the unindexed account without reading its secret.");
+            using (File.Open(legacyPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Check(reopened.Read(raw)?.UserName == "sample-legacy" && reopened.Contains(raw) &&
+                    reopened.List(profile, out unlisted).Count == 4 && unlisted == 1,
+                    "A temporary sharing conflict preserves the original and never exposes a partially indexed entry.");
+            }
+            Check(reopened.Read(raw)?.UserName == "sample-legacy", "The same selection remains readable after the file is released.");
+            Check(reopened.List(profile, out unlisted).Count == 5 && unlisted == 0 &&
                 reopened.List(legacy).Single(row => row.UserName == "sample-legacy").Revision == raw.Revision,
                 "Opening an unindexed legacy account preserves its choice and indexes it beside a newer login.");
             var old = entries.Single(row => row.Site == beta);
@@ -246,7 +254,7 @@ internal static partial class SmokeTest
         static bool VisibleText(DependencyObject root, string text) => VisualChildren(root).OfType<TextBlock>()
             .Any(item => item.IsVisible && item.Text == text);
 
-        void WriteLegacyFixture(SavedLoginSite site, SavedLogin login, bool indexed)
+        string WriteLegacyFixture(SavedLoginSite site, SavedLogin login, bool indexed)
         {
             var scope = Encoding.UTF8.GetBytes("Search Saved Login v1\n" + profile + "\n" + site.Origin);
             var folder = Path.Combine(data, "SavedLogins", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profile))));
@@ -261,6 +269,7 @@ internal static partial class SmokeTest
                 file.Write(protectedMetadata);
             }
             file.Write(protection.Protect(JsonSerializer.SerializeToUtf8Bytes(login), scope));
+            return Path.Combine(folder, filename);
         }
     }
 

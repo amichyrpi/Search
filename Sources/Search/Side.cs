@@ -1520,13 +1520,13 @@ internal sealed partial class BrowserWindow
         }
         else if (top && splitMember && !compact)
             button.Template = (selected ? Design.SidebarSelection : Design.SidebarRow).Value;
+        if (picked) AutomationProperties.SetItemStatus(button, "Selected");
         if (sidebarRow && picked)
         {
             if (!live) Design.Use(button, Control.BackgroundProperty, "Wash");
             var outline = ((Brush)FindResource("Ink")).Clone();
             outline.Opacity = .35;
             button.BorderBrush = outline;
-            AutomationProperties.SetItemStatus(button, "Selected");
         }
         shortcutRows[tab.Id] = button;
         if (live && !top && !openedIcon && tab == Active)
