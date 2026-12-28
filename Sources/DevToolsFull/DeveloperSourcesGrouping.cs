@@ -9,6 +9,148 @@ public sealed partial class Preferences
     public bool GroupSourcesByAuthored { get; set; }
 }
 
+// A workspace indexes names only. A page URL can select an entry in the
+// index, never supply a disk path. Files are read only when opened by the user.
+public sealed class DeveloperSourcesWorkspace
+{
+    private const int FileLimit = 50_000;
+    private const int ByteLimit = 512 * 1024;
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+    private static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "node_modules", "bower_components", ".git", ".sass-cache", ".hg", ".idea", ".svn",
+        ".cache", ".project", "Thumbs.db", "ehthumbs.db", "Desktop.ini", "$RECYCLE.BIN"
+    };
+    private readonly Dictionary<string, List<string>> files = new(StringComparer.Ordinal);
+    public string Folder { get; }
+    public string Origin { get; }
+    public bool Limited { get; private set; }
+
+    public static string? WebOrigin(string? address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" &&
+        uri.UserInfo.Length == 0 ? uri.GetLeftPart(UriPartial.Authority) : null;
+
+    private DeveloperSourcesWorkspace(string folder, string origin)
+    {
+        Folder = folder;
+        Origin = origin;
+    }
+
+    public static DeveloperSourcesWorkspace Scan(string folder, string page)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        var origin = WebOrigin(page) ?? throw new ArgumentException("Only HTTP and HTTPS pages can have a workspace.");
+        if (root == Path.GetPathRoot(root) || root.StartsWith(@"\\", StringComparison.Ordinal))
+            throw new IOException("Select a local project folder.");
+        CheckPath(root);
+        var index = new DeveloperSourcesWorkspace(root, origin);
+        var pending = new Stack<string>();
+        pending.Push(root);
+        var options = new EnumerationOptions
+        {
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System | FileAttributes.Hidden
+        };
+        var entries = 0;
+        while (pending.TryPop(out var dir))
+        {
+            CheckPath(dir);
+            foreach (var item in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", options))
+            {
+                if (++entries > FileLimit) { index.Limited = true; return index; }
+                if (Excluded.Contains(item.Name) || item.Name.StartsWith(".devtools", StringComparison.OrdinalIgnoreCase)) continue;
+                if (item is DirectoryInfo) { pending.Push(item.FullName); continue; }
+                if (!index.files.TryGetValue(item.Name, out var paths)) index.files[item.Name] = paths = [];
+                paths.Add(Path.GetRelativePath(root, item.FullName).Replace(Path.DirectorySeparatorChar, '/'));
+            }
+        }
+        return index;
+    }
+
+    private static void CheckPath(string path)
+    {
+        for (string? part = path; part != null; part = Path.GetDirectoryName(part))
+            if ((File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Workspace paths cannot contain links.");
+    }
+
+    public string? Match(string url, bool authored = false)
+    {
+        if (url.Length > 8192 || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.UserInfo.Length != 0) return null;
+        if (uri.Scheme is "http" or "https")
+        {
+            if (WebOrigin(url) != Origin) return null;
+        }
+        else if (!authored || uri.Scheme is not ("webpack" or "vite" or "ng" or "rollup")) return null;
+        var path = uri.AbsolutePath;
+        if (path.EndsWith('/')) path += "index.html";
+        var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToArray();
+        if (parts.Length == 0 || !files.TryGetValue(parts[^1], out var candidates)) return null;
+
+        string? match = null;
+        int best = 0, depth = int.MaxValue;
+        foreach (var candidate in candidates)
+        {
+            var own = candidate.Split('/');
+            var shared = 1;
+            while (shared < Math.Min(parts.Length, own.Length) && parts[^(shared + 1)] == own[^(shared + 1)]) shared++;
+            if (shared < best || shared == best && (own.Length > depth ||
+                own.Length == depth && string.CompareOrdinal(candidate, match) >= 0)) continue;
+            (match, best, depth) = (candidate, shared, own.Length);
+        }
+        return match;
+    }
+
+    public sealed record Document(string RelativePath, string Text, bool Bom);
+
+    private string Resolve(string relative)
+    {
+        if (!files.TryGetValue(relative.Split('/')[^1], out var paths) || !paths.Contains(relative))
+            throw new IOException("This file is no longer in the workspace.");
+        var path = Path.Combine(Folder, relative.Replace('/', Path.DirectorySeparatorChar));
+        CheckPath(path);
+        return path;
+    }
+
+    public Document Read(string relative)
+    {
+        using var stream = File.OpenRead(Resolve(relative));
+        if (stream.Length > ByteLimit) throw new IOException("Workspace files must be at most 512 KiB.");
+        var bytes = new byte[stream.Length];
+        stream.ReadExactly(bytes);
+        var bom = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble);
+        var text = Utf8.GetString(bytes.AsSpan(bom ? Encoding.UTF8.Preamble.Length : 0));
+        if (text.Contains('\0')) throw new IOException("This is not a text file.");
+        return new(relative, text, bom);
+    }
+
+    public Document Save(Document opened, string text)
+    {
+        var path = Resolve(opened.RelativePath);
+        var encoding = new UTF8Encoding(opened.Bom, true);
+        if (text.Contains('\0') || encoding.GetByteCount(text) + encoding.Preamble.Length > ByteLimit)
+            throw new IOException("Only UTF-8 text up to 512 KiB can be saved.");
+        var temp = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+        using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+        {
+            try
+            {
+                using var writer = new StreamWriter(stream, encoding, leaveOpen: true);
+                writer.Write(text);
+            }
+            catch { stream.Dispose(); File.Delete(temp); throw; }
+        }
+        try
+        {
+            if (Read(opened.RelativePath) != opened)
+                throw new IOException("This file changed on disk. Reopen it before saving.");
+            File.Replace(temp, path, null);
+            return opened with { Text = text };
+        }
+        finally { File.Delete(temp); }
+    }
+}
+
 public static class DeveloperSourcesGrouping
 {
     public const int MapByteLimit = 64 << 20;

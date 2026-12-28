@@ -424,7 +424,11 @@ internal static partial class SmokeTest
                 listener.Start();
                 var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
                 var responses = await Task.Run(BuildMapFixtures, token);
-                var serving = Task.Run(() => ServeMapFixtures(listener, responses, serverToken), serverToken);
+                var project = Directory.CreateDirectory(Path.Combine(fixture.FullName, "project")).FullName;
+                var projectScript = Path.Combine(project, "project.js");
+                await File.WriteAllTextAsync(projectScript, "window.project = 1;", token);
+                responses["/workspace"] = "<!doctype html><script src='/project.js'></script>"u8.ToArray();
+                var serving = Task.Run(() => ServeMapFixtures(listener, responses, projectScript, serverToken), serverToken);
                 var measurements = new List<string>();
                 try
                 {
@@ -434,6 +438,59 @@ internal static partial class SmokeTest
                     var dock = target.Inspector!;
                     dock.ShowTool(InspectorTool.Sources);
                     var navigator = Find<TreeView>(dock, "WebInspectorSourcesTree");
+                    await ExerciseWorkspace();
+                    async Task ExerciseWorkspace()
+                    {
+                        target.Navigate(new Uri(origin + "/workspace"));
+                        await Until(() => Items(navigator, "project.js").Any(), "The workspace script did not load.");
+                        var workspace = Find<Button>(dock, "WebInspectorWorkspace");
+                        var editor = Find<TextBox>(dock, "WebInspectorSourceCopyText");
+                        var status = Find<TextBlock>(dock, "WebInspectorSourceCopyStatus");
+                        var chooser = dock.ChooseWorkspace;
+                        dock.ChooseWorkspace = site => site == origin ? project : null;
+                        void Choose(string command)
+                        {
+                            workspace.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            var menu = workspace.ContextMenu!;
+                            var choice = menu.Items.OfType<MenuItem>().Single(item =>
+                                AutomationProperties.GetAutomationId(item) == "WebInspectorWorkspace" + command);
+                            menu.IsOpen = false;
+                            choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        }
+                        try
+                        {
+                            Choose("Add");
+                            await Until(() => Items(navigator, "project.js").Any(item => item.ContextMenu != null),
+                                "The folder did not map the loaded script.");
+                            Choose("File");
+                            await Until(() => editor.IsVisible && editor.Text == "window.project = 1;", "Workspace did not open the disk file.");
+                            editor.Text = "window.project = 2;";
+                            Check(dock.TryInspectorKey(Key.S, ModifierKeys.Control), "Workspace accepts Ctrl+S.");
+                            await Until(() => status.Text.StartsWith("Saved "), "Ctrl+S did not save the workspace file.");
+                            Check(await File.ReadAllTextAsync(projectScript, token) == editor.Text && await target.Execute("window.project") == "1",
+                                "Workspace edits update the disk file and leave the running script intact.");
+                            dock.TryInspectorKey(Key.Escape, ModifierKeys.None);
+                            target.Core!.Reload();
+                            await Until(() => Items(navigator, "project.js").Any(item => item.ContextMenu != null),
+                                "A page reload lost the workspace.");
+                            for (var attempt = 0; attempt < 50 && await target.Execute("window.project") != "2"; attempt++)
+                                await Task.Delay(50, token);
+                            Check(await target.Execute("window.project") == "2", "The development server did not deliver the saved script.");
+                            Choose("File");
+                            await Until(() => editor.IsVisible, "Could not reopen the workspace file.");
+                            await File.WriteAllTextAsync(projectScript, "window.project = 3;", token);
+                            editor.Text = "window.project = 4;";
+                            dock.TryInspectorKey(Key.S, ModifierKeys.Control);
+                            await Until(() => status.Text.StartsWith("Workspace file changed"), "The workspace missed an external edit.");
+                            Check(await File.ReadAllTextAsync(projectScript, token) == "window.project = 3;", "A workspace conflict overwrote the file.");
+                            dock.TryInspectorKey(Key.Escape, ModifierKeys.None);
+                            Choose("Remove");
+                            Check(Items(navigator, "project.js").Single().ContextMenu == null && File.Exists(projectScript),
+                                "Removing a folder revokes mappings and keeps the original files.");
+                        }
+                        finally { dock.ChooseWorkspace = chooser; }
+                    }
+
                     foreach (var route in new[] { "nomap", "hostile", "fetched", "inline" })
                     {
                         var clock = Stopwatch.StartNew();
@@ -740,7 +797,7 @@ internal static partial class SmokeTest
         return files;
     }
 
-    private static async Task ServeMapFixtures(TcpListener listener, Dictionary<string, byte[]> files, CancellationToken token)
+    private static async Task ServeMapFixtures(TcpListener listener, Dictionary<string, byte[]> files, string projectScript, CancellationToken token)
     {
         var pending = new List<Task>();
         try
@@ -762,7 +819,7 @@ internal static partial class SmokeTest
                     var line = await reader.ReadLineAsync(token);
                     if (line?.Split(' ') is not ["GET", var path, _]) return;
                     while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
-                    var content = files.GetValueOrDefault(path) ?? [];
+                    var content = path == "/project.js" ? await File.ReadAllBytesAsync(projectScript, token) : files.GetValueOrDefault(path) ?? [];
                     var type = path.EndsWith(".js") ? "text/javascript" : path.EndsWith(".map") ? "application/json" : "text/html";
                     var header = $"HTTP/1.1 200 OK\r\nContent-Type: {type}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n";
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(header), token);

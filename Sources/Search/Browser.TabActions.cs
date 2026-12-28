@@ -7,6 +7,10 @@ public sealed record ClosedPages(Guid Id, string Title, int Count, DateTimeOffse
 
 public sealed partial class Preferences
 {
+    // The release always enables groups in Settings. Temporarily hiding
+    // headings must leave the saved membership and collapsed state intact.
+    [JsonIgnore] public bool UsesTabGroups { get; set; } = true;
+
     [JsonPropertyName("tabs.newAfterLast")]
     public bool NewTabAfterLast { get; set; } = true;
 
@@ -22,6 +26,20 @@ public sealed partial class Preferences
 
 public sealed partial class Browser
 {
+    public IEnumerable<TabGroup> VisibleTabGroups => prefs.UsesTabGroups
+        ? Space.Groups.Where(group => !group.PinFolder).DistinctBy(group => group.Id) : [];
+
+    public IEnumerable<Tab> LooseRow
+    {
+        get
+        {
+            var groups = VisibleTabGroups.Select(group => group.Id).ToHashSet();
+            var paired = Space.Splits.SelectMany(split => split.Skip(1)).ToHashSet();
+            return DrawnTabs.Where(tab => !tab.IsPin && !paired.Contains(tab.Id) &&
+                (tab.GroupId is not Guid id || !groups.Contains(id)));
+        }
+    }
+
     public Tab[] ReloadTargets(bool fromOrigin = false, Tab? front = null)
     {
         if (!fromOrigin && Selection.Count > 0)
@@ -367,7 +385,11 @@ public sealed partial class Browser
             case TabCloseAction.Selected:
                 return loose.Where(tab => Selection.Contains(tab.Id)).ToArray();
             case TabCloseAction.Clear:
-                var all = loose.Where(tab => tab.GroupId == null && !Address.IsInternal(tab.Url)).ToArray();
+                // Clear includes every pane of a loose split. Protect named
+                // groups even when their headings are temporarily hidden.
+                var groups = Space.Groups.Where(group => !group.PinFolder).Select(group => group.Id).ToHashSet();
+                var all = loose.Where(tab => (tab.GroupId is not Guid id || !groups.Contains(id)) &&
+                    !Address.IsInternal(tab.Url)).ToArray();
                 var others = all.Where(tab => !Space.Panes.Contains(tab.Id) && !Selection.Contains(tab.Id)).ToArray();
                 return prefs.ClearKeepsFront && others.Length != 0 ? others : all;
             default: return [anchor];

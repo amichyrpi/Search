@@ -1047,11 +1047,14 @@ internal sealed partial class BrowserWindow
         var windowedGroups = new List<GroupRows>();
         var addAtTop = !horizontal && Prefs.NewTabPosition == NewTabPlacement.Top;
         var newTabSlot = -1;
+        var groups = browser.Space.Groups.Where(group => group.PinFolder || Prefs.UsesTabGroups)
+            .DistinctBy(group => group.Id).ToDictionary(group => group.Id);
+        Guid? Membership(Tab tab) => tab.GroupId is Guid id && groups.TryGetValue(id, out var group) &&
+            group.PinFolder == tab.Pinned ? id : null;
         var rows = tabs.Except(pinned).Except(listed).OrderByDescending(tab => tab.Pinned)
-            .ThenByDescending(tab => addAtTop && !tab.Pinned && tab.GroupId != null).ToArray();
-        var groups = browser.Space.Groups.DistinctBy(group => group.Id).ToDictionary(group => group.Id);
+            .ThenByDescending(tab => addAtTop && !tab.Pinned && Membership(tab) != null).ToArray();
         var childrenByGroup = groups.Values.ToLookup(group => group.ParentId);
-        var tabsByGroup = rows.ToLookup(tab => tab.GroupId);
+        var tabsByGroup = rows.ToLookup(Membership);
         if (!horizontal && !PrivateWindow && !browser.HidesPins && Prefs.ShowsPinRows)
         {
             foreach (var pin in SharedPinEntries.Where(ShowsSharedPinAsRow))
@@ -1069,7 +1072,7 @@ internal sealed partial class BrowserWindow
             var loose = rows.Where(tab => !tab.Pinned).ToArray();
             var hasListedPins = tabs.Any(tab => tab.Pinned && tab.PinnedAsRow);
             var hasKeptItems = tabs.Any(tab => tab.Pinned) || Library.SharedPins.Count > 0 || tabGroups.Length > 0;
-            if (hasKeptItems && (hasListedPins || loose.Any(tab => tab.GroupId == null && tab.Url != Address.Blank)))
+            if (hasKeptItems && (hasListedPins || loose.Any(tab => Membership(tab) == null && tab.Url != Address.Blank)))
             {
                 if (bookmarksDivider != null && list.Children[list.Children.Count - 1] == bookmarksDivider)
                     list.Children.Remove(bookmarksDivider);
@@ -1099,7 +1102,7 @@ internal sealed partial class BrowserWindow
 
         void AddRow(Tab tab)
         {
-            if ((!tab.Pinned || Prefs.PinFolders) && tab.GroupId is Guid id && groups.TryGetValue(id, out var group))
+            if ((!tab.Pinned || Prefs.PinFolders) && Membership(tab) is Guid id && groups.TryGetValue(id, out var group))
             {
                 var parents = new HashSet<Guid> { group.Id };
                 while (group.ParentId is Guid parentId && parents.Add(parentId) && groups.TryGetValue(parentId, out var parent))

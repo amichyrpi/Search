@@ -478,6 +478,16 @@ internal sealed partial class InspectorView
                     }
                     var resource = SourceTreeItem(SourceName(file.Url), file);
                     resource.ToolTip = file.Url;
+                    foreach (var workspace in workspaces)
+                    {
+                        if (WorkspaceMatch(file, workspace) is not { } relative) continue;
+                        resource.FontWeight = FontWeights.Bold;
+                        resource.ToolTip = file.Url + "\nWorkspace · " + relative;
+                        var edit = new MenuItem { Header = "Edit workspace file" };
+                        edit.Click += (_, _) => _ = OpenWorkspace(workspace, relative);
+                        resource.ContextMenu = new ContextMenu { Items = { edit } };
+                        break;
+                    }
                     sourceItems.Add(file, resource);
                     folder.Items.Add(resource);
                 }

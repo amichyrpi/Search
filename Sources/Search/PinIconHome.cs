@@ -189,7 +189,7 @@ public sealed partial class Browser
         for (var n = 1; n < tabs.Length; n++)
         {
             var next = tabs[(index + Math.Sign(step) * n + tabs.Length) % tabs.Length];
-            if (!prefs.CountsForTabKeys(next) || !next.IsPin && next.GroupId is Guid id &&
+            if (!prefs.CountsForTabKeys(next) || prefs.UsesTabGroups && !next.IsPin && next.GroupId is Guid id &&
                 Space.Groups.Exists(group => group.Id == id && group.Collapsed && !group.PinFolder)) continue;
             var split = Space.Splits.Find(group => group.FirstOrDefault() == next.Id);
             return split == null ? next : Space.Tabs.Where(tab => split.Contains(tab.Id)).MaxBy(tab => tab.LastUsed);

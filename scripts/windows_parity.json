@@ -3207,6 +3207,18 @@
     "Tests/SearchTests/PopoverSideTests.swift": [
       "Partial",
       "ExtensionControlsTests.cs checks four corners, exact button-edge cutoff, a short work area and oversized cards. No physical two-monitor check."
+    ],
+    "Tests/SearchTests/PaneLayersGeometryTests.swift": [
+      "Verified",
+      "PaneLayersGeometryTests.WindowsTests.cs checks every descendant for finite nonnegative sizes at layout and render time through opening, switching, editing and closing live pages, and verifies the active host fills the stage."
+    ],
+    "Tests/SearchTests/LooseRowTests.swift": [
+      "Verified",
+      "LooseRowTests.cs and LooseRowTests.WindowsTests.cs check the shared loose-row rule for missing groups, hidden headings, split numbering and keeping actual members during Clear."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesWorkspace.swift": [
+      "Partial",
+      "The inspected origin can map a user-selected project folder. DevToolsFullTests.cs and DeveloperSources.WindowsTests.cs check source matching, UTF-8 saves, live script reload, external edits and unmapping. Grants last for this inspector. Discovery and live CSS updates remain open."
     ]
   },
   "settings": {
@@ -3648,7 +3660,7 @@
     ],
     "devtools": [
       "Partial",
-      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. Workspace overrides remain open. Opt-in filmstrips and third-party dimming are tested in the Performance dock."
+      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. A per-inspector workspace maps local files and checks disk changes before saving. Response overrides remain open. Opt-in filmstrips and third-party dimming are tested in the Performance dock."
     ],
     "updates.version": [
       "Verified",

@@ -43,6 +43,7 @@ internal sealed partial class InspectorView
         sourceText.TextChanged += (_, _) => copyButton.IsEnabled = false;
         AutomationProperties.SetAutomationId(copyButton, "WebInspectorEditSourceCopy");
         row.Children.Add(copyButton);
+        row.Children.Add(BuildWorkspaceButton());
         AutomationProperties.SetAutomationId(sourceTabs, "WebInspectorSourceTabs");
         row.Children.Add(new ScrollViewer { Content = sourceTabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });

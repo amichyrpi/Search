@@ -16,6 +16,7 @@ internal static partial class SmokeTest
         prefs.HideSidebarUntilHover = prefs.Narrowed = prefs.BookmarksNewTabOnly = false;
         try
         {
+            await ExerciseLooseRow(app, token);
             foreach (var (marks, squares, rows, group, folder, count) in new[]
             {
                 (false, 0, 0, false, false, 0), (true, 0, 0, false, false, 1),

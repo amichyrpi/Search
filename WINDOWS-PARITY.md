@@ -10,9 +10,9 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
-| Swift application, build, and plugin files | 94 | 244 | 136 | 13 | 71.3% | 19.8% |
-| Swift regression and test support files | 308 | 135 | 82 | 8 | 84.4% | 58.7% |
-| All v1.0.30 Swift files | 402 | 379 | 218 | 21 | 78.2% | 40.2% |
+| Swift application, build, and plugin files | 94 | 245 | 135 | 13 | 71.5% | 19.8% |
+| Swift regression and test support files | 310 | 135 | 80 | 8 | 84.8% | 59.0% |
+| All v1.0.30 Swift files | 404 | 380 | 215 | 21 | 78.5% | 40.4% |
 | v1.0.30 Settings index | 257 | 25 | 0 | 9 | 100.0% | 91.1% |
 | User-facing features | 23 | 26 | 0 | 1 | 100.0% | 46.9% |
 
@@ -24,7 +24,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Installer | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Package manifest | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Prototype | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Sources/DevToolsFull | 15 | 49 | 94 | 0 | 40.5% | 9.5% |
+| Sources/DevToolsFull | 15 | 50 | 93 | 0 | 41.1% | 9.5% |
 | Sources/DevToolsLite | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Sources/DevToolsShared | 0 | 5 | 4 | 0 | 55.6% | 0.0% |
 | Sources/Search | 79 | 187 | 34 | 13 | 88.7% | 26.3% |
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 305 | 132 | 76 | 8 | 85.2% | 59.5% |
+| Tests/SearchTests | 307 | 132 | 74 | 8 | 85.6% | 59.8% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -386,7 +386,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | What's new | about | `about.notes` | Verified | 100% | About opens the release notes in Settings and marks them read. WhatsNew.WindowsTests.cs exercises the panel. |
 | News by email | about | `news.updates` | Verified | 100% | OptIn.WindowsTests.cs and OptInTests.cs cover newsletter consent, requests, validation, retry and saved status with a fake endpoint. |
 | Search for iPhone beta | about | `news.iphone` | Excluded on Windows | — | iPhone beta enrollment was removed from Welcome and About. |
-| Developer Tools | about | `devtools` | Partial | 0% | Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. Workspace overrides remain open. Opt-in filmstrips and third-party dimming are tested in the Performance dock. |
+| Developer Tools | about | `devtools` | Partial | 0% | Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. A per-inspector workspace maps local files and checks disk changes before saving. Response overrides remain open. Opt-in filmstrips and third-party dimming are tested in the Performance dock. |
 | Developer Mode for local sites | about | `developer.local` | Verified | 100% | DevModeTests.cs and DevMode.WindowsTests.cs verify automatic selection, local hosts, per-site exceptions, cache reload, private choices and the site card. |
 | Let a script drive Search | about | `bench` | Partial | 0% | About accepts approved plans in an isolated WebView2 profile. LocalAutomation.WindowsTests.cs covers fixture navigation, cancellation and validation. Full bench support remains. LocalAutomationTests.cs also checks four bounded speed scenarios and limits. |
 | Let coding agents use Search | about | `agents` | Partial | 0% | Let coding agents use Search enables a session-only MCP bridge. AgentBridge.WindowsTests.cs and AgentBanner.WindowsTests.cs exercise a real stdio client, approval, isolation and Stop. One local client at a time, without remembered trust. The approval card discloses the launcher and requested place and the sidebar and strip expose Stop. |
@@ -551,7 +551,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/DevToolsFull/DeveloperSourcesSearch.swift](Sources/DevToolsFull/DeveloperSourcesSearch.swift) | Partial | 0% | DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs cover grouped multi-file search, case and regex modes, UTF-16 ranges, truncated results and docked search and stepping shortcuts. Full workspace and key coverage remain. |
 | [Sources/DevToolsFull/DeveloperSourcesTabs.swift](Sources/DevToolsFull/DeveloperSourcesTabs.swift) | Partial | 0% | DeveloperSourcesTabs.Windows.cs and DeveloperSources.WindowsTests.cs cover neighbour selection, middle click, group closing, compact paths and position restoration. Editable overrides are missing. |
 | [Sources/DevToolsFull/DeveloperSourcesView.swift](Sources/DevToolsFull/DeveloperSourcesView.swift) | Partial | 0% | DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs exercise live breakpoints, conditions, step controls, call frames, locals, watches and resume on close. Worker debugging, DOM stops and object expansion remain. |
-| [Sources/DevToolsFull/DeveloperSourcesWorkspace.swift](Sources/DevToolsFull/DeveloperSourcesWorkspace.swift) | Open | 0% | — |
+| [Sources/DevToolsFull/DeveloperSourcesWorkspace.swift](Sources/DevToolsFull/DeveloperSourcesWorkspace.swift) | Partial | 0% | The inspected origin can map a user-selected project folder. DevToolsFullTests.cs and DeveloperSources.WindowsTests.cs check source matching, UTF-8 saves, live script reload, external edits and unmapping. Grants last for this inspector. Discovery and live CSS updates remain open. |
 | [Sources/DevToolsFull/DeveloperStorageValuePreview.swift](Sources/DevToolsFull/DeveloperStorageValuePreview.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperStyleAngle.swift](Sources/DevToolsFull/DeveloperStyleAngle.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperStyleChains.swift](Sources/DevToolsFull/DeveloperStyleChains.swift) | Verified | 100% | DeveloperStyleChains.Windows.cs and InspectorElements.WindowsTests.cs check nested variable chains, fallbacks and cycles, declaration order, nested CSS math and measured intermediate values. |
@@ -1160,7 +1160,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/LocalMarkdownPreviewTests.swift](Tests/SearchTests/LocalMarkdownPreviewTests.swift) | Verified | 100% | LocalMarkdownPreviewTests.cs, MarkdownDocumentTests.cs and MarkdownRoutingTests.cs exercise budget guards, file revisions, draft lifetime, remote responses and explicit attachments. |
 | [Tests/SearchTests/LocalPageServer.swift](Tests/SearchTests/LocalPageServer.swift) | Open | 0% | — |
 | [Tests/SearchTests/LocalServersTests.swift](Tests/SearchTests/LocalServersTests.swift) | Partial | 0% | DevMode.cs, Browser.Capture.cs and LocalServersTests.cs check Developer Mode opt-in, HTTPS origin, port, private separation and revocation. Chromium handles loopback routing and CORS. End-to-end preflights remain unverified. |
-| [Tests/SearchTests/LooseRowTests.swift](Tests/SearchTests/LooseRowTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/LooseRowTests.swift](Tests/SearchTests/LooseRowTests.swift) | Verified | 100% | LooseRowTests.cs and LooseRowTests.WindowsTests.cs check the shared loose-row rule for missing groups, hidden headings, split numbering and keeping actual members during Clear. |
 | [Tests/SearchTests/ManualBookmarkTests.swift](Tests/SearchTests/ManualBookmarkTests.swift) | Verified | 100% | ManualBookmarkTests.cs checks all three release cases, including invalid addresses, naming, normalization and keeping existing locations. |
 | [Tests/SearchTests/MarkDownloadedTests.swift](Tests/SearchTests/MarkDownloadedTests.swift) | Partial | 0% | DownloadParity.WindowsTests.cs checks real Zone.Identifier streams with retained zones, sanitized source URLs and no referrer. macOS quarantine agent metadata has no direct mapping. |
 | [Tests/SearchTests/MarkdownDocumentTests.swift](Tests/SearchTests/MarkdownDocumentTests.swift) | Verified | 100% | LocalMarkdownPreviewTests.cs, MarkdownDocumentTests.cs and MarkdownRoutingTests.cs exercise budget guards, file revisions, draft lifetime, remote responses and explicit attachments. |
@@ -1206,7 +1206,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/PageRoomSeenTests.swift](Tests/SearchTests/PageRoomSeenTests.swift) | Verified | 100% | PageRoom.WindowsTests.cs checks live WebView2 document visibility before moving to the background, while hidden, and after returning to the foreground. |
 | [Tests/SearchTests/PageSaveTests.swift](Tests/SearchTests/PageSaveTests.swift) | Verified | 100% | PageSave.WindowsTests.cs switches tabs before saving MHTML, reopens the requested page with styling and rejects stale navigation and executable destinations. |
 | [Tests/SearchTests/PairSeparateTests.swift](Tests/SearchTests/PairSeparateTests.swift) | Open | 0% | — |
-| [Tests/SearchTests/PaneLayersGeometryTests.swift](Tests/SearchTests/PaneLayersGeometryTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/PaneLayersGeometryTests.swift](Tests/SearchTests/PaneLayersGeometryTests.swift) | Verified | 100% | PaneLayersGeometryTests.WindowsTests.cs checks every descendant for finite nonnegative sizes at layout and render time through opening, switching, editing and closing live pages, and verifies the active host fills the stage. |
 | [Tests/SearchTests/PanelFrameFallbackTests.swift](Tests/SearchTests/PanelFrameFallbackTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/PanelOwnSitesTests.swift](Tests/SearchTests/PanelOwnSitesTests.swift) | Verified | 100% | PanelOwnSitesTests.generated.cs checks four data rules. SidePanel.WindowsTests.cs saves the active page and rejects private pages. |
 | [Tests/SearchTests/PasskeyAssertionTests.swift](Tests/SearchTests/PasskeyAssertionTests.swift) | Open | 0% | — |

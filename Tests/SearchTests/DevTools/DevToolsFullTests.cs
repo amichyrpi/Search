@@ -6,6 +6,66 @@ namespace Search.Tests;
 
 public sealed class DevToolsFullTests
 {
+    [Fact]
+    public void WorkspaceMapsKnownFilesByOriginAndLongestSharedSuffix()
+    {
+        var root = Directory.CreateTempSubdirectory("Search-DevTools-");
+        try
+        {
+            foreach (var file in new[] { "main.ts", "client/src/main.ts", "server/src/main.ts", "index.html",
+                "node_modules/vendor.js", ".git/config", "deep/a b.css", "nested/main.ts", "src/main.js" })
+            {
+                var full = Path.Combine(root.FullName, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                File.WriteAllText(full, file);
+            }
+            var folder = DeveloperSourcesWorkspace.Scan(root.FullName, "https://EXAMPLE.test:8888/page");
+            Assert.Equal("https://example.test:8888", folder.Origin);
+            Assert.Equal("index.html", folder.Match(folder.Origin + "/"));
+            Assert.Equal("deep/a b.css", folder.Match(folder.Origin + "/css/a%20b.css?v=1#hash"));
+            Assert.Equal("main.ts", folder.Match(folder.Origin + "/dist/main.ts"));
+            Assert.Equal("server/src/main.ts", folder.Match(folder.Origin + "/dist/server/src/main.ts"));
+            Assert.Equal("client/src/main.ts", folder.Match("webpack://app/./src/main.ts", authored: true));
+            Assert.Null(folder.Match("webpack://app/./src/main.ts"));
+            Assert.Null(folder.Match("file:///src/main.ts", authored: true));
+            Assert.Null(folder.Match("http://example.test:8888/main.ts"));
+            Assert.Null(folder.Match("https://example.test/main.ts"));
+            Assert.Null(folder.Match("https://other.test:8888/main.ts", authored: true));
+            Assert.Null(folder.Match(folder.Origin + "/vendor.js"));
+            Assert.Null(folder.Match(folder.Origin + "/.git/config"));
+            Assert.Throws<IOException>(() => folder.Read("../main.ts"));
+            Assert.Throws<ArgumentException>(() => DeveloperSourcesWorkspace.Scan(root.FullName, "file:///test"));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public void WorkspacePreservesBomAndRefusesChangedMissingOversizedOrBinaryFiles()
+    {
+        var root = Directory.CreateTempSubdirectory("Search-DevTools-");
+        try
+        {
+            var path = Path.Combine(root.FullName, "app.js");
+            File.WriteAllText(path, "old", System.Text.Encoding.UTF8);
+            var folder = DeveloperSourcesWorkspace.Scan(root.FullName, "http://localhost:9000/");
+            var original = folder.Read("app.js");
+            var saved = folder.Save(original, "edited\n");
+            Assert.Equal(saved, folder.Read("app.js"));
+            Assert.True(saved.Bom);
+            Assert.Throws<IOException>(() => folder.Save(original, "stale"));
+            Assert.Equal(saved, folder.Read("app.js"));
+            File.WriteAllText(path, "binary\0");
+            Assert.Throws<IOException>(() => folder.Read("app.js"));
+            File.WriteAllBytes(path, new byte[512 * 1024 + 1]);
+            Assert.Throws<IOException>(() => folder.Read("app.js"));
+            File.Delete(path);
+            Assert.ThrowsAny<IOException>(() => folder.Save(saved, "deleted"));
+            Assert.False(File.Exists(path));
+            Assert.Empty(root.EnumerateFiles());
+        }
+        finally { root.Delete(true); }
+    }
+
     [Theory]
     [InlineData("ignoreList")]
     [InlineData("x_google_ignoreList")]
