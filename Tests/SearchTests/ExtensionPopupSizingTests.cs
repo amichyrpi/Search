@@ -330,6 +330,67 @@ internal static partial class SmokeTest
                 Find("Open " + name)?.Content is Image, "Clearing a badge restores the original icon.");
 
             var normalTab = window.Active!;
+            window.RunShortcut(Key.E, ModifierKeys.Control | ModifierKeys.Alt);
+            await Until(() => Find("Run " + name) != null, "The extensions menu opens alongside the panel.");
+            await panelCore.ExecuteScriptAsync("""
+                chrome.action.setIcon({path:'package.png'}, () => window.iconCallback = !chrome.runtime.lastError);
+                """);
+            await Until(() => IconBlue(Find("Open " + name)?.Content as Image) == 240 &&
+                Find("Run " + name)?.Content is StackPanel row && IconBlue(row.Children.OfType<Image>().SingleOrDefault()) == 240,
+                "A successful path icon update changes both the toolbar and visible menu.");
+            Check(await panelCore.ExecuteScriptAsync("window.iconCallback") == "true", "The native icon callback still runs.");
+            await panelCore.ExecuteScriptAsync("""
+                (async () => {
+                    const self = await chrome.tabs.getCurrent();
+                    const peers = (await chrome.tabs.query({})).filter(t => !t.incognito && t.id !== self.id);
+                    if (peers.length !== 1) throw Error('Expected one fixture tab');
+                    const tabId = window.fixtureTab = peers[0].id;
+                    const imageData = new ImageData(32,32);
+                    for (let i=0; i<imageData.data.length; i+=4) imageData.data.set([250,140,38,255],i);
+                    await chrome.action.setIcon({tabId, imageData});
+                    await chrome.action.setTitle({tabId, title:'Peridot tab'});
+                    await chrome.action.setBadgeText({tabId, text:'17'});
+                    await chrome.action.setPopup({tabId, popup:'quirks.html?peridot'});
+                    await chrome.action.disable(tabId);
+                })().catch(error => window.actionFailure = error.message);
+                """);
+            await Until(() => Find("Open " + name) is { IsEnabled: false, ToolTip: "Peridot tab (17)" } &&
+                Find("Run " + name) is { IsEnabled: false } run &&
+                VisualChildren(run).OfType<TextBlock>().Any(label => label.Text == "Peridot tab"),
+                "The active tab overrides the pin and already open menu without changing the manifest.");
+            await Until(() => IconBlue(VisualChildren(Find("Open " + name)!).OfType<Image>().SingleOrDefault()) == 38,
+                "The per-tab ImageData icon replaces the global icon only for that tab.");
+            Check(library.ExtensionPages[id].LiveAction is { Title: "Violet Toggle", Badge: "", Enabled: true },
+                "Tab-specific changes do not replace the default action.");
+            await panelCore.ExecuteScriptAsync("chrome.action.enable(window.fixtureTab)");
+            await Until(() => Find("Run " + name)?.IsEnabled == true, "The open menu re-enables its tab action.");
+            Invoke(window, "Run " + name);
+            await Until(() => window.OpenExtensionPopup?.Control.CoreWebView2?.Source?.EndsWith("/quirks.html?peridot") == true,
+                "The tab-specific popup runs on the correct extension origin.");
+            window.RunShortcut(Key.Escape, ModifierKeys.None);
+            var other = window.OpenTab(new Uri(new Uri(normalTab.Url), "/extensions-other").AbsoluteUri, focus: false);
+            await WaitFor(window.GetPage(other), "/extensions-other", token);
+            await Until(() => window.Active == other && Find("Open " + name)?.ToolTip as string == "Violet Toggle" &&
+                IconBlue(Find("Open " + name)?.Content as Image) == 240,
+                "An unrelated regular tab uses the global action.");
+            window.PageAskedToClose(window.GetPage(other));
+            await Until(() => window.Active == normalTab && Find("Open " + name)?.ToolTip as string == "Peridot tab (17)",
+                "Returning to the first regular tab restores its own action.");
+            window.FocusAddress(true);
+            await Idle(window, token);
+            AddressEditor(window).Text = "> peridot";
+            await Until(() => Suggestions(window).SelectedItem is ListBoxItem item &&
+                AutomationProperties.GetName(item) == "Open " + name, "The command field resolves the tab-specific title.");
+            window.AddressKey(Key.Enter);
+            await Until(() => window.OpenExtensionPopup?.Control.CoreWebView2?.Source?.EndsWith("/quirks.html?peridot") == true,
+                "The address command opens its tab-specific popup.");
+            window.RunShortcut(Key.Escape, ModifierKeys.None);
+            await panelCore.ExecuteScriptAsync("""
+                chrome.action.setTitle({tabId:window.fixtureTab, title:'Violet Toggle'});
+                chrome.action.setBadgeText({tabId:window.fixtureTab, text:''});
+                chrome.action.setPopup({tabId:window.fixtureTab, popup:'popup.html'});
+                """);
+            await Until(() => Find("Open " + name)?.ToolTip as string == "Violet Toggle", "The tab resets its own action.");
             var separate = prefs.PrivateTabsInSeparateWindow;
             prefs.PrivateTabsInSeparateWindow = false;
             try
@@ -394,6 +455,31 @@ internal static partial class SmokeTest
                 Math.Abs(PanelWidth(grip) - WebPanelSites.DefaultWidth) <= 1,
                 "Double-clicking the resize handle restores the default side panel width.");
 
+            var livePanel = window.OpenExtensionPanel!.Control.CoreWebView2!;
+            await livePanel.ExecuteScriptAsync("""
+                (async () => {
+                    const self = await chrome.tabs.getCurrent();
+                    const [peer] = (await chrome.tabs.query({})).filter(t => !t.incognito && t.id !== self.id);
+                    await chrome.sidePanel.setOptions({tabId:peer.id, path:'side.html?tab-panel', enabled:true});
+                    await chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true});
+                    await chrome.action.setPopup({tabId:peer.id, popup:''});
+                    await chrome.action.setTitle({tabId:peer.id, title:'Peridot panel'});
+                })().catch(error => window.actionFailure = error.message);
+                """);
+            await Until(() => Find("Open " + name)?.ToolTip as string == "Peridot panel",
+                "A panel-only action can replace the popup for the current tab.");
+            Invoke(window, "Open " + name);
+            await Until(() => window.OpenExtensionPanel?.Control.CoreWebView2?.Source?.EndsWith("/side.html?tab-panel") == true &&
+                window.OpenExtensionPopup == null, "A real pin press uses the extension's requested tab panel.");
+            var tabPanel = window.OpenExtensionPanel!;
+            var adjacent = window.OpenTab(new Uri(new Uri(normalTab.Url), "/extensions-adjacent").AbsoluteUri, focus: false);
+            await WaitFor(window.GetPage(adjacent), "/extensions-adjacent", token);
+            await Until(() => !tabPanel.Control.IsVisible && Find("Close extension panel") == null,
+                "A panel scoped to one tab stays off other regular tabs.");
+            window.ExecuteCommand("closeTab");
+            await Until(() => window.Active == normalTab && tabPanel.Control.IsVisible && window.OpenExtensionPanel == tabPanel,
+                "The tab-specific panel returns with its own tab.");
+
             async Task OpenPanel()
             {
                 window.RunShortcut(Key.E, ModifierKeys.Control | ModifierKeys.Alt);
@@ -442,9 +528,10 @@ internal static partial class SmokeTest
             {
                 var extra = Directory.CreateDirectory(Path.Combine(fixture, "pin-" + index)).FullName;
                 var permission = index == 2 ? "\"optional_permissions\":[\"nativeMessaging\"]," : "";
+                var button = index == 4 ? "\"default_title\":\"Click only\"" : "\"default_popup\":\"popup.html\"";
                 File.WriteAllText(Path.Combine(extra, "manifest.json"), $$"""
                     {"manifest_version":3,"name":"Search smoke pin {{index}}","version":"1",
-                     {{permission}}"action":{"default_popup":"popup.html"} }
+                     {{permission}}"action":{ {{button}} } }
                     """);
                 File.WriteAllText(Path.Combine(extra, "popup.html"), "<!doctype html><title>Permissions</title>");
                 var installed = await profile.AddBrowserExtensionAsync(extra).WaitAsync(token);
@@ -469,6 +556,12 @@ internal static partial class SmokeTest
                 Math.Abs(Y(pins[2]) - Y(pins[0]) - ExtensionsAtAddress.Height - ExtensionsAtAddress.Gap) < 1 &&
                 Math.Abs(X(pins[0]) - X(pins[2])) < 1 && Math.Abs(X(pins[1]) - X(pins[3])) < 1,
                 "Overflowing pins form two balanced rows under the address.");
+            Invoke(window, "Open Search smoke pin 4");
+            await Until(() => Find("Manage extensions") != null && window.Active == normalTab &&
+                window.OpenExtensionPopup == null && window.OpenExtensionPanel == null &&
+                VisualChildren(window).OfType<TextBlock>().Any(label => label.Text.Contains("click-only action")),
+                "A click-only action explains the WebView2 limitation without opening an unrelated page.");
+            window.RunShortcut(Key.Escape, ModifierKeys.None);
             prefs.Sidebar = SidebarState.Icons;
             window.RefreshPreferences();
             await Idle(window, token);

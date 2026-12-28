@@ -20,6 +20,105 @@ internal sealed partial class BrowserWindow
 {
     private bool OffersPinless => !Transient && !little && browser.OffersPinless;
 
+    private bool AcceptsWindowMove(Tab[] tabs, BrowserWindow other) =>
+        !closed && !Transient && !little && !other.closed && !other.Transient && !other.little && !other.IsTucked &&
+        browser.CanMoveToWindow(tabs, other.browser);
+
+    private MenuItem? WindowMoveMenu(Tab anchor, Tab[] picked)
+    {
+        Tab[] moving = picked.Length > 1 ? picked : [anchor];
+        if (PrivateWindow || Transient || little || moving.Any(tab => tab.IsPin)) return null;
+        var targets = app.Windows.OfType<BrowserWindow>().Where(window => window.IsVisible &&
+            AcceptsWindowMove(moving, window)).ToArray();
+        MenuItem New(string label)
+        {
+            var item = SectionMenuItem(label, () =>
+            {
+                if (!closed && browser.Space.Tabs.Count > 1 && browser.Space.Tabs.Contains(anchor) && !anchor.IsPin)
+                    MoveToWindow(anchor);
+            });
+            item.IsEnabled = browser.Space.Tabs.Count > 1;
+            return item;
+        }
+        if (targets.Length == 0) return moving.Length == 1 ? New("Move to new window") : null;
+        var menu = new MenuItem { Header = "Move to Window" };
+        if (moving.Length == 1)
+        {
+            menu.Items.Add(New("New Window"));
+            menu.Items.Add(new Separator());
+        }
+        foreach (var target in targets)
+        {
+            var page = WindowName(target.Active?.Label ?? "Window", target.PrivateWindow || target.Active?.Private == true);
+            var suffix = target.PrivateWindow ? "Private" : Prefs.UsesSpaces ? target.browser.Space.Name : null;
+            var label = string.IsNullOrEmpty(suffix) ? page : $"{page} — {suffix}";
+            menu.Items.Add(SectionMenuItem(label, () => _ = MoveToExistingWindow(moving, target)));
+        }
+        return menu;
+    }
+
+    // Keep a selection intact while checking the live documents. Only a
+    // regular page changing sign-in stores needs a new controller.
+    internal async Task<bool> MoveToExistingWindow(Tab[] moving, BrowserWindow destination,
+        Tab? carried = null, System.Drawing.Point? drop = null)
+    {
+        if (!AcceptsWindowMove(moving, destination) || carried != null && !moving.Contains(carried)) return false;
+        var from = browser.Space;
+        if (MirrorsTabs && destination.MirrorsTabs && moving.All(tab => tab.CanHaveTwin))
+        {
+            app.FlushTwins();
+            var shared = destination.SpaceRows.FirstOrDefault(space => App.TwinKey(space) == App.TwinKey(from));
+            if (shared != null && moving.All(tab => shared.Tabs.Any(peer => SamePage(tab, peer))))
+            {
+                var twin = shared.Tabs.First(peer => SamePage(moving[^1], peer));
+                if (shared != destination.browser.Space) destination.ChangeSpace(shared, taking: twin);
+                else destination.Select(twin);
+                destination.Activate();
+                return true;
+            }
+        }
+        if (drop is { } location && carried != null && CanMoveDraggedTab(carried, destination))
+            return MoveDraggedTab(carried, destination, location);
+        var to = destination.browser.Space;
+        var targetStore = to.SignInStore(to.Profile);
+        var sourceStore = from.SignInStore(from.Profile);
+        var reopen = moving.Where(tab => !tab.Private && !from.SharesStore(to)).ToArray();
+        var pages = reopen.Select(tab => (Tab: tab, Page: web.GetValueOrDefault(tab.Id)))
+            .Select(item => (item.Tab, item.Page, State: item.Page?.SleepState)).ToArray();
+        bool StillHere() => AcceptsWindowMove(moving, destination) && browser.Space == from && destination.browser.Space == to &&
+            to.SignInStore(to.Profile) == targetStore && from.SignInStore(from.Profile) == sourceStore &&
+            pages.All(item => web.GetValueOrDefault(item.Tab.Id) == item.Page && item.Page?.IsDisposed != true &&
+                item.Page?.SleepState == item.State);
+
+        var checks = await Task.WhenAll(pages.Where(item => item.Page?.Core != null).Select(item => item.Page!.CheckSleep()));
+        if (!StillHere()) return false;
+        if (checks.Any(check => check is not { Typed: false }))
+        {
+            var agreed = app.IsTest ? ConfirmMoveToSeparateSignInsForTest?.Invoke() == true :
+                MessageBox.Show(this, $"Pages will reopen with the sign-ins of {to.Name}. Unsaved form entries may be lost. Move anyway?",
+                    moving.Length == 1 ? "Move Tab" : "Move Tabs", MessageBoxButton.YesNo, MessageBoxImage.Question,
+                    MessageBoxResult.No) == MessageBoxResult.Yes;
+            if (!agreed || !StillHere()) return false;
+        }
+        if (!moving.All(CanTransferTab) || !StillHere()) return false;
+        var live = moving.Except(reopen).ToArray();
+        if (live.Length > 0 && !TransferTabPages(live, destination)) return false;
+        foreach (var tab in reopen)
+        {
+            ReleasePage(tab);
+            tab.Waiting = true;
+            tab.Zoom = tab.LegacyZoom = null;
+            tab.ScrollX = tab.ScrollY = 0;
+        }
+        DetachMovedTabs(moving, leaveBlank: true);
+        var focus = carried ?? moving[^1];
+        var (slot, group) = drop is { } point ? destination.TabDropSlot(focus, point) :
+            (destination.browser.WindowArrivalSlot(), (Guid?)null);
+        destination.AcceptMovedTabs(moving, focus, slot, group, fromDrag: drop != null, replaceBlank: drop == null);
+        destination.Activate();
+        return true;
+    }
+
     internal void TogglePinless()
     {
         if (!OffersPinless) return;

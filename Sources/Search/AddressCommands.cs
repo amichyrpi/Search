@@ -60,10 +60,19 @@ public static partial class AddressCommands
         keywords + " " + AlsoCalled.GetValueOrDefault(ReleaseId(id), "");
 
     public static IEnumerable<KeyValuePair<string, ExtensionEntry>> Extensions(string input,
-        IEnumerable<KeyValuePair<string, ExtensionEntry>> entries, int limit = 3, bool includeDisabled = false) =>
-        Matches(input, entries.Where(item => (includeDisabled || item.Value.Enabled) && item.Value.LiveAction?.Enabled != false &&
-            (ExtensionEntry.Page(item.Key, item.Value.ActionPopup) != null || ExtensionEntry.Page(item.Key, item.Value.Panel) != null)),
-            item => item.Value.Name, item => item.Value.ActionLabel ?? "", 2, limit);
+        IEnumerable<KeyValuePair<string, ExtensionEntry>> entries, int limit = 3, bool includeDisabled = false,
+        Func<ExtensionEntry, ExtensionAction>? actionFor = null)
+    {
+        ExtensionAction Current(ExtensionEntry entry) => actionFor?.Invoke(entry) ?? entry.DefaultAction;
+        bool Available(KeyValuePair<string, ExtensionEntry> item)
+        {
+            if (!includeDisabled && !item.Value.Enabled) return false;
+            var state = Current(item.Value);
+            return state.Enabled && (ExtensionEntry.Page(item.Key, state.Popup) != null ||
+                ((!item.Value.HasAction || state.OpenPanelOnClick != false) && ExtensionEntry.Page(item.Key, state.Panel) != null));
+        }
+        return Matches(input, entries.Where(Available), item => item.Value.Name, item => Current(item.Value).Title, 2, limit);
+    }
 
     private static IEnumerable<T> Matches<T>(string input, IEnumerable<T> candidates,
         Func<T, string> title, Func<T, string> extra, int minimum, int limit)

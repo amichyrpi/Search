@@ -146,6 +146,22 @@ internal static partial class SmokeTest
         var authenticationOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_AUTHENTICATION") == "1";
         if (addressHistoryAndCard || authenticationOnly) app.Prefs.Welcomed = true;
         var server = Serve(listener, timeout.Token, recovery, addressHistoryAndCard);
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_LIBRARY") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                app.Prefs.Welcomed = true;
+                app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
+                app.OpenWindow(show: false);
+                await ExerciseHistoryVisuals(app, baseUrl, timeout.Token);
+                await ExerciseDownloadsVisuals(app, timeout.Token);
+                await ExerciseBookmarksVisuals(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS History, Downloads and Bookmarks layouts.");
+            }
+            finally { timeout.Cancel(); app.Shutdown(); }
+            return;
+        }
         var checkTransition = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FULLSCREEN_TRANSITION") == "1";
         var checkReload = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HUNG_RELOAD") == "1";
         var checkApps = Environment.GetEnvironmentVariable("SEARCH_SMOKE_APP_SITES") == "1";
@@ -157,8 +173,11 @@ internal static partial class SmokeTest
         var checkArchive = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PAGE_SAVE") == "1";
         var checkRemoval = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PROFILE_REMOVAL") == "1";
         var checkHomeFocus = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HOME_FOCUS") == "1";
+        var checkContact = Environment.GetEnvironmentVariable("SEARCH_SMOKE_CONTACT_ADDRESS") == "1";
         var checkCards = Environment.GetEnvironmentVariable("SEARCH_SMOKE_CARDS_FILL") == "1";
-        if (checkRemoval || checkHomeFocus || checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
+        var checkQuestions = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PAGE_QUESTIONS") == "1";
+        var checkLocalPlan = Environment.GetEnvironmentVariable("SEARCH_SMOKE_LOCAL_AUTOMATION") == "1";
+        if (checkLocalPlan || checkQuestions || checkContact || checkRemoval || checkHomeFocus || checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
         {
             try
             {
@@ -166,6 +185,21 @@ internal static partial class SmokeTest
                 app.Prefs.Welcomed = true;
                 app.OpenWindow(show: false);
                 var checks = new List<string>();
+                if (checkLocalPlan)
+                {
+                    await ExerciseLocalAutomation(app, timeout.Token);
+                    checks.Add("local automation");
+                }
+                if (checkQuestions)
+                {
+                    await ExercisePageQuestions(app, baseUrl, timeout.Token);
+                    checks.Add("page permissions");
+                }
+                if (checkContact)
+                {
+                    await ExerciseSavedAddressRows(app, timeout.Token);
+                    checks.Add("saved address rows");
+                }
                 if (checkRemoval)
                 {
                     await ExerciseProfileRemoval(app, baseUrl, timeout.Token);
@@ -200,7 +234,9 @@ internal static partial class SmokeTest
                 if (checkPicture)
                 {
                     await ExercisePictureMenu(app, baseUrl, timeout.Token);
-                    checks.Add("link and image menu actions");
+                    await ExerciseImageBackdrop(app, baseUrl, timeout.Token);
+                    await ExercisePageRoom(app, baseUrl, timeout.Token);
+                    checks.Add("link and image menu actions and image backgrounds");
                 }
                 if (checkArchive)
                 {
@@ -411,6 +447,19 @@ internal static partial class SmokeTest
                 await ExerciseFloatingVideo(app, baseUrl, timeout.Token);
                 await ExerciseFloatControls(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS floating video and controls.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_PROXY") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                app.OpenWindow(show: false);
+                await ExerciseProxy(timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS proxy settings and routing.");
                 app.Shutdown();
             }
             finally { timeout.Cancel(); }
@@ -756,6 +805,7 @@ internal static partial class SmokeTest
             await ExercisePageDialogs(app, baseUrl, timeout.Token);
             await ExerciseDusk(app, baseUrl, timeout.Token);
             await ExerciseImageBackdrop(app, baseUrl, timeout.Token);
+            await ExercisePageRoom(app, baseUrl, timeout.Token);
             await ExerciseReader(app, baseUrl, timeout.Token);
             await ExerciseReaderMarkdownNetwork(app, timeout.Token);
             await ExerciseReaderControls(app, baseUrl, timeout.Token);

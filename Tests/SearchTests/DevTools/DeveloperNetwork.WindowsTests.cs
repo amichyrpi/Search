@@ -40,6 +40,19 @@ internal static partial class SmokeTest
             var query = Element<TextBox>(inspector, "WebInspectorNetworkFilter");
             var details = Element<TextBox>(inspector, "WebInspectorNetworkDetails");
 
+            var recording = Element<Button>(inspector, "WebInspectorNetworkRecord");
+            Check(inspector.TryInspectorKey(Key.E, ModifierKeys.Control) &&
+                AutomationProperties.GetName(recording) == "Record network log", "Ctrl+E stops network capture.");
+            await page.Execute("fetch('/developer-unrecorded').then(() => window.recordTestDone = true); void 0;");
+            for (var n = 0; n < 100 && await page.Execute("window.recordTestDone") != "true"; n++)
+                await Task.Delay(20, token);
+            Check(await page.Execute("window.recordTestDone") == "true", "The local request completed during the pause.");
+            Check(inspector.TryInspectorKey(Key.E, ModifierKeys.Control) &&
+                AutomationProperties.GetName(recording) == "Stop recording network log", "Ctrl+E resumes network capture.");
+            query.Text = "developer-unrecorded";
+            Check(list.Items.Count == 0, "Requests made while recording was off stay out of the Network log.");
+            query.Clear();
+
             await page.Execute("""
                 fetch('/developer-slow').then(response => response.text()); void 0;
                 """);
@@ -345,6 +358,18 @@ internal static partial class SmokeTest
             await WaitFor(secretPage, "/developer-private-document", token);
             Check(secretPage.Core!.Profile.IsInPrivateModeEnabled, "The private test tab uses an InPrivate WebView2 controller.");
             var secretInspector = Dock(secretPage, InspectorTool.Console);
+            var publicKeys = prefs.InspectorShortcuts;
+            secretInspector.TryInspectorKey(Key.F1, ModifierKeys.None);
+            await Idle(window, token);
+            var secretPreset = Element<ComboBox>(secretInspector, "WebInspectorShortcutPreset");
+            secretPreset.SelectedIndex = 1;
+            Check(secretPreset.IsVisible && ReferenceEquals(prefs.InspectorShortcuts, publicKeys),
+                "A private inspector keeps shortcut edits out of shared preferences.");
+            secretInspector.TryInspectorKey(Key.Escape, ModifierKeys.None);
+            secretInspector.TryInspectorKey(Key.F1, ModifierKeys.None);
+            Check(Element<TextBox>(secretInspector, "WebInspectorQuickInput").Text == ">",
+                "The private shortcut preset applies to this inspector.");
+            secretInspector.TryInspectorKey(Key.Escape, ModifierKeys.None);
             var privatePrompt = Element<TextBox>(secretInspector, "WebInspectorPrompt");
             var privateConsole = Element<ListBox>(secretInspector, "WebInspectorConsole");
             KeyDown(privatePrompt, Key.Up);
@@ -369,6 +394,11 @@ internal static partial class SmokeTest
             window.Select(secret, focus: false);
             Check(window.CloseWebInspector() && !secretPage.WebInspectorOpen, "Closing detaches the private inspector.");
             var reopened = Dock(secretPage, InspectorTool.Console);
+            reopened.TryInspectorKey(Key.F1, ModifierKeys.None);
+            await Idle(window, token);
+            Check(Element<ComboBox>(reopened, "WebInspectorShortcutPreset").SelectedIndex == 0,
+                "Closing the private inspector drops its temporary shortcut preset.");
+            reopened.TryInspectorKey(Key.Escape, ModifierKeys.None);
             var reopenedPrompt = Element<TextBox>(reopened, "WebInspectorPrompt");
             KeyDown(reopenedPrompt, Key.Up);
             Check(reopenedPrompt.Text == "", "Reopening starts with empty private command history.");

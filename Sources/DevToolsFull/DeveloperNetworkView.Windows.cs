@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Windows.Automation;
 using System.Windows.Data;
 using System.Windows.Threading;
 
@@ -7,6 +8,8 @@ namespace Search.Windows;
 internal sealed partial class InspectorView
 {
     private readonly DeveloperNetworkLog networkLog = new();
+    private bool recordNetwork = true;
+    private Button networkRecord = null!;
     private readonly DockPanel networkPane = new();
     private readonly TextBox networkQuery = new();
     private readonly ListView networkList = new();
@@ -30,18 +33,32 @@ internal sealed partial class InspectorView
     private bool networkRefreshPending;
     private bool networkUnavailable;
 
+    private void ClearNetwork()
+    {
+        if (importedRequests != null) { ShowRecording(null); return; }
+        networkLog.Clear();
+        ResetNetworkRange();
+        RenderNetwork();
+    }
+
+    private void ToggleNetworkRecording()
+    {
+        recordNetwork = !recordNetwork;
+        networkRecord.Content = recordNetwork ? "●" : "○";
+        var title = recordNetwork ? "Stop recording network log" : "Record network log";
+        networkRecord.ToolTip = title;
+        AutomationProperties.SetName(networkRecord, title);
+    }
+
     private void BuildNetworkPane()
     {
         SetEntry(networkQuery, "WebInspectorNetworkFilter", "Filter network requests");
         networkQuery.ToolTip = "Filter by URL, /regex/, method:GET, status-code:200, or has-response-header:content-type";
         var actions = new DockPanel { Margin = new Thickness(5, 3, 5, 3) };
-        var clearRequests = Design.Button("Clear", "Clear network requests", () =>
-        {
-            if (importedRequests != null) { ShowRecording(null); return; }
-            networkLog.Clear();
-            ResetNetworkRange();
-            RenderNetwork();
-        });
+        var clearRequests = Design.Button("Clear", "Clear network requests", ClearNetwork);
+        networkRecord = Design.Button("●", "Stop recording network log", ToggleNetworkRecording);
+        AutomationProperties.SetAutomationId(networkRecord, "WebInspectorNetworkRecord");
+        actions.Children.Add(networkRecord);
         var invert = Design.Tick("Invert", false);
         invert.Margin = new Thickness(5, 0, 0, 0);
         DockPanel.SetDock(invert, Dock.Right);

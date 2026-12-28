@@ -289,7 +289,7 @@ internal sealed partial class TabPage
             if (disposed || owner.IsClosed) return;
             try
             {
-                Clipboard.SetText(cleaned);
+                owner.WriteAddressClipboard(new DataObject(DataFormats.UnicodeText, cleaned));
                 owner.Status("Clean link copied.");
             }
             catch (COMException) { owner.Status("The clipboard is busy."); }

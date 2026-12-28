@@ -320,7 +320,7 @@ internal sealed partial class TabPage
 
           const contacts = (() => {
         """ + "\n" + ContactForms.Script + "\n" + """
-            return Object.freeze({ contactBox, fillContact, boxId, seen, accountBox, reservedBox });
+            return Object.freeze({ contactBox, contactKind, fillContact, boxId, seen, accountBox, reservedBox });
           })();
 
           // Only a trusted click can ask the native view to display account names.
@@ -380,6 +380,11 @@ internal sealed partial class TabPage
             if (!id.startsWith('contact:') || offered?.id !== id || offered.href !== location.href ||
                 offered.focused !== document.activeElement || offered.focused.form !== offered.form ||
                 !canFill(offered.focused) || !contacts.seen(offered.focused)) return null;
+            // A field can change from shipping to billing without losing
+            // focus, its form owner or its autocomplete kind.
+            const field = contacts.contactKind(offered.focused);
+            if (!field || (offered.group !== undefined && offered.group !== field.group)) return null;
+            offered.group = field.group;
             return contacts.contactBox(offered.focused);
           }
           globalThis.searchSavedLogins = Object.freeze({

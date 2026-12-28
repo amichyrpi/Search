@@ -234,11 +234,21 @@ function accountBox(el) {
   return reservedBox(el) ? null : judge(el);
 }
 """ + code
-    # An earlier fill can synchronously change a later box in the same form.
-    # Check before looking at a sibling's existing value as well as at offer time.
+    # A descendant of a form can belong to another form through its form=
+    # attribute. An input handler can also reassign or relabel later controls.
+    # Recheck the live role and owner before reading or writing any value.
     for anchor, guard in [
         ("  var w = words(el).replace(notEmail, ' ');", "  if (paymentBox(all, w) || codeBox(el)) return null;"),
-        ("      if (b.group && b.group !== group) return;", "      if (reservedBox(box)) return;"),
+        ("  if (!el || el.disabled || el.readOnly) return false;",
+         """  if (el.matches(':disabled, [aria-disabled="true" i], [aria-readonly="true" i]')) return false;"""),
+        ("    if (scope.tagName !== 'FORM' && formOf(all[i]) !== form) continue;",
+         "    if (el && all[i].form !== el.form) continue;"),
+        ("  var filled = 0, took = [];", "  var owner = el.form;"),
+        ("    var box = b.box, kind = b.kind, tag = (box.tagName || '').toLowerCase();",
+         """    if (active() !== el || el.form !== owner || box.form !== owner || !box.isConnected) return;
+    var current = contactKind(box);
+    if (!current || current.kind !== kind || (!alone && current.group !== b.group)) return;"""),
+        ("    var o = select.options[i];", "    if (o.matches(':disabled')) continue;"),
     ]:
         if code.count(anchor) != 1:
             raise ValueError(f"Check checkout boundary near {anchor}")

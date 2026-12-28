@@ -468,6 +468,7 @@ public static partial class ContactForms
         // Cheap: asked of every box of a form whenever the caret moves.
         function slot(el) {
           if (!el || el.disabled || el.readOnly) return false;
+          if (el.matches(':disabled, [aria-disabled="true" i], [aria-readonly="true" i]')) return false;
           var tag = (el.tagName || '').toLowerCase();
           if (tag === 'input') {
             if (['text', 'email', 'tel', ''].indexOf((el.getAttribute('type') || '').toLowerCase()) < 0) return false;
@@ -575,6 +576,7 @@ public static partial class ContactForms
           var all = scope.querySelectorAll(fillable), out = [], mine = false, form = el ? formOf(el) : null;
           for (var i = 0; i < all.length && out.length < 40; i++) {
             if (scope.tagName !== 'FORM' && formOf(all[i]) !== form) continue;
+            if (el && all[i].form !== el.form) continue;
             var k = contactKind(all[i]);
             if (!k) continue;
             out.push({ box: all[i], kind: k.kind, group: k.group });
@@ -641,6 +643,7 @@ public static partial class ContactForms
           var want = wanted.filter(Boolean).map(function (w) { return w.trim().toLowerCase(); });
           for (var i = 0; i < select.options.length; i++) {
             var o = select.options[i];
+            if (o.matches(':disabled')) continue;
             if (want.indexOf((o.value || '').trim().toLowerCase()) >= 0 || want.indexOf((o.text || '').trim().toLowerCase()) >= 0) {
               put(select, o.value);
               return true;
@@ -684,11 +687,14 @@ public static partial class ContactForms
           var mine = boxes.filter(function (b) { return b.box === el; })[0];
           var group = (mine && mine.group) || (boxes.filter(function (b) { return b.group; })[0] || {}).group || '';
           var filled = 0, took = [];
+          var owner = el.form;
           boxes.forEach(function (b) {
             var box = b.box, kind = b.kind, tag = (box.tagName || '').toLowerCase();
+            if (active() !== el || el.form !== owner || box.form !== owner || !box.isConnected) return;
+            var current = contactKind(box);
+            if (!current || current.kind !== kind || (!alone && current.group !== b.group)) return;
             if (box !== el) {
               if (b.group && b.group !== group) return;
-              if (reservedBox(box)) return;
               if (tag === 'select' ? !unchosen(box) : (box.value || '').trim()) return;
               if (!seen(box)) return;
             }

@@ -64,6 +64,46 @@ internal static partial class SmokeTest
                 Check(SetWindowSubclass(handle, subclass, 1, 0), "The input probe is attached to its own test window.");
                 window.Show();
                 await Idle(window, token);
+                if (sidebar)
+                {
+                    var edge = VisualChildren(window).OfType<BrowserWindow.ColumnEdge>().Single();
+                    var states = new List<bool>();
+                    var previous = Mouse.OverrideCursor;
+                    edge.LightChanged += states.Add;
+                    try
+                    {
+                        var inside = new Point(5, 50);
+                        var outside = new Point(-60, 50);
+                        edge.Resync(inside);
+                        edge.Resync(inside);
+                        edge.Resync(outside, held: true);
+                        Check(states.SequenceEqual([true]) && edge.Cursor == Cursors.SizeWE,
+                            "One hover lights the edge and a held drag keeps it lit outside.");
+                        edge.Resync(outside);
+                        Check(states.SequenceEqual([true, false]) && Mouse.OverrideCursor == previous,
+                            "Releasing away ends hover without leaving a resize cursor behind.");
+                        Mouse.OverrideCursor = Cursors.IBeam;
+                        edge.Resync(inside);
+                        edge.Resync(outside);
+                        Check(Mouse.OverrideCursor == Cursors.IBeam, "An unrelated page cursor survives release.");
+                        edge.Resync(inside);
+                        edge.Visibility = Visibility.Hidden;
+                        Check(!edge.Lit, "A hidden grip drops hover.");
+                        edge.Visibility = Visibility.Visible;
+                        edge.Resync(inside);
+                        Check(edge.Lit, "The restored grip accepts hover.");
+                        var host = (Panel)VisualTreeHelper.GetParent(edge);
+                        host.Children.Remove(edge);
+                        Check(!edge.Lit, "Removing a grip clears hover immediately.");
+                        host.Children.Add(edge);
+                    }
+                    finally
+                    {
+                        edge.LightChanged -= states.Add;
+                        Mouse.OverrideCursor = previous;
+                    }
+                    await Idle(window, token);
+                }
                 window.UpdateLayout();
                 Check(!window.IsActive, "The input probe leaves the offscreen window inactive.");
 

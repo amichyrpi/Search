@@ -124,7 +124,7 @@ internal static class SearchRequestsFixture
         if (!condition) throw new InvalidOperationException(message);
     }
 
-    private sealed class Server : IDisposable
+    internal sealed class Server : IDisposable
     {
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource stop = new();
@@ -184,10 +184,15 @@ internal static class SearchRequestsFixture
             catch (Exception error) when (error is IOException or OperationCanceledException) { }
         }
 
-        public void Dispose()
+        internal void Stop()
         {
             stop.Cancel();
             listener.Stop();
+        }
+
+        public void Dispose()
+        {
+            Stop();
             stop.Dispose();
         }
     }

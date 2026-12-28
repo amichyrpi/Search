@@ -17,6 +17,8 @@ internal sealed partial class InspectorView
     private Button debuggerPause = null!;
     private Button debuggerClear = null!;
     private Task<JsonElement>? debuggerActivation;
+    private bool activeBreakpoints = true;
+    private bool changingBreakpoints;
     private readonly DockPanel conditionEditor = new() { Visibility = Visibility.Collapsed };
     private readonly TextBox conditionInput = new();
     private readonly TextBlock conditionLabel = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -32,8 +34,11 @@ internal sealed partial class InspectorView
 
     internal bool TrySourceKey(Key key, ModifierKeys modifiers)
     {
-        if (tool != InspectorTool.Sources) return false;
-        if (SourceEditorKey(key, modifiers)) return true;
+        if (tool == InspectorTool.Sources)
+        {
+            if (SourceEditorKey(key, modifiers)) return true;
+        }
+        else if (key is not (Key.F8 or Key.F10 or Key.F11 or Key.OemPeriod or Key.OemComma)) return false;
         var paused = debugger.PauseReason is not null;
         switch (key, modifiers)
         {
@@ -144,6 +149,7 @@ internal sealed partial class InspectorView
         {
             if (debuggerActivation is null) return;
             debugger.Paused(message);
+            if (editingSnippet != null) CloseSnippet();
             ShowTool(InspectorTool.Sources);
             ShowDebuggerState();
         });
@@ -172,7 +178,8 @@ internal sealed partial class InspectorView
     {
         var count = debugger.Breakpoints.Count;
         debuggerClear.IsEnabled = count > 0;
-        debuggerStatus.Text = debugger.PauseReason ?? (count == 0 ? "" : count == 1 ? "1 breakpoint" : $"{count} breakpoints");
+        debuggerStatus.Text = debugger.PauseReason ?? (!activeBreakpoints ? "Breakpoints disabled" :
+            count == 0 ? "" : count == 1 ? "1 breakpoint" : $"{count} breakpoints");
         debuggerClear.ToolTip = count == 0 ? "Clear breakpoints" :
             string.Join(Environment.NewLine, debugger.Breakpoints.Select(point => $"{point.Url}:{point.Line}" +
                 (debugger.ConditionAt(point) is { Length: > 0 } test ? $" if {test}" : "")));
@@ -444,6 +451,24 @@ internal sealed partial class InspectorView
             ShowBreakpointCount();
             debuggerStatus.Text = "Could not change breakpoint.";
         }
+    }
+
+    private async Task ToggleBreakpointsActive()
+    {
+        if (changingBreakpoints) return;
+        changingBreakpoints = true;
+        try
+        {
+            var active = !activeBreakpoints;
+            await SendDebugger("Debugger.setBreakpointsActive", new { active });
+            activeBreakpoints = active;
+            ShowBreakpointCount();
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error))
+        {
+            if (!dead) debuggerStatus.Text = "Could not change breakpoint activation.";
+        }
+        finally { changingBreakpoints = false; }
     }
 
     private async void RunDebugger(string method)

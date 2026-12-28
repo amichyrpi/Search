@@ -47,6 +47,7 @@ internal sealed partial class TabPage : IDisposable
 
     internal Tab Tab { get; private set; }
     internal bool IsDisposed => disposed;
+    internal bool CanStartBackground => !disposed && !owner.IsClosed && !app.IsExiting;
     internal string RuntimeProfile => runtimeProfile;
     internal string Profile { get; }
     internal bool IsPeek { get; private set; }
@@ -140,6 +141,7 @@ internal sealed partial class TabPage : IDisposable
     internal void MarkProcessLost()
     {
         ProcessLost = true;
+        app.BackgroundLoads.Finish(this);
         Loading = false;
         siteDiscovery?.Cancel();
     }
@@ -320,6 +322,8 @@ internal sealed partial class TabPage : IDisposable
             core.Settings.AreDefaultScriptDialogsEnabled = false;
             core.ScriptDialogOpening += PageDialogOpening;
             core.PermissionRequested += PermissionRequested;
+            try { core.ScreenCaptureStarting += ScreenCaptureStarting; }
+            catch (Exception error) when (IsSleepRuntimeError(error)) { }
             core.BasicAuthenticationRequested += SignInRequested;
             core.ClientCertificateRequested += CertificateRequested;
             core.DownloadStarting += DownloadStarting;
@@ -443,6 +447,12 @@ internal sealed partial class TabPage : IDisposable
         if (owner.PageFillsScreen(this)) show = true;
         if (visible && !show) Tab.LeftScreen = DateTimeOffset.UtcNow;
         visible = show;
+        if (show) app.BackgroundLoads.Shown(this);
+        // Selecting another tab before the first Loaded event can detach a
+        // controller still waiting for its HWND. Keep it mounted, invisibly,
+        // until InitializeAsync releases the startup host.
+        else if (initialization is { IsCompleted: false } && Core == null && !disposed)
+            owner.AttachForStartup(View);
         if (!show) ClearLinkDestination();
         if (!show) StopWheelGlide();
         if (show && !IsPeek) PutAwayPlayer();
@@ -602,7 +612,11 @@ internal sealed partial class TabPage : IDisposable
         if (disposed) return;
         var typedAddress = typedNavigation.Complete(args.NavigationId, DateTimeOffset.UtcNow);
         if (pinLinkNavigation?.Id == args.NavigationId) pinLinkNavigation = null;
-        if (args.NavigationId == currentNavigationId) Loading = false;
+        if (args.NavigationId == currentNavigationId)
+        {
+            Loading = false;
+            app.BackgroundLoads.Finish(this);
+        }
         if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad(null);
         if (!args.IsSuccess) CompletePullRequestNavigation(args.NavigationId, false);
         if (args.NavigationId == currentNavigationId && (args.IsSuccess ||
@@ -1128,6 +1142,7 @@ internal sealed partial class TabPage : IDisposable
     private void Fail(string message)
     {
         ResetPullRequestStatus();
+        app.BackgroundLoads.Finish(this);
         Loading = false;
         SetDocumentLoad(null);
         notice.Text = message;
@@ -1146,6 +1161,7 @@ internal sealed partial class TabPage : IDisposable
     private void Dispose(bool retainController)
     {
         if (disposed) return;
+        app.BackgroundLoads.Finish(this);
         CancelLookupWait();
         CancelPageDialog();
         DismissLoginOffer();

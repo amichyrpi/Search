@@ -1,5 +1,41 @@
 namespace Search.Core;
 
+public sealed partial class Library
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DeveloperSnippets? InspectorSnippets { get; set; }
+}
+
+public sealed class DeveloperSnippets
+{
+    public sealed class Snippet
+    {
+        public string Name { get; set; } = "";
+        public string Text { get; set; } = "";
+    }
+
+    public List<Snippet> Items { get; set; } = [];
+
+    public Snippet Create()
+    {
+        var names = Items.Select(item => item.Name).ToHashSet(StringComparer.Ordinal);
+        var number = 1;
+        while (names.Contains($"Script snippet #{number}")) number++;
+        var snippet = new Snippet { Name = $"Script snippet #{number}" };
+        Items.Add(snippet);
+        return snippet;
+    }
+
+    public bool Rename(Snippet snippet, string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0 || !Items.Contains(snippet) || Items.Any(item => item != snippet && item.Name == name))
+            return false;
+        snippet.Name = name;
+        return true;
+    }
+}
+
 public enum InspectorDock
 {
     Right,
@@ -9,6 +45,16 @@ public enum InspectorDock
 
 public static class InspectorLayout
 {
+    private static readonly double[] Levels = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+
+    public static double Zoomed(double scale, int step)
+    {
+        if (step == 0) return 1;
+        if (!double.IsFinite(scale)) scale = 1;
+        var index = Enumerable.Range(0, Levels.Length).MinBy(i => Math.Abs(Levels[i] - scale));
+        return Levels[Math.Clamp(index + Math.Sign(step), 0, Levels.Length - 1)];
+    }
+
     public static double DefaultExtent(InspectorDock dock) => dock == InspectorDock.Bottom ? 338 : 485;
 
     public static double StoredExtent(InspectorDock dock, double requested)

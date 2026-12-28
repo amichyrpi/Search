@@ -12,6 +12,10 @@ internal static partial class SmokeTest
     internal static async Task ExercisePasswordProof(App app, CancellationToken token)
     {
         Check(app.IsTest, "Password proof fixtures require Search's disposable test profile.");
+        Check(TabPage.AccountListRoom(120, 150, 600) == (false, 436) &&
+            TabPage.AccountListRoom(520, 550, 600) == (true, 506) &&
+            TabPage.AccountListRoom(40, 70, 120) == (false, 140),
+            "The field anchor picks the available side and preserves the minimum room.");
         const string origin = "https://127.0.0.1:44997";
         const string other = "https://127.0.0.1:44998";
         const string clear = "Array.from(document.querySelectorAll('input')).every(box => box.value === '')";
@@ -189,9 +193,9 @@ internal static partial class SmokeTest
                 "Down stops at the last matching account.");
             async Task Type(string text) => await core.CallDevToolsProtocolMethodAsync("Input.insertText",
                 JsonSerializer.Serialize(new { text })).WaitAsync(token);
-            await Type("THÉ");
+            await Type("SÝN");
             await Poll(() => keyed.IsVisible && VisualChildren(keyed).OfType<Button>().Count() == 1 ? keyed : null,
-                token, "A mid-name match ignores case and accents.");
+                token, "A prefix match ignores case and accents.");
             Check(Press(Key.Enter), "Return picks the account that stayed highlighted when the list narrowed.");
             const string chosen = "document.querySelector('#name').value === 'synthetic-login' && " +
                 "document.querySelector('#password').value === 'synthetic-password'";
@@ -201,8 +205,8 @@ internal static partial class SmokeTest
             await Open(page, origin, "/inline-narrow");
             await ClickField("name");
             var narrow = await Poll(Offers, token, "Another picker opens.");
-            await Type("zzz");
-            await Poll(() => !narrow.IsVisible ? narrow : null, token, "No match hides the list.");
+            await Type("THÉ");
+            await Poll(() => !narrow.IsVisible ? narrow : null, token, "A mid-name substring does not keep the list visible.");
             await page.Execute("document.querySelector('#name').select()");
             await Type("synt");
             await Poll(() => narrow.IsVisible && VisualChildren(narrow).OfType<Button>().Count() == 1 ? narrow : null,
@@ -259,6 +263,50 @@ internal static partial class SmokeTest
                         JsonSerializer.Serialize(new { type, button = "left", buttons, x, y, clickCount = 1 })).WaitAsync(token);
             }
 
+            var savedGlass = app.Prefs.Glass;
+            try
+            {
+                foreach (var glass in new[] { false, true })
+                {
+                    app.Prefs.Glass = glass;
+                    window.RefreshPreferences();
+                    await Open(page, origin, "/accounts-glass-" + glass);
+                    await ClickField("name");
+                    var picker = await Poll(Offers, token, "Accounts appear in either glass mode.");
+                    await Idle(window, token);
+                    Check(picker.ActualHeight is > 72 and < 175 && picker.ActualWidth is >= 240 and <= 360 &&
+                        (picker.BorderBrush == window.LoginOfferEdge) == window.GlassActive,
+                        "Two sign-ins take only their own space and follow the window material.");
+                    Check(Press(Key.Escape), "Dismiss the account card before changing materials.");
+                }
+
+                window.ToggleLittle();
+                try
+                {
+                    await Idle(window, token);
+                    await Open(page, origin, "/little-accounts");
+                    await ClickField("name");
+                    var picker = await Poll(Offers, token, "Little mode shows its own account list.");
+                    await Idle(window, token);
+                    var bottom = double.Parse((await page.Execute("document.querySelector('#name').getBoundingClientRect().bottom"))!,
+                        System.Globalization.CultureInfo.InvariantCulture);
+                    Check(picker.BorderBrush != window.LoginOfferEdge &&
+                        Math.Abs(picker.TranslatePoint(new Point(), window).Y -
+                            page.View.TranslatePoint(new Point(0, bottom + 6), window).Y) < 2,
+                        "Little mode keeps the picker solid and anchored below the field in page coordinates.");
+                    Check(Press(Key.Escape), "Dismiss the Little picker.");
+                }
+                finally
+                {
+                    window.ToggleLittle();
+                    await Idle(window, token);
+                }
+            }
+            finally
+            {
+                app.Prefs.Glass = savedGlass;
+                window.RefreshPreferences();
+            }
             for (var i = 0; i < 38; i++) store.Save(site, new($"user{i:00}", "unused"));
             await Open(page, origin, "/many-accounts");
             await ClickField("name");

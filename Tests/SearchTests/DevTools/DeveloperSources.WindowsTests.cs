@@ -120,6 +120,13 @@ internal static partial class SmokeTest
             source.CaretIndex = source.GetCharacterIndexFromLineIndex(1);
             Command("Toggle");
             await Until(() => status.Text == "1 breakpoint", "Line two did not register a URL breakpoint.");
+            Check(inspector.TryInspectorKey(Key.F8, ModifierKeys.Control), "Ctrl+F8 controls breakpoint activation.");
+            await Until(() => status.Text == "Breakpoints disabled", "The debugger did not disable its breakpoints.");
+            Check(await page.Execute("compute(3); window.debuggerResult").WaitAsync(TimeSpan.FromSeconds(4), token) == "6",
+                "A deactivated breakpoint lets the script complete.");
+            await page.Execute("delete window.debuggerResult");
+            inspector.TryInspectorKey(Key.F8, ModifierKeys.Control);
+            await Until(() => status.Text == "1 breakpoint", "Reactivating breakpoints preserves existing locations.");
             Command("Condition");
             var condition = Find<TextBox>(inspector, "WebInspectorDebuggerConditionInput");
             Check(condition.IsVisible && condition.Text.Length == 0, "A regular breakpoint starts without a condition.");
@@ -266,6 +273,60 @@ internal static partial class SmokeTest
             Check(allFiles.IsChecked == false && source.SelectedText == "authoredMarker",
                 "Ctrl+F returns to in-file find on the authored document.");
             query.Clear();
+            void DockKey(Key key, ModifierKeys mods = ModifierKeys.None) =>
+                Check(inspector.TryInspectorKey(key, mods), $"The dock did not handle {key} with {mods}.");
+            void Menu(string text)
+            {
+                DockKey(Key.P, ModifierKeys.Control | ModifierKeys.Shift);
+                Check(quick.IsVisible && quick.Text == ">", "Run command opens across the entire dock.");
+                quick.Text = text;
+                DockKey(Key.Enter);
+            }
+            Menu(">show network");
+            await Until(() => Find<ListView>(inspector, "WebInspectorNetworkRequests").IsVisible,
+                "The command menu did not switch from Sources to Network.");
+            Menu(">no such command zz");
+            Check(quick.IsVisible && choices.SelectedItem?.ToString() == "No results found",
+                "Pressing Enter on an empty result keeps the command field open.");
+            quick.Text = "?";
+            Check(choices.Items.Count == 5, "Command help lists five available modes.");
+            DockKey(Key.Down);
+            DockKey(Key.Enter);
+            Check(quick.IsVisible && quick.Text == ">", "Choosing Run command in help changes mode in place.");
+            DockKey(Key.Escape);
+            DockKey(Key.Escape);
+            var drawer = Find<DockPanel>(inspector, "WebInspectorDrawer");
+            var console = Find<ListBox>(inspector, "WebInspectorConsole");
+            Check(drawer.IsVisible && console.IsDescendantOf(drawer) &&
+                Find<ListView>(inspector, "WebInspectorNetworkRequests").IsVisible,
+                "Escape opens the same console beneath Network without switching the panel.");
+            DockKey(Key.F, ModifierKeys.Control | ModifierKeys.Shift);
+            Check(query.IsDescendantOf(drawer) && allFiles.IsChecked == true,
+                "Search across all files uses the drawer from another panel.");
+            query.Text = "fixture-style";
+            query.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
+                Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            await Until(() => source.IsVisible && source.SelectedText == "fixture-style" && results.IsDescendantOf(drawer),
+                "Drawer results reveal the selected source while the search stays open.");
+            DockKey(Key.Escape);
+            Check(!drawer.IsVisible && query.IsVisible && !query.IsDescendantOf(drawer),
+                "Closing drawer search returns the field to Sources.");
+            query.Clear();
+            Menu(">create new snippet");
+            var snippetName = Find<TextBox>(inspector, "WebInspectorSnippetTitle");
+            var snippet = Find<TextBox>(inspector, "WebInspectorSnippetText");
+            Check(snippet.IsVisible && snippetName.Text == "Script snippet #1", "New snippet opens the editable source.");
+            snippetName.Text = "Fixture arithmetic";
+            snippet.Text = "window.fixtureArithmetic = 21 * 2";
+            Menu("!fxarith");
+            await Until(() => drawer.IsVisible && console.Items.Cast<string>().Contains("42"),
+                "Run snippet shows the actual evaluation result in the console drawer.");
+            Check(await page.Execute("window.fixtureArithmetic") == "42", "The chosen snippet ran in the inspected target.");
+            Menu(">clear console");
+            Check(console.Items.Count == 0, "Clear console works while the main panel is Sources.");
+            DockKey(Key.Escape);
+            Menu("app.js");
+            Check(!snippet.IsVisible && !drawer.IsVisible, "Open file leaves the snippet editor.");
             Items(tree, "app.js").First().IsSelected = true;
             await Until(() => source.Text.Contains("'Needle'", StringComparison.Ordinal), "The original source did not reopen.");
 
@@ -282,6 +343,12 @@ internal static partial class SmokeTest
             Check(otherWatches.Items.Count == 0 && prefs.InspectorWatches.Length == 0, "Clear all removes saved watches.");
             var otherTree = Find<TreeView>(other.Inspector, "WebInspectorSourcesTree");
             await Until(() => Items(otherTree, "second.html").Any(), "The other target's Sources tree did not load.");
+            other.Inspector.TryInspectorKey(Key.P, ModifierKeys.Control);
+            Find<TextBox>(other.Inspector, "WebInspectorQuickInput").Text = "fxarith";
+            other.Inspector.TryInspectorKey(Key.Enter, ModifierKeys.None);
+            Check(Find<TextBox>(other.Inspector, "WebInspectorSnippetText").Text == snippet.Text &&
+                await other.Execute("typeof window.fixtureArithmetic") == "\"undefined\"",
+                "Snippets are shared by profile and opening a file never executes it.");
             Check(!Items(otherTree, "app.js").Any() && !inspector.IsVisible &&
                 Find<TextBox>(other.Inspector, "WebInspectorSourceText").Text.Length == 0,
                 "Sources contents and selection are isolated per tab.");

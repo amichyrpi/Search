@@ -78,6 +78,28 @@ public sealed partial class Browser
         return DrawnTabs.Skip(moving.Length).Any();
     }
 
+    public bool CanMoveToWindow(Tab[] moving, Browser target)
+    {
+        if (target == this || Session.PrivateWindow || moving.Length == 0 || Space.Profile != target.Space.Profile ||
+            moving.DistinctBy(tab => tab.Id).Count() != moving.Length) return false;
+        return moving.All(tab => !tab.IsPin && Space.Tabs.Contains(tab) &&
+            (!target.Session.PrivateWindow || tab.Private) && !target.Space.Tabs.Exists(other => other.Id == tab.Id));
+    }
+
+    public int WindowArrivalSlot()
+    {
+        var tabs = Space.Tabs;
+        var first = tabs.TakeWhile(tab => tab.IsPin).Count();
+        var panes = Space.Panes;
+        return prefs.NewTabPosition switch
+        {
+            NewTabPlacement.Top => first,
+            NewTabPlacement.BesideCurrent when Active != null =>
+                Math.Max(first, tabs.FindLastIndex(tab => panes.Contains(tab.Id)) + 1),
+            _ => tabs.Count
+        };
+    }
+
     public void TogglePinless()
     {
         if (!OffersPinless) return;

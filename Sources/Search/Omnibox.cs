@@ -118,14 +118,14 @@ internal sealed partial class BrowserWindow
     }
 
     private void OpenAddressBox(string title, string initial, bool newTab = false, bool switching = false,
-        TabPage? editingPeek = null)
+        TabPage? editingPeek = null, Button? tabRow = null)
     {
         DismissOverlay();
         peekInField = editingPeek;
         launching = newTab;
         switchMode = switching;
         addressDraft = initial;
-        var barAnchor = PaneAddressAnchor ?? addressAnchor;
+        var barAnchor = tabRow ?? PaneAddressAnchor ?? addressAnchor;
         var anchored = !addressFloating && barAnchor is { IsLoaded: true, IsVisible: true };
         addressFloating = !anchored;
         var box = Design.Entry(title, initial);
@@ -222,7 +222,7 @@ internal sealed partial class BrowserWindow
         switcherNote = switching ? note : null;
         var popup = MakeAddressSuggestions(suggestions, anchored);
         if (anchored)
-            ShowInlineAddress(barAnchor!, box, editor, popup);
+            ShowInlineAddress(barAnchor!, box, editor, popup, tabRow != null);
         else
             ShowFloatingAddress(stack, box, editor, popup);
         var editing = !switchMode && !newTab && Active?.Url == Address.Blank ? Active : null;
@@ -231,6 +231,15 @@ internal sealed partial class BrowserWindow
             UpdateAddressPrompt();
             if (previewingOffer || address != box) return;
             addressDraft = box.Text;
+            if (tabRow != null && (string.IsNullOrWhiteSpace(addressDraft) || addressDraft == initial))
+            {
+                addressLookup?.Cancel();
+                SetCompletion(null);
+                siteOffer = null;
+                PaintAddressSite();
+                SetOffers([]);
+                return;
+            }
             if (editing != null && editing == Active && editing.Url == Address.Blank) editing.Draft = box.Text;
             _ = LoadOffers(box.Text, !deletingAddress);
         };
@@ -766,7 +775,8 @@ internal sealed partial class BrowserWindow
     {
         if (room == 0 || !CanOfferAddressExtensions || addressOffers is not { } list) return;
         var library = CurrentExtensions;
-        var matches = AddressCommands.Extensions(text, library.ExtensionPages, int.MaxValue, includeDisabled: true).ToArray();
+        var matches = AddressCommands.Extensions(text, library.ExtensionPages, int.MaxValue, includeDisabled: true,
+            actionFor: ActionFor).ToArray();
         if (matches.Length == 0) return;
 
         var tab = Active;

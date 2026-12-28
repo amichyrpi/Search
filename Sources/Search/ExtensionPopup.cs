@@ -5,9 +5,14 @@ namespace Search.Core;
 
 public sealed record ExtensionAction(string Title, string Badge, string? Popup, bool Enabled)
 {
-    public static ExtensionAction? Read(string id, string title, string badge, string popup, bool enabled = true)
+    public string? Panel { get; init; }
+    public bool? OpenPanelOnClick { get; init; }
+
+    public static ExtensionAction? Read(string id, string title, string badge, string popup, bool enabled = true,
+        string? panel = null, bool? openPanelOnClick = null)
     {
         if (title.Length > 512 || badge.Length > 128 || popup.Length > 4096) return null;
+        if (panel != null && ExtensionEntry.Page(id, panel) == null) return null;
         if (popup.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase))
         {
             if (!Uri.TryCreate(popup, UriKind.Absolute, out var address) || !ExtensionEntry.Owns(id, address))
@@ -15,7 +20,10 @@ public sealed record ExtensionAction(string Title, string Badge, string? Popup, 
             popup = address.PathAndQuery + address.Fragment;
         }
         if (popup != "" && ExtensionEntry.Page(id, popup) == null) return null;
-        return new(Address.Clean(title), Address.Clean(badge), popup == "" ? null : popup, enabled);
+        return new(Address.Clean(title), Address.Clean(badge), popup == "" ? null : popup, enabled)
+        {
+            Panel = panel, OpenPanelOnClick = openPanelOnClick
+        };
     }
 }
 
@@ -32,9 +40,13 @@ public sealed partial record ExtensionEntry(string Name, string? Popup, string? 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? UnpackedSource { get; set; }
     public string? ActionTitle { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HasAction { get; init; }
     // Both the title and popup can change during a worker's lifetime. Keep
     // those values separate from the installed manifest and out of backups.
     [JsonIgnore] public ExtensionAction? LiveAction { get; set; }
+    [JsonIgnore] public ExtensionAction DefaultAction => LiveAction ??
+        new ExtensionAction(ActionTitle ?? Name, "", Popup, true) { Panel = Panel };
     [JsonIgnore] public string? ActionPopup => LiveAction == null ? Popup : LiveAction.Popup;
     [JsonIgnore] public string? ActionLabel => LiveAction?.Title ?? ActionTitle;
     public PopupSize? Size { get; set; }
@@ -58,6 +70,8 @@ public sealed partial record ExtensionEntry(string Name, string? Popup, string? 
         {
             Version = Value("version") is { } version ? Address.Clean(version) : null,
             ActionTitle = actionTitle != null ? Address.Clean(actionTitle) : null,
+            HasAction = root.ValueKind == JsonValueKind.Object && new[] { "action", "browser_action", "page_action" }
+                .Any(key => root.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.Object),
             SiteAccess = ExtensionSiteAccess.Read(root)
         };
     }

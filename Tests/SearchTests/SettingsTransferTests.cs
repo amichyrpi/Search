@@ -226,7 +226,7 @@ public sealed class SettingsTransferTests
             {"format":"search-settings","version":1,"blocksAdsAndTrackers":false,
              "removesClickIDs":false,"sendsPrivacySignal":false}
             """u8);
-        Assert.Equal(new[] { "Block ads and trackers", "Remove tracking parameters", "Send Global Privacy Control" },
+        Assert.Equal(new[] { "Block ads and trackers", "Remove click trackers from links", "Send Global Privacy Control" },
             settings.ProtectionsTurnedOff(new Preferences { GlobalPrivacyControl = true }));
     }
 

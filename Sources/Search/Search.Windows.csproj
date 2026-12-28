@@ -15,13 +15,14 @@
     <Compile Include="AgentBanner.cs;AgentControl.Windows.cs;PasswordProof.Windows.cs;SavedPasswords.Windows.cs;TypedPassword.cs;Passwords.cs;LoginOffer.Windows.cs;Cards.cs;CardsUI.cs;MessageCodeTarget.Windows.cs" />
     <Compile Include="SharedSignIns.Windows.cs;SharedSignInsSettings.cs;SessionCookies.cs;SiteDataReload.cs" />
     <Compile Include="Spaces.cs;Pins.cs;FolderPeek.cs;PinPreview.cs;SideIcons.cs;PinFolderViews.cs" />
-    <Compile Include="App.cs;Browser.cs;BrowserPanels.cs;DefaultBrowser.cs;AppSites.Windows.cs;ExtensionUpdate.Windows.cs;Authentication.Windows.cs;Design.cs;Glass.cs;DesktopGlass.Windows.cs;LiquidTab.Windows.cs;Dusk.cs;DownloadsFloat.cs;DownloadsPanel.cs;Extensions.cs;Fetching.cs;GlobalUsings.cs;ImportPanel.cs;KeptScroll.cs;Launcher.cs;Lights.cs;WindowCorners.cs;LocalMarkdownView.cs;Omnibox.cs;PageScripts.cs;RemoteMarkdown.cs;DataPages.Windows.cs;Screenshots.cs;Settings.cs;Shortcuts.cs;Side.cs;TabBar.cs;TabDrag.Windows.cs;Tab.cs" />
+    <Compile Include="App.cs;Browser.cs;LoadTurns.Windows.cs;BrowserPanels.cs;DefaultBrowser.cs;AppSites.Windows.cs;ExtensionUpdate.Windows.cs;Authentication.Windows.cs;Design.cs;Glass.cs;DesktopGlass.Windows.cs;LiquidTab.Windows.cs;Dusk.cs;DownloadsFloat.cs;DownloadsPanel.cs;Extensions.cs;Fetching.cs;GlobalUsings.cs;ImportPanel.cs;KeptScroll.cs;Launcher.cs;Lights.cs;WindowCorners.cs;LocalMarkdownView.cs;Omnibox.cs;PageScripts.cs;RemoteMarkdown.cs;DataPages.Windows.cs;Screenshots.cs;Settings.cs;Shortcuts.cs;Side.cs;TabBar.cs;TabDrag.Windows.cs;Tab.cs" />
     <Compile Include="../../Icon/IconSource.cs" Link="IconSource.cs" />
     <Compile Include="../../Tests/WindowsRecorderSmoke.cs" Link="WindowsRecorderSmoke.cs" />
     <Compile Include="../../Tests/WindowsSmoke.cs" Link="WindowsSmoke.cs" />
     <Compile Include="ShieldSettings.cs;WebShield.cs;Windows.cs;SpaceRouteSettings.cs" />
     <Compile Include="Little.cs;HotKey.cs;AddressLauncher.Windows.cs" />
     <Compile Include="AtRest.Windows.cs" />
+    <Compile Include="GroupWindow.Windows.cs" />
     <Compile Include="SpaceSwipe.cs" />
     <Compile Include="BlockedPopups.Views.cs" />
     <Compile Include="WebsitePopup.cs" />
@@ -54,6 +55,8 @@
     <Compile Include="../DevToolsFull/DeveloperNetworkMessages.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperDebugger.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesTabs.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperCommandMenu.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperShortcutBindings.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperNetworkPayload.Windows.cs" />
     <Compile Include="SettingsIndex.cs;SettingsIndex.generated.cs;Profiles.cs" />
     <Compile Include="Twins.Windows.cs;LivePages.cs;Proxy.Windows.cs;ExtensionSiteAccess.Windows.cs;SearchRequests.Windows.cs" />

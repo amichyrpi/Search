@@ -15,6 +15,7 @@
     <Compile Include="../DevToolsFull/DeveloperNetworkMessages.cs" />
     <Compile Include="../DevToolsFull/DeveloperDebugger.cs;../DevToolsFull/DeveloperSourcesSearch.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesQuickOpen.cs;../DevToolsFull/DeveloperSourcesFormatting.cs;../DevToolsFull/DeveloperSourcesGrouping.cs" />
+    <Compile Include="../DevToolsFull/DeveloperShortcutBindings.cs" />
     <Compile Include="../DevToolsFull/DeveloperNetworkPayload.cs" />
     <Compile Include="../DevToolsFull/DeveloperToolsSessionTypes.cs;../DevToolsFull/DeveloperNetworkTools.cs;../DevToolsFull/DeveloperNetworkDetails.cs;../DevToolsFull/DeveloperNetworkCookies.cs;../DevToolsFull/DeveloperNetworkFilter.cs;../DevToolsFull/DeveloperNetworkColumns.cs;../DevToolsFull/DeveloperNetworkTiming.cs;../DevToolsFull/DeveloperNetworkList.cs;../DevToolsFull/DeveloperNetworkResponse.cs;../DevToolsFull/DeveloperNetworkFormats.cs" />
     <Compile Include="MenuBarOverPage.cs;Typing.cs;StrongPasswords.cs;Updater.cs;LocalAutomation.cs" />
@@ -29,7 +30,7 @@
     <Compile Include="ExtensionPopup.cs;ExtensionPopup.generated.cs" />
     <Compile Include="ExtensionPins.cs;Fold.generated.cs" />
     <Compile Include="Fold.constants.cs" />
-    <Compile Include="Side.generated.cs;SideIcons.generated.cs" />
+    <Compile Include="Side.generated.cs;SideIcons.generated.cs;GroupWindow.cs" />
     <Compile Include="Browser.TabActions.cs;ClosedWindows.cs;ProfileRemoval.cs;Profiles.Stored.cs" />
     <Compile Include="HistoryExport.cs;HistoryPick.cs;History.generated.cs" />
     <Compile Include="Player.cs;Player.generated.cs;Spotify.cs" />

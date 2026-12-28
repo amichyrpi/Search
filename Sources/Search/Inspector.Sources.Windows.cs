@@ -18,6 +18,23 @@ internal sealed partial class InspectorView
     private readonly TreeView sourceTree = new();
     private readonly ListBox sourceResults = new() { Visibility = Visibility.Collapsed };
     private readonly TextBox sourceQuery = new();
+    private readonly DockPanel sourceSearchBar = new();
+    private readonly Grid sourceNavigator = new();
+    private GridLength? navigatorWidth;
+
+    private void ToggleSourceNavigator()
+    {
+        var split = (Grid)sourceNavigator.Parent;
+        var column = split.ColumnDefinitions[0];
+        var hide = navigatorWidth == null;
+        var next = navigatorWidth ?? new GridLength(0);
+        navigatorWidth = hide ? column.Width : null;
+        column.MinWidth = hide ? 0 : 72;
+        column.Width = next;
+        split.ColumnDefinitions[1].Width = new GridLength(hide ? 0 : 4);
+        sourceNavigator.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
+        if (hide) sourceText.Focus();
+    }
     private readonly CheckBox sourceSearchAll = Design.Tick("All files", false);
     private readonly CheckBox sourceMatchCase = Design.Tick("Aa", false);
     private readonly CheckBox sourceRegex = Design.Tick(".*", false);
@@ -54,7 +71,7 @@ internal sealed partial class InspectorView
             FindSource(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? InspectorFind.Previous : InspectorFind.Next);
         };
         AutomationProperties.SetAutomationId(sourceSearchStatus, "WebInspectorSourcesSearchStatus");
-        var actions = new DockPanel();
+        var actions = sourceSearchBar;
         var refreshFiles = Design.Button(Design.Icon("\uE72C"), "Refresh page resources", () => _ = RefreshSources());
         var previous = Design.Button(Design.Icon("\uE70E"), "Previous match", () => FindSource(InspectorFind.Previous));
         var next = Design.Button(Design.Icon("\uE70D"), "Next match", () => FindSource(InspectorFind.Next));
@@ -108,11 +125,13 @@ internal sealed partial class InspectorView
         {
             if (sourceResults.SelectedItem is SourceMatch match)
             {
+                if (SearchingDrawer) ShowTool(InspectorTool.Sources);
+                if (editingSnippet != null) CloseSnippet();
                 _ = OpenSource(match.File, match.Line.First.Offset, match.Line.First.Length);
                 SelectSourceItem(match.File);
             }
         };
-        var navigator = new Grid();
+        var navigator = sourceNavigator;
         navigator.Children.Add(sourceTree);
         navigator.Children.Add(sourceResults);
 
@@ -153,12 +172,12 @@ internal sealed partial class InspectorView
         split.Children.Add(splitter);
         split.Children.Add(viewer);
         BuildWatchPane(split);
-        sourcesPane.Children.Add(WithQuickOpen(split));
+        sourcesPane.Children.Add(WithSnippets(split));
         sourcesPane.IsVisibleChanged += (_, _) => ScheduleSourceRefresh();
         sourceRefresh.Tick += (_, _) =>
         {
             sourceRefresh.Stop();
-            if (sourcesPane.IsVisible) _ = RefreshSources();
+            if (sourcesPane.IsVisible || SearchingDrawer) _ = RefreshSources();
         };
     }
 
@@ -171,7 +190,7 @@ internal sealed partial class InspectorView
 
     private void ScheduleSourceRefresh()
     {
-        if (sourcesPane.IsVisible && !sourceRefresh.IsEnabled) sourceRefresh.Start();
+        if ((sourcesPane.IsVisible || SearchingDrawer) && !sourceRefresh.IsEnabled) sourceRefresh.Start();
     }
 
     private void FocusSources()
@@ -489,7 +508,7 @@ internal sealed partial class InspectorView
         sourceResults.ItemsSource = null;
         var all = sourceSearchAll.IsChecked == true;
         var showResults = all && sourceQuery.Text.Length > 0;
-        sourceTree.Visibility = showResults ? Visibility.Collapsed : Visibility.Visible;
+        sourceTree.Visibility = showResults && !SearchingDrawer ? Visibility.Collapsed : Visibility.Visible;
         sourceResults.Visibility = showResults ? Visibility.Visible : Visibility.Collapsed;
         if (all) SetSourceSearchStatus(showResults ? "Press Enter to search loaded files." : "");
         else FindInOpenSource(previous: false, fromStart: true);

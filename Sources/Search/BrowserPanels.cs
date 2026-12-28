@@ -70,15 +70,7 @@ internal sealed partial class BrowserWindow
     {
         if (kind == LibraryPage.Bookmarks) return BuildBookmarksPanel(dismiss);
         var panel = SidePanel();
-        var header = new DockPanel { Margin = new Thickness(9, 6, 8, 3) };
-        var close = Design.Button("×", "Close panel", dismiss);
-        DockPanel.SetDock(close, Dock.Right);
-        header.Children.Add(close);
-        var title = Design.Text(kind.ToString(), "Ink", 16);
-        title.FontWeight = FontWeights.SemiBold;
-        header.Children.Add(title);
-        DockPanel.SetDock(header, Dock.Top);
-        panel.Children.Add(header);
+        Design.LibraryHeader(panel, "History", dismiss);
         ShowHistoryPanel(panel);
         return panel;
     }
@@ -270,6 +262,11 @@ internal sealed partial class BrowserWindow
     {
         if ((peek ?? ActivePage) is not { Source: { } uri } target || uri.Scheme is not ("http" or "https")) return;
         DismissOverlay();
+        ShowCard(SiteCardContents(target, uri, () => anchor, trailing), anchor, 320, trailing: trailing, padding: 0);
+    }
+
+    private ScrollViewer SiteCardContents(TabPage target, Uri uri, Func<FrameworkElement?> anchor, bool trailing)
+    {
         var site = Site(target, uri);
         var panel = new StackPanel { Margin = new Thickness(0, 5, 0, 5), UseLayoutRounding = true };
         var host = uri.IdnHost.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.IdnHost[4..] : uri.IdnHost;
@@ -280,7 +277,7 @@ internal sealed partial class BrowserWindow
         url.Height = SiteCardMenu.RowHeight;
         panel.Children.Add(url);
         panel.Children.Add(SiteCardMenu.Command(target.Connection(uri).Title,
-            () => ShowConnection(target, uri, anchor, trailing), "›"));
+            () => ShowConnection(target, uri, anchor(), trailing), "›"));
         void Command(string title, Action invoke, string? id = null)
         {
             panel.Children.Add(SiteCardMenu.Command(title, () => Run(invoke), id is null ? "" : SiteCardShortcut(id)));
@@ -315,7 +312,7 @@ internal sealed partial class BrowserWindow
         panel.Children.Add(SiteCardMenu.Command("Site Permissions", () =>
         {
             if (!target.IsDisposed && target.Source == uri && target == (peek ?? ActivePage))
-                ShowSitePermissions(target, uri, anchor, trailing);
+                ShowSitePermissions(target, uri, anchor(), trailing);
         }, "›"));
         AddAutoplayChoice(panel, target, uri);
         AddFloatChoice(panel, target, uri);
@@ -340,7 +337,7 @@ internal sealed partial class BrowserWindow
         }
         var viewport = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         ChromeScrollbars.Use(viewport);
-        ShowCard(viewport, anchor, 320, trailing: trailing, padding: 0);
+        return viewport;
     }
 
     private string SiteCardShortcut(string id) =>

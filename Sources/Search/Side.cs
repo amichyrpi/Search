@@ -105,7 +105,6 @@ internal sealed partial class BrowserWindow
             {
                 grabbed = icons ? Metrics.narrowLine - SideBar.stripPull : sideWidth;
                 pointer = Mouse.GetPosition(this).X;
-                Mouse.OverrideCursor = Cursors.SizeWE;
             };
             grip.DragDelta += (_, _) =>
             {
@@ -114,7 +113,6 @@ internal sealed partial class BrowserWindow
             };
             grip.DragCompleted += (_, args) =>
             {
-                Mouse.OverrideCursor = null;
                 if (!args.Canceled && draggingWidth.HasValue) Prefs.HoldSidebar(draggingWidth.Value);
                 FinishColumnResize();
             };
@@ -252,15 +250,52 @@ internal sealed partial class BrowserWindow
         if (!closed && Prefs.Layout == TabLayout.Sidebar) DrawChrome();
     }
 
+    // Thumb captures the mouse during a pull. Keep the cursor scoped to that
+    // capture so releasing outside the window never clears a page's own cursor.
+    internal sealed class ColumnEdge : Thumb
+    {
+        internal Action<bool>? LightChanged { get; set; }
+        internal bool Lit { get; private set; }
+
+        internal ColumnEdge()
+        {
+            Cursor = Cursors.SizeWE;
+            MouseEnter += (_, _) => SetLit(true);
+            MouseLeave += (_, _) => SetLit(IsDragging && IsMouseCaptured);
+            DragStarted += (_, _) => SetLit(true);
+            DragCompleted += (_, _) => Release();
+            LostMouseCapture += (_, _) => Release();
+            IsVisibleChanged += (_, _) => { if (!IsVisible) SetLit(false); };
+            Unloaded += (_, _) => SetLit(false);
+        }
+
+        private void Release()
+        {
+            Resync(Mouse.GetPosition(this));
+            Mouse.UpdateCursor();
+        }
+
+        internal void Resync(Point local, bool held = false) =>
+            SetLit(held || new Rect(RenderSize).Contains(local));
+
+        private void SetLit(bool value)
+        {
+            value &= IsVisible && IsLoaded;
+            if (value == Lit) return;
+            Lit = value;
+            LightChanged?.Invoke(value);
+        }
+    }
+
     private Thumb MakeColumnEdge(bool left, bool cards)
     {
         // In card mode the last eight points of the column form the gutter.
         // Without the gutter the same hit area reaches eight points over the page.
         var start = cards ? 12 : 4;
-        var grip = new Thumb
+        var grip = new ColumnEdge
         {
             Width = 12, Margin = new Thickness(left ? -start : start - 12, 0, left ? start - 12 : -start, 0),
-            Cursor = Cursors.SizeWE, Focusable = false
+            Focusable = false
         };
         AutomationProperties.SetAutomationId(grip, "ColumnEdge");
         AutomationProperties.SetName(grip, "Resize sidebar");
@@ -276,10 +311,7 @@ internal sealed partial class BrowserWindow
         pill.SetResourceReference(Border.BackgroundProperty, "Muted");
         surface.AppendChild(pill);
         grip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = surface };
-        grip.MouseEnter += (_, _) => Light(true);
-        grip.MouseLeave += (_, _) => Light(grip.IsDragging);
-        grip.DragStarted += (_, _) => Light(true);
-        grip.DragCompleted += (_, _) => Light(grip.IsMouseOver);
+        grip.LightChanged = Light;
         return grip;
 
         void Light(bool lit)
@@ -1009,6 +1041,7 @@ internal sealed partial class BrowserWindow
         }
 
         var renderedGroups = new HashSet<Guid>();
+        var windowedGroups = new List<GroupRows>();
         var addAtTop = !horizontal && Prefs.NewTabPosition == NewTabPlacement.Top;
         var newTabSlot = -1;
         var rows = tabs.Except(pinned).Except(listed).OrderByDescending(tab => tab.Pinned)
@@ -1124,6 +1157,12 @@ internal sealed partial class BrowserWindow
         {
             if (horizontal) scroller.ScrollToHorizontalOffset(tabScroll);
             else scroller.ScrollToVerticalOffset(tabScroll);
+            foreach (var group in windowedGroups) group.Refresh(scroller);
+        };
+        if (windowedGroups.Count > 0) scroller.ScrollChanged += (_, args) =>
+        {
+            if (args.OriginalSource != scroller || scroller != tabScroller || !scroller.IsLoaded) return;
+            foreach (var group in windowedGroups) group.Refresh(scroller);
         };
         if (horizontal)
         {
@@ -1205,14 +1244,25 @@ internal sealed partial class BrowserWindow
                 return;
             }
             foreach (var child in childrenByGroup[group.Id]) AddGroup(child, depth + 1);
-            foreach (var member in tabsByGroup[group.Id])
+            var members = tabsByGroup[group.Id].ToArray();
+            if (!horizontal && !group.PinFolder && !OpeningIcons && members.Length > 10)
             {
-                if (AddSplitRow(list, member, group, depth)) continue;
+                var panel = new GroupRows(this, members, group, depth, SingleRow);
+                windowedGroups.Add(panel);
+                list.Children.Add(panel);
+            }
+            else foreach (var member in members)
+            {
+                if (!AddSplitRow(list, member, group, depth)) list.Children.Add(SingleRow(member));
+            }
+
+            FrameworkElement SingleRow(Tab member)
+            {
                 var row = MakeTabRow(member, compact: icons, pinned: false, inGroup: true);
                 if (!horizontal && !icons)
                     row.Margin = new Thickness(group.PinFolder ? (depth + 1) * PinFolderIndent : 14, 0,
                         !group.PinFolder && group.FolderColour is > 0 ? 4 : 0, Metrics.tabGap);
-                list.Children.Add(ArcColumn && group.PinFolder ? ArcFolderRow(row, depth + 1) : row);
+                return ArcColumn && group.PinFolder ? ArcFolderRow(row, depth + 1) : row;
             }
             if (!horizontal && !icons && !group.PinFolder && Prefs.ShowGroupColourBelowTabs &&
                 group.FolderColour is > 0 && tabsByGroup[group.Id].Any() &&
@@ -1561,7 +1611,7 @@ internal sealed partial class BrowserWindow
             else
             {
                 if (tab != Active) Select(tab, false);
-                if (!Prefs.ClickKeepsName || !Prefs.AlwaysShowAddress || icons) FocusAddress(false);
+                if (!Prefs.ClickKeepsName || !Prefs.AlwaysShowAddress || icons) EditTabAddress(tab);
             }
             args.Handled = true;
         };

@@ -4,6 +4,39 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
+internal static class LiveRate
+{
+    // Keep a player that nudges its speed near 1x on the same playback path
+    // when it catches up. YouTube also returns to 1x after a hold for 2x.
+    // Allocate state only after the first such change, and only for that element.
+    internal const string Script = """
+        (() => {
+          const media = HTMLMediaElement.prototype;
+          const native = Object.getOwnPropertyDescriptor(media, 'playbackRate');
+          if (!native?.configurable || !native.get || !native.set) return;
+          const youtube = /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname);
+          const beside = 1.0001;
+          let nudged;
+          const speed = {
+            get playbackRate() {
+              const actual = native.get.call(this);
+              return nudged?.get(this) && Math.abs(actual - beside) < 1e-9 ? 1 : actual;
+            },
+            set playbackRate(value) {
+              const rate = +value;
+              const adjusted = rate === 1 && nudged?.has(this);
+              native.set.call(this, adjusted ? beside : rate);
+              if (nudged?.has(this) || (rate !== 1 && (youtube || Math.abs(rate - 1) <= 0.1)))
+                (nudged ??= new WeakMap()).set(this, adjusted);
+            }
+          };
+          Object.defineProperty(media, 'playbackRate', {
+            ...Object.getOwnPropertyDescriptor(speed, 'playbackRate'), enumerable: native.enumerable
+          });
+        })();
+        """;
+}
+
 internal sealed partial class TabPage
 {
     private sealed class MediaDocument(Func<string, Task<string>> Execute)
@@ -33,7 +66,7 @@ internal sealed partial class TabPage
     {
         using var stream = typeof(TabPage).Assembly.GetManifestResourceStream("Search.Windows.Assets.Player.js")!;
         using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
+        return LiveRate.Script + "\n" + reader.ReadToEnd();
     });
 
     private readonly Dictionary<CoreWebView2Frame, MediaDocument> mediaFrames = [];
@@ -43,7 +76,10 @@ internal sealed partial class TabPage
     private DateTimeOffset? lastHeard;
     private int playerRevision;
     private int mediaOrder;
-    private bool changingPlayer;
+    // Reserve the row immediately when pausing, but keep the previous
+    // transport action until every frame has acknowledged the command.
+    private bool? pausedBeforeCommand;
+    internal bool PausedForDisplay => pausedBeforeCommand ?? owner.Players.IsPaused(Tab.Id);
 
     private IEnumerable<MediaDocument> MediaDocuments() =>
         mainMedia is { } main ? mediaFrames.Values.Prepend(main) : mediaFrames.Values;
@@ -83,7 +119,7 @@ internal sealed partial class TabPage
     private void ClearMediaDocument(MediaDocument document)
     {
         if (!document.Reset() || disposed || IsPeek) return;
-        if (!changingPlayer && owner.Players.IsPaused(Tab.Id) && !MediaDocuments().Any(media => media.Held))
+        if (pausedBeforeCommand == null && owner.Players.IsPaused(Tab.Id) && !MediaDocuments().Any(media => media.Held))
         {
             owner.Players.PutAway(Tab.Id);
             owner.Players.Heard(Tab.Id, noisy);
@@ -147,7 +183,7 @@ internal sealed partial class TabPage
     {
         owner.ForgetFloatingVideo(this);
         playerRevision++;
-        changingPlayer = false;
+        pausedBeforeCommand = null;
         noisy = false;
         app.ForgetMediaKeys(this);
         Tab.PlayingAudio = false;
@@ -161,7 +197,7 @@ internal sealed partial class TabPage
     {
         if (!owner.Players.IsPaused(Tab.Id)) return;
         playerRevision++;
-        changingPlayer = false;
+        pausedBeforeCommand = null;
         owner.Players.PutAway(Tab.Id);
         foreach (var media in MediaDocuments().Where(media => media.Held))
         {
@@ -171,20 +207,22 @@ internal sealed partial class TabPage
         owner.RefreshPlayers();
     }
 
-    internal async Task TogglePlayer()
+    internal async Task TogglePlayer(bool resume)
     {
-        if (disposed || changingPlayer || !app.Prefs.ShowsPlayer || Core is not { IsSuspended: false }) return;
+        if (disposed || pausedBeforeCommand != null || !app.Prefs.ShowsPlayer || Core is not { IsSuspended: false }) return;
         // A detached frame can otherwise stall the whole tab's pause while
         // WebView2 waits for an answer from a document that no longer exists.
         PruneMediaFrames();
-        var resume = owner.Players.IsPaused(Tab.Id);
-        if (!resume && !noisy) return;
-        changingPlayer = true;
+        if (resume != owner.Players.IsPaused(Tab.Id)) return;
+        var primary = CurrentPlayer();
+        // WebView2 can report silence just before a visible Pause click.
+        // The frame's Media Session can still be playing and accept Pause.
+        if (!resume && !noisy && primary?.Snapshot?.Playing != true) return;
+        pausedBeforeCommand = resume;
         var request = ++playerRevision;
         if (!resume) owner.Players.Pause(Tab.Id);
         try
         {
-            var primary = CurrentPlayer();
             var results = await Task.WhenAll(MediaDocuments().Where(media => !resume || media.Held).Select(async media =>
             {
                 var revision = media.Revision;
@@ -207,17 +245,20 @@ internal sealed partial class TabPage
                 owner.Players.Heard(Tab.Id, true);
                 owner.Players.Pause(Tab.Id);
             }
-            owner.RefreshPlayers();
         }
         finally
         {
-            if (request == playerRevision) changingPlayer = false;
+            if (request == playerRevision)
+            {
+                pausedBeforeCommand = null;
+                owner.RefreshPlayers();
+            }
         }
     }
 
     internal async Task StepPlayer(bool next)
     {
-        if (disposed || changingPlayer || !app.Prefs.ShowsPlayer || Core is not { IsSuspended: false } ||
+        if (disposed || pausedBeforeCommand != null || !app.Prefs.ShowsPlayer || Core is not { IsSuspended: false } ||
             CurrentPlayer() is not { Snapshot: { } state } media || !(next ? state.Next : state.Previous)) return;
         var action = next ? "nexttrack" : "previoustrack";
         await RunMediaScript(media.Run, PlayerCommand(action, media));

@@ -16,9 +16,8 @@ internal sealed partial class InspectorView
     private readonly List<OpenFile> openFiles = [];
     private readonly StackPanel sourceTabs = new() { Orientation = Orientation.Horizontal };
     private readonly TextBox quickInput = new();
-    private readonly ListBox quickList = new() { MaxHeight = 210 };
-    private readonly DockPanel quickBox = new() { Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Top,
-        MaxWidth = 580, Margin = new Thickness(6, 0, 6, 6) };
+    private readonly ListBox quickList = new() { MaxHeight = 288 };
+    private readonly DockPanel quickBox = new() { Visibility = Visibility.Collapsed };
     private Button prettyButton = null!;
     private DeveloperSourcesFormatting? formattedSource;
     private OpenFile? currentFile;
@@ -48,12 +47,42 @@ internal sealed partial class InspectorView
     {
         var layer = new Grid();
         layer.Children.Add(content);
-        layer.Children.Add(quickBox);
-        Design.Use(quickBox, Panel.BackgroundProperty, "Ground");
-        SetEntry(quickInput, "WebInspectorQuickInput", "File, file:line:column, :line or @symbol");
-        DockPanel.SetDock(quickInput, Dock.Top);
-        quickBox.Children.Add(quickInput);
+        var backdrop = new Grid { Background = Brushes.Transparent };
+        backdrop.SetBinding(VisibilityProperty, new System.Windows.Data.Binding(nameof(Visibility)) { Source = quickBox });
+        backdrop.MouseLeftButtonDown += (_, args) =>
+        {
+            if (args.OriginalSource != backdrop) return;
+            args.Handled = true;
+            QuickKey(Key.Escape);
+        };
+        var card = new Border
+        {
+            Child = quickBox, CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Top, MaxWidth = 560, Margin = new Thickness(12, 6, 12, 6),
+            Padding = new Thickness(4)
+        };
+        Design.Use(card, Border.BackgroundProperty, "Ground");
+        Design.Use(card, Border.BorderBrushProperty, "Hairline");
+        backdrop.Children.Add(card);
+        layer.Children.Add(backdrop);
+        SetEntry(quickInput, "WebInspectorQuickInput", "Open file, > command, ! snippet, : line, @ symbol or ? help");
+        var inputRow = new Grid();
+        inputRow.Children.Add(quickInput);
+        inputRow.Children.Add(Design.Placeholder(quickInput, "Search files or type ? for help"));
+        DockPanel.SetDock(inputRow, Dock.Top);
+        quickBox.Children.Add(inputRow);
         StyleList(quickList, "WebInspectorQuickResults", "Quick open results");
+        var line = new FrameworkElementFactory(typeof(StackPanel));
+        line.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        foreach (var field in new[] { nameof(SourceChoice.Category), nameof(SourceChoice.Label), nameof(SourceChoice.Shortcut) })
+        {
+            var label = new FrameworkElementFactory(typeof(TextBlock));
+            label.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(field));
+            label.SetValue(MarginProperty, new Thickness(3, 2, 5, 2));
+            if (field != nameof(SourceChoice.Label)) label.SetValue(OpacityProperty, 0.72);
+            line.AppendChild(label);
+        }
+        quickList.ItemTemplate = new DataTemplate { VisualTree = line };
         quickBox.Children.Add(quickList);
         quickInput.TextChanged += (_, _) => RefreshQuickOpen();
         quickBox.PreviewKeyDown += (_, args) =>
@@ -109,6 +138,7 @@ internal sealed partial class InspectorView
 
     private void ShowQuickOpen(string prefix)
     {
+        if (sourceFiles.Length == 0) _ = RefreshSources();
         quickBox.Visibility = Visibility.Visible;
         if (quickInput.Text == prefix) RefreshQuickOpen();
         else quickInput.Text = prefix;
@@ -116,7 +146,8 @@ internal sealed partial class InspectorView
         quickInput.CaretIndex = prefix.Length;
     }
 
-    private sealed record SourceChoice(string Label, SourceFile? File = null, int? Line = null, int? Column = null, int? Offset = null)
+    private sealed record SourceChoice(string Label, SourceFile? File = null, int? Line = null, int? Column = null,
+        int? Offset = null, Action? Run = null, string Category = "", string Shortcut = "")
     {
         public override string ToString() => Label;
     }
@@ -124,12 +155,28 @@ internal sealed partial class InspectorView
     private void RefreshQuickOpen()
     {
         if (quickBox.Visibility != Visibility.Visible) return;
-        var query = quickInput.Text.Trim();
+        var query = quickInput.Text;
         IEnumerable<SourceChoice> rows;
-        if (query.StartsWith(':'))
+        if (query.StartsWith('?'))
+        {
+            rows = new[] { ("Open file", ""), ("Run command", ">"), ("Run snippet", "!"),
+                ("Go to line", ":"), ("Go to symbol", "@") }.Select(mode =>
+                    new SourceChoice(mode.Item1, Run: () => ShowQuickOpen(mode.Item2),
+                        Category: mode.Item2 == "" ? "…" : mode.Item2));
+        }
+        else if (query.StartsWith('>')) rows = Filter(CommandRows(), query[1..].Trim());
+        else if (query.StartsWith('!'))
+        {
+            rows = snippets.Items.Count == 0 ? [new SourceChoice("No snippets yet. Choose Create new snippet in Run command.")] :
+                Filter(snippets.Items.Select(item => new SourceChoice(item.Name, Run: () => RunSnippet(item),
+                    Category: "Snippet")), query[1..].Trim());
+        }
+        else if ((query.StartsWith(':') || query.StartsWith('@')) && selectedSource == null)
+            rows = [new SourceChoice("No file is open")];
+        else if (query.StartsWith(':'))
         {
             var pieces = query[1..].Split(':');
-            var count = Math.Max(1, sourceText.LineCount);
+            var count = 1 + sourceText.Text.Count(character => character == '\n');
             var col = pieces.Length > 1 && int.TryParse(pieces[1], out var column) ? Math.Max(1, column) : 1;
             var line = int.TryParse(pieces[0], out var n) ? Math.Clamp(n, 1, count) : 0;
             rows = line == 0 ? [new SourceChoice($"Enter a line from 1 to {count}.")] :
@@ -142,23 +189,27 @@ internal sealed partial class InspectorView
                 outlineText = sourceText.Text;
                 outline = DeveloperSourcesQuickOpen.Outline(outlineText, selectedSource?.Language ?? "");
             }
-            var search = query[1..];
-            rows = outline.Select(symbol => (symbol, score: DeveloperSourcesQuickOpen.Score(search, symbol.Name)))
-                .Where(item => item.score != null).OrderByDescending(item => item.score)
-                .Select(item => new SourceChoice(item.symbol.Name, Offset: item.symbol.Offset));
+            rows = outline.Count == 0 ? [new SourceChoice("No symbols in this file")] :
+                Filter(outline.Select(symbol => new SourceChoice(symbol.Name, Offset: symbol.Offset)), query[1..].Trim());
         }
         else
         {
-            var location = DeveloperSourcesQuickOpen.Location(query);
-            rows = AllSources.Select(file => (file, score: DeveloperSourcesQuickOpen.Score(location.Name, SourceName(file.Url)) ??
+            var location = DeveloperSourcesQuickOpen.Location(query.Trim());
+            rows = AllSources.Select(file => (choice: new SourceChoice(SourceName(file.Url) + "   " + file.Url,
+                    file, location.Line, location.Column), score: DeveloperSourcesQuickOpen.Score(location.Name, SourceName(file.Url)) ??
                     DeveloperSourcesQuickOpen.Score(location.Name, file.Url) / 2))
+                .Concat(snippets.Items.Select(item => (choice: new SourceChoice(item.Name, Run: () => EditSnippet(item), Category: "Snippets"),
+                    score: DeveloperSourcesQuickOpen.Score(location.Name, item.Name))))
                 .Where(item => item.score != null).OrderByDescending(item => item.score)
-                .Select(item => new SourceChoice(SourceName(item.file.Url) + "   " + item.file.Url,
-                    item.file, location.Line, location.Column));
+                .Select(item => item.choice);
         }
         quickList.ItemsSource = rows.Take(500).DefaultIfEmpty(new SourceChoice("No results found")).ToArray();
         quickList.SelectedIndex = 0;
         quickList.ScrollIntoView(quickList.SelectedItem);
+
+        static IEnumerable<SourceChoice> Filter(IEnumerable<SourceChoice> items, string term) =>
+            items.Select(item => (item, score: DeveloperSourcesQuickOpen.Score(term, item.Label)))
+                .Where(pair => pair.score != null).OrderByDescending(pair => pair.score).Select(pair => pair.item);
     }
 
     private void QuickKey(Key key)
@@ -171,12 +222,21 @@ internal sealed partial class InspectorView
             return;
         }
         var choice = quickList.SelectedItem as SourceChoice;
+        if (key == Key.Enter && choice is { Run: null, File: null, Offset: null }) return;
         quickBox.Visibility = Visibility.Collapsed;
         quickList.ItemsSource = null;
         outlineText = null;
         outline = [];
+        if (key != Key.Enter || choice is null) { FocusTool(); return; }
+        if (choice.Run != null)
+        {
+            choice.Run();
+            if (!IsKeyboardFocusWithin && !quickBox.IsVisible) FocusTool();
+            return;
+        }
+        ShowTool(InspectorTool.Sources);
+        if (editingSnippet != null) CloseSnippet();
         sourceText.Focus();
-        if (key != Key.Enter || choice is null) return;
         if (choice.File is { } file) _ = OpenAtLocation(file, choice.Line, choice.Column);
         else if (choice.Offset is int offset && offset <= sourceText.Text.Length) RevealSourceMatch(offset, 0);
     }

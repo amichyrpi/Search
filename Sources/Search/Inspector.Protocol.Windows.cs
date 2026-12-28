@@ -13,6 +13,21 @@ internal sealed partial class TabPage
         Source is { Scheme: "http" or "https" or "file" };
 
     internal bool CanUseInspector => owner.CanInspectPage(this);
+    internal DeveloperSnippets InspectorSnippets() => Tab.Private ? new() :
+        app.Library(Profile).InspectorSnippets ??= new();
+
+    internal void RememberInspectorSnippets()
+    {
+        if (!Tab.Private) app.Dirty();
+    }
+
+    internal void RememberInspectorZoom(double value)
+    {
+        if (Tab.Private) return;
+        app.Prefs.InspectorZoom = value;
+        app.Dirty();
+    }
+
     internal string[] InspectorWatches => DeveloperDebugger.LoadWatches(app.Prefs, Tab.Private);
     internal bool GroupSourcesByAuthored
     {
@@ -217,15 +232,17 @@ internal sealed partial class InspectorView
         foreach (var name in DeveloperNetworkLog.Events)
             Subscribe(name, message =>
             {
-                if (networkLog.Apply(name, message)) RefreshNetworkSoon();
+                if (recordNetwork && networkLog.Apply(name, message)) RefreshNetworkSoon();
             });
         Subscribe("Page.domContentEventFired", message =>
         {
+            if (!recordNetwork) return;
             domMark = message.GetProperty("timestamp").GetDouble();
             RefreshNetworkSoon();
         });
         Subscribe("Page.loadEventFired", message =>
         {
+            if (!recordNetwork) return;
             loadMark = message.GetProperty("timestamp").GetDouble();
             RefreshNetworkSoon();
         });
@@ -233,6 +250,7 @@ internal sealed partial class InspectorView
         Subscribe("Page.frameNavigated", message =>
         {
             RefreshNetworkFrames();
+            if (!recordNetwork) return;
             if (!message.TryGetProperty("frame", out var frame) || frame.TryGetProperty("parentId", out _) ||
                 !frame.TryGetProperty("loaderId", out var id) || id.GetString() is not { Length: > 0 } loader) return;
             // The new document request can arrive before this commit event.
@@ -333,7 +351,7 @@ internal sealed partial class InspectorView
         revealed = null;
         detailsRevision++;
         ResetElementDetails();
-        messages.Clear();
+        if (!preserveConsole) messages.Clear();
         prompt.Clear();
         historyCursor.Reset();
     }

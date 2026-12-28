@@ -88,7 +88,7 @@ internal sealed partial class BrowserWindow
         var column = new DownloadsPanel(app, this, CurrentProfile, () =>
         {
             if (Active is { Url: Address.Downloads } active) CloseTab(active, single: true);
-        }, fullPage: true) { Margin = new Thickness(0, 35, 0, 0) };
+        }, fullPage: true);
         var page = new Grid();
         Design.Use(page, Panel.BackgroundProperty, "Ground");
         page.Children.Add(column);

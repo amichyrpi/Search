@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$ScratchRoot,
     [switch]$NativeDrag,
-    [ValidateSet('Bookmarks','Downloads','TabDrag')][string]$Suite = 'Bookmarks'
+    [ValidateSet('Bookmarks','Downloads','TabDrag','Library','HomeFocus')][string]$Suite = 'Bookmarks'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,6 +37,8 @@ $testEnvironment = @{
     DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
     LOCALAPPDATA = $local
     APPDATA = $roaming
+    SEARCH_SMOKE_HOME_FOCUS = if ($Suite -eq 'HomeFocus') { '1' } else { $null }
+    SEARCH_SMOKE_LIBRARY = if ($Suite -eq 'Library') { '1' } else { $null }
     SEARCH_SMOKE_BOOKMARKS = if ($Suite -eq 'Bookmarks') { '1' } else { $null }
     SEARCH_SMOKE_DOWNLOADS = if ($Suite -eq 'Downloads') { '1' } else { $null }
     SEARCH_SMOKE_DOWNLOAD_DIALOGS = if ($Suite -eq 'Downloads') { '1' } else { $null }

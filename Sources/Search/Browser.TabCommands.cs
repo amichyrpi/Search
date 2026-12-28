@@ -254,7 +254,19 @@ internal sealed partial class BrowserWindow
             if (closed || ticket != tabClickTicket || Active != tab || overlay.Visibility == Visibility.Visible ||
                 !IsActive || nameEditor != null) return;
         }
-        FocusAddress(icons || Prefs.FloatingAddressOnClick);
+        EditTabAddress(tab);
+    }
+
+    private void EditTabAddress(Tab tab)
+    {
+        if (tab != Active || tab.Url == Address.Blank || Address.IsInternal(tab.Url) ||
+            peek != null || RenameRow(tab) is not { IsLoaded: true, ActualWidth: >= 60 } row)
+        {
+            FocusAddress(true);
+            return;
+        }
+        addressFloating = false;
+        OpenAddressBox("Search or enter an address", FieldAddress(), tabRow: row);
     }
 
     internal Button? VisibleTabButton(Tab tab) =>

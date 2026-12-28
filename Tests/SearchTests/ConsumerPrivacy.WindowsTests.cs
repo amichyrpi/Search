@@ -458,9 +458,13 @@ internal static partial class SmokeTest
             async Task CheckCleanLinkMenu(TabPage checkedPage)
             {
                 var menu = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var copied = new TaskCompletionSource<DataObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+                window.WriteAddressClipboard = data => copied.TrySetResult(data);
                 var core = checkedPage.Core!;
                 EventHandler<CoreWebView2ContextMenuRequestedEventArgs> requested = (_, args) =>
                 {
+                    if (args.MenuItems.FirstOrDefault(item => item.Label == "Copy Clean Link") is { } command)
+                        args.SelectedCommandId = command.CommandId;
                     args.Handled = true;
                     menu.TrySetResult(args.MenuItems.Select(item => item.Label).ToArray());
                 };
@@ -470,6 +474,10 @@ internal static partial class SmokeTest
                     await ClickPrivacyLink(checkedPage, "right");
                     var entries = await menu.Task.WaitAsync(token);
                     Check(entries.Contains("Copy Clean Link"), "A page link offers Copy Clean Link in WebView2's own menu.");
+                    var data = await copied.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+                    var bytes = Encoding.Unicode.GetBytes(origin + "/privacy-link?keep=1&si=share#section\0");
+                    Check(ReadFormat(data, DataFormats.UnicodeText, -1, bytes.Length).SequenceEqual(bytes),
+                        "The native command copies the clicked link as exact UTF-16 bytes to a private OLE object.");
                 }
                 finally { core.ContextMenuRequested -= requested; }
             }

@@ -23,6 +23,7 @@ internal static partial class SmokeTest
             var music = window.OpenTab(baseUrl + "/regular");
             var page = window.GetPage(music);
             await WaitFor(page, "/regular", token);
+            await ExerciseLiveRate(page, token);
             // Real media elements and transport through WebView2. A silent canvas stream
             // keeps the fixture independent of installed sound devices or protected media.
             await page.Execute("""
@@ -100,6 +101,7 @@ internal static partial class SmokeTest
             Check(window.Active == music && ButtonFor("Pause ") == null,
                 "The player takes you back to its page and removes the redundant row.");
             await ExerciseEmbeddedPlayer(window, page, other, token);
+            await ExerciseTabListening(window, baseUrl, token);
             // Supply test metadata through the application model. Test windows do not
             // subscribe to or control any real media session on the host computer.
             var spotify = app.Spotify.Player;
@@ -242,9 +244,25 @@ internal static partial class SmokeTest
                 await Has("Previous track in " + nextLabel);
                 Invoke(window, "Previous track in " + nextLabel);
                 await Has("Pause " + label);
+                // Automation dispatches Click asynchronously. Observe the actual
+                // click after the transport handler starts its WebView2 requests.
+                var waiting = false;
+                Find("Pause " + label)!.Click += (_, _) => waiting = !page.PausedForDisplay;
                 Invoke(window, "Pause " + label);
                 await MediaPaused(true);
                 tab.PlayingAudio = false;
+                await Has("Play " + label);
+                Check(waiting && page.PausedForDisplay,
+                    "The row waits for the pause acknowledgements before offering Play.");
+                Invoke(window, "Play " + label);
+                await MediaPaused(false);
+                tab.PlayingAudio = true;
+                await Has("Pause " + label);
+                // A WebView2 audibility event can precede a click already
+                // routed to the row while the session is still playing.
+                tab.PlayingAudio = false;
+                Invoke(window, "Pause " + label);
+                await MediaPaused(true);
                 await Has("Play " + label);
                 Invoke(window, "Play " + label);
                 await MediaPaused(false);

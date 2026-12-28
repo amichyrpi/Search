@@ -32,6 +32,30 @@ public sealed class ExtensionPagesTests
     }
 
     [Fact]
+    public void TabActionsUseTheirOwnTitleRouteAndEnabledStateWithoutChangingTheCatalog()
+    {
+        var entry = ExtensionEntry.Read("Quartz", """
+            {"action":{"default_title":"Violet","default_popup":"popup.html"},
+             "side_panel":{"default_path":"panel.html"}}
+            """);
+        var entries = new Dictionary<string, ExtensionEntry> { [Id] = entry };
+        var scoped = ExtensionAction.Read(Id, "Peridot", "17", "", panel: "alternate.html", openPanelOnClick: true)!;
+        Assert.True(entry.HasAction);
+        Assert.Equal("panel.html", entry.DefaultAction.Panel);
+        Assert.Same(entry, AddressCommands.Extensions("per", entries, actionFor: _ => scoped).Single().Value);
+        Assert.Empty(AddressCommands.Extensions("vio", entries, actionFor: _ => scoped));
+        Assert.Empty(AddressCommands.Extensions("per", entries, actionFor: _ => scoped with { Enabled = false }));
+        Assert.Empty(AddressCommands.Extensions("per", entries, actionFor: _ => scoped with { OpenPanelOnClick = false }));
+        Assert.Empty(AddressCommands.Extensions("per", entries));
+        Assert.Same(entry, AddressCommands.Extensions("vio", entries).Single().Value);
+        Assert.Null(entry.LiveAction);
+        Assert.Equal("popup.html", entry.ActionPopup);
+        Assert.Null(ExtensionAction.Read(Id, "Peridot", "", "", panel: "../bad.html"));
+        Assert.Null(ExtensionAction.Read(Id, "Peridot", "", "", panel: "https://example.test/"));
+        Assert.Null(ExtensionAction.Read(Id, "Peridot", "", "", panel: $"chrome-extension://{new string('a',32)}/other.html"));
+    }
+
+    [Fact]
     public void ExtensionPagesMustBelongToTheirOwnWebViewOrigin()
     {
         Assert.Equal($"chrome-extension://{Id}/ui/a.html?q=b#page", ExtensionEntry.Page(Id, "/ui/a.html?q=b#page")?.AbsoluteUri);

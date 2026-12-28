@@ -265,6 +265,7 @@ internal static partial class SmokeTest
             Invoke(window, "Downloads (Ctrl+Shift+J)");
             await LayoutDownloads();
             var downloadsTab = window.Active!;
+            CheckLibraryTabHeader(List(), "Downloads");
             Check(downloadsTab.Url == Address.Downloads && !window.HasFloatingDownloads && List().IsVisible,
                 "The sidebar button opens the Downloads tab after a switch from Floating.");
             Invoke(window, "Downloads (Ctrl+Shift+J)");

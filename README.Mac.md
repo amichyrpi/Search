@@ -7,9 +7,9 @@ A small, fast, quiet web browser for the Mac, by [Office Commun](https://officec
 
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
-| Swift application, build, and plugin files | 88 | 215 | 171 | 13 | 63.9% | 18.6% |
-| Swift regression and test support files | 281 | 116 | 128 | 8 | 75.6% | 53.5% |
-| All v1.0.30 Swift files | 369 | 331 | 299 | 21 | 70.1% | 36.9% |
+| Swift application, build, and plugin files | 89 | 228 | 157 | 13 | 66.9% | 18.8% |
+| Swift regression and test support files | 290 | 120 | 115 | 8 | 78.1% | 55.2% |
+| All v1.0.30 Swift files | 379 | 348 | 272 | 21 | 72.8% | 37.9% |
 | v1.0.30 Settings index | 257 | 25 | 0 | 9 | 100.0% | 91.1% |
 | User-facing features | 23 | 26 | 0 | 1 | 100.0% | 46.9% |
 

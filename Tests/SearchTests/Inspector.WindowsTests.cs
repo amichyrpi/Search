@@ -64,7 +64,9 @@ internal static partial class SmokeTest
         var savedDock = (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight);
         (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = (InspectorDock.Bottom, 485, 338);
         var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorTheme,
-            prefs.Look, prefs.FloatingNewTab);
+            prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts);
+        prefs.InspectorShortcuts = null;
+        prefs.InspectorZoom = 1;
         prefs.EnableDeveloperTools = true;
         prefs.InspectorChrome = false;
         prefs.InspectorTheme = Look.System;
@@ -274,6 +276,69 @@ internal static partial class SmokeTest
             Check(window.RunShortcut(Key.J, ModifierKeys.Control | ModifierKeys.Alt), "The Web Console shortcut is registered.");
             await Until(() => Element<TextBox>("WebInspectorPrompt") is not null, "The console did not open.");
             await Until(() => window.InspectorOwnsKeyboard, "The console did not receive keyboard focus.");
+            Check(window.RunShortcut(Key.P, ModifierKeys.Control | ModifierKeys.Shift) &&
+                Element<TextBox>("WebInspectorQuickInput") is { Text: ">", IsKeyboardFocusWithin: true },
+                "The focused dock takes the Run command shortcut ahead of the browser.");
+            Check(window.RunShortcut(Key.Escape, ModifierKeys.None), "Escape dismisses the command menu.");
+            await Until(() => Element<TextBox>("WebInspectorQuickInput") == null &&
+                Element<TextBox>("WebInspectorPrompt")?.IsKeyboardFocusWithin == true,
+                "Dismissing the menu restores focus to the console.");
+            Check(window.RunShortcut(Key.OemPlus, ModifierKeys.Control) && prefs.InspectorZoom == 1.1 &&
+                Math.Abs(inspector.ActualHeight - 278) <= 1, "The focused dock zooms independently of its outer bounds.");
+            Check(window.RunShortcut(Key.D0, ModifierKeys.Control) && prefs.InspectorZoom == 1,
+                "Reset zoom applies to the developer tools.");
+            void DockKey(Key key, ModifierKeys modifiers = ModifierKeys.None) =>
+                Check(window.RunShortcut(key, modifiers), $"The dock did not handle {modifiers} {key}.");
+            void ShortcutButton(string suffix)
+            {
+                var button = Element<Button>("WebInspector" + suffix) ??
+                    throw new InvalidOperationException("Missing DevTools key control " + suffix);
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            DockKey(Key.F1);
+            await Until(() => Element<ComboBox>("WebInspectorShortcutPreset")?.IsKeyboardFocusWithin == true,
+                "F1 opens shortcut settings in the dock.");
+            var preset = Element<ComboBox>("WebInspectorShortcutPreset")!;
+            ShortcutButton("Shortcut-CommandMenu");
+            DockKey(Key.G);
+            Check(inspector.RecordingShortcut && prefs.InspectorShortcuts == null, "Typed letters cannot become shortcuts.");
+            DockKey(Key.Escape);
+            Check(!inspector.RecordingShortcut && preset.IsVisible, "Escape stops recording and keeps settings open.");
+            ShortcutButton("Shortcut-CommandMenu");
+            DockKey(Key.F8);
+            Check(Element<TextBlock>("WebInspectorShortcutWarning-CommandMenu")?.Text.Contains("Pause or resume") == true,
+                "The edited key warns about a conflicting debugger shortcut.");
+            ShortcutButton("ShortcutReset-CommandMenu");
+            Check(prefs.InspectorShortcuts == null, "Resetting the last override removes the stored settings.");
+            ShortcutButton("Shortcut-CommandMenu");
+            DockKey(Key.F2);
+            Check(prefs.InspectorShortcuts?.Overridden(DeveloperShortcutAction.CommandMenu) == true,
+                "The chosen shortcut is saved.");
+            DockKey(Key.Escape);
+            await Until(() => !preset.IsVisible && Element<TextBox>("WebInspectorPrompt")?.IsKeyboardFocusWithin == true,
+                "Closing shortcut settings returns to the current panel.");
+            DockKey(Key.P, ModifierKeys.Control | ModifierKeys.Shift);
+            Check(Element<TextBox>("WebInspectorQuickInput") == null, "The original command shortcut no longer opens the menu.");
+            DockKey(Key.F2);
+            Check(Element<TextBox>("WebInspectorQuickInput")?.Text == ">", "The newly assigned key runs the command menu.");
+            DockKey(Key.Escape);
+            await Until(() => window.InspectorOwnsKeyboard, "The console did not regain focus.");
+            DockKey(Key.F1);
+            preset.SelectedIndex = 1;
+            Check(prefs.InspectorShortcuts is { Preset: DeveloperShortcutPreset.VisualStudioCode, Overrides.Count: 0 },
+                "The Visual Studio Code preset removes custom keys.");
+            DockKey(Key.Escape);
+            await Until(() => !preset.IsVisible && window.InspectorOwnsKeyboard, "The selected preset did not leave settings.");
+            DockKey(Key.F1);
+            Check(Element<TextBox>("WebInspectorQuickInput")?.Text == ">", "Visual Studio Code uses F1 for the command menu.");
+            DockKey(Key.Escape);
+            await Until(() => window.InspectorOwnsKeyboard, "The command menu did not release focus.");
+            DockKey(Key.OemComma, ModifierKeys.Control);
+            await Until(() => preset.IsVisible, "Ctrl+, opens settings in the Visual Studio Code preset.");
+            ShortcutButton("RestoreShortcuts");
+            Check(preset.SelectedIndex == 0 && prefs.InspectorShortcuts == null, "Restore default shortcuts resets the preset.");
+            DockKey(Key.Escape);
+            await Until(() => !preset.IsVisible && window.InspectorOwnsKeyboard, "The dock did not return to the console.");
             Check(window.RunShortcut(Key.F, ModifierKeys.Control) &&
                 Element<TextBox>("WebInspectorFilter")?.IsKeyboardFocusWithin == true,
                 "Find stays inside the focused inspector.");
@@ -419,7 +484,7 @@ internal static partial class SmokeTest
             window.Close();
             (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = savedDock;
             (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorTheme,
-                prefs.Look, prefs.FloatingNewTab) = saved;
+                prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts) = saved;
         }
     }
 }

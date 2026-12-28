@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace Search.Windows;
 
-internal sealed record AddressOffer(string Title, string Detail, Dictionary<string, string> Values);
+internal sealed record AddressOffer(string Id, string Title, string Detail, Dictionary<string, string> Values);
 
 internal sealed record SavedAddress
 {
@@ -56,7 +56,7 @@ internal sealed record SavedAddress
         if (title.Length == 0) return null;
         if (kind == "street-address") title = title.Replace("\n", ", ");
         var detail = new[] { Name, OneLine }.Where(value => value.Length > 0 && value != title).Append("Saved in Search");
-        return new AddressOffer(title, string.Join(" · ", detail),
+        return new AddressOffer("saved-" + Id.ToString("D"), title, string.Join(" · ", detail),
             fields.Where(field => field.Value.Length > 0).ToDictionary());
     }
 

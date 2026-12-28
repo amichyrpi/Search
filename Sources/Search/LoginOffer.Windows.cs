@@ -108,7 +108,8 @@ internal sealed partial class TabPage
                     var label = string.IsNullOrEmpty(account.UserName) ? account.AccountLabel : Address.Clean(account.UserName);
                     Task Choose() => ChooseOfferedLogin(target, store, account, id, typed);
                     return (label, "Fill " + label, (Func<Task>)Choose);
-                }), enableFilter: filter => { narrow = filter; filter(typed); });
+                }), enableFilter: filter => { narrow = filter; filter(typed); },
+                    accountNames: accounts.Select(account => account.UserName ?? "").ToArray());
             }
             catch (Exception error) when (SavedLoginUnavailable(error)) { DismissLoginOffer(); }
         };
@@ -138,7 +139,7 @@ internal sealed partial class TabPage
         {
             Task Select() => Choose(offer.Values);
             return (Address.Clean(offer.Title), "Fill saved address", (Func<Task>)Select);
-        }), offers.Select(offer => Address.Clean(offer.Detail)).ToArray());
+        }), offers);
         async Task Choose(Dictionary<string, string> values)
         {
             if (!Current()) return;
@@ -195,16 +196,25 @@ internal sealed partial class TabPage
         if (visible && args.Key == Key.Escape) args.Handled = true;
     }
 
+    // Field coordinates are local to the WebView, which already excludes
+    // the toolbar of a Little window and the other half of a split.
+    internal static (bool Up, double Room) AccountListRoom(double top, double bottom, double height)
+    {
+        const double least = 140, edge = 8, gap = 6;
+        var below = height - bottom - gap - edge;
+        var above = top - gap - edge;
+        var up = below < least && above > below;
+        return (up, Math.Max(least, up ? above : below));
+    }
+
     private void ShowLoginOffer(SavedLoginDocument target, double left, double top, double bottom, double width,
-        IEnumerable<(string Label, string Name, Func<Task> Choose)> choices, IReadOnlyList<string>? details = null,
-        Action<Action<string>>? enableFilter = null)
+        IEnumerable<(string Label, string Name, Func<Task> Choose)> choices, IReadOnlyList<AddressOffer>? addresses = null,
+        Action<Action<string>>? enableFilter = null, IReadOnlyList<string>? accountNames = null)
     {
         // Keep the entire picker, including account labels, outside the renderer.
         const double gap = 6, margin = 8;
-        var below = container.ActualHeight - bottom - gap - margin;
-        var above = top - gap - margin;
-        var up = below < 140 && above > below;
-        var available = up ? above : below;
+        var (up, available) = AccountListRoom(top, bottom, container.ActualHeight);
+        if (enableFilter == null) available = (up ? top : container.ActualHeight - bottom) - gap - margin;
         if (available < 64 || container.ActualWidth < 150) return;
         var rows = new StackPanel();
         var header = Design.Text(target.Site.Origin, "Muted", 11);
@@ -229,9 +239,9 @@ internal sealed partial class TabPage
             MaxHeight = available,
             Child = body
         };
-        menu.Tag = details != null;
+        menu.Tag = addresses != null;
         AutomationProperties.SetAutomationId(menu, "SavedLoginOffers");
-        if (enableFilter != null && owner.GlassActive && !SystemParameters.HighContrast)
+        if (enableFilter != null && owner.LoginOfferGlass && !popup)
         {
             // Keep the text legible even over a page of opposite brightness.
             var tint = ((Brush)owner.FindResource("Ground")).Clone();
@@ -246,15 +256,15 @@ internal sealed partial class TabPage
         }
         var fillRevision = app.Prefs.PasswordFillRevision;
         var all = new List<(string Label, Button Row)>();
-        var index = 0;
         foreach (var (text, name, choose) in choices)
         {
             var label = Design.Text(text, "Ink", 13);
             label.TextTrimming = TextTrimming.CharacterEllipsis;
             FrameworkElement content = label;
-            if (details != null)
+            var address = addresses?[all.Count];
+            if (address != null)
             {
-                var detail = Design.Text(details[index++], "Muted", 11);
+                var detail = Design.Text(Address.Clean(address.Detail), "Muted", 11);
                 detail.TextTrimming = TextTrimming.CharacterEllipsis;
                 content = new StackPanel { Children = { label, detail } };
             }
@@ -265,10 +275,11 @@ internal sealed partial class TabPage
                 if (fillRevision == app.Prefs.PasswordFillRevision)
                     await choose();
             });
+            if (address != null) AutomationProperties.SetAutomationId(button, address.Id);
             if (enableFilter != null) button.MinHeight = 32;
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
             button.Focusable = false;
-            all.Add((text, button));
+            all.Add((accountNames?[all.Count] ?? text, button));
             rows.Children.Add(button);
         }
         loginOffer = menu;
@@ -312,8 +323,8 @@ internal sealed partial class TabPage
             var collator = System.Globalization.CultureInfo.CurrentCulture.CompareInfo;
             const System.Globalization.CompareOptions compare = System.Globalization.CompareOptions.IgnoreCase |
                 System.Globalization.CompareOptions.IgnoreNonSpace;
-            visible = all.Select(item => (item.Row, At: collator.IndexOf(item.Label, query, compare)))
-                .Where(item => item.At >= 0).OrderByDescending(item => item.At == 0).Select(item => item.Row).ToList();
+            visible = all.Where(item => query.Length == 0 || collator.IsPrefix(item.Label, query, compare))
+                .Select(item => item.Row).ToList();
             rows.Children.Clear();
             foreach (var row in visible) rows.Children.Add(row);
             menu.Visibility = visible.Count == 0 ? Visibility.Collapsed : Visibility.Visible;

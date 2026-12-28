@@ -61,6 +61,40 @@ internal static partial class SmokeTest
             Check(window.CopyText() == origin + "/peek" && window.Active == first, "A peek supplies the address in front.");
             await KeyPress(Key.W);
             Check(window.CopyText() == first.Url && space.Tabs.Count == 2, "Ctrl+W closes the peek first.");
+            prefs.ClickKeepsName = prefs.ClickRenames = false;
+            var tabRow = Tile(first);
+            PlainInput(() => tabRow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+            await Idle(window, token);
+            Border? UnderTab(string id) => VisualChildren(window).OfType<Border>().SingleOrDefault(item =>
+                AutomationProperties.GetAutomationId(item) == id && item.IsVisible);
+            var field = UnderTab("TabAddressField");
+            Check(field != null && UnderTab("SiteCard") != null && !window.FloatingAddressVisible &&
+                Math.Abs(field.TranslatePoint(new Point(), tabRow).Y) < 1 &&
+                Math.Abs(field.ActualWidth - tabRow.ActualWidth) < 1,
+                "Clicking the active tab edits its address in place with site information below.");
+            var input = VisualChildren(field!).OfType<TextBox>().Single();
+            var original = input.Text;
+            input.Text = "needle";
+            await Idle(window, token);
+            input.Select(1, 3);
+            window.RefreshPreferences();
+            await Idle(window, token);
+            var replacement = Tile(first);
+            Check(replacement != tabRow && tabRow.Opacity == 1 && replacement.Opacity == 0 &&
+                  input.Text == "needle" && input.SelectionStart == 1 && input.SelectionLength == 3 &&
+                  UnderTab("TabAddressField") == field && Math.Abs(field!.TranslatePoint(new Point(), replacement).Y) < 1,
+                "Rebuilding the column preserves the anchored editor, draft, and selected text.");
+            var offers = UnderTab("TabAddressSuggestions");
+            Check(UnderTab("SiteCard") == null && offers != null && offers.ActualWidth is >= 320 and <= 460 &&
+                offers.TranslatePoint(new Point(), window).X >= 7 && window.AddressKey(Key.Down),
+                "Typing replaces the site card with a bounded suggestion list that takes arrow keys.");
+            input.Text = original;
+            await Idle(window, token);
+            Check(UnderTab("SiteCard") == null && UnderTab("TabAddressSuggestions") == null,
+                "Returning to the original text leaves the site card dismissed.");
+            await KeyPress(Key.Escape, ModifierKeys.None);
+            Check(!window.AddressEditorOpen && replacement.Opacity == 1 && replacement.IsHitTestVisible && first.Url == origin + "/first",
+                "Escape leaves the address and restores the original tab.");
             prefs.ClickKeepsName = true;
             PlainInput(() => Tile(first).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
             await Idle(window, token);

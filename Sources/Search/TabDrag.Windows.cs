@@ -154,7 +154,7 @@ internal sealed partial class BrowserWindow
         var space = browser.Space;
         if (activeTabDrag != null || !space.Tabs.Contains(tab)) return;
         HideHoverCards();
-        var canLeave = !tab.IsPin && !Transient && !little;
+        var canLeave = !tab.IsPin && !Transient && !little && !PrivateWindow;
         var cancelled = false;
         TabDropPoint? release = null;
         DragDropEffects effect;
@@ -180,7 +180,8 @@ internal sealed partial class BrowserWindow
                 if (!StillHere()) return;
                 var at = pointer();
                 var target = windowAt(at);
-                var transfers = canLeave && target != null && target != this && CanMoveDraggedTab(tab, target);
+                var transfers = canLeave && target != null && target != this &&
+                    AcceptsWindowMove(browser.WindowDragTabs(tab), target);
                 var insertion = target == this || transfers ? target?.TabInsertionAt(tab, at, transfers) : null;
                 preview.Move(at);
                 preview.ShowInsertion(insertion);
@@ -215,7 +216,7 @@ internal sealed partial class BrowserWindow
         if (!canLeave || cancelled || release is not { } drop || !StillHere()) return;
         var destination = windowAt(drop);
         if (destination != null && destination != this)
-            MoveDraggedTab(tab, destination, drop);
+            _ = MoveToExistingWindow(browser.WindowDragTabs(tab), destination, tab, drop);
         else if (effect == DragDropEffects.None && CanTearOffAt(tab, drop, destination))
             MoveToWindow(tab, drop);
     }
@@ -444,7 +445,7 @@ internal sealed partial class BrowserWindow
         Draw();
     }
 
-    private void AcceptMovedTabs(Tab[] tabs, Tab carried, int slot, Guid? group, bool fromDrag)
+    private void AcceptMovedTabs(Tab[] tabs, Tab carried, int slot, Guid? group, bool fromDrag, bool replaceBlank = false)
     {
         DismissOverlay();
         ReleaseFind();
@@ -456,8 +457,12 @@ internal sealed partial class BrowserWindow
             // Each arriving mirrored page is a new member of this window.
             if (fromDrag && MirrorsTabs) tab.TwinId = null;
         }
+        var blanks = replaceBlank ? browser.Space.Tabs.Where(tab => !tab.IsPin).ToArray() : [];
         browser.Space.Tabs.InsertRange(slot, tabs);
         browser.Select(carried);
+        if (blanks.Length > 0 && blanks.All(tab => tab.Url == Address.Blank && tab.Draft.Length == 0 && tab.Name == null &&
+            tab.GroupId == null && !web.ContainsKey(tab.Id) && !browser.Space.Splits.Any(split => split.Contains(tab.Id))))
+            foreach (var blank in blanks) browser.CloseOne(blank, remember: false);
         Draw();
         app.Dirty();
     }

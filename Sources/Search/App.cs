@@ -146,12 +146,7 @@ internal sealed partial class App : Application
                 browserArguments += " --no-proxy-server --host-resolver-rules=\"MAP retry.parity.test ~NOTFOUND\"";
             await ReloadPageScripts();
             environment = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(DataPath, "WebView2"),
-                options: new CoreWebView2EnvironmentOptions
-                {
-                    AreBrowserExtensionsEnabled = Prefs.Proxy?.IsEnabled != true,
-                    ExclusiveUserDataFolderAccess = Prefs.Proxy?.IsEnabled == true,
-                    AdditionalBrowserArguments = browserArguments
-                });
+                options: ProxyWindows.BrowserOptions(Prefs.Proxy, browserArguments));
             if (IsTest)
             {
                 await SmokeTest.Run(this);

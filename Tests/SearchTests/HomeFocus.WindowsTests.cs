@@ -61,6 +61,7 @@ internal static partial class SmokeTest
             Check(host.Active == blank && AddressEditor(host).IsKeyboardFocused,
                 "Launching with a restored blank tab focuses its field, even among other tabs.");
             host.CloseRequested();
+            await ExerciseOmniboxTransitions(origin, token, Launch, prefs);
             var session = new WindowSession { SpaceId = home.Id, Spaces = [home, away] };
             var window = host = Launch(session);
             var page = window.GetPage(first);

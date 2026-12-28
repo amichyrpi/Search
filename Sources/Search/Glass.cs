@@ -198,6 +198,7 @@ internal sealed partial class BrowserWindow
     private static readonly Brush LiquidEdge = GlassLight(new Point(.55, 1), 93, 16, 105);
     private static readonly Brush LiquidLight = GlassLight(new Point(.12, 1), 21, 0, 12);
 
+    internal bool LoginOfferGlass => GlassActive && !fullScreen && !little && !Transient && !SystemParameters.HighContrast;
     internal Brush LoginOfferEdge => Prefs.GlassStyle == GlassStyle.Liquid ? LiquidEdge : FrostedEdge;
 
     private static Brush GlassLight(Point end, byte top, byte middle, byte bottom)

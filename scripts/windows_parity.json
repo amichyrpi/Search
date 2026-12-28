@@ -457,8 +457,8 @@
       "Tests/HistoryRegression/LibraryTests.cs covers scheme, port, path and query variants, selective retitling and deletion, trailing slash migration, one-letter precedence, case-safe completion and credential removal. Full migration equivalence remains open."
     ],
     "Tests/SearchTests/CleanLinkTests.swift": [
-      "Partial",
-      "AddressTests.cs ports the release URL cases. Windows checks both Copy Address and Copy Clean Link at their command and menu entry points. System clipboard bytes remain unverified."
+      "Verified",
+      "AddressTests.cs covers ordered cleanup, share IDs and signed URLs. ConsumerPrivacy.WindowsTests.cs selects the native WebView2 menu item and verifies CF_UNICODETEXT bytes in a private OLE data object. AddressCommands.WindowsTests.cs exercises the copy command."
     ],
     "Tests/SearchTests/ShieldTests.swift": [
       "Partial",
@@ -938,7 +938,7 @@
     ],
     "Sources/Search/ExtensionPopup.swift": [
       "Partial",
-      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Live extension pages update popup routes, titles, badge text and enabled state. Per-tab overrides, closed-background changes and click-only actions remain."
+      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check route, title, enabled state, badge, path and pixel icons per tab, placement on both bars, Escape, resize, private isolation and side panel restoration. A click-only action shows a limitation message. Closed worker updates and onClicked dispatch remain."
     ],
     "Sources/Search/SidePanel.swift": [
       "Partial",
@@ -1698,7 +1698,7 @@
     ],
     "Sources/Search/Proxy.swift": [
       "Partial",
-      "Proxy.cs and Proxy.Windows.cs configure a manual HTTP or SOCKS5 proxy on restart and guard extension conflicts. PAC, private-only routing and proxy authentication remain."
+      "ProxyTests.cs and ProxyProfiles.WindowsTests.cs exercise validation, HTTP, CONNECT, SOCKS5, managed requests, actual regular and private startup routing and failure without direct fallback. Extension PAC is profile-scoped. Credentials and private-specific settings remain."
     ],
     "Sources/Search/ExtensionSiteAccess.swift": [
       "Partial",
@@ -1710,7 +1710,7 @@
     ],
     "Tests/SearchTests/ProxyTests.swift": [
       "Partial",
-      "ProxyTests.cs and Proxy.WindowsTests.cs cover validation, HTTP, CONNECT, SOCKS5 and failure without direct fallback. PAC, private routes and startup in a real proxy environment remain."
+      "ProxyTests.cs and ProxyProfiles.WindowsTests.cs exercise validation, HTTP, CONNECT, SOCKS5, managed requests, actual regular and private startup routing and failure without direct fallback. Extension PAC is profile-scoped. Credentials and private-specific settings remain."
     ],
     "Tests/SearchTests/ExtensionSiteAccessTests.swift": [
       "Partial",
@@ -2778,7 +2778,7 @@
     ],
     "Tests/SearchTests/AccountListRoomTests.swift": [
       "Partial",
-      "PasswordProof.WindowsTests.cs exercises long and short account lists, top and bottom placement and scrolling to the last row. Little window and glass appearance need separate checks."
+      "PasswordProof.WindowsTests.cs checks glass on and off, a solid Little-window list with page-relative field offset, a minimum 140-unit room, six-unit gaps, short and long lists, scrolling and top and bottom alignment. Windows passkey UI is separate."
     ],
     "Tests/SearchTests/ReduceAnimationsTests.swift": [
       "Partial",
@@ -2866,7 +2866,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourcesNavigator.swift": [
       "Partial",
-      "DeveloperSourcesTabs.Windows.cs and DeveloperSources.WindowsTests.cs cover neighbour selection, middle click, group closing, compact paths and position restoration. Editable overrides are missing."
+      "DeveloperSourcesTabs.Windows.cs and DeveloperSources.WindowsTests.cs cover neighbour selection, middle click, group closing, compact paths and position restoration. Editable overrides are missing. DeveloperCommandMenu.Windows.cs and DeveloperSources.WindowsTests.cs also cover quick-open filtering and snippets."
     ],
     "Sources/DevToolsFull/DeveloperSourceMaps.swift": [
       "Partial",
@@ -2883,6 +2883,114 @@
     "Tests/SearchTests/TabNavigationTests.swift": [
       "Verified",
       "TabNavigation.WindowsTests.cs checks WebView2-owned history state, modified clicks and swipes through both directions, cancellation before headers and a response arriving at release."
+    ],
+    "Tests/SearchTests/ResizeEdgeLetGoTests.swift": [
+      "Verified",
+      "ColumnDrag.WindowsTests.cs checks first entry, duplicate motion, a held pull and release away, hiding and removing the active grip, and preserving an unrelated text cursor. SideBar.WindowsTests.cs exercises the pill geometry for both sides in card and edge layouts."
+    ],
+    "Tests/SearchTests/ImageBackdropTests.swift": [
+      "Verified",
+      "ImageBackdrop.WindowsTests.cs checks a decoded image in WebView2, the exact rgb(28, 28, 30) root and body backgrounds, and that an HTML page containing a picture keeps its own background."
+    ],
+    "Tests/SearchTests/GroupWindowTests.swift": [
+      "Verified",
+      "GroupWindowTests.cs covers the four release group ranges, gaps, held rows and trailing space. GroupWindow.WindowsTests.cs exercises a 240-row group, active and split rows, viewport reversal and retained drag targets."
+    ],
+    "Tests/SearchTests/WindowMoveDraftTests.swift": [
+      "Verified",
+      "WindowMoveDraft.WindowsTests.cs covers a same-window refusal, destination closing during the draft probe, cancellation with the selection intact, confirmed reopen, clean cross-store drag and draft preservation for private and shared-store moves."
+    ],
+    "Sources/Search/LiveRate.swift": [
+      "Verified",
+      "Player.Windows.cs installs the release per-element catch-up rule in the existing player script. LiveRate.WindowsTests.cs compares page and native rates in separate WebView2 worlds, including subframes, external changes, invalid rates and temporary YouTube speed changes."
+    ],
+    "Sources/Search/ExtensionShims.swift": [
+      "Partial",
+      "WebView2 runs the extension APIs. ExtensionPopupSizingTests.cs checks that tab-specific extension actions update native buttons, the menu and address commands. Worker-only icon updates and click-only commands remain unavailable."
+    ],
+    "Sources/Search/ExtensionPAC.swift": [
+      "Partial",
+      "ProxyProfiles.WindowsTests.cs uses real WebView2 extension PAC to select a loopback proxy or DIRECT for a page and search suggestions. It checks other profiles, private isolation, mandatory failure and extension removal. Remote PAC restrictions, evaluation budgets, private opt-in and authentication differ."
+    ],
+    "Tests/SearchTests/ExtensionPACTests.swift": [
+      "Partial",
+      "ProxyProfiles.WindowsTests.cs uses real WebView2 extension PAC to select a loopback proxy or DIRECT for a page and search suggestions. It checks other profiles, private isolation, mandatory failure and extension removal. Remote PAC restrictions, evaluation budgets, private opt-in and authentication differ."
+    ],
+    "Sources/Search/ExtensionProxy.swift": [
+      "Partial",
+      "ProxyProfiles.WindowsTests.cs uses real WebView2 extension PAC to select a loopback proxy or DIRECT for a page and search suggestions. It checks other profiles, private isolation, mandatory failure and extension removal. Remote PAC restrictions, evaluation budgets, private opt-in and authentication differ."
+    ],
+    "Tests/SearchTests/ExtensionProxyTests.swift": [
+      "Partial",
+      "ProxyProfiles.WindowsTests.cs uses real WebView2 extension PAC to select a loopback proxy or DIRECT for a page and search suggestions. It checks other profiles, private isolation, mandatory failure and extension removal. Remote PAC restrictions, evaluation budgets, private opt-in and authentication differ."
+    ],
+    "Tests/SearchTests/TabListeningTests.swift": [
+      "Verified",
+      "TabListening.WindowsTests.cs checks 40 preparation and closure cycles. Repeated preparation preserves one set of event handlers, and neither a page nor a retired sidebar row retains listeners on closed tabs."
+    ],
+    "Tests/SearchTests/PageRoomSeenTests.swift": [
+      "Verified",
+      "PageRoom.WindowsTests.cs checks live WebView2 document visibility before moving to the background, while hidden, and after returning to the foreground."
+    ],
+    "Tests/SearchTests/SceneSlotSizingTests.swift": [
+      "Verified",
+      "PageRoom.WindowsTests.cs resizes the window through ten sizes, compares the root to its available space, and verifies the regular minimum against the work area."
+    ],
+    "Sources/Search/LoadTurns.swift": [
+      "Partial",
+      "LoadTurns.Windows.cs and PageRoom.WindowsTests.cs bound background startup, prioritise foreground views, and test queue cancellation and rapid selection with real controllers. The two timeout paths are not exercised."
+    ],
+    "Sources/Search/Plate.swift": [
+      "Partial",
+      "Design.LibraryHeader and HistoryVisuals.WindowsTests.cs / DownloadsVisuals.WindowsTests.cs cover the full-page and floating library layouts, search, folder and close actions. The full set of row transitions, scrolling and file drag interactions is not verified."
+    ],
+    "Sources/Search/Recall.swift": [
+      "Partial",
+      "Design.LibraryHeader and HistoryVisuals.WindowsTests.cs / DownloadsVisuals.WindowsTests.cs cover the full-page and floating library layouts, search, folder and close actions. The full set of row transitions, scrolling and file drag interactions is not verified."
+    ],
+    "Sources/Search/TabOffers.swift": [
+      "Partial",
+      "TabCommandsTests.cs exercises active-row editing, replacing site information with suggestions on input, retaining selection through redraw, keyboard movement and cancellation. Placement across monitors remains unverified."
+    ],
+    "Tests/SearchTests/TabEditObserverTests.swift": [
+      "Partial",
+      "TabCommandsTests.cs replaces the tab row while editing and checks the same field, selection, suggestions, restored hits and cleanup on dismissal. Garbage collection of the owner is unverified."
+    ],
+    "Sources/DevToolsFull/DeveloperCommandMenu.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs and the dock tests exercise command search, zoom, lower console and search, and profile-scoped snippets. Additional release panels and shortcuts remain."
+    ],
+    "Sources/DevToolsFull/DeveloperDrawer.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs and the dock tests exercise command search, zoom, lower console and search, and profile-scoped snippets. Additional release panels and shortcuts remain."
+    ],
+    "Sources/DevToolsFull/DeveloperToolsShell.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs and the dock tests exercise command search, zoom, lower console and search, and profile-scoped snippets. Additional release panels and shortcuts remain."
+    ],
+    "Tests/SearchTests/SavedCardsTests.swift": [
+      "Partial",
+      "SavedAddressRows.WindowsTests.cs exercises postal labels, matching form ownership, billing and shipping separation and renamed fields in a disposable WebView2 profile. Full payment-card behavior remains."
+    ],
+    "Sources/Search/PageQuestions.swift": [
+      "Partial",
+      "PageQuestions.WindowsTests.cs checks origin and tab ownership, one-time and saved decisions, private tabs, request dismissal, navigation and stale answers. WebView2 delivers location and handles screen selection. OS sensor refusal and the full concurrent-window matrix are unverified."
+    ],
+    "Sources/Search/SiteLocation.swift": [
+      "Partial",
+      "PageQuestions.WindowsTests.cs checks origin and tab ownership, one-time and saved decisions, private tabs, request dismissal, navigation and stale answers. WebView2 delivers location and handles screen selection. OS sensor refusal and the full concurrent-window matrix are unverified."
+    ],
+    "Tests/SearchTests/ScreenPermissionTests.swift": [
+      "Partial",
+      "PageQuestions.WindowsTests.cs checks origin and tab ownership, one-time and saved decisions, private tabs, request dismissal, navigation and stale answers. WebView2 delivers location and handles screen selection. OS sensor refusal and the full concurrent-window matrix are unverified."
+    ],
+    "Tests/SearchTests/OmniboxTransitionTests.swift": [
+      "Verified",
+      "OmniboxTransition.WindowsTests.cs checks two launch and dismissal cycles with split support on and off, keyboard focus, first input, both sidebar sides, page and window centering and the right pane of a live split."
+    ],
+    "Sources/DevToolsFull/DeveloperShortcutBindings.swift": [
+      "Partial",
+      "DeveloperShortcutBindingsTests.cs verifies preset resolution, conflict detection and editing. The dock supports recording and resetting the shortcuts of implemented panels. Other Full actions remain."
     ]
   },
   "settings": {
@@ -3272,7 +3380,7 @@
     ],
     "cards.fill": [
       "Partial",
-      "ContactFillTests.WindowsTests.cs and SignInSettings.WindowsTests.cs check protected address storage, mixed checkout forms and fields relabelled during filling. Payment-card filling remains incomplete."
+      "ContactFillTests.WindowsTests.cs and SignInSettings.WindowsTests.cs check protected address storage, mixed checkout forms and fields relabelled during filling. Payment-card filling remains incomplete. SavedAddressRows.WindowsTests.cs checks that stale offers cannot fill another form."
     ],
     "passkeys": [
       "Partial",
@@ -3284,7 +3392,7 @@
     ],
     "privacy.clickIDs": [
       "Partial",
-      "ConsumerPrivacy.WindowsTests.cs checks 27 Windows click-ID rules, signed links, escaping and fragments, real settings toggles, deferred and site-opened tabs, and the website panel preference snapshot until reopening. Apple's live WebPrivacy list is unavailable."
+      "ConsumerPrivacy.WindowsTests.cs checks 27 Windows click-ID rules, signed links, escaping and fragments, real settings toggles, deferred and site-opened tabs, and the website panel preference snapshot until reopening. Apple's live WebPrivacy list is unavailable. ClickIDsTests.cs checks migration of existing StripTracking values to privacy.clickIDs."
     ],
     "privacy.gpc": [
       "Partial",
@@ -4086,7 +4194,7 @@
     ],
     "Tab switching, naming, and moving": [
       "Partial",
-      "DuplicateTabHistoryTests.WindowsTests.cs covers independent Back and Forward history, private stores and sleeping sources. TabDrag.WindowsTests.cs exercises pane transfers, reordering, selected-tab batches and live tear-offs in both layouts. The switcher supports grid navigation, separate small windows, split previews, close, mute and reload. Mixed-monitor transfers and group moves remain."
+      "TabDrag.WindowsTests.cs and WindowMoveDraft.WindowsTests.cs exercise menu and drag transfers, cancellation and draft handling across stores. Multi-monitor moves with different scale factors remain unverified."
     ],
     "Pins, folders, and tab groups": [
       "Partial",
@@ -4178,7 +4286,7 @@
     ],
     "Extension toolbar, popup and side panel": [
       "Partial",
-      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Live extension pages update popup routes, titles, badge text and enabled state. Per-tab overrides, closed-background changes and click-only actions remain."
+      "ExtensionPopupSizingTests.cs checks per-tab and shared popup, badge, title, icon and enabled state, command search and per-tab panel restoration. Closed background updates and click-only action dispatch remain."
     ],
     "Extension APIs and native host integration": [
       "Partial",
@@ -4206,7 +4314,7 @@
     ],
     "Network proxy, private proxy routes, and PAC": [
       "Partial",
-      "The manual HTTP and SOCKS5 routes apply on restart to WebView2 and managed requests. Loopback tests exercise forwarding and failure. Private-only routes, PAC and credentials remain."
+      "ProxyProfiles.WindowsTests.cs verifies WebView2 manual HTTP routing at startup for regular and private tabs and extension PAC routing for its own profile. Private-only routes, PAC policy and proxy credentials remain."
     ],
     "Standalone benches and user-approved automation tools": [
       "Partial",

@@ -1,0 +1,109 @@
+using System.Text.Json;
+using Search.Core;
+using Xunit;
+using Action = Search.Core.DeveloperShortcutAction;
+
+namespace Search.Tests;
+
+public sealed class DeveloperShortcutBindingsTests
+{
+    [Theory]
+    [InlineData("F1", true)]
+    [InlineData("F24", true)]
+    [InlineData("Shift+F11", true)]
+    [InlineData("Ctrl++", true)]
+    [InlineData("Alt+Left", true)]
+    [InlineData("Ctrl+Alt+Shift+B", true)]
+    [InlineData("F0", false)]
+    [InlineData("F25", false)]
+    [InlineData("", false)]
+    [InlineData("Esc", false)]
+    [InlineData("G", false)]
+    [InlineData("Shift+G", false)]
+    [InlineData("Ctrl+", false)]
+    [InlineData("Ctrl+Ctrl+X", false)]
+    [InlineData("Ctrl+\n", false)]
+    public void KeyCaptureProtectsTyping(string key, bool canRecord) =>
+        Assert.Equal(canRecord, DeveloperShortcut.Recordable(key));
+
+    [Fact]
+    public void EveryDefaultShortcutResolvesInItsOwnPanel()
+    {
+        var bindings = new DeveloperShortcutBindings();
+        Assert.Equal(Enum.GetValues<Action>().Length, DeveloperShortcutBindings.Actions.Count);
+        foreach (var item in DeveloperShortcutBindings.Actions)
+        {
+            Assert.Equal(item.Defaults, bindings.Keys(item.Action));
+            foreach (var key in item.Defaults)
+            {
+                Assert.Equal(item.Action, bindings.Resolve(key, item.Panel ?? "Elements", out var removed));
+                Assert.False(removed);
+            }
+        }
+        Assert.Null(bindings.Resolve("Ctrl+F", "Elements", out var reserved));
+        Assert.False(reserved);
+    }
+
+    [Fact]
+    public void PresetReplacesOverridesAndRestoresItsOwnDefaults()
+    {
+        var bindings = new DeveloperShortcutBindings();
+        bindings.Set(Action.CommandMenu, "F2");
+        Assert.Equal(Action.CommandMenu, bindings.Resolve("F2", "Elements", out _));
+        Assert.Null(bindings.Resolve("Ctrl+Shift+P", "Sources", out var suppressed));
+        Assert.True(suppressed);
+        bindings.Apply(DeveloperShortcutPreset.VisualStudioCode);
+        Assert.Empty(bindings.Overrides);
+        Assert.Equal(Action.CommandMenu, bindings.Resolve("F1", "Network", out _));
+        Assert.Equal(Action.PauseResume, bindings.Resolve("F5", "Sources", out _));
+        Assert.Equal(Action.Settings, bindings.Resolve("Ctrl+,", "Console", out _));
+        Assert.Null(bindings.Resolve("F8", "Elements", out suppressed));
+        Assert.True(suppressed);
+        bindings.Set(Action.PauseResume, "Alt+P");
+        bindings.Reset(Action.PauseResume);
+        Assert.Equal(Action.PauseResume, bindings.Resolve("F5", "Sources", out _));
+        bindings.Apply(DeveloperShortcutPreset.DevTools);
+        Assert.True(bindings.IsDefault);
+        Assert.Equal(Action.Settings, bindings.Resolve("F1", "Elements", out _));
+    }
+
+    [Fact]
+    public void PanelSpecificOverridesWinAndOnlyOverlappingBindingsConflict()
+    {
+        var bindings = new DeveloperShortcutBindings();
+        bindings.Set(Action.CommandMenu, "F3");
+        bindings.Set(Action.SearchConsole, "F3");
+        bindings.Set(Action.SearchNetwork, "F3");
+        Assert.Equal(Action.SearchConsole, bindings.Resolve("F3", "Console", out _));
+        Assert.Equal(Action.SearchNetwork, bindings.Resolve("F3", "Network", out _));
+        Assert.Equal(Action.CommandMenu, bindings.Resolve("F3", "Sources", out _));
+        Assert.Equal(Action.CommandMenu, Assert.Single(bindings.Conflicts(Action.SearchNetwork)).Action);
+        Assert.Equal(2, bindings.Conflicts(Action.CommandMenu).Count());
+        bindings.Reset(Action.CommandMenu);
+        Assert.Empty(bindings.Conflicts(Action.SearchNetwork));
+        bindings.Set(Action.SearchNetwork, "Ctrl+F");
+        Assert.False(bindings.Overridden(Action.SearchNetwork));
+        Assert.Null(bindings.Resolve("Ctrl+F", "Console", out var suppressed));
+        Assert.True(suppressed);
+    }
+
+    [Fact]
+    public void PreferencesRoundTripIndependentlyAndIgnoreUntrustedTypingKeys()
+    {
+        var keys = new DeveloperShortcutBindings();
+        keys.Apply(DeveloperShortcutPreset.VisualStudioCode);
+        keys.Set(Action.StepOver, "F4", "Alt+O");
+        keys.Set(Action.ClearConsole, "Alt+K");
+        var preferences = new Preferences { InspectorShortcuts = keys };
+        var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(preferences))!.InspectorShortcuts!;
+        Assert.Equal(DeveloperShortcutPreset.VisualStudioCode, restored.Preset);
+        Assert.Equal(new[] { "F4", "Alt+O" }, restored.Keys(Action.StepOver));
+        restored.Copy().Reset(Action.StepOver);
+        Assert.Equal(Action.StepOver, restored.Resolve("F4", "Network", out _));
+        var invalid = JsonSerializer.Deserialize<DeveloperShortcutBindings>("""
+            {"Preset":32,"Overrides":{"CommandMenu":["A"],"Unknown":["F9"],"OpenFile":null}}
+            """)!;
+        Assert.True(invalid.IsDefault);
+        Assert.DoesNotContain("developerTools.shortcuts", JsonSerializer.Serialize(new Preferences()));
+    }
+}

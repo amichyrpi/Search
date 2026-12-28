@@ -498,7 +498,7 @@ internal sealed partial class BrowserWindow : Window
         if (Prefs.LazyTabs) return;
         var page = GetPage(tab);
         page.SetVisible(false);
-        _ = page.StartAsync();
+        app.BackgroundLoads.Enqueue(page);
     }
 
     internal bool HasLivePage(Tab tab) => web.ContainsKey(tab.Id);

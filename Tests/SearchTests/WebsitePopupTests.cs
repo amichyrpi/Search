@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Windows.Automation;
+using Kind = Microsoft.Web.WebView2.Core.CoreWebView2PermissionKind;
 
 namespace Search.Windows;
 
@@ -74,17 +75,17 @@ internal static partial class SmokeTest
                 "A website window inherits its opener's profile and is excluded from session capture.");
             Check(await child.Execute("window.opener !== null") == "true", "A permitted WebView2 child keeps its script opener.");
 
-            foreach (var reason in new[] { "use your location", "send notifications" })
+            foreach (var kind in new[] { Kind.Geolocation, Kind.Notifications })
             {
                 var replies = new List<(bool, bool)>();
-                child.AskPermission(new Uri(origin), reason, reason == "send notifications",
+                child.AskPermission(new Uri(origin), kind,
                     (allow, keep) => replies.Add((allow, keep)));
                 Check(child.PermissionPending && replies.Count == 0, "The permission question belongs to the popup.");
                 popup.RunShortcut(Key.Escape, ModifierKeys.None);
                 Check(!child.PermissionPending && replies.SequenceEqual([(false, false)]), "Escape cancels exactly once.");
             }
             var decisions = new List<(bool, bool)>();
-            child.AskPermission(new Uri(origin), "use your microphone", false, (allow, keep) => decisions.Add((allow, keep)));
+            child.AskPermission(new Uri(origin), Kind.Microphone, (allow, keep) => decisions.Add((allow, keep)));
             popup.CloseRequested();
             child.CancelPermission();
             Check(decisions.SequenceEqual([(false, false)]) && FindWindow() == null,
@@ -122,7 +123,7 @@ internal static partial class SmokeTest
             await Until(() => window.Active?.Url == origin + "/popup-as-tab", "Disabling separate windows keeps sized requests in tabs.");
             Check(FindWindow() == null, "No spare window was created.");
             var denied = false;
-            window.GetPage(window.Active!).AskPermission(new Uri(origin), "send notifications", true,
+            window.GetPage(window.Active!).AskPermission(new Uri(origin), Kind.Notifications,
                 (allow, keep) => denied = !allow && !keep);
             Check(denied, "Disabling notification questions declines without saving a site decision.");
             prefs.PopupSites.Clear();

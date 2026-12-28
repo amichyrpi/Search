@@ -454,10 +454,23 @@ public sealed partial class Preferences
     public List<string> FilterSubscriptions { get; set; } = [];
     public bool BlockPopups { get; set; } = true;
     public bool PopupWindows { get; set; } = true;
-    public bool SiteNotifications { get; set; } = true;
+    private bool? siteNotifications;
+    [System.Text.Json.Serialization.JsonPropertyName("notifications.ask")]
+    public bool SiteNotifications { get => siteNotifications ?? true; set => siteNotifications = value; }
+    [System.Text.Json.Serialization.JsonPropertyName("SiteNotifications")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacySiteNotifications { get => null; set => siteNotifications ??= value; }
     private List<string> popupSites = [];
     public List<string> PopupSites { get => popupSites; set => popupSites = value ?? []; }
-    public bool StripTracking { get; set; } = true;
+    private bool? stripTracking;
+    [System.Text.Json.Serialization.JsonPropertyName("privacy.clickIDs")]
+    public bool StripTracking { get => stripTracking ?? true; set => stripTracking = value; }
+
+    // Older Windows profiles used the CLR property name. Prefer the release
+    // key when both appear, regardless of their order in preferences.json.
+    [System.Text.Json.Serialization.JsonPropertyName("StripTracking")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyStripTracking { get => null; set => stripTracking ??= value; }
     public bool GlobalPrivacyControl { get; set; } = true;
     [System.Text.Json.Serialization.JsonPropertyName("sites.keep")] public bool KeepsSignIns { get; set; } = true;
     public bool SaveHistory { get; set; } = true;
@@ -561,6 +574,7 @@ public sealed partial class Preferences
     [System.Text.Json.Serialization.JsonPropertyName("developerTools.dock")] public InspectorDock DeveloperDock { get; set; } = InspectorDock.Bottom;
     [System.Text.Json.Serialization.JsonPropertyName("developerTools.dock.width")] public double DeveloperDockWidth { get; set; } = InspectorLayout.DefaultExtent(InspectorDock.Right);
     [System.Text.Json.Serialization.JsonPropertyName("developerTools.dock.height")] public double DeveloperDockHeight { get; set; } = InspectorLayout.DefaultExtent(InspectorDock.Bottom);
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.zoom")] public double InspectorZoom { get; set; } = 1;
     public bool EnableDeveloperTools { get; set; } = true;
     // Older Windows profiles already had the built-in Lite tools available.
     [System.Text.Json.Serialization.JsonPropertyName("devtools.lite")] public bool DeveloperToolsLite { get; set; } = true;

@@ -752,7 +752,6 @@ internal sealed partial class BrowserWindow
         var menu = Design.Menu([
             ("Rename tab", () => RenameFromMenu(tab)),
             ("Duplicate tab", () => _ = DuplicateTab(tab)),
-            ("Move to new window", () => MoveToWindow(tab)),
             ("Group tab…", () => GroupTab(tab)),
             (tab.Muted ? "Unmute tab" : "Mute tab", () => ToggleMute(tab)),
             ("Put Tab to Sleep", () => SleepByHand(tab)),
@@ -775,6 +774,7 @@ internal sealed partial class BrowserWindow
             ("Close other tabs", () => CloseSet(TabCloseAction.Others, tab)),
             ("Close tab", () => CloseTab(tab))
         ]);
+        if (WindowMoveMenu(tab, picked) is { } windows) menu.Items.Insert(2, windows);
         AddTabPinCommands(menu, tab, picked);
         AddHomeTileMenu(menu, tab);
         AddSplitTabMenu(menu, tab);
