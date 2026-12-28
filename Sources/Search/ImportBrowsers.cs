@@ -19,6 +19,7 @@ public static class ImportBrowsers
             }
         }
         internal bool IsGecko { get; init; }
+        internal string? WebKitBookmarks { get; init; }
         public ImportSession.Snapshot ReadSession(int limit = ImportSession.Limit) => IsGecko
             ? ImportGeckoTabs.ReadFirefox(Folder, Math.Clamp(limit, 0, ImportSession.Limit))
             : ImportSession.ReadProfile(Folder, Math.Clamp(limit, 0, ImportSession.Limit));
@@ -29,8 +30,8 @@ public static class ImportBrowsers
             {
                 if (!ImportFile.Regular(Folder, directory: true))
                     throw new InvalidDataException("This profile is missing or redirected.");
-                var path = Path.Combine(Folder, IsGecko ? "places.sqlite" : "Bookmarks");
-                var encrypted = !IsGecko && Exists(Path.Combine(Folder, "EncryptedBookmarks2"));
+                var path = Path.Combine(Folder, WebKitBookmarks ?? (IsGecko ? "places.sqlite" : "Bookmarks"));
+                var encrypted = WebKitBookmarks == null && !IsGecko && Exists(Path.Combine(Folder, "EncryptedBookmarks2"));
                 if (Bookmarks == null && !Exists(path))
                     return new(this, null, encrypted ? "This profile has encrypted bookmarks." : null);
                 var (nodes, complete) = ImportFile.ReadBrowserBookmarks(path);
@@ -60,40 +61,89 @@ public static class ImportBrowsers
 
     public static IReadOnlyList<Source> Discover(string local, string roaming)
     {
-        var known = new (string Name, string Home, string Folder, bool Gecko)[]
-        {
-            ("Edge", local, @"Microsoft\Edge\User Data", false),
-            ("Chrome", local, @"Google\Chrome\User Data", false),
-            ("Chrome Beta", local, @"Google\Chrome Beta\User Data", false),
-            ("Chrome Dev", local, @"Google\Chrome Dev\User Data", false),
-            ("Chrome Canary", local, @"Google\Chrome SxS\User Data", false),
-            ("Brave", local, @"BraveSoftware\Brave-Browser\User Data", false),
-            ("Vivaldi", local, @"Vivaldi\User Data", false),
-            ("Chromium", local, @"Chromium\User Data", false),
-            ("Arc", local, @"Packages\TheBrowserCompany.Arc_ttt1ap7aakyb4\LocalCache\Local\Arc\User Data", false),
-            ("Opera", roaming, @"Opera Software\Opera Stable", false),
-            ("Opera GX", roaming, @"Opera Software\Opera GX Stable", false),
-            ("Firefox", roaming, @"Mozilla\Firefox\Profiles", true)
-        };
         var sources = new List<Source>();
-        foreach (var (name, home, folder, gecko) in known)
-            if (Path.IsPathFullyQualified(home) && InFolder(name, Path.Combine(home, folder), gecko) is { } source)
-                sources.Add(source);
+        void Find(string name, string home, bool gecko, params string[] folders)
+        {
+            if (!Path.IsPathFullyQualified(home)) return;
+            var matches = folders.Select(folder => Path.Combine(home, folder))
+                .Where(root => ImportFile.Regular(root, directory: true))
+                .Select(root => InFolder(name, root, gecko)).OfType<Source>().ToArray();
+            if (matches.Length == 0) return;
+            var profiles = matches.SelectMany(match => match.Profiles)
+                .DistinctBy(profile => profile.Folder, StringComparer.OrdinalIgnoreCase).ToArray();
+            sources.Add(new(name, profiles, matches[0].MostRecent));
+        }
+
+        Find("Edge", local, false, "Microsoft/Edge/User Data");
+        Find("Chrome", local, false, "Google/Chrome/User Data");
+        Find("Chrome Beta", local, false, "Google/Chrome Beta/User Data");
+        Find("Chrome Dev", local, false, "Google/Chrome Dev/User Data");
+        Find("Chrome Canary", local, false, "Google/Chrome SxS/User Data");
+        Find("Brave", local, false, "BraveSoftware/Brave-Browser/User Data");
+        Find("Vivaldi", local, false, "Vivaldi/User Data");
+        Find("Chromium", local, false, "Chromium/User Data");
+        Find("Arc", local, false, "Packages/TheBrowserCompany.Arc_ttt1ap7aakyb4/LocalCache/Local/Arc/User Data");
+        Find("Opera", roaming, false, "Opera Software/Opera Stable");
+        Find("Opera GX", roaming, false, "Opera Software/Opera GX Stable");
+        // Accept both Windows User Data roots and directly copied profiles.
+        Find("Naver Whale", local, false, "Naver/Whale/User Data", "Naver/Whale");
+        Find("Thorium", local, false, "Thorium/User Data", "Thorium");
+        Find("Island", local, false, "Island/User Data", "Island");
+        Find("Yandex", local, false, "Yandex/YandexBrowser/User Data", "Yandex/YandexBrowser");
+        Find("ChatGPT Atlas", local, false, "com.openai.atlas/browser-data/host");
+        Find("Firefox", roaming, true, "Mozilla/Firefox/Profiles", "Mozilla/Firefox");
+        Find("LibreWolf", roaming, true, "LibreWolf/Profiles", "LibreWolf");
+        Find("Floorp", roaming, true, "Floorp/Profiles", "Floorp");
+        Find("Waterfox", roaming, true, "Waterfox/Profiles", "Waterfox");
+        Find("Mullvad Browser", roaming, true, "MullvadBrowser/Profiles", "MullvadBrowser");
 
         var zen = ImportZen.Discover(roaming);
-        var profiles = zen.Profiles.Where(profile => profile.Places != null)
-            .Select(profile => new Profile(profile.Name, profile.Folder, profile.Places, profile.Places, false, false)
-                { IsGecko = true }).ToArray();
-        if (profiles.Length > 0) sources.Add(new("Zen", profiles, profiles[0]));
+        var profiles = zen.Profiles.Select(profile => new Profile(profile.Name, profile.Folder,
+                profile.Places, profile.Places, ImportZen.Stores(profile.Folder).Any(), false) { IsGecko = true })
+            .Where(profile => profile.Bookmarks != null || profile.HasSession).ToArray();
+        if (profiles.Length > 0)
+            sources.Add(new("Zen", profiles, profiles.FirstOrDefault(profile =>
+                profile.Folder == zen.MostRecent?.Folder) ?? profiles[0]));
+        sources.AddRange(ImportWebKit.Discover(local, roaming));
         return sources;
     }
 
-    public static Source? InFolder(string name, string root, bool gecko = false)
+    public sealed record FolderDiscovery(Source? Source, Exception? Error)
+    {
+        public string? Message => (Source, Error) switch
+        {
+            (null, null) => "No browser profile was found in this folder.",
+            (_, null) => null,
+            (not null, _) => "Some profiles could not be read. Check folder access to include all of them.",
+            (_, DirectoryNotFoundException or FileNotFoundException) => "The browser data folder was not found.",
+            (_, UnauthorizedAccessException) => "Windows has not allowed Search to read this folder. Check access and choose it again.",
+            _ => "Search could not read this folder. Choose a local browser folder without symbolic links."
+        };
+    }
+
+    public static Source? InFolder(string name, string root, bool gecko = false) =>
+        DiscoverFolder(name, root, gecko).Source;
+
+    public static FolderDiscovery DiscoverFolder(string name, string root, bool gecko = false) =>
+        DiscoverFolder(name, root, gecko, static (directory, options) =>
+            directory.EnumerateFileSystemInfos("*", options));
+
+    internal static FolderDiscovery DiscoverFolder(string name, string root, bool gecko,
+        Func<DirectoryInfo, EnumerationOptions, IEnumerable<FileSystemInfo>> entries)
     {
         try
         {
-            if (!Path.IsPathFullyQualified(root) || !ImportFile.Regular(root, directory: true)) return null;
+            if (!Path.IsPathFullyQualified(root))
+                return new(null, new InvalidDataException("Choose a local profile folder."));
             root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            if (OperatingSystem.IsWindows() && (root.StartsWith(@"\\", StringComparison.Ordinal) || root.AsSpan(2).Contains(':')))
+                return new(null, new InvalidDataException("Choose a local profile folder."));
+            if (!ImportFile.Regular(root, directory: true))
+            {
+                // Exists suppresses both missing and access-denied errors.
+                _ = File.GetAttributes(root);
+                return new(null, new InvalidDataException("The selected folder is redirected or unavailable."));
+            }
             using var state = gecko ? null : ImportFile.OptionalJson(Path.Combine(root, "Local State"), ImportFile.SessionLimit);
             var profileState = Get(state?.RootElement ?? default, "profile");
             var names = Get(profileState, "info_cache");
@@ -102,30 +152,54 @@ public static class ImportBrowsers
                 .Prepend(Text(profileState, "last_used")).OfType<string>();
             var options = new EnumerationOptions
             {
-                IgnoreInaccessible = true, AttributesToSkip = FileAttributes.Hidden | FileAttributes.ReparsePoint
+                IgnoreInaccessible = false, AttributesToSkip = FileAttributes.Hidden | FileAttributes.ReparsePoint
             };
             var profiles = new List<Profile>();
-            foreach (var folder in Directory.EnumerateDirectories(root, "*", options).Prepend(root))
+            Exception? failure = null;
+            try
             {
-                if (!ImportFile.Regular(folder, directory: true) ||
-                    Path.GetFileName(folder) is "Guest Profile" or "System Profile") continue;
-                var places = FileIn(folder, "places.sqlite");
-                var bookmarks = gecko ? places : FileIn(folder, "Bookmarks");
-                var history = gecko ? places : FileIn(folder, "History");
-                var session = gecko ? ImportZen.Stores(folder).Any() : ImportSession.HasFile(folder);
-                var extensions = !gecko && ImportFile.Regular(Path.Combine(folder, "Extensions"), directory: true);
-                if (bookmarks == null && history == null && !session && !extensions) continue;
-                var id = Path.GetFileName(folder);
-                profiles.Add(new(Text(Get(names, id), "name", 60) ?? id, folder, bookmarks, history, session, extensions) { IsGecko = gecko });
+                AddProfile(root);
+                foreach (var folder in entries(new DirectoryInfo(root), options).OfType<DirectoryInfo>())
+                    AddProfile(folder.FullName);
             }
-            if (profiles.Count == 0) return null;
+            catch (Exception error) when (ImportFile.Unreadable(error)) { failure ??= error; }
+            if (profiles.Count == 0) return new(null, failure);
             profiles.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Id, b.Id));
             var primary = recent.Join(profiles, id => id, profile => profile.Id, (_, profile) => profile,
                 StringComparer.OrdinalIgnoreCase).FirstOrDefault() ??
                 profiles.Find(profile => profile.Id.Equals("Default", StringComparison.OrdinalIgnoreCase)) ?? profiles[0];
-            return new(name, profiles, primary);
+            return new(new(name, profiles, primary), failure);
+
+            void AddProfile(string folder)
+            {
+                var id = Path.GetFileName(folder);
+                if (id.Equals("Guest Profile", StringComparison.OrdinalIgnoreCase) ||
+                    id.Equals("System Profile", StringComparison.OrdinalIgnoreCase)) return;
+                try
+                {
+                    if (!ImportFile.Regular(folder, directory: true))
+                    {
+                        _ = File.GetAttributes(folder);
+                        return;
+                    }
+                    // Windows can allow known files but deny listing their parent.
+                    // Keep the first error and continue probing these exact names.
+                    if (folder != root)
+                    {
+                        try { _ = entries(new DirectoryInfo(folder), options).Any(); }
+                        catch (Exception error) when (ImportFile.Unreadable(error)) { failure ??= error; }
+                    }
+                    var bookmarks = FileIn(folder, gecko ? "places.sqlite" : "Bookmarks");
+                    var history = gecko ? bookmarks : FileIn(folder, "History");
+                    var session = gecko ? ImportZen.Stores(folder).Any() : ImportSession.HasFile(folder);
+                    var extensions = !gecko && ImportFile.Regular(Path.Combine(folder, "Extensions"), directory: true);
+                    if (bookmarks == null && history == null && !session && !extensions) return;
+                    profiles.Add(new(Text(Get(names, id), "name", 60) ?? id, folder, bookmarks, history, session, extensions) { IsGecko = gecko });
+                }
+                catch (Exception error) when (ImportFile.Unreadable(error)) { failure ??= error; }
+            }
         }
-        catch (Exception error) when (ImportFile.Unreadable(error)) { return null; }
+        catch (Exception error) when (ImportFile.Unreadable(error)) { return new(null, error); }
     }
 
     private static string? FileIn(string folder, string name)

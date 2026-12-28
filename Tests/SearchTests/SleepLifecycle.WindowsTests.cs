@@ -114,6 +114,52 @@ internal static partial class SmokeTest
         }
     }
 
+    private static async Task ExerciseSignedScroll(BrowserWindow window, TabPage page, CancellationToken token)
+    {
+        var other = window.OpenTab();
+        foreach (var (layout, axis, offset) in new[]
+        {
+            ("flex-direction:column-reverse", "scrollTop", -400),
+            ("direction:rtl", "scrollLeft", -400),
+            ("flex-direction:column", "scrollTop", 400)
+        })
+        {
+            window.Select(page.Tab, focus: false);
+            await Idle(window, token);
+            var position = $"document.querySelector('#panel').{axis}";
+            Check(await page.Execute($$"""
+                (() => {
+                  document.body.innerHTML = '<div id="panel" style="display:flex;width:90vw;height:90vh;overflow:auto;{{layout}}"><div style="flex:none;width:3000px;height:3000px"></div></div>';
+                  if ({{offset}} > 0) {
+                    const list = document.createElement('div');
+                    list.hidden = true;
+                    list.innerHTML = '<i></i>'.repeat(61000);
+                    document.body.prepend(list);
+                    window.sawScroll = false;
+                    document.querySelector('#panel').addEventListener('scroll', () => window.sawScroll = true, {once:true});
+                  }
+                  {{position}} = {{offset}};
+                  document.addEventListener('resume', () => {
+                    const el = document.querySelector('#panel');
+                    const next = el.cloneNode(true);
+                    next.firstChild.style.cssText = 'flex:none;width:95vw;height:95vh';
+                    el.replaceWith(next);
+                  }, {once:true});
+                  return {{position}} === {{offset}};
+                })()
+                """) == "true", $"Set signed offset for {layout}.");
+            if (offset > 0)
+                await WaitForDocumentCheck(page, "window.sawScroll", "Track a panel beyond the old DOM walk limit.", token);
+            window.Select(other, focus: false);
+            Check(await window.PutToSleep(page.Tab, manual: true) == null, $"Suspend {layout}.");
+            window.Select(page.Tab, focus: false);
+            await Task.Delay(350, token);
+            Check(await page.Execute(position) == "0", $"Do not clamp {layout} into a short panel.");
+            await page.Execute("document.querySelector('#panel').firstChild.style.cssText='flex:none;width:3000px;height:3000px'");
+            await WaitForDocumentCheck(page, position + " === " + offset, $"Restore {layout} after panel growth.", token);
+        }
+    }
+
     private static async Task ExerciseSleepingWindows(App app, string origin, CancellationToken token)
     {
         var prefs = app.Prefs;
@@ -156,6 +202,7 @@ internal static partial class SmokeTest
             Check(await onePage.Execute(preserved) == "true" && await twoPage.Execute(preserved) == "true",
                 "Each restored document keeps its own session storage and inner scroll.");
 
+            await ExerciseSignedScroll(first, onePage, token);
             prefs.MirrorsTabs = prefs.MovesLivePages = true;
             prefs.CloseAfterHours = 12;
             app.RefreshTwins();

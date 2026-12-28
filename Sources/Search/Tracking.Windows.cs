@@ -29,6 +29,9 @@ internal static class Tracking
 // can be dispatched to any view in the profile, so use the profile preference.
 internal sealed class PrivacySignal
 {
+    // A named worker can use the same script as a different worker starting
+    // concurrently. Reserve each target once across all views on the UI thread.
+    private static readonly Dictionary<string, Task> StartingSharedWorkers = new(StringComparer.Ordinal);
     private (ulong Id, Uri Address, bool Enabled)? navigation;
     private bool? documentSignal;
     private readonly SemaphoreSlim scriptUpdate = new(1, 1);
@@ -36,7 +39,8 @@ internal sealed class PrivacySignal
     private (bool Top, bool Frame)? scriptSignal;
 
     internal void Attach(CoreWebView2 core, Func<bool> enabled,
-        Action<CoreWebView2WebResourceRequestedEventArgs, Uri> onDocumentRequest)
+        Action<CoreWebView2WebResourceRequestedEventArgs, Uri> onDocumentRequest,
+        Action<CoreWebView2WebResourceRequestedEventArgs, string>? onFileRequest = null)
     {
         _ = ObserveWorkerStartup(core, enabled);
         core.NavigationStarting += (_, args) =>
@@ -65,7 +69,13 @@ internal sealed class PrivacySignal
         core.WebResourceRequested += (_, args) =>
         {
             var request = args.Request;
-            if (!Uri.TryCreate(request.Uri, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")) return;
+            var address = request.Uri;
+            if (address.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                onFileRequest?.Invoke(args, address);
+                return;
+            }
+            if (!Uri.TryCreate(address, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")) return;
             var headers = request.Headers;
             if (args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document)
             {
@@ -76,6 +86,11 @@ internal sealed class PrivacySignal
                 ? current.Enabled : documentSignal ?? enabled();
             PrivacyNavigation.ApplySignal(headers, signal);
             onDocumentRequest(args, url);
+            // WebView2 classifies the shared worker's entry script as a document
+            // request of type Other. Ordinary scripts and fetches need no deferral.
+            if (args.ResourceContext == CoreWebView2WebResourceContext.Other &&
+                headers.Contains("Accept") && headers.GetHeader("Accept") == "*/*" && args.Response == null)
+                _ = StartSharedWorker(core, args.GetDeferral(), url, signal);
         };
     }
 
@@ -89,44 +104,134 @@ internal sealed class PrivacySignal
                 async (_, args) => await StartWorker(core, args.ParameterObjectAsJson, enabled);
             await core.CallDevToolsProtocolMethodAsync("Target.setAutoAttach", """
                 {"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true,
-                 "filter":[{"type":"worker"},{"type":"shared_worker"},{"type":"service_worker"}]}
+                 "filter":[{"type":"worker"},{"type":"service_worker"},{"type":"shared_worker"}]}
                 """);
         }
         catch (Exception error) when (WorkerUnavailable(error)) { }
     }
 
+    // A shared worker isn't a child of the creating page in Chromium. Its
+    // target exists before the entry script is fetched, with no renderer PID
+    // until the response is delivered. Queue the getter during that interval.
+    // Scope discovery to this browser context to keep private profiles separate.
+    private static async Task StartSharedWorker(CoreWebView2 core, CoreWebView2Deferral deferral, Uri url, bool signal)
+    {
+        var pending = new List<Task>();
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            var context = core.CallDevToolsProtocolMethodAsync("Target.getTargetInfo", "{}");
+            var workers = core.CallDevToolsProtocolMethodAsync("Target.getTargets", """{"filter":[{"type":"shared_worker"}]}""");
+            await Task.WhenAll(context, workers).WaitAsync(timeout.Token);
+            using var page = JsonDocument.Parse(await context);
+            using var targets = JsonDocument.Parse(await workers);
+            var browser = page.RootElement.GetProperty("targetInfo").GetProperty("browserContextId").GetString();
+            if (string.IsNullOrEmpty(browser)) return;
+            foreach (var target in targets.RootElement.GetProperty("targetInfos").EnumerateArray())
+            {
+                if (target.GetProperty("type").GetString() != "shared_worker" ||
+                    target.GetProperty("browserContextId").GetString() != browser ||
+                    !target.TryGetProperty("pid", out var pid) || pid.GetInt32() != 0 ||
+                    !Uri.TryCreate(target.GetProperty("url").GetString(), UriKind.Absolute, out var script) ||
+                    script != url) continue;
+                var targetId = target.GetProperty("targetId").GetString();
+                if (targetId == null) continue;
+                // Request order is not target order. Two simultaneous constructors
+                // can fetch the same URL under different names. Neither response
+                // may pass until the getter has been queued on both targets.
+                if (!StartingSharedWorkers.TryGetValue(targetId, out var queued))
+                {
+                    queued = QueueSharedSignal(core, targetId, signal);
+                    StartingSharedWorkers.Add(targetId, queued);
+                }
+                pending.Add(queued);
+            }
+            await Task.WhenAll(pending).WaitAsync(timeout.Token);
+        }
+        catch (Exception error) when (WorkerUnavailable(error) || error is OperationCanceledException) { }
+        finally
+        {
+            try { deferral.Complete(); }
+            catch (Exception error) when (WorkerUnavailable(error)) { }
+        }
+    }
+
+    private static async Task QueueSharedSignal(CoreWebView2 core, string targetId, bool signal)
+    {
+        // Publish this task to the other request handlers before any cleanup.
+        await Task.Yield();
+        string? session = null;
+        Task<string>? install = null;
+        try
+        {
+            using var attachment = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Target.attachToTarget",
+                JsonSerializer.Serialize(new { targetId, flatten = true })));
+            session = attachment.RootElement.GetProperty("sessionId").GetString();
+            if (session != null) install = InstallWorkerSignal(core, session, signal);
+        }
+        catch (Exception error) when (WorkerUnavailable(error)) { }
+        finally
+        {
+            // Evaluation can only complete after the deferred responses are released.
+            _ = ReleaseSharedWorker(core, targetId, session, install);
+        }
+    }
+
+    private static async Task ReleaseSharedWorker(CoreWebView2 core, string targetId, string? session, Task? install)
+    {
+        try
+        {
+            if (session != null) await FinishWorker(core, session, install);
+        }
+        finally { StartingSharedWorkers.Remove(targetId); }
+    }
+
     private async Task StartWorker(CoreWebView2 core, string message, Func<bool> enabled)
     {
-        string? session = null;
         try
         {
             using var notification = JsonDocument.Parse(message);
             var root = notification.RootElement;
             var kind = root.GetProperty("targetInfo").GetProperty("type").GetString();
-            if (kind is not ("worker" or "shared_worker" or "service_worker")) return;
-            session = root.GetProperty("sessionId").GetString();
-            if (session == null || !root.GetProperty("waitingForDebugger").GetBoolean()) return;
-            var signal = kind == "service_worker" ? enabled() : documentSignal ?? enabled();
-            var expression = $$"""
-                void Object.defineProperty(WorkerNavigator.prototype, 'globalPrivacyControl', {
-                    get: () => {{(signal ? "true" : "false")}}, configurable: true
-                })
-                """;
-            // A service worker may need to resume to finish loading its script.
-            // Queue the getter first, then resume without waiting for evaluation.
-            var install = core.CallDevToolsProtocolMethodForSessionAsync(session, "Runtime.evaluate",
-                JsonSerializer.Serialize(new { expression }));
-            var resume = core.CallDevToolsProtocolMethodForSessionAsync(session, "Runtime.runIfWaitingForDebugger", "{}");
-            await Task.WhenAll(install, resume).WaitAsync(TimeSpan.FromSeconds(5));
+            if (kind is not ("worker" or "service_worker" or "shared_worker") || !root.GetProperty("waitingForDebugger").GetBoolean()) return;
+            var session = root.GetProperty("sessionId").GetString();
+            if (session == null) return;
+            Task? startup = null;
+            try
+            {
+                var signal = kind == "service_worker" ? enabled() : documentSignal ?? enabled();
+                // A service worker may need to resume to finish loading its script.
+                var install = InstallWorkerSignal(core, session, signal);
+                var resume = core.CallDevToolsProtocolMethodForSessionAsync(session, "Runtime.runIfWaitingForDebugger", "{}");
+                startup = Task.WhenAll(install, resume);
+            }
+            finally { await FinishWorker(core, session, startup); }
+        }
+        catch (Exception error) when (WorkerUnavailable(error)) { }
+    }
+
+    private static Task<string> InstallWorkerSignal(CoreWebView2 core, string session, bool signal)
+    {
+        var expression = $$"""
+            void Object.defineProperty(WorkerNavigator.prototype, 'globalPrivacyControl', {
+                get: () => {{(signal ? "true" : "false")}}, configurable: true
+            })
+            """;
+        return core.CallDevToolsProtocolMethodForSessionAsync(session, "Runtime.evaluate",
+            JsonSerializer.Serialize(new { expression }));
+    }
+
+    private static async Task FinishWorker(CoreWebView2 core, string session, Task? startup)
+    {
+        try
+        {
+            if (startup != null) await startup.WaitAsync(TimeSpan.FromSeconds(5));
         }
         catch (Exception error) when (WorkerUnavailable(error)) { }
         finally
         {
-            if (session != null)
-            {
-                try { await core.CallDevToolsProtocolMethodAsync("Target.detachFromTarget", JsonSerializer.Serialize(new { sessionId = session })); }
-                catch (Exception error) when (WorkerUnavailable(error)) { }
-            }
+            try { await core.CallDevToolsProtocolMethodAsync("Target.detachFromTarget", JsonSerializer.Serialize(new { sessionId = session })); }
+            catch (Exception error) when (WorkerUnavailable(error)) { }
         }
     }
 
@@ -191,7 +296,7 @@ internal sealed partial class TabPage
             if (disposed || owner.IsClosed) return;
             try
             {
-                Clipboard.SetText(cleaned);
+                owner.WriteAddressClipboard(new DataObject(DataFormats.UnicodeText, cleaned));
                 owner.Status("Clean link copied.");
             }
             catch (COMException) { owner.Status("The clipboard is busy."); }

@@ -1,6 +1,9 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Windows.Automation;
 using System.Windows.Media.Imaging;
+using Windows.Storage.Streams;
+using ComData = System.Runtime.InteropServices.ComTypes.IDataObject;
 using SystemClipboard = Windows.ApplicationModel.DataTransfer.Clipboard;
 
 namespace Search.Windows;
@@ -142,6 +145,7 @@ internal static partial class SmokeTest
             var visible = await ButtonCapture("Visible Area");
             Check(visible.Copied && visible.Page.Height < 1400 * backing && visible.Page.Width > 200 * backing,
                 "Visible Area keeps only the viewport.");
+            await CheckPrivateCaptureTransfer(visible.Page);
             await page.Execute("window.scrollTo(0,1500)");
             var whole = await ButtonCapture("Whole Page");
             Check(Math.Abs(whole.Page.Height - 5200 * backing) <= 1 && !whole.Page.Cropped &&
@@ -263,6 +267,45 @@ internal static partial class SmokeTest
         }
     }
 
+    private static async Task CheckPrivateCaptureTransfer(CapturedPage page)
+    {
+        // Read both representations from the production package. Keep the receiving OLE
+        // object private to this process, independent of the desktop clipboard.
+        using var input = new InMemoryRandomAccessStream();
+        var view = (await BrowserWindow.CapturePackage(page.Png, input)).GetView();
+        var bytes = (IRandomAccessStreamReference)await view.GetDataAsync("PNG");
+        using var encoded = await bytes.OpenReadAsync();
+        using var png = new MemoryStream();
+        await encoded.AsStreamForRead().CopyToAsync(png);
+        png.Position = 0;
+        using var bitmap = await (await view.GetBitmapAsync()).OpenReadAsync();
+        using var readable = bitmap.AsStreamForRead();
+        var frame = BitmapFrame.Create(readable, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        var transfer = new DataObject();
+        transfer.SetImage(frame);
+        transfer.SetData("PNG", png, autoConvert: false);
+        ComData source = transfer;
+        Check(ReadFormat(source, "PNG", -1, page.Png.Length).SequenceEqual(page.Png),
+            "The registered PNG format transfers the original encoded capture through an OLE memory handle.");
+        var request = new FORMATETC
+        {
+            cfFormat = (short)DataFormats.GetDataFormat(DataFormats.Bitmap).Id,
+            dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = -1, tymed = TYMED.TYMED_GDI
+        };
+        Check(source.QueryGetData(ref request) == 0, "A native bitmap consumer can request the screenshot.");
+        source.GetData(ref request, out var medium);
+        try
+        {
+            Check(medium.tymed == TYMED.TYMED_GDI && medium.unionmember != 0, "OLE returned a GDI bitmap handle.");
+            var received = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(medium.unionmember,
+                IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            using var original = new MemoryStream(page.Png);
+            Check(Matches(received, BitmapFrame.Create(original, BitmapCreateOptions.None, BitmapCacheOption.OnLoad)),
+                "The native OLE bitmap preserves every viewport pixel and both dimensions.");
+        }
+        finally { ReleaseStgMedium(ref medium); }
+    }
+
     [DllImport("user32.dll")] private static extern uint CountClipboardFormats();
     [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
 
@@ -289,18 +332,18 @@ internal static partial class SmokeTest
             if (copied && GetClipboardSequenceNumber() == written) SystemClipboard.Clear();
         }
         static BitmapFrame Decode(Stream stream) => BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+    }
 
-        static bool Matches(BitmapSource? copy, BitmapSource original)
+    private static bool Matches(BitmapSource? copy, BitmapSource original)
+    {
+        if (copy == null || copy.PixelWidth != original.PixelWidth || copy.PixelHeight != original.PixelHeight) return false;
+        static byte[] Pixels(BitmapSource frame)
         {
-            if (copy == null || copy.PixelWidth != original.PixelWidth || copy.PixelHeight != original.PixelHeight) return false;
-            static byte[] Pixels(BitmapSource frame)
-            {
-                var stride = frame.PixelWidth * 4;
-                var bytes = new byte[stride * frame.PixelHeight];
-                new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0).CopyPixels(bytes, stride, 0);
-                return bytes;
-            }
-            return Pixels(copy).SequenceEqual(Pixels(original));
+            var stride = frame.PixelWidth * 4;
+            var bytes = new byte[stride * frame.PixelHeight];
+            new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0).CopyPixels(bytes, stride, 0);
+            return bytes;
         }
+        return Pixels(copy).SequenceEqual(Pixels(original));
     }
 }

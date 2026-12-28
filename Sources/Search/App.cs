@@ -82,7 +82,11 @@ internal sealed partial class App : Application
                 explicitData = true;
             }
             else if (args[index] == "--smoke-test")
+#if SEARCH_SMOKE_TESTS
                 test = true;
+#else
+                return 2;
+#endif
             else if (MailDraft.IsMailto(args[index]))
                 target = args[index];
             else if (Address.LocalFile(args[index]) is { } file)
@@ -111,16 +115,9 @@ internal sealed partial class App : Application
             var app = new App(store, target, test);
             _ = app.ListenAsync(pipe);
             var exitCode = app.Run();
-            if (app.restartTarget != null && exitCode == 0)
-            {
-                // Release the single-instance lock before activating the updated package.
-                instance.Dispose();
-                try { Process.Start(new ProcessStartInfo(app.restartTarget) { UseShellExecute = true }); }
-                catch (System.ComponentModel.Win32Exception)
-                {
-                    MessageBox.Show("The update is ready. Open Search again from Start.", "Search");
-                }
-            }
+            if (app.restartTarget != null && exitCode == 0 && !RestartPackage(app.restartTarget,
+                instance.Dispose, info => Process.Start(info)?.Dispose(), Thread.Sleep))
+                MessageBox.Show("The update is ready. Open Search again from Start.", "Search");
             return exitCode;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or TimeoutException)
@@ -130,9 +127,37 @@ internal sealed partial class App : Application
         }
     }
 
+    internal static bool RestartPackage(string target, Action releaseInstance, Action<ProcessStartInfo> activate,
+        Action<TimeSpan> wait)
+    {
+        const string prefix = @"shell:AppsFolder\";
+        if (!target.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        var id = target[prefix.Length..].Split('!');
+        if (id.Length != 2 || id.Any(part => part.Length == 0 || !char.IsAsciiLetterOrDigit(part[0]) ||
+            part.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-')))) return false;
+
+        // A newly registered package can briefly be missing or busy while Windows
+        // finishes the swap. Release the old instance before the first activation.
+        releaseInstance();
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                activate(new ProcessStartInfo(target) { UseShellExecute = true });
+                return true;
+            }
+            catch (System.ComponentModel.Win32Exception error)
+            {
+                if (attempt >= 5 || error.NativeErrorCode is not (2 or 3 or 32 or 33 or 170 or 1155)) return false;
+                wait(TimeSpan.FromMilliseconds(500));
+            }
+        }
+    }
+
     protected override async void OnStartup(StartupEventArgs args)
     {
         base.OnStartup(args);
+        ProcessHealth.Install(this);
         InstallScrollbars();
         appliedRate = Prefs.FastPages;
         FrameRateWindows.Install(this);
@@ -141,22 +166,22 @@ internal sealed partial class App : Application
         {
             Directory.CreateDirectory(DataPath);
             var browserArguments = ProxyWindows.ConfigureAtStartup(Prefs.Proxy, WebMIDIWindows.BrowserArguments);
+#if SEARCH_SMOKE_TESTS
             if (IsTest && SmokeTest.ShieldOnly) browserArguments += " " + SmokeTest.ShieldBrowserArguments;
             if (IsTest && Environment.GetEnvironmentVariable("SEARCH_SMOKE_DNS_RETRY") == "1")
                 browserArguments += " --no-proxy-server --host-resolver-rules=\"MAP retry.parity.test ~NOTFOUND\"";
+#endif
             await ReloadPageScripts();
             environment = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(DataPath, "WebView2"),
-                options: new CoreWebView2EnvironmentOptions
-                {
-                    AreBrowserExtensionsEnabled = Prefs.Proxy?.IsEnabled != true,
-                    ExclusiveUserDataFolderAccess = Prefs.Proxy?.IsEnabled == true,
-                    AdditionalBrowserArguments = browserArguments
-                });
+                options: ProxyWindows.BrowserOptions(Prefs.Proxy, browserArguments));
+#if SEARCH_SMOKE_TESTS
             if (IsTest)
             {
+                if (await FrameBench.RunIfRequested(this)) return;
                 await SmokeTest.Run(this);
                 return;
             }
+#endif
 
             var savedSession = store.Read("session", () => new List<WindowSession>());
             RestoreProfileRemovals(savedSession);
@@ -179,7 +204,13 @@ internal sealed partial class App : Application
             if (RestoreOneWindowSessions(restored, showWindows) == null) OpenWindow(show: showWindows);
             StartFolderSync();
             StartUpdates();
-            Activated += (_, _) => ScheduleFolderSync();
+            StartExtensionUpdates();
+            Activated += (_, _) =>
+            {
+                if (!exiting && !saveTimer.IsEnabled && store.FollowAppearance(Prefs))
+                    foreach (var window in windows.ToArray()) window.RefreshPreferences();
+                ScheduleFolderSync();
+            };
             if (initialUrl is not null)
                 OpenExternal(initialUrl);
             if (store.ReadWarning is { } warning)
@@ -384,6 +415,7 @@ internal sealed partial class App : Application
     internal void PreferencesChanged()
     {
         RefreshFrameRate();
+        RefreshSubstitutions();
         UnmergeProfileWindows();
         RefreshTwins();
         ConfigureLauncher();
@@ -420,7 +452,7 @@ internal sealed partial class App : Application
         try
         {
             SaveProfileLayouts();
-            store.Write("preferences", Prefs, keepBackup: pendingProfileRemovals.Count == 0);
+            store.Write("preferences", Prefs, keepBackup: !purgeSessionBackup && pendingProfileRemovals.Count == 0);
             SaveSiteStyles();
             SaveHiddenElements();
             if (RecentlyClosedWindows.Dirty)
@@ -481,7 +513,7 @@ internal sealed partial class App : Application
 
     internal void ExitSearch() => ExitSearch(null);
 
-    private async void ExitSearch(string? restart)
+    private async void ExitSearch(string? restart, byte[]? installer = null)
     {
         if (exiting || quitting) return;
         if (!ShouldQuit(Fetches.ActiveCount, front is { IsVisible: true } ? front : null)) return;
@@ -490,12 +522,22 @@ internal sealed partial class App : Application
         await SaveSessionSignIns(all: true);
         foreach (var window in LittleWindows()) window.RememberLittleFrame();
         Save();
-        if (restart != null && (dataFailure != null || Fetches.ActiveCount > 0 ||
+        if ((restart != null || installer != null) && (dataFailure != null || Fetches.ActiveCount > 0 ||
             windows.Any(window => window.HasUnsavedUpdateDocuments)))
         {
             quitting = false;
             front?.Status("Finish downloads and save your work before restarting Search.");
             return;
+        }
+        if (installer != null)
+        {
+            try { LaunchSetup(installer); }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception || WindowsUpdateSources.IsProviderError(error))
+            {
+                quitting = false;
+                MessageBox.Show("Setup could not start. Search will stay open. You can try again or download SearchInstall.exe from GitHub.", "Update Search");
+                return;
+            }
         }
         restartTarget = restart;
         exiting = true;

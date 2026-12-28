@@ -60,11 +60,13 @@ internal sealed partial class BrowserWindow : Window
     internal Library Library => app.Library(browser.Space.Profile);
     internal Tab? Active => browser.Active;
     internal bool IsClosed => closed;
+    internal bool FocusContentOnLoad { get; set; }
     internal bool AllowExit => forceClose || app.IsExiting;
 
     internal BrowserWindow(App app, WindowSession session)
     {
         this.app = app;
+        FocusContentOnLoad = !app.IsTest;
         browser = new Browser(session, Prefs, app.Library);
         browser.Restore(resetPins: !session.MovingTab);
         browser.SharedPinsChanged += (profile, localSpace, returning) =>
@@ -118,13 +120,18 @@ internal sealed partial class BrowserWindow : Window
         app.Fetches.Changed += DownloadsChanged;
         Deactivated += (_, _) =>
         {
+            RemoveHomeFade();
             if (cyclingRecent) DismissOverlay();
             ClearHints();
             ActivePage?.ReleasePointer();
             CloseDownloadsPopup();
             HideHoverCards();
         };
-        PreviewMouseDown += (_, args) => { if (!OnTileControl(args.OriginalSource)) HideHoverCards(); };
+        PreviewMouseDown += (_, args) =>
+        {
+            LandHomePreview();
+            if (!OnTileControl(args.OriginalSource)) HideHoverCards();
+        };
         LocationChanged += (_, _) => HideHoverCards();
         AttachColumnMenu(sidebar, strip: false);
         stageSurface.Children.Add(stage);
@@ -157,11 +164,12 @@ internal sealed partial class BrowserWindow : Window
             TidyTitlesRefresh();
             sleepTimer.Start();
             if (!Transient) StartFeedRefresh();
-            if (!app.IsTest && !Welcoming && !WebsitePopup && Active?.Url == Address.Blank &&
-                browser.Space.Tabs.Count == 1 && !app.HasLaunchTarget)
+            if (FocusContentOnLoad && !Welcoming && !WebsitePopup && Active is { } opening)
                 _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
                 {
-                    if (Active?.Url == Address.Blank && IsActive) FocusAddress(true);
+                    if (closed || !IsActive || Active != opening || EditingChrome || app.GlobalField != null ||
+                        opening.Url == Address.Blank && app.HasLaunchTarget) return;
+                    FocusSelectedContent();
                 });
         };
         StateChanged += (_, _) =>
@@ -176,14 +184,26 @@ internal sealed partial class BrowserWindow : Window
         {
             UpdateHints(Keyboard.Modifiers);
             HideHoverCards();
+            if (args.Key == Key.Escape && !AddressEditorOpen && (peek ?? ActivePage)?.CancelPageDialog() == true)
+            {
+                args.Handled = true;
+                return;
+            }
             if (args.IsRepeat && KeepFullScreenRepeat(args.Key)) { args.Handled = true; return; }
             if (args.IsRepeat && IsSwitcherGesture(args.Key == Key.System ? args.SystemKey : args.Key, Keyboard.Modifiers))
             {
                 args.Handled = true;
                 return;
             }
-            if (args.IsRepeat && args.Key is not (Key.Tab or Key.F3)) return;
             var key = args.Key == Key.System ? args.SystemKey : args.Key;
+            if (args.IsRepeat && args.Key is not (Key.Tab or Key.F3))
+            {
+                if (CanFloatSidebar && MatchesShortcut(Shortcuts.First(s => s.Id == "view.floatingSidebar"), key, Keyboard.Modifiers))
+                    args.Handled = true;
+                return;
+            }
+            // A rename editor can receive its first key before deferred focus settles.
+            if (key is Key.Escape or Key.Enter && args.OriginalSource is TextBox editor && editor == nameEditor) return;
             if (WebInspectorKeepsKey(key, Keyboard.Modifiers)) return;
             if (RunShortcut(key, Keyboard.Modifiers)) args.Handled = true;
         };
@@ -196,7 +216,6 @@ internal sealed partial class BrowserWindow : Window
                 AcceptSwitcher();
         };
         System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage += SettingsSwitcherMessage;
-        Closing += OnClosing;
         Closed += OnClosed;
         SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
         SystemParameters.StaticPropertyChanged += OnContrastChanged;
@@ -215,7 +234,8 @@ internal sealed partial class BrowserWindow : Window
 
     internal WindowSession Capture(bool includeLifted = true)
     {
-        var session = browser.Session.Snapshot();
+        var session = browser.Session.Snapshot(
+            IsVisible && WindowState != WindowState.Minimized ? DateTimeOffset.UtcNow : null, SplitPaneIsVisible);
         if (includeLifted) app.CaptureLiftedLittleTabs(this, session);
         var bounds = RestoreBounds;
         if (bounds.Width > 0) session.Width = bounds.Width;
@@ -227,8 +247,16 @@ internal sealed partial class BrowserWindow : Window
         return session;
     }
 
-    private void OnClosing(object? sender, CancelEventArgs args)
+    protected override void OnClosing(CancelEventArgs args)
     {
+        // WPF owns the Closing subscribers for the lifetime of the window.
+        // Honor their veto before prompting for drafts or handing pages off.
+        base.OnClosing(args);
+        if (args.Cancel)
+        {
+            forceClose = false;
+            return;
+        }
         if (savingSignInsOnClose && !app.IsExiting && !discardingProfile)
         {
             args.Cancel = true;
@@ -272,6 +300,7 @@ internal sealed partial class BrowserWindow : Window
             return;
         }
         HandOffLiveTwins();
+        if (LittlePreview) FinishLittleClose();
     }
 
     private void OnClosed(object? sender, EventArgs args)
@@ -410,7 +439,11 @@ internal sealed partial class BrowserWindow : Window
             OpenedInBackground(tab);
         app.Dirty();
         if (focus)
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { if (!closed && tab == Active) FocusAddress(tab.Url == Address.Blank || Prefs.FloatingNewTab); });
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (!closed && tab == Active && !EditingChrome && spaceCreation == null)
+                    FocusAddress(tab.Url == Address.Blank || Prefs.FloatingNewTab);
+            });
         return tab;
     }
 
@@ -466,7 +499,7 @@ internal sealed partial class BrowserWindow : Window
         if (Prefs.LazyTabs) return;
         var page = GetPage(tab);
         page.SetVisible(false);
-        _ = page.StartAsync();
+        app.BackgroundLoads.Enqueue(page);
     }
 
     internal bool HasLivePage(Tab tab) => web.ContainsKey(tab.Id);
@@ -475,7 +508,17 @@ internal sealed partial class BrowserWindow : Window
     // controller, including popups born in a background tab.
     internal void AttachForStartup(FrameworkElement view)
     {
-        if (!closed && view.Parent == null) startingPages.Children.Add(view);
+        if (closed || view.Parent != null) return;
+        // A PDF can choose its initial fit while the tab is still hidden. Size the
+        // startup host to this window's page, excluding the sidebar and toolbar.
+        // Keep the last usable size across a brief detach during a pane change.
+        var size = ActivePage?.View is { IsVisible: true } shown ? shown.RenderSize : stageSurface.RenderSize;
+        if (size.Width > 0 && size.Height > 0)
+        {
+            startingPages.MaxWidth = size.Width;
+            startingPages.MaxHeight = size.Height;
+        }
+        startingPages.Children.Add(view);
     }
 
     internal void FinishStartup(FrameworkElement view)
@@ -491,6 +534,7 @@ internal sealed partial class BrowserWindow : Window
         var target = new TabPage(this, app, tab, space.Profile,
             inheritedProfile: tab.Private ? null : space.SignInStore(App.ProfileName(space.Profile)));
         web.Add(tab.Id, target);
+        RestoreReleasedPage(target);
         return target;
     }
 
@@ -582,9 +626,16 @@ internal sealed partial class BrowserWindow : Window
         Draw();
         if (findTerm is not null) _ = FindText();
         app.Dirty();
-        if (focus && (peek ?? ActivePage) is { } target) target.FocusPage();
-        else if (focus && CurrentMarkdown is { IsEditing: true } document) document.FocusEditor();
-        else if (focus && tab.Url == Address.Blank) FocusAddress(true);
+        if (focus) FocusSelectedContent();
+    }
+
+    private void FocusSelectedContent()
+    {
+        // An existing WebView may have navigated to about:blank. Only the
+        // native Home surface should open a new-tab editor.
+        if ((peek ?? ActivePage) is { } target) target.FocusPage();
+        else if (CurrentMarkdown is { IsEditing: true } document) document.FocusEditor();
+        else if (Active?.Url == Address.Blank) FocusAddress(true);
     }
 
     internal void PageFocused(TabPage target)
@@ -612,6 +663,7 @@ internal sealed partial class BrowserWindow : Window
     internal void Navigate(string url, Uri? guess = null, bool typed = false)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var target) || !Address.IsPage(target)) return;
+        if (Address.InternalRoot(target.AbsoluteUri) is { } kind && NavigateOwnPage(target, kind)) return;
         if (target.AbsoluteUri == Address.Settings) { OpenSettings(); return; }
         if (target.AbsoluteUri == Address.Downloads) { OpenDownloadsTab(); return; }
         if (target.AbsoluteUri == Address.History) { ShowLibrary(LibraryPage.History); return; }
@@ -631,6 +683,29 @@ internal sealed partial class BrowserWindow : Window
         Draw();
         if (ActivePage is { } engine) engine.Navigate(Address.WithoutCredentials(target), typed);
         app.Dirty();
+    }
+
+    // Following an internal address keeps the current internal tab. Explicit
+    // OpenTab actions and links to a page already open still select that page.
+    private bool NavigateOwnPage(Uri target, string kind)
+    {
+        if (PrivateWindow || Transient || WebsitePopup || Welcoming || browser.Space.Panes.Count != 1 ||
+            Active is not { Private: false } tab || !Address.IsInternal(tab.Url)) return false;
+        if (browser.Space.Tabs.Any(item => !item.Private && Address.InternalRoot(item.Url) == kind))
+        {
+            OpenTab(target.AbsoluteUri);
+            return true;
+        }
+
+        CloseSpacesSpread();
+        CloseDownloadsPopup();
+        CloseDownloadSidePanel();
+        ClosePeek();
+        var state = MarkdownFor(tab);
+        state.Back.Push(new Uri(tab.Url));
+        state.Forward.Clear();
+        ReplaceSurface(tab, state, target);
+        return true;
     }
 
     private bool chromeRefreshPending;
@@ -675,6 +750,7 @@ internal sealed partial class BrowserWindow : Window
             app.VisitLibrary(space).Retitle(target.Tab.Url, title);
         if (space != browser.Space) return;
         QueuePageChrome();
+        if (pendingSiteInformation == target.Tab) PresentSiteInformation(target);
         UpdateTitle();
         app.Dirty();
     }
@@ -855,13 +931,14 @@ internal sealed partial class BrowserWindow : Window
         SyncPageFullScreen();
         browser.VisitActiveRow();
         FollowPeeks();
-        if (extensionPanel is { StillEnabled: false }) CloseExtensionPanel();
+        UpdateExtensionPanel();
         if (extensionPopup is { StillEnabled: false }) DismissOverlay();
         foreach (var pane in paneBorders)
             if (pane.Tag is Guid previous && !browser.Space.Panes.Contains(previous))
             {
-                web.GetValueOrDefault(previous)?.RememberPreview();
-                RememberSwitcherDeparture(previous);
+                // Reuse a fresh hover preview instead of rendering the same surface twice.
+                var picture = web.GetValueOrDefault(previous)?.RememberPreview();
+                RememberSwitcherDeparture(previous, picture);
             }
         DrawChrome();
         RenderPanes();
@@ -910,6 +987,7 @@ internal sealed partial class BrowserWindow : Window
                     Address.Blank when !web.ContainsKey(tab.Id) => MakeHome(tab),
                     _ => MarkdownSurface(tab) ?? GetPage(tab).View
                 };
+            if (Address.IsInternal(tab.Url)) AttachOwnPageButtons(tab, border);
             InstallOwnPageZoom(tab, border);
             var host = SplitPaneHost(tab, border, index, panes.Length);
             Grid.SetColumn(host, stage.ColumnDefinitions.Count - 1);

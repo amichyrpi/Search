@@ -4,7 +4,7 @@ namespace Search.Core;
 
 public enum DeveloperNetworkColumn
 {
-    Number, Name, Status, Method, Type, Size, Time
+    Number, Name, Status, Method, Type, Size, Time, StartTime, ResponseTime, EndTime, TotalDuration, Latency
 }
 
 public sealed record DeveloperNetworkHeaderColumn(string Name, bool IsRequest)
@@ -42,6 +42,12 @@ public static class DeveloperNetworkColumns
         DeveloperNetworkColumn.Time => requests.Order(request => request.Duration ?? -1, ascending),
         DeveloperNetworkColumn.Method => requests.Order(request => request.Method, ascending, StringComparer.CurrentCultureIgnoreCase),
         DeveloperNetworkColumn.Type => requests.Order(request => request.Type, ascending, StringComparer.CurrentCultureIgnoreCase),
+        DeveloperNetworkColumn.StartTime => requests.Order(r => r.Started ?? double.PositiveInfinity, ascending),
+        DeveloperNetworkColumn.ResponseTime => requests.Order(r => r.Received ?? double.PositiveInfinity, ascending),
+        DeveloperNetworkColumn.EndTime => requests.Order(r => r.Ended ?? double.PositiveInfinity, ascending),
+        DeveloperNetworkColumn.TotalDuration => requests.Order(r => r.Duration ?? double.PositiveInfinity, ascending),
+        DeveloperNetworkColumn.Latency => requests.Order(r => r.Received - r.Started is >= 0 and double seconds
+            ? seconds : double.PositiveInfinity, ascending),
         _ => requests.Order(request => request.Name, ascending, StringComparer.CurrentCultureIgnoreCase)
     };
 

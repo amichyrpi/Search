@@ -2,6 +2,46 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseHungPageReload(App app, string origin, CancellationToken token)
+    {
+        Check(app.IsTest && new Uri(origin).IsLoopback, "Use only the disposable loopback page.");
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(35));
+        token = limit.Token;
+        var neighbor = new Tab { Url = origin + "/renderer-neighbor" };
+        var space = new Workspace { Tabs = [neighbor], ActiveId = neighbor.Id };
+        var window = app.OpenWindow(new WindowSession { SpaceId = space.Id, Spaces = [space] });
+        try
+        {
+            var other = window.GetPage(neighbor);
+            await WaitFor(other, "/renderer-neighbor", token);
+            await MarkReloadProbe(other);
+            var active = window.OpenTab(origin + "/renderer-stuck");
+            var page = window.GetPage(active);
+            await WaitFor(page, "/renderer-stuck", token);
+            var profile = page.RuntimeProfile;
+            var browser = page.BrowserProcess;
+            var controller = page.Core;
+            await MarkReloadProbe(page);
+            await page.ReloadForNavigation(false).WaitAsync(token);
+            await WaitForReloadProbe(page, "/renderer-stuck", token);
+            Check(window.GetPage(active) == page && page.Core == controller, "Responsive page reloads in place.");
+
+            // Finite so even a failed test cannot leave an infinite loop behind.
+            await page.Execute("setTimeout(() => { const end = performance.now() + 12000; while (performance.now() < end) {} }, 50)");
+            await Task.Delay(250, token);
+            await page.ReloadForNavigation(false).WaitAsync(TimeSpan.FromSeconds(7), token);
+            var fresh = window.GetPage(active);
+            Check(page.IsDisposed && fresh != page && window.Active == active, "A hung tab gets a new controller.");
+            await WaitFor(fresh, "/renderer-stuck", token);
+            Check(fresh.RuntimeProfile == profile && fresh.BrowserProcess == browser &&
+                await fresh.Execute("document.readyState === 'complete'") == "true", "The tab comes back in the same profile.");
+            Check(other == window.GetPage(neighbor) && await other.Execute("window.navigationReloadProbe === 729") == "true",
+                "Reload leaves another tab and its document intact.");
+        }
+        finally { if (!window.IsClosed) window.CloseRequested(); }
+    }
+
     // Tests/test-webview-recovery.ps1 drives a separate app instance with its
     // own WebView2 data folder. The normal smoke run never exits a process.
     private static async Task ExerciseAbruptBrowserExit(App app, string origin, TaskCompletionSource<bool> request,

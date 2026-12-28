@@ -101,6 +101,7 @@ public sealed partial class Browser
     public void DeletePin(Tab tab)
     {
         if (!tab.Pinned || !Space.Tabs.Contains(tab)) return;
+        PinTree.Leaving(Space, PinUnit(tab));
         foreach (var member in PinUnit(tab).Reverse())
         {
             member.SetPin(false);
@@ -168,7 +169,9 @@ public sealed partial class Browser
         var pins = rows.Where(item => item.IsPin);
         if (!prefs.ShowsPinRows) return pins.Concat(rows.Where(item => !item.IsPin)).ToArray();
         var listed = pins.Where(item => item.PinnedAsRow);
-        if (prefs.PinFolders) listed = PinTree.Ordered(Space, listed);
+        if (prefs.PinFolders && Space.Groups.Exists(group => group.PinFolder))
+            listed = PinTree.Ordered(Space, DrawnTabs.Where(item => item.IsPin && item.PinnedAsRow))
+                .Where(item => !item.Pinned || PinUnit(item)[0] == item);
         return pins.Where(item => !item.PinnedAsRow).Concat(listed).Concat(rows.Where(item => !item.IsPin)).ToArray();
     }
 
@@ -186,7 +189,7 @@ public sealed partial class Browser
         for (var n = 1; n < tabs.Length; n++)
         {
             var next = tabs[(index + Math.Sign(step) * n + tabs.Length) % tabs.Length];
-            if (!prefs.CountsForTabKeys(next) || !next.IsPin && next.GroupId is Guid id &&
+            if (!prefs.CountsForTabKeys(next) || prefs.UsesTabGroups && !next.IsPin && next.GroupId is Guid id &&
                 Space.Groups.Exists(group => group.Id == id && group.Collapsed && !group.PinFolder)) continue;
             var split = Space.Splits.Find(group => group.FirstOrDefault() == next.Id);
             return split == null ? next : Space.Tabs.Where(tab => split.Contains(tab.Id)).MaxBy(tab => tab.LastUsed);

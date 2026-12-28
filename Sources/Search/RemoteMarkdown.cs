@@ -13,6 +13,7 @@ internal static class RemoteMarkdown
         internal readonly ulong Id = id;
         internal string? Mime;
         internal long Length = -1;
+        internal bool Encoded;
         internal bool Attachment;
         internal bool Ready;
         internal CancellationTokenSource? Render;
@@ -34,6 +35,13 @@ internal static class RemoteMarkdown
     internal static string? ContentType(TabPage page, Uri address) =>
         Responses.TryGetValue(page, out var observation) && observation.Current is { } response &&
         response.Id == page.MarkdownNavigationId && SameResponse(response.Address, address) ? response.Mime : null;
+
+    // PDF Find uses the same top-level response metadata to bound reads from the renderer.
+    internal static long? PdfSize(TabPage? page, CoreWebView2 core) =>
+        page?.Core == core && Responses.TryGetValue(page, out var observation) &&
+        observation.Current is { Ready: true, Mime: "application/pdf", Attachment: false, Encoded: false } response &&
+        response.Id == page.MarkdownNavigationId && Uri.TryCreate(core.Source, UriKind.Absolute, out var address) &&
+        SameResponse(response.Address, address) ? response.Length : null;
 
     // Keep only the main navigation's metadata. The bytes are read from the document WebView2
     // already loaded, so a redirect or an authenticated export never needs a second request.
@@ -70,6 +78,8 @@ internal static class RemoteMarkdown
                     response.Mime = headers.GetHeader("Content-Type").Split(';', 2)[0].Trim().ToLowerInvariant();
                 if (headers.Contains("Content-Length") && long.TryParse(headers.GetHeader("Content-Length"), out var length))
                     response.Length = length;
+                if (response.Mime == "application/pdf")
+                    response.Encoded = headers.Contains("Content-Encoding") || headers.Contains("Content-Range");
                 if (headers.Contains("Content-Disposition"))
                     response.Attachment = headers.GetHeader("Content-Disposition").Split(';', 2)[0].Trim()
                         .Equals("attachment", StringComparison.OrdinalIgnoreCase);

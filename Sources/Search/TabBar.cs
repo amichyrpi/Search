@@ -77,11 +77,17 @@ internal sealed partial class BrowserWindow
         var previousWidth = sameSpace ? stripSelection!.Width : 0;
         var previousX = sameSpace ? StripOffset(stripSelection!).X : 0;
         var changed = fittedStripTab != active;
+        var continuing = sameSpace && StripInMotion(stripSelection!);
         var selection = new LensBorder
         {
             Height = 28, Width = 0, CornerRadius = new CornerRadius(9), HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, RenderTransform = new TranslateTransform()
         };
+        if (SystemParameters.HighContrast)
+        {
+            selection.BorderThickness = new Thickness(1);
+            selection.BorderBrush = SystemColors.WindowTextBrush;
+        }
         AutomationProperties.SetAutomationId(selection, "StripActivePill");
         var body = new Grid();
         var plate = new Canvas { IsHitTestVisible = false };
@@ -218,22 +224,27 @@ internal sealed partial class BrowserWindow
                 selection.Width = previousWidth;
                 offset.X = previousX;
             }
-            var animate = first && changed && previousWidth > 0 && AddressMotion.Animates(Prefs);
             var liquid = UseLiquidTab(live.Width == StripPinWidth);
+            // Retarget a travelling lens from the position currently on screen.
+            // A plain resize at rest must still track its tab immediately.
+            var animate = (first ? previousWidth > 0 && (changed || liquid && continuing)
+                : liquid && StripInMotion(selection)) && AddressMotion.Animates(Prefs);
             var before = selection.Width;
-            if (Math.Abs(before - live.ActualWidth) > .01)
+            if (Math.Abs((double)selection.GetAnimationBaseValue(FrameworkElement.WidthProperty) - live.ActualWidth) > .01)
             {
+                selection.BeginAnimation(FrameworkElement.WidthProperty, null);
                 selection.Width = live.ActualWidth;
-                if (animate) selection.BeginAnimation(FrameworkElement.WidthProperty,
-                    liquid ? LensMotion(before, live.ActualWidth) : AddressMotion.Tween(before, live.ActualWidth));
+                if (animate && liquid) PlayLens(selection, selection, FrameworkElement.WidthProperty, LensMotion(before, live.ActualWidth));
+                else if (animate) selection.BeginAnimation(FrameworkElement.WidthProperty, AddressMotion.Tween(before, live.ActualWidth));
             }
             if (Math.Abs((double)offset.GetAnimationBaseValue(TranslateTransform.XProperty) - goal) > .01)
             {
                 if (animate && liquid)
                 {
                     var from = offset.X;
+                    offset.BeginAnimation(TranslateTransform.XProperty, null);
                     offset.X = goal;
-                    offset.BeginAnimation(TranslateTransform.XProperty, LensMotion(from, goal));
+                    PlayLens(selection, offset, TranslateTransform.XProperty, LensMotion(from, goal));
                     RefractTabs(run, selection, new Point(from + before / 2, 14),
                         new Point(goal + live.ActualWidth / 2, 14), horizontal: true);
                 }
@@ -481,11 +492,11 @@ internal sealed partial class BrowserWindow
             surface.RenderTransform = new TransformGroup { Children = { scale, offset } };
             if (liquid)
             {
-                scale.BeginAnimation(ScaleTransform.ScaleXProperty, LensMotion(last.Bounds.Width / surface.ActualWidth, 1));
-                scale.BeginAnimation(ScaleTransform.ScaleYProperty, LensMotion(last.Bounds.Height / surface.ActualHeight, 1));
+                PlayLens(surface, scale, ScaleTransform.ScaleXProperty, LensMotion(last.Bounds.Width / surface.ActualWidth, 1));
+                PlayLens(surface, scale, ScaleTransform.ScaleYProperty, LensMotion(last.Bounds.Height / surface.ActualHeight, 1));
                 offset.X = offset.Y = 0;
-                offset.BeginAnimation(TranslateTransform.XProperty, LensMotion(delta.X, 0));
-                offset.BeginAnimation(TranslateTransform.YProperty, LensMotion(delta.Y, 0));
+                PlayLens(surface, offset, TranslateTransform.XProperty, LensMotion(delta.X, 0));
+                PlayLens(surface, offset, TranslateTransform.YProperty, LensMotion(delta.Y, 0));
                 var start = last.Bounds.TopLeft + new Vector(last.Bounds.Width / 2, last.Bounds.Height / 2);
                 var end = at + new Vector(surface.ActualWidth / 2, surface.ActualHeight / 2);
                 RefractTabs(run, surface, start, end, Math.Abs(end.X - start.X) > Math.Abs(end.Y - start.Y));

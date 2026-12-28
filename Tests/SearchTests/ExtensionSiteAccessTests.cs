@@ -6,6 +6,86 @@ namespace Search.Tests;
 
 public sealed class ExtensionSiteAccessTests
 {
+    [Theory]
+    [InlineData("""{"permissions":["storage","tabs"]}""")]
+    [InlineData("""{"optional_permissions":["nativeMessaging"]}""")]
+    [InlineData("""{"host_permissions":["https://example.test/*"]}""")]
+    [InlineData("""{"optional_host_permissions":["https://elsewhere.test/*"]}""")]
+    [InlineData("""{"externally_connectable":{"matches":["https://example.test/*"]}}""")]
+    [InlineData("""{"content_scripts":[{"matches":["https://example.test/*"]}]}""")]
+    public void ReloadReviewsAddedPermissionsIncludingOptionalAccessPromotedToRequired(string candidate)
+    {
+        var old = Parse("""
+            {"permissions":["storage"],"optional_permissions":["tabs"],
+             "optional_host_permissions":["https://example.test/*"]}
+            """);
+        Assert.True(Parse(candidate).RequiresReview(old));
+        Assert.False(old.RequiresReview(old));
+        Assert.False(Parse("""{"permissions":["storage"]}""").RequiresReview(old));
+        Assert.True(old.RequiresReview(null));
+    }
+
+    [Fact]
+    public void RemovingScriptExclusionsOrExtendingToAdditionalFramesNeedsReview()
+    {
+        const string pattern = "https://example.test/*";
+        var previous = Parse("""
+            {"content_scripts":[{"matches":["https://example.test/*"],"exclude_matches":["https://example.test/private/*"],
+              "include_globs":["*/news/*"],"exclude_globs":["*/draft/*"]}]}
+            """);
+        var script = Assert.Single(previous.ContentScripts);
+        bool Review(ExtensionSiteScript next) => (previous with { ContentScripts = [next] }).RequiresReview(previous);
+        Assert.False(Review(script));
+        Assert.True(Review(script with { Matches = [pattern, "https://another.test/*"] }));
+        Assert.True(Review(script with { ExcludeMatches = [] }));
+        Assert.True(Review(script with { ExcludeGlobs = [] }));
+        Assert.True(Review(script with { IncludeGlobs = [] }));
+        Assert.False(Review(script with { ExcludeGlobs = ["*/draft/*", "*/archive/*"] }));
+        Assert.True(Review(script with { AllFrames = true }));
+        Assert.True(Review(script with { MatchAboutBlank = true }));
+        Assert.True(Review(script with { MatchOriginAsFallback = true }));
+        var frame = Assert.Single(Parse("""
+            {"content_scripts":[{"matches":["https://example.test/*"],"all_frames":true,"match_about_blank":true,
+             "match_origin_as_fallback":true}]}
+            """).ContentScripts);
+        Assert.True(frame.AllFrames && frame.MatchAboutBlank && frame.MatchOriginAsFallback);
+    }
+
+    [Theory]
+    [InlineData("""{"permissions":["nativeMessaging"]}""", "Can communicate", "Required APIs")]
+    [InlineData("""{"optional_permissions":["nativeMessaging"]}""", "May request permission", "Optional APIs")]
+    [InlineData("""{"permissions":["nativeMessaging"],"optional_permissions":["nativeMessaging"]}""", "Can communicate", "Required APIs")]
+    public void NativeMessagingReviewDistinguishesRequiredAndOptional(string manifest, string explanation, string group)
+    {
+        var summary = Parse(manifest).InstallSummary();
+        Assert.StartsWith(explanation, summary);
+        Assert.Contains(group + "  nativeMessaging", summary);
+        Assert.DoesNotContain("desktop apps", Parse("""{"permissions":["storage"],"optional_permissions":["tabs"]}""").InstallSummary());
+        Assert.Equal("No permissions listed", Parse("{}").InstallSummary());
+    }
+
+    [Fact]
+    public void LargeManifestsKeepEveryPermissionGroupAndDiscloseOmissions()
+    {
+        var manifest = JsonSerializer.Serialize(new
+        {
+            permissions = Enumerable.Range(1, 200).Select(index => "permission" + index),
+            host_permissions = Enumerable.Range(1, 200).Select(index => $"https://{index}.example.org/*").Append("<all_urls>"),
+            optional_permissions = new[] { "nativeMessaging" },
+            optional_host_permissions = new[] { "https://optional.example.org/*" },
+            content_scripts = new[] { new { matches = new[] { "https://example.org/" + new string('a', 500) } } }
+        });
+        var summary = Parse(manifest).InstallSummary();
+        Assert.Contains("Required APIs  permission1", summary);
+        Assert.Contains("Requested sites  <all_urls>", summary);
+        Assert.Contains("more)", summary);
+        Assert.Contains("Content scripts  https://example.org/", summary);
+        Assert.Contains("…", summary);
+        Assert.Contains("Optional APIs  nativeMessaging", summary);
+        Assert.Contains("Optional sites  https://optional.example.org/*", summary);
+        Assert.True(summary.Length < 1200);
+    }
+
     [Fact]
     public void SeparatesHostDeclarationsFromRequestedAndOptionalApis()
     {

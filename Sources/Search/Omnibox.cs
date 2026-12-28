@@ -118,14 +118,14 @@ internal sealed partial class BrowserWindow
     }
 
     private void OpenAddressBox(string title, string initial, bool newTab = false, bool switching = false,
-        TabPage? editingPeek = null)
+        TabPage? editingPeek = null, Button? tabRow = null)
     {
         DismissOverlay();
         peekInField = editingPeek;
         launching = newTab;
         switchMode = switching;
         addressDraft = initial;
-        var barAnchor = PaneAddressAnchor ?? addressAnchor;
+        var barAnchor = tabRow ?? PaneAddressAnchor ?? addressAnchor;
         var anchored = !addressFloating && barAnchor is { IsLoaded: true, IsVisible: true };
         addressFloating = !anchored;
         var box = Design.Entry(title, initial);
@@ -222,7 +222,7 @@ internal sealed partial class BrowserWindow
         switcherNote = switching ? note : null;
         var popup = MakeAddressSuggestions(suggestions, anchored);
         if (anchored)
-            ShowInlineAddress(barAnchor!, box, editor, popup);
+            ShowInlineAddress(barAnchor!, box, editor, popup, tabRow != null);
         else
             ShowFloatingAddress(stack, box, editor, popup);
         var editing = !switchMode && !newTab && Active?.Url == Address.Blank ? Active : null;
@@ -231,10 +231,21 @@ internal sealed partial class BrowserWindow
             UpdateAddressPrompt();
             if (previewingOffer || address != box) return;
             addressDraft = box.Text;
+            if (tabRow != null && (string.IsNullOrWhiteSpace(addressDraft) || addressDraft == initial))
+            {
+                addressLookup?.Cancel();
+                SetCompletion(null);
+                siteOffer = null;
+                PaintAddressSite();
+                SetOffers([]);
+                return;
+            }
             if (editing != null && editing == Active && editing.Url == Address.Blank) editing.Draft = box.Text;
             _ = LoadOffers(box.Text, !deletingAddress);
         };
         if (!anchored) InstallHomeSites(stack, box);
+        if (!anchored && editing != null && editingPeek == null)
+            box.LostKeyboardFocus += RecoverHomeKeys;
         box.PreviewKeyDown += (_, args) =>
         {
             deletingAddress = args.Key is Key.Back or Key.Delete;
@@ -262,7 +273,7 @@ internal sealed partial class BrowserWindow
             _ = LoadOffers(initial);
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
-            if (address != box || closed) return;
+            if (address != box || closed || editing != null && editing != Active) return;
             box.Focus();
             if (box.Text != initial) return;
             if (editing != null && initial == editing.Draft && initial.Length > 0) box.CaretIndex = box.Text.Length;
@@ -764,7 +775,8 @@ internal sealed partial class BrowserWindow
     {
         if (room == 0 || !CanOfferAddressExtensions || addressOffers is not { } list) return;
         var library = CurrentExtensions;
-        var matches = AddressCommands.Extensions(text, library.ExtensionPages, int.MaxValue, includeDisabled: true).ToArray();
+        var matches = AddressCommands.Extensions(text, library.ExtensionPages, int.MaxValue, includeDisabled: true,
+            actionFor: ActionFor).ToArray();
         if (matches.Length == 0) return;
 
         var tab = Active;
@@ -893,24 +905,20 @@ internal sealed partial class BrowserWindow
         };
         Design.Use(card, Border.BackgroundProperty, "Ground");
         Design.Use(card, Border.BorderBrushProperty, "Hairline");
+        if (trailing is { } alignAtEnd && anchor?.IsLoaded == true && anchor.IsDescendantOf(root))
+        {
+            AutomationProperties.SetAutomationId(card, "SiteCard");
+            // Keep the text out of the shadow bitmap, including at fractional DPI.
+            card.Effect = null;
+            card.HorizontalAlignment = HorizontalAlignment.Left;
+            overlay.Children.Add(AddressMotion.WithShadow(card, 21, .17, 5));
+            FollowSiteCard(card, anchor, width, alignAtEnd);
+            return;
+        }
         if (trailing != null) AutomationProperties.SetAutomationId(card, "SiteCard");
         overlay.Children.Add(card);
         if (anchor?.IsLoaded == true && anchor.IsDescendantOf(root))
         {
-            if (trailing is { } alignAtEnd)
-            {
-                var room = SiteCardWorkArea(anchor);
-                if (room.Width <= 16 || room.Height <= 16) return;
-                card.Width = Math.Min(card.Width, room.Width - 16);
-                card.Margin = new Thickness();
-                card.Measure(new Size(card.Width, room.Height - 16));
-                var spot = new Rect(anchor.TranslatePoint(new Point(), root), anchor.RenderSize);
-                var frame = SiteCardPlacement(card.DesiredSize, spot, room, alignAtEnd);
-                card.HorizontalAlignment = HorizontalAlignment.Left;
-                card.MaxHeight = frame.Height;
-                card.Margin = new Thickness(frame.Left, frame.Top, 0, 0);
-                return;
-            }
             var origin = anchor.TranslatePoint(new Point(0, anchor.ActualHeight + 3), root);
             card.HorizontalAlignment = HorizontalAlignment.Left;
             card.Margin = new Thickness(Math.Clamp(origin.X, 5, Math.Max(5, ActualWidth - card.Width - 8)),
@@ -934,6 +942,8 @@ internal sealed partial class BrowserWindow
 
     private void DismissOverlay(bool restorePageFocus)
     {
+        pendingSiteInformation = null;
+        RemoveHomeFade();
         var returnKeys = restorePageFocus && address?.IsKeyboardFocusWithin == true;
         if (address != null) RemoveHandler(Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler(OutsideAddress));
         DismissInlineAddress();

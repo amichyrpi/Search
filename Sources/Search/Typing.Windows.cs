@@ -1,4 +1,7 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Windows.Data;
+using System.Windows.Input;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -6,12 +9,17 @@ namespace Search.Windows;
 internal sealed partial class App
 {
     private readonly List<WeakReference<WebTyping>> webTyping = [];
+    private Typing? typing;
+    internal Typing TypingControls => typing ??= new(this);
 
     internal async Task AttachWebTyping(CoreWebView2 core)
     {
-        var target = new WebTyping(core, () => Prefs.Autocorrect);
+        await AttachSubstitutions(core);
+        var correction = new WebTyping(core, () => Prefs.Autocorrect, predictions: false);
+        var suggestions = new WebTyping(core, () => Prefs.InlinePredictions != false, predictions: true);
         webTyping.RemoveAll(reference => !reference.TryGetTarget(out _));
-        webTyping.Add(new(target));
+        webTyping.Add(new(correction));
+        webTyping.Add(new(suggestions));
         // Keep the IME guard alive across preference changes, including in child frames.
         try
         {
@@ -19,11 +27,12 @@ internal sealed partial class App
                 System.Text.Json.JsonSerializer.Serialize(new { worldName = "Search.Input", source = CompositionReturn.Script }));
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException) { }
-        await target.ApplyPreference();
+        await Task.WhenAll(correction.ApplyPreference(), suggestions.ApplyPreference());
     }
 
     internal Task ApplyWebTypingPreference()
     {
+        typing?.Refresh();
         var updates = new List<Task>();
         webTyping.RemoveAll(reference =>
         {
@@ -35,29 +44,87 @@ internal sealed partial class App
     }
 }
 
-internal static class Typing
+internal sealed class Typing(App app) : INotifyPropertyChanged
 {
     internal const string WindowsSettingsUri = "ms-settings:typing";
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public bool Autocorrect
+    {
+        get => app.Prefs.Autocorrect;
+        set { app.Prefs.Autocorrect = value; Apply(); }
+    }
+
+    public bool InlinePredictions
+    {
+        get => app.Prefs.InlinePredictions != false;
+        set { app.Prefs.InlinePredictions = value; Apply(); }
+    }
+
+    // Win32 IS_SEARCH_INCREMENTAL has the standard touch keyboard layout
+    // without word predictions. WPF doesn't name this newer input scope.
+    private const InputScopeNameValue SearchIncremental = (InputScopeNameValue)52;
+    private readonly InputScope noSuggestions = new() { Names = { new InputScopeName(SearchIncremental) } };
+    public InputScope? FieldScope => InlinePredictions ? null : noSuggestions;
+
+    internal Binding Bind(string property) => new(property)
+    {
+        Source = this,
+        Mode = property == nameof(FieldScope) ? BindingMode.OneWay : BindingMode.TwoWay
+    };
+
+    internal void Refresh() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+
+    private void Apply()
+    {
+        app.Dirty();
+        _ = app.ApplyWebTypingPreference();
+    }
+}
+
+internal sealed partial class BrowserWindow
+{
+    private MenuItem SpellingMenu()
+    {
+        var menu = new MenuItem { Header = "Spelling and Grammar" };
+        var correction = Add("Correct Spelling Automatically", nameof(Typing.Autocorrect));
+        correction.Click += (_, _) => Status(correction.IsChecked ? "Autocorrect on" : "Autocorrect off");
+        Add("Show Inline Predictions", nameof(Typing.InlinePredictions));
+        return menu;
+
+        MenuItem Add(string title, string property)
+        {
+            var item = new MenuItem { Header = title, IsCheckable = true };
+            item.SetBinding(MenuItem.IsCheckedProperty, app.TypingControls.Bind(property));
+            menu.Items.Add(item);
+            return item;
+        }
+    }
 }
 
 internal sealed class WebTyping
 {
     private readonly CoreWebView2 core;
-    private readonly Func<bool> allowsAutocorrect;
+    private readonly Func<bool> allowed;
+    private readonly string suppress;
+    private readonly string restore;
     private readonly SemaphoreSlim updates = new(1, 1);
     private readonly HashSet<CoreWebView2Frame> frames = [];
     private string? registration;
     private bool installed;
     private bool applied = true;
 
-    internal WebTyping(CoreWebView2 core, Func<bool> allowsAutocorrect)
+    internal WebTyping(CoreWebView2 core, Func<bool> allowed, bool predictions)
     {
         this.core = core;
-        this.allowsAutocorrect = allowsAutocorrect;
+        this.allowed = allowed;
+        suppress = predictions ? SuppressPredictions : SuppressCorrection;
+        restore = predictions ? "globalThis[Symbol.for('Search.pagePredictions')]?.()" :
+            "globalThis[Symbol.for('Search.pageAutocorrect')]?.()";
         core.FrameCreated += FrameCreated;
         core.NavigationCompleted += (_, args) =>
         {
-            if (installed && args.IsSuccess) _ = UpdateDocuments(allowsAutocorrect());
+            if (installed && args.IsSuccess) _ = UpdateDocuments(allowed());
         };
     }
 
@@ -66,11 +133,11 @@ internal sealed class WebTyping
         await updates.WaitAsync();
         try
         {
-            var allow = allowsAutocorrect();
+            var allow = allowed();
             if (allow == applied) return;
             if (!allow && registration is null)
             {
-                registration = await core.AddScriptToExecuteOnDocumentCreatedAsync(Suppress);
+                registration = await core.AddScriptToExecuteOnDocumentCreatedAsync(suppress);
                 installed = true;
             }
             if (allow && registration is { } id)
@@ -97,30 +164,35 @@ internal sealed class WebTyping
         frame.Destroyed += (_, _) => frames.Remove(frame);
         frame.DOMContentLoaded += (_, _) =>
         {
-            if (installed) _ = Execute(frame.ExecuteScriptAsync, allowsAutocorrect());
+            if (installed) _ = Execute(frame.ExecuteScriptAsync, allowed());
         };
     }
 
-    private static async Task Execute(Func<string, Task<string>> run, bool allow)
+    private async Task Execute(Func<string, Task<string>> run, bool allow)
     {
-        try { await run(allow ? Restore : Suppress); }
+        try { await run(allow ? restore : suppress); }
         catch (Exception error) when (Unavailable(error)) { } // The frame may have navigated or closed.
     }
 
     private static bool Unavailable(Exception error) =>
         error is COMException or InvalidOperationException or ArgumentException or TaskCanceledException;
 
-    private const string Restore = "globalThis[Symbol.for('Search.pageAutocorrect')]?.()";
+    private static readonly string SuppressCorrection = Suppress(false);
+    private static readonly string SuppressPredictions = Suppress(true);
 
-    // Chromium and Windows own the correction. This script changes only the HTML
-    // autocorrect hint and restores the site's own attributes when Search allows it.
-    private const string Suppress = """
+    // Independent registrations let one preference restore the page's original
+    // hint without touching the other. The input service owns all predictions.
+    // Only editing metadata is needed here, never text or keystrokes.
+    private static string Suppress(bool predictions) => $$"""
         (() => {
-            const key = Symbol.for('Search.pageAutocorrect');
+            const predictions = {{(predictions ? "true" : "false")}};
+            const key = Symbol.for(predictions ? 'Search.pagePredictions' : 'Search.pageAutocorrect');
+            const property = predictions ? 'writingSuggestions' : 'autocorrect';
             if (globalThis[key] || document.contentType !== 'text/html' ||
-                !('autocorrect' in HTMLElement.prototype)) return;
+                !(property in HTMLElement.prototype)) return;
 
-            const attribute = 'autocorrect';
+            const attribute = property.toLowerCase();
+            const off = predictions ? 'false' : 'off';
             const fields = 'input, textarea, [contenteditable]';
             const original = new Map();
             const watchedRoots = new WeakSet();
@@ -135,8 +207,17 @@ internal sealed class WebTyping
             }
 
             function editable(field) {
+                if (predictions) {
+                    if (field.matches(':disabled, [readonly], [aria-readonly="true"], [aria-disabled="true"]') ||
+                        field.closest('[autocomplete]:not([autocomplete="on" i]), [spellcheck="false" i]') ||
+                        field.matches('[inputmode]:not([inputmode="text" i])')) return false;
+                    const form = field.form || field.closest('form');
+                    if (form && (form.autocomplete === 'off' ||
+                        form.querySelector('input[type="password" i], [autocomplete~="current-password" i], [autocomplete~="new-password" i]')))
+                        return false;
+                }
                 if (field instanceof HTMLInputElement)
-                    return ['text', 'search', 'tel'].includes(field.type);
+                    return predictions ? field.type === 'text' : ['text', 'search', 'tel'].includes(field.type);
                 return field instanceof HTMLTextAreaElement || field instanceof HTMLElement &&
                     ['', 'true', 'plaintext-only'].includes(field.getAttribute('contenteditable')?.toLowerCase());
             }
@@ -145,9 +226,9 @@ internal sealed class WebTyping
                 if (!original.has(field)) return;
                 const hint = original.get(field);
                 original.delete(field);
-                if (field.getAttribute(attribute) !== 'off') return;
+                if (field.getAttribute(attribute) !== off) return;
                 if (hint === null) field.removeAttribute(attribute);
-                else if (hint !== 'off') field.setAttribute(attribute, hint);
+                else if (hint !== off) field.setAttribute(attribute, hint);
             }
 
             function suppress(field) {
@@ -156,23 +237,35 @@ internal sealed class WebTyping
                     return;
                 }
                 const hint = field.getAttribute(attribute);
-                if (hint === 'off') return;
+                if (hint === off || predictions && field.writingSuggestions === 'false') return;
                 original.set(field, hint);
-                field.setAttribute(attribute, 'off');
+                field.setAttribute(attribute, off);
             }
 
             function changed(records) {
                 const affected = new Set();
                 let removedElement = false;
+                const forms = new Set();
                 for (const change of records) {
+                    if (predictions && change.target instanceof Element && change.attributeName !== attribute) {
+                        const form = change.target.form || change.target.closest('form');
+                        if (form && (change.attributeName === 'type' || change.attributeName === 'autocomplete' ||
+                            change.type === 'childList' && [...change.addedNodes, ...change.removedNodes]
+                                .some(n => n instanceof Element && (n.matches('input') || n.querySelector('input')))))
+                            forms.add(form);
+                    }
                     if (change.type === 'attributes') {
                         const field = change.target;
-                        // Our writes always replace an attribute other than 'off'. If the
-                        // site writes 'off' while suppressed, keep that choice on restore.
-                        if (change.attributeName === attribute && change.oldValue === 'off' &&
-                            original.has(field) && field.getAttribute(attribute) === 'off')
-                            original.set(field, 'off');
+                        // A write of the existing disabled value is the site's own
+                        // choice and must survive restoration.
+                        if (change.attributeName === attribute && change.oldValue === off &&
+                            original.has(field) && field.getAttribute(attribute) === off)
+                            original.set(field, off);
                         if (original.has(field) || field.matches(fields)) affected.add(field);
+                        // Editing hints and disabled fieldsets can also change the
+                        // eligibility of an editor without mutating that editor.
+                        if (predictions && [attribute, 'spellcheck', 'disabled', 'autocomplete'].includes(change.attributeName))
+                            field.querySelectorAll(fields).forEach(child => affected.add(child));
                     } else {
                         for (const node of change.addedNodes) visit(node, field => affected.add(field));
                         for (const node of change.removedNodes) removedElement ||= node instanceof Element;
@@ -181,6 +274,7 @@ internal sealed class WebTyping
                 if (removedElement) {
                     for (const field of original.keys()) if (!field.isConnected) restore(field);
                 }
+                for (const form of forms) visit(form, field => affected.add(field));
                 for (const field of affected) suppress(field);
             }
 
@@ -189,7 +283,10 @@ internal sealed class WebTyping
                 if (watchedRoots.has(root)) return;
                 watchedRoots.add(root);
                 observer.observe(root, {subtree: true, childList: true, attributeOldValue: true,
-                    attributeFilter: [attribute, 'contenteditable', 'type']});
+                    attributeFilter: predictions ?
+                        [attribute, 'contenteditable', 'type', 'autocomplete', 'disabled', 'readonly', 'inputmode',
+                         'aria-readonly', 'aria-disabled', 'spellcheck', 'form'] :
+                        [attribute, 'contenteditable', 'type']});
                 visit(root, suppress);
             }
 

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Translate Page benchmark</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui; }
+  body { max-width: 46rem; margin: 8vh auto; padding: 0 1rem; }
+  form { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; }
+  input, button { display: block; font: inherit; padding: .4rem; }
+  input:not([type=file]) { width: 7em; }
+  label:first-child { width: 100%; }
+  pre { margin-top: 2rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<h1>Translate Page benchmark</h1>
+<p>Choose a JSON array of strings. The benchmark uses an installed browser translator and checks whether numbered markers such as [1] and [2] stay in order. It sends no requests and skips models that need a download.</p>
+<form>
+  <label>Strings file<input type="file" accept=".json,application/json" required></label>
+  <label>From<input name="from" value="fr" required></label>
+  <label>To<input name="to" value="en" required></label>
+  <button>Run benchmark</button>
+</form>
+<pre aria-live="polite"></pre>
+<script>
+  async function measure(strings, session, report) {
+    const unique = [...new Set(strings)];
+    const marks = text => text.match(/\[\p{Nd}+\]/gu) ?? [];
+    const lost = [];
+    let marked = 0, intact = 0;
+    const start = performance.now();
+    for (let index = 0; index < unique.length;) {
+      const part = unique.slice(index, index + (index ? 160 : 24));
+      const output = await Promise.all(part.map(text => session.translate(text)));
+      if (!index) report('First slice in ' + Math.round(performance.now() - start) + ' ms\n' +
+          JSON.stringify(output.slice(0, 3)));
+      index += part.length;
+      part.forEach((text, i) => {
+        const before = marks(text);
+        if (!before.length) return;
+        marked++;
+        if (before.join('') === marks(output[i]).join('')) intact++;
+        else if (lost.length < 8) lost.push([text, output[i]]);
+      });
+    }
+    report(unique.length + ' unique strings in ' + Math.round(performance.now() - start) + ' ms');
+    if (marked) report(intact + ' of ' + marked + ' marked strings kept their markers in order');
+    for (const [source, target] of lost) report('Lost markers\n' + source + ' → ' + target);
+  }
+
+  const form = document.querySelector('form');
+  const output = document.querySelector('pre');
+  const report = line => output.append(line + '\n');
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const button = form.querySelector('button');
+    if (button.disabled) return;
+    button.disabled = true;
+    output.textContent = '';
+    let session;
+    try {
+      const strings = JSON.parse(await form.querySelector('[type=file]').files[0].text());
+      if (!Array.isArray(strings) || strings.some(text => typeof text !== 'string'))
+        throw Error('Expected a JSON array of strings.');
+      const graphemes = new Intl.Segmenter();
+      let count = 0;
+      for (const text of strings) for (const segment of graphemes.segment(text)) count++;
+      report(strings.length + ' strings, ' + new Set(strings).size + ' unique, ' + count + ' characters');
+      if (!globalThis.Translator) throw Error('This browser does not expose on-device translation here.');
+      const pair = {sourceLanguage: form.elements.from.value.trim(), targetLanguage: form.elements.to.value.trim()};
+      const status = await Translator.availability(pair);
+      report('Model status is ' + status);
+      if (status !== 'available') return;
+      session = await Translator.create(pair);
+      await measure(strings, session, report);
+    } catch (error) {
+      report(error.message);
+    } finally {
+      button.disabled = false;
+      session?.destroy();
+    }
+  };
+</script>
+</html>

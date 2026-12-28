@@ -92,6 +92,11 @@ internal sealed partial class BrowserWindow
             if (inside) pressed.InvokeCaption();
             return 0;
         }
+        if (message == NcHitTest && IsPageCaption(CaptionPoint(coordinates)))
+        {
+            handled = true;
+            return 2; // HTCAPTION gives Windows the drag, snap and double click.
+        }
         if (fullScreen || lights is not { IsLoaded: true, IsVisible: true } group) return 0;
         if (message == NcHitTest)
         {

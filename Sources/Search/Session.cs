@@ -2,8 +2,19 @@ using System.Text.Json.Serialization;
 
 namespace Search.Core;
 
+[Flags]
+public enum CaptureDevices { None = 0, Camera = 1, Microphone = 2, Screen = 4 }
+
 public sealed partial class Tab
 {
+    private CaptureDevices capture;
+    public event Action? CaptureChanged;
+    [JsonIgnore] public CaptureDevices Capture
+    {
+        get => capture;
+        set { if (capture != value) { capture = value; CaptureChanged?.Invoke(); } }
+    }
+
     public Guid Id { get; set; } = Guid.NewGuid();
     public string? Title { get; set; }
     [JsonIgnore] public bool Private { get; set; }
@@ -52,6 +63,16 @@ public sealed partial class Tab
     private bool playingAudio;
     [JsonIgnore] public string Label => TidyTitles.Label(this);
 
+    internal Tab SeenAtSave(DateTimeOffset now)
+    {
+        // Saving a visible split must not change the live tab switcher's order.
+        var saved = (Tab)MemberwiseClone();
+        saved.LastUsed = now;
+        saved.CaptureChanged = saved.SoundChanged = null;
+        saved.PullRequestStatusChanged = saved.PullRequestAddressChanged = null;
+        return saved;
+    }
+
     public void SetPin(bool pinned, bool row = false, Guid? group = null)
     {
         PinTitle = pinned ? PinTitle ?? Title : null;
@@ -78,6 +99,8 @@ public sealed class TabGroup
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? ParentId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? AfterPin { get; set; }
     public string Name { get; set; } = "Group";
     public bool Collapsed { get; set; }
     public bool PinFolder { get; set; }
@@ -114,14 +137,22 @@ public sealed partial class Workspace
     [JsonIgnore] public IReadOnlyList<Guid> Panes =>
         ActiveId is Guid id ? Splits.Find(split => split.Contains(id)) ?? [id] : [];
 
-    public Workspace Snapshot()
+    public Workspace Snapshot() => Snapshot(null, null);
+
+    internal Workspace Snapshot(DateTimeOffset? visibleAt, Func<Guid, bool>? paneVisible)
     {
         var visible = Tabs.Where(CanSave).ToList();
         var ids = visible.Select(tab => tab.Id).ToHashSet();
+        if (visibleAt is { } now && paneVisible != null)
+            foreach (var pane in Panes.Where(paneVisible))
+            {
+                var index = visible.FindIndex(tab => tab.Id == pane);
+                if (index >= 0) visible[index] = visible[index].SeenAtSave(now);
+            }
         return new Workspace
         {
             Id = Id, Name = Name, Profile = Profile, IsProfileHome = IsProfileHome, Color = Color, Icon = Icon, Gradient = Gradient, Strength = Strength,
-            LandHere = LandHere, Tabs = visible, Groups = Groups,
+            LandHere = LandHere, Tabs = visible, Groups = SavedGroups(visible),
             DefaultTwinSpace = DefaultTwinSpace, SeparateSignIns = SeparateSignIns,
             ActiveId = ActiveId is Guid selected && ids.Contains(selected) ? selected : visible.FirstOrDefault()?.Id,
             SplitWidths = SavedSplitWidths(ids),
@@ -133,13 +164,15 @@ public sealed partial class Workspace
 
     public void Validate(bool resetPins = true)
     {
-        Tabs = Tabs.Where(tab => Uri.TryCreate(tab.Url, UriKind.Absolute, out var uri) && Address.IsPage(uri))
+        Tabs = Tabs.Where(tab => Uri.TryCreate(tab.Url, UriKind.Absolute, out var uri) &&
+                (Address.IsPage(uri) || tab.IsExtensionOptions(uri)))
             .DistinctBy(tab => tab.Id).ToList();
         foreach (var tab in Tabs.Where(tab => tab.IsPin))
         {
             if (tab.Pinned) tab.PinHome ??= tab.Url;
             if (resetPins && Uri.TryCreate(tab.SharedPinUrl ?? tab.PinHome, UriKind.Absolute, out var home) &&
-                (tab.Pinned || tab.SharedPinId != null ? Address.IsPage(home) : Address.IsWebContent(home)))
+                (tab.IsExtensionOptions(home) ||
+                    (tab.Pinned || tab.SharedPinId != null ? Address.IsPage(home) : Address.IsWebContent(home))))
             {
                 if (PinIconHome.Away(tab)) tab.Title = tab.PinTitle;
                 tab.Url = home.AbsoluteUri;
@@ -171,6 +204,31 @@ public sealed partial class Workspace
     internal bool KeepAtStartup(Tab tab) => CanSave(tab) &&
         (tab.IsPin || tab.Name != null || tab.GroupId is Guid id && Groups.Any(group => group.Id == id));
 
+    private List<TabGroup> SavedGroups(List<Tab> saved)
+    {
+        if (Groups.Count == 0 || saved.Count == Tabs.Count) return [.. Groups];
+        // An empty folder or group was created deliberately. A group left empty
+        // only by omitting private pages must not disclose its name on disk.
+        var occupied = Tabs.Where(tab => tab.GroupId.HasValue).Select(tab => tab.GroupId!.Value).ToHashSet();
+        occupied.UnionWith(Groups.Where(group => group.ParentId.HasValue).Select(group => group.ParentId!.Value));
+        var retained = saved.Where(tab => tab.GroupId.HasValue).Select(tab => tab.GroupId!.Value).ToHashSet();
+        foreach (var group in Groups.Where(group => group.IsLive || !occupied.Contains(group.Id))) retained.Add(group.Id);
+        KeepGroupAncestors(retained);
+        return Groups.Where(group => retained.Contains(group.Id)).ToList();
+    }
+
+    private void KeepGroupAncestors(HashSet<Guid> retained)
+    {
+        if (!Groups.Any(group => group.ParentId.HasValue)) return;
+        var parents = new Dictionary<Guid, Guid>();
+        foreach (var group in Groups)
+            if (group.ParentId is Guid id) parents.TryAdd(group.Id, id);
+        var pending = new Queue<Guid>(retained);
+        while (pending.TryDequeue(out var id))
+            if (parents.TryGetValue(id, out var parent) && retained.Add(parent))
+                pending.Enqueue(parent);
+    }
+
     internal bool StartFresh(NewTabPlacement placement)
     {
         Tabs = Tabs.Where(KeepAtStartup).ToList();
@@ -182,10 +240,7 @@ public sealed partial class Workspace
         var retained = Tabs.Where(tab => tab.GroupId != null).Select(tab => tab.GroupId!.Value).ToHashSet();
         foreach (var group in Groups.Where(group => group.IsLive)) retained.Add(group.Id);
         // Keep the entire folder path for a nested pin, including an otherwise empty parent.
-        var pending = new Queue<Guid>(retained);
-        while (pending.TryDequeue(out var id))
-            if (Groups.Find(group => group.Id == id)?.ParentId is Guid parent && retained.Add(parent))
-                pending.Enqueue(parent);
+        KeepGroupAncestors(retained);
         Groups.RemoveAll(group => !retained.Contains(group.Id));
         var hasKeptPages = Tabs.Count != 0 || Groups.Count != 0;
         var blank = new Tab();
@@ -198,6 +253,9 @@ public sealed partial class Workspace
 
 public sealed partial class WindowSession
 {
+    // Older session files have no per-window identity. Give each record an
+    // independent ID, even when two windows mirror the same spaces.
+    public Guid WindowId { get; set; } = Guid.NewGuid();
     [JsonIgnore] public bool FreshOnReopen { get; set; }
     [JsonIgnore] public bool PrivateWindow { get; set; }
     [JsonIgnore] public bool MovingTab { get; set; }
@@ -236,7 +294,7 @@ public sealed partial class WindowSession
         if (!prefs.RestoreSession) yield break;
         var candidates = new List<(WindowSession Session, bool Keep)>();
         var groups = new HashSet<Guid>();
-        foreach (var source in saved.Where(window => !window.PrivateWindow))
+        foreach (var source in saved.Where(window => !window.PrivateWindow).DistinctBy(window => window.WindowId))
         {
             if (!prefs.StartsFresh) { yield return source; continue; }
             // Windows owns each window's spaces separately, including its local pins.
@@ -251,9 +309,13 @@ public sealed partial class WindowSession
             if (keep || window.MergeId is Guid group && groups.Contains(group)) yield return window;
     }
 
-    public WindowSession Snapshot() => new()
+    public WindowSession Snapshot() => Snapshot(null, null);
+
+    internal WindowSession Snapshot(DateTimeOffset? visibleAt, Func<Guid, bool>? paneVisible) => new()
     {
-        Spaces = Spaces.Select(space => space.Snapshot()).ToList(),
+        WindowId = WindowId,
+        Spaces = Spaces.Select(space => space.Snapshot(
+            !Tucked && !PrivateWindow && space.Id == SpaceId ? visibleAt : null, paneVisible)).ToList(),
         MergeId = MergeId, Tucked = Tucked, Left = Left, Top = Top, Pinless = Pinless,
         MergedWindows = MergedWindows.Where(item => !item.PrivateWindow).Select(item => item.Snapshot()).ToList(),
         SharedPinOwners = SharedPinOwners is { Count: > 0 } owners ? new(owners) : null,
@@ -444,7 +506,7 @@ public sealed partial class Browser(WindowSession session, Preferences prefs, Fu
         foreach (var member in PinUnit(tab)) member.PutDown = false;
         tab.LastUsed = DateTimeOffset.UtcNow;
         tab.Looked = true;
-        if (keepFolded) return;
+        if (keepFolded || tab.Pinned) return;
         var seen = new HashSet<Guid>();
         for (var id = tab.GroupId; id is Guid groupId && seen.Add(groupId) &&
              Space.Groups.Find(candidate => candidate.Id == groupId) is { } group; id = group.ParentId)
@@ -553,6 +615,20 @@ public sealed partial class Browser(WindowSession session, Preferences prefs, Fu
         if (Active is { } tab) SeparateSplit(tab);
     }
 
+    // An unclaimed preview belongs to the destination workspace alone. It is
+    // absent from the model, session and switcher until the swipe lands.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Workspace, Tab> blankPreviews = new();
+
+    internal Tab? ArrivingTab(Workspace space)
+    {
+        if (!Session.Spaces.Contains(space) || space.Tabs.Count != 0)
+        {
+            blankPreviews.Remove(space);
+            return Session.Spaces.Contains(space) ? space.Active : null;
+        }
+        return blankPreviews.GetValue(space, _ => new Tab { Private = Session.PrivateWindow });
+    }
+
     public void SwitchSpace(Workspace space)
     {
         Selection.Clear();
@@ -572,6 +648,12 @@ public sealed partial class Browser(WindowSession session, Preferences prefs, Fu
             }
         }
         Session.SpaceId = space.Id;
+        if (space.Tabs.Count == 0 && blankPreviews.TryGetValue(space, out var preview))
+        {
+            space.Tabs.Add(preview);
+            Select(preview);
+        }
+        blankPreviews.Remove(space);
         if (space.Active is null) Open();
         LeaveHiddenPin();
     }
@@ -667,8 +749,14 @@ public sealed partial class Browser(WindowSession session, Preferences prefs, Fu
             var local = SharedPinIn(destination, key);
             if (ReusableSharedPin(destination, key, local, owner, leaving) is not { } incoming) continue;
             var (source, live) = incoming;
-            var replacement = local ?? new Tab { Url = live.SharedPinUrl!, Title = live.Title,
-                SharedPinUrl = live.SharedPinUrl, SharedPinId = live.SharedPinId, LastUsed = DateTimeOffset.MinValue };
+            // The vacant slot still represents the pin at home. Only the
+            // running page takes its document title and playback state along.
+            var replacement = local ?? new Tab
+            {
+                Url = live.SharedPinUrl!, SharedPinUrl = live.SharedPinUrl, SharedPinId = live.SharedPinId,
+                Name = live.Name, Title = live.PinTitle ?? live.Title, PinTitle = live.PinTitle,
+                PinLetter = live.PinLetter, PinnedAsRow = live.PinnedAsRow, LastUsed = DateTimeOffset.MinValue
+            };
             Replace(source, live, replacement);
             if (local is null) destination.Tabs.Add(live);
             else

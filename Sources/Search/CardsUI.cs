@@ -6,13 +6,15 @@ internal static partial class SavedAddresses
 {
     internal static void Edit(BrowserWindow owner, string directory)
     {
-        const string protection = "Search protects saved addresses with your Windows account on this device.";
-        var (dialog, body, actions) = AddressDialog(owner, owner.Prefs.Look, "Saved Addresses", 520, 430);
+        const string protection = "Search protects cards and addresses with your Windows account on this device. Windows Hello verifies each card fill or edit. Security codes are never saved.";
+        var (dialog, body, actions) = AddressDialog(owner, owner.Prefs.Look, "Saved Cards and Addresses", 560, 460);
+        var cards = new SavedCards(directory);
         var rows = new StackPanel();
         var message = AddressMessage(protection);
         DockPanel.SetDock(message, Dock.Top);
         body.Children.Add(message);
         body.Children.Add(new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        actions.Children.Add(Design.Button("Add Card…", "Add Card…", () => ChangeCard(null), "Tile"));
         var add = Design.Button("Add Address…", "Add Address…", () => Change(new SavedAddress(), adding: true), "Tile");
         actions.Children.Add(add);
         var done = Design.Button("Done", "Done", dialog.Close, "Wash");
@@ -24,6 +26,17 @@ internal static partial class SavedAddresses
         void Refresh()
         {
             rows.Children.Clear();
+            message.Text = protection;
+            try
+            {
+                var saved = cards.List();
+                if (saved.Length == 0) rows.Children.Add(Design.Text("No saved cards", "Muted"));
+                foreach (var card in saved)
+                    Row(card.Title, card.Detail, "card", () => ChangeCard(card),
+                        () => ConfirmRemoval("card", card.Title, () => cards.Remove(card.Id)));
+            }
+            catch (Exception error) when (Unavailable(error)) { message.Text = "Search couldn’t read your saved cards."; }
+
             SavedAddress[] addresses;
             try { addresses = Read(directory); }
             catch (Exception error) when (Unavailable(error))
@@ -31,27 +44,57 @@ internal static partial class SavedAddresses
                 message.Text = "Search couldn’t read your saved addresses.";
                 return;
             }
-            message.Text = protection;
             if (addresses.Length == 0) rows.Children.Add(Design.Text("No saved addresses", "Muted"));
             foreach (var address in addresses)
             {
-                var row = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
-                var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                DockPanel.SetDock(buttons, Dock.Right);
-                buttons.Children.Add(Design.Button("Edit…", "Edit address", () => Change(address, adding: false), "Wash"));
-                var remove = Design.Button("Remove", "Remove address", () => ConfirmRemoval(address));
-                remove.Margin = new Thickness(4, 0, 0, 0);
-                buttons.Children.Add(remove);
-                row.Children.Add(buttons);
-
-                var summary = new StackPanel { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
                 var title = address.Name.Length > 0 ? address.Name : address.OneLine;
-                summary.Children.Add(Design.Text(title.Length > 0 ? title : "Saved address"));
                 var detail = address.Name.Length > 0 ? address.OneLine : "Saved address";
-                if (title.Length > 0 && detail.Length > 0) summary.Children.Add(Design.Text(detail, "Muted", 12));
-                row.Children.Add(summary);
-                rows.Children.Add(row);
+                Row(title.Length > 0 ? title : "Saved address", title.Length > 0 ? detail : "", "address",
+                    () => Change(address, adding: false), () => ConfirmRemoval("address",
+                        address.OneLine.Length > 0 ? address.OneLine : address.Name, () => Remove(directory, address.Id)));
             }
+        }
+
+        void Row(string title, string detail, string kind, Action edit, Action remove)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(buttons, Dock.Right);
+            buttons.Children.Add(Design.Button("Edit…", "Edit " + kind, edit, "Wash"));
+            var delete = Design.Button("Remove", "Remove " + kind, remove);
+            delete.Margin = new Thickness(4, 0, 0, 0);
+            buttons.Children.Add(delete);
+            row.Children.Add(buttons);
+            var summary = new StackPanel { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+            summary.Children.Add(Design.Text(title));
+            if (detail.Length > 0) summary.Children.Add(Design.Text(detail, "Muted", 12));
+            row.Children.Add(summary);
+            rows.Children.Add(row);
+        }
+
+        async void ChangeCard(SavedCard? card)
+        {
+            if (Application.Current is not App { IsTest: false } || owner.PrivateWindow) return;
+            bool Current() => dialog.IsVisible && dialog.IsActive && owner.Prefs.FillsSavedAddresses;
+            try
+            {
+                CardSecret? initial = null;
+                var proof = PasswordProofWindows.Shared.Proof;
+                if (card != null)
+                {
+                    initial = await cards.Open(card, proof, Current, () =>
+                        PasswordProofWindows.VerifyAction(dialog, "edit " + card.Title, Current));
+                    if (initial == null) { message.Text = "Search couldn’t verify and open this card."; return; }
+                }
+                else if (!await proof.ManageAsync(Current, () =>
+                    PasswordProofWindows.VerifyAction(dialog, "add a payment card", Current), () => { }))
+                {
+                    message.Text = "Verify with Windows Hello to add a card.";
+                    return;
+                }
+                if (Current() && EditCard(dialog, owner.Prefs.Look, cards, card, initial)) Refresh();
+            }
+            catch (Exception error) when (Unavailable(error)) { message.Text = "Search couldn’t open this card."; }
         }
 
         void Change(SavedAddress address, bool adding)
@@ -59,10 +102,10 @@ internal static partial class SavedAddresses
             if (EditAddress(dialog, owner.Prefs.Look, directory, address, adding)) Refresh();
         }
 
-        void ConfirmRemoval(SavedAddress address)
+        void ConfirmRemoval(string kind, string summary, Action remove)
         {
-            var (prompt, content, buttons) = AddressDialog(dialog, owner.Prefs.Look, "Remove this address?", 390, 168);
-            var detail = AddressMessage(address.OneLine.Length > 0 ? address.OneLine : address.Name);
+            var (prompt, content, buttons) = AddressDialog(dialog, owner.Prefs.Look, $"Remove this {kind}?", 390, 168);
+            var detail = AddressMessage(summary);
             content.Children.Add(detail);
             var cancel = Design.Button("Cancel", "Cancel", prompt.Close, "Wash");
             cancel.IsCancel = cancel.IsDefault = true;
@@ -71,12 +114,81 @@ internal static partial class SavedAddresses
             {
                 try
                 {
-                    Remove(directory, address.Id);
+                    remove();
                     prompt.DialogResult = true;
                 }
-                catch (Exception error) when (Unavailable(error)) { detail.Text = "Search couldn’t remove this address."; }
+                catch (Exception error) when (Unavailable(error)) { detail.Text = $"Search couldn’t remove this {kind}."; }
             }, "Tile"));
             if (prompt.ShowDialog() == true) Refresh();
+        }
+    }
+
+    private static TextBox Field(StackPanel rows, string label, string value)
+    {
+        var row = new DockPanel { Margin = new Thickness(0, 0, 8, 6) };
+        var caption = Design.Text(label);
+        caption.Width = 126;
+        row.Children.Add(caption);
+        var field = Design.Entry(label, value);
+        row.Children.Add(field);
+        rows.Children.Add(row);
+        return field;
+    }
+
+    private static bool EditCard(Window owner, Look look, SavedCards cards, SavedCard? card, CardSecret? initial)
+    {
+        var (editor, body, actions) = AddressDialog(owner, look, card == null ? "Add a Card" : "Edit " + card.Title, 480, 330);
+        var message = AddressMessage("Enter the expiry as MM/YY. You’ll type the security code at checkout.");
+        DockPanel.SetDock(message, Dock.Top);
+        body.Children.Add(message);
+        var rows = new StackPanel();
+        body.Children.Add(new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var number = Field(rows, "Card number", initial?.Number ?? "");
+        number.IsUndoEnabled = false;
+        number.MaxLength = 32;
+        var expiry = Field(rows, "Expires", initial?.Expiry.Short ?? "");
+        expiry.MaxLength = 12;
+        var holder = Field(rows, "Name on card", initial?.Holder ?? "");
+        holder.MaxLength = 80;
+        var nickname = Field(rows, "Nickname", card?.Nickname ?? "");
+        nickname.MaxLength = 40;
+        editor.Loaded += (_, _) => number.Focus();
+        var cancel = Design.Button("Cancel", "Cancel", editor.Close, "Wash");
+        cancel.IsCancel = true;
+        actions.Children.Add(cancel);
+        var confirm = card == null ? "Add" : "Save";
+        var save = Design.Button(confirm, confirm, Save, "Tile");
+        save.IsDefault = true;
+        actions.Children.Add(save);
+        void Conceal() => editor.Dispatcher.InvokeAsync(() => { if (editor.IsVisible) editor.Close(); });
+        var proof = PasswordProofWindows.Shared.Proof;
+        proof.SessionUnavailable += Conceal;
+        try { return editor.ShowDialog() == true; }
+        finally
+        {
+            proof.SessionUnavailable -= Conceal;
+            number.Clear();
+        }
+
+        void Save()
+        {
+            if (CardNumber.Clean(number.Text) is not { } digits)
+            {
+                message.Text = "Check the digits of the card number.";
+                return;
+            }
+            if (CardExpiry.Parse(expiry.Text) is not { } date)
+            {
+                message.Text = "Enter the expiry as MM/YY, such as 08/29.";
+                return;
+            }
+            try
+            {
+                var secret = new CardSecret(digits, holder.Text.Trim(), date);
+                if (cards.Keep(secret, nickname.Text.Trim(), card?.Id) != null) editor.DialogResult = true;
+                else message.Text = "This card has changed. Reopen it and try again.";
+            }
+            catch (Exception error) when (Unavailable(error)) { message.Text = "Search couldn’t save this card."; }
         }
     }
 
@@ -89,17 +201,17 @@ internal static partial class SavedAddresses
         var rows = new StackPanel();
         body.Children.Add(new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var lines = address.StreetLines;
-        var name = Field("Name", address.Name);
-        var company = Field("Company", address.Organization);
-        var firstLine = Field("Address", lines[0]);
-        var secondLine = Field("Apartment or suite", string.Join(", ", lines.Skip(1)));
-        var city = Field("City", address.City);
-        var region = Field("Region", address.Region);
-        var postalCode = Field("Postal code", address.PostalCode);
-        var country = Field("Country code", address.Country);
+        var name = Field(rows, "Name", address.Name);
+        var company = Field(rows, "Company", address.Organization);
+        var firstLine = Field(rows, "Address", lines[0]);
+        var secondLine = Field(rows, "Apartment or suite", string.Join(", ", lines.Skip(1)));
+        var city = Field(rows, "City", address.City);
+        var region = Field(rows, "Region", address.Region);
+        var postalCode = Field(rows, "Postal code", address.PostalCode);
+        var country = Field(rows, "Country code", address.Country);
         country.ToolTip = "Two-letter country code, such as FR, US or GB";
-        var email = Field("Email", address.Email);
-        var phone = Field("Phone", address.Phone);
+        var email = Field(rows, "Email", address.Email);
+        var phone = Field(rows, "Phone", address.Phone);
         editor.Loaded += (_, _) => name.Focus();
 
         var cancel = Design.Button("Cancel", "Cancel", editor.Close, "Wash");
@@ -110,18 +222,6 @@ internal static partial class SavedAddresses
         save.IsDefault = true;
         actions.Children.Add(save);
         return editor.ShowDialog() == true;
-
-        TextBox Field(string label, string value)
-        {
-            var row = new DockPanel { Margin = new Thickness(0, 0, 8, 6) };
-            var caption = Design.Text(label);
-            caption.Width = 126;
-            row.Children.Add(caption);
-            var field = Design.Entry(label, value);
-            row.Children.Add(field);
-            rows.Children.Add(row);
-            return field;
-        }
 
         void Save()
         {

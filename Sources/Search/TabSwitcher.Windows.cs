@@ -46,7 +46,7 @@ internal sealed partial class BrowserWindow
     private sealed record CardView(Border Frame, Button Pick, Button Close, Border Selection,
         TextBlock Muted, TextBlock Recording);
 
-    private sealed record SwitcherPicture(TabPage Page, string Address, ulong Navigation, BitmapSource Image, long Time);
+    private sealed record SwitcherPicture(WeakReference<TabPage> Page, string Address, ulong Navigation, BitmapSource Image, long Time);
 
     private readonly List<Card> cards = [];
     private readonly Dictionary<Card, CardView> switcherViews = [];
@@ -449,7 +449,8 @@ internal sealed partial class BrowserWindow
                 if (column > 0) stack.Margin = new Thickness(6, 0, 0, 0);
                 foreach (var moon in moons.Skip(column * perColumn).Take(perColumn))
                 {
-                    var size = Math.Max(24, moonWidth * TabSwitcher.MoonSize(switcherScreens.GetValueOrDefault(moon)));
+                    var screens = moon.Owner.web.GetValueOrDefault(moon.Tab.Id)?.PageScreens ?? switcherScreens.GetValueOrDefault(moon);
+                    var size = Math.Max(24, moonWidth * TabSwitcher.MoonSize(screens));
                     var card = BuildSwitcherCard(moon, size, Math.Max(6, (size - 12) * .62), double.NaN);
                     card.HorizontalAlignment = HorizontalAlignment.Center;
                     if (stack.Children.Count != 0) card.Margin = new Thickness(0, 6, 0, 0);
@@ -469,13 +470,14 @@ internal sealed partial class BrowserWindow
         HighlightCard(animate: false);
     }
 
-    private static Border SwitcherPanel(FrameworkElement content, double padding, double radius, string id)
+    private Border SwitcherPanel(FrameworkElement content, double padding, double radius, string id)
     {
         var panel = new Border { Child = content, Padding = new Thickness(padding - 1), CornerRadius = new CornerRadius(radius),
             BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
         Design.Use(panel, Border.BackgroundProperty, "Ground");
         Design.Use(panel, Border.BorderBrushProperty, "Hairline");
         AutomationProperties.SetAutomationId(panel, id);
+        PanelGround(panel);
         return panel;
     }
 
@@ -652,21 +654,29 @@ internal sealed partial class BrowserWindow
         return mark;
     }
 
-    internal void RememberSwitcherDeparture(Guid id)
+    internal void RememberSwitcherDeparture(Guid id, BitmapSource? captured = null)
     {
-        if (web.GetValueOrDefault(id) is not { } page || !browser.Space.Tabs.Contains(page.Tab)) return;
-        if (page.SwitcherCapture() is not { } image) return;
-        switcherPreviews[id] = new(page, page.Tab.Url, page.SleepDocument, image, System.Diagnostics.Stopwatch.GetTimestamp());
+        if (PrivateWindow || web.GetValueOrDefault(id) is not { } page || page.Tab.Private ||
+            !browser.Space.Tabs.Contains(page.Tab)) return;
+        if ((captured ?? page.SwitcherCapture()) is not { } image) return;
+        switcherPreviews[id] = new(new(page), page.Tab.Url, page.SleepDocument, image, System.Diagnostics.Stopwatch.GetTimestamp());
         if (switcherPreviews.Count > TabSwitcher.Limit)
             switcherPreviews.Remove(switcherPreviews.MinBy(item => item.Value.Time).Key);
     }
 
     internal void ForgetSwitcherPreview(Guid id) => switcherPreviews.Remove(id);
 
+    internal void ForgetSwitcherPreview(TabPage page)
+    {
+        if (switcherPreviews.TryGetValue(page.Tab.Id, out var picture) &&
+            (!picture.Page.TryGetTarget(out var previous) || previous == page))
+            ForgetSwitcherPreview(page.Tab.Id);
+    }
+
     private BitmapSource? SwitcherPreview(Tab tab)
     {
         if (tab.Private || PrivateWindow || tab.PutDown || web.GetValueOrDefault(tab.Id) is not { } page) return null;
-        return switcherPreviews.TryGetValue(tab.Id, out var picture) && picture.Page == page &&
+        return switcherPreviews.TryGetValue(tab.Id, out var picture) && picture.Page.TryGetTarget(out var target) && target == page &&
             picture.Address == tab.Url && picture.Navigation == page.SleepDocument ? picture.Image : page.PreviewImage;
     }
 
@@ -687,7 +697,7 @@ internal sealed partial class BrowserWindow
         {
             if (switcherSurface != surface || !card.Available) return;
             var members = card.Members.Select(tab => card.Owner.web.GetValueOrDefault(tab.Id)).OfType<TabPage>().ToArray();
-            var states = await Task.WhenAll(members.Select(page => page.ReadSwitcherState(card.Moon)));
+            var states = await Task.WhenAll(members.Select(page => page.ReadSwitcherState(card.Moon && page.PageScreens == null)));
             if (switcherSurface != surface || !card.Available || !switcherViews.TryGetValue(card, out var view)) return;
             if (states.Any(state => state.Recording))
             {
@@ -719,7 +729,7 @@ internal sealed partial class TabPage
     {
         if (disposed || Core is not { IsSuspended: false } core || Loading) return default;
         var navigation = SleepDocument;
-        var call = $"globalThis.{sleepProbe}?.()[1] === 'on a call or recording the screen'";
+        var call = $"['on a call','recording the screen'].includes(globalThis.{sleepProbe}?.()?.[1])";
         var screens = moon ? "document.scrollingElement?.scrollHeight / Math.max(1, innerHeight)" : "null";
         try
         {
@@ -730,7 +740,7 @@ internal sealed partial class TabPage
             using var json = JsonDocument.Parse(result[0]);
             var fields = json.RootElement;
             if (fields.ValueKind != JsonValueKind.Array || fields.GetArrayLength() != 2) return default;
-            var recording = fields[0].ValueKind == JsonValueKind.True || result.Skip(1).Contains("true");
+            var recording = Tab.Capture != CaptureDevices.None || fields[0].ValueKind == JsonValueKind.True || result.Skip(1).Contains("true");
             double? ratio = fields[1].ValueKind == JsonValueKind.Number && fields[1].TryGetDouble(out var value) &&
                 value > 0 && double.IsFinite(value) ? value : null;
             return (recording, ratio);

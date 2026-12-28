@@ -2,11 +2,11 @@
 
 A small, fast, quiet web browser for Windows. This fork brings [Office Commun](https://officecommun.com)’s Search 1.0.30 to Windows with C# and WebView2.
 
-![Search with its tabs down the left in the original Mac version](.github/screenshot.png)
+![Search for Windows with a left sidebar and the original Office Commun homepage](.github/screenshot-windows.png)
 
-**[Build for Windows →](#building-it)** · Windows 10 version 2004 or later and Windows 11 · x64 and ARM64
+**[Download the Windows beta](https://github.com/amichyrpi/Search/releases)** · [Build for Windows](#building-it) · Windows 10 version 2004 or later and Windows 11 · x64 and ARM64
 
-Already have the ZIP? Extract the whole folder and open `Search.exe`. Search uses the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) and [WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) installed on your PC. If either is missing, install the version for your processor.
+Run `SearchInstall.exe` from the latest Windows prerelease. It selects x64 or ARM64 and installs Search for your account. Search uses the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) and [WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) installed on your PC. If either is missing, install the version for your processor.
 
 ---
 
@@ -36,7 +36,7 @@ Press `Alt+F` for the Search menu or `Ctrl+,` for Settings. The tray menu also o
 - **Video that follows you.** `Ctrl+Shift+P` floats a video above other windows. Choose Search’s own resizable player or picture-in-picture under **Browsing**.
 - **Saved sign-ins.** On a regular HTTPS page, choose **Manage saved login for this site…** from the Search menu. Search keeps accounts separate by profile and site origin. Click an empty sign-in field to choose a saved account, or choose **Fill saved login** with the password field focused. On Windows 11 you can require Windows Hello before filling.
 - **Strong passwords.** Enable **Offer to save sign-ins** and **Fill in sign-ins**, then turn on **Suggest strong passwords**. Click an eligible new-password field on an HTTPS page to get a suggestion.
-- **Saved addresses.** In **Passwords**, turn on **Addresses saved in Search** and choose **Manage addresses…**. Search protects saved addresses with your Windows account. Choose a suggestion on a regular HTTPS page to fill related empty fields. Shift-click to fill just one field.
+- **Saved addresses and cards.** In **Passwords**, turn on **Addresses and cards saved in Search** and choose **Manage addresses and cards…**. Search protects saved addresses with your Windows account. Choose a suggestion on a regular HTTPS page to fill related empty fields. Shift-click to fill just one address field. Add payment cards manually. Search asks for Windows Hello when adding or editing a card and can reuse a fill approval for one minute in the same window, profile and HTTPS origin. Select a card for each fill. Payment fields in embedded frames and security codes are left alone.
 - **Verification codes.** Enable **Passwords › Offer codes from Messages**. Copy a code from Phone Link or another messaging app, then right-click an eligible one-time-code field and choose **Paste copied verification code**.
 - **Light, dark or Windows’ own setting.** Pages open in a rounded card by default. Choose **Edge to edge** in **Appearance** to remove the gap. Turn on **Glass** to blur the desktop behind the tabs and frame. Choose **Frosted** for a diffuse blur or **Liquid** for a clearer tint and a highlighted rim. Use **Dark layer** to dim a bright desktop without changing the space color. **Transparency** controls the space tint. With spaces enabled, adjust it in the space’s **Color…** menu. Under **Appearance → Tabs**, turn on **Liquid Glass tab** to move a translucent highlight between tabs, even with window glass off. **Glass on pinned squares** controls whether it also follows plain pins. Turning off Windows transparency effects keeps the frame opaque.
 - **A background for new tabs.** Choose a solid color, a gradient or your own picture under **Themes**. A fresh profile starts with a plain background.
@@ -44,10 +44,13 @@ Press `Alt+F` for the Search menu or `Ctrl+,` for Settings. The tray menu also o
 - **Extensions.** In **Settings › Extensions**, choose **Open the Store** and select **Add to Search** on a listing. You can also paste a Chrome Web Store link or extension ID and choose **Add**, or choose **Load unpacked** for a local folder. Press `Ctrl+Alt+E` to open the extensions menu. Compatibility depends on which Chromium APIs WebView2 supports.
 - **Docked Web Inspector.** Turn on **Enable developer tools** in **Settings › About**. Press `F12` to open the inspector below the page. Use its menu to dock it on either side. Drag the divider to resize it. Search remembers the bottom height and side width separately. Use **Sources** to search the current file or all loaded resources. With **Developer Tools Lite** enabled, press `Ctrl+Shift+M` to try a device size.
 
+## Updating Search
+
+Open **Settings › About › Windows updates** to check for a new beta or read the release notes. Search checks GitHub at startup and hourly. Turn off **Download updates automatically** to choose when to download. Search checks the installer against GitHub’s SHA-256 digest. Choose **Run installer** when you’re ready to close Search and start setup.
+
 ## What it doesn't do
 
 - You don’t need a Search account. Optional folder sync uses a folder you choose and manage.
-- The portable ZIP doesn’t update itself. To update, exit Search from the tray, extract the new package into its own folder and start the new `Search.exe`. Your browser data lives separately.
 - Some features are still in progress. The [Windows parity report](WINDOWS-PARITY.md) lists what works, what has been tested and what remains partial.
 
 ## Privacy, concretely
@@ -63,7 +66,7 @@ By default, Search keeps its data under `%LOCALAPPDATA%\Search`. To start with a
 | Folder sync | The folder you select under **General › Sync devices through a folder** | People and devices with access to that folder can read and change synced settings, bookmarks, pins and spaces. Choose a trusted folder. |
 | Search suggestions | Off by default. When enabled, eligible partial queries leave Search as you type in regular tabs. | Your chosen engine’s suggestions service. |
 | Verification codes | The Windows clipboard | Search reads the copied code when you choose the paste command. It doesn’t read your conversations. |
-| News by email | Search sends your email address, signup screen and processor architecture to Search’s mailing service when you join. It includes your beta request if you select that option. | Office Commun receives the signup. Search saves the signup status locally. |
+| Windows updates | The desktop app requests public release information and, when enabled, downloads the latest Windows installer. | GitHub receives your IP address and the Search updater user agent. |
 
 A **private tab** (`Ctrl+Shift+N`) uses WebView2 InPrivate browsing. Search leaves private tabs out of saved sessions and browsing history. Files you download stay on disk. Under **Tabs**, you can choose to open private tabs in a separate window.
 
@@ -126,7 +129,9 @@ dotnet run --project Sources/Search/Search.Windows.csproj -- --data-dir "$PWD\bu
 
 The second command opens a separate development profile. Omit the `--data-dir` argument to use the usual Search data folder.
 
-To make a portable ZIP, choose the command for your processor.
+Run `.\build-windows.ps1` to create `build\windows\SearchInstall.exe` for both processors. The build downloads a pinned Inno Setup compiler from NuGet. Successful pushes to `main` publish numbered beta prereleases. Other branches only build and test. To customize a beta’s release notes, add `Installer/v1.0.30-betaN.md` with a bold summary and sections for changes. Otherwise the workflow groups commit titles since the previous beta.
+
+For a local portable ZIP, choose the command for your processor.
 
 ```powershell
 .\build-windows.ps1 -Runtime win-x64
@@ -145,7 +150,7 @@ The archives are in `build\windows\`. Both ZIPs use the installed runtimes. They
 
 ### Testing it without closing it
 
-Run the unit tests from PowerShell. Add `-Smoke` for the desktop tests, which open the browser with a separate data folder and serve test pages over loopback. The desktop tests require an interactive Windows session.
+Run the unit tests from PowerShell. Add `-Smoke` for the desktop tests, which open the browser with a separate data folder and serve test pages over loopback. The desktop tests require an interactive Windows session. Debug builds include the test harness. For a Release test build, use `dotnet build Sources/Search/Search.Windows.csproj -c Release -p:IncludeSmokeTests=true`. The installer and portable ZIPs omit the harness and test pages.
 
 ```powershell
 .\Tests\test-windows.ps1

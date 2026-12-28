@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Interop;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using FoldGesture = Search.Core.Fold;
 
@@ -11,8 +12,21 @@ namespace Search.Windows;
 internal sealed partial class BrowserWindow
 {
     private readonly Border edgeColumn = new();
+    private WeakReference<TabPage>? hoverUnderColumn;
     private readonly DispatcherTimer edgeTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(25) };
     private bool dockedOverride;
+    private bool keyboardReveal;
+    private bool CanFloatSidebar => !top && RestingFolded;
+    private void ToggleFloatingSidebar()
+    {
+        if (!CanFloatSidebar) return;
+        // A shortcut during an edge peek holds that peek until Escape or
+        // the next toggle. Never change the stored fold or auto-hide choice.
+        keyboardReveal = !keyboardReveal;
+        hiddenRevealed = keyboardReveal;
+        ResetFoldPointer();
+        DrawChrome();
+    }
     // A click can leave the pointer directly over the newly folded icon rail.
     // Keep that choice until the next toggle without changing the saved hover preference.
     private SidebarState? buttonFold;
@@ -25,6 +39,16 @@ internal sealed partial class BrowserWindow
     private int motionTicket;
     private bool? wasColumnVisible;
     private bool foldingAway;
+    private double dockedGlassWidth;
+    private double departingGlassWidth;
+    private RectangleGeometry? foldPageClip;
+
+    private void EndGlassFold()
+    {
+        if (foldPageClip != null && page.Clip == foldPageClip) page.Clip = null;
+        foldPageClip = null;
+        departingGlassWidth = 0;
+    }
     // Ctrl+S is a deliberate fold. Only a rail chosen as the permanent layout
     // can peek titles on hover. The fold marker survives redraws and restarts.
     private bool IconsAtEdge => !top && !ShowsInlineSpaceCreation && Prefs.Sidebar == SidebarState.Icons &&
@@ -43,10 +67,37 @@ internal sealed partial class BrowserWindow
     private void SetupEdgeColumn()
     {
         AutomationProperties.SetAutomationId(edgeColumn, "FoldedColumn");
+        // The floating column overlaps the stage, so leaving its drop target
+        // does not necessarily mean leaving its bounds.
+        edgeColumn.PreviewDragEnter += (_, _) => ClearStageDrop();
+        edgeColumn.MouseLeave += (_, args) => _ = LeavingColumn(args.GetPosition(this));
         edgeTimer.Tick += PollFoldPointer;
         IsVisibleChanged += (_, _) => RefreshEdgeTracking();
         Closed += (_, _) => edgeTimer.Stop();
     }
+
+    // Composition WebViews receive moves over their own surface. A WPF
+    // overlay can take the pointer without the cursor leaving the HWND.
+    // Keep a site's expanded rail under the floating column, but clear
+    // hover if a different overlay takes the same part of the window.
+    internal Task LeavingPage(TabPage page, Point point)
+    {
+        hoverUnderColumn = null;
+        if (closed || !page.View.IsVisible || Window.GetWindow(page.View) != this) return Task.CompletedTask;
+        for (var hit = InputHitTest(point) as DependencyObject; hit != null; hit = MenuParent(hit))
+        {
+            if (hit == page.View) return Task.CompletedTask;
+            if (hit == edgeColumn && OverPage)
+            {
+                hoverUnderColumn = new(page);
+                return Task.CompletedTask;
+            }
+        }
+        return page.ClearPageHover();
+    }
+
+    internal Task LeavingColumn(Point point) =>
+        hoverUnderColumn?.TryGetTarget(out var page) == true ? LeavingPage(page, point) : Task.CompletedTask;
 
     private void RefreshEdgeTracking()
     {
@@ -105,6 +156,14 @@ internal sealed partial class BrowserWindow
         bool beside, bool pressed, long now, Func<bool>? stillPressed = null)
     {
         if (closed) return;
+        // An OLE drag can leave the column for longer than the hover grace period.
+        // Keep its source and insertion markers alive until release or cancellation.
+        if (keyboardReveal || SearchMenu.IsOpen || activeTabDrag != null || activeGroupDrag != null)
+        {
+            leaveAt = null;
+            edgeCandidate = null;
+            return;
+        }
         if (OverPage)
         {
             var reach = top ? edgeColumn.ActualHeight : edgeColumn.Width + edgeColumn.Margin.Left + edgeColumn.Margin.Right;
@@ -143,7 +202,7 @@ internal sealed partial class BrowserWindow
             edgeCandidate = point;
             var since = edgeSince;
             var target = await PageHasEdgeTarget(point);
-            if (closed || !WatchEdge || edgeCandidate != point || edgeSince != since) return;
+            if (closed || SearchMenu.IsOpen || !WatchEdge || edgeCandidate != point || edgeSince != since) return;
             if (target == null || stillPressed?.Invoke() == true)
             {
                 // A busy renderer or a click during the async hit test should
@@ -190,12 +249,54 @@ internal sealed partial class BrowserWindow
     private static bool FoldButtonDown() => FoldKeyState(1) < 0 || FoldKeyState(2) < 0 ||
         FoldKeyState(4) < 0 || FoldKeyState(5) < 0 || FoldKeyState(6) < 0;
 
-    internal async Task<bool?> PageHasEdgeTarget(Point point)
+    private const double PageDragHeight = 12;
+    private int dragProbe;
+    private (WeakReference<TabPage> Page, Point Point, long Document, long Time)? blankTop;
+
+    private bool OverPageTop(TabPage page, Point point)
+    {
+        if (closed || fullScreen || fullScreenPage != null || little || WebsitePopup || top && !barHidden ||
+            point.Y is < 0 or >= PageDragHeight || page.IsDisposed || page.Loading || !page.View.IsVisible ||
+            Window.GetWindow(page.View) != this) return false;
+        if (WindowState == WindowState.Normal && WindowChrome.GetWindowChrome(this) is { } chrome)
+        {
+            var border = chrome.ResizeBorderThickness;
+            if (point.Y < border.Top || point.X < border.Left || point.X >= ActualWidth - border.Right) return false;
+        }
+        return InputHitTest(point) is Visual hit && (hit == page.View || page.View.IsAncestorOf(hit));
+    }
+
+    // WM_NCHITTEST is synchronous. Only grant Windows the exact blank
+    // point confirmed by the current document. Until it answers, or if
+    // another surface covers the page, the normal client hit wins.
+    internal async Task CheckPageTop(TabPage page, Point point)
+    {
+        var probe = ++dragProbe;
+        blankTop = null;
+        if (!OverPageTop(page, point)) return;
+        var document = page.StoreLocationRevision;
+        await Dispatcher.Yield(DispatcherPriority.Background);
+        if (probe != dragProbe || !OverPageTop(page, point)) return;
+        if (await PageHasEdgeTarget(point, page) == false && probe == dragProbe &&
+            page.StoreLocationRevision == document && OverPageTop(page, point))
+            blankTop = (new(page), point, document, Environment.TickCount64);
+    }
+
+    private bool IsPageCaption(Point screen)
+    {
+        if (blankTop is not { } last || Environment.TickCount64 - last.Time > 1000 ||
+            !last.Page.TryGetTarget(out var page) || page.StoreLocationRevision != last.Document) return false;
+        var point = PointFromScreen(screen);
+        return (point - last.Point).LengthSquared < 0.25 && OverPageTop(page, point);
+    }
+
+    internal async Task<bool?> PageHasEdgeTarget(Point point, TabPage? captionPage = null)
     {
         // Ask the pane under the pointer. If the renderer is busy, leave
         // the wider band to the page and keep only the true edge active.
         foreach (var target in web.Values.Concat(peek == null ? [] : new[] { peek }).Reverse())
         {
+            if (captionPage != null && target != captionPage) continue;
             var view = target.View;
             if (!view.IsVisible || view.ActualHeight <= 0 || view.ActualWidth <= 0 ||
                 Window.GetWindow(view) != this) continue;
@@ -210,8 +311,26 @@ internal sealed partial class BrowserWindow
                         if (!next || next === node) break;
                         node = next;
                     }
-                    return !!node && (!!node.closest('a,button,input,textarea,select,iframe,video,[contenteditable],[role=button],[role=link],[tabindex],[onclick]') ||
-                        ['pointer','grab','text','ew-resize','col-resize'].includes(getComputedStyle(node).cursor));
+                    if (!node) return null;
+                    if (node.closest('a,button,input,textarea,select,iframe,video,[contenteditable],[role=button],[role=link],[tabindex],[onclick]') ||
+                        ['pointer','grab','text','ew-resize','col-resize'].includes(getComputedStyle(node).cursor)) return true;
+                    if ({{(captionPage == null ? "true" : "false")}}) return false;
+                    if (node.closest('label,summary,embed,object,audio,canvas,[role],[draggable=true]')) return true;
+                    const cursor = getComputedStyle(node).cursor;
+                    if (cursor && cursor !== 'auto' && cursor !== 'default') return true;
+                    const caret = document.caretRangeFromPoint?.(x, y);
+                    const text = caret?.startContainer;
+                    if (text?.nodeType !== 3 || !text.parentElement ||
+                        getComputedStyle(text.parentElement).userSelect === 'none') return false;
+                    const offset = caret.startOffset;
+                    for (const index of [offset - 1, offset]) {
+                        if (index < 0 || index >= text.length || !/\S/.test(text.data[index])) continue;
+                        caret.setStart(text, index);
+                        caret.setEnd(text, index + 1);
+                        const r = caret.getBoundingClientRect();
+                        if (x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 1 && y <= r.bottom + 1) return true;
+                    }
+                    return false;
                 })()
                 """);
             try
@@ -221,12 +340,13 @@ internal sealed partial class BrowserWindow
             }
             catch (TimeoutException) { return null; }
         }
-        return false;
+        return captionPage == null ? false : null;
     }
 
     internal void ShowEdgeColumn(bool open, bool pointerFold = false)
     {
         if (closed || open == hiddenRevealed || open && !WatchEdge) return;
+        if (!open) keyboardReveal = false;
         hiddenRevealed = open;
         ResetFoldPointer();
         DrawChrome(pointerFold);
@@ -239,6 +359,9 @@ internal sealed partial class BrowserWindow
         var visible = !top && !little && !WebsitePopup && (!barHidden || OverPage);
         var changed = wasColumnVisible.HasValue && wasVisible != visible;
         wasColumnVisible = visible;
+        var leavingGlass = dockedGlassWidth;
+        dockedGlassWidth = visible && !OverPage && GlassActive
+            ? icons ? Design.IconColumn : LiveColumnWidth : 0;
         var fades = !SystemParameters.ClientAreaAnimation;
         var duration = FoldGesture.Duration(visible, Prefs.SlidesColumn, Prefs.InstantMotion, fades);
         var oldElement = foldingAway || edgeColumn.RenderTransform is TranslateTransform ||
@@ -262,20 +385,29 @@ internal sealed partial class BrowserWindow
             motionTicket++;
             foldingAway = !visible && barHidden;
         }
+        if (changed || !animate || !GlassActive) EndGlassFold();
+        if (animate && changed && foldingAway && GlassActive && !fades)
+            departingGlassWidth = leavingGlass;
+        var glassSlide = departingGlassWidth > 0;
         if (OverPage || foldingAway)
         {
-            var card = FoldGesture.Floats(true, fullScreen, Prefs.PageCard, !top, Prefs.FloatingColumn);
+            var card = !glassSlide && FoldGesture.Floats(true, fullScreen, Prefs.PageCard, !top, Prefs.FloatingColumn);
             var gap = card ? Design.CardGap : 0;
             edgeColumn.Margin = new Thickness(gap);
             edgeColumn.CornerRadius = new CornerRadius(card ? Design.CardRadius : 0);
-            edgeColumn.BorderThickness = new Thickness(card ? 1 : 0);
+            // This surface overlays the page, so its opaque inner edge needs a
+            // separator even when the underlying window uses desktop glass.
+            var seam = !top && ShowColumnSeam(Prefs.PageCard, glassSlide, false);
+            edgeColumn.BorderThickness = card ? new Thickness(1) : !seam ? new Thickness(0) :
+                Prefs.SidebarOnRight ? new Thickness(1, 0, 0, 0) : new Thickness(0, 0, 1, 0);
             edgeColumn.Effect = card ? new DropShadowEffect { BlurRadius = 16, ShadowDepth = 3, Opacity = .16 } : null;
             edgeColumn.HorizontalAlignment = top ? HorizontalAlignment.Stretch :
                 Prefs.SidebarOnRight ? HorizontalAlignment.Right : HorizontalAlignment.Left;
             edgeColumn.VerticalAlignment = top ? VerticalAlignment.Top : VerticalAlignment.Stretch;
-            edgeColumn.Width = top ? double.NaN : Math.Clamp(Prefs.SidebarWidth, Metrics.sideMin, Metrics.sideMax);
+            edgeColumn.Width = top ? double.NaN : glassSlide ? departingGlassWidth : Math.Clamp(Prefs.SidebarWidth, Metrics.sideMin, Metrics.sideMax);
             edgeColumn.IsHitTestVisible = !foldingAway;
-            Design.Use(edgeColumn, Border.BackgroundProperty, Prefs.PageCard ? "Frame" : "Ground");
+            if (glassSlide) edgeColumn.Background = Brushes.Transparent;
+            else Design.Use(edgeColumn, Border.BackgroundProperty, Prefs.PageCard ? "Frame" : "Ground");
             Design.Use(edgeColumn, Border.BorderBrushProperty, "Hairline");
             if (top) edgeColumn.Child = MakeTopStrip();
             else
@@ -290,7 +422,7 @@ internal sealed partial class BrowserWindow
         if (!changed || !animate) return;
         FrameworkElement element = OverPage || foldingAway ? edgeColumn : sidebar;
         var ticket = motionTicket;
-        var travel = (Prefs.SidebarOnRight ? 1 : -1) * (Prefs.SidebarWidth + Design.CardGap * 2);
+        var travel = (Prefs.SidebarOnRight ? 1 : -1) * (glassSlide ? departingGlassWidth : Prefs.SidebarWidth + Design.CardGap * 2);
         var start = fades ? 0 : travel;
         var end = fades ? 1 : 0;
         var movement = new DoubleAnimation(wasMoving && element == oldElement ? before : visible ? start : end,
@@ -302,6 +434,7 @@ internal sealed partial class BrowserWindow
         movement.Completed += (_, _) =>
         {
             if (closed || ticket != motionTicket) return;
+            EndGlassFold();
             if (foldingAway)
             {
                 foldingAway = false;
@@ -318,6 +451,17 @@ internal sealed partial class BrowserWindow
         {
             var slide = new TranslateTransform();
             element.RenderTransform = slide;
+            if (glassSlide)
+            {
+                // Expose the same desktop material as the docked column. Move
+                // only the page clip, leaving WebView2 at its final size.
+                var reveal = new TranslateTransform();
+                foldPageClip = new RectangleGeometry(new Rect(0, 0, scene.ActualWidth, scene.ActualHeight))
+                    { Transform = reveal };
+                page.Clip = foldPageClip;
+                reveal.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-travel, 0, duration)
+                    { EasingFunction = movement.EasingFunction, FillBehavior = FillBehavior.Stop });
+            }
             slide.BeginAnimation(TranslateTransform.XProperty, movement);
         }
     }
@@ -326,5 +470,21 @@ internal sealed partial class BrowserWindow
     {
         var square = Prefs.SquareFolded && Prefs.Layout == TabLayout.Sidebar && RestingFolded && !fullScreen;
         windowCorners.Update(square, fullScreen);
+    }
+}
+
+internal sealed partial class TabPage
+{
+    internal async Task ClearPageHover()
+    {
+        if (disposed || !visible || control.IsMouseCaptureWithin || Mouse.LeftButton == MouseButtonState.Pressed ||
+            Mouse.RightButton == MouseButtonState.Pressed || Mouse.MiddleButton == MouseButtonState.Pressed) return;
+        try
+        {
+            if (Core is { IsSuspended: false } core)
+                await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                    """{"type":"mouseMoved","x":-1,"y":-1}""");
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException or OperationCanceledException) { }
     }
 }

@@ -30,11 +30,15 @@ internal static partial class SmokeTest
         try
         {
             ShowFixture(host);
+            await ExerciseSwitcherCache();
             host.Select(row[3], focus: false);
             host.Select(pair[1], focus: false);
             await Task.WhenAll(WaitFor(host.GetPage(pair[0]), "/switcher-left", token),
                 WaitFor(host.GetPage(pair[1]), "/switcher-right", token));
+            await host.GetPage(pair[0]).Execute("document.body.innerHTML=''; document.body.style.background='rgb(225,35,35)'");
+            await host.GetPage(pair[1]).Execute("document.body.innerHTML=''; document.body.style.background='rgb(35,35,225)'");
             await Idle(host, token);
+            await Task.Delay(350, token);
             host.Select(row[0], focus: false);
             await Idle(host, token);
             var oldFocus = Keyboard.FocusedElement;
@@ -54,6 +58,15 @@ internal static partial class SmokeTest
                 Near(pictures[0].ActualWidth, pictures[1].ActualWidth) &&
                 AutomationProperties.GetName(picked).Contains(pair[1].Label),
                 "The split has two clipped previews and a combined caption even when hover previews are disabled.");
+            static int Tint(Border picture)
+            {
+                var image = (System.Windows.Media.Imaging.BitmapSource)((Image)picture.Child).Source;
+                var pixel = new byte[4];
+                image.CopyPixels(new Int32Rect(image.PixelWidth / 2, image.PixelHeight / 2, 1, 1), pixel, 4, 0);
+                return pixel[2] - pixel[0];
+            }
+            Check(Tint(pictures[0]) > 120 && Tint(pictures[1]) < -120,
+                $"Live switcher frames preserve left red and right blue page pixels ({Tint(pictures[0])}, {Tint(pictures[1])}).");
             Check(ReferenceEquals(Keyboard.FocusedElement, oldFocus) && !picked.Focusable &&
                 Parts<Button>(grid, "TabSwitcherClose").Single().Width == 16 &&
                 VisualChildren(Part<WrapPanel>(grid, "TabSwitcherKeys")).OfType<TextBlock>()
@@ -108,6 +121,7 @@ internal static partial class SmokeTest
             Check(pair.All(tab => !host.CurrentTabs.Contains(tab)) && host.SwitcherShown,
                 "The close button works with action keys off and leaves the remaining cards on screen.");
             host.RunShortcut(Key.Escape, ModifierKeys.None);
+            Check(pair.All(tab => !host.HasSwitcherPicture(tab.Id)), "Closing background pages discards their pictures immediately.");
 
             prefs.SwitcherKeys = true;
             for (var n = 0; n < 4; n++)
@@ -122,6 +136,8 @@ internal static partial class SmokeTest
             var moonPage = moons[0].GetPage(moons[0].Active!);
             await WaitFor(moonPage, "/switcher-moon", token);
             await moonPage.Execute("document.body.style.minHeight = (18 * innerHeight) + 'px';");
+            await Poll(() => moonPage.PageScreens >= 16 ? moonPage : null, token,
+                "The little window reports its page size before the switcher opens.");
             host.Width = host.MinWidth;
             host.Height = host.MinHeight;
             await Idle(host, token);
@@ -132,6 +148,7 @@ internal static partial class SmokeTest
             var small = Part<Border>(surface, "TabSwitcherMoons");
             grid = Part<Border>(surface, "TabSwitcherGrid");
             var smallCards = Parts<Border>(small, "TabSwitcherMoonCard");
+            Check(smallCards[^1].Width > smallCards[0].Width, "The first layout uses the long page's measured size.");
             Check(small.CornerRadius.TopLeft == 10 && smallCards.Length == 4 &&
                 smallCards.GroupBy(card => card.Parent).All(column => column.Count() == 2) &&
                 Near(small.TranslatePoint(default, surface).X - grid.TranslatePoint(default, surface).X - grid.ActualWidth, 14) &&
@@ -193,6 +210,39 @@ internal static partial class SmokeTest
             await Idle(owner, token);
         }
 
+        async Task ExerciseSwitcherCache()
+        {
+            // Detached controllers let us test burst eviction without starting a dozen network loads.
+            var entries = Enumerable.Range(0, 12).Select(i => new Tab { Url = origin + "/preview-" + i }).ToArray();
+            var first = new Workspace { Tabs = [.. entries], ActiveId = entries[^1].Id };
+            var second = new Workspace { Tabs = [new Tab()] };
+            var sample = app.OpenWindow(new WindowSession { SpaceId = first.Id, Spaces = [first, second] }, show: false);
+            try
+            {
+                var image = new System.Windows.Media.Imaging.RenderTargetBitmap(2, 2, 96, 96, PixelFormats.Pbgra32);
+                image.Freeze();
+                foreach (var item in entries)
+                {
+                    sample.GetPage(item);
+                    sample.RememberSwitcherDeparture(item.Id, image);
+                }
+                Check(entries.Take(2).All(item => !sample.HasSwitcherPicture(item.Id)) &&
+                    entries.Skip(2).All(item => sample.HasSwitcherPicture(item.Id)), "Only the ten most recent pictures survive a burst.");
+                var returning = sample.GetPage(entries[2]);
+                returning.SetVisible(false);
+                returning.SetVisible(true);
+                Check(!sample.HasSwitcherPicture(entries[2].Id), "Returning to the page discards its departure picture.");
+                sample.RunShortcut(Key.Tab, ctrl);
+                sample.RunShortcut(Key.Escape, ModifierKeys.None);
+                sample.ChangeSpace(second);
+                await Task.Delay(250, token);
+                Check(sample.ActiveProfileSpace == second && !sample.SwitcherShown &&
+                    entries.All(item => !sample.HasSwitcherPicture(item.Id)),
+                    "Changing spaces drops all departure pictures and cancels pending reveal.");
+            }
+            finally { sample.CloseRequested(); }
+        }
+
         static void ShowFixture(BrowserWindow fixture)
         {
             fixture.ShowActivated = false;
@@ -215,4 +265,9 @@ internal static partial class SmokeTest
         static T[] Parts<T>(DependencyObject root, string id) where T : FrameworkElement => VisualChildren(root).OfType<T>()
             .Where(item => item.IsVisible && AutomationProperties.GetAutomationId(item) == id).ToArray();
     }
+}
+
+internal sealed partial class BrowserWindow
+{
+    internal bool HasSwitcherPicture(Guid id) => switcherPreviews.ContainsKey(id);
 }

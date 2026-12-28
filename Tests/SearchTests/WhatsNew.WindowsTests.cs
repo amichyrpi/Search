@@ -66,17 +66,9 @@ internal static partial class SmokeTest
 
             settings.SwitchTo("About");
             await Idle(window, token);
-            Check(VisualChildren(settings).OfType<OptInSettingsField>().Count() == 1 &&
-                Labels(settings).Contains("News by email"), "About offers one news signup.");
-            search.Text = "iphone beta";
-            await WaitForSettingsSearch(window, settings, search.Text, token);
-            Check(!VisualChildren(settings).OfType<OptInSettingsField>().Any(),
-                "Settings search offers no iPhone beta signup.");
-            search.Text = "newsletter";
-            await WaitForSettingsSearch(window, settings, search.Text, token);
-            Check(Labels(settings).Contains("News by email"), "Settings search finds the newsletter signup.");
-            search.Clear();
-            await Idle(window, token);
+            Check(!Labels(settings).Contains("Found something wrong?") && !Labels(settings).Contains("News by email") &&
+                !WpfSettings.SearchEntries.Any(entry => entry.Id is "about.feedback" or "news.updates" or "news.iphone"),
+                "About and Settings search omit feedback and mailing-list enrollment.");
             Click(Button(settings, "Release history"));
             await Idle(window, token);
             var history = window.OwnedWindows.Cast<Window>().Single();

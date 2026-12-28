@@ -26,6 +26,7 @@ public sealed partial class Browser
         if (!CanSharePinnedSplit(tab) || ShareableSplit(tab) is not { } members ||
             library?.Invoke(Space.Profile) is not { } data || SplitOf(tab) is not { } split) return false;
         var shape = Space.ShapeFor(split);
+        PinTree.Leaving(Space, members);
         var ids = new Guid[members.Length];
         for (var index = 0; index < members.Length; index++)
         {

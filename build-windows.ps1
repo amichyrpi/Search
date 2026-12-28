@@ -1,7 +1,10 @@
 [CmdletBinding()]
 param(
     [ValidateSet('win-x64', 'win-arm64')]
-    [string] $Runtime = 'win-x64',
+    [string] $Runtime,
+    [ValidateRange(0, 2147483647)]
+    [int] $Beta = 0,
+    [string] $Stage,
     [string] $DotNet = 'dotnet',
     # Compatibility with existing build commands. All packages now use installed runtimes.
     [switch] $FrameworkDependent
@@ -11,28 +14,36 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $project = Join-Path $root 'Sources/Search/Search.Windows.csproj'
 $version = (Get-Content -Raw -LiteralPath (Join-Path $root 'VERSION')).Trim()
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid VERSION' }
+if (-not $Runtime) {
+    if ($Stage) { throw 'Staging requires a runtime' }
+    & (Join-Path $root 'Installer/build.ps1') -Version $version -Beta $Beta -DotNet $DotNet
+    return
+}
+if ($Beta) { $version += "-beta$Beta" }
 # Keep the lightweight publish separate from old self-contained outputs.
 $output = Join-Path $root "build/windows/publish/$version/$Runtime-desktop"
 $zip = Join-Path $root "build/windows/Search-$version-$Runtime.zip"
 
 # A RID-specific publish already puts WebView2Loader.dll beside Search.exe.
 # Disable the WebView2 SDK's extra copy under runtimes/ for AnyCPU builds.
-& $DotNet publish $project -c Release -r $Runtime --self-contained false -p:DebugType=None -o $output `
+& $DotNet publish $project -c Release -r $Runtime --self-contained false "-p:Version=$version" -p:DebugType=None -p:IncludeSmokeTests=false -o $output `
     -p:WebView2NeverCopyLoaderDllToOutputDirectory=true -p:PublishReferencesDocumentationFiles=false
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $output
-Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $output
-$images = New-Item -Path (Join-Path $output '.github') -ItemType Directory -Force
-Copy-Item -LiteralPath (Join-Path $root '.github/screenshot.png') -Destination $images.FullName
-Copy-Item -LiteralPath (Join-Path $root 'WINDOWS-PARITY.md') -Destination $output
+# Keep setup instructions offline and link the two larger repository assets.
+$readme = [IO.File]::ReadAllText((Join-Path $root 'README.md'))
+$readme = $readme.Replace('(.github/screenshot-windows.png)', '(https://raw.githubusercontent.com/amichyrpi/Search/next/.github/screenshot-windows.png)')
+$readme = $readme.Replace('(WINDOWS-PARITY.md)', '(https://github.com/amichyrpi/Search/blob/next/WINDOWS-PARITY.md)')
+[IO.File]::WriteAllText((Join-Path $output 'README.md'), $readme)
 
 # Use the publish manifest so stale files from older builds cannot leak into
 # a release. Search.Core.dll already embeds the complete public suffix list.
 $deps = Get-Content -Raw -LiteralPath (Join-Path $output 'Search.deps.json') | ConvertFrom-Json
 $target = $deps.targets.($deps.runtimeTarget.name)
 $files = @('Search.exe', 'Search.deps.json', 'Search.runtimeconfig.json',
-           'LICENSE', 'README.md', '.github/screenshot.png', 'WINDOWS-PARITY.md')
+           'LICENSE', 'README.md')
 foreach ($library in $target.PSObject.Properties.Value) {
     foreach ($asset in 'runtime', 'native') {
         if ($library.$asset) {
@@ -40,6 +51,15 @@ foreach ($library in $target.PSObject.Properties.Value) {
             $files += $library.$asset.PSObject.Properties.Name | ForEach-Object { [IO.Path]::GetFileName($_) }
         }
     }
+}
+
+if ($Stage) {
+    # Give the installer only the current publish manifest, even after incremental builds.
+    New-Item -ItemType Directory -Path $Stage | Out-Null
+    foreach ($file in ($files | Sort-Object -Unique)) {
+        Copy-Item -LiteralPath (Join-Path $output $file) -Destination $Stage
+    }
+    return
 }
 
 Add-Type -AssemblyName System.IO.Compression
@@ -69,7 +89,7 @@ try {
                              'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll',
                              'Microsoft.Web.WebView2.WinForms.dll', 'Microsoft.Windows.SDK.NET.dll',
                              'WinRT.Runtime.dll', 'Search.deps.json', 'Search.runtimeconfig.json',
-                             'LICENSE', 'README.md', '.github/screenshot.png', 'WINDOWS-PARITY.md') {
+                             'LICENSE', 'README.md') {
             if ($paths -notcontains $required) { throw "Missing $required in $zip" }
         }
         $bundled = $paths -match '(^|/)(coreclr\.dll|hostfxr\.dll|msedgewebview2\.exe|public_suffix_list\.dat|.*\.(ttf|otf))$'

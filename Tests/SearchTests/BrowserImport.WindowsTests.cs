@@ -243,6 +243,13 @@ internal static partial class SmokeTest
         limit.CancelAfter(TimeSpan.FromSeconds(25));
         token = limit.Token;
         using var scratch = new BrowserImportFixtures();
+        var emptyFolder = Directory.CreateDirectory(Path.Combine(scratch.Root, "empty-folder")).FullName;
+        var empty = BrowserWindow.BrowserFolder(emptyFolder);
+        var missing = BrowserWindow.BrowserFolder(Path.Combine(emptyFolder, "missing"));
+        Check(empty is { Source: null, Error: null, Message: not null } &&
+            missing is { Source: null, Error: DirectoryNotFoundException or FileNotFoundException, Message: not null } &&
+            empty.Message != missing.Message && BrowserWindow.BrowserFolder(scratch.Browser).Source != null,
+            "The Settings folder chooser distinguishes missing, empty and readable browser data.");
         var home = new Workspace();
         var window = app.OpenWindow(new WindowSession { Spaces = [home] }, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;
@@ -250,13 +257,36 @@ internal static partial class SmokeTest
         var session = BrowserImportFixtures.Session(BrowserImportFixtures.Window(7, 1),
             BrowserImportFixtures.Navigation(1, 0, "https://imported-tab.example/"));
         File.WriteAllBytes(Path.Combine(scratch.Default, "Sessions", "Session_100"), session);
+        var opened = OpenArcFixtureDb(Path.Combine(scratch.Default, "History"), out var historyDb);
+        try
+        {
+            Check(opened == 0 && WriteArcFixtureDb(historyDb, """
+                CREATE TABLE urls (url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER, hidden INTEGER);
+                INSERT INTO urls VALUES ('https://imported-visit.example/', 'Fixture visit', 5, 13344473600123456, 0);
+                INSERT INTO urls VALUES ('https://hidden-visit.example/', 'Hidden visit', 1, 13344473600123456, 1);
+                """, 0, 0, 0) == 0, "The synthetic browser history was written.");
+        }
+        finally { if (historyDb != 0) CloseArcFixtureDb(historyDb); }
         var other = Directory.CreateDirectory(Path.Combine(scratch.Browser, "Profile 1")).FullName;
         var otherMarks = Path.Combine(other, "Bookmarks");
         File.WriteAllText(otherMarks, BrowserImportFixtures.Bookmarks.Replace("imported-mark", "second-profile", StringComparison.Ordinal));
         File.WriteAllText(Path.Combine(scratch.Browser, "Local State"), """
             {"profile":{"last_used":"Default","info_cache":{"Default":{"name":"Fixture"},"Profile 1":{"name":"Fixture"}}}}
             """);
-        window.TestBrowserImportSources = () => [ImportBrowsers.InFolder("Fixture Chrome", scratch.Browser)!];
+        var safari = Directory.CreateDirectory(Path.Combine(scratch.Root, "Safari")).FullName;
+        var plist = Path.Combine(safari, "Bookmarks.plist");
+        File.WriteAllText(plist, """
+            <plist><dict><key>Children</key><array><dict>
+              <key>WebBookmarkType</key><string>WebBookmarkTypeLeaf</string>
+              <key>Title</key><string>Saved in Safari</string>
+              <key>URLString</key><string>https://user:secret@safari-mark.example/</string>
+            </dict></array></dict></plist>
+            """);
+        Check(WelcomeImport.ReadFile(plist, WelcomeImport.FileKind.BrowserData).Bookmarks?.Single().Site?.Url ==
+            "https://safari-mark.example/" && WelcomeImport.Profiles(scratch.Root, scratch.Root).Single().Label == "Safari",
+            "The combined file picker reads a Safari property list and Welcome offers the copied profile.");
+        window.TestBrowserImportSources = () => [ImportBrowsers.InFolder("Fixture Chrome", scratch.Browser)!,
+            .. ImportWebKit.Discover(scratch.Root, scratch.Root)];
         Window? dialog = null;
         try
         {
@@ -284,6 +314,11 @@ internal static partial class SmokeTest
             tabs.IsChecked = true;
             var note = VisualChildren(dialog).OfType<TextBlock>().Single(item => AutomationProperties.GetAutomationId(item) == "BrowserImportStatus");
             await BringAndWait("open tab added");
+            Check(note.Text.Contains("history entry added or updated", StringComparison.Ordinal) &&
+                window.Library.History.Single(visit => visit.Url == "https://imported-visit.example/") is
+                    { Title: "Fixture visit", Count: 5 } &&
+                window.Library.History.All(visit => visit.Url != "https://hidden-visit.example/"),
+                "General imports history from the same profile, preserving counts and skipping hidden visits.");
             Check(note.Text.Contains("bookmark added", StringComparison.Ordinal) &&
                 window.Library.Bookmarks.Any(item => item.Url == "https://imported-mark.example/") &&
                 window.Library.Bookmarks.All(item => item.Url != "https://second-profile.example/") &&
@@ -291,6 +326,10 @@ internal static partial class SmokeTest
                 window.Active?.Url == Address.Settings,
                 "The General entry point imports only the selected profile's bookmarks and asleep tab into the active space.");
 
+            var previous = VisualChildren(dialog).OfType<TextBlock>().Single(item =>
+                AutomationProperties.GetAutomationId(item) == "PreviousBrowserImport");
+            Check(previous.IsVisible && previous.Text.Contains("1 bookmark, 1 place and 1 open tab, "),
+                "The importer shows dated totals for the source that just finished. " + previous.Text);
             tabs.IsChecked = false;
             replace.IsChecked = true;
             profiles.SelectedIndex = 1;
@@ -311,6 +350,18 @@ internal static partial class SmokeTest
             await BringAndWait("1 earlier bookmark removed");
             Check(window.Library.Bookmarks.Select(item => item.Url).SequenceEqual(["https://second-profile.example/", "https://manual.example/"]) &&
                 !replace.IsEnabled, "Replacing a readable empty profile preserves unrelated and manual bookmarks.");
+
+            Check(previous.Text.Contains("1 bookmark, 1 place and 1 open tab, "),
+                "Withdrawing one profile's bookmarks leaves other counts and history intact. " + previous.Text);
+            var browsers = VisualChildren(dialog).OfType<ComboBox>().Single(item => AutomationProperties.GetName(item) == "Source browser");
+            browsers.SelectedIndex = 1;
+            Check(!previous.IsVisible && browsers.SelectedItem is ImportBrowsers.Source { Name: "Safari" } &&
+                profiles.Items.Count == 1 && !tabs.IsEnabled && !replace.IsEnabled && import.IsEnabled,
+                "A copied Safari profile offers only its own data and cannot replace another browser's bookmarks.");
+            await BringAndWait("1 bookmark added");
+            Check(window.Library.Bookmarks.Single(item => item.Title == "Saved in Safari").Url == "https://safari-mark.example/" &&
+                window.Library.Bookmarks.Count == 3 && replace.IsEnabled,
+                "A Safari tree imported through General omits credentials and keeps unrelated bookmarks.");
 
             async Task BringAndWait(string message)
             {

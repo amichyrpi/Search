@@ -6,6 +6,24 @@ namespace Search.Tests;
 
 public sealed class DefaultsOnTests
 {
+    [Theory]
+    [InlineData(true, "false", "true")]
+    [InlineData(false, "true", "false")]
+    public void RetiredPinChoiceIsSentToEarlierClientsButNeverImported(bool local, string remote, string expected)
+    {
+        var preferences = new Preferences { PinsGoHome = local };
+        var library = new Library();
+        var live = new Dictionary<string, string> { ["set:pins.home"] = remote };
+        Assert.False(SyncSettings.Apply(live, preferences, library));
+        Assert.Equal(local, preferences.PinsGoHome);
+        Assert.Equal(expected, SyncSettings.Items(preferences, library, live)["set:pins.home"]);
+
+        live["set:pins.list"] = preferences.ListPins ? "false" : "true";
+        Assert.True(SyncSettings.Apply(live, preferences, library));
+        Assert.Equal(live["set:pins.list"] == "true", preferences.ListPins);
+        Assert.Equal(local, preferences.PinsGoHome);
+    }
+
     private static readonly string[] On =
     [
         nameof(Preferences.ShowsPlayer), nameof(Preferences.ShowPinCounts),

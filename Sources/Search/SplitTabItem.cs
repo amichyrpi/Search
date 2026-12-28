@@ -79,6 +79,14 @@ internal sealed partial class BrowserWindow
             ClearStageDrop();
             clearSidebarDrop?.Invoke();
         };
+        // A cancelled drag can lose the final DragLeave when the source
+        // window deactivates. A new press must never inherit its open slot.
+        PreviewMouseDown += (_, _) =>
+        {
+            if (activeTabDrag != null) return;
+            ClearStageDrop();
+            clearSidebarDrop?.Invoke();
+        };
     }
 
     private void ClearStageDrop()
@@ -228,15 +236,26 @@ internal sealed partial class BrowserWindow
     // their individual owners.
     private bool AddSplitRow(Panel list, Tab tab, TabGroup? group = null, int depth = 0)
     {
+        if (SplitRowMembers(tab) is not { } members) return false;
+        if (members[0] == tab) list.Children.Add(MakeSplitRow(members, group, depth));
+        return true;
+    }
+
+    private Tab[]? SplitRowMembers(Tab tab)
+    {
         // Squares and the icon strip represent a pinned split with one tile.
         // Titled pin rows use the same split presentation as loose tabs.
         var listedPin = tab.IsPin && tab.PinnedAsRow && Prefs.ShowsPinRows && !top && !icons && !OpeningIcons;
         if (tab.IsPin && !listedPin || browser.Space.Splits.Find(split => split.Contains(tab.Id)) is not { Count: >= 2 } ids)
-            return false;
+            return null;
         var members = ids.Select(id => browser.Space.Tabs.Find(item => item.Id == id)).OfType<Tab>().ToArray();
         if (members.Length != ids.Count || members.Any(item => item.IsPin != tab.IsPin || item.GroupId != tab.GroupId ||
-            item.Private != tab.Private || !listedPin && item.PutDown || listedPin && !item.PinnedAsRow)) return false;
-        if (members[0] != tab) return true;
+            item.Private != tab.Private || !listedPin && item.PutDown || listedPin && !item.PinnedAsRow)) return null;
+        return members;
+    }
+
+    private FrameworkElement MakeSplitRow(Tab[] members, TabGroup? group, int depth)
+    {
         var across = top || !icons && Prefs.SplitsInOneLine;
         var run = new UniformGrid { Rows = across ? 1 : members.Length, Columns = across ? members.Length : 1 };
         var shell = new Border
@@ -246,10 +265,17 @@ internal sealed partial class BrowserWindow
                 top ? 4 : 0, Metrics.tabGap), ClipToBounds = true
         };
         if (top) shell.Width = Math.Max(145, members.Length * 84);
+        else if (icons)
+        {
+            shell.Width = Metrics.iconTile + shell.BorderThickness.Left + shell.BorderThickness.Right;
+            shell.HorizontalAlignment = HorizontalAlignment.Center;
+        }
         AutomationProperties.SetAutomationId(shell, "SplitRow-" + members[0].Id);
         Design.Use(shell, Border.BackgroundProperty, "Tile");
         Design.Use(shell, Border.BorderBrushProperty, "Hairline");
-        if (!top && group != null && ParseColor(SpacePalette.Colour(group.FolderColour ?? 1)) is { } accent)
+        if (!top && !icons && group is { PinFolder: false })
+            shell.Margin = new Thickness(14, 0, group.FolderColour is > 0 ? 4 : 0, Metrics.tabGap);
+        if (!top && group is { PinFolder: true } && ParseColor(SpacePalette.Colour(group.FolderColour ?? 1)) is { } accent)
         {
             shell.BorderBrush = new SolidColorBrush(accent);
             shell.BorderThickness = new Thickness(3, 0, 1, 1);
@@ -302,6 +328,7 @@ internal sealed partial class BrowserWindow
                         void ShowCross()
                         {
                             var visible = hovering || close.IsKeyboardFocused;
+                            close.IsHitTestVisible = visible;
                             close.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
                             close.Opacity = visible ? 1 : 0;
                             leading.Visibility = visible && button.ActualWidth < 55 ?
@@ -335,8 +362,7 @@ internal sealed partial class BrowserWindow
             run.Children.Add(part);
         }
         UpdateJoins();
-        list.Children.Add(ArcColumn && group?.PinFolder == true ? ArcFolderRow(shell, depth + 1) : shell);
-        return true;
+        return ArcColumn && group?.PinFolder == true ? ArcFolderRow(shell, depth + 1) : shell;
     }
 
     private void AttachSplitDrop(Button button, Tab target)
@@ -396,8 +422,16 @@ internal sealed partial class BrowserWindow
         }
 
         timer.Tick += (_, _) => Show();
-        button.PreviewDragOver += (_, args) =>
+        // Replacing the button's content with the split preview changes the
+        // hit-tested element. The next movement can arrive as DragEnter.
+        button.PreviewDragEnter += Track;
+        button.PreviewDragOver += Track;
+        void Track(object sender, DragEventArgs args)
         {
+            // OLE can send DragLeave with the old row's last coordinates.
+            // Withdraw its hint even when this row is the held pane itself
+            // and cannot accept a drop or start another preview.
+            if (clearSidebarDrop != Clear) clearSidebarDrop?.Invoke();
             if (top || !Prefs.SplitsOnDrop || DraggedTab(args) is not { } moved) { Clear(); return; }
             var point = args.GetPosition(button);
             var position = SplitLayout.DropSide(point.X, point.Y, button.ActualWidth, button.ActualHeight);
@@ -407,11 +441,10 @@ internal sealed partial class BrowserWindow
                 Clear();
                 return;
             }
-            var below = point.Y > button.ActualHeight / 2;
+            var below = TabRowPlacement(target, button, point).After;
             if (pending != moved || side.HasValue != position.HasValue ||
                 position == null && below != after || (point - anchor).Length >= 6 && (!shown || position == null))
             {
-                clearSidebarDrop?.Invoke();
                 Clear();
                 pending = moved;
                 anchor = point;
@@ -426,7 +459,7 @@ internal sealed partial class BrowserWindow
             if (flipped && shown) Show();
             args.Effects = DragDropEffects.Move;
             args.Handled = true;
-        };
+        }
         button.PreviewDragLeave += (_, args) =>
         {
             if (!new Rect(button.RenderSize).Contains(args.GetPosition(button))) Clear();
@@ -437,7 +470,7 @@ internal sealed partial class BrowserWindow
             var point = args.GetPosition(button);
             var where = SplitLayout.DropSide(point.X, point.Y, button.ActualWidth, button.ActualHeight);
             var moved = DraggedTab(args);
-            var below = top ? point.X > button.ActualWidth / 2 : point.Y > button.ActualHeight / 2;
+            var below = TabRowPlacement(target, button, point).After;
             var join = shown && pending == moved && side.HasValue && side == where;
             var separate = shown && pending == moved && side == null && after == below &&
                 (point - anchor).Length < 6 && Prefs.SplitsOnDrop && !top;

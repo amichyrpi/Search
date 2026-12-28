@@ -20,6 +20,26 @@ public sealed class ShieldMediaTests
     }
 
     [Theory]
+    [InlineData("youmath.it", true)]
+    [InlineData("WWW.YouMath.it.", true)]
+    [InlineData("chimica-online.it", true)]
+    [InlineData("www.chimica-online.it", true)]
+    [InlineData("notyoumath.it", false)]
+    [InlineData("youmath.it.example.com", false)]
+    [InlineData("notchimica-online.it", false)]
+    [InlineData("example.com", false)]
+    [InlineData(null, false)]
+    public void AdWallHelpOnlyAppliesToListedHostsAndTheirSubdomains(string? host, bool expected) =>
+        Assert.Equal(expected, Shield.MayShowAdWall(host));
+
+    [Theory]
+    [InlineData("https://htlb.casalemedia.com/openrtb/pbjs")]
+    [InlineData("https://fastlane.rubiconproject.com/a/api/fastlane.json")]
+    [InlineData("https://eus.rubiconproject.com/usync.html")]
+    public void YouMathAdProbesStayBlockedByTheTrackerList(string request) =>
+        Assert.True(Shield.Blocks(new Uri(request), new Uri("https://www.youmath.it/")));
+
+    [Theory]
     [InlineData("ads.doubleclick.net.", "publisher.example", true)]
     [InlineData("ads.doubleclick.net", "www.doubleclick.net.", false)]
     [InlineData("ads.doubleclick.net", "notdoubleclick.net", true)]
@@ -39,13 +59,30 @@ public sealed class ShieldMediaTests
     [InlineData("https://www.youtube.com/api/stats/qoe?video=abc&adformat=1", "https://www.youtube.com/watch", true)]
     [InlineData("https://www.youtube.com/api/stats/qoe?video=abc", "https://www.youtube.com/watch", false)]
     [InlineData("https://www.youtube.com/youtubei/v1/player", "https://www.youtube.com/watch", false)]
+    [InlineData("https://www.youtube.com/youtubei/v1/next?key=1", "https://www.youtube.com/watch", false)]
+    [InlineData("https://www.youtube.com/api/stats/watchtime?x", "https://www.youtube.com/watch", false)]
+    [InlineData("https://www.youtube.com/api/stats/playback?x", "https://www.youtube.com/watch", false)]
+    [InlineData("https://www.youtube.com/watch?v=pagead", "https://www.youtube.com/", false)]
+    [InlineData("https://rr1---sn-abc.googlevideo.com/videoplayback?expire=1&itag=18", "https://www.youtube.com/watch", false)]
     [InlineData("https://youtube.com.example/api/stats/ads", "https://youtube.com/", false)]
     [InlineData("https://youtube.com@example.test/api/stats/ads", "https://youtube.com/", false)]
     [InlineData("https://google.com/pagead/report", "https://music.youtube.com/", true)]
     [InlineData("https://imasdk.googleapis.com/sdk.js", "https://www.youtube-nocookie.com/embed/abc", true)]
     [InlineData("https://imasdk.googleapis.com/sdk.js", "https://video.example/", false)]
     [InlineData("https://api-v2.soundcloud.com/audio-ads?track=abc", "https://radio.example/", true)]
+    [InlineData("https://api-v2.soundcloud.com:8443/audio-ads", "https://soundcloud.com/", true)]
     [InlineData("https://api-v2.soundcloud.com/tracks/abc", "https://soundcloud.com/", false)]
+    [InlineData("https://api-v2.soundcloud.com/tracks/123/streams?client_id=x", "https://soundcloud.com/", false)]
+    [InlineData("https://api-v2.soundcloud.com/media/soundcloud:tracks:1/abc/stream/hls", "https://soundcloud.com/", false)]
+    [InlineData("https://cf-hls-media.sndcdn.com/media/0/30000/abc.m4s", "https://soundcloud.com/", false)]
+    [InlineData("https://api-v2.soundcloud.com/stream?promoted_playlist=true", "https://soundcloud.com/", false)]
+    [InlineData("https://api-v2.soundcloud.com/me/play-history", "https://soundcloud.com/", false)]
+    [InlineData("https://api-v2.soundcloud.com/search?q=audio-ads", "https://soundcloud.com/", false)]
+    [InlineData("https://api-v2.soundcloud.com.evil.test/audio-ads", "https://soundcloud.com/", false)]
+    [InlineData("https://api.soundcloud.com/audio-ads", "https://soundcloud.com/", false)]
+    [InlineData("https://synchrobox.adswizz.com/register2.php", "https://m.soundcloud.com/", true)]
+    [InlineData("https://notadswizz.com/x", "https://soundcloud.com/", false)]
+    [InlineData("https://htlbid.com/v3/soundcloud.com/htlbid.js", "https://notsoundcloud.com/", false)]
     [InlineData("https://delivery.adswizz.com/podcast.mp3", "https://soundcloud.com/", true)]
     [InlineData("https://delivery.adswizz.com/podcast.mp3", "https://radio.example/", false)]
     [InlineData("https://bid.htlbid.com/banner.js", "https://soundcloud.com/", true)]
@@ -62,6 +99,9 @@ public sealed class ShieldMediaTests
     [InlineData("https://www.youtube.com/watch", null, "ad_status.js", true)]
     [InlineData("https://publisher.example/", "https://youtube.com.publisher.example/frame", "ad_status.js", true)]
     [InlineData("https://publisher.example/", "https://youtube.com@publisher.example/frame", "ad_status.js", true)]
+    [InlineData("https://publisher.example/", "https://user:pw@youtube.com/embed/demo", "ad_status.js", true)]
+    [InlineData("https://publisher.example/", "https://publisher.example/?url=https://www.youtube.com/embed/demo", "ad_status.js", true)]
+    [InlineData("https://publisher.example/", "https://m.youtube.com:8443/embed/demo", "ad_status.js", false)]
     [InlineData("https://publisher.example/", "https://youtube.com/", "another.js", true)]
     public void TheYouTubeCheckUsesTheFrameAndOnlyAllowsTheCheckScript(string page, string? frame, string resource, bool blocked) =>
         Assert.Equal(blocked, Shield.Blocks(new Uri("https://static.doubleclick.net/instream/" + resource),

@@ -108,6 +108,7 @@ internal sealed partial class BrowserWindow
     }
 
     internal Task UpdateWebPanelStyle(string? host) => websitePanel?.UpdateSiteStyle(host) ?? Task.CompletedTask;
+    internal Task UpdateWebPanelScripts() => websitePanel?.UpdateUserScripts() ?? Task.CompletedTask;
 
     private void DockWebPanel(bool beforeToolbar)
     {
@@ -159,12 +160,15 @@ internal sealed partial class BrowserWindow
         private double? draggingWidth;
         private Uri? pending;
         private ulong navigation;
-        private readonly PrivacyNavigation privacyNavigation = new();
+        private readonly PrivacyNavigation privacyNavigation;
         private readonly PrivacySignal privacySignal = new();
         private string? documentScript;
         private string? scriptSource;
         private Task documentScriptUpdate = Task.CompletedTask;
         private long scriptRevision;
+        private readonly SemaphoreSlim updatingScripts = new(1, 1);
+        private readonly List<string> contentScripts = [];
+        private readonly List<string> pageScripts = [];
         private FilterRules? appliedRules;
         private Uri? filteredPage;
 
@@ -178,6 +182,7 @@ internal sealed partial class BrowserWindow
         internal WebsitePanel(BrowserWindow owner, Uri first, string profile)
         {
             this.owner = owner;
+            privacyNavigation = new(panelStripTracking: owner.Prefs.StripTracking);
             First = first;
             Profile = profile;
             Store = owner.CurrentSignInStore;
@@ -244,20 +249,34 @@ internal sealed partial class BrowserWindow
             Design.Use(card, Border.BackgroundProperty, "Ground");
             Design.Use(card, Border.BorderBrushProperty, "Hairline");
 
-            grip.DragStarted += (_, _) => draggingWidth = owner.Prefs.SidePanelWidth;
+            (double Width, double X)? start = null;
+            double GripX() => grip.TranslatePoint(new Point(), owner.page).X;
+            grip.DragStarted += (_, _) => start = (View.Width, GripX());
             grip.DragDelta += (_, args) =>
             {
-                if (draggingWidth is not { } width) return;
-                draggingWidth = WebPanelSites.KeptWidth(width + (onLeft ? args.HorizontalChange : -args.HorizontalChange));
+                if (start is not { } from) return;
+                // The thumb moves with the panel. Several deltas can arrive before
+                // the next arrange, and a narrow window can cap the starting width.
+                var offset = GripX() + args.HorizontalChange - from.X;
+                draggingWidth = WebPanelSites.KeptWidth(from.Width + (onLeft ? offset : -offset));
                 SizeToRoom();
             };
             grip.DragCompleted += (_, args) =>
             {
-                if (!args.Canceled && draggingWidth is { } width) HoldWidth(width);
+                if (!args.Canceled && start is { } from && draggingWidth is { } width && Math.Abs(View.Width - from.Width) >= 1)
+                    HoldWidth(width);
+                start = null;
                 draggingWidth = null;
                 SizeToRoom();
             };
-            grip.MouseDoubleClick += (_, args) => { args.Handled = true; HoldWidth(WebPanelSites.DefaultWidth); };
+            grip.PreviewMouseDoubleClick += (_, args) =>
+            {
+                if (args.ChangedButton != MouseButton.Left) return;
+                args.Handled = true;
+                start = null;
+                draggingWidth = null;
+                HoldWidth(WebPanelSites.DefaultWidth);
+            };
             View.Children.Add(grip);
             View.Children.Add(card);
             owner.page.SizeChanged += PageSizeChanged;
@@ -413,10 +432,13 @@ internal sealed partial class BrowserWindow
                     else Fail("This website stopped responding.");
                 };
                 privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested);
+#if SEARCH_SMOKE_TESTS
                 if (owner.app.IsTest) SmokeTest.AttachMediaShieldFixture(core, owner.app.Runtime);
+#endif
                 await privacyNavigation.ObserveTLS(core);
                 if (disposed) return;
                 await UpdateDocumentScript();
+                await UpdateUserScripts();
                 if (!disposed) Navigate(First);
             }
             catch (Exception error) when (Unavailable(error))
@@ -438,6 +460,37 @@ internal sealed partial class BrowserWindow
             await privacySignal.Update(core, SendsPrivacySignal, preparingNavigation: true);
             await UpdateDocumentScript();
             Run(navigate);
+        }
+
+        // Keep the panel's registrations separate from its styles and browser
+        // scripts. The wrapper matches the destination after redirects, on
+        // each new document, without exposing the panel's host to user code.
+        internal async Task UpdateUserScripts()
+        {
+            await updatingScripts.WaitAsync();
+            try
+            {
+                if (Core is not { } core) return;
+                foreach (var id in pageScripts) core.RemoveScriptToExecuteOnDocumentCreated(id);
+                pageScripts.Clear();
+                await TabPage.Unregister(core, contentScripts);
+                var scripts = owner.app.PageScriptsFolder;
+                if (disposed || owner.PrivateWindow || !owner.Prefs.UserScripts || !scripts.On || scripts.Loaded.Count == 0) return;
+                await core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
+                foreach (var script in scripts.Loaded)
+                {
+                    if (disposed || !owner.Prefs.UserScripts) return;
+                    var source = "if (window === top) {\n" + script.Wrapped + "\n}";
+                    if (script.Metadata.World == UserScriptWorld.Page)
+                        pageScripts.Add(await core.AddScriptToExecuteOnDocumentCreatedAsync(source));
+                    else await TabPage.RegisterIsolated(core, contentScripts, source, "Search User Scripts");
+                }
+            }
+            catch (Exception error) when (Unavailable(error) || error is JsonException or TaskCanceledException)
+            {
+                if (!disposed) owner.Status("Search couldn't update the Side Panel's page scripts.");
+            }
+            finally { updatingScripts.Release(); }
         }
 
         private Task UpdateDocumentScript()

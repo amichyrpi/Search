@@ -23,6 +23,8 @@ internal static partial class SmokeTest
             var music = window.OpenTab(baseUrl + "/regular");
             var page = window.GetPage(music);
             await WaitFor(page, "/regular", token);
+            await ExerciseLiveRate(page, token);
+            await ExerciseYouTubeAmbient(app, page, token);
             // Real media elements and transport through WebView2. A silent canvas stream
             // keeps the fixture independent of installed sound devices or protected media.
             await page.Execute("""
@@ -59,15 +61,32 @@ internal static partial class SmokeTest
                 .FirstOrDefault(button => button.IsVisible && AutomationProperties.GetName(button) == action + music.Label);
             async Task WaitForButton(string action)
             {
+                // Leaving either pane can start a floating-video request. A
+                // held row must stay hidden until both frame probes finish.
+                var until = Environment.TickCount64 + 15_000;
+                while (window.Players.Holds.Held(music.Id) && Environment.TickCount64 < until)
+                    await Task.Delay(25, token);
                 for (var i = 0; i < 80 && ButtonFor(action) == null; i++) await Task.Delay(30, token);
-                Check(ButtonFor(action) != null, "Player row should offer " + action + music.Label);
+                Check(ButtonFor(action) != null, $"Player row should offer {action}{music.Label}. " +
+                    $"Active={window.Active == music}, audio={music.PlayingAudio}, paused={window.Players.IsPaused(music.Id)}, " +
+                    $"held={window.Players.Holds.Held(music.Id)}, pictured={window.Players.IsPictured(music.Id)}, " +
+                    $"panes={window.ActiveProfileSpace.Panes.Count}, track={page.CurrentPlayerTrack}.");
             }
 
             await WaitForState(false);
             music.PlayingAudio = true; // Supply WebView2's audible-tab notification for the silent stream.
-            await WaitForButton("Pause ");
-            Check(window.Active == music, "The selected tab has a player row while it plays.");
+            await Idle(window, token);
+            Check(window.Active == music && ButtonFor("Pause ") == null,
+                "The visible tab already has its own controls.");
             var other = window.OpenTab();
+            await WaitForButton("Pause ");
+            window.ActiveProfileSpace.Splits.Add([music.Id, other.Id]);
+            window.RefreshPreferences();
+            await Idle(window, token);
+            Check(window.Active == other && ButtonFor("Pause ") == null,
+                "The other visible pane of a split needs no sidebar player.");
+            window.ActiveProfileSpace.Splits.Clear();
+            window.RefreshPreferences();
             await WaitForButton("Pause ");
             Invoke(window, "Pause " + music.Label);
             await WaitForState(true);
@@ -80,9 +99,10 @@ internal static partial class SmokeTest
             await WaitForButton("Go to playing tab ");
             Invoke(window, "Go to playing tab " + music.Label);
             await Idle(window, token);
-            Check(window.Active == music && ButtonFor("Pause ") != null,
-                "The player takes you back to its page and remains available.");
-            await ExerciseEmbeddedPlayer(window, page, token);
+            Check(window.Active == music && ButtonFor("Pause ") == null,
+                "The player takes you back to its page and removes the redundant row.");
+            await ExerciseEmbeddedPlayer(window, page, other, token);
+            await ExerciseTabListening(window, baseUrl, token);
             // Supply test metadata through the application model. Test windows do not
             // subscribe to or control any real media session on the host computer.
             var spotify = app.Spotify.Player;
@@ -124,7 +144,7 @@ internal static partial class SmokeTest
         }
     }
 
-    private static async Task ExerciseEmbeddedPlayer(BrowserWindow window, TabPage page, CancellationToken token)
+    private static async Task ExerciseEmbeddedPlayer(BrowserWindow window, TabPage page, Tab other, CancellationToken token)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -195,7 +215,10 @@ internal static partial class SmokeTest
                         if (await condition()) return;
                         await Task.Delay(30, token);
                     }
-                    Check(false, message);
+                    var state = await embedded.ExecuteScriptAsync(
+                        "[fixtureAudio.paused, fixturePlaying, fixtureAudio.readyState, navigator.mediaSession.playbackState]");
+                    Check(false, $"{message} Frame {state}, track {page.CurrentPlayerTrack}, audible={tab.PlayingAudio}, " +
+                        $"paused={window.Players.IsPaused(tab.Id)}, held={window.Players.Holds.Held(tab.Id)}, active={window.Active == tab}.");
                 }
                 Task Has(string title) => Until(() => Task.FromResult(Find(title) != null), title + " should appear.");
                 Task MediaPaused(bool paused) => Until(async () =>
@@ -203,10 +226,13 @@ internal static partial class SmokeTest
                     await embedded.ExecuteScriptAsync(paused
                         ? "fixtureAudio.paused && !window.fixturePlaying"
                         : "!fixtureAudio.paused && window.fixturePlaying") == "true",
-                    "The detached audio should follow the sidebar command.");
+                    paused ? "The detached audio should pause." : "The detached audio should play.");
 
+                // Chromium can defer starting new media in a hidden frame.
+                // Start on screen and then leave the playing page.
                 await MediaPaused(false);
                 tab.PlayingAudio = true;
+                window.Select(other, focus: false);
                 const string label = "Local track · Fixture artist";
                 const string next = "Next track in " + label;
                 await Has(next);
@@ -219,9 +245,25 @@ internal static partial class SmokeTest
                 await Has("Previous track in " + nextLabel);
                 Invoke(window, "Previous track in " + nextLabel);
                 await Has("Pause " + label);
+                // Automation dispatches Click asynchronously. Observe the actual
+                // click after the transport handler starts its WebView2 requests.
+                var waiting = false;
+                Find("Pause " + label)!.Click += (_, _) => waiting = !page.PausedForDisplay;
                 Invoke(window, "Pause " + label);
                 await MediaPaused(true);
                 tab.PlayingAudio = false;
+                await Has("Play " + label);
+                Check(waiting && page.PausedForDisplay,
+                    "The row waits for the pause acknowledgements before offering Play.");
+                Invoke(window, "Play " + label);
+                await MediaPaused(false);
+                tab.PlayingAudio = true;
+                await Has("Pause " + label);
+                // A WebView2 audibility event can precede a click already
+                // routed to the row while the session is still playing.
+                tab.PlayingAudio = false;
+                Invoke(window, "Pause " + label);
+                await MediaPaused(true);
                 await Has("Play " + label);
                 Invoke(window, "Play " + label);
                 await MediaPaused(false);

@@ -38,6 +38,26 @@ internal sealed partial class BrowserWindow
         internal bool Editing { get; set; }
     }
 
+    // Rebuilding a pane can briefly leave focus on its container. Recheck
+    // after layout so a real handoff to a tile, editor or menu always wins.
+    private void RecoverHomeKeys(object sender, KeyboardFocusChangedEventArgs args)
+    {
+        if (address != sender || args.NewFocus is not (null or BrowserWindow or Panel or Decorator) ||
+            Mouse.LeftButton == MouseButtonState.Pressed || Keyboard.IsKeyDown(Key.Tab)) return;
+        var tab = Active;
+        _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+        {
+            if (closed || !IsActive || Active != tab || tab?.Url != Address.Blank || sender != address ||
+                address is not { IsVisible: true } field || field.ContextMenu?.IsOpen == true ||
+                Keyboard.FocusedElement != args.NewFocus || app.GlobalField != null || spaceCreation != null) return;
+            field.Focus();
+        });
+    }
+
+    internal bool KeepsHomeKeys => Active?.Url == Address.Blank && ActivePage == null && FloatingAddressVisible &&
+        !launching && !switchMode && peek == null && !Keyboard.IsKeyDown(Key.Tab) &&
+        Mouse.LeftButton != MouseButtonState.Pressed;
+
     // Escape, clicking the wallpaper, or closing another tab can leave Home
     // without an editor. Use unhandled, composed text so the first character
     // survives the handoff and keyboard shortcuts and other editors keep priority.
@@ -62,7 +82,7 @@ internal sealed partial class BrowserWindow
 
     private FrameworkElement MakeHome(Tab tab)
     {
-        var home = new Grid { ClipToBounds = true };
+        var home = new Grid { ClipToBounds = true, Cursor = Cursors.Arrow };
         var wall = HomeWall();
         if (HomeCoversChrome(wall != null)) home.Background = Brushes.Transparent;
         else

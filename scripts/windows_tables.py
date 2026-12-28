@@ -200,11 +200,59 @@ def contact_forms(sources):
         part = raw[raw.index(start):raw.index(end, raw.index(start))]
         return swift_escapes("\n".join(line[6:] for line in part.splitlines()), "", script)
     code = "\n".join([
-        section("function active()", "// Every box on the page"),
-        section("function tokens(el)", "// `blind`: new-password"),
-        section("function labels(el)", "function aside(el)"),
+        section("function passwordBox(el)", "// Password boxes something typed or filled into"),
+        section("function pair(near)", "// The password box last typed or filled into"),
+        section("function couldBeName(el, loose, blind)", "// The name box of a first step, if this page is one"),
+        section("function cells(el)", "// The box a code was last offered under"),
+        section("function forPasskeys(el)", "// What the box the caret is in was judged to be"),
         section("var contactToken =", "// The forms of a frame,"),
     ])
+    # Only a button's caption can inform the sign-in heuristic. A text
+    # input with role=button must never expose its contents to the judge.
+    caption = "=== 'input' ? b.value : b.textContent"
+    if code.count(caption) != 1:
+        raise ValueError("Check sign-in button caption")
+    code = code.replace(caption, "=== 'input' ? (['submit', 'button'].includes(b.type) ? b.getAttribute('value') : '') : b.textContent")
+    # WebView2 has no payment autofill. Keep the release's payment field
+    # hints separate from contact fields, without bringing across any code
+    # that reads a card number or stores or fills payment details.
+    cards = swift_script(sources["Cards"], "core")
+    start = "  var guesses = ["
+    end = "  ];"
+    if cards.count(start) != 1:
+        raise ValueError("Check payment field guesses in Cards.swift")
+    guesses = cards[cards.index(start):cards.index(end, cards.index(start)) + len(end)]
+    guesses = "\n".join(line[2:] for line in guesses.splitlines()).replace("var guesses =", "var paymentFields =", 1)
+    code = guesses + """
+function paymentBox(tags, hints) {
+  return tags.some(tag => tag.startsWith('cc-')) || paymentFields.some(rule => rule[1].test(hints));
+}
+function reservedBox(el) {
+  return paymentBox(tokens(el), words(el)) || codeBox(el);
+}
+function accountBox(el) {
+  return reservedBox(el) ? null : judge(el);
+}
+""" + code
+    # A descendant of a form can belong to another form through its form=
+    # attribute. An input handler can also reassign or relabel later controls.
+    # Recheck the live role and owner before reading or writing any value.
+    for anchor, guard in [
+        ("  var w = words(el).replace(notEmail, ' ');", "  if (paymentBox(all, w) || codeBox(el)) return null;"),
+        ("  if (!el || el.disabled || el.readOnly) return false;",
+         """  if (el.matches(':disabled, [aria-disabled="true" i], [aria-readonly="true" i]')) return false;"""),
+        ("    if (scope.tagName !== 'FORM' && formOf(all[i]) !== form) continue;",
+         "    if (el && all[i].form !== el.form) continue;"),
+        ("  var filled = 0, took = [];", "  var owner = el.form;"),
+        ("    var box = b.box, kind = b.kind, tag = (box.tagName || '').toLowerCase();",
+         """    if (active() !== el || el.form !== owner || box.form !== owner || !box.isConnected) return;
+    var current = contactKind(box);
+    if (!current || current.kind !== kind || (!alone && current.group !== b.group)) return;"""),
+        ("    var o = select.options[i];", "    if (o.matches(':disabled')) continue;"),
+    ]:
+        if code.count(anchor) != 1:
+            raise ValueError(f"Check checkout boundary near {anchor}")
+        code = code.replace(anchor, anchor + "\n" + guard)
     return script_class("ContactForms", code)
 
 
@@ -326,7 +374,7 @@ def popup_relay(sources):
 def settings_keywords(_):
     # Reuse the release's search aliases even where a Windows row is renamed.
     from windows_parity import settings
-    excluded = {"news.iphone", "contacts.fill", "icloud", "icloud.erase", "handoff",
+    excluded = {"news.iphone", "about.feedback", "news.updates", "contacts.fill", "icloud", "icloud.erase", "handoff",
                 "passwords.apple", "passwords.apple.keep", "passwords.apple.save", "extensions.safariApps"}
     renamed = {
         "sync": "Sync devices through a folder",
@@ -341,7 +389,7 @@ def settings_keywords(_):
         "field.top": "Enter takes the top suggestion",
         "fullscreen.keepsWindow": "Keep browsing in a separate window",
         "passwords.save": "Offer to save sign-ins",
-        "cards.fill": "Addresses saved in Search",
+        "cards.fill": "Addresses and cards saved in Search",
         "privacy.httpsFirst": "Try HTTPS first",
         "devtools": "Enable developer tools",
         "motion.light": "Save power in Energy Saver",
@@ -394,7 +442,7 @@ def main():
     options = parser.parse_args()
     paths = [f"Sources/Search/{name}.swift" for name in
              ("AddressCommands", "ImportArc", "Spaces", "SiteSearch", "Engine", "EngineSuggest", "PopupGesture", "ExtensionPopup",
-              "History", "Player", "VideoKeys", "AutoScroll", "ModernKeys", "CompositionReturn", "CutShort", "PDFUnclip", "PageFind", "StatusLine", "PageDrafts", "Dusk", "DuskColours", "Forms")]
+              "History", "Player", "VideoKeys", "AutoScroll", "ModernKeys", "CompositionReturn", "CutShort", "PDFUnclip", "PageFind", "StatusLine", "PageDrafts", "Dusk", "DuskColours", "Forms", "Cards")]
     trees = {path.split("/")[-1].removesuffix(".swift"): PARSER.parse(data).root_node
              for path, data in read_blobs(swift_files(BASELINE, paths))}
     marker = "// <auto-generated> scripts/windows_tables.py"

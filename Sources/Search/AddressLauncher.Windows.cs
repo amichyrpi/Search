@@ -18,7 +18,7 @@ internal static class AddressFieldMenu
         field.SelectedText = "";
     }
 
-    private const string InternetShortcut = "UniformResourceLocatorW";
+    internal const string InternetShortcut = "UniformResourceLocatorW";
 
     internal static void Attach(TextBox field, Func<bool> isCurrent, Action<Uri> go, Func<IDataObject?>? read = null)
     {
@@ -545,6 +545,8 @@ internal sealed partial class BrowserWindow
         field.Height = Omnibox.FieldHeight;
         addressSurface = field;
         AutomationProperties.SetAutomationId(field, "FloatingAddressField");
+        PanelGround(field);
+        PanelGround(suggestions);
         suggestions.Margin = new Thickness(0, Omnibox.SuggestionGap, 0, 0);
         var layers = new Grid();
         if (!switchMode && !SystemParameters.HighContrast && HomeWall() == null)
@@ -665,7 +667,7 @@ internal sealed partial class BrowserWindow
         shake.BeginAnimation(TranslateTransform.XProperty, animation);
     }
 
-    private void ShowInlineAddress(FrameworkElement anchor, TextBox input, FrameworkElement editor, Border popup)
+    private void ShowInlineAddress(FrameworkElement anchor, TextBox input, FrameworkElement editor, Border popup, bool tabEdit)
     {
         CloseExtensionPopup();
         overlay.Children.Clear();
@@ -689,31 +691,95 @@ internal sealed partial class BrowserWindow
         popup.HorizontalAlignment = HorizontalAlignment.Left;
         popup.VerticalAlignment = VerticalAlignment.Top;
         overlay.Children.Add(field);
-        overlay.Children.Add(AddressMotion.WithShadow(popup, 20, .07, 6));
+        overlay.Children.Add(AddressMotion.WithShadow(popup, 20, tabEdit ? .10 : .07, tabEdit ? 4 : 6));
 
-        var rest = anchor as RestingAddressButton;
-        if (rest != null) { rest.Opacity = 0; rest.IsHitTestVisible = false; }
+        Border? information = null;
+        if (tabEdit)
+        {
+            popup.Padding = new Thickness(6);
+            AutomationProperties.SetAutomationId(field, "TabAddressField");
+            AutomationProperties.SetAutomationId(popup, "TabAddressSuggestions");
+            if (ActivePage is { Source: { Scheme: "http" or "https" } uri } target)
+            {
+                information = AddressMotion.Card(SiteCardContents(target, uri, () => anchor, false), 0);
+                AutomationProperties.SetAutomationId(information, "SiteCard");
+                information.HorizontalAlignment = HorizontalAlignment.Left;
+                information.VerticalAlignment = VerticalAlignment.Top;
+                overlay.Children.Add(AddressMotion.WithShadow(information, 20, .10, 4));
+                // Once the draft changes the site information is no longer
+                // about the address in the field. Never bring it back mid-edit.
+                input.TextChanged += (_, _) => information.Visibility = Visibility.Collapsed;
+            }
+        }
+        var editedTab = tabEdit ? Active : null;
+        var hideAnchor = tabEdit || anchor is RestingAddressButton;
+        var opacity = anchor.Opacity;
+        var hitTest = anchor.IsHitTestVisible;
+        void SetEditing(bool editing)
+        {
+            if (!hideAnchor) return;
+            anchor.SetCurrentValue(OpacityProperty, editing ? 0d : opacity);
+            anchor.SetCurrentValue(IsHitTestVisibleProperty, !editing && hitTest);
+        }
+        SetEditing(true);
         void Place(object? sender, EventArgs e)
         {
-            if (!anchor.IsDescendantOf(root)) { DismissOverlay(); return; }
+            if (editedTab != null && editedTab != Active) { DismissOverlay(); return; }
+            if (!anchor.IsDescendantOf(root))
+            {
+                // A title, icon or layout update replaces the row. Keep the
+                // draft, selection and suggestions attached to the same tab.
+                if (editedTab == null || RenameRow(editedTab) is not { ActualWidth: >= 60 } row ||
+                    !row.IsDescendantOf(root)) { DismissOverlay(); return; }
+                SetEditing(false);
+                anchor = row;
+                opacity = anchor.Opacity;
+                hitTest = anchor.IsHitTestVisible;
+                SetEditing(true);
+            }
             var at = anchor.TranslatePoint(new Point(), root);
-            field.Width = popup.Width = Math.Max(0, anchor.ActualWidth);
+            field.Width = Math.Max(0, anchor.ActualWidth);
             field.Height = anchor.ActualHeight;
             field.Margin = new Thickness(at.X, at.Y, 0, 0);
             var below = at.Y + field.Height + AddressLine.SuggestionGap;
-            popup.Margin = new Thickness(at.X, below, 0, 0);
-            popup.MaxHeight = Math.Max(0, root.ActualHeight - below - 6);
+            if (tabEdit)
+            {
+                var room = new Rect(root.RenderSize);
+                var spot = new Rect(at, anchor.RenderSize);
+                var width = Math.Min(Math.Max(0, room.Width - 16), Math.Clamp(spot.Width + 24, 320, 460));
+                PlaceCard(popup, width);
+                if (information is { Visibility: Visibility.Visible }) PlaceCard(information, Math.Min(320, width));
+
+                void PlaceCard(Border card, double desiredWidth)
+                {
+                    if (room.Width <= 16 || room.Height <= 16) return;
+                    card.Width = desiredWidth;
+                    var roomAbove = spot.Top - 20;
+                    var roomBelow = room.Height - spot.Bottom - 20;
+                    card.MaxHeight = Math.Max(0, Math.Max(roomAbove, roomBelow));
+                    // Use the arranged height so a growing list can flip above
+                    // the row without re-measuring its child on every layout.
+                    var frame = SiteCardPlacement(new Size(desiredWidth, card.ActualHeight), spot, room, false);
+                    card.Margin = new Thickness(frame.Left, frame.Top, 0, 0);
+                }
+            }
+            else
+            {
+                popup.Width = field.Width;
+                popup.Margin = new Thickness(at.X, below, 0, 0);
+                popup.MaxHeight = Math.Max(0, root.ActualHeight - below - 6);
+            }
             if (list != null)
                 list.MaxHeight = Math.Max(0, Math.Min(330, popup.MaxHeight - 12 -
                     (siteButton is { Visibility: Visibility.Visible } ? siteButton.ActualHeight : 0)));
-            if (anchor.TryFindResource("Hover") is Brush fill) field.Background = fill;
+            if (anchor.TryFindResource(tabEdit ? "Ground" : "Hover") is Brush fill) field.Background = fill;
             if (anchor.TryFindResource("Ink") is Brush ink) input.Foreground = input.CaretBrush = ink;
         }
-        anchor.LayoutUpdated += Place;
+        root.LayoutUpdated += Place;
         releaseInlineAddress = () =>
         {
-            anchor.LayoutUpdated -= Place;
-            if (rest != null) { rest.ClearValue(OpacityProperty); rest.ClearValue(IsHitTestVisibleProperty); }
+            root.LayoutUpdated -= Place;
+            SetEditing(false);
         };
         Place(null, EventArgs.Empty);
     }

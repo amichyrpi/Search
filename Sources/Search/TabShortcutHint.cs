@@ -8,6 +8,8 @@ internal sealed partial class BrowserWindow
     private readonly Dictionary<object, FrameworkElement> shortcutRows = [];
     private readonly Dictionary<Guid, FrameworkElement> shortcutSpaces = [];
     private readonly List<(AdornerLayer Layer, NumberHint Hint)> numberHints = [];
+    private readonly Dictionary<Guid, Action<int?>> spaceFaces = [];
+    private readonly List<Action<int?>> numberedSpaces = [];
     private ModifierKeys? hintedModifiers;
 
     private sealed class NumberHint : Adorner
@@ -50,6 +52,8 @@ internal sealed partial class BrowserWindow
             layer.Remove(hint);
         }
         numberHints.Clear();
+        foreach (var face in numberedSpaces) face(null);
+        numberedSpaces.Clear();
         hintedModifiers = null;
     }
 
@@ -58,6 +62,7 @@ internal sealed partial class BrowserWindow
         ClearHints();
         shortcutRows.Clear();
         shortcutSpaces.Clear();
+        spaceFaces.Clear();
     }
 
     private int CountSharedTargets => PrivateWindow || browser.HidesPins || Prefs.TabKeyPins == TabKeyPins.None ? 0 : SharedPinEntries.Length;
@@ -92,7 +97,7 @@ internal sealed partial class BrowserWindow
         return numbers;
     }
 
-    internal int NumberHintsShowing => numberHints.Count;
+    internal int NumberHintsShowing => numberHints.Count + numberedSpaces.Count;
     internal void UpdateHints(ModifierKeys held)
     {
         if (hintedModifiers == held) return;
@@ -101,8 +106,14 @@ internal sealed partial class BrowserWindow
         hintedModifiers = held;
         foreach (var (id, number) in ShortcutNumbers(held))
         {
-            var anchor = shortcutRows.GetValueOrDefault(id) ??
-                (id is Guid key ? shortcutSpaces.GetValueOrDefault(key) : null);
+            if (id is Guid key && shortcutSpaces.GetValueOrDefault(key) is { IsVisible: true } &&
+                spaceFaces.TryGetValue(key, out var face))
+            {
+                face(number);
+                numberedSpaces.Add(face);
+                continue;
+            }
+            var anchor = shortcutRows.GetValueOrDefault(id);
             if (anchor?.IsVisible != true || AdornerLayer.GetAdornerLayer(anchor) is not { } layer) continue;
             var hint = new NumberHint(anchor, number, held);
             layer.Add(hint);

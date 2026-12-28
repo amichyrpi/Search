@@ -83,40 +83,141 @@ public static class PinTree
         return Depth(space, parent.Value) + height <= MaxDepth;
     }
 
-    public static bool Move(Workspace space, Guid id, Guid? parent, Guid? before = null)
+    internal static Guid Key(Tab pin) => pin.LivePinId ?? pin.Id;
+
+    public static bool Move(Workspace space, Guid id, Guid? parent, Guid? before = null,
+        Tab? beside = null, bool after = false)
     {
         if (id == before || !CanMove(space, id, parent)) return false;
         var folder = space.Groups.First(group => group.Id == id);
         var next = space.Groups.Find(group => group.Id == before && group.ParentId == parent && group.PinFolder);
-        if (before != null && next is null) return false;
+        if (before != null && (next is null || beside != null)) return false;
+        var siblings = space.Tabs.Where(tab => tab.Pinned && tab.PinnedAsRow && tab.GroupId == parent).ToList();
+        var previous = siblings.LastOrDefault();
+        if (beside != null)
+        {
+            if (!siblings.Contains(beside)) return false;
+            // A split occupies one row. Keep the gap outside the entire split.
+            var split = space.Splits.Find(ids => ids.Contains(beside.Id));
+            bool Hit(Tab tab) => tab == beside || split?.Contains(tab.Id) == true;
+            var index = after ? siblings.FindLastIndex(Hit) : siblings.FindIndex(Hit) - 1;
+            previous = index < 0 ? null : siblings[index];
+        }
+        var anchor = next != null ? next.AfterPin : previous == null ? (Guid?)null : Key(previous);
         space.Groups.Remove(folder);
         folder.ParentId = parent;
+        folder.AfterPin = anchor;
+        if (beside != null && after)
+            next = space.Groups.Find(item => item.PinFolder && item.ParentId == parent && item.AfterPin == anchor);
         space.Groups.Insert(next is null ? space.Groups.Count : space.Groups.IndexOf(next), folder);
+        Arrange(space);
         return true;
+    }
+
+    // When pins leave, their headings stay in place, in the order seen on
+    // screen. Several consecutive pins can leave in the same selection.
+    internal static void Leaving(Workspace space, IEnumerable<Tab> moving)
+    {
+        if (!space.Groups.Any(group => group.AfterPin != null)) return;
+        var pins = moving.Where(pin => pin.PinnedAsRow).ToHashSet();
+        var following = space.Groups.Where(group => group.PinFolder && group.AfterPin != null)
+            .ToLookup(group => (group.ParentId, group.AfterPin));
+        var reanchored = new List<TabGroup>();
+        foreach (var siblings in space.Tabs.Where(tab => tab.PinnedAsRow).GroupBy(tab => tab.GroupId))
+        {
+            Guid? previous = null;
+            foreach (var pin in siblings)
+            {
+                if (!pins.Contains(pin)) { previous = Key(pin); continue; }
+                foreach (var folder in following[(pin.GroupId, Key(pin))])
+                {
+                    folder.AfterPin = previous;
+                    reanchored.Add(folder);
+                }
+            }
+        }
+        if (reanchored.Count == 0) return;
+        var moved = reanchored.ToHashSet();
+        space.Groups.RemoveAll(moved.Contains);
+        space.Groups.AddRange(reanchored);
     }
 
     public static void Remove(Workspace space, TabGroup group)
     {
         if (!space.Groups.Remove(group)) return;
         foreach (var tab in space.Tabs.Where(tab => tab.GroupId == group.Id)) tab.GroupId = group.ParentId;
-        foreach (var child in space.Groups.Where(child => child.ParentId == group.Id)) child.ParentId = group.ParentId;
+        foreach (var child in space.Groups.Where(child => child.ParentId == group.Id))
+        {
+            child.ParentId = group.ParentId;
+            child.AfterPin ??= group.AfterPin;
+        }
+        if (group.PinFolder) Arrange(space);
     }
 
-    public static IEnumerable<Tab> Ordered(Workspace space, IEnumerable<Tab> pins)
+    internal readonly record struct Line(int Depth, TabGroup? Tint, TabGroup? Folder = null,
+        Tab? Pin = null, FeedItem? Post = null);
+
+    // The column and tab keys walk the same tree. Only the column hides
+    // folded rows. A hidden heading cannot override its visible parent's tint.
+    internal static IEnumerable<Line> Lines(Workspace space, IEnumerable<Tab> pins,
+        Func<Tab, TabGroup, bool>? keepFolded = null, bool localGaps = true)
     {
-        var children = space.Groups.Where(group => group.PinFolder).ToLookup(group => group.ParentId);
-        var rows = pins.ToLookup(tab => tab.GroupId);
+        var folders = space.Groups.Where(group => group.PinFolder).ToArray();
+        var children = folders.ToLookup(group => group.ParentId);
+        var parents = folders.Where(group => !group.IsLive).Select(group => group.Id).ToHashSet();
+        var rows = pins.ToLookup(tab => tab.GroupId is Guid id && parents.Contains(id) ? tab.GroupId : null);
         var visited = new HashSet<Guid>();
-        IEnumerable<Tab> Walk(Guid? parent)
+        IEnumerable<Line> Walk(Guid? parent, int depth, TabGroup? tint, TabGroup? folded)
         {
-            foreach (var group in children[parent])
-                if (visited.Add(group.Id))
-                    foreach (var tab in Walk(group.Id)) yield return tab;
-            foreach (var tab in rows[parent]) yield return tab;
+            var siblings = rows[parent];
+            var keys = localGaps && children[parent].Any(group => group.AfterPin != null)
+                ? siblings.Select(Key).ToHashSet() : null;
+            var headings = children[parent].ToLookup(group =>
+                group.AfterPin is Guid key && keys?.Contains(key) == true ? group.AfterPin : null);
+            IEnumerable<Line> Draw(TabGroup group)
+            {
+                if (!visited.Add(group.Id)) yield break;
+                var colour = folded == null && group.FolderColour is int index &&
+                    index > 0 && index < SpacePalette.Names.Length ? group : tint;
+                if (folded == null) yield return new(depth, colour, Folder: group);
+                if (group.IsLive)
+                {
+                    if (folded == null && !group.Collapsed && keepFolded != null)
+                        foreach (var post in group.Items ?? []) yield return new(depth + 1, colour, Post: post);
+                    yield break;
+                }
+                var hidden = folded ?? (group.Collapsed && keepFolded != null ? group : null);
+                foreach (var line in Walk(group.Id, depth + 1, colour, hidden)) yield return line;
+            }
+            foreach (var group in headings[null])
+                foreach (var line in Draw(group)) yield return line;
+            foreach (var tab in siblings)
+            {
+                if (folded == null || keepFolded!(tab, folded)) yield return new(depth, tint, Pin: tab);
+                foreach (var group in headings[Key(tab)])
+                    foreach (var line in Draw(group)) yield return line;
+            }
         }
-        foreach (var tab in Walk(null)) yield return tab;
+        foreach (var line in Walk(null, 0, null, null)) yield return line;
         foreach (var orphan in rows.Where(row => row.Key is Guid key && !visited.Contains(key)))
-            foreach (var tab in orphan) yield return tab;
+            foreach (var tab in orphan) yield return new(0, null, Pin: tab);
+    }
+
+    public static IEnumerable<Tab> Ordered(Workspace space, IEnumerable<Tab> pins) =>
+        Lines(space, pins).Select(line => line.Pin).OfType<Tab>();
+
+    internal static void Arrange(Workspace space)
+    {
+        if (!space.Groups.Any(group => group.PinFolder)) return;
+        Arrange(space, space.Tabs, localGaps: true);
+    }
+
+    internal static void Arrange(Workspace space, List<Tab> tabs, bool localGaps)
+    {
+        var listed = tabs.Where(tab => tab.Pinned && tab.PinnedAsRow);
+        var ordered = Lines(space, listed, localGaps: localGaps).Select(line => line.Pin).OfType<Tab>().ToArray();
+        for (int i = 0, j = 0; i < tabs.Count; i++)
+            if (tabs[i] is { Pinned: true, PinnedAsRow: true }) tabs[i] = ordered[j++];
     }
 }
 

@@ -13,6 +13,14 @@ namespace Search.Windows;
 
 internal sealed partial class TabPage
 {
+    internal async Task PauseLittlePlayback()
+    {
+        if (disposed || Core is not { IsSuspended: false }) return;
+        var primary = CurrentPlayer();
+        await Task.WhenAll(MediaDocuments().Select(media =>
+            RunMediaScript(media.Run, PlayerCommand("hush", media, media == primary))));
+    }
+
     private const BindingFlags WebViewMembers = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
     private static readonly FieldInfo? WebViewBase = typeof(WebView2CompositionControl).GetField("m_webview2Base", WebViewMembers);
     private static readonly FieldInfo? WebViewLocationWindow = typeof(WebView2CompositionControl).GetField("_parentWindow", WebViewMembers);
@@ -176,6 +184,7 @@ internal sealed partial class BrowserWindow
     internal bool LittleTransferred { get; private set; }
     internal BrowserWindow? LiftedFrom => littleSource?.TryGetTarget(out var source) == true ? source : null;
     internal bool LittleMenuOpen => littleMenuLayer?.Visibility == Visibility.Visible;
+    internal Guid? PrintedLittleTab { get; private set; }
     internal IEnumerable<Tab> CurrentTabs => browser.DrawnTabs;
 
     internal static Rect LittlePlacement(Rect area, LittleFrame? prior, IEnumerable<Rect>? available = null)
@@ -227,12 +236,33 @@ internal sealed partial class BrowserWindow
         Width = placement.Width;
         Height = placement.Height;
         Topmost = true;
+        var message = Design.Text("", "Ink", 12);
+        var note = new CapsuleBorder
+        {
+            Name = "LittleNote", Child = message, IsHitTestVisible = false, Visibility = Visibility.Collapsed,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(12, 0, 12, 24), Padding = new Thickness(15, 9, 15, 9), BorderThickness = new Thickness(1)
+        };
+        Design.Use(note, Border.BackgroundProperty, "Ground");
+        Design.Use(note, Border.BorderBrushProperty, "Hairline");
+        root.Children.Add(note);
+        var hush = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.7) };
+        hush.Tick += (_, _) => { hush.Stop(); note.Visibility = Visibility.Collapsed; };
+        Closed += (_, _) => hush.Stop();
+        StatusAnnounced += text =>
+        {
+            if (closed) return;
+            message.Text = text;
+            note.Visibility = Visibility.Visible;
+            hush.Stop();
+            hush.Start();
+        };
         littleMenuLayer = new Grid { Visibility = Visibility.Collapsed, Margin = new Thickness(0, LittleHeaderHeight, 0, 0) };
         root.Children.Add(littleMenuLayer);
         PreviewMouseDown += (_, args) =>
         {
             if (LittleMenuOpen && args.GetPosition(this).Y < LittleHeaderHeight &&
-                littleMenuToggle?.IsMouseOver != true && littleDragArea?.IsMouseOver != true) CloseLittleMenu();
+                littleMenuToggle?.IsMouseOver != true) CloseLittleMenu();
         };
         Deactivated += (_, _) => CloseLittleMenu();
 
@@ -241,17 +271,17 @@ internal sealed partial class BrowserWindow
         Loaded += (_, _) => lastLittleBounds ??= CurrentLittleFrame();
         LocationChanged += (_, _) => RememberLittleFrame();
         SizeChanged += (_, _) => RememberLittleFrame();
-        Closing += (_, args) =>
+    }
+
+    private void FinishLittleClose()
+    {
+        RememberLittleFrame();
+        if (!app.IsExiting && !LittleTransferred)
         {
-            if (args.Cancel || discardingProfile) return;
-            RememberLittleFrame();
-            if (!app.IsExiting && !LittleTransferred)
-            {
-                HandBackLittleForeground();
-                RememberClosedLiftedLittle();
-            }
-            if (!app.IsExiting && LiftedSpace.HasValue && Active is { } tab) app.ForgetParkedLittleTab(tab.Id);
-        };
+            HandBackLittleForeground();
+            RememberClosedLiftedLittle();
+        }
+        if (!app.IsExiting && LiftedSpace.HasValue && Active is { } tab) app.ForgetParkedLittleTab(tab.Id);
     }
 
     internal void RememberLittleFrame()
@@ -473,7 +503,11 @@ internal sealed partial class BrowserWindow
             {
                 if (!destination.ReceiveLittlePage(this, tab)) return false;
             }
-            else destination.OpenTab(Address.WithoutCredentials(address).AbsoluteUri);
+            else
+            {
+                Content = null;
+                destination.OpenTab(Address.WithoutCredentials(address).AbsoluteUri);
+            }
             LittleTransferred = true;
             CloseRequested();
             app.Dirty();
@@ -487,6 +521,9 @@ internal sealed partial class BrowserWindow
         var row = browser.Space;
         var tabs = row.Tabs;
         if (tabs.Exists(item => item.Id == tab.Id) || !source.TransferLittlePage(tab, this)) return false;
+        // Release even a still-loading preview's stage before Select attaches
+        // the page. A late layout of the closing window must not reclaim it.
+        source.Content = null;
         var after = Active;
         var split = after == null ? null : row.Splits.Find(pair => pair.Contains(after.Id));
         var index = after == null || after.IsPin ? tabs.FindLastIndex(item => item.IsPin) :
@@ -524,8 +561,8 @@ internal sealed partial class BrowserWindow
         return (here == null ? "Open in Search" : $"Open in {here.Name}", rows.Where(row => row != here).ToArray());
     }
 
-    private bool LittleMenuBindingAvailable => !Shortcuts.Any(shortcut => Prefs.Shortcuts.TryGetValue(shortcut.Id, out var custom) &&
-        ParseShortcut(custom, out var key, out var mods) && key == Key.O && mods == (Ctrl | Shift));
+    private bool LittleBindingAvailable(Key letter) => !Shortcuts.Any(shortcut => Prefs.Shortcuts.TryGetValue(shortcut.Id, out var custom) &&
+        ParseShortcut(custom, out var key, out var mods) && key == letter && mods == (Ctrl | Shift));
 
     private FrameworkElement MakeLittleStrip()
     {
@@ -556,8 +593,9 @@ internal sealed partial class BrowserWindow
             actions.Children.Add(divider);
             var more = Design.Button(Symbols.Draw(LittleMenuOpen ? "chevron.up" : "chevron.down", size: 9),
                 "Open in Another Space", ToggleLittleMenu);
-            more.ToolTip = LittleMenuBindingAvailable ? "Open in Another Space (Ctrl+Shift+O)" : "Open in Another Space";
-            if (LittleMenuBindingAvailable) AutomationProperties.SetAcceleratorKey(more, "Ctrl+Shift+O");
+            var available = LittleBindingAvailable(Key.O);
+            more.ToolTip = available ? "Open in Another Space (Ctrl+Shift+O)" : "Open in Another Space";
+            if (available) AutomationProperties.SetAcceleratorKey(more, "Ctrl+Shift+O");
             more.MinHeight = 0;
             more.Padding = new Thickness(5, 0, 5, 0);
             more.Tag = new CornerRadius(0);
@@ -582,17 +620,14 @@ internal sealed partial class BrowserWindow
 
         var drag = DragArea();
         littleDragArea = drag;
-        drag.PreviewMouseLeftButtonDown += (_, args) =>
-        {
-            if (!LittleMenuOpen) return;
-            CloseLittleMenu();
-            args.Handled = true;
-        };
+        drag.Name = "LittleTitleBar";
+        drag.IsHitTestVisible = !LittleMenuOpen;
         var title = LittleSiteLabel(littleCommitted, littleOpenerSite);
         var site = Design.Text(title, "Muted", 12.5);
         site.HorizontalAlignment = HorizontalAlignment.Center;
         site.Margin = new Thickness(8, 0, 8, 0);
-        site.ToolTip = title.Length == 0 ? null : title;
+        site.IsHitTestVisible = false;
+        drag.ToolTip = title.Length == 0 ? null : title;
         drag.Children.Add(site);
         strip.Children.Add(drag);
         var band = new Border { Child = strip, BorderThickness = new Thickness(0, 0, 0, 1) };
@@ -682,6 +717,7 @@ internal sealed partial class BrowserWindow
 
     private void UpdateLittleMenuToggle()
     {
+        if (littleDragArea != null) littleDragArea.IsHitTestVisible = !LittleMenuOpen;
         if (littleMenuToggle == null) return;
         littleMenuToggle.Content = Symbols.Draw(LittleMenuOpen ? "chevron.up" : "chevron.down", size: 9);
         if (LittleMenuOpen) Design.Use(littleMenuToggle, Control.BackgroundProperty, "Wash");
@@ -701,7 +737,7 @@ internal sealed partial class BrowserWindow
     private bool TakeLittleMenuKey(Key key, ModifierKeys mods)
     {
         if (!LittlePreview || cyclingRecent) return false;
-        if (key == Key.O && mods == (Ctrl | Shift) && LittleMenuBindingAvailable &&
+        if (key == Key.O && mods == (Ctrl | Shift) && LittleBindingAvailable(Key.O) &&
             (LittleMenuOpen || LittleChoices().Others.Count > 0))
         {
             ToggleLittleMenu();
@@ -723,6 +759,13 @@ internal sealed partial class BrowserWindow
         }
         if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt) return false;
         CloseLittleMenu();
+        // The regular window uses this chord for Device Toolbar. The little
+        // window has no inspector, so keep its Stop Sound shortcut here.
+        if (key == Key.M && mods == (Ctrl | Shift) && !Prefs.Shortcuts.ContainsKey("tabs.mute") && LittleBindingAvailable(Key.M))
+        {
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () => ExecuteCommand("tabs.mute"));
+            return true;
+        }
         if (key == Key.O && mods == Ctrl)
         {
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, KeepLittlePage);
@@ -733,7 +776,7 @@ internal sealed partial class BrowserWindow
         return true;
     }
 
-    private bool TakeLittleShortcut(string id)
+    private bool? TakeLittleShortcut(string id)
     {
         switch (id)
         {
@@ -747,16 +790,45 @@ internal sealed partial class BrowserWindow
                     _ = Dispatcher.BeginInvoke(DispatcherPriority.Input,
                         () => app.SwitchTo(windows[(index + step + windows.Length) % windows.Length]));
                 return true;
-            case "paste":
-                _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () => _ = PasteIntoLittle());
-                return true;
             case "closeTab": case "closeWindow": case "quit": case "back": case "forward": case "copy":
             case "file.share": case "tabs.copyMarkdown": case "edit.copyCleanLink": case "reload": case "reloadOrigin":
             case SiteDataReload.Command: case "view.dusk": case "view.duskPause":
+            case "paste": case "file.savePage": case "file.exportPDF": case "tabs.mute":
             case "bookmark": case "reader": case "print": case "zoomIn": case "zoomOut": case "zoomReset":
-                return false;
+                return null; // Dispatch these through ExecuteCommand on this window.
+            case "find": case "duplicate": case "pip":
+                return true; // Consume page commands that have no surface here.
             default:
+                return false;
+        }
+    }
+
+    private bool RunLittlePageCommand(string id)
+    {
+        switch (id)
+        {
+            case "find": case "duplicate": case "pip": case "view.float": return true;
+            case "paste": _ = PasteIntoLittle(); return true;
+            case "tabs.mute":
+                if (ActivePage is { } page)
+                {
+                    _ = page.PauseLittlePlayback();
+                    Status("Paused");
+                }
                 return true;
+            case "print" when app.IsTest:
+                PrintedLittleTab = ActivePage?.Tab.Id;
+                return true;
+            case "bookmark":
+                if (Active is not { Private: false } tab || Library.BookmarkTarget(tab) is not { } target) return true;
+                if (Library.Bookmarks.Any(site => site.Url == target.Url)) Status("Already a bookmark");
+                else if (Library.AddBookmark(target.Title, target.Url, target.Folder) != null)
+                {
+                    BookmarksChanged();
+                    Status("Bookmarked");
+                }
+                return true;
+            default: return false;
         }
     }
 

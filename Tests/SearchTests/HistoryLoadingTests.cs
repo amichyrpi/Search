@@ -132,6 +132,51 @@ public sealed class HistoryLoadingTests : IDisposable
         Assert.Empty(Open(new Store(directory)).History);
     }
 
+    [Theory]
+    [InlineData(Profile)]
+    [InlineData("session")]
+    [InlineData("closed-windows")]
+    [InlineData("preferences")]
+    public void PrivacySaveOnlyPrunesAbandonedWritesForThisRecord(string name)
+    {
+        var store = new Store(directory);
+        string Stray(string key, int age, string? suffix = null)
+        {
+            var path = Path.Combine(directory, key + ".json." + (suffix ?? Guid.NewGuid().ToString("N")) + ".tmp");
+            File.WriteAllText(path, "{");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(-age));
+            return path;
+        }
+        var abandoned = Stray(name, 3600);
+        var recent = Stray(name, 0);
+        var adjacent = Stray(name + "-other", 3600);
+        var unrelated = Stray(name, 3600, new string('z', 32));
+        store.Write(name, new[] { "before" });
+        Assert.True(File.Exists(abandoned));
+        store.Write(name, Array.Empty<string>(), keepBackup: false);
+        Assert.False(File.Exists(abandoned));
+        Assert.False(File.Exists(Path.Combine(directory, name + ".json.bak")));
+        foreach (var retained in new[] { recent, adjacent, unrelated }) Assert.True(File.Exists(retained));
+    }
+
+    [Fact]
+    public void TruncatedSessionDoesNotOverwriteItsLastReadableCopy()
+    {
+        var store = new Store(directory);
+        var saved = new WindowSession { Width = 1024 };
+        store.Write("session", new[] { saved });
+        store.Write("session", new[] { saved });
+        var path = Path.Combine(directory, "session.json");
+        File.WriteAllText(path, "[{");
+        var restored = store.Read("session", () => new List<WindowSession>());
+        Assert.Equal(1024, Assert.Single(restored).Width);
+        restored[0].Width = 1280;
+        store.Write("session", restored);
+        Assert.Equal(1024, Assert.Single(store.ReadBackup("session", () => new List<WindowSession>())).Width);
+        store.Write("session", restored);
+        Assert.Equal(1280, Assert.Single(store.ReadBackup("session", () => new List<WindowSession>())).Width);
+    }
+
     [Fact]
     public void LegacyCountersCannotOverflowOrInvalidateOtherProfileData()
     {

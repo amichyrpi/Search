@@ -59,6 +59,17 @@ internal sealed partial class WpfSettings
             }
             if (host.Children.Count == 0)
                 host.Children.Add(Design.Text("No saved permissions in this profile", "Muted", 12));
+            var location = Design.Button("Windows location settings…", "Open Windows location settings", () =>
+            {
+                try { App.OpenSystem("ms-settings:privacy-location"); }
+                catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    message.Text = "Open Location under Privacy in Windows Settings.";
+                }
+            });
+            location.HorizontalAlignment = HorizontalAlignment.Left;
+            location.Margin = new Thickness(0, 7, 0, 0);
+            host.Children.Add(location);
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or NotImplementedException)
         {

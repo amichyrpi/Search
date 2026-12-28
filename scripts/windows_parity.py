@@ -160,13 +160,13 @@ def report():
     short = "\n\n".join([
         "## Windows parity",
         overall,
-        "**Windows coverage** includes partial implementations. **Verified parity** counts complete Windows equivalents with test evidence. The excluded column includes macOS-only behavior, iPhone beta enrollment and personal contact autofill. These stay outside both percentages.",
+        "**Windows coverage** includes partial implementations. **Verified parity** counts complete Windows equivalents with test evidence. The excluded column includes macOS-only behavior, email signup, feedback in Settings, iPhone beta enrollment and personal contact autofill. These stay outside both percentages.",
         "[See every Swift file, setting, and tracked feature](WINDOWS-PARITY.md).",
     ])
     long = "\n\n".join([
         "# Windows parity for Search v1.0.30",
         f"Baseline `{BASELINE}`. The file list comes from the release tree, and the settings list comes from its Settings index. Windows work can satisfy several Swift files, so coverage measures behavior per upstream file.",
-        "**Verified** requires a Windows equivalent and matching test evidence. **Partial** records a working subset. **Open** records work without a verified equivalent. **macOS only** marks platform exclusions. **Excluded on Windows** marks iPhone beta enrollment and personal contact autofill, which are outside the Windows scope. Behavior provided by Windows or WebView2 still needs evidence to count as verified. A partial item counts toward Windows coverage and earns no verified credit.",
+        "**Verified** requires a Windows equivalent and matching test evidence. **Partial** records a working subset. **Open** records work without a verified equivalent. **macOS only** marks platform exclusions. **Excluded on Windows** marks email signup, feedback in Settings, iPhone beta enrollment and personal contact autofill, which are outside the Windows scope. Behavior provided by Windows or WebView2 still needs evidence to count as verified. A partial item counts toward Windows coverage and earns no verified credit.",
         "Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-parity) with `python scripts/windows_parity.py`. Record implementation and test evidence in [the parity manifest](scripts/windows_parity.json).",
         "## Totals", overall,
         "## Swift file coverage by target",

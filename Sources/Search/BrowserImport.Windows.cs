@@ -11,6 +11,16 @@ internal sealed partial class BrowserWindow
 {
     internal Func<IReadOnlyList<ImportBrowsers.Source>>? TestBrowserImportSources { get; set; }
 
+    internal static ImportBrowsers.FolderDiscovery BrowserFolder(string path)
+    {
+        if (ImportWebKit.InFolder(path) is { } webkit) return new(webkit, null);
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        var chromium = ImportBrowsers.DiscoverFolder(name, path);
+        if (chromium.Source != null) return chromium;
+        var gecko = ImportBrowsers.DiscoverFolder(name, path, gecko: true);
+        return gecko.Source != null || chromium.Error == null ? gecko : chromium;
+    }
+
     internal void BringThingsOver() => BringThingsOver(extensionsOnly: false);
 
     internal void BringThingsOver(bool extensionsOnly)
@@ -93,7 +103,13 @@ internal sealed partial class BrowserWindow
         private readonly CheckBox extensions;
         private readonly TextBlock status = Design.Text("", "Muted", 12);
         private readonly TextBlock preview = Design.Text("", "Muted", 12);
+        private readonly TextBlock previous = Design.Text("", "Muted", 12);
         private readonly StackPanel options = new();
+        private readonly Border profileLine;
+        private readonly Border replaceLine;
+        private readonly Border targetLine;
+        private readonly Border previousLine;
+        private readonly Border optionsCard;
         private readonly WrapPanel files = new();
         private readonly Button bring;
         private bool busy;
@@ -121,22 +137,42 @@ internal sealed partial class BrowserWindow
             Design.Apply(this, owner.Prefs.Look);
             Design.Use(this, BackgroundProperty, "Ground");
 
-            var form = new StackPanel { Margin = new Thickness(18, 12, 18, 16) };
-            Content = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var frame = new DockPanel();
+            var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(18, 10, 18, 12) };
+            DockPanel.SetDock(actions, Dock.Bottom);
+            frame.Children.Add(actions);
+            var rule = Design.Line();
+            rule.Margin = new Thickness(0);
+            DockPanel.SetDock(rule, Dock.Bottom);
+            frame.Children.Add(rule);
+            var form = new StackPanel { Margin = new Thickness(18, 12, 18, 0) };
+            frame.Children.Add(new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            Content = frame;
             var head = Design.Text(Title, "Ink", 21);
             form.Children.Add(head);
             form.Children.Add(Design.Text("The other browser’s files are read-only.", "Muted", 12));
-            form.Children.Add(Labeled("Browser", browser));
-            options.Children.Add(Labeled("Profile", profile));
+            form.Children.Add(Labeled("Browser", browser, first: true));
+            previous.TextWrapping = TextWrapping.Wrap;
+            previous.Margin = new Thickness(0, 2, 0, 0);
+            AutomationProperties.SetAutomationId(previous, "PreviousBrowserImport");
+            previousLine = Labeled("Brought before", null, previous, first: true);
+            previousLine.Visibility = Visibility.Collapsed;
+            options.Children.Add(previousLine);
+            profileLine = Labeled("Profile", profile);
+            options.Children.Add(profileLine);
             bookmarks = Option("Bookmarks", !extensionsOnly);
             replaceBookmarks = Design.Toggle("Replace earlier bookmarks from the selected profiles", false);
-            if (!extensionsOnly)
-                options.Children.Add(Labeled("Replace earlier bookmarks from the selected profiles", replaceBookmarks));
+            replaceLine = Labeled("Replace earlier bookmarks from the selected profiles", replaceBookmarks);
+            if (!extensionsOnly) options.Children.Add(replaceLine);
             history = Option("History", !extensionsOnly);
             tabs = Option("Open tabs & tab groups", false);
             extensions = Option("Extensions", extensionsOnly);
-            options.Children.Add(Labeled("Install extensions in", extensionTarget));
-            form.Children.Add(options);
+            targetLine = Labeled("Install extensions in", extensionTarget);
+            options.Children.Add(targetLine);
+            optionsCard = WpfSettings.SettingsCard(options);
+            optionsCard.Visibility = Visibility.Collapsed;
+            form.Children.Add(optionsCard);
+            preview.Margin = new Thickness(0, 6, 0, 0);
             form.Children.Add(preview);
 
             var current = new Destination("Current profile", owner.CurrentProfile, owner.CurrentSignInStore);
@@ -153,26 +189,44 @@ internal sealed partial class BrowserWindow
             if (!extensionsOnly)
             {
                 FileAction("File…", ChooseFile);
+                FileAction("Passwords CSV…", () =>
+                {
+                    if (!SameDestination) { DestinationChanged(); return; }
+                    var profile = owner.CurrentProfile;
+                    RunAfterClose(() =>
+                    {
+                        if (owner.closed || owner.app.IsExiting || owner.CurrentProfile != profile ||
+                            !ReferenceEquals(destination, owner.browser.Space) || !ReferenceEquals(library, owner.Library)) return;
+                        var tab = owner.OpenPasswordsTab();
+                        _ = owner.Dispatcher.InvokeAsync(() =>
+                        {
+                            if (!owner.closed && owner.Active == tab && owner.CurrentProfile == profile &&
+                                owner.passwordViews.TryGetValue(tab, out var passwords) && passwords.Profile == profile)
+                                _ = passwords.Import();
+                        }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                    });
+                });
                 FileAction("Replace Bookmarks…", () => RunAfterClose(owner.ReplaceBookmarksFromFile));
                 FileAction("Arc spaces…", () => RunAfterClose(() => owner.ImportSpaces(false)));
                 FileAction("Zen spaces…", () => RunAfterClose(owner.ImportZenSession));
                 FileAction("Export Settings…", ExportSettings);
             }
             form.Children.Add(files);
+            if (!extensionsOnly && library.LastImport("Passwords CSV") is { } passwords)
+                form.Children.Add(Design.Text("From CSV · " + passwords.Summary(), "Muted", 12));
             status.Margin = new Thickness(0, 4, 0, 8);
             status.TextWrapping = preview.TextWrapping = TextWrapping.Wrap;
             AutomationProperties.SetAutomationId(status, "BrowserImportStatus");
             AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
             form.Children.Add(status);
 
-            var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
             var close = Design.ActionPill("Close", "Close", Close);
             close.IsCancel = true;
             actions.Children.Add(close);
             bring = Design.ActionPill("Bring them in", "Bring them in", () => _ = Bring(), filled: true);
             AutomationProperties.SetAutomationId(bring, "BringBrowserData");
             actions.Children.Add(bring);
-            form.Children.Add(actions);
+            bring.Margin = new Thickness(8, 0, 0, 0);
             browser.SelectionChanged += (_, _) => SelectBrowser();
             profile.SelectionChanged += (_, _) => { if (!updating) _ = SelectProfiles(); };
             Loaded += (_, _) => _ = Discover();
@@ -182,7 +236,17 @@ internal sealed partial class BrowserWindow
             CheckBox Option(string label, bool selected)
             {
                 var check = Design.Toggle(label, selected);
-                options.Children.Add(Labeled(label, check));
+                if (!extensionsOnly || label == "Extensions")
+                {
+                    var help = label switch
+                    {
+                        "Open tabs & tab groups" => "Tabs load when you select them.",
+                        "Extensions" => "Review each extension before adding it.",
+                        "History" => "Keeps the visits already in Search.",
+                        _ => "Adds new bookmarks and keeps your own."
+                    };
+                    options.Children.Add(Labeled(label, check, Design.Text(help, "Muted", 12), first: extensionsOnly));
+                }
                 check.Checked += (_, _) => Refresh();
                 check.Unchecked += (_, _) => Refresh();
                 return check;
@@ -204,19 +268,38 @@ internal sealed partial class BrowserWindow
 
         private static ComboBox Picker(string name)
         {
-            var box = new ComboBox { MinWidth = 210, HorizontalAlignment = HorizontalAlignment.Right };
+            var box = new ComboBox { MinWidth = 210, MaxWidth = 300, HorizontalAlignment = HorizontalAlignment.Right };
             SearchPicker.Apply(box);
             AutomationProperties.SetName(box, name);
             return box;
         }
 
-        private static FrameworkElement Labeled(string name, FrameworkElement control)
+        private static Border Labeled(string name, FrameworkElement? control, TextBlock? detail = null, bool first = false)
         {
-            var row = new DockPanel { Margin = new Thickness(0, 8, 0, 0), LastChildFill = false };
-            row.Children.Add(Design.Text(name));
-            DockPanel.SetDock(control, Dock.Right);
-            row.Children.Add(control);
-            return row;
+            var row = new DockPanel();
+            if (control != null)
+            {
+                control.VerticalAlignment = VerticalAlignment.Center;
+                DockPanel.SetDock(control, Dock.Right);
+                row.Children.Add(control);
+            }
+            var title = Design.Text(name);
+            title.TextWrapping = TextWrapping.Wrap;
+            var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            labels.Children.Add(title);
+            if (detail != null)
+            {
+                detail.TextWrapping = TextWrapping.Wrap;
+                labels.Children.Add(detail);
+            }
+            row.Children.Add(labels);
+            var line = new Border
+            {
+                Child = row, Padding = new Thickness(14, 9, 14, 9),
+                BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0)
+            };
+            Design.Use(line, Border.BorderBrushProperty, "Hairline");
+            return line;
         }
 
         private async Task Discover()
@@ -245,13 +328,30 @@ internal sealed partial class BrowserWindow
             browser.ItemsSource = sources.ToArray();
             browser.SelectedItem = preferred ?? sources.FirstOrDefault(source =>
                 !extensionsOnly || source.Profiles.Any(item => item.HasExtensions));
-            options.Visibility = sources.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            optionsCard.Visibility = browser.SelectedItem == null ? Visibility.Collapsed : Visibility.Visible;
             if (browser.SelectedItem == null)
                 status.Text = "Choose a browser’s data folder or bring in an export.";
         }
 
+        private void RefreshPreviousImport()
+        {
+            previous.Text = !extensionsOnly && browser.SelectedItem is ImportBrowsers.Source source &&
+                library.LastImport(source.Name) is { } record ? record.Summary() : "";
+            previousLine.Visibility = previous.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            profileLine.Visibility = browser.SelectedItem is ImportBrowsers.Source { Profiles.Count: > 1 }
+                ? Visibility.Visible : Visibility.Collapsed;
+            var first = true;
+            foreach (var row in options.Children.OfType<Border>())
+            {
+                if (row.Visibility == Visibility.Collapsed) continue;
+                row.BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0);
+                first = false;
+            }
+        }
+
         private void SelectBrowser()
         {
+            RefreshPreviousImport();
             updating = true;
             profile.Items.Clear();
             if (browser.SelectedItem is ImportBrowsers.Source source)
@@ -337,6 +437,9 @@ internal sealed partial class BrowserWindow
             tabs.IsEnabled = !busy && sessions.Any(item => item.Pages.Count > 0);
             extensions.IsEnabled = !busy && !ProxyWindows.Active && extensionIds.Length > 0;
             extensionTarget.IsEnabled = Checked(extensions);
+            if (!busy) replaceLine.Visibility = canReplace && bookmarks.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            targetLine.Visibility = extensions.IsChecked == true && extensionTarget.Items.Count > 1
+                ? Visibility.Visible : Visibility.Collapsed;
             bring.IsEnabled = Checked(bookmarks) || Checked(history) || Checked(tabs) || Checked(extensions);
         }
 
@@ -350,11 +453,10 @@ internal sealed partial class BrowserWindow
             SetBusy(true);
             try
             {
-                var source = await Task.Run(() => ImportBrowsers.InFolder(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), path) ??
-                    ImportBrowsers.InFolder(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), path, gecko: true));
+                var result = await Task.Run(() => BrowserFolder(path));
                 if (dismissed) return;
-                if (source == null) status.Text = "This folder contains no readable browser profiles.";
-                else ShowSources([source], source);
+                if (result.Source is { } source) ShowSources([source], source);
+                if (result.Message is { } message) status.Text = message;
             }
             catch (Exception error) when (WelcomeImport.Unreadable(error)) { if (!dismissed) status.Text = error.Message; }
             finally { if (!dismissed) SetBusy(false); }
@@ -428,6 +530,8 @@ internal sealed partial class BrowserWindow
                 if (wantsBookmarks)
                 {
                     var result = library.ImportBrowserBookmarks(source.Name, marks, replacesBookmarks);
+                    if (marks.Any(item => item.Nodes != null))
+                        library.NoteImport(source.Name, bookmarks: result.Added, removed: result.Removed);
                     if (result.Removed > 0 || marks.Any(item => item.Nodes is { Count: > 0 })) owner.BookmarksChanged();
                     messages.Add(Count(result.Added, "bookmark added", "bookmarks added"));
                     if (result.Kept) messages.Add("Earlier bookmarks were kept because some selected bookmarks could not be read.");
@@ -440,17 +544,23 @@ internal sealed partial class BrowserWindow
                     var visits = imports.SelectMany(item => item.History ?? []).OrderByDescending(item => item.At)
                         .Take(Search.Core.ImportHistory.BrowserLimit);
                     var count = library.ImportHistory(visits);
-                    if (count > 0) owner.app.Dirty();
+                    if (imports.Any(item => item.History != null)) library.NoteImport(source.Name, places: count);
                     messages.Add(Count(count, "history entry added or updated", "history entries added or updated"));
                 }
                 if (snapshots.Length > 0)
                 {
                     var added = ImportSession.Bring(snapshots, destination);
+                    library.NoteImport(source.Name, tabs: added.Tabs, pins: added.Pins);
                     if (added.Pins + added.Tabs > 0) owner.app.SpacesChanged();
                     messages.Add(Count(added.Tabs, "open tab added", "open tabs added") + ", " +
                         Count(added.Pins, "pin added", "pins added"));
                 }
                 messages.AddRange(imports.SelectMany(item => item.Errors));
+                if (wantsBookmarks || wantsHistory || snapshots.Length > 0)
+                {
+                    RefreshPreviousImport();
+                    owner.app.Dirty();
+                }
                 if (ids.Length > 0 && target != null)
                 {
                     bool TargetAvailable() => SameDestination && !ProxyWindows.Active &&

@@ -9,7 +9,10 @@ namespace Search.Windows;
 internal sealed partial class BrowserWindow
 {
     private sealed record FullScreenFrame(Rect Normal, WindowState State, ResizeMode Resize,
-        WindowChrome? Chrome, double MinWidth, double MinHeight);
+        WindowChrome? Chrome, double MinWidth, double MinHeight, NativeFrame? Pixels);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeFrame { internal int Left, Top, Right, Bottom; }
 
     private FullScreenFrame? savedFullScreenFrame;
     private bool changingFullScreenFrame;
@@ -88,14 +91,16 @@ internal sealed partial class BrowserWindow
         if (fullScreenPage != null) EndPageFullScreen(requestExit: false);
     }
 
-    private void EnterWindowFullScreen()
+    private void EnterWindowFullScreen(Forms.Screen? monitor = null)
     {
         if (fullScreen || closed) return;
         var normal = RestoreBounds;
         if (normal.IsEmpty || normal.Width <= 0 || normal.Height <= 0)
             normal = new Rect(Left, Top, ActualWidth, ActualHeight);
-        savedFullScreenFrame = new(normal, WindowState, ResizeMode, WindowChrome.GetWindowChrome(this), MinWidth, MinHeight);
-        var screen = Forms.Screen.FromHandle(new WindowInteropHelper(this).Handle);
+        var handle = new WindowInteropHelper(this).Handle;
+        NativeFrame? pixels = WindowState == WindowState.Normal && GetFullScreenBounds(handle, out var rect) ? rect : null;
+        savedFullScreenFrame = new(normal, WindowState, ResizeMode, WindowChrome.GetWindowChrome(this), MinWidth, MinHeight, pixels);
+        var screen = monitor ?? Forms.Screen.FromHandle(handle);
         fullScreen = true;
         ResetFullScreenEscape();
         changingFullScreenFrame = true;
@@ -132,10 +137,16 @@ internal sealed partial class BrowserWindow
                 source.RemoveHook(CaptionMessages);
                 source.AddHook(CaptionMessages);
             }
-            Left = frame.Normal.Left;
-            Top = frame.Normal.Top;
-            Width = frame.Normal.Width;
-            Height = frame.Normal.Height;
+            // Restore the original HWND in one step. Assigning Width and
+            // Height separately briefly lays the page out at a hybrid size.
+            if (frame.Pixels is not { } pixels || !SetFullScreenBounds(new WindowInteropHelper(this).Handle, 0,
+                pixels.Left, pixels.Top, pixels.Right - pixels.Left, pixels.Bottom - pixels.Top, 0x0004 | 0x0010))
+            {
+                Left = frame.Normal.Left;
+                Top = frame.Normal.Top;
+                Width = frame.Normal.Width;
+                Height = frame.Normal.Height;
+            }
             WindowState = frame.State;
             fullScreen = false;
             savedFullScreenFrame = null;
@@ -144,6 +155,10 @@ internal sealed partial class BrowserWindow
         DrawChrome();
         RefreshFullScreenMenuBar();
     }
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowRect")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFullScreenBounds(nint window, out NativeFrame frame);
 
     [DllImport("user32.dll", EntryPoint = "SetWindowPos")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -154,8 +169,9 @@ internal sealed partial class BrowserWindow
         var bounds = screen.Bounds;
         // Coordinates are physical monitor pixels. Maximizing a WPF window
         // with custom chrome only fills the work area above the taskbar.
-        if (!app.IsTest && SetFullScreenBounds(new WindowInteropHelper(window).Handle, IntPtr.Zero,
-            bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0x0004 | 0x0010)) return;
+        if (SetFullScreenBounds(new WindowInteropHelper(window).Handle, IntPtr.Zero,
+            app.IsTest ? -30000 : bounds.Left, app.IsTest ? -30000 : bounds.Top,
+            bounds.Width, bounds.Height, 0x0004 | 0x0010)) return;
         var scale = VisualTreeHelper.GetDpi(window);
         window.Left = app.IsTest ? -30000 : bounds.X / scale.DpiScaleX;
         window.Top = app.IsTest ? -30000 : bounds.Y / scale.DpiScaleY;

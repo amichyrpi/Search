@@ -78,6 +78,24 @@ internal static partial class SmokeTest
             Check(!prefs.Glass && transferred is { LiquidTabs: true, LiquidPins: false } &&
                 JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(prefs)) is { LiquidTabs: true, LiquidPins: false },
                 "Both tab switches survive preferences and settings transfer independently of Glass.");
+            prefs.Sidebar = SidebarState.Icons;
+            app.PreferencesChanged();
+            await Idle(window, token);
+            Check(prefs.IconColumn && Find<CheckBox>(lens) is { IsChecked: true, IsEnabled: true } &&
+                Find<CheckBox>(pins) is { IsChecked: false, IsEnabled: true },
+                "The lens and its pinned option stay editable when only icons are shown.");
+            Switch(Find<CheckBox>(pins)!, true);
+            Switch(Find<CheckBox>(lens)!, false);
+            await Idle(window, token);
+            Check(!prefs.LiquidTabs && prefs.LiquidPins && Find<CheckBox>(pins) == null,
+                "Switching off the icon lens hides but preserves the pin preference.");
+            Switch(Find<CheckBox>(lens)!, true);
+            await Idle(window, token);
+            Check(Find<CheckBox>(pins) is { IsChecked: true, IsEnabled: true },
+                "Switching the icon lens back on restores pinned glass.");
+            prefs.Sidebar = SidebarState.Full;
+            app.PreferencesChanged();
+            await Idle(window, token);
             await SearchFor(dark);
             Check(Find<Slider>(dark) is { IsEnabled: false }, "Dark layer search explains the Glass dependency.");
             await SearchFor(style);
@@ -148,5 +166,6 @@ internal static partial class SmokeTest
             (prefs.Glass, prefs.GlassPages, prefs.GlassStyle, prefs.GlassDark, prefs.GlassClear, prefs.GlassGrain, prefs.UsesSpaces, prefs.LiquidTabs, prefs.LiquidPins, prefs.Layout, prefs.Sidebar) = saved;
             app.PreferencesChanged();
         }
+        await ExerciseSpaceLookPreview(app, token);
     }
 }

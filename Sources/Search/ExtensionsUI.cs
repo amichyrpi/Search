@@ -14,12 +14,20 @@ internal sealed partial class App
 
     internal void ExtensionsChanged(ExtensionCatalog library)
     {
+        foreach (var entry in library.ExtensionPages.Values)
+            if (!entry.Enabled) BrowserWindow.ClearExtensionActions(entry);
         foreach (var window in windows.Where(window => !window.IsClosed && window.CurrentExtensions == library).ToArray())
             window.RefreshExtensionViews();
         Dirty();
     }
 
-    internal void RegisterExtension(ExtensionCatalog library, CoreWebView2BrowserExtension extension, string folder)
+    internal void RefreshExtensionBadge(ExtensionCatalog library, string id, ExtensionEntry entry)
+    {
+        foreach (var window in windows.ToArray()) window.RefreshExtensionBadge(library, id, entry);
+    }
+
+    internal void RegisterExtension(ExtensionCatalog library, CoreWebView2BrowserExtension extension, string folder,
+        string? unpackedSource = null)
     {
         var path = Path.Combine(folder, "manifest.json");
         var entry = new ExtensionEntry(Address.Clean(extension.Name), null, null, null);
@@ -33,6 +41,8 @@ internal sealed partial class App
         var previous = library.ExtensionPages.GetValueOrDefault(extension.Id);
         entry.Pinned = previous?.Pinned ?? false;
         entry.Size = previous?.Size;
+        entry.UnpackedSource = unpackedSource ?? (library.ExtensionFolders.GetValueOrDefault(extension.Id) == folder
+            ? previous?.UnpackedSource : null);
         entry.Enabled = extension.IsEnabled;
         library.ExtensionFolders[extension.Id] = folder;
         library.ExtensionPages[extension.Id] = entry;
@@ -43,9 +53,52 @@ internal sealed partial class App
 internal sealed partial class BrowserWindow
 {
     private static readonly ConditionalWeakTable<ExtensionEntry, Dictionary<(bool Action, int Pixels), BitmapSource?>> extensionArtwork = new();
+    private static readonly ConditionalWeakTable<ExtensionEntry, LiveArtwork> liveArtwork = new();
+    private static readonly ConditionalWeakTable<CoreWebView2, TabActions> tabActions = new();
+    private static readonly ConditionalWeakTable<ExtensionEntry, ExtensionWorkerRestarts> workerRestarts = new();
+    private sealed class LiveArtwork
+    {
+        internal BitmapSource? Icon;
+    }
+
+    // Keep overrides with the regular controller. Chromium drops tab action
+    // overrides on a new document and a sleeping tab may lose its controller.
+    private sealed class TabActions
+    {
+        internal int? WindowId;
+        internal ConditionalWeakTable<ExtensionEntry, TabAction> Entries = new();
+    }
+
+    private sealed class TabAction
+    {
+        internal ExtensionAction? State;
+        internal BitmapSource? Icon;
+        internal LiveArtwork? Generation;
+    }
+
+    internal static void ClearExtensionActions(ExtensionEntry entry)
+    {
+        entry.LiveAction = null;
+        workerRestarts.Remove(entry);
+        liveArtwork.Remove(entry);
+    }
+
+    private CoreWebView2? ActionTarget => ExtensionButtonsVisible &&
+        (peek ?? ActivePage) is { IsDisposed: false, Tab.Private: false } page ? page.Core : null;
+
+    private TabAction? OverrideFor(ExtensionEntry entry)
+    {
+        if (ActionTarget is { } target && tabActions.TryGetValue(target, out var actions) &&
+            actions.Entries.TryGetValue(entry, out var item) &&
+            liveArtwork.TryGetValue(entry, out var live) && item.Generation == live) return item;
+        return null;
+    }
+
+    private ExtensionAction ActionFor(ExtensionEntry entry) => OverrideFor(entry)?.State ?? entry.DefaultAction;
 
     internal ExtensionCatalog CurrentExtensions => app.ExtensionLibrary(CurrentProfile, CurrentSignInStore);
-    internal bool ExtensionsAvailable => !closed && !PrivateWindow && !Transient && !ProxyWindows.Active && Active?.Private != true;
+    private bool RegularExtensionHost => !closed && !PrivateWindow && !Transient && !ProxyWindows.Active;
+    internal bool ExtensionsAvailable => RegularExtensionHost && Active?.Private != true;
     private bool ExtensionButtonsVisible => ExtensionsAvailable && peek?.Tab.Private != true;
     private bool AddressInColumn => ExtensionsAtAddress.Offered(Prefs, icons || OpeningIcons);
     private bool PinnedAtAddress => ExtensionsAtAddress.Shown(Prefs, icons || OpeningIcons) && ExtensionButtonsVisible;
@@ -55,6 +108,7 @@ internal sealed partial class BrowserWindow
     private bool puzzleAtTop;
     private Button? extensionDoor;
     private readonly Dictionary<string, Button> extensionPinAnchors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (Button Action, Button Panel)> extensionMenuButtons = new(StringComparer.Ordinal);
     private FrameworkElement? extensionMenu;
     private int extensionRequest;
 
@@ -73,7 +127,13 @@ internal sealed partial class BrowserWindow
         door.PreviewMouseRightButtonUp += (_, args) =>
         {
             args.Handled = true;
-            ShowSettingsCategory("Extensions");
+            ManageExtensions();
+        };
+        door.PreviewMouseDoubleClick += (_, args) =>
+        {
+            if (args.ChangedButton != MouseButton.Left) return;
+            args.Handled = true;
+            ManageExtensions();
         };
         extensionDoor = door;
         return door;
@@ -81,10 +141,85 @@ internal sealed partial class BrowserWindow
 
     private FrameworkElement? LiveExtensionDoor => extensionDoor is { IsVisible: true } door && door.IsDescendantOf(root) ? door : null;
 
+    internal FrameworkElement? ExtensionAnchor(string id)
+    {
+        if (!ExtensionButtonsVisible) return null;
+        if (extensionPinAnchors.TryGetValue(id, out var button) && button.IsVisible && button.IsDescendantOf(root))
+            return button;
+        return LiveExtensionDoor;
+    }
+
+    private void ManageExtensions()
+    {
+        // A second click can arrive while the first is still enumerating extensions.
+        extensionRequest++;
+        DismissOverlay();
+        ShowSettingsCategory("Extensions");
+    }
+
     private FrameworkElement ExtensionMark(ExtensionCatalog library, string id, ExtensionEntry entry)
     {
-        if (ExtensionImage(library, id, entry, 15, actionArtwork: true) is { } icon) return icon;
-        return Design.Text(entry.Name.Length == 0 ? "+" : System.Globalization.StringInfo.GetNextTextElement(entry.Name), "Ink", 13);
+        FrameworkElement mark = ExtensionImage(library, id, entry, 15, actionArtwork: true) is { } icon ? icon :
+            Design.Text(entry.Name.Length == 0 ? "+" : System.Globalization.StringInfo.GetNextTextElement(entry.Name), "Ink", 13);
+        if (ActionFor(entry).Badge is not { Length: > 0 } text) return mark;
+        var cell = new Grid { Width = 22, Height = 22 };
+        cell.Children.Add(mark);
+        var label = Design.Text(text, "Ground", 8);
+        label.FontWeight = FontWeights.SemiBold;
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        var badge = new Border
+        {
+            Child = label, MaxWidth = 22, HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(2, 0, 2, 0), CornerRadius = new CornerRadius(3)
+        };
+        AutomationProperties.SetAutomationId(badge, "ExtensionBadge-" + id);
+        Design.Use(badge, Border.BackgroundProperty, "Ink");
+        cell.Children.Add(badge);
+        return cell;
+    }
+
+    private void ExtensionTip(Button button, ExtensionEntry entry)
+    {
+        var state = ActionFor(entry);
+        button.IsEnabled = state.Enabled;
+        ContextMenuService.SetShowOnDisabled(button, true);
+        var label = string.IsNullOrWhiteSpace(state.Title) ? entry.Name : state.Title;
+        var text = state.Badge is { Length: > 0 } badge ? $"{label} ({badge})" : label;
+        button.ToolTip = text;
+        AutomationProperties.SetHelpText(button, text);
+    }
+
+    internal void RefreshExtensionBadge(ExtensionCatalog library, string id, ExtensionEntry entry)
+    {
+        if (!ExtensionButtonsVisible || CurrentExtensions != library) return;
+        if (extensionPinAnchors.TryGetValue(id, out var pin))
+        {
+            pin.Content = ExtensionMark(library, id, entry);
+            ExtensionTip(pin, entry);
+        }
+        if (extensionMenu?.IsDescendantOf(overlay) == true && extensionMenuButtons.TryGetValue(id, out var row))
+            UpdateExtensionRow(library, id, entry, row.Action, row.Panel);
+    }
+
+    private void UpdateExtensionRow(ExtensionCatalog library, string id, ExtensionEntry entry, Button action, Button panel)
+    {
+        var state = ActionFor(entry);
+        panel.Visibility = ExtensionEntry.Page(id, state.Panel) != null ? Visibility.Visible : Visibility.Collapsed;
+        var name = new StackPanel { Orientation = Orientation.Horizontal };
+        var mark = ExtensionMark(library, id, entry);
+        mark.Margin = new Thickness(0, 0, 8, 0);
+        name.Children.Add(mark);
+        var labels = new StackPanel { MaxWidth = 162 };
+        labels.Children.Add(Design.Text(entry.Name));
+        if (!string.IsNullOrWhiteSpace(state.Title) && state.Title != entry.Name)
+        {
+            var title = Design.Text(state.Title, "Muted", 11);
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            labels.Children.Add(title);
+        }
+        name.Children.Add(labels);
+        action.Content = name;
+        ExtensionTip(action, entry);
     }
 
     internal Image? ExtensionImage(ExtensionCatalog library, string id, ExtensionEntry entry, double size, bool actionArtwork)
@@ -92,6 +227,8 @@ internal sealed partial class BrowserWindow
         var artwork = extensionArtwork.GetOrCreateValue(entry);
         BitmapSource? AtScale(DpiScale dpi)
         {
+            if (actionArtwork && liveArtwork.TryGetValue(entry, out var live) &&
+                (OverrideFor(entry)?.Icon ?? live.Icon) is { } current) return current;
             var pixels = Math.Clamp((int)Math.Ceiling(size * dpi.DpiScaleX), 1, 128);
             var key = (actionArtwork, pixels);
             if (!artwork.TryGetValue(key, out var icon))
@@ -153,6 +290,7 @@ internal sealed partial class BrowserWindow
             var button = buttons[index] = anchor = Design.Button(ExtensionMark(library, id, entry), "Open " + entry.Name,
                 () => OpenExtension(id, entry, anchor));
             AutomationProperties.SetAutomationId(button, "ExtensionPin:" + id);
+            ExtensionTip(button, entry);
             button.Loaded += (_, _) => extensionPinAnchors[id] = button;
             button.Unloaded += (_, _) =>
             {
@@ -160,9 +298,7 @@ internal sealed partial class BrowserWindow
             };
             button.MinHeight = 0;
             button.Padding = new Thickness(0);
-            button.ContextMenu = Design.Menu([("Unpin " + entry.Name, () => PinExtension(id, entry, false)),
-                ("Site access and compatibility", () => ShowExtensionSiteAccess(id, button)),
-                ("Manage extensions", () => ShowSettingsCategory("Extensions"))]);
+            button.ContextMenu = ExtensionActions(library, id, entry, button);
             var drag = new ExtensionPinDrag();
             var start = new Point();
             button.PreviewMouseLeftButtonDown += (_, args) =>
@@ -277,11 +413,82 @@ internal sealed partial class BrowserWindow
         app.ExtensionsChanged(library);
     }
 
+    internal Tab? OpenExtensionOptions(ExtensionCatalog library, string id, ExtensionEntry entry, bool foreground = true)
+    {
+        if (!ExtensionButtonsVisible || CurrentExtensions != library || !entry.Enabled ||
+            !ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry) ||
+            ExtensionEntry.Page(id, entry.Options) is not { } address) return null;
+        if (foreground) DismissOverlay();
+        var tab = browser.Open(address.AbsoluteUri, select: foreground);
+        tab.OpenedExtensionOptions = address;
+        Draw();
+        app.Dirty();
+        return tab;
+    }
+
+    private ContextMenu ExtensionActions(ExtensionCatalog library, string id, ExtensionEntry entry, FrameworkElement anchor)
+    {
+        var actions = new List<(string, Action?)>
+        {
+            ((entry.Pinned ? "Unpin " : "Pin ") + entry.Name, () => PinExtension(id, entry, !entry.Pinned))
+        };
+        if (ActionFor(entry) is { Enabled: true } action && ExtensionEntry.Page(id, action.Popup) is { } address)
+            actions.Add(("Open popup in window", () =>
+            {
+                if (!ExtensionButtonsVisible || CurrentExtensions != library ||
+                    !ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry) ||
+                    ActionFor(entry) != action) return;
+                DismissOverlay();
+                _ = ShowExtensionWindow(id, entry, address);
+            }));
+        if (ExtensionEntry.Page(id, entry.Options) != null)
+        {
+            actions.Add(("Options", () =>
+            {
+                if (CurrentExtensions == library && ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry))
+                    _ = ShowExtension(id, true, options: true);
+            }));
+            actions.Add(("Open options in a new tab", () => OpenExtensionOptions(library, id, entry)));
+        }
+        if (CanReloadExtension(library, id, entry)) actions.Add(("Reload", Reload));
+        actions.Add((ExtensionSiteAccessView.Title, () => ShowExtensionSiteAccess(id, anchor)));
+        actions.Add(("Manage extensions", ManageExtensions));
+        return Design.Menu(actions);
+
+        async void Reload()
+        {
+            if (!anchor.IsVisible || !CanReloadExtension(library, id, entry)) return;
+            var tab = Active;
+            DismissOverlay();
+            var result = await ReloadExtension(library, id, entry, () => Active == tab);
+            if (!closed && CurrentExtensions == library && Active == tab) Status(result);
+        }
+    }
+
     private void OpenExtension(string id, ExtensionEntry entry, FrameworkElement? anchor, Func<bool>? stillHere = null)
     {
-        if (!ExtensionButtonsVisible || !entry.Enabled || !ReferenceEquals(CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry)) return;
-        if (ExtensionEntry.Page(id, entry.Popup) != null) _ = ShowExtension(id, false, anchor, stillHere: stillHere);
-        else if (ExtensionEntry.Page(id, entry.Panel) != null) _ = ShowExtension(id, true, stillHere: stillHere);
+        if (!ExtensionButtonsVisible || !entry.Enabled || !ActionFor(entry).Enabled ||
+            !ReferenceEquals(CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry)) return;
+        var state = ActionFor(entry);
+        if (ExtensionEntry.Page(id, state.Popup) != null) _ = ShowExtension(id, false, anchor, stillHere: stillHere);
+        else if (ExtensionEntry.Page(id, state.Panel) != null && (!entry.HasAction || state.OpenPanelOnClick != false))
+            _ = ShowExtension(id, true, stillHere: stillHere);
+        else if (entry.HasAction)
+        {
+            DismissOverlay();
+            // WebView2 has no native equivalent of performAction. Do not
+            // manufacture a click event or pass a tab to the service worker.
+            const string reason = "WebView2 cannot run this extension’s click-only action.";
+            var message = Design.Text(reason, "Muted", 12);
+            message.TextWrapping = TextWrapping.Wrap;
+            message.Margin = new Thickness(0, 5, 0, 8);
+            var card = new StackPanel();
+            card.Children.Add(Design.Text(entry.Name, "Ink", 14));
+            card.Children.Add(message);
+            card.Children.Add(Design.Button("Manage extensions", "Manage extensions", ManageExtensions));
+            ShowExtensionCard(card, anchor, 280, id: id);
+            Status(reason);
+        }
         else if (ExtensionEntry.Page(id, entry.Options) != null) _ = ShowExtension(id, true, options: true, stillHere: stillHere);
         else ShowSettingsCategory("Extensions");
     }
@@ -304,6 +511,7 @@ internal sealed partial class BrowserWindow
             if (!StillHere()) return;
             DismissOverlay();
             var list = new StackPanel();
+            extensionMenuButtons.Clear();
             list.Children.Add(Design.Text("Extensions", "Ink", 15));
             foreach (var item in installed.Where(item => item.IsEnabled))
             {
@@ -316,18 +524,15 @@ internal sealed partial class BrowserWindow
                         library.ExtensionPages[id] = entry = new ExtensionEntry(Address.Clean(item.Name), null, null, null);
                 }
                 var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
-                row.ContextMenu = Design.Menu([("Site access and compatibility", () => ShowExtensionSiteAccess(id, row))]);
+                row.ContextMenu = ExtensionActions(library, id, entry, row);
                 var pin = Design.Button(Design.Icon(entry.Pinned ? "\uE77A" : "\uE718", "Muted", 12),
                     (entry.Pinned ? "Unpin " : "Pin ") + entry.Name, () => PinExtension(id, entry, !entry.Pinned));
                 DockPanel.SetDock(pin, Dock.Right);
                 row.Children.Add(pin);
-                if (ExtensionEntry.Page(id, entry.Panel) != null)
-                {
-                    var side = Design.Button(Design.Icon("\uE8A0", "Muted", 12), "Side panel for " + entry.Name,
-                        () => _ = ShowExtension(id, true));
-                    DockPanel.SetDock(side, Dock.Right);
-                    row.Children.Add(side);
-                }
+                var side = Design.Button(Design.Icon("\uE8A0", "Muted", 12), "Side panel for " + entry.Name,
+                    () => _ = ShowExtension(id, true));
+                DockPanel.SetDock(side, Dock.Right);
+                row.Children.Add(side);
                 if (ExtensionEntry.Page(id, entry.Options) != null)
                 {
                     var options = Design.Button(Design.Icon("\uE713", "Muted", 12), "Options for " + entry.Name,
@@ -335,12 +540,9 @@ internal sealed partial class BrowserWindow
                     DockPanel.SetDock(options, Dock.Right);
                     row.Children.Add(options);
                 }
-                var name = new StackPanel { Orientation = Orientation.Horizontal };
-                var mark = ExtensionMark(library, id, entry);
-                mark.Margin = new Thickness(0, 0, 8, 0);
-                name.Children.Add(mark);
-                name.Children.Add(Design.Text(entry.Name));
-                var action = Design.Button(name, "Run " + entry.Name, () => OpenExtension(id, entry, anchor));
+                var action = Design.Button("", "Run " + entry.Name, () => OpenExtension(id, entry, anchor));
+                extensionMenuButtons[id] = (action, side);
+                UpdateExtensionRow(library, id, entry, action, side);
                 action.HorizontalContentAlignment = HorizontalAlignment.Left;
                 row.Children.Add(action);
                 list.Children.Add(row);
@@ -351,7 +553,7 @@ internal sealed partial class BrowserWindow
                 DismissOverlay();
                 OpenExtensionStore();
             }));
-            list.Children.Add(Design.Button("Manage extensions", "Manage extensions", () => ShowSettingsCategory("Extensions")));
+            list.Children.Add(Design.Button("Manage extensions", "Manage extensions", ManageExtensions));
             extensionMenu = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 420 };
             ShowExtensionCard(extensionMenu, anchor, 322);
         }
@@ -366,10 +568,18 @@ internal sealed partial class BrowserWindow
     {
         ShowCard(content, width: width);
         var card = (Border)overlay.Children[0];
-        var pinnedId = id != null && anchor != null && AutomationProperties.GetAutomationId(anchor) == "ExtensionPin:" + id ? id : null;
         card.HorizontalAlignment = HorizontalAlignment.Left;
-        card.Unloaded += (_, _) => root.LayoutUpdated -= Place;
+        // Crossing a monitor boundary can change the usable area without
+        // invalidating layout, particularly at the same DPI.
+        void Detach(object? sender, EventArgs args)
+        {
+            root.LayoutUpdated -= Place;
+            LocationChanged -= Place;
+            card.Unloaded -= Detach;
+        }
+        card.Unloaded += Detach;
         root.LayoutUpdated += Place;
+        LocationChanged += Place;
         Place(null, EventArgs.Empty);
         return measured =>
         {
@@ -380,22 +590,21 @@ internal sealed partial class BrowserWindow
 
         void Place(object? sender, EventArgs args)
         {
-            if (card.Parent != overlay) { root.LayoutUpdated -= Place; return; }
+            if (card.Parent != overlay) { Detach(sender, args); return; }
             const double frame = 16;
-            card.Width = Math.Min(size?.Width + frame ?? width, Math.Max(1, root.ActualWidth - 10));
-            card.MaxHeight = Math.Max(1, root.ActualHeight - 10);
-            if (size != null) content.Height = Math.Clamp(size.Height, 0, Math.Max(0, card.MaxHeight - frame));
-            var height = size == null ? Math.Min(card.ActualHeight, card.MaxHeight) : content.Height + frame;
+            var room = new Rect(root.RenderSize);
             ExtensionCell? cell = null;
             var edge = ExtensionCardEdge.Below;
-            // Rebuilding the chrome can replace the button while its popup is still open.
-            var live = anchor;
-            if (live?.IsDescendantOf(root) != true)
-                live = (pinnedId == null ? null : extensionPinAnchors.GetValueOrDefault(pinnedId)) ?? LiveExtensionDoor;
+            // Address commands have no clicked button. Resolve pins in this window
+            // on each layout so reordering or unpinning also moves the open card.
+            var live = id != null ? ExtensionAnchor(id) :
+                anchor?.IsVisible == true && anchor.IsDescendantOf(root) ? anchor : LiveExtensionDoor;
             if (live?.IsDescendantOf(root) == true)
             {
                 var at = live.TranslatePoint(new Point(), root);
-                cell = new(at.X, at.Y, live.ActualWidth, live.ActualHeight);
+                if (live.IsVisible && PresentationSource.FromVisual(live) != null &&
+                    SiteCardWorkArea(live) is { Width: > 10, Height: > 10 } visible) room = visible;
+                cell = new(at.X - room.X, at.Y - room.Y, live.ActualWidth, live.ActualHeight);
                 for (DependencyObject? parent = live; parent != root && parent != null; parent = VisualTreeHelper.GetParent(parent))
                     if (AutomationProperties.GetAutomationId(parent) == "SidebarFooter")
                     {
@@ -403,8 +612,12 @@ internal sealed partial class BrowserWindow
                         break;
                     }
             }
-            var (x, y) = ExtensionCardPlacement.At(root.ActualWidth, root.ActualHeight, card.Width, height, cell, edge);
-            card.Margin = new Thickness(x, y, 0, 0);
+            card.Width = Math.Min(size?.Width + frame ?? width, Math.Max(1, room.Width - 10));
+            card.MaxHeight = Math.Max(1, room.Height - 10);
+            if (size != null) content.Height = Math.Clamp(size.Height, 0, Math.Max(0, card.MaxHeight - frame));
+            var height = size == null ? Math.Min(card.ActualHeight, card.MaxHeight) : content.Height + frame;
+            var (x, y) = ExtensionCardPlacement.At(room.Width, room.Height, card.Width, height, cell, edge);
+            card.Margin = new Thickness(room.X + x, room.Y + y, 0, 0);
         }
     }
 }

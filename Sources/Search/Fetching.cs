@@ -179,7 +179,7 @@ internal sealed class Fetches(App app) : IDisposable
         var ask = app.Prefs.AskToSaveDownloads;
         var address = isPrivate ? "" : Loot.AddressOf(operation.Uri);
         var name = Loot.FileName(args.ResultFilePath);
-        if (StopAutomaticRestart(args, profile, source.RuntimeProfile, isPrivate)) return;
+        if (HandleDownloadRestart(args, profile, source.RuntimeProfile, isPrivate, source.Tab.Id)) return;
 
         if (!ask && !isPrivate && app.Prefs.WarnDownloadingTwice && repeatAddress != null &&
             Loot.Duplicate(repeatAddress, Listed(profile).Where(item => item.IsRunning || item.IsPaused).Select(item => item.Record),
@@ -342,21 +342,43 @@ internal sealed class Fetches(App app) : IDisposable
         }
     }
 
-    // On a truncated response WebView2 can raise DownloadStarting again with the
-    // same interrupt reason, leaving the first operation "InProgress" forever
-    // if this is treated as a duplicate click. Keep one failed row for Retry.
-    private bool StopAutomaticRestart(CoreWebView2DownloadStartingEventArgs args, string profile, string store, bool isPrivate)
+    // On a truncated response WebView2 can raise DownloadStarting again for
+    // the same operation. A ranged continuation owns the existing partial.
+    // Cancelling that event also cancels the original operation and loses it.
+    private bool HandleDownloadRestart(CoreWebView2DownloadStartingEventArgs args, string profile, string store,
+        bool isPrivate, Guid sourceTab, CoreWebView2Controller? helper = null)
     {
         var next = args.DownloadOperation;
         var reason = next.InterruptReason;
         if (reason is not (Interrupt.ServerContentLengthMismatch or Interrupt.NetworkFailed or
             Interrupt.NetworkDisconnected or Interrupt.NetworkTimeout or Interrupt.NetworkServerDown or
             Interrupt.ServerFailed or Interrupt.FileTooShort)) return false;
-        var previous = Running(profile).FirstOrDefault(item => item.Private == isPrivate &&
+        var matches = Running(profile).Where(item => item.Private == isPrivate &&
+            item.SourceTab == sourceTab && item.Helper == helper && item.StateHandler != null &&
             item.Store.Equals(store, StringComparison.OrdinalIgnoreCase) &&
-            item.State == TransferState.Downloading && item.Operation.InterruptReason == reason &&
-            item.Operation.Uri == next.Uri);
-        if (previous == null) return false;
+            (item.State is TransferState.Downloading or TransferState.Resuming) &&
+            item.Operation.InterruptReason == reason && item.Operation.Uri == next.Uri &&
+            item.Received == next.BytesReceived).Take(2).ToArray();
+        // A restart must never borrow another transfer's staging directory.
+        // WebView2 has no public download ID to disambiguate identical events.
+        if (matches.Length != 1)
+        {
+            args.Cancel = true;
+            return true;
+        }
+        var previous = matches[0];
+        if (!isPrivate && previous.MayResume && previous.File is { } file && next.BytesReceived > 0)
+        {
+            // The new event suggests the profile's default path again, even
+            // though the partial belongs to the staging directory chosen above.
+            args.ResultFilePath = file.Partial;
+            previous.Operation.StateChanged -= previous.StateHandler;
+            previous.Operation.BytesReceivedChanged -= previous.Progress;
+            Attach(previous, next);
+            Refresh(profile);
+            return true;
+        }
+        // A restart from zero requires an explicit Retry of a replayable request.
         args.Cancel = true;
         if (isPrivate) Detach(previous, cancel: true);
         else
@@ -595,7 +617,7 @@ internal sealed class Fetches(App app) : IDisposable
             core.DownloadStarting += (_, args) =>
             {
                 args.Handled = true;
-                if (item.Helper == controller && StopAutomaticRestart(args, item.Profile, item.Store, isPrivate: false)) return;
+                if (item.Helper == controller && HandleDownloadRestart(args, item.Profile, item.Store, false, item.SourceTab, controller)) return;
                 if (!Current() || started.Task.IsCompleted) { args.Cancel = true; return; }
                 try
                 {

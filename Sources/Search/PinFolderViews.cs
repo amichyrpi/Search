@@ -231,7 +231,7 @@ internal sealed partial class BrowserWindow
         var compactFolder = compact && folder;
         var heading = Design.Button(surface, group.Name, () => { }, compact && !folder ? "Tile" : null);
         heading.Tag = new CornerRadius(compact && !folder ? 6 : arc ? 10 : 9);
-        if (!SystemParameters.HighContrast && group.FolderColour is > 0 &&
+        if (!folder && !SystemParameters.HighContrast && group.FolderColour is > 0 &&
             ParseColor(SpacePalette.Colour(group.FolderColour.Value)) is { } tint)
             heading.Background = new SolidColorBrush(tint) { Opacity = Design.IsDark(Prefs.Look) ? .11 : .07 };
         heading.Height = compact ? folder ? Metrics.iconTile : 18 : horizontal ? 28 : !folder ? 24 : SidebarRowHeight;
@@ -308,7 +308,7 @@ internal sealed partial class BrowserWindow
         UpdateName();
         UpdateInk();
         AttachFolderPeek(heading, group);
-        if (folder) FolderDrag(heading, group);
+        SectionDrag(heading, group);
         if (toggled && restoreSectionFocus)
             heading.Loaded += (_, _) => { if (IsActive) heading.Focus(); };
         if (ReferenceEquals(namingSection, group))
@@ -388,15 +388,7 @@ internal sealed partial class BrowserWindow
             args.Handled = true;
             Finish(args.Key == Key.Enter, focusHeading: true);
         };
-        field.Loaded += (_, _) =>
-        {
-            _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
-            {
-                if (field != nameEditor || !field.IsLoaded) return;
-                field.Focus();
-                field.SelectAll();
-            });
-        };
+        KeepRenameFocus(field, compact ? null : () => Finish(true));
         heading.Unloaded += OnHeadingUnloaded;
 
         if (compact)
@@ -418,7 +410,6 @@ internal sealed partial class BrowserWindow
             if (horizontal) field.MinWidth = Math.Max(60, title.ActualWidth);
             label.Visibility = Visibility.Collapsed;
             title.Children.Add(field);
-            field.LostKeyboardFocus += (_, _) => Finish(true);
         }
         updateInk();
 
@@ -560,7 +551,7 @@ internal sealed partial class BrowserWindow
         var menu = new MenuItem { Header = "Move to Folder" };
         var folders = browser.Space.Groups.Where(group => group.PinFolder && !group.IsLive).ToLookup(group => group.ParentId);
         AddFolders(null, 0);
-        if (tabs.Any(tab => tab.GroupId != null))
+        if (tabs.All(tab => tab.Pinned) && tabs.Any(tab => tab.GroupId != null))
         {
             if (menu.HasItems) menu.Items.Add(new Separator());
             menu.Items.Add(SectionMenuItem("Remove from Folder", () => Move(null)));
@@ -626,7 +617,7 @@ internal sealed partial class BrowserWindow
 
         void Move(Guid? parent)
         {
-            if (PinTree.Move(space, folder.Id, parent)) FolderChanged();
+            if (browser.PlacePinFolder(folder, parent)) FolderChanged();
         }
     }
 
@@ -665,7 +656,7 @@ internal sealed partial class BrowserWindow
         FolderChanged();
     }
 
-    private void FolderDrag(Button heading, TabGroup folder)
+    private void SectionDrag(Button heading, TabGroup folder)
     {
         var start = new Point();
         heading.PreviewMouseLeftButtonDown += (_, args) => start = args.GetPosition(heading);
@@ -676,24 +667,29 @@ internal sealed partial class BrowserWindow
             if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
                 Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
             HideHoverCards();
-            try { DragDrop.DoDragDrop(heading, new DataObject(PinFolderFormat, folder.Id.ToString()), DragDropEffects.Move); }
+            try
+            {
+                DragGroup(heading, folder, DragDrop.DoDragDrop);
+            }
             finally
             {
                 if (heading.IsMouseCaptured) heading.ReleaseMouseCapture();
             }
         };
+        if (!folder.PinFolder) return;
         heading.PreviewDrop += (_, args) =>
         {
             if (DraggedFolder(args) is not { } carry) return;
             args.Handled = true;
             if (carry == folder) return;
             var before = folder.IsLive || args.GetPosition(heading).Y < heading.ActualHeight / 3;
-            if (PinTree.Move(browser.Space, carry.Id, before ? folder.ParentId : folder.Id, before ? folder.Id : null))
+            if (browser.PlacePinFolder(carry, before ? folder.ParentId : folder.Id, before ? folder.Id : null))
                 FolderChanged();
         };
     }
 
     private TabGroup? DraggedFolder(DragEventArgs args) =>
-        args.Data.GetDataPresent(PinFolderFormat) && Guid.TryParse(args.Data.GetData(PinFolderFormat) as string, out var id)
-            ? browser.Space.Groups.Find(group => group.PinFolder && group.Id == id) : null;
+        activeGroupDrag is { } drag && drag.Group.PinFolder && args.AllowedEffects.HasFlag(DragDropEffects.Move) &&
+        args.Data.GetData(PinFolderFormat, autoConvert: false) as string == drag.Token &&
+        browser.Space.Groups.Contains(drag.Group) ? drag.Group : null;
 }

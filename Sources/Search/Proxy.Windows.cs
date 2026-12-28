@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http;
+using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
@@ -13,6 +14,16 @@ internal static class ProxyWindows
     ];
     private static Uri? activeEndpoint;
     internal static bool Active => activeEndpoint is not null;
+
+    // A configured manual route wins over an extension's chrome.proxy
+    // setting. An existing WebView2 process must not supply a different route.
+    internal static CoreWebView2EnvironmentOptions BrowserOptions(ProxySettingsValue settings, string arguments) =>
+        new()
+        {
+            AreBrowserExtensionsEnabled = !settings.IsEnabled,
+            ExclusiveUserDataFolderAccess = settings.IsEnabled,
+            AdditionalBrowserArguments = arguments
+        };
 
     // Both transports use the settings loaded at startup. HttpClient handlers
     // can retain the default proxy as soon as they send their first request.

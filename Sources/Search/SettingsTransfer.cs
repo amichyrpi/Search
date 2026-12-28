@@ -165,7 +165,7 @@ public sealed class SettingsTransfer
     {
         var disabled = new List<string>();
         if (preferences.Shield && BlocksAdsAndTrackers == false) disabled.Add("Block ads and trackers");
-        if (preferences.StripTracking && RemovesClickIDs == false) disabled.Add("Remove tracking parameters");
+        if (preferences.StripTracking && RemovesClickIDs == false) disabled.Add("Remove click trackers from links");
         if (preferences.GlobalPrivacyControl && SendsPrivacySignal == false) disabled.Add("Send Global Privacy Control");
         if (preferences.UsesCustomFilters && UsesCustomFilters == false) disabled.Add("your custom filters");
         return disabled;

@@ -94,6 +94,15 @@ public static class Shield
         return false;
     }
 
+    // These sites may ask visitors to disable their blocker. Explain that
+    // in the site card without modifying the page or its access decisions.
+    public static bool MayShowAdWall(string? host)
+    {
+        if (string.IsNullOrEmpty(host)) return false;
+        host = host.TrimEnd('.');
+        return HostMatches(host, "youmath.it") || HostMatches(host, "chimica-online.it");
+    }
+
     public static bool IsYouTubeStatusScript(Uri request) =>
         request.IdnHost.TrimEnd('.').Equals("static.doubleclick.net", StringComparison.OrdinalIgnoreCase) &&
         request.AbsolutePath.Equals("/instream/ad_status.js", StringComparison.OrdinalIgnoreCase);
@@ -122,7 +131,8 @@ public static class Shield
             (HostMatches(host, "google.com") && request.AbsolutePath.StartsWith("/pagead/", StringComparison.OrdinalIgnoreCase) ||
              host == "imasdk.googleapis.com"))
             return true;
-        if (frame is { Scheme: "http" or "https" } && IsYouTubeStatusScript(request) && IsYouTubeSite(frame.IdnHost.TrimEnd('.')))
+        if (frame is { Scheme: "http" or "https", UserInfo: "" } && IsYouTubeStatusScript(request) &&
+            IsYouTubeSite(frame.IdnHost.TrimEnd('.')))
             return false;
         foreach (var domain in Trackers)
             if (HostMatches(host, domain) && !HostMatches(site, domain)) return true;

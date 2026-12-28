@@ -59,7 +59,7 @@ internal sealed partial class BrowserWindow
         var index = 0;
         foreach (var (owner, tab, target) in ProfilePlayerRows())
         {
-            var paused = owner.Players.IsPaused(tab.Id);
+            var paused = target.PausedForDisplay;
             var track = target.CurrentPlayerTrack;
             var label = track.Title.Length == 0 ? tab.Label :
                 track.Artist.Length == 0 ? track.Title : $"{track.Title} · {track.Artist}";
@@ -115,7 +115,7 @@ internal sealed partial class BrowserWindow
         if (previous)
             buttons.Children.Add(TransportButton("\uE892", "Previous track in " + label, () => _ = target.StepPlayer(false)));
         buttons.Children.Add(TransportButton(paused ? "\uE768" : "\uE769",
-            (paused ? "Play " : "Pause ") + label, () => _ = target.TogglePlayer()));
+            (paused ? "Play " : "Pause ") + label, () => _ = target.TogglePlayer(resume: paused)));
         if (next)
             buttons.Children.Add(TransportButton("\uE893", "Next track in " + label, () => _ = target.StepPlayer(true)));
         var card = PlayerCard(contents, buttons, "Go to playing tab " + label, () => ShowProfilePlayer(owner, tab),

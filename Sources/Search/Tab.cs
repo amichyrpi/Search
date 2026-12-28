@@ -18,15 +18,17 @@ internal sealed partial class TabPage : IDisposable
     private readonly bool popup;
     private readonly Grid container = new();
     private readonly WebView2CompositionControl control = new();
-    private readonly TextBlock notice = Design.Text("");
+    private readonly Trouble notice = new();
     private readonly CrashCount rendererFailures = new();
     internal PopupGesture Gesture { get; } = new();
     private bool pointerLocked;
     private Task? initialization;
+    private CancellationTokenSource? startingPage;
     private string? script;
     private string? currentScript;
     private readonly SemaphoreSlim documentScriptUpdate = new(1, 1);
     private Uri? pending;
+    private string? requestedOptions;
     private TypedAddressNavigation.Submission? pendingTypedAddress;
     private readonly TypedAddressNavigation typedNavigation = new();
     private long issuedNavigation;
@@ -47,6 +49,7 @@ internal sealed partial class TabPage : IDisposable
 
     internal Tab Tab { get; private set; }
     internal bool IsDisposed => disposed;
+    internal bool CanStartBackground => !disposed && !owner.IsClosed && !app.IsExiting;
     internal string RuntimeProfile => runtimeProfile;
     internal string Profile { get; }
     internal bool IsPeek { get; private set; }
@@ -57,11 +60,17 @@ internal sealed partial class TabPage : IDisposable
     internal CoreWebView2? Core => disposed || ProcessLost ? null : control.CoreWebView2;
     internal bool Loading { get; private set; }
     internal (ulong Navigation, double Fraction)? DocumentLoad { get; private set; }
+    internal double? PageScreens { get; private set; }
     internal double ReadingProgress { get; private set; }
     internal event Action? ReadingProgressChanged;
     internal ImageSource? Favicon { get; private set; }
     private bool siteIconsEnabled;
     private int iconRevision;
+    // In-document badge changes belong to this page, not every tab on the origin.
+    private string? liveIconPage;
+    private int? liveIconSource;
+    internal bool HasLiveIcon => liveIconPage != null;
+    private string? IconPage => Source?.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
     internal Uri? Source => Uri.TryCreate(Core?.Source, UriKind.Absolute, out var url) ? url : null;
 
     internal TabPage(BrowserWindow owner, App app, Tab tab, string profile, bool isPeek = false, bool popup = false,
@@ -81,7 +90,23 @@ internal sealed partial class TabPage : IDisposable
         pendingRestore = tab.ScrollX != 0 || tab.ScrollY != 0;
         AttachDownloadDrops();
         control.DefaultBackgroundColor = Design.WebBackground(app.Prefs.Look);
+        control.PreviewGotKeyboardFocus += (_, args) =>
+        {
+            // A WebView left attached during a pane change can request focus
+            // after Home has opened. A click or keyboard traversal still works.
+            if (!IsPeek && this.owner.KeepsHomeKeys) args.Handled = true;
+        };
         control.GotKeyboardFocus += (_, _) => this.owner.PageFocused(this);
+        control.PreviewMouseMove += (_, args) =>
+        {
+            if (!disposed && !IsPeek && control.IsVisible && args.LeftButton == MouseButtonState.Released)
+                _ = this.owner.CheckPageTop(this, args.GetPosition(this.owner));
+        };
+        control.MouseLeave += (_, args) =>
+        {
+            if (!disposed && !IsPeek && control.IsVisible)
+                _ = this.owner.LeavingPage(this, args.GetPosition(this.owner));
+        };
         control.MouseDown += (_, _) =>
         {
             this.owner.PageFocused(this);
@@ -99,12 +124,6 @@ internal sealed partial class TabPage : IDisposable
             else if (TryGlide(args)) args.Handled = true;
         };
         container.Children.Add(control);
-        notice.TextWrapping = TextWrapping.Wrap;
-        notice.HorizontalAlignment = HorizontalAlignment.Center;
-        notice.VerticalAlignment = VerticalAlignment.Center;
-        notice.Padding = new Thickness(18);
-        notice.Visibility = Visibility.Collapsed;
-        Design.Use(notice, TextBlock.BackgroundProperty, "Ground");
         container.Children.Add(notice);
         if (!popup) control.Loaded += async (_, _) =>
         {
@@ -115,19 +134,30 @@ internal sealed partial class TabPage : IDisposable
     internal void WaitForReload()
     {
         AwaitingReload = true;
-        notice.Text = "The browser keeps stopping. Reload this page to try again.";
-        notice.Visibility = Visibility.Visible;
+        ShowTrouble("The browser keeps stopping. Reload this page to try again.");
     }
 
     internal Task StartAsync()
     {
         AwaitingReload = false;
-        return initialization ??= InitializeAsync();
+        return initialization ??= StartUntilClosed();
+    }
+
+    private async Task StartUntilClosed()
+    {
+        // Disposing WebView2 can leave controller creation or one of the
+        // subsequent script registrations pending. Release all startup
+        // callers when the tab closes, whichever step was in flight.
+        using var startup = startingPage = new CancellationTokenSource();
+        try { await InitializeAsync().WaitAsync(startup.Token); }
+        catch (OperationCanceledException) when (disposed) { }
+        finally { startingPage = null; }
     }
 
     internal void MarkProcessLost()
     {
         ProcessLost = true;
+        app.BackgroundLoads.Finish(this);
         Loading = false;
         siteDiscovery?.Cancel();
     }
@@ -136,6 +166,10 @@ internal sealed partial class TabPage : IDisposable
     {
         try
         {
+            // Show can raise Loaded synchronously, including for a window
+            // reopened and closed in the same command. Publish the shared
+            // startup task before mounting or requesting a native controller.
+            await Dispatcher.Yield(DispatcherPriority.Loaded);
             if (disposed) return;
             owner.AttachForStartup(View);
             var options = app.Runtime.CreateCoreWebView2ControllerOptions();
@@ -191,6 +225,7 @@ internal sealed partial class TabPage : IDisposable
             if (disposed) return;
             core.IsDocumentPlayingAudioChanged += (_, _) => { if (!disposed) Tab.PlayingAudio = core.IsDocumentPlayingAudio; };
             await InstallPlayer(core);
+            await InstallPagePrinting(core);
             if (disposed) return;
             if (!IsPeek) await InstallSleepGuard(core);
             if (disposed) return;
@@ -198,9 +233,12 @@ internal sealed partial class TabPage : IDisposable
             if (disposed) return;
             core.IsMutedChanged += (_, _) => { if (!disposed) Tab.Muted = core.IsMuted; };
             core.ContextMenuRequested += (_, args) => AddCleanLinkMenu(core, args);
+            core.ContextMenuRequested += (_, args) => owner.AddGroundPageMenu(this, core, args);
             RemoteMarkdown.Observe(this, core);
             ObserveZoom(core);
             core.NavigationStarting += NavigationStarting;
+            var onFileRequest = FileReadRoot.Observe(core, app.Runtime, app.IsTest ? app.DataPath :
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
             core.FrameNavigationStarting += (_, args) =>
             {
                 if (!MailDraft.IsMailto(args.Uri)) return;
@@ -208,14 +246,13 @@ internal sealed partial class TabPage : IDisposable
                 // Only a gesture can ask for a draft from an embedded page.
                 if (args.IsUserInitiated) FollowEmailLink(args.Uri, userInitiated: true);
             };
-            core.LaunchingExternalUriScheme += (_, args) =>
-            {
-                if (MailDraft.IsMailto(args.Uri)) args.Cancel = true;
-            };
+            core.LaunchingExternalUriScheme += LaunchingApp;
             core.NavigationCompleted += NavigationCompleted;
             core.FrameCreated += WatchDuskFrame;
             core.ContentLoading += (_, args) =>
             {
+                if (args.NavigationId == currentNavigationId && wakeCover != null)
+                    _ = UncoverAfterPaint(core, args.NavigationId);
                 if (args.NavigationId == currentNavigationId && args.NavigationId != readingNavigation)
                 {
                     // Each new document starts with the registered script. The previous
@@ -223,6 +260,7 @@ internal sealed partial class TabPage : IDisposable
                     currentMedia = installedMedia;
                     committedDocument = args.IsErrorPage ? null : args.NavigationId;
                     readingNavigation = args.NavigationId;
+                    PageScreens = null;
                     SetReadingProgress(0);
                 }
                 if (!IsPeek) ForgetPlayer();
@@ -263,6 +301,8 @@ internal sealed partial class TabPage : IDisposable
                     ResetDusk();
                     iconRevision++;
                     Favicon = null;
+                    liveIconPage = null;
+                    liveIconSource = null;
                     InvalidatePullRequestDocument();
                     Gesture.Clear();
                     pointerLocked = false;
@@ -285,26 +325,42 @@ internal sealed partial class TabPage : IDisposable
                 if (Tab.Title.Length == 0) Tab.Title = null;
                 owner.PageChanged(this);
             };
-            core.FaviconChanged += async (_, _) => await UpdateIcon();
+            core.FaviconChanged += async (_, _) =>
+            {
+                // WebView2 can reannounce the previous data URL on pushState.
+                // Keep a fingerprint so this cannot move a counter between paths.
+                var source = core.FaviconUri ?? "";
+                if (source.Length == 0) return;
+                var fingerprint = source.GetHashCode(StringComparison.Ordinal);
+                if (liveIconSource == fingerprint && (liveIconPage != IconPage || Favicon != null &&
+                    source.StartsWith("data:", StringComparison.OrdinalIgnoreCase))) return;
+                if (!Loading && (Favicon != null || liveIconPage != null ||
+                    source.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+                    source.StartsWith("blob:", StringComparison.OrdinalIgnoreCase)))
+                {
+                    liveIconPage = IconPage;
+                    liveIconSource = fingerprint;
+                }
+                await UpdateIcon();
+            };
             ObservePageTint(core);
             core.NewWindowRequested += NewWindowRequested;
+            core.Settings.AreDefaultScriptDialogsEnabled = false;
+            core.ScriptDialogOpening += PageDialogOpening;
             core.PermissionRequested += PermissionRequested;
-            core.BasicAuthenticationRequested += (_, args) =>
-            {
-                if (ProxyWindows.IsProxyAuthentication(args.Uri)) { args.Cancel = true; return; }
-                // A background resource on another server cannot put a sign-in
-                // prompt over the foreground tab. WebView2 owns interactive auth.
-                if (!visible && (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var server) ||
-                    !HTTPAuthentication.forPage((navigationSite ?? Source)?.IdnHost, server.IdnHost)))
-                    args.Cancel = true;
-            };
+            try { core.ScreenCaptureStarting += ScreenCaptureStarting; }
+            catch (Exception error) when (IsSleepRuntimeError(error)) { }
+            core.BasicAuthenticationRequested += SignInRequested;
+            core.ClientCertificateRequested += CertificateRequested;
             core.DownloadStarting += DownloadStarting;
             core.WebMessageReceived += Message;
             core.WebMessageReceived += InputMessage;
             core.WindowCloseRequested += (_, _) => owner.PageAskedToClose(this);
             core.ContainsFullScreenElementChanged += (_, _) => owner.OnWebFullscreen(this, core.ContainsFullScreenElement);
-            privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested);
+            privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested, onFileRequest);
+#if SEARCH_SMOKE_TESTS
             if (app.IsTest) SmokeTest.AttachMediaShieldFixture(core, app.Runtime);
+#endif
             await privacyNavigation.ObserveTLS(core);
             if (disposed) return;
             await InstallWebMIDI(core);
@@ -344,7 +400,6 @@ internal sealed partial class TabPage : IDisposable
     internal void ApplyPreferences(bool refreshScript = true)
     {
         DismissLoginOffer();
-        if (!app.Prefs.ShowsReading) SetReadingProgress(0);
         RefreshWebMIDI();
         if (!app.Prefs.SiteNotifications && notificationPrompt) CancelPermission();
         if (Core is not { } core) return;
@@ -419,7 +474,15 @@ internal sealed partial class TabPage : IDisposable
     {
         if (owner.PageFillsScreen(this)) show = true;
         if (visible && !show) Tab.LeftScreen = DateTimeOffset.UtcNow;
+        if (!visible && show) owner.ForgetSwitcherPreview(this);
         visible = show;
+        if (!show) Uncover();
+        if (show) app.BackgroundLoads.Shown(this);
+        // Selecting another tab before the first Loaded event can detach a
+        // controller still waiting for its HWND. Keep it mounted, invisibly,
+        // until InitializeAsync releases the startup host.
+        else if (initialization is { IsCompleted: false } && Core == null && !disposed)
+            owner.AttachForStartup(View);
         if (!show) ClearLinkDestination();
         if (!show) StopWheelGlide();
         if (show && !IsPeek) PutAwayPlayer();
@@ -428,6 +491,8 @@ internal sealed partial class TabPage : IDisposable
         if (!show || !IsPeek && owner.Active != Tab) CancelPicker();
         if (show) UpdatePinMode();
         control.Visibility = show || owner.IsFloating(this) ? Visibility.Visible : Visibility.Hidden;
+        UpdatePageDialog();
+        UpdateAuthenticationVisibility();
         if (show) WakeIfNeeded();
         if (show) RefreshReader();
     }
@@ -451,12 +516,19 @@ internal sealed partial class TabPage : IDisposable
 
     internal void FocusPage()
     {
-        if (!disposed && control.IsVisible)
-            _ = control.Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
-            {
-                if (!disposed && control.IsVisible && owner.IsActive && !owner.AddressEditorOpen && app.GlobalField == null &&
-                    (IsPeek || owner.Active == Tab)) control.Focus();
-            });
+        // The pane can still be detached at selection time. Let Loaded mount
+        // it, then wait for the composition controller to accept keyboard input.
+        if (disposed) return;
+        _ = control.Dispatcher.BeginInvoke(DispatcherPriority.Input, async () =>
+        {
+            if (!CanTakeKeys()) return;
+            if (initialization is { IsCompleted: false } starting) await starting;
+            if (CanTakeKeys() && !FocusPageDialog()) control.Focus();
+        });
+
+        bool CanTakeKeys() => !disposed && control.IsVisible && owner.IsActive && !owner.AddressEditorOpen &&
+            app.GlobalField == null && (IsPeek || owner.Active == Tab) &&
+            Keyboard.FocusedElement is not (TextBox { IsVisible: true } or PasswordBox { IsVisible: true });
     }
 
     internal void Navigate(Uri url, bool typed = false)
@@ -469,14 +541,34 @@ internal sealed partial class TabPage : IDisposable
         else if (Core is not null && initialization?.IsCompletedSuccessfully == true) Go(url, pendingTypedAddress);
     }
 
+    private bool RegisteredOptions(Uri url) => !IsPeek && !popup && !owner.PrivateWindow &&
+        Tab.IsExtensionOptions(url) && ExtensionEntry.OptionsFor(app.ExtensionLibrary(Profile, RuntimeProfile), url) != null;
+
     private async void Go(Uri url, TypedAddressNavigation.Submission? typedAddress)
     {
         pendingTypedAddress = null;
         if (Core is not { } core) return;
         var navigation = ++issuedNavigation;
+        if (url.Scheme == "chrome-extension")
+        {
+            var available = false;
+            try
+            {
+                if (RegisteredOptions(url) && !core.Profile.IsInPrivateModeEnabled)
+                    available = (await core.Profile.GetBrowserExtensionsAsync()).Any(item => item.Id == url.Host && item.IsEnabled);
+            }
+            catch (Exception error) when (error is InvalidOperationException or COMException) { }
+            if (Core != core || navigation != issuedNavigation) return;
+            if (!available || !RegisteredOptions(url))
+            {
+                pending = null;
+                Fail("This extension’s options are unavailable in this profile.");
+                return;
+            }
+        }
         await privacySignal.Update(core, SendsPrivacySignal, preparingNavigation: true);
         if (Core != core || navigation != issuedNavigation) return;
-        notice.Visibility = Visibility.Collapsed;
+        notice.Clear();
         pending = PrepareHTTPSNavigation(Address.Reachable(url));
         if (installedMedia != DocumentMediaSettings(pending))
         {
@@ -484,12 +576,15 @@ internal sealed partial class TabPage : IDisposable
             if (Core != core || navigation != issuedNavigation || pending == null) return;
         }
         typedNavigation.Issue(pending, typedAddress);
+        requestedOptions = pending.Scheme == "chrome-extension" ? pending.AbsoluteUri : null;
         core.Navigate(Address.ForCopy(pending));
     }
 
     private void NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
     {
         ClearLinkDestination();
+        var options = requestedOptions;
+        requestedOptions = null;
         Uri.TryCreate(args.Uri, UriKind.Absolute, out var url);
         typedNavigation.Starting(url, args.NavigationId, args.IsRedirected,
             args.IsUserInitiated && args.NavigationKind == CoreWebView2NavigationKind.NewDocument);
@@ -499,9 +594,14 @@ internal sealed partial class TabPage : IDisposable
             FollowEmailLink(args.Uri, args.IsUserInitiated);
             return;
         }
-        if (url == null || !Address.IsWebContent(url))
+        // A web page cannot initiate or redirect to an extension page. Allow
+        // only the explicit options command, its pin, or a reload of that page.
+        if (url == null || !Address.IsWebContent(url) &&
+            !(RegisteredOptions(url) && !args.IsRedirected && (options == url.AbsoluteUri ||
+                args.NavigationKind == CoreWebView2NavigationKind.Reload && Source?.AbsoluteUri == url.AbsoluteUri)))
         {
-            if (url?.Scheme == "blob") return;
+            // LaunchingExternalUriScheme makes the decision with WebView2's initiating origin.
+            if (url?.Scheme == "blob" || AppSites.Target(args.Uri) != null) return;
             args.Cancel = true;
             return;
         }
@@ -526,7 +626,12 @@ internal sealed partial class TabPage : IDisposable
             return;
         }
         TrackHTTPSNavigation(url, args);
+        ResetAuthentication(!args.IsRedirected && (pending != null || args.IsUserInitiated ||
+            args.NavigationKind == CoreWebView2NavigationKind.Reload));
         BeginLookup(url, args.IsRedirected);
+        initialGet = currentNavigationId == 0 && !args.IsRedirected && pending == url &&
+            issuedNavigation == 1 && args.NavigationKind == CoreWebView2NavigationKind.NewDocument ? url : null;
+        if (wakeCover != null && initialGet?.AbsoluteUri != Tab.Url) Uncover();
         pending = null;
         inputRevision++;
         StopWheelGlide();
@@ -542,6 +647,9 @@ internal sealed partial class TabPage : IDisposable
             owner.StartedNewPage(Tab);
         if (PopupGesture.LeavesDocument(url, Source, reload: false, method: null)) Gesture.Clear();
         CancelPermission();
+        CancelPageDialog();
+        ReleaseSleepingPreview();
+        owner.ForgetSwitcherPreview(this);
         lastPreview = null;
         browserCapture = null;
         navigationSite = url;
@@ -556,16 +664,21 @@ internal sealed partial class TabPage : IDisposable
         StartPullRequestNavigation(args.NavigationId);
         CancelPicker();
         ResetReader();
-        notice.Visibility = Visibility.Collapsed;
+        notice.Clear();
         owner.PageChanged(this);
     }
 
     private async void NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
     {
         if (disposed) return;
+        if (args.NavigationId == currentNavigationId) Uncover();
         var typedAddress = typedNavigation.Complete(args.NavigationId, DateTimeOffset.UtcNow);
         if (pinLinkNavigation?.Id == args.NavigationId) pinLinkNavigation = null;
-        if (args.NavigationId == currentNavigationId) Loading = false;
+        if (args.NavigationId == currentNavigationId)
+        {
+            Loading = false;
+            app.BackgroundLoads.Finish(this);
+        }
         if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad(null);
         if (!args.IsSuccess) CompletePullRequestNavigation(args.NavigationId, false);
         if (args.NavigationId == currentNavigationId && (args.IsSuccess ||
@@ -607,6 +720,23 @@ internal sealed partial class TabPage : IDisposable
             }
             else if (IsLookupFailure(args.WebErrorStatus) && navigationSite != null)
                 LookupFailed(navigationSite);
+            else if (navigationSite is { Scheme: "http" or "https" } && args.HttpStatusCode == 0 &&
+                (args.WebErrorStatus is CoreWebView2WebErrorStatus.CannotConnect or
+                    CoreWebView2WebErrorStatus.Timeout or CoreWebView2WebErrorStatus.Disconnected ||
+                    // Some runtimes report a refused HTTP connection as Unknown.
+                    // Keep the native security UI for ambiguous HTTPS failures.
+                    args.WebErrorStatus == CoreWebView2WebErrorStatus.Unknown && navigationSite.Scheme == "http"))
+            {
+                // Leave certificate decisions and HTTP responses to WebView2.
+                Fail(args.WebErrorStatus switch
+                {
+                    CoreWebView2WebErrorStatus.Unknown => "The page didn't load.",
+                    CoreWebView2WebErrorStatus.CannotConnect => "The site refused the connection.",
+                    CoreWebView2WebErrorStatus.Timeout => "The site took too long to answer.",
+                    _ => "No connection."
+                });
+                return;
+            }
             else if (args.WebErrorStatus == CoreWebView2WebErrorStatus.ConnectionAborted)
                 owner.Status("This page couldn't be reached.");
         }
@@ -622,8 +752,15 @@ internal sealed partial class TabPage : IDisposable
 
     private void SyncAddress()
     {
-        if (Source is { } url && Address.IsWebContent(url))
+        if (Source is { } url && (Address.IsWebContent(url) || RegisteredOptions(url)))
         {
+            if (liveIconPage != null && liveIconPage != IconPage)
+            {
+                // Invalidate pending decodes as well. A fragment or query change
+                // keeps the icon, but history.pushState can switch mail accounts.
+                iconRevision++;
+                Favicon = null;
+            }
             Tab.Url = Address.ForCopy(url);
             owner.PageChanged(this);
         }
@@ -699,6 +836,11 @@ internal sealed partial class TabPage : IDisposable
         if (MailDraft.IsMailto(args.Uri))
         {
             FollowEmailLink(args.Uri, args.IsUserInitiated);
+            return;
+        }
+        if (AppSites.Target(args.Uri) is { } appLink)
+        {
+            RequestApp(appLink, PopupSource(args), args.IsUserInitiated, allowGrant: false);
             return;
         }
         if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var link) || link.Scheme is not ("http" or "https") &&
@@ -806,6 +948,21 @@ internal sealed partial class TabPage : IDisposable
                 !data.TryGetProperty("value", out var body) || body.ValueKind != JsonValueKind.String) return;
             var eventKind = kind.GetString();
             var value = body.GetString()!;
+            if (eventKind == "pageHeight")
+            {
+                if (!IsPeek && from == Source &&
+                    int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+                        out var tenths) && tenths >= 10)
+                    PageScreens = tenths / 10d;
+                return;
+            }
+            if (eventKind == "readingRestored" && from == Source)
+            {
+                // A history entry may have missed a preference change while cached.
+                pinMode = null;
+                UpdatePinMode();
+                return;
+            }
             if (eventKind == "readingProgress")
             {
                 if (!IsPeek && app.Prefs.ShowsReading && from == Source &&
@@ -942,13 +1099,13 @@ internal sealed partial class TabPage : IDisposable
         if (!disposed) await core.CallDevToolsProtocolMethodAsync("Page.reload", "{\"ignoreCache\":true}");
     }
 
-    internal BitmapSource? PreviewImage => disposed || Tab.Private ? null : lastPreview;
+    internal BitmapSource? PreviewImage => disposed || Tab.Private ? null : lastPreview ?? sleepingPreview?.Read();
 
     // A hidden or suspended composition controller may wait indefinitely for its next frame.
     // Copy the current composition surface while it is still attached to the visible pane.
-    internal void RememberPreview(bool overview = false)
+    internal BitmapSource? RememberPreview(bool overview = false)
     {
-        if (!overview && !app.Prefs.Previews(Tab, fromFolder: Tab.GroupId.HasValue)) return;
+        if (!overview && !app.Prefs.Previews(Tab, fromFolder: Tab.GroupId.HasValue)) return null;
         var preview = CaptureVisiblePreview(520);
         if (preview != null && (IsPeek || HasPagePixels(preview)))
         {
@@ -956,11 +1113,12 @@ internal sealed partial class TabPage : IDisposable
             // A capture started for the older frame can no longer publish
             // (Capture checks previous). A new request must not join it.
             browserCapture = null;
-            return;
+            return preview;
         }
         // A composition surface can briefly be blank during a tab change. Keep the
         // last frame for this document until the browser has a replacement.
         if (!IsPeek) _ = CaptureBrowserPreview();
+        return null;
     }
 
     private static bool HasPagePixels(BitmapSource frame)
@@ -1004,6 +1162,7 @@ internal sealed partial class TabPage : IDisposable
             image.EndInit();
             image.Freeze();
             lastPreview = image;
+            if (Tab.Suspended) _ = ParkPreview();
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or IOException or
             NotSupportedException or ArgumentException) { }
@@ -1038,7 +1197,7 @@ internal sealed partial class TabPage : IDisposable
 
     private async Task UpdateIcon()
     {
-        if (!app.Prefs.SiteIcons || Core is not { } core) return;
+        if (!app.Prefs.SiteIcons || Core is not { } core || liveIconPage != null && liveIconPage != IconPage) return;
         var revision = ++iconRevision;
         var generation = app.TileIcons.Generation(Profile);
         try
@@ -1060,13 +1219,24 @@ internal sealed partial class TabPage : IDisposable
             NotSupportedException or FormatException or COMException) { }
     }
 
+    private void ShowTrouble(string message)
+    {
+        notice.Show(message, navigationSite ?? Source, () =>
+        {
+            if (disposed) return;
+            ResetLookup();
+            if (Core == null && initialization?.IsCompleted == true) initialization = null;
+            Reload();
+        }, Core?.CanGoBack == true ? Back : null);
+    }
+
     private void Fail(string message)
     {
         ResetPullRequestStatus();
+        app.BackgroundLoads.Finish(this);
         Loading = false;
         SetDocumentLoad(null);
-        notice.Text = message;
-        notice.Visibility = Visibility.Visible;
+        ShowTrouble(message);
         owner.PageChanged(this);
     }
 
@@ -1081,9 +1251,14 @@ internal sealed partial class TabPage : IDisposable
     private void Dispose(bool retainController)
     {
         if (disposed) return;
+        if (!retainController && !app.IsExiting && Core is { } retiring) ProcessHealth.Watch(retiring);
+        app.BackgroundLoads.Finish(this);
         CancelLookupWait();
+        Uncover();
+        CancelPageDialog();
         DismissLoginOffer();
         owner.ForgetFullScreen(this);
+        owner.ForgetSwitcherPreview(this);
         ResetReader();
         DiscardTranslation();
         ReleaseWebInspector();
@@ -1091,7 +1266,9 @@ internal sealed partial class TabPage : IDisposable
         ResetWebMIDI();
         DetachPullRequestStatus();
         if (downloadDropTarget != null) AcceptFileDrop(false);
+        ResetAuthentication(false);
         disposed = true;
+        startingPage?.Cancel();
         // NavigationCompleted is ignored after disposal, even if a pin keeps its row.
         Loading = false;
         SetDocumentLoad(null);
@@ -1107,6 +1284,10 @@ internal sealed partial class TabPage : IDisposable
         owner.FinishStartup(View);
         CancelPermission();
         Tab.PlayingAudio = false;
+        captureSources.Clear();
+        Tab.Capture = CaptureDevices.None;
+        ReleaseSleepingPreview();
+        owner.ForgetSwitcherPreview(this);
         lastPreview = null;
         if (!retainController) control.Dispose();
     }

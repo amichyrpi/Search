@@ -29,6 +29,7 @@ internal static partial class SmokeTest
         var aliases = Environment.GetEnvironmentVariable("SEARCH_PRIVACY_LOOPBACK_ALIASES") == "1";
         var received = new ConcurrentQueue<string>();
         var workerObservations = new List<string>();
+        var delayedStarts = new List<string>();
         var serving = ServePrivacyRequests(listener, () => Volatile.Read(ref retryReady),
             aliases ? () => Interlocked.Increment(ref tlsAttempts) : null, HoldRedirect, received, token);
         var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
@@ -100,6 +101,20 @@ internal static partial class SmokeTest
                 !received.Contains("/privacy-redirected" + decorated),
                 "An HTTP redirect reaches its destination without the ad-click identifier.");
 
+            // Exercise the full navigation list through a page-initiated load.
+            // A key can retain one literal byte, but not another occurrence, an
+            // encoded spelling or a value outside that range.
+            const string retained = "?gclid=255&hsctatracking=keep&UTM_Source=campaign&si=shared&keep=%41&keep=a%2Bb";
+            const string identifiers = "&__hsfp=x&__hssc=x&__hstc=x&__s=x&_hsenc=x&_openstat=x&hs%43taTracking=x&mkt_tok=x&s_cid=x" +
+                "&%6Dc_eid=x&ml_subscriber=x&ml_subscriber_hash=x&oly_anon_id=x&oly_enc_id=x&rb_clickid=x&vero_conv=x&vero_id=x&wickedid=x" +
+                "&dclid&fbclid=256&gbraid=x&gclid=123&msclkid=%31%32%33&ttclid=x&twclid=x&wbraid=x&yclid=";
+            const string corpus = "/privacy-rules" + retained + identifiers;
+            await page.Execute("location.href = " + JsonSerializer.Serialize(corpus + "#section"));
+            await WaitForDocumentCheck(page, "window.privacyRequest?.target === " + JsonSerializer.Serialize("/privacy-rules" + retained) +
+                " && location.hash === '#section'", "All navigation rules apply before the first network request.", token);
+            Check(received.Where(path => path.StartsWith("/privacy-rules?", StringComparison.Ordinal))
+                .SequenceEqual(new[] { "/privacy-rules" + retained }), "The complete decorated query never reached the server.");
+
             const string escaped = "/privacy-escapes?keep=%41&mark=%7e&utm_source=campaign";
             page.Navigate(new Uri(origin + escaped + "&gclid=click#section"));
             await WaitForDocumentCheck(page, "window.privacyRequest?.target === " + JsonSerializer.Serialize(escaped),
@@ -118,6 +133,9 @@ internal static partial class SmokeTest
             page.Reload();
             await WaitForDocumentCheck(page, "navigator.globalPrivacyControl === false && privacyRequest.gpc === ''",
                 "Reloading an open tab adopts the new GPC preference.", token);
+            await page.Execute("location.href = " + JsonSerializer.Serialize(corpus));
+            await WaitForDocumentCheck(page, "window.privacyRequest?.target === " + JsonSerializer.Serialize(corpus),
+                "Turning off click removal preserves the entire query on the next script navigation.", token);
             page.Navigate(new Uri(origin + "/privacy-off" + decorated));
             await WaitFor(page, "/privacy-off" + decorated, token);
             await Signal(page, enabled: false);
@@ -152,10 +170,18 @@ internal static partial class SmokeTest
                 "An already loaded website panel keeps its request header until its next navigation.");
             await PanelFrameSignal(panelCore, enabled: false);
             await panelCore.ExecuteScriptAsync("location.href = '/privacy-panel" + decorated + "'");
-            Check(ReferenceEquals(panelCore, await WaitPanel("/privacy-panel" + cleaned)),
-                "A privacy preference change keeps the same website panel.");
+            Check(ReferenceEquals(panelCore, await WaitPanel("/privacy-panel" + decorated)) &&
+                received.Contains("/privacy-panel" + decorated),
+                "A panel created with click removal off keeps its configuration on later navigations.");
             Check(await panelCore.ExecuteScriptAsync("privacyRequest.gpc === '1' && privacyOnLoad === true") == "true",
-                "An open website panel takes the updated privacy preferences on its next navigation.");
+                "An open website panel takes the updated GPC preference on its next navigation.");
+
+            Check(window.CloseWebPanel(), "The original website panel closes.");
+            window.ShowWebPanel(tab);
+            var reopened = await WaitPanel("/privacy-off" + cleaned);
+            Check(!ReferenceEquals(panelCore, reopened) && received.Contains("/privacy-off" + cleaned),
+                "A newly created panel removes click IDs on its initial request using the current preference.");
+            panelCore = reopened;
             prefs.GlobalPrivacyControl = prefs.StripTracking = false;
             window.RefreshPreferences();
             await PanelFrameSignal(panelCore, enabled: true);
@@ -165,6 +191,14 @@ internal static partial class SmokeTest
             await CheckPanelScript(panelCore, "window.privacyOnLoad === false && window.privacyRequest?.gpc === ''",
                 "Reloading the open panel uses the current preference for both the header and the first script.");
             await PanelFrameSignal(panelCore, enabled: false);
+            await panelCore.ExecuteScriptAsync("location.href = '/privacy-panel-after-toggle" + decorated + "#anchor'");
+            Check(ReferenceEquals(panelCore, await WaitPanel("/privacy-panel-after-toggle" + cleaned + "#anchor")) &&
+                received.Contains("/privacy-panel-after-toggle" + cleaned) && !received.Contains("/privacy-panel-after-toggle" + decorated),
+                "A panel created with click removal on keeps stripping after the preference is turned off.");
+            await CheckPanelScript(panelCore, "window.privacyOnLoad === false && window.privacyRequest?.gpc === ''",
+                "Click filtering in a panel is independent of its live GPC preference.");
+
+            await CheckNewTabClickFiltering();
 
             var privateTab = window.OpenTab(origin + "/privacy-private" + decorated, isPrivate: true);
             var privatePage = window.GetPage(privateTab);
@@ -256,6 +290,67 @@ internal static partial class SmokeTest
             }
 
             await File.WriteAllLinesAsync(Path.Combine(app.DataPath, "privacy-workers.txt"), workerObservations, token);
+            // Finish every phase before reporting a late shared worker so a
+            // failed run still identifies each affected script and preference.
+            Check(delayedStarts.Count == 0, "Shared workers ran before GPC installation: " + string.Join(", ", delayedStarts));
+
+            async Task CheckNewTabClickFiltering()
+            {
+                async Task SetClickRemoval(bool enabled)
+                {
+                    window.ShowSettingsCategory("Privacy");
+                    await Idle(window, token);
+                    var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+                    var toggle = VisualChildren(settings).OfType<CheckBox>().Single(box =>
+                        System.Windows.Automation.AutomationProperties.GetName(box) == "Remove click trackers from links");
+                    Check(toggle.IsEnabled && toggle.IsChecked == !enabled, "The Privacy switch reflects the saved selection.");
+                    toggle.IsChecked = enabled;
+                    toggle.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                    await Idle(window, token);
+                    Check(prefs.StripTracking == enabled && !prefs.GlobalPrivacyControl,
+                        "The Settings switch only changes click-ID removal.");
+                }
+
+                var lazy = prefs.LazyTabs;
+                try
+                {
+                    prefs.LazyTabs = true;
+                    var waiting = window.OpenPageLink(tab, new Uri(origin + "/privacy-deferred" + decorated + "#anchor"),
+                        foreground: false, controlClick: false);
+                    Check(waiting.Waiting && !window.HasLivePage(waiting) && !received.Contains("/privacy-deferred" + decorated),
+                        "A background link waits without an initial request while click removal is disabled.");
+                    await SetClickRemoval(true);
+                    window.Select(waiting, focus: false);
+                    var awake = window.GetPage(waiting);
+                    await WaitFor(awake, "/privacy-deferred" + cleaned + "#anchor", token);
+                    Check(received.Contains("/privacy-deferred" + cleaned) && !received.Contains("/privacy-deferred" + decorated),
+                        "A waiting tab reads the current click-removal switch when its WebView is created.");
+
+                    var expression = "void window.open('/privacy-child" + decorated + "#anchor', '_blank')";
+                    await awake.Core!.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                        JsonSerializer.Serialize(new { expression, userGesture = true })).WaitAsync(token);
+                    var child = await Poll(() => window.Active != waiting ? window.Active : null, token,
+                        "The site did not open a child tab.");
+                    var childPage = window.GetPage(child);
+                    await WaitFor(childPage, "/privacy-child" + cleaned + "#anchor", token);
+                    Check(await childPage.Execute("window.opener !== null && privacyRequest.gpc === ''") == "true" &&
+                        received.Contains("/privacy-child" + cleaned) && !received.Contains("/privacy-child" + decorated),
+                        "A script-opened tab keeps its opener and strips click IDs before the first request with GPC off.");
+                    await SetClickRemoval(false);
+                    window.Select(child, focus: false);
+                    await childPage.Execute("location.href = '/privacy-child-off" + decorated + "'");
+                    await WaitFor(childPage, "/privacy-child-off" + decorated, token);
+                    Check(received.Contains("/privacy-child-off" + decorated),
+                        "A tab opened by a site follows the changed switch on its next navigation.");
+                }
+                finally
+                {
+                    prefs.LazyTabs = lazy;
+                    prefs.StripTracking = false;
+                    window.Select(tab, focus: false);
+                    window.RefreshPreferences();
+                }
+            }
 
             async Task WorkerSignals(TabPage checkedPage, string phase, bool documentEnabled, bool profileEnabled,
                 bool reuseDedicated = false)
@@ -270,15 +365,21 @@ internal static partial class SmokeTest
                         worker.onerror = event => privacyWorkers.dedicated = {error: event.message || 'Worker load failed'};
                         worker.postMessage('/privacy-resource?dedicated-{{phase}}');
                     })().catch(error => privacyWorkers.dedicated = {error: String(error)});
-                    (async () => {
-                        const worker = new SharedWorker('/privacy-shared-worker?{{phase}}');
-                        worker.onerror = event => privacyWorkers.shared = {error: event.message || 'Shared worker load failed'};
-                        worker.port.onmessage = event => {
-                            privacyWorkers.shared = event.data;
-                            worker.port.close();
-                        };
-                        worker.port.postMessage('/privacy-resource?shared-{{phase}}');
-                    })().catch(error => privacyWorkers.shared = {error: String(error)});
+                    // Two names, one URL. Both workers must receive the getter
+                    // before running their respective classic and module scripts.
+                    for (const [name, type] of [['shared', 'classic'], ['sharedModule', 'module']]) {
+                        try {
+                            const worker = new SharedWorker('/privacy-shared-worker?{{phase}}', { name: name + '-{{phase}}', type });
+                            worker.onerror = event => privacyWorkers[name] = {error: event.message || 'Shared worker load failed'};
+                            worker.port.onmessage = event => {
+                                privacyWorkers[name] = event.data;
+                                worker.port.close();
+                            };
+                            worker.port.postMessage('/privacy-resource?' + name + '-{{phase}}');
+                        } catch (error) {
+                            privacyWorkers[name] = {error: String(error)};
+                        }
+                    }
                     (async () => {
                         const registration = await navigator.serviceWorker.register('/privacy-service-worker?{{phase}}',
                             { scope: '/privacy-worker-scope/{{phase}}/' });
@@ -307,8 +408,8 @@ internal static partial class SmokeTest
                     """);
                 try
                 {
-                    await WaitForDocumentCheck(checkedPage, "Object.keys(window.privacyWorkers ?? {}).length === 3",
-                        $"All three workers report their GPC observations ({phase}).", token);
+                    await WaitForDocumentCheck(checkedPage, "Object.keys(window.privacyWorkers ?? {}).length === 4",
+                        $"All four workers report their GPC observations ({phase}).", token);
                 }
                 catch (InvalidOperationException failure)
                 {
@@ -319,6 +420,7 @@ internal static partial class SmokeTest
                 // WebView2 routes the shared worker's entry script through the document.
                 // Fetches from shared and service workers can reach any view in the profile.
                 CheckWorker("shared", documentEnabled, profileEnabled);
+                CheckWorker("sharedModule", documentEnabled, profileEnabled);
                 CheckWorker("service", profileEnabled, profileEnabled);
 
                 void CheckWorker(string kind, bool scriptEnabled, bool fetchEnabled)
@@ -330,18 +432,12 @@ internal static partial class SmokeTest
                         $"{kind} worker script and fetch have the expected Sec-GPC headers ({phase}). Got {result}.");
                     var first = result.GetProperty("firstSignal");
                     var live = result.GetProperty("liveSignal");
-                    // This runtime doesn't attach shared workers to their creator's
-                    // DevTools session. Validate the signal when it becomes available.
-                    if (kind == "shared" && first.ValueKind == JsonValueKind.String && first.GetString() == "absent" &&
-                        live.ValueKind == JsonValueKind.String && live.GetString() == "absent")
-                        workerObservations.Add($"{phase} {kind}: WorkerNavigator.globalPrivacyControl unavailable. {result}");
-                    else
-                    {
-                        Check(first.ValueKind == (scriptEnabled ? JsonValueKind.True : JsonValueKind.False) &&
-                            live.ValueKind == first.ValueKind,
-                            $"{kind} worker exposes its original GPC value at script startup and during fetch ({phase}). Got {result}.");
-                        workerObservations.Add($"{phase} {kind}: {result}");
-                    }
+                    var expected = scriptEnabled ? JsonValueKind.True : JsonValueKind.False;
+                    Check(live.ValueKind == expected, $"{kind} worker keeps the GPC value during fetch ({phase}). Got {result}.");
+                    if (kind is "shared" or "sharedModule" && first.ValueKind == JsonValueKind.String && first.GetString() == "absent")
+                        delayedStarts.Add($"{phase} {kind}");
+                    else Check(first.ValueKind == expected, $"{kind} worker exposes GPC at startup ({phase}). Got {result}.");
+                    workerObservations.Add($"{phase} {kind}: {result}");
                 }
             }
 
@@ -362,9 +458,13 @@ internal static partial class SmokeTest
             async Task CheckCleanLinkMenu(TabPage checkedPage)
             {
                 var menu = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var copied = new TaskCompletionSource<DataObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+                window.WriteAddressClipboard = data => copied.TrySetResult(data);
                 var core = checkedPage.Core!;
                 EventHandler<CoreWebView2ContextMenuRequestedEventArgs> requested = (_, args) =>
                 {
+                    if (args.MenuItems.FirstOrDefault(item => item.Label == "Copy Clean Link") is { } command)
+                        args.SelectedCommandId = command.CommandId;
                     args.Handled = true;
                     menu.TrySetResult(args.MenuItems.Select(item => item.Label).ToArray());
                 };
@@ -374,6 +474,10 @@ internal static partial class SmokeTest
                     await ClickPrivacyLink(checkedPage, "right");
                     var entries = await menu.Task.WaitAsync(token);
                     Check(entries.Contains("Copy Clean Link"), "A page link offers Copy Clean Link in WebView2's own menu.");
+                    var data = await copied.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+                    var bytes = Encoding.Unicode.GetBytes(origin + "/privacy-link?keep=1&si=share#section\0");
+                    Check(ReadFormat(data, DataFormats.UnicodeText, -1, bytes.Length).SequenceEqual(bytes),
+                        "The native command copies the clicked link as exact UTF-16 bytes to a private OLE object.");
                 }
                 finally { core.ContextMenuRequested -= requested; }
             }

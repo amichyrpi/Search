@@ -479,7 +479,7 @@ internal sealed partial class WpfSettings : UserControl
                     "mailto webmail default mail app Gmail Outlook Fastmail Proton Mail");
                 if (Prefs.EmailLinks != Webmail.WindowsDefault || query.Length != 0)
                     DefaultAction("Make Search open email links", mail: true);
-                if (MatchRow("Bring things over", "general.import import browser migrate chrome firefox arc zen open tabs extensions export settings"))
+                if (MatchRow("Bring things over", "general.import import browser migrate chrome firefox arc zen open tabs extensions passwords csv export settings"))
                 {
                     var bring = Design.Button(Design.Text("Bring Things Over…"), "Bring Things Over…",
                         browser.BringThingsOver, "Tile");
@@ -814,14 +814,26 @@ internal sealed partial class WpfSettings : UserControl
 
                 Section("Pages", "doc.richtext");
                 if (MatchRow("Page zoom", "default size scale")) PageZoomSetting();
-                Toggle("Correct spelling as you type", Prefs.Autocorrect, value =>
+                // These live in Spelling and Grammar and remain searchable here.
+                if (terms.Length > 0 && MatchRow("Correct spelling as you type", "automatic corrections typing Spelling and Grammar"))
                 {
-                    Prefs.Autocorrect = value;
-                    _ = app.ApplyWebTypingPreference();
-                }, "autocorrect automatic spelling corrections typing");
-                if (Found("Show inline predictions suggestions Windows keyboard typing inlinePredictions"))
-                    Row("Show inline predictions", Design.Button(Design.Text("Typing settings…"), "Open Windows typing settings",
-                        () => App.OpenSystem(Typing.WindowsSettingsUri)));
+                    const string label = "Correct spelling as you type";
+                    var spelling = Design.Toggle(label, Prefs.Autocorrect);
+                    spelling.SetBinding(CheckBox.IsCheckedProperty, app.TypingControls.Bind(nameof(Typing.Autocorrect)));
+                    spelling.Click += (_, _) => Changed();
+                    Row(label, spelling);
+                }
+                if (terms.Length > 0 && MatchRow("Show inline predictions", "Windows keyboard typing Spelling and Grammar"))
+                {
+                    const string label = "Show inline predictions";
+                    var predictions = Design.Toggle(label, Prefs.InlinePredictions != false);
+                    predictions.SetBinding(CheckBox.IsCheckedProperty, app.TypingControls.Bind(nameof(Typing.InlinePredictions)));
+                    predictions.Click += (_, _) => Changed();
+                    var system = Design.Button(Design.Text("Typing settings…"), "Open Windows typing settings",
+                        () => App.OpenSystem(Typing.WindowsSettingsUri));
+                    system.HorizontalAlignment = HorizontalAlignment.Left;
+                    Row(label, predictions, below: system);
+                }
                 AddTranslationSettings(Found);
                 if (MatchRow("Your own style for a site", "boost boosts CSS stylesheet customize custom CSS Arc theme"))
                     SiteStyleSettings();
@@ -949,10 +961,10 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Suggest strong passwords", Prefs.GeneratesPasswords, value => Prefs.GeneratesPasswords = value,
                     "passwords.generate generate new password sign up", Prefs.FillsPasswords && Prefs.SavePasswords);
                 Section("Filling in forms", "character.cursor.ibeam");
-                Toggle("Addresses saved in Search", Prefs.FillsSavedAddresses, value => Prefs.FillsSavedAddresses = value,
+                Toggle("Addresses and cards saved in Search", Prefs.FillsSavedAddresses, value => Prefs.FillsSavedAddresses = value,
                     "cards.fill checkout shipping billing address", rerender: true);
                 if (Prefs.FillsSavedAddresses)
-                    Button("Saved addresses", "Manage addresses…", () => SavedAddresses.Edit(browser, app.DataPath));
+                    Button("Saved addresses and cards", "Manage addresses and cards…", () => SavedAddresses.Edit(browser, app.DataPath));
                 Toggle("Use WebView2 form autofill", Prefs.NativeAutofill, value => Prefs.NativeAutofill = value,
                     "Offer to fill addresses and other form fields");
                 Button("Clear saved passwords in this profile", "Clear passwords", () => _ = ClearPasswords());
@@ -996,12 +1008,31 @@ internal sealed partial class WpfSettings : UserControl
                         Changed();
                         Render();
                     });
+                foreach (var pair in Prefs.AppSites.OrderBy(pair => pair.Site).ThenBy(pair => pair.Name).ToArray())
+                {
+                    if (!MatchRow(pair.Site, $"Open {pair.Name} without asking privacy.appSites")) continue;
+                    var remove = Design.Button("Remove", $"Remove {pair.Site} permission to open {pair.Name}", () =>
+                    {
+                        Prefs.AppSites.Remove(pair);
+                        Changed();
+                        Render();
+                    }, "Tile");
+                    Row(pair.Site, remove, presentation: ("link", $"Opens {pair.Name} without asking"));
+                }
                 Section("Network", "\uE774");
                 if (Found("Proxy HTTP SOCKS5 network.proxy server port")) AddProxySettings();
                 Section("Privacy and history", "\uEA18");
                 Toggle("Remember browsing history", Prefs.SaveHistory, value => Prefs.SaveHistory = value);
                 Section("Clear", "trash");
-                Button("Clear browsing history", "Clear History…", browser.ShowClearHistory);
+                if (MatchRow("Clear browsing history", "clear browsing data export history"))
+                {
+                    var actions = new StackPanel { Orientation = Orientation.Horizontal };
+                    actions.Children.Add(Design.ActionPill("Export…", "Export History…", browser.ExportHistory));
+                    var clear = Design.ActionPill("Clear…", "Clear History…", browser.ShowClearHistory);
+                    clear.Margin = new Thickness(8, 0, 0, 0);
+                    actions.Children.Add(clear);
+                    Row("Clear browsing history", actions);
+                }
                 Button("Cookies and sign-ins", "Clear cookies", () => _ = ClearCookies());
                 Button("Cache", "Clear cache", () => _ = ClearCache());
                 Button("Clear cookies, site data and cache", "Clear site data", () => _ = ClearData());
@@ -1116,14 +1147,11 @@ internal sealed partial class WpfSettings : UserControl
                 Button("Search Website", "Open Search Website", browser.OpenSearchWebsite);
                 Button("Search for Windows", "Open project", () => App.OpenSystem("https://github.com/amichyrpi/Search"));
                 RenderWhatsNewAbout(query);
-                if (MatchRow("Found something wrong?", "Send Feedback bug report"))
-                    Row("Found something wrong?", Design.Button("Send Feedback", "Send Feedback", browser.WriteFeedback, "Tile"));
-                AddOptInSettings(Found);
                 Section("Updates", "arrow.triangle.2.circlepath");
-                if (Found("Windows updates update distribution available version check auto install updates.version updates.auto updates.notice"))
+                if (Found("Windows updates GitHub release notes update distribution available version check auto install updates.version updates.auto updates.notice"))
                     AddUpdateSettings();
-                Toggle("Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,
-                    "updates.auto automatic", app.Updates.SupportsAutomaticInstall,
+                Toggle(app.Updates.UsesGitHub ? "Download updates automatically" : "Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,
+                    "updates.auto automatic install updates on its own update.install GitHub", app.Updates.SupportsAutomaticInstall,
                     requirement: "Automatic installation is unavailable in this build");
                 Section("Developer", "hammer");
                 Toggle("Enable developer tools", Prefs.EnableDeveloperTools, value => Prefs.EnableDeveloperTools = value,
@@ -2066,10 +2094,12 @@ internal sealed partial class WpfSettings : UserControl
                 if (!Confirm($"Remove {extension.Name}?") || !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
                 var id = extension.Id;
                 await extension.RemoveAsync();
+                var copied = library.ExtensionPages.GetValueOrDefault(id)?.UnpackedSource != null;
                 library.ForgetExtension(id);
                 if (library.ExtensionFolders.Remove(id, out var folder))
                 {
-                    ChromeExtensionPackage.RemoveInstall(ExtensionsDirectory, folder);
+                    if (copied) await app.RemoveUnpackedCopy(id, folder);
+                    else ChromeExtensionPackage.RemoveInstall(ExtensionsDirectory, folder);
                     app.Dirty();
                 }
             }
@@ -2091,21 +2121,19 @@ internal sealed partial class WpfSettings : UserControl
     {
         if (!browser.ExtensionsAvailable) return;
         var library = browser.CurrentExtensions;
+        var section = current;
         using var dialog = new Forms.FolderBrowserDialog { Description = "Choose the extension folder containing manifest.json" };
         if (dialog.ShowDialog() != Forms.DialogResult.OK) return;
         if (!File.Exists(Path.Combine(dialog.SelectedPath, "manifest.json")))
         { message.Text = "Choose a folder containing manifest.json."; return; }
-        if (!Confirm("Load this extension? Its requested permissions can grant it access to pages and data in this profile.")) return;
         try
         {
-            if (!browser.ExtensionsAvailable || browser.CurrentExtensions != library ||
-                await browser.BrowserProfile() is not { IsInPrivateModeEnabled: false } profile ||
-                !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
-            var extension = await profile.AddBrowserExtensionAsync(dialog.SelectedPath);
-            app.RegisterExtension(library, extension, dialog.SelectedPath);
-            message.Text = extension.Name + " installed.";
-            Render();
+            bool Current() => IsVisible && browser.CurrentExtensions == library && current == section;
+            if (await browser.InstallUnpacked(dialog.SelectedPath, Current, Confirm, text => message.Text = text) && Current())
+                Render();
         }
-        catch (Exception error) when (error is InvalidOperationException or COMException) { message.Text = error.Message; }
+        catch (Exception error) when (error is InvalidOperationException or COMException or InvalidDataException or
+            IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
+        { message.Text = error.Message; }
     }
 }

@@ -9,6 +9,7 @@ internal static partial class SmokeTest
 {
     private static async Task ExerciseSplitResize(App app, string origin, CancellationToken token)
     {
+        await ExercisePaneLayersGeometry(app, origin, token);
         await ExerciseRememberedSplitFocus(app, origin, token);
         await ExerciseSplitCommands(app, origin, token);
         await ExerciseColumnSplitClicks(app, origin, token);

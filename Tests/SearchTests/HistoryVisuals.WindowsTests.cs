@@ -5,6 +5,15 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static void CheckLibraryTabHeader(FrameworkElement page, string title)
+    {
+        var label = VisualChildren(page).OfType<TextBlock>().First(text => text.Text == title && text.FontSize == 22);
+        var header = (DockPanel)label.Parent;
+        Check(label.FontWeight == FontWeights.SemiBold && header.Children.Count == 1 &&
+            header.Margin == new Thickness(22, 44, 22, 20),
+            $"The {title} tab has the full-page heading and no duplicate close button.");
+    }
+
     private static async Task ExerciseHistoryVisuals(App app, string origin, CancellationToken token)
     {
         Check(app.IsTest && new Uri(origin).IsLoopback, "History visuals use an isolated profile and a loopback origin.");
@@ -51,6 +60,7 @@ internal static partial class SmokeTest
             window.ShowLibrary(LibraryPage.History);
             await Layout();
             var historyTab = window.Active;
+            CheckLibraryTabHeader(Named<Grid>("History page"), "History");
             foreach (var name in new[] { "Select history", "Import History", "Export History", "Clear history" })
                 CheckActionPill(Named<Button>(name));
             var search = Named<TextBox>("Search history");

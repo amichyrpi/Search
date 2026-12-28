@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Search.Core;
 using Xunit;
 
@@ -5,6 +6,23 @@ namespace Search.Tests;
 
 public sealed class TabKeysPinsTests
 {
+    [Theory]
+    [InlineData("{}", TabKeyPins.All)]
+    [InlineData("""{"tabs.keysLeaveOutPins":false}""", TabKeyPins.All)]
+    [InlineData("""{"tabs.keysLeaveOutPins":true}""", TabKeyPins.None)]
+    [InlineData("""{"tabs.keysLeaveOutPins":true,"tabs.keysPins":"squares"}""", TabKeyPins.Squares)]
+    [InlineData("""{"tabs.keysPins":"all","tabs.keysLeaveOutPins":true}""", TabKeyPins.All)]
+    public void LegacyPreferenceYieldsToTheExplicitChoiceAfterRestart(string json, TabKeyPins expected)
+    {
+        var prefs = JsonSerializer.Deserialize<Preferences>(json)!;
+        Assert.Equal(expected, prefs.TabKeyPins);
+        prefs.TabKeyPins = TabKeyPins.Squares;
+        var saved = JsonSerializer.Serialize(prefs);
+        Assert.DoesNotContain("tabs.keysLeaveOutPins", saved);
+        Assert.DoesNotContain("tabs.keysPins", saved);
+        Assert.Equal(TabKeyPins.Squares, JsonSerializer.Deserialize<Preferences>(saved)!.TabKeyPins);
+    }
+
     [Fact]
     public void NumberingAndCyclingPassOverTheSamePins()
     {
@@ -20,7 +38,13 @@ public sealed class TabKeysPinsTests
         var a = browser.Open();
         var b = browser.Open();
         var c = browser.Open();
-        Tab[] Counted() => browser.TabKeyOrder().Where(prefs.CountsForTabKeys).ToArray();
+        Tab[] Counted()
+        {
+            var numbered = browser.NumberedTabs();
+            Assert.Equal(browser.TabKeyOrder().Where(prefs.CountsForTabKeys), numbered.Select(target => target.Page));
+            Assert.All(numbered, target => Assert.Equal(target.Id, target.Page.Id));
+            return numbered.Select(target => target.Page).ToArray();
+        }
         Assert.Equal([first, second, third, a, b, c], Counted());
         prefs.TabKeyPins = TabKeyPins.Squares;
         Assert.Equal([first, a, b, c], Counted());
@@ -35,6 +59,8 @@ public sealed class TabKeysPinsTests
         prefs.ListPins = true;
         prefs.TabKeyPins = TabKeyPins.None;
         Assert.Equal([a, b, c], Counted());
+        browser.Select(a);
+        Assert.Same(b, browser.StepTab(1));
         browser.Select(c);
         Assert.Same(a, browser.StepTab(1));
         browser.Select(a);

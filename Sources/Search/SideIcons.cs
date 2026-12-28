@@ -33,6 +33,26 @@ internal sealed partial class BrowserWindow
         return false;
     }
 
+    private void DescribeIconTile(Button tile, Tab tab)
+    {
+        void Describe()
+        {
+            var lines = new List<string> { tab.Label };
+            if (AtRest.Of(RestAddress(tab)) is { } address) lines.Add(address.Text);
+            var marks = new List<string>();
+            if (tab.Private) marks.Add("Private");
+            if (tab.Capture != CaptureDevices.None) marks.Add(tab.Capture.ToString());
+            if (tab.ShowsSpeaker && web.GetValueOrDefault(tab.Id)?.Loading != true)
+                marks.Add(tab.Muted ? "Muted" : "Playing sound");
+            if (marks.Count > 0) lines.Add(string.Join(" · ", marks));
+            var tip = string.Join("\n", lines);
+            tile.ToolTip = tip;
+            AutomationProperties.SetHelpText(tile, tip);
+        }
+        Describe();
+        tile.ToolTipOpening += (_, _) => Describe();
+    }
+
     private void AttachIconClose(Button tile, FrameworkElement content, Tab tab, bool middle)
     {
         var host = new Grid { Width = 24, Height = 24 };
@@ -81,12 +101,35 @@ internal sealed partial class BrowserWindow
         app.Dirty();
     }
 
-    private FrameworkElement WithSpeaker(Tab tab, Border mark, bool tile)
+    private FrameworkElement WithActivity(Tab tab, Border mark, bool tile, bool separateSpeaker)
     {
         if (Address.IsInternal(tab.Url)) return mark;
         var size = tile ? 13 : 11;
         var surface = new Canvas { Width = mark.Width, Height = mark.Height, VerticalAlignment = VerticalAlignment.Center };
         surface.Children.Add(mark);
+        var dot = new Border
+        {
+            Width = 6, Height = 6, CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1),
+            IsHitTestVisible = false, Visibility = Visibility.Collapsed
+        };
+        Design.Use(dot, Border.BorderBrushProperty, "Ground");
+        AutomationProperties.SetAutomationId(dot, "TabCaptureIndicator-" + tab.Id);
+        Canvas.SetLeft(dot, mark.Width - 4);
+        Canvas.SetTop(dot, -2);
+        surface.Children.Add(dot);
+        void ShowCapture()
+        {
+            var devices = tab.Capture;
+            dot.Visibility = devices == CaptureDevices.None ? Visibility.Collapsed : Visibility.Visible;
+            if (devices == CaptureDevices.None) return;
+            dot.Background = devices.HasFlag(CaptureDevices.Camera) ? Brushes.LimeGreen :
+                devices.HasFlag(CaptureDevices.Microphone) ? Brushes.Orange : Brushes.DeepSkyBlue;
+            AutomationProperties.SetName(dot, "Live streams: " + devices);
+        }
+        surface.Loaded += (_, _) => { tab.CaptureChanged += ShowCapture; ShowCapture(); };
+        surface.Unloaded += (_, _) => tab.CaptureChanged -= ShowCapture;
+        if (separateSpeaker) return surface;
+
         var button = Design.Button("", "", () => ToggleMute(tab), "Wash");
         button.DataContext = tileControl;
         button.Tag = new CornerRadius(size / 2.0);

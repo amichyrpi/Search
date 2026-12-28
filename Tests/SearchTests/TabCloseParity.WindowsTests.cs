@@ -4,6 +4,8 @@ internal static partial class SmokeTest
 {
     private static async Task ExerciseTabCloseParity(App app, string origin, CancellationToken token)
     {
+        await ExerciseRelativeClose(app, origin, token);
+        await ExerciseProfilesMenu(app, token);
         var prefs = app.Prefs;
         var saved = (prefs.NewTabAfterLast, prefs.CloseToPreviousTab, prefs.KeepWindowOpen, prefs.CloseWindowWithPage,
             prefs.UndoReopensTab, prefs.FloatingNewTab, prefs.TabKeyPins, prefs.CloseGroupedTabs, prefs.SleepTabs,
@@ -41,9 +43,15 @@ internal static partial class SmokeTest
             await Command(Key.W);
             Check(window.Active == pin && !space.Tabs.Contains(blank), "Closing a blank beside an open pin returns to the pin.");
             prefs.NewTabAfterLast = false;
-            window.OpenTab(origin + "/parity-last");
+            var last = window.OpenTab(origin + "/parity-last");
+            var closingPage = window.GetPage(last);
+            var startup = closingPage.StartAsync();
             await Command(Key.W);
             Check(window.Active == pin, "The saved opt-out returns to a pin when the last page closes.");
+            Check(closingPage.IsDisposed && closingPage.Core == null,
+                "Closing a page in the command that started it disposes the controller.");
+            // A cancellation continuation can be posted after the dispatcher goes idle.
+            await startup.WaitAsync(TimeSpan.FromSeconds(3), token);
 
             var opener = window.OpenTab(origin + "/parity-opener");
             var source = window.GetPage(opener);

@@ -87,6 +87,19 @@ public static partial class Address
     public static Uri WithoutCredentials(Uri url) =>
         url.UserInfo.Length == 0 ? url : Rebuild(url, new UriBuilder(url) { UserName = "", Password = "" });
 
+    public static Uri? DroppedText(string? value, SearchEngine engine)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 8192) return null;
+        var words = string.Join(" ", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var colon = words.IndexOf(':');
+        if (Guid.TryParseExact(words[(colon + 1)..], "D", out _) &&
+            (colon < 0 || words[..colon].All(c => char.IsLetter(c) || c == '-'))) return null;
+        // Don't probe a path from another app or send its name to a search provider.
+        if (Path.IsPathFullyQualified(words) || words.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ||
+            words.StartsWith("~/", StringComparison.Ordinal)) return null;
+        return Pasted(words) ?? engine.Search(words);
+    }
+
     public static Uri? Pasted(string? value)
     {
         var text = value?.Trim();

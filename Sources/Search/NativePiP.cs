@@ -4,6 +4,63 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
+internal static class YouTubePiPSkip
+{
+    internal static bool Applies(Uri? page) => page is { IsAbsoluteUri: true, Scheme: "https",
+        IdnHost: "youtube.com" or "www.youtube.com" or "m.youtube.com" or "music.youtube.com" or
+            "youtube-nocookie.com" or "www.youtube-nocookie.com" };
+
+    // Chromium on Windows activates an access key on Alt+character. Send
+    // only that character to this WebView, never to the foreground window.
+    internal static Task Activate(CoreWebView2 core) => core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+        """{"type":"char","modifiers":1,"key":"9","code":"Digit9","windowsVirtualKeyCode":57,"text":"9","unmodifiedText":"9"}""")
+        .WaitAsync(TimeSpan.FromSeconds(1));
+
+    internal const string Script = """
+          let disarm;
+          function offerSkip(video, arm) {
+            if (window !== window.top || !video?.matches('video[data-office-float]') ||
+                document.activeElement?.matches('iframe,frame') || document.querySelector('[accesskey~="9"]')) return false;
+            const player = video.closest('.html5-video-player.ad-showing');
+            if (!player) return false;
+            for (const button of player.querySelectorAll('button.ytp-skip-ad-button, button.ytp-ad-skip-button-modern, button.ytp-ad-skip-button')) {
+              if (button.closest('[hidden],[inert],[aria-hidden=true],[aria-disabled=true],:disabled') ||
+                  getComputedStyle(button).pointerEvents === 'none') continue;
+              const rect = button.getBoundingClientRect();
+              if (!rect.width || !rect.height) continue;
+              // Ignore visibility inherited from the floating player's own sheet.
+              let hidden = false;
+              for (let node = button; node && node !== player; node = node.parentElement)
+                if (getComputedStyle(node).opacity === '0' || node.style.visibility === 'hidden') hidden = true;
+              if (hidden) continue;
+              if (!arm) return true;
+              const previous = button.getAttribute('accesskey');
+              function accepted(event) { if (event.isTrusted) restore(); }
+              function restore() {
+                clearTimeout(timeout);
+                button.removeEventListener('click', accepted, true);
+                disarm = null;
+                if (button.getAttribute('accesskey') !== '9') return;
+                if (previous === null) button.removeAttribute('accesskey');
+                else button.setAttribute('accesskey', previous);
+              }
+              disarm?.();
+              disarm = restore;
+              button.setAttribute('accesskey', '9');
+              button.addEventListener('click', accepted, true);
+              const timeout = setTimeout(restore, 500);
+              // WebView2 currently omits accessKeyLabel. If supplied, reject
+              // an unexpected modifier rather than sending the wrong chord.
+              const label = button.accessKeyLabel;
+              if (label !== undefined && label !== 'Alt+9') { restore(); return false; }
+              return true;
+            }
+            return false;
+          }
+
+        """;
+}
+
 internal sealed partial class TabPage
 {
     internal bool InPicture => owner.Players.IsPictured(Tab.Id) || owner.Players.Holds.Held(Tab.Id);
@@ -98,10 +155,10 @@ internal sealed partial class TabPage
             return reply.RootElement.GetProperty("result").TryGetProperty("value", out var value) ? value.Clone() : default;
         }
 
-        internal async Task<bool> Find(bool automatic, bool system, bool meeting)
+        internal async Task<bool> Find(bool automatic, bool system, bool meeting, Func<bool> pending)
         {
             using var tree = await Call("Page.getFrameTree", new { });
-            if (!Current) return false;
+            if (!pending() || !Current) return false;
             static IEnumerable<string> Frames(JsonElement tree)
             {
                 if (tree.GetProperty("frame").GetProperty("id").GetString() is { } id) yield return id;
@@ -114,11 +171,13 @@ internal sealed partial class TabPage
             var frames = Frames(tree.RootElement.GetProperty("frameTree")).Take(meeting ? 1 : 32);
             foreach (var frameId in frames)
             {
-                if (!Current) break;
+                if (!pending() || !Current) break;
                 try
                 {
                     using var world = await Call("Page.createIsolatedWorld", new { frameId, worldName = FloatWorld });
-                    if (!Current) break;
+                    // A stale probe must never run find(), which would first
+                    // dismantle a newer picture in the same isolated world.
+                    if (!pending() || !Current) break;
                     context = world.RootElement.GetProperty("executionContextId").GetInt32();
                     var flags = JsonSerializer.Serialize(new { automatic, system, meeting, id });
                     var result = await Run(FloatWatch + FloatObserver + "\nwindow.__searchFloat.find(" + flags + ")",
@@ -142,7 +201,7 @@ internal sealed partial class TabPage
             if (!Current) { Available = false; return; }
             try
             {
-                var skip = page.app.Prefs.FloatYouTubeSkipAd;
+                var skip = page.app.Prefs.FloatYouTubeSkipAd && YouTubePiPSkip.Applies(page.Source);
                 var args = JsonSerializer.Serialize(new { command, skip, id });
                 var state = await Run("window.__searchFloat?.state(" + args + ")", command == "playPause");
                 Available = state.ValueKind == JsonValueKind.Object && state.GetProperty("available").GetBoolean();
@@ -151,6 +210,12 @@ internal sealed partial class TabPage
                 Playing = state.GetProperty("playing").GetBoolean();
                 SkipAd = state.GetProperty("skip").GetBoolean();
                 Progress = state.GetProperty("progress").GetDouble();
+                if (command == "skip" && SkipAd && Current && page.owner.IsFloating(this) &&
+                    page.app.Prefs.FloatYouTubeSkipAd && YouTubePiPSkip.Applies(page.Source))
+                {
+                    try { await YouTubePiPSkip.Activate(core); }
+                    catch (Exception error) when (VideoError(error)) { }
+                }
             }
             catch (Exception error) when (VideoError(error)) { Available = false; }
         }
@@ -162,12 +227,12 @@ internal sealed partial class TabPage
         }
     }
 
-    internal async Task<Movie?> LiftMovie(bool automatic, bool system, bool meeting)
+    internal async Task<Movie?> LiftMovie(bool automatic, bool system, bool meeting, Func<bool> pending)
     {
         if (disposed || IsPeek || Loading || Core is not { IsSuspended: false, ContainsFullScreenElement: false } core ||
             owner.PageFillsScreen(this) || control.Parent != container) return null;
         var movie = new Movie(this, core, currentNavigationId, core.Source);
-        try { return await movie.Find(automatic, system, meeting) ? movie : null; }
+        try { return await movie.Find(automatic, system, meeting, pending) ? movie : null; }
         catch (Exception error) when (VideoError(error)) { return null; }
     }
 
@@ -203,7 +268,13 @@ internal sealed partial class TabPage
     private const string FloatWatch = """
         (() => {
           if (window.__searchWatched) return;
-          const heard = new WeakSet(), unseen = new WeakSet();
+          const heard = new WeakSet();
+          let unseen = new WeakSet();
+          // A pause that survives seeing the page again was intentional.
+          // Never carry it over into the next hidden interval.
+          document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) unseen = new WeakSet();
+          }, true);
           const watch = e => {
             const v = e.target;
             if (!e.isTrusted || !(v instanceof HTMLVideoElement)) return;
@@ -217,7 +288,7 @@ internal sealed partial class TabPage
           };
           for (const name of ['playing','play','volumechange','pause','emptied'])
             document.addEventListener(name,watch,true);
-          window.__searchWatched = {heard,unseen};
+          window.__searchWatched = {heard, unseen: v => unseen.has(v)};
         })();
         """;
 
@@ -244,7 +315,7 @@ internal sealed partial class TabPage
             let best, area = 0;
             for (const v of document.querySelectorAll('video')) {
               if (v.disablePictureInPicture || v.ended || v.error || v.readyState < 2 ||
-                  !paused && v.paused && !(document.hidden && unseen.has(v)) || !v.videoWidth || !v.videoHeight) continue;
+                  !paused && v.paused && !(document.hidden && unseen(v)) || !v.videoWidth || !v.videoHeight) continue;
               const rect = v.getBoundingClientRect(), size = rect.width * rect.height;
               if (size <= area || automatic && !real(v)) continue;
               const style = getComputedStyle(v);
@@ -286,6 +357,7 @@ internal sealed partial class TabPage
             rollback.push(() => { doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter(s => s !== sheet); });
           }
           function clear() {
+            disarm?.();
             for (const restore of rollback.reverse()) try { restore(); } catch {}
             rollback = [];
           }
@@ -335,20 +407,7 @@ internal sealed partial class TabPage
             // not synthesise one for a tab switch. Use the existing surface.
             if (active === options.id && alone(v)) { video = v; return 'video'; }
           }
-          function skipButton() {
-            if (location.protocol !== 'https:' ||
-                !['www.youtube.com','youtube.com','m.youtube.com','music.youtube.com'].includes(location.hostname)) return;
-            const player = video?.closest('.html5-video-player.ad-showing');
-            if (!player) return;
-            for (const button of player.querySelectorAll('button.ytp-skip-ad-button, button.ytp-ad-skip-button-modern, button.ytp-ad-skip-button')) {
-              if (button.closest('[hidden],[inert],[aria-hidden=true],[aria-disabled=true],:disabled') ||
-                  !button.offsetWidth || !button.offsetHeight || getComputedStyle(button).pointerEvents === 'none') continue;
-              let hidden = false;
-              for (let node = button; node && node !== player; node = node.parentElement)
-                if (getComputedStyle(node).opacity === '0' || node.style.visibility === 'hidden') hidden = true;
-              if (!hidden) return button;
-            }
-          }
+        """ + YouTubePiPSkip.Script + """
           function state({command,skip,id}) {
             if (id !== active) return;
             if (meeting) return {available:inCall(),playing:true,skip:false,progress:0};
@@ -369,9 +428,8 @@ internal sealed partial class TabPage
             }
             if ((command === 'back' || command === 'forward') && Number.isFinite(video.duration))
               video.currentTime = Math.max(0,Math.min(video.duration,video.currentTime+(command === 'back' ? -15 : 15)));
-            const button = skip && !native && skipButton();
-            if (button && command === 'skip') button.click();
-            return {available:true,picture:cause !== 'gone',playing:!video.paused,skip:!!button,
+            const available = skip && !native && !cause && offerSkip(video,command === 'skip');
+            return {available:true,picture:cause !== 'gone',playing:!video.paused,skip:available,
               progress:Number.isFinite(video.duration) && video.duration > 0 ? video.currentTime / video.duration : 0};
           }
           addEventListener('pagehide',() => land(active),true);

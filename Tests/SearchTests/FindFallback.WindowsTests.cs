@@ -18,7 +18,7 @@ internal static partial class SmokeTest
 
         async Task Expect(string text)
         {
-            for (var n = 0; n < 150; n++)
+            for (var n = 0; n < 500; n++)
             {
                 if (Status() == text) return;
                 await Task.Delay(20, token);
@@ -141,8 +141,14 @@ internal static partial class SmokeTest
             window.ExecuteCommand("edit.findPrevious");
             for (var n = 0; n < 100 && native.ActiveMatchIndex != 1; n++) await Task.Delay(20, token);
             Check(native.ActiveMatchIndex == 1, "Previous returns to the first PDF match.");
-            Check(!Option("Match case").IsEnabled && !Option("Whole words").IsEnabled,
-                "The PDF Find menu disables unsupported options.");
+            window.ExecuteCommand("edit.findPrevious");
+            for (var n = 0; n < 100 && native.ActiveMatchIndex != 3; n++) await Task.Delay(20, token);
+            Check(native.ActiveMatchIndex == 3, "Previous wraps to the last PDF match.");
+            window.ExecuteCommand("edit.findNext");
+            for (var n = 0; n < 100 && native.ActiveMatchIndex != 1; n++) await Task.Delay(20, token);
+            Check(native.ActiveMatchIndex == 1, "Next wraps to the first PDF match.");
+            Check(Option("Match case").IsEnabled && !Option("Whole words").IsEnabled,
+                "The PDF Find menu offers exact case while keeping whole words unavailable.");
             field.Text = "absentword";
             await Expect("No matches");
 
@@ -151,16 +157,66 @@ internal static partial class SmokeTest
             field.Text = "loopback";
             await Expect("1 of 1");
             SetOption("Match case", true);
+            SetOption("Whole words", true);
             window.Navigate(origin + "/find-pdf");
             while (page.Loading || !page.Core!.Source.EndsWith("/find-pdf", StringComparison.Ordinal))
                 await Task.Delay(20, token);
-            field.Text = "pdfneedle";
-            await Expect("Match case unavailable");
+            field.Text = "1030";
+            await Expect("Whole words unavailable");
+            Check(Option("Whole words").IsChecked && Option("Match case").IsChecked,
+                "Both Find preferences survive navigation into a PDF.");
+            SetOption("Whole words", false);
+            await Expect("Match found");
+            Check(native.MatchCount == 2 && native.ActiveMatchIndex == 1 && Option("Match case").IsChecked,
+                "Match case permits numeric PDF searches without resetting the preference.");
+            window.ExecuteCommand("edit.findNext");
+            for (var n = 0; n < 100 && native.ActiveMatchIndex != 2; n++) await Task.Delay(20, token);
+            Check(native.ActiveMatchIndex == 2, "Numeric Find moves the viewer's active PDF match.");
+            field.Text = "1040";
+            await Expect("No matches");
+            field.Text = "Pdfneedle";
+            await Expect("Match found");
+            await ExpectPosition(2);
             Check(Option("Match case").IsChecked, "Find retains the case preference on navigation into a PDF.");
+            field.Text = "PDFNEEDLE";
+            await Expect("No matches");
+            field.Text = "pdfneedle";
+            await Expect("Match found");
+            await ExpectPosition(1);
+            window.ExecuteCommand("edit.findNext");
+            await ExpectPosition(3);
+            window.ExecuteCommand("edit.findNext");
+            await ExpectPosition(1);
+            window.ExecuteCommand("edit.findPrevious");
+            await ExpectPosition(3);
             SetOption("Match case", false);
             await Expect("Match found");
+            await ExpectPosition(1);
+            window.ExecuteCommand("edit.findNext");
+            await ExpectPosition(2);
+            Check(native.MatchCount == 3 && Option("Match case").IsEnabled,
+                "Clearing Match case restores navigation through every casing.");
             Check(window.RunShortcut(Key.Escape, ModifierKeys.None) && Field() == null,
                 "Escape dismisses Find in a PDF.");
+
+            // A viewer with no trustworthy resource size must not use a case-blind
+            // match as evidence for exact case, even if the native count is positive.
+            var unbounded = new PageFindSession(page.Core!, page.Core!.Environment);
+            try
+            {
+                unbounded.Requests.Set(new("PDFNEEDLE", MatchCase: true));
+                var answer = await unbounded.Update(unbounded.Requests.Take()!, center: false, reduceMotion: true);
+                Check(!answer.Found && answer.Status("PDFNEEDLE", false, true) == "Match case unavailable",
+                    "Unsupported PDF case mapping cannot claim an exact hit or miss.");
+            }
+            finally { await unbounded.Clear(); }
+
+            async Task ExpectPosition(int expected)
+            {
+                for (var n = 0; n < 100 && native.ActiveMatchIndex != expected; n++) await Task.Delay(20, token);
+                Check(native.ActiveMatchIndex == expected,
+                    $"Expected PDF match {expected} for {field.Text}, found {native.ActiveMatchIndex} of {native.MatchCount}. {Status()}");
+            }
         }
         finally
         {
@@ -172,14 +228,19 @@ internal static partial class SmokeTest
 
     private static byte[] FindPdfFixture()
     {
-        const string text = "BT /F1 24 Tf 30 180 Td (pdfneedle pdfneedle Pdfneedle) Tj ET";
+        const string fill = "0 g 0 0 720 405 re f";
+        const string text = fill + " 1 g BT /F1 24 Tf 30 300 Td (pdfneedle Pdfneedle pdfneedle) Tj 0 -40 Td (1030 1030) Tj ET";
+        const string plain = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 405] /Resources << >> /Contents 8 0 R >>";
         string[] objects =
         [
             "<< /Type /Catalog /Pages 2 0 R >>",
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 240] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 6 0 R 7 0 R] /Count 3 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 405] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-            $"<< /Length {text.Length} >>\nstream\n{text}\nendstream"
+            $"<< /Length {text.Length} >>\nstream\n{text}\nendstream",
+            plain,
+            plain,
+            $"<< /Length {fill.Length} >>\nstream\n{fill}\nendstream"
         ];
         var pdf = new StringBuilder("%PDF-1.4\n");
         var offsets = new List<int>();

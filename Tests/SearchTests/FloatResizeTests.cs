@@ -9,6 +9,50 @@ public sealed class FloatResizeTests
     private static readonly FloatFrame Video = new(100, 200, 400, 225);
 
     [Theory]
+    [InlineData(18, 229, FloatEdge.BottomLeft)]
+    [InlineData(422, 229, FloatEdge.BottomRight)]
+    [InlineData(8, 8, FloatEdge.TopLeft)]
+    [InlineData(20, 6, FloatEdge.TopLeft)]
+    [InlineData(8, 21, FloatEdge.TopLeft)]
+    [InlineData(432, 8, FloatEdge.TopRight)]
+    [InlineData(420, 6, FloatEdge.TopRight)]
+    [InlineData(432, 21, FloatEdge.TopRight)]
+    [InlineData(5, 127, FloatEdge.Left)]
+    [InlineData(435, 127, FloatEdge.Right)]
+    [InlineData(220, 242, FloatEdge.Bottom)]
+    [InlineData(220, 5, FloatEdge.Top)]
+    [InlineData(20, 27, null)]
+    [InlineData(65, 27, null)]
+    [InlineData(415, 27, null)]
+    [InlineData(220, 127, null)]
+    [InlineData(-1, 237, null)]
+    public void ResizeHandlesLeaveRoomForControls(double x, double y, FloatEdge? expected)
+    {
+        Assert.Equal(expected, new FloatFrame(0, 0, 440, 247).PointerHandle(x, y));
+        Assert.Null(new FloatFrame(0, 0, 50, 40).PointerHandle(x, y));
+    }
+
+    [Fact]
+    public void DragLimitsAndResistanceApplyIndependentlyToEachEdge()
+    {
+        var area = new FloatFrame(0, 0, 1440, 875);
+        var frame = new FloatFrame(300, 200, 440, 247);
+        Assert.Equal(frame, frame.Kept(area));
+        Assert.Equal(frame with { X = 1000 }, (frame with { X = 1200 }).Kept(area));
+        Assert.Equal(frame with { X = 0 }, (frame with { X = -150 }).Kept(area));
+        Assert.Equal(frame with { Y = 628 }, (frame with { Y = 800 }).Kept(area));
+        Assert.Equal(frame with { Y = 0 }, (frame with { Y = -90 }).Kept(area));
+        Assert.Equal(frame with { X = 1000, Y = 0 }, (frame with { X = 2000, Y = -400 }).Kept(area));
+        Assert.Equal(new FloatFrame(0, 0, 1600, 1000), new FloatFrame(50, 50, 1600, 1000).Kept(area));
+        double Give(double pixels) => -(frame with { X = -pixels }).Stretched(area).X;
+        Assert.Equal(0, Give(0));
+        Assert.InRange(Give(10), 0.1, 9.9);
+        Assert.InRange(Give(100), Give(10), 28);
+        Assert.InRange(Give(10_000), Give(100), 28);
+        Assert.Equal(Give(100), (frame with { X = 1100 }).Stretched(area).X - 1000, 8);
+    }
+
+    [Theory]
     [InlineData(FloatEdge.Right, 80, 0, 100, 177.5)]
     [InlineData(FloatEdge.Left, -80, 0, 20, 177.5)]
     [InlineData(FloatEdge.Top, 0, -45, 60, 155)]

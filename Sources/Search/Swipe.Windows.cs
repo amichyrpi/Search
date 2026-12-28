@@ -63,9 +63,14 @@ internal sealed partial class TabPage
     {
         await core.AddScriptToExecuteOnDocumentCreatedAsync(SwipeScrollWatch.Replace("__SEARCH_SWIPE__", SwipeScriptName));
         core.NavigationStarting += (_, _) => CancelSwipe();
-        core.SourceChanged += (_, _) => CancelSwipe();
-        core.HistoryChanged += (_, _) => CancelSwipe();
+        core.SourceChanged += (_, _) => HistoryChanged();
+        core.HistoryChanged += (_, _) => HistoryChanged();
         control.IsVisibleChanged += (_, _) => { if (!control.IsVisible) CancelSwipe(); };
+
+        void HistoryChanged()
+        {
+            if (pageSwipe?.AwaitingCommit != currentNavigationId) CancelSwipe();
+        }
     }
 
     private void DetachSwipe()
@@ -91,12 +96,25 @@ internal sealed partial class TabPage
 
     private bool PickingSwipeHistory => pageSwipe?.PickingHistory == true;
 
+    private bool WaitingForNextPage => Loading && committedDocument.HasValue && committedDocument != currentNavigationId;
+
     internal SwipeAction SwipeDestination(bool back) => Core != null
-        ? Swipe.Destination(back, HasHistory(true), HasHistory(false), owner.CanSwipeClose(this))
+        ? Swipe.Destination(back, WaitingForNextPage || HasHistory(true), HasHistory(false), owner.CanSwipeClose(this))
         : SwipeAction.None;
 
-    internal void CommitSwipe(bool back)
+    internal void CommitSwipe(bool back, ModifierKeys modifiers = ModifierKeys.None)
     {
+        if (modifiers.HasFlag(ModifierKeys.Control))
+        {
+            _ = owner.OpenHistoryStep(this, back, modifiers);
+            return;
+        }
+        if (back && WaitingForNextPage)
+        {
+            // The currently displayed document is already the destination.
+            Core?.Stop();
+            return;
+        }
         switch (SwipeDestination(back))
         {
             case SwipeAction.Back: case SwipeAction.Forward: _ = owner.StepPage(back, this); break;
@@ -135,11 +153,13 @@ internal sealed partial class TabPage
             var result = await core.ExecuteScriptAsync($"window.{SwipeScriptName}?.(...{point})")
                 .WaitAsync(TimeSpan.FromMilliseconds(180));
             // A document that cannot be checked may have an embedded scroll surface.
-            return Core != core || result != "false";
+            return Core != core || result != "false" && !(back && WaitingForNextPage && result == "null");
         }
         catch (Exception error) when (error is TimeoutException or InvalidOperationException or COMException)
         {
-            return true;
+            // WebView2 can defer the script until the next document commits.
+            // A Back swipe may still stop this provisional load, never step past it.
+            return Core != core || !back || !WaitingForNextPage;
         }
     }
 
@@ -192,6 +212,7 @@ internal sealed partial class TabPage
         private SwipeAction shownAction;
         private int shownPick = -1;
         private int armVersion;
+        internal ulong? AwaitingCommit { get; private set; }
 
         // The native source starts gestures only on the active window and cancels on deactivation.
         private bool Current => page.pageSwipe == this && page.Core == core && page.control.IsVisible;
@@ -234,7 +255,8 @@ internal sealed partial class TabPage
                 shownArmed = pull.Armed;
                 armVersion++;
                 StopHold();
-                if (pull.Armed && history.Length == 0 && action != SwipeAction.CloseTab && page.app.Prefs.HoldsSwipeHistory)
+                if (pull.Armed && history.Length == 0 && action != SwipeAction.CloseTab && page.app.Prefs.HoldsSwipeHistory &&
+                    !page.WaitingForNextPage)
                 {
                     hold = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Swipe.HoldMilliseconds) };
                     hold.Tick += OpenHistory;
@@ -280,16 +302,31 @@ internal sealed partial class TabPage
             if (!Current || pull.Back is not bool back || !pull.Commits(Environment.TickCount64)) { Cancel(); return; }
             ended = true;
             StopHold();
+            var modifiers = Keyboard.Modifiers;
             var picked = PickingHistory ? history[pull.Picked] : null;
             if (picked == null)
             {
+                if (back && page.WaitingForNextPage) AwaitingCommit = page.currentNavigationId;
                 // Chromium can dispatch a wheel event or its scroll after lift.
                 await Task.Delay(48);
-                if (!Current || await page.SwipePageClaimed(point, back, started) || !Current) { Cancel(); return; }
+                if (!Current) { Cancel(); return; }
+                // Only the document that received the wheel can claim it. If the
+                // response arrives during the probe, discard the new page's answer.
+                bool Committed() => AwaitingCommit is ulong id && page.committedDocument == id;
+                if (!Committed() && await page.SwipePageClaimed(point, back, started) && !Committed() || !Current)
+                {
+                    Cancel();
+                    return;
+                }
+                // A response can arrive while Chromium checks for scrolling. Stop only
+                // the captured load, or step back once if that same load committed.
+                if (AwaitingCommit is ulong pending && (pending != page.currentNavigationId ||
+                    !page.WaitingForNextPage && page.committedDocument != pending)) { Cancel(); return; }
                 if (shownArmed != true && pull.Armed) Tap(true);
             }
             Cancel();
-            if (picked == null) page.CommitSwipe(back);
+            if (picked == null) page.CommitSwipe(back, modifiers);
+            else if (modifiers.HasFlag(ModifierKeys.Control)) await page.owner.OpenHistoryStep(page, back, modifiers, picked);
             else await page.GoToSwipeHistory(picked);
         }
 

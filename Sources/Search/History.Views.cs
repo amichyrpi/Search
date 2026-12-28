@@ -122,18 +122,7 @@ internal sealed partial class BrowserWindow
             historyTabs.Remove(tab);
         }
         var panel = SidePanel();
-        panel.Margin = new Thickness(0, 35, 0, 0);
-        var header = new DockPanel { Margin = new Thickness(22, 18, 22, 14) };
-        var close = Design.Button(Symbols.Draw("xmark", "Muted", 11), "Close history", () => CloseTab(tab, single: true));
-        close.MinHeight = close.Width = 22;
-        close.Padding = new Thickness(0);
-        DockPanel.SetDock(close, Dock.Right);
-        header.Children.Add(close);
-        var title = Design.Text("History", "Ink", 17);
-        title.FontWeight = FontWeights.SemiBold;
-        header.Children.Add(title);
-        DockPanel.SetDock(header, Dock.Top);
-        panel.Children.Add(header);
+        Design.LibraryHeader(panel, "History");
         ShowHistoryPanel(panel);
 
         var page = new Grid();
@@ -546,7 +535,7 @@ internal sealed partial class BrowserWindow
             if (clearing) return false;
             if (key == Key.A && modifiers == ModifierKeys.Control && order.Length > 0) SelectAll();
             else if (!selection.Picking) return false;
-            else if (key is Key.Delete or Key.Back) Remove(selection.Picked);
+            else if (key is Key.Delete or Key.Back && modifiers == ModifierKeys.None) Remove(selection.Picked);
             else if (key == Key.Escape) Cancel();
             else return false;
             return true;

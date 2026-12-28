@@ -1,3 +1,11 @@
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
+using System.Windows.Input;
+
 namespace Search.Windows;
 
 internal static partial class SmokeTest
@@ -7,11 +15,23 @@ internal static partial class SmokeTest
         if (!app.IsTest || !new Uri(origin).IsLoopback)
             throw new InvalidOperationException("Web typing tests require a loopback test profile.");
 
-        var saved = app.Prefs.Autocorrect;
-        var window = app.OpenWindow(new WindowSession { Width = 1040, Height = 730 });
+        var saved = (app.Prefs.Autocorrect, app.Prefs.InlinePredictions);
+        var window = app.OpenWindow(new WindowSession { Width = 1040, Height = 730 }, show: false);
+        window.ShowActivated = window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        var native = Design.Entry("Find on page", "keep this text");
+        var password = Design.Entry("Password");
+        password.InputScope = new InputScope { Names = { new InputScopeName(InputScopeNameValue.Password) } };
         try
         {
-            await SetAutocorrect(true);
+            window.Show();
+            app.Prefs.InlinePredictions = null;
+            app.Prefs.Autocorrect = true;
+            await app.ApplyWebTypingPreference().WaitAsync(token);
+            Check(MenuChoice("Correct Spelling Automatically").IsChecked && MenuChoice("Show Inline Predictions").IsChecked &&
+                native.InputScope == null && app.Prefs.InlinePredictions == null,
+                "The menu leaves default writing policy untouched until the user chooses.");
             var page = window.GetPage(window.OpenTab(origin + "/typing"));
             await WaitFor(page, "/typing", token);
             Check(await page.Execute("'autocorrect' in HTMLElement.prototype") == "true",
@@ -45,6 +65,7 @@ internal static partial class SmokeTest
                 ['sensitive', 'url', 'static'].every(id => typingHint(id) === null) &&
                 frameArea().autocorrect === false && shadowArea().autocorrect === false
                 """, "Turning autocorrect off updates eligible fields, a loaded iframe and a focused shadow editor.", token);
+            await TypeInPage(page);
 
             await page.Execute("""
                 document.getElementById('explicit').setAttribute('autocorrect', 'off');
@@ -65,24 +86,180 @@ internal static partial class SmokeTest
                 document.getElementById('implicit').value === 'test text'
                 """, "Allowing autocorrect restores page hints and keeps the existing document and field contents.", token);
 
+            Check(await page.Execute("'writingSuggestions' in HTMLElement.prototype") == "true",
+                "The smoke runtime needs WebView2 support for native writing suggestions.");
+            await page.Execute("""
+                document.body.insertAdjacentHTML('beforeend', `
+                    <input id="plain"><textarea id="notes" writingsuggestions="TRUE"></textarea>
+                    <div id="editable" contenteditable="true"></div>
+                    <input id="off" writingsuggestions="false">
+                    <div writingsuggestions="false"><textarea id="inherits"></textarea></div>
+                    <div id="policy" writingsuggestions="false"><textarea id="nested"></textarea></div>
+                    <input id="username" autocomplete="username"><input id="otp" autocomplete="one-time-code">
+                    <input id="payment" autocomplete="cc-number"><input id="digits" inputmode="numeric">
+                    <input id="read" readonly><textarea id="disabled" disabled></textarea>
+                    <input id="private" autocomplete="off"><input id="spelling" spellcheck="false">
+                    <form id="changing"><input id="account"></form>`);
+                globalThis.suggestionHint = id => document.getElementById(id).getAttribute('writingsuggestions');
+                globalThis.noSuggestionHint = id => suggestionHint(id) === null;
+                """);
+            Check(await page.Execute("""
+                noSuggestionHint('plain') && suggestionHint('notes') === 'TRUE' &&
+                document.getElementById('plain').writingSuggestions === 'true'
+                """) == "true", "The default preference does not touch the native suggestion policy.");
+
+            await SetPredictions(page, false, viaMenu: true);
+            await WaitForDocumentCheck(page, """
+                ['plain', 'notes', 'editable', 'dynamic', 'account'].every(id =>
+                    document.getElementById(id).writingSuggestions === 'false' && typingHint(id) === null) &&
+                shadowArea().writingSuggestions === 'false' && frameArea().writingSuggestions === 'false' &&
+                ['implicit', 'explicit', 'sensitive', 'url', 'username', 'otp', 'payment', 'digits', 'read',
+                  'disabled', 'private', 'spelling', 'inherits', 'nested', 'static'].every(noSuggestionHint)
+                """, "Suppression covers ordinary editors, frames and shadow roots while skipping sensitive or opted-out fields.", token);
+            await page.Execute("""
+                document.getElementById('policy').removeAttribute('writingsuggestions');
+                document.getElementById('plain').type = 'password';
+                document.getElementById('changing').insertAdjacentHTML('beforeend', '<input type="password">');
+                document.getElementById('dynamic').setAttribute('writingsuggestions', 'false');
+                globalThis.detachedNotes = document.getElementById('editable');
+                detachedNotes.remove();
+                document.body.insertAdjacentHTML('beforeend', '<textarea id="later"></textarea>');
+                """);
+            await WaitForDocumentCheck(page, """
+                noSuggestionHint('plain') && noSuggestionHint('account') && suggestionHint('nested') === 'false' &&
+                !detachedNotes.hasAttribute('writingsuggestions') && suggestionHint('later') === 'false'
+                """, "The preference follows field eligibility and releases removed editors.", token);
+
             await SetAutocorrect(false);
+            await SetPredictions(page, true);
+            await WaitForDocumentCheck(page, """
+                suggestionHint('notes') === 'TRUE' && noSuggestionHint('later') && typingHint('later') === 'off' &&
+                suggestionHint('dynamic') === 'false' && suggestionHint('off') === 'false' &&
+                noSuggestionHint('nested') && noSuggestionHint('inherits') && document.getElementById('inherits').writingSuggestions === 'false' &&
+                frameArea().writingSuggestions === 'true' && shadowArea().writingSuggestions === 'true'
+                """, "Allowing predictions preserves page choices and leaves the autocorrect override in place.", token);
+
+            await SetPredictions(page, false);
+            await WaitForDocumentCheck(page, "suggestionHint('later') === 'false'",
+                "The Settings change reaches the loaded page before navigation.", token);
             page.Navigate(new Uri(origin + "/typing-next"));
             await WaitFor(page, "/typing-next", token);
             await page.Execute("document.body.insertAdjacentHTML('beforeend', '<textarea id=next></textarea>')");
-            await WaitForDocumentCheck(page, "document.getElementById('next').autocorrect === false",
-                "The preference also applies to newly navigated documents.", token);
+            await WaitForDocumentCheck(page, """
+                document.getElementById('next').autocorrect === false &&
+                document.getElementById('next').writingSuggestions === 'false'
+                """, "Both preferences also apply to newly navigated documents.", token);
         }
         finally
         {
             if (!window.IsClosed) window.CloseRequested();
-            app.Prefs.Autocorrect = saved;
+            (app.Prefs.Autocorrect, app.Prefs.InlinePredictions) = saved;
+            app.PreferencesChanged();
             await app.ApplyWebTypingPreference();
         }
 
-        Task SetAutocorrect(bool allow)
+        MenuItem MenuChoice(string label)
         {
-            app.Prefs.Autocorrect = allow;
-            return app.ApplyWebTypingPreference().WaitAsync(token);
+            var group = window.BuildMainMenu(window).Items.OfType<MenuItem>()
+                .Single(item => item.Header as string == "Spelling and Grammar");
+            var choice = group.Items.OfType<MenuItem>().Single(item => item.Header as string == label);
+            Check(choice.IsCheckable && choice.IsEnabled, label + " must be a checkable command.");
+            return choice;
+        }
+
+        async Task SetPredictions(TabPage page, bool allow, bool viaMenu = false)
+        {
+            window.ShowSettingsCategory("Browsing");
+            await Idle(window, token);
+            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            var search = VisualChildren(settings).OfType<TextBox>().Single(box =>
+                AutomationProperties.GetName(box) == "Find a setting");
+            if (viaMenu)
+                Check(search.Text.Length == 0 && !VisualChildren(settings).OfType<CheckBox>().Any(box =>
+                    AutomationProperties.GetName(box) is "Show inline predictions" or "Correct spelling as you type"),
+                    "Typing options belong to the menu and Settings search, outside the ordinary Browsing list.");
+            search.Text = "spelling";
+            await WaitForSettingsSearch(window, settings, search.Text, token);
+            if (viaMenu)
+            {
+                var spell = VisualChildren(settings).OfType<CheckBox>().Single(box =>
+                    AutomationProperties.GetName(box) == "Correct spelling as you type");
+                var command = MenuChoice("Correct Spelling Automatically");
+                var provider = (IToggleProvider)new CheckBoxAutomationPeer(spell);
+                provider.Toggle();
+                await WaitForDocumentCheck(page, "typingHint('notes') === 'off' && noSuggestionHint('editable')",
+                    "Autocorrect in Settings reaches the background page without changing predictions.", token);
+                Check(!command.IsChecked && !app.Prefs.Autocorrect && app.Prefs.InlinePredictions == null,
+                    "Settings updates the autocorrect command without creating a prediction override.");
+                await SetAutocorrect(true);
+                Check(spell.IsChecked == true, "The menu updates an already open Settings result.");
+                await WaitForDocumentCheck(page, "typingHint('notes') === null",
+                    "The autocorrect command restores the background page.", token);
+            }
+            var toggle = VisualChildren(settings).OfType<CheckBox>().Single(box =>
+                AutomationProperties.GetName(box) == "Show inline predictions");
+            var menu = MenuChoice("Show Inline Predictions");
+            Check(toggle.IsEnabled && toggle.IsChecked == !allow && menu.IsChecked == !allow,
+                "Settings and the menu reflect the current prediction policy.");
+            var correction = app.Prefs.Autocorrect;
+            if (viaMenu) ((IInvokeProvider)new MenuItemAutomationPeer(menu)).Invoke();
+            else ((IToggleProvider)new CheckBoxAutomationPeer(toggle)).Toggle();
+            await Idle(window, token);
+            Check(toggle.IsChecked == allow && menu.IsChecked == allow &&
+                app.Prefs.InlinePredictions == allow && app.Prefs.Autocorrect == correction,
+                "The menu and Settings update together without changing autocorrect.");
+            foreach (var field in new[] { native, search, Design.Entry("New field") })
+                Check(allow ? field.InputScope == null :
+                    field.InputScope?.Names[0] is InputScopeName name && (int)name.NameValue == 52,
+                    "Existing and new Search fields follow the prediction choice.");
+            Check(native.Text == "keep this text" && password.InputScope.Names[0] is InputScopeName secret &&
+                secret.NameValue == InputScopeNameValue.Password, "Typing preferences preserve text and password scopes.");
+            window.Select(page.Tab, focus: false);
+            await Idle(window, token);
+        }
+
+        async Task SetAutocorrect(bool allow)
+        {
+            var menu = MenuChoice("Correct Spelling Automatically");
+            Check(menu.IsChecked == !allow, "The autocorrect command reflects the current policy.");
+            var predictions = app.Prefs.InlinePredictions;
+            ((IInvokeProvider)new MenuItemAutomationPeer(menu)).Invoke();
+            await Idle(window, token);
+            Check(menu.IsChecked == allow && app.Prefs.Autocorrect == allow && app.Prefs.InlinePredictions == predictions,
+                "The autocorrect menu item changes only autocorrect.");
+        }
+
+        async Task TypeInPage(TabPage page)
+        {
+            var core = page.Core!;
+            // Direct input to this loopback renderer only, even when Search is off screen.
+            await core.CallDevToolsProtocolMethodAsync("Emulation.setFocusEmulationEnabled", """{"enabled":true}""");
+            try
+            {
+                foreach (var id in new[] { "explicit", "editor" })
+                {
+                    await page.Execute($$"""
+                        globalThis.targetEditor = document.getElementById('{{id}}');
+                        targetEditor.textContent = '';
+                        targetEditor.focus();
+                        globalThis.typed = 0;
+                        targetEditor.addEventListener('input', e => { if (e.isTrusted) ++typed; });
+                        """);
+                    const string text = "teh adress ";
+                    foreach (var ch in text)
+                        await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", JsonSerializer.Serialize(
+                            new { type = "char", text = ch.ToString() })).WaitAsync(token);
+                    await WaitForDocumentCheck(page, $$"""
+                        document.activeElement === targetEditor && !targetEditor.autocorrect &&
+                        typed === {{text.Length}} &&
+                        (targetEditor.value ?? targetEditor.textContent).replaceAll('\u00a0', ' ') === '{{text}}'
+                        """, $"The {id} editor should retain the typed misspelling and space.", token);
+                }
+            }
+            finally
+            {
+                await core.CallDevToolsProtocolMethodAsync("Emulation.setFocusEmulationEnabled", """{"enabled":false}""");
+            }
         }
     }
 }

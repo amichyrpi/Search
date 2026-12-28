@@ -29,7 +29,7 @@ internal sealed partial class BrowserWindow
         var state = updates.State;
         var ready = state.Stage == UpdateStage.Ready;
         string title = ready ? "Update ready" : "Update available";
-        string action = ready ? "Restart" : "Install";
+        string action = ready ? updates.ReadyAction : updates.UsesGitHub ? "Download" : "Install";
         // An open context menu can outlive its offer. Never act on a different build.
         void Act()
         {

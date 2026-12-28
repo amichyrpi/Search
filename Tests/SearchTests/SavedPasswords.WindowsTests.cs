@@ -28,6 +28,20 @@ internal static partial class SmokeTest
         var confirmation = "";
         var export = Path.Combine(data, "synthetic-passwords.csv");
         TaskCompletionSource<bool>? pending = null;
+        // The narrow match mode is mandatory on Windows. Do not expand
+        // origin-scoped password choices to sibling subdomains.
+        var fixture = "match-" + Guid.NewGuid().ToString("N");
+        var admin = Site(fixture, "https://admin.vault-test.example");
+        var qa = Site(fixture, "https://admin-qa.vault-test.example");
+        var elsewhere = Site(fixture, "https://accounts.vault-test.example");
+        try
+        {
+            Check(store.Save(admin, new("ada", "admin-fixture")) == SavedPasswordWriteResult.Saved &&
+                store.Save(qa, new("ada", "qa-fixture")) == SavedPasswordWriteResult.Saved &&
+                store.List(admin).Single().Site == admin && store.List(qa).Single().Site == qa &&
+                store.List(elsewhere).Count == 0, "Sibling account names stay separate under exact host matching.");
+        }
+        finally { store.Clear(fixture); }
         var alpha = Site(profile, "https://alpha.example");
         var beta = Site(profile, "https://beta.example:444");
         var legacy = Site(profile, "https://legacy.example");
@@ -47,7 +61,7 @@ internal static partial class SmokeTest
                 store.Save(alpha, new("sample-alpha", "duplicate-fixture")) == SavedPasswordWriteResult.Duplicate,
                 "Adding a second account at one origin preserves the first and rejects duplicate usernames.");
             store.Save(other, new("separate-profile", "other-secret-fixture"));
-            WriteLegacyFixture(legacy, new("sample-legacy", "legacy-secret-fixture"), indexed: false);
+            var legacyPath = WriteLegacyFixture(legacy, new("sample-legacy", "legacy-secret-fixture"), indexed: false);
             WriteLegacyFixture(beta, new("sample-beta", "beta-secret-fixture"), indexed: true);
             var reopened = new WindowsSavedLoginStore(data, protection.Protect, protection.Unprotect);
             var entries = reopened.List(profile, out var unlisted);
@@ -58,8 +72,16 @@ internal static partial class SmokeTest
             var raw = reopened.List(legacy).Single();
             Check(raw.UserName is null && protection.SecretReads == 0 &&
                 store.Save(legacy, new("new-legacy-site-account", "coexisting-fixture")) == SavedPasswordWriteResult.Saved &&
-                reopened.List(legacy).Count == 2 && reopened.Read(raw)?.UserName == "sample-legacy" &&
-                reopened.List(profile, out unlisted).Count == 5 && unlisted == 0 &&
+                reopened.List(legacy).Count == 2,
+                "A new account coexists with the unindexed account without reading its secret.");
+            using (File.Open(legacyPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Check(reopened.Read(raw)?.UserName == "sample-legacy" && reopened.Contains(raw) &&
+                    reopened.List(profile, out unlisted).Count == 4 && unlisted == 1,
+                    "A temporary sharing conflict preserves the original and never exposes a partially indexed entry.");
+            }
+            Check(reopened.Read(raw)?.UserName == "sample-legacy", "The same selection remains readable after the file is released.");
+            Check(reopened.List(profile, out unlisted).Count == 5 && unlisted == 0 &&
                 reopened.List(legacy).Single(row => row.UserName == "sample-legacy").Revision == raw.Revision,
                 "Opening an unindexed legacy account preserves its choice and indexes it beside a newer login.");
             var old = entries.Single(row => row.Site == beta);
@@ -209,6 +231,30 @@ internal static partial class SmokeTest
             Click(view, "Remove all saved passwords");
             Check(list.Items.Count == 0 && store.List(other).Count == 1, "Remove all clears the shown profile and preserves other profiles.");
 
+            // Exercise the same export through General, without discovering real browser data.
+            window.TestBrowserImportSources = () => [];
+            window.ShowSettingsCategory("General");
+            await Idle(window, token);
+            var bring = VisualChildren(window).OfType<Button>().Single(item => AutomationProperties.GetAutomationId(item) == "general.import");
+            _ = window.Dispatcher.BeginInvoke(() => bring.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            Window? dialog;
+            while ((dialog = app.Windows.OfType<Window>().FirstOrDefault(candidate => candidate.Owner == window &&
+                candidate.Title == "Bring things over")) == null) await Task.Delay(20, timeout.Token);
+            try
+            {
+                var csvButton = Control<Button>(dialog, "Passwords CSV…");
+                while (!csvButton.IsEnabled) await Task.Delay(20, timeout.Token);
+                csvButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                while (store.List(imported).Count == 0) await Task.Delay(20, timeout.Token);
+                Check(window.Library.LastImport("Passwords CSV") is { Passwords: > 0 } &&
+                    window.Active?.Url == Address.Passwords && store.List(other).Count == 1 &&
+                    store.Read(store.List(imported).Single())?.UserName == "example,name",
+                    "General sends a selected passwords CSV to this profile's password manager.");
+            }
+            finally { if (dialog.IsVisible) dialog.Close(); }
+
             void Select(string account) => list.SelectedItem = list.Items.Cast<SavedPasswordEntry>().Single(row => row.UserName == account);
         }
         finally
@@ -223,7 +269,7 @@ internal static partial class SmokeTest
         static bool VisibleText(DependencyObject root, string text) => VisualChildren(root).OfType<TextBlock>()
             .Any(item => item.IsVisible && item.Text == text);
 
-        void WriteLegacyFixture(SavedLoginSite site, SavedLogin login, bool indexed)
+        string WriteLegacyFixture(SavedLoginSite site, SavedLogin login, bool indexed)
         {
             var scope = Encoding.UTF8.GetBytes("Search Saved Login v1\n" + profile + "\n" + site.Origin);
             var folder = Path.Combine(data, "SavedLogins", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profile))));
@@ -238,6 +284,7 @@ internal static partial class SmokeTest
                 file.Write(protectedMetadata);
             }
             file.Write(protection.Protect(JsonSerializer.SerializeToUtf8Bytes(login), scope));
+            return Path.Combine(folder, filename);
         }
     }
 

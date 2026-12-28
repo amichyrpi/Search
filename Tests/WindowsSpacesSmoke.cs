@@ -443,6 +443,32 @@ internal static partial class SmokeTest
             var neighbor = (Button)row.Children[2];
             var start = Center(held);
             Check(held.Content is Ellipse, "The space to drag starts as a dot.");
+            var savedHints = (prefs.ShowsTabShortcuts, prefs.SpacesOnControl);
+            try
+            {
+                prefs.ShowsTabShortcuts = prefs.SpacesOnControl = true;
+                var layer = AdornerLayer.GetAdornerLayer(held)!;
+                Check(layer.GetAdorners(held) == null, "A resting space button has no number badge.");
+                window.UpdateHints(ModifierKeys.Control);
+                await Layout();
+                var digit = (TextBlock)held.Content;
+                var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(48, 48, 96, 96, PixelFormats.Pbgra32);
+                var sample = new DrawingVisual();
+                using (var context = sample.RenderOpen())
+                    context.DrawRectangle(new VisualBrush(digit), null, new Rect(digit.RenderSize));
+                bitmap.Render(sample);
+                var pixels = new int[48 * 48];
+                bitmap.CopyPixels(pixels, 48 * 4, 0);
+                Check(digit.Text == "2" && pixels.Count(pixel => pixel != 0) > 5,
+                    $"The second space paints a visible 2 while Control is held. Text={digit.Text}, size={digit.RenderSize}, pixels={pixels.Count(pixel => pixel != 0)}");
+                window.UpdateHints(ModifierKeys.None);
+                await Layout();
+                Check(layer.GetAdorners(held) == null && held.Content is Ellipse, "Release restores the resting dot.");
+            }
+            finally
+            {
+                (prefs.ShowsTabShortcuts, prefs.SpacesOnControl) = savedHints;
+            }
             Send(held, Mouse.PreviewMouseDownEvent, start);
             Check(!Send(held, Mouse.PreviewMouseMoveEvent, start + new Vector(2, 0)).Handled && Name(row) == null &&
                 !Send(held, Mouse.PreviewMouseUpEvent, start + new Vector(2, 0)).Handled, "A small movement stays a normal click.");
@@ -490,31 +516,38 @@ internal static partial class SmokeTest
                     .SequenceEqual([spaces[0].Name, spaces[2].Name, spaces[1].Name, spaces[3].Name]),
                 "A valid drop updates the space order and the switcher while keeping the current space.");
 
-            prefs.Sidebar = SidebarState.Icons;
-            prefs.SidebarOnRight = true;
-            prefs.InstantMotion = false;
-            window.RefreshPreferences();
-            await Layout();
-            row = Row();
-            held = (Button)row.Children[2];
-            neighbor = (Button)row.Children[1];
-            start = Center(held);
-            across = Center(neighbor) - new Vector(0, 1);
-            Send(held, Mouse.PreviewMouseDownEvent, start);
-            Send(held, Mouse.PreviewMouseMoveEvent, across);
-            Check(Math.Abs(Offset(held).Y - (across.Y - start.Y)) < .1 && !Offset(held).HasAnimatedProperties &&
-                Offset(neighbor).HasAnimatedProperties == SystemParameters.ClientAreaAnimation,
-                "A vertical drag moves the held button directly and animates the neighbors when the system allows it.");
-            await Layout();
-            label = Name(row);
-            Check(label != null && VisualChildren(label).OfType<TextBlock>().Single().TranslatePoint(new Point(), row).X < 0,
-                "The right icon column shows the held name on the page side of the strip.");
-            Send(held, Mouse.PreviewMouseUpEvent, across + new Vector(44, 0));
-            Check(Offset(held).HasAnimatedProperties == SystemParameters.ClientAreaAnimation,
-                "The released button animates back when the system allows it.");
-            await Task.Delay(500, token);
-            Check(Offset(held).Y == 0 && Offset(neighbor).Y == 0 && Name(row) == null && window.SpaceRows[2] == spaces[1],
-                "The vertical cancellation finishes with the original order and clears its label.");
+            foreach (var right in new[] { true, false })
+            {
+                prefs.Sidebar = SidebarState.Icons;
+                prefs.SidebarOnRight = right;
+                prefs.InstantMotion = false;
+                window.RefreshPreferences();
+                await Layout();
+                row = Row();
+                held = (Button)row.Children[2];
+                neighbor = (Button)row.Children[1];
+                start = Center(held);
+                across = Center(neighbor) - new Vector(0, 1);
+                Send(held, Mouse.PreviewMouseDownEvent, start);
+                Send(held, Mouse.PreviewMouseMoveEvent, across);
+                Check(Math.Abs(Offset(held).Y - (across.Y - start.Y)) < .1 && !Offset(held).HasAnimatedProperties &&
+                    Offset(neighbor).HasAnimatedProperties == SystemParameters.ClientAreaAnimation,
+                    "A vertical drag moves the held button directly and animates the neighbors when the system allows it.");
+                await Layout();
+                label = Name(row);
+                var badge = VisualChildren(label!).OfType<Border>().Single();
+                var center = held.TranslatePoint(new Point(held.ActualWidth / 2, 0), window).X;
+                var left = badge.TranslatePoint(new Point(), window).X;
+                Check(badge.ActualWidth > Design.IconColumn && left >= 0 && left + badge.ActualWidth <= window.ActualWidth &&
+                    (right ? left + badge.ActualWidth <= center - Design.IconColumn / 2 : left >= center + Design.IconColumn / 2),
+                    "The carried name clears the entire icon strip on either side and stays inside the window.");
+                Send(held, Mouse.PreviewMouseUpEvent, across + new Vector(44, 0));
+                Check(Offset(held).HasAnimatedProperties == SystemParameters.ClientAreaAnimation,
+                    "The released button animates back when the system allows it.");
+                await Task.Delay(500, token);
+                Check(Offset(held).Y == 0 && Offset(neighbor).Y == 0 && Name(row) == null && window.SpaceRows[2] == spaces[1],
+                    "The vertical cancellation finishes with the original order and clears its label.");
+            }
         }
         finally
         {
@@ -651,6 +684,18 @@ internal static partial class SmokeTest
             await Layout();
             Check(Find<StackPanel>("NewSpaceCard") == null && window.SpaceRows.Count == 11,
                 "Cancel closes the sidebar card without adding a space.");
+            var initial = window.ActiveProfileSpace;
+            foreach (var destination in new[] { initial, spaces.First(item => item != initial) })
+            {
+                Find<Button>("NewSpaceButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Layout();
+                Find<TextBox>("NewSpaceName")!.Text = "Unfinished";
+                window.ChangeSpace(destination);
+                await Layout();
+                Check(window.ActiveProfileSpace == destination && Find<StackPanel>("NewSpaceCard") == null &&
+                    window.SpaceRows.Count == 11, "Selecting a space discards the unfinished creation card, even on reselection.");
+            }
+            window.ChangeSpace(initial);
             window.CloseSettings();
             await Layout();
 

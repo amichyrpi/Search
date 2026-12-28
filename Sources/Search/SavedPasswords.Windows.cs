@@ -12,6 +12,12 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
+    internal void RecordPasswordImport(int added)
+    {
+        Library.NoteImport("Passwords CSV", passwords: added);
+        app.Dirty();
+    }
+
     private readonly ConditionalWeakTable<Tab, SavedPasswordsView> passwordViews = new();
     internal SavedPasswordsAccess? PasswordsForSmoke { get; set; }
 
@@ -297,6 +303,7 @@ internal sealed class SavedPasswordsView : Grid
         var query = search.Text.Trim();
         shown = entries.Where(entry => siteFilter is { } target ? entry.Site == target :
             entry.Site.Origin.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            entry.Site.Http?.Realm?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
             entry.UserName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
             .OrderBy(entry => entry.Site.Origin, StringComparer.OrdinalIgnoreCase)
             .ThenBy(entry => entry.UserName, StringComparer.OrdinalIgnoreCase)
@@ -375,7 +382,7 @@ internal sealed class SavedPasswordsView : Grid
         {
             var login = new SavedLogin(editing is null ? account.Text.Trim() : account.Text, secret.Password);
             if (!login.IsValid) { Announce("Enter a valid username and password."); return; }
-            switch (access.Store.Save(target, login, editing))
+            switch (access.Store.Save(editing?.Site ?? target, login, editing))
             {
                 case SavedPasswordWriteResult.Duplicate:
                     Announce("This site already has a saved login with that username.");
@@ -425,7 +432,7 @@ internal sealed class SavedPasswordsView : Grid
         });
     }
 
-    private async Task Import()
+    internal async Task Import()
     {
         if (!Current() || busy) return;
         Conceal();
@@ -457,6 +464,7 @@ internal sealed class SavedPasswordsView : Grid
         {
             if (added > 0)
             {
+                owner.RecordPasswordImport(added);
                 access.Proof.Invalidate();
                 Refresh();
             }

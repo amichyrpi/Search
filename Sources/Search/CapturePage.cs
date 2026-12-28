@@ -173,22 +173,33 @@ internal sealed partial class BrowserWindow
     internal static ClipboardContentOptions CaptureOptions(bool isPrivate) =>
         new() { IsAllowedInHistory = !isPrivate, IsRoamable = false };
 
+    internal static async Task<DataPackage> CapturePackage(byte[] png, InMemoryRandomAccessStream input)
+    {
+        // RandomAccessStreamReference clones its input. The managed stream
+        // adapter cannot clone, so keep the PNG in a native random-access stream.
+        using (var writer = new DataWriter(input))
+        {
+            writer.WriteBytes(png);
+            await writer.StoreAsync();
+            writer.DetachStream();
+        }
+        input.Seek(0);
+        var image = RandomAccessStreamReference.CreateFromStream(input);
+        var package = new DataPackage();
+        package.SetBitmap(image);
+        // Consumers of the registered PNG format can recover the original encoded
+        // pixels and resolution without going through a device-dependent bitmap.
+        package.SetData("PNG", image);
+        return package;
+    }
+
     internal static async Task<bool> CopyCapture(byte[] png, bool isPrivate, bool useSystemClipboard)
     {
         try
         {
-            // RandomAccessStreamReference clones its input. The managed stream
-            // adapter cannot clone, so keep the PNG in a native random-access stream.
+            // Both stream references can be read lazily through Flush.
             using var input = new InMemoryRandomAccessStream();
-            using (var writer = new DataWriter(input))
-            {
-                writer.WriteBytes(png);
-                await writer.StoreAsync();
-                writer.DetachStream();
-            }
-            input.Seek(0);
-            var package = new DataPackage();
-            package.SetBitmap(RandomAccessStreamReference.CreateFromStream(input));
+            var package = await CapturePackage(png, input);
             if (useSystemClipboard)
             {
                 if (!SystemClipboard.SetContentWithOptions(package, CaptureOptions(isPrivate))) return false;

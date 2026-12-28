@@ -59,13 +59,11 @@ public sealed partial class Browser
         var list = TabKeyOrder().Where(tab => tab.SharedPinUrl == null && !hidden.Contains(tab.Id)).ToArray();
         var targets = list.Where(tab => tab.IsPin && prefs.CountsForTabKeys(tab))
             .Select(tab => new NumberTarget(tab.Id, tab)).ToList();
-        var groups = Space.Groups.Where(group => !group.PinFolder).DistinctBy(group => group.Id).ToArray();
-        var ids = groups.Select(group => group.Id).ToHashSet();
-        var grouped = list.Where(tab => !tab.IsPin && tab.GroupId.HasValue && ids.Contains(tab.GroupId.Value))
+        var grouped = list.Where(tab => !tab.IsPin && tab.GroupId.HasValue)
             .ToLookup(tab => tab.GroupId!.Value);
         bool HoldsPage(Tab tab) => Space.Panes.Contains(tab.Id) ||
             !tab.PutDown && !tab.Waiting && asleep?.Invoke(tab) != true;
-        foreach (var group in groups)
+        foreach (var group in VisibleTabGroups)
         {
             var members = grouped[group.Id];
             if (!group.Collapsed)
@@ -76,8 +74,7 @@ public sealed partial class Browser
                 targets.Add(new(group.Id, current, true));
             }
         }
-        targets.AddRange(list.Where(tab => !tab.IsPin && (!tab.GroupId.HasValue || !ids.Contains(tab.GroupId.Value)))
-            .Select(tab => new NumberTarget(tab.Id, tab)));
+        targets.AddRange(LooseRow.Select(tab => new NumberTarget(tab.Id, tab)));
         return targets;
     }
 

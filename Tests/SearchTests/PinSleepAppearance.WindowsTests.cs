@@ -1,4 +1,5 @@
 using System.Windows.Automation;
+using System.Windows.Media.Imaging;
 
 namespace Search.Windows;
 
@@ -11,12 +12,12 @@ internal static partial class SmokeTest
         var previous = (prefs.Layout, prefs.Sidebar, prefs.Narrowed, prefs.ListPins, prefs.ListedPinTiles,
             prefs.PinColours, prefs.DimSleepingTabs, prefs.DimWaitingPins, prefs.RingsKeptAwakeTabs,
             prefs.KeepsSitesAwake, prefs.AwakeSites, prefs.SiteNotifications, prefs.InstantMotion, prefs.SiteIcons,
-            prefs.FoldToIcons, prefs.FoldStaysPut, prefs.HideSidebarUntilHover, prefs.OpenedIconPills, prefs.FloatingColumn);
+            prefs.FoldToIcons, prefs.FoldStaysPut, prefs.HideSidebarUntilHover, prefs.OpenedIconPills, prefs.FloatingColumn, prefs.ArcSidebar);
         prefs.Layout = TabLayout.Sidebar;
         prefs.Sidebar = SidebarState.Full;
         prefs.Narrowed = prefs.ListedPinTiles = prefs.PinColours = prefs.DimSleepingTabs = prefs.DimWaitingPins = false;
         prefs.ListPins = prefs.RingsKeptAwakeTabs = prefs.KeepsSitesAwake = prefs.InstantMotion = true;
-        prefs.SiteNotifications = prefs.SiteIcons = false;
+        prefs.SiteNotifications = prefs.SiteIcons = prefs.ArcSidebar = false;
         prefs.AwakeSites = [];
 
         var front = new Tab { Name = "Sleep fixture front", Url = origin + "/pin-sleep-front" };
@@ -83,6 +84,15 @@ internal static partial class SmokeTest
                 edge.CornerRadius.Equals(tile.Tag) && !edge.IsHitTestVisible && RowRing() == null,
                 "A loaded background square has a quiet grey ring that follows its own radius and scale.");
 
+            prefs.ArcSidebar = true;
+            await Refresh();
+            var arc = Tile(square.Label);
+            var arcEdge = (Border)arc.Template.FindName("Edge", arc);
+            Check(SquareRing(square.Label) &&
+                Math.Abs(arcEdge.BorderThickness.Left - Math.Min(arc.ActualWidth, arc.ActualHeight) * 1.25 / 34) < .001,
+                "The Arc hairline cannot overwrite either the kept-awake brush or the ring thickness.");
+            prefs.ArcSidebar = false;
+            await Refresh();
             await rowPage.Execute("window.pinnedSleepState = 'same document'; sessionStorage.setItem('pinnedSleepState', 'same session');");
             window.Select(front);
             await Idle(window, token);
@@ -140,6 +150,58 @@ internal static partial class SmokeTest
                 await Poll(() => RowRing()?.BorderBrush is ImageBrush { Opacity: .55 } brush ? brush : null, token,
                     "A background row uses the favicon's colour field at 55 percent opacity.");
 
+            if (!SystemParameters.HighContrast)
+            {
+                // A coloured favicon must paint the perimeter only, even after a live switch.
+                square.PinLetter = null;
+                foreach (var page in new[] { squarePage, window.GetPage(front) })
+                {
+                    await page.Execute("""
+                        (() => {
+                            const link = document.createElement('link');
+                            link.rel = 'icon';
+                            const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+                            canvas.width = canvas.height = 32;
+                            ctx.fillStyle = '#ff0000';
+                            ctx.fillRect(0,0,32,32);
+                            link.href = canvas.toDataURL();
+                            document.head.append(link);
+                        })()
+                        """);
+                    await Poll(() => page.Favicon, token, "A loaded page has its own red icon.");
+                }
+                window.Select(row);
+                await Idle(window, token);
+                async Task CheckRings(bool enabled)
+                {
+                    prefs.RingsKeptAwakeTabs = enabled;
+                    await Refresh();
+                    if (enabled)
+                        await Poll(() => Tile(square.Label).BorderBrush as ImageBrush, token, "A coloured square ring is ready.");
+                    var button = Tile(square.Label);
+                    var rim = (Border)button.Template.FindName("Edge", button);
+                    var width = (int)Math.Round(rim.ActualWidth * 2);
+                    var height = (int)Math.Round(rim.ActualHeight * 2);
+                    var bitmap = new RenderTargetBitmap(width, height, 192, 192, PixelFormats.Pbgra32);
+                    bitmap.Render(rim);
+                    var pixels = new uint[width * height];
+                    bitmap.CopyPixels(pixels, width * 4, 0);
+                    Check(pixels[height / 2 * width + width / 2] == 0 &&
+                        (pixels.Count(p => ((p >> 16) & 255) > 60 + (p & 255)) > 100) == enabled,
+                        "A coloured square draws a red perimeter only when enabled and leaves the middle clear.");
+                    Border? Ring(Tab item) => VisualChildren(Tile(item.Label)).OfType<Border>().SingleOrDefault(b =>
+                        AutomationProperties.GetAutomationId(b) == "KeptAwakeMark");
+                    if (enabled) await Poll(() => Ring(front)?.BorderBrush as ImageBrush, token, "Loose rows use the favicon brush.");
+                    Check((Ring(front) != null) == enabled && Ring(row) == null, "Only the background loose row wears its ring.");
+                }
+                await CheckRings(true);
+                await CheckRings(false);
+                await CheckRings(true);
+                square.PinLetter = "S";
+                window.Select(front);
+                await Idle(window, token);
+            }
+
             var putDown = BrowserWindow.PrepareTabMenu(Tile(square.Label))!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Close tab"));
             putDown.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Idle(window, token);
@@ -177,7 +239,7 @@ internal static partial class SmokeTest
             (prefs.Layout, prefs.Sidebar, prefs.Narrowed, prefs.ListPins, prefs.ListedPinTiles,
                 prefs.PinColours, prefs.DimSleepingTabs, prefs.DimWaitingPins, prefs.RingsKeptAwakeTabs,
                 prefs.KeepsSitesAwake, prefs.AwakeSites, prefs.SiteNotifications, prefs.InstantMotion, prefs.SiteIcons,
-                prefs.FoldToIcons, prefs.FoldStaysPut, prefs.HideSidebarUntilHover, prefs.OpenedIconPills, prefs.FloatingColumn) = previous;
+                prefs.FoldToIcons, prefs.FoldStaysPut, prefs.HideSidebarUntilHover, prefs.OpenedIconPills, prefs.FloatingColumn, prefs.ArcSidebar) = previous;
             window.CloseRequested();
         }
     }

@@ -319,7 +319,7 @@ internal sealed partial class App
     {
         var file = Path.Combine(DataPath, name + ".json");
         File.Delete(file);
-        File.Delete(file + ".bak");
+        store.PurgeRecoveryFiles(name);
     }
 
     internal static bool ProfileRemovalError(Exception error) => error is IOException or UnauthorizedAccessException or

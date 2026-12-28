@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
 using Forms = System.Windows.Forms;
 
 namespace Search.Windows;
@@ -11,7 +12,6 @@ internal sealed partial class BrowserWindow
     private TabPage.Movie? movie;
     private FloatingVideo? floatingVideo;
     private FloatReason liftedFor;
-    private int floatRevision;
     private bool returningToVideo, windowAway;
     private int movieCommands;
     private readonly SemaphoreSlim movieRefresh = new(1);
@@ -21,6 +21,7 @@ internal sealed partial class BrowserWindow
     internal Window? FloatingVideoWindow => floatingVideo;
     internal bool CheckingForVideo => lifting != null;
     internal bool IsFloating(TabPage target) => movie?.Page == target && !movie.Native;
+    internal bool IsFloating(TabPage.Movie current) => movie == current && !current.Native;
 
     private void SetupFloatingVideo()
     {
@@ -120,11 +121,7 @@ internal sealed partial class BrowserWindow
             FloatPolicy.MayLift(Prefs, uri, reason, tab.Private, Site(target, uri)?.NoFloat == true);
     }
 
-    private void CancelFloatRequest()
-    {
-        floatRevision++;
-        lifting = null;
-    }
+    private void CancelFloatRequest() => lifting = null;
 
     internal void ForgetFloatingVideo(TabPage target)
     {
@@ -151,7 +148,9 @@ internal sealed partial class BrowserWindow
             w.movie != null || w.lifting != null || automatic && w.web.Keys.Any(w.Players.IsPictured))) return false;
         var targets = pages.Where(page => CanLift(page, reason)).ToArray();
         if (targets.Length == 0) return false;
-        var revision = ++floatRevision;
+        // The array belongs to this request alone. Returning to a space and
+        // immediately leaving again can start another probe of the same tab.
+        bool Pending() => lifting == targets;
         lifting = targets;
         liftedFor = reason;
         foreach (var target in targets) Players.Holds.Begin(target.Tab.Id);
@@ -159,14 +158,17 @@ internal sealed partial class BrowserWindow
         {
             foreach (var target in targets)
             {
-                if (revision != floatRevision) return false;
+                if (!Pending()) return false;
                 if (!CanLift(target, reason)) continue;
                 var found = await target.LiftMovie(automatic, Prefs.FloatStyle == FloatStyle.System,
-                    Prefs.MeetPiP && MeetPiP.Applies(target.Source));
+                    Prefs.MeetPiP && MeetPiP.Applies(target.Source), () => Pending() && CanLift(target, reason));
                 if (found == null) continue;
                 if (found.EndedNative) return true;
                 var stillHere = browser.Space.Panes.Contains(target.Tab.Id);
-                if (revision != floatRevision || !found.Current || !CanLift(target, reason) ||
+                if (!Pending() || !found.Current || !CanLift(target, reason) ||
+                    !browser.Session.Spaces.Any(space => space.Tabs.Contains(target.Tab)) ||
+                    automatic && app.Windows.OfType<BrowserWindow>().Any(w => w.web.Keys.Any(id =>
+                        (id != target.Tab.Id || !found.Native) && w.Players.IsPictured(id))) ||
                     reason == FloatReason.LeaveTab && stillHere || reason != FloatReason.LeaveTab && !stillHere)
                 {
                     await found.Return();
@@ -186,11 +188,11 @@ internal sealed partial class BrowserWindow
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or COMException)
         {
-            if (floatRevision == revision) LandVideo();
+            if (Pending()) LandVideo();
         }
         finally
         {
-            if (revision == floatRevision) lifting = null;
+            if (Pending()) lifting = null;
             foreach (var target in targets) Players.Holds.End(target.Tab.Id);
             app.MediaKeysSettingChanged();
             RefreshPlayers();
@@ -267,18 +269,64 @@ internal sealed partial class BrowserWindow
         var profile = browser.Session.Spaces.FirstOrDefault(space => space.Tabs.Contains(tab))?.Profile;
         if (profile == null) return;
         var was = app.Library(profile).Sites.GetValueOrDefault(uri.IdnHost)?.NoFloat == true;
-        var button = new MenuItem { Header = (was ? "Enable" : "Disable") + " Picture in Picture on This Site" };
-        button.Click += (_, _) => SetGround(profile, uri, !was);
+        var button = new MenuItem { Header = FloatPolicy.GroundTitle(was) };
+        button.Click += (_, _) =>
+        {
+            if (!closed && Uri.TryCreate(tab.Url, UriKind.Absolute, out var current) &&
+                FloatPolicy.OffersChoice(Prefs, current, tab.Private) && current.IdnHost == uri.IdnHost &&
+                browser.Session.Spaces.Any(space => space.Profile == profile && space.Tabs.Contains(tab)))
+                SetGround(profile, uri, !was);
+        };
         menu.Items.Add(button);
+    }
+
+    internal void AddGroundPageMenu(TabPage page, CoreWebView2 core, CoreWebView2ContextMenuRequestedEventArgs args)
+    {
+        var target = args.ContextMenuTarget;
+        if (target.HasLinkUri || target.IsEditable || page.IsPeek || page.Profile != CurrentProfile ||
+            page.Source is not { } uri || !FloatPolicy.OffersChoice(Prefs, uri, page.Tab.Private)) return;
+        var items = args.MenuItems;
+        var media = target.Kind is CoreWebView2ContextMenuTargetKind.Video or CoreWebView2ContextMenuTargetKind.Audio;
+        var index = items.Count;
+        if (!media)
+        {
+            if (target.Kind != CoreWebView2ContextMenuTargetKind.Page) return;
+            var reload = TabPage.PageMenuIndex(items, "reload");
+            if (reload < 0) return;
+            index = reload + 1;
+            var bookmark = BookmarkCommand(page.Tab);
+            for (var i = index; i < items.Count; i++)
+                if (items[i].Label == "Copy Clean Link" || items[i].Label == bookmark) index = i + 1;
+        }
+        var was = Site(page, uri)?.NoFloat == true;
+        var entry = core.Environment.CreateContextMenuItem(FloatPolicy.GroundTitle(was), null, CoreWebView2ContextMenuItemKind.Command);
+        entry.CustomItemSelected += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (!closed && !page.IsDisposed && page.Core == core && page.Profile == CurrentProfile &&
+                page.Source == uri && FloatPolicy.OffersChoice(Prefs, uri, page.Tab.Private))
+                SetGround(page.Profile, uri, !was);
+        });
+        if (media)
+        {
+            items.Add(core.Environment.CreateContextMenuItem("", null, CoreWebView2ContextMenuItemKind.Separator));
+            items.Add(entry);
+        }
+        else items.Insert(index, entry);
     }
 
     private void SetGround(string profile, Uri uri, bool on)
     {
         app.Library(profile).Site(uri).NoFloat = on;
+        bool Matches(TabPage page) => page.Profile == profile && !page.Tab.Private && page.Source?.IdnHost == uri.IdnHost;
         if (on)
             foreach (var window in app.Windows.OfType<BrowserWindow>().ToArray())
-                if (window.movie?.Page is { } page && page.Profile == profile && page.Source?.IdnHost == uri.IdnHost)
+            {
+                if (window.liftedFor != FloatReason.Command && window.lifting?.Any(Matches) == true)
+                    window.CancelFloatRequest();
+                if (window.movie is { } current && Matches(current.Page) &&
+                    FloatPolicy.LandOnGround(current.Meeting, window.liftedFor))
                     window.LandVideo();
+            }
         app.Dirty();
     }
 }

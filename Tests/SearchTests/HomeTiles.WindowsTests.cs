@@ -64,11 +64,18 @@ internal static partial class SmokeTest
             await Layout();
             Check(Find("Saved site")?.Height == 50 && Find("Add a site") == null,
                 "Plain Home draws saved names in the four-column grid.");
+            var original = Path.Combine(app.DataPath, "home-source-" + Guid.NewGuid().ToString("N") + ".png");
+            var image = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] { 70, 90, 110, 255 }, 4);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(image));
+            using (var file = File.Create(original)) encoder.Save(file);
             if (!SystemParameters.HighContrast)
             {
                 Check(Find("New tab field")?.Height == 62.5 && window.HomeWall() is LinearGradientBrush,
                     "The larger themed field is scaled on a gradient.");
                 Check(TintedBar(), "The Home wall lies behind the tinted sidebar.");
+                prefs.HomeTheme = HomeTheme.Image;
+                prefs.HomeImage = original;
                 foreach (var right in new[] { false, true })
                 {
                     prefs.SidebarOnRight = right;
@@ -78,6 +85,11 @@ internal static partial class SmokeTest
                         AutomationProperties.GetAutomationId(item) == "PageCard");
                     var frame = VisualChildren(window).OfType<Border>().Single(item =>
                         AutomationProperties.GetAutomationId(item) == "HomeChromeTint");
+                    Check(window.HomeWall() is ImageBrush && !VisualChildren(window).OfType<Border>().Any(item =>
+                            AutomationProperties.GetAutomationId(item) == "ColumnHairline") &&
+                        VisualChildren(window).OfType<System.Windows.Controls.Primitives.Thumb>().Any(item =>
+                            AutomationProperties.GetAutomationId(item) == "ColumnEdge"),
+                        "A continuous wallpaper keeps the resize handle without a second vertical line.");
                     var corner = sheet.TranslatePoint(new Point(), frame);
                     Check(sheet.HasCard && sheet.Child?.Clip != null && frame.Clip is { } mask &&
                         mask.FillContains(corner + new Vector(1, 1)) &&
@@ -88,11 +100,14 @@ internal static partial class SmokeTest
                 prefs.PageCard = false;
                 window.RefreshPreferences();
                 await Layout();
-                Check(TintedBar() && !VisualChildren(window).OfType<CardEdge>().Any(item =>
+                Check(TintedBar() && !VisualChildren(window).OfType<Border>().Any(item =>
+                    AutomationProperties.GetAutomationId(item) == "ColumnHairline") && !VisualChildren(window).OfType<CardEdge>().Any(item =>
                     AutomationProperties.GetAutomationId(item) == "PageCard" && item.HasCard),
                     "Edge to edge keeps the tinted sidebar and removes the Home card.");
                 prefs.PageCard = true;
                 prefs.SidebarOnRight = false;
+                prefs.HomeTheme = HomeTheme.Gradient;
+                prefs.HomeImage = "";
                 prefs.HomeThemeBehindSidebar = false;
                 window.RefreshPreferences();
                 await Layout();
@@ -291,11 +306,6 @@ internal static partial class SmokeTest
             intensity.Value = 63;
             await Layout();
             Check(prefs.HomeTuning.Intensity == .63, "The background intensity slider persists the selected strength.");
-            var original = Path.Combine(app.DataPath, "home-source-" + Guid.NewGuid().ToString("N") + ".png");
-            var image = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] { 70, 90, 110, 255 }, 4);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(image));
-            using (var file = File.Create(original)) encoder.Save(file);
             var requests = new List<Uri>();
             var png = File.ReadAllBytes(original);
             var icons = new Favicons(() => new HomeIconReply(requests, png));

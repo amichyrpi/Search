@@ -87,6 +87,24 @@ public sealed class PageFindTests
     }
 
     [Fact]
+    public void PdfCasePositionsUseTheViewersOrderAndRequireMatchingCounts()
+    {
+        const string text = "word WORD Word word";
+        Assert.Equal([1, 4], PageFind.PdfCasePositions(text, "word", 4)!);
+        Assert.Equal([3], PageFind.PdfCasePositions(text, "Word", 4)!);
+        Assert.Empty(PageFind.PdfCasePositions(text, "wOrd", 4)!);
+        Assert.Null(PageFind.PdfCasePositions(text, "word", 3));
+        Assert.Null(PageFind.PdfCasePositions(text, "word", 5));
+        Assert.Null(PageFind.PdfCasePositions(text, "", 4));
+        Assert.Equal([2], PageFind.PdfCasePositions("Été été", "été", 2)!);
+        var pdf = Read("""{"status":"pdf"}""") with { PdfCaseVerified = true };
+        Assert.True(pdf.Missed(false, true, "wOrd"));
+        Assert.Equal("No matches", pdf.Status("wOrd", false, true));
+        Assert.Equal("Whole words unavailable", pdf.Status("word", true, true));
+        Assert.Equal("Match found", (pdf with { Found = true }).Status("word", false, true));
+    }
+
+    [Fact]
     public void PdfFallbackDoesNotReportAnExactCaseMatch()
     {
         var pdf = Read("""{"status":"pdf"}""");
@@ -95,6 +113,26 @@ public sealed class PageFindTests
         Assert.False(pdf.Missed(wholeWords: false, matchCase: true));
         var cut = Read("""{"status":"cut"}""");
         Assert.Equal("Match found", (cut with { Found = true }).Status("Pdf", wholeWords: false, matchCase: true));
+    }
+
+    [Theory]
+    [InlineData("2026-12-28", true)]
+    [InlineData("東京 ١٢", true)]
+    [InlineData("𠀀", true)]
+    [InlineData("2026a", false)]
+    [InlineData("ß", false)]
+    [InlineData("ǅ", false)]
+    [InlineData("Ⅳ", false)]
+    [InlineData("𐐀", false)]
+    public void InheritedCasePreferenceOnlyBlocksCaseDependentPdfQueries(string query, bool searchable)
+    {
+        var pdf = Read("""{"status":"pdf"}""");
+        Assert.Equal(searchable ? "No matches" : "Match case unavailable", pdf.Status(query, false, true));
+        Assert.Equal(searchable, pdf.Missed(false, true, query));
+        Assert.Equal(searchable ? "Match found" : "Match case unavailable",
+            (pdf with { Found = true }).Status(query, false, true));
+        Assert.Equal("Whole words unavailable", pdf.Status(query, true, true));
+        Assert.False(pdf.Missed(true, true, query));
     }
 
     [Theory]

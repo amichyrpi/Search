@@ -1,4 +1,5 @@
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 
 namespace Search.Windows;
 
@@ -64,6 +65,42 @@ internal sealed partial class BrowserWindow
         selection.RenderTransform is TransformGroup group
             ? (TranslateTransform)group.Children[^1] : (TranslateTransform)selection.RenderTransform;
 
+    private static bool StripInMotion(Border selection)
+    {
+        var offset = StripOffset(selection);
+        return Math.Abs(offset.X - (double)offset.GetAnimationBaseValue(TranslateTransform.XProperty)) > .01 ||
+            Math.Abs(selection.Width - (double)selection.GetAnimationBaseValue(FrameworkElement.WidthProperty)) > .01;
+    }
+
+    // A row, strip or pin grid can leave the visual tree during a glide.
+    // Pause every part of the same lens together, including the optical pass.
+    private static readonly DependencyProperty LensClocksProperty =
+        DependencyProperty.RegisterAttached("LensClocks", typeof(List<AnimationClock>), typeof(BrowserWindow));
+
+    private static void PlayLens(FrameworkElement surface, IAnimatable target, DependencyProperty property,
+        AnimationTimeline? timeline)
+    {
+        if (timeline == null) return;
+        if (surface.GetValue(LensClocksProperty) is not List<AnimationClock> clocks)
+        {
+            clocks = [];
+            surface.SetValue(LensClocksProperty, clocks);
+            surface.Unloaded += (_, _) =>
+            {
+                foreach (var active in clocks) active.Controller!.Pause();
+            };
+            surface.Loaded += (_, _) =>
+            {
+                foreach (var active in clocks)
+                    if (active.IsPaused) active.Controller!.Resume();
+            };
+        }
+        var clock = timeline.CreateClock();
+        clocks.Add(clock);
+        clock.Completed += (_, _) => clocks.Remove(clock);
+        target.ApplyAnimationClock(property, clock);
+    }
+
     private void RefractTabs(FrameworkElement run, Border surface, Point start, Point end, bool horizontal)
     {
         if (!Design.MotionAllowed || Prefs.SavePower && SleepResources.Saving) return;
@@ -71,13 +108,20 @@ internal sealed partial class BrowserWindow
         if (distance < 1) return;
         var stretch = new ScaleTransform(1, 1, (surface.Width > 0 ? surface.Width : surface.ActualWidth) / 2,
             (surface.Height > 0 ? surface.Height : surface.ActualHeight) / 2);
-        var group = surface.RenderTransform as TransformGroup ??
-            new TransformGroup { Children = { surface.RenderTransform } };
-        group.Children.Insert(0, stretch);
-        surface.RenderTransform = group;
+        if (horizontal && surface == stripSelection)
+        {
+            // Replace the previous pulse on every resize. Stacking them would
+            // multiply the deformation and retain clocks for the entire drag.
+            surface.RenderTransform = new TransformGroup { Children = { stretch, StripOffset(surface) } };
+        }
+        else
+        {
+            var group = (TransformGroup)surface.RenderTransform;
+            group.Children.Insert(0, stretch);
+        }
         var pulse = new LensPulse(distance);
-        stretch.BeginAnimation(ScaleTransform.ScaleXProperty, Pulse(horizontal ? 1 : -.6));
-        stretch.BeginAnimation(ScaleTransform.ScaleYProperty, Pulse(horizontal ? -.6 : 1));
+        PlayLens(surface, stretch, ScaleTransform.ScaleXProperty, Pulse(horizontal ? 1 : -.6));
+        PlayLens(surface, stretch, ScaleTransform.ScaleYProperty, Pulse(horizontal ? -.6 : 1));
         DoubleAnimation Pulse(double factor) => new(1, 1 + factor, TimeSpan.FromSeconds(.5))
             { EasingFunction = pulse, FillBehavior = FillBehavior.Stop };
 
@@ -91,12 +135,28 @@ internal sealed partial class BrowserWindow
             var center = row.TranslatePoint(new Point(row.ActualWidth / 2, row.ActualHeight / 2), run);
             var along = Vector.Multiply(center - start, direction);
             var radius = (horizontal ? row.ActualWidth : row.ActualHeight) / 2;
-            if (along <= 1 || along >= distance - 1 || radius <= 0 ||
+            if (along < -radius || along > distance + radius || radius <= 0 ||
                 Math.Abs(Vector.CrossProduct(center - start, direction)) > (horizontal ? row.ActualHeight : row.ActualWidth) / 2) continue;
+            if (label.Effect is RefractingLabel) label.ClearValue(EffectProperty);
+            var extent = horizontal ? label.ActualWidth : label.ActualHeight;
+            if (label.Effect == null && extent > 2 && RenderCapability.IsPixelShaderVersionSupported(2, 0))
+            {
+                var travelAxis = horizontal ? new Point(Math.Sign(direction.X), 0) : new Point(0, Math.Sign(direction.Y));
+                var effect = new RefractingLabel(travelAxis, extent);
+                label.Effect = effect;
+                var travel = new LensTravel(distance, along, extent);
+                travel.Completed += (_, _) =>
+                {
+                    if (label.Effect == effect) label.ClearValue(EffectProperty);
+                };
+                PlayLens(surface, effect, RefractingLabel.LensProperty, travel);
+                continue;
+            }
+            if (along <= 1 || along >= distance - 1) continue;
             var bend = new TranslateTransform();
             label.RenderTransform = bend;
             var axis = horizontal ? TranslateTransform.XProperty : TranslateTransform.YProperty;
-            bend.BeginAnimation(axis, new DoubleAnimation(0, (horizontal ? direction.X : direction.Y) * 3, TimeSpan.FromSeconds(.5))
+            PlayLens(surface, bend, axis, new DoubleAnimation(0, (horizontal ? direction.X : direction.Y) * 3, TimeSpan.FromSeconds(.5))
             {
                 EasingFunction = new LensPulse(distance, along, radius), FillBehavior = FillBehavior.Stop
             });
@@ -106,20 +166,45 @@ internal sealed partial class BrowserWindow
     // Sample the position and speed of the same spring as Design.Settle.
     // Search limits the stretch to 12 percent and attenuates the overlay
     // below 600 points per second. No rendering listener remains at rest.
+    private static (double Position, double Speed) LensSample(double distance, double progress)
+    {
+        const double decay = 13.5;
+        var t = progress * .5;
+        var frequency = Math.Sqrt(320 - decay * decay);
+        var envelope = Math.Exp(-decay * t);
+        var sine = Math.Sin(frequency * t) / frequency;
+        return (distance * (1 - envelope * (Math.Cos(frequency * t) + decay * sine)),
+            distance * Math.Abs(320 * envelope * sine));
+    }
+
     private sealed class LensPulse(double distance, double? crossing = null, double radius = 0) : IEasingFunction
     {
         public double Ease(double normalizedTime)
         {
-            const double decay = 13.5;
-            var t = normalizedTime * .5;
-            var frequency = Math.Sqrt(320 - decay * decay);
-            var envelope = Math.Exp(-decay * t);
-            var sine = Math.Sin(frequency * t) / frequency;
-            var speed = distance * Math.Abs(320 * envelope * sine);
+            var (position, speed) = LensSample(distance, normalizedTime);
             if (crossing == null) return Math.Min(.12, speed / 10000);
-            var position = distance * (1 - envelope * (Math.Cos(frequency * t) + decay * sine));
             var phase = Math.Clamp((position - crossing.Value) / radius, -1, 1);
             return Math.Sin(phase * Math.PI) * Math.Min(1, speed / 600);
+        }
+    }
+
+    private sealed class LensTravel : PointAnimationBase
+    {
+        private readonly double distance, along, extent;
+
+        internal LensTravel(double distance, double along, double extent)
+        {
+            (this.distance, this.along, this.extent) = (distance, along, extent);
+            Duration = TimeSpan.FromSeconds(.5);
+            FillBehavior = FillBehavior.Stop;
+        }
+
+        protected override Freezable CreateInstanceCore() => new LensTravel(distance, along, extent);
+
+        protected override Point GetCurrentValueCore(Point from, Point to, AnimationClock clock)
+        {
+            var (position, speed) = LensSample(distance, clock.CurrentProgress ?? 0);
+            return new Point((position - along) / extent, Math.Min(1, speed / 600));
         }
     }
 
@@ -172,5 +257,44 @@ internal sealed class LensBorder : Border
                 radius + pixel / 2, radius + pixel / 2);
         }
         base.OnRender(dc);
+    }
+}
+
+// Only the content presenter is sampled. The lens, progress fill, focus and
+// pointer targets are live WPF visuals outside the shader, even during a drag.
+internal sealed class RefractingLabel : ShaderEffect
+{
+    private static readonly PixelShader Shader = LoadShader();
+    private static readonly DependencyProperty InputProperty =
+        RegisterPixelShaderSamplerProperty("Input", typeof(RefractingLabel), 0, SamplingMode.Bilinear);
+    private static readonly DependencyProperty AxisProperty = DependencyProperty.Register("Axis", typeof(Point),
+        typeof(RefractingLabel), new UIPropertyMetadata(default(Point), PixelShaderConstantCallback(0)));
+    internal static readonly DependencyProperty LensProperty = DependencyProperty.Register("Lens", typeof(Point),
+        typeof(RefractingLabel), new UIPropertyMetadata(default(Point), PixelShaderConstantCallback(1)));
+    private static readonly DependencyProperty StrengthProperty = DependencyProperty.Register("Strength", typeof(double),
+        typeof(RefractingLabel), new UIPropertyMetadata(0d, PixelShaderConstantCallback(2)));
+
+    public RefractingLabel()
+    {
+        PixelShader = Shader;
+        UpdateShaderValue(InputProperty);
+        UpdateShaderValue(AxisProperty);
+        UpdateShaderValue(LensProperty);
+        UpdateShaderValue(StrengthProperty);
+    }
+
+    internal RefractingLabel(Point axis, double extent) : this()
+    {
+        SetValue(AxisProperty, axis);
+        SetValue(StrengthProperty, Math.Min(.10, 3 / extent));
+    }
+
+    private static PixelShader LoadShader()
+    {
+        using var stream = typeof(RefractingLabel).Assembly.GetManifestResourceStream("LiquidTab.ps");
+        var shader = new PixelShader();
+        shader.SetStreamSource(stream!);
+        shader.Freeze();
+        return shader;
     }
 }

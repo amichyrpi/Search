@@ -81,9 +81,10 @@ internal sealed partial class WpfSettings
                     ? $" Last checked {last.LocalDateTime:g}. Checks hourly." : " Checks hourly.";
             actions.Children.Clear();
             if (!updates.HasProvider || state.IsBusy) return;
-            if (state.CanInstall) ActionButton("Install update", () => _ = updates.InstallAsync());
-            else if (state.Stage == UpdateStage.Ready) ActionButton("Restart", app.ActOnUpdate);
+            if (state.CanInstall) ActionButton(updates.InstallAction, () => _ = updates.InstallAsync());
+            else if (state.Stage == UpdateStage.Ready) ActionButton(updates.ReadyAction, app.ActOnUpdate);
             else ActionButton("Check for updates", () => _ = updates.CheckAsync());
+            if (updates.UsesGitHub) ActionButton("Release notes", () => App.OpenSystem(GitHubUpdates.Releases));
             if (updates.ShouldShowNotice) ActionButton("Dismiss notice", app.DismissUpdateNotice);
         }
         void ActionButton(string name, Action action)
@@ -446,7 +447,7 @@ internal sealed partial class WpfSettings
         }
     }
 
-    private static Border SettingsCard(FrameworkElement child)
+    internal static Border SettingsCard(FrameworkElement child)
     {
         var card = new Border
         {
@@ -943,14 +944,13 @@ internal sealed partial class WpfSettings
         const string title = "Liquid Glass tab";
         const string detail = "The tab you're on sits under a pane of glass that slides to the next tab";
         const string more = "Split pages and pinned squares in colour keep their own look. With reduced motion the glass goes straight to the tab you pick.";
-        var needs = Prefs.IconColumn ? "Only with titles in the column, or the tabs across the top" : null;
         var tab = new TabSettingLine("tabs.liquid", title, Prefs.LiquidTabs,
-            value => { Prefs.LiquidTabs = value; Render(); }, "active tab selected tab animation wobble", needs, more);
+            value => { Prefs.LiquidTabs = value; Render(); }, "active tab selected tab animation wobble", null, more);
         var pin = new TabSettingLine("tabs.liquid.pins", "Glass on pinned squares", Prefs.LiquidPins,
-            value => Prefs.LiquidPins = value, "liquid glass pin square", needs ?? (Prefs.LiquidTabs ? null : "Only with Liquid Glass tab on"));
+            value => Prefs.LiquidPins = value, "liquid glass pin square", Prefs.LiquidTabs ? null : "Only with Liquid Glass tab on");
         var show = found($"{title} {detail} {tab.Key} {tab.Words}");
         if (show)
-            Row(title, TabLineToggle(tab), presentation: ("drop.halffull", needs ?? detail), help: more,
+            Row(title, TabLineToggle(tab), presentation: ("drop.halffull", detail), help: more,
                 below: Prefs.LiquidTabs ? TabLine(pin) : null);
         if (query.Length != 0 && (!show || !Prefs.LiquidTabs) && found($"{pin.Title} {pin.Key} {pin.Words}"))
             Row(pin.Title, TabLineToggle(pin), presentation: ("pin", pin.Needs ?? "The pinned square you're on sits under the glass too"));
@@ -1505,7 +1505,7 @@ internal sealed partial class WpfSettings
         "Keep selected sites awake" => "Kept pages stay loaded when idle. You can mark their icons with a ring in Tabs settings. You can still close them yourself.",
         "Email links open in" => "Search fills in the recipient, subject and message from the link. Links on pages open a compose tab beside the page, including from private tabs. Use Make Search open email links to get drafts from other apps too.",
         "Make Search open email links" => "Choose Search for MAILTO links in Windows Default apps. You can change the association there at any time.",
-        "Bring things over" => "Choose a browser profile or an exported file. You can also move settings and spaces between copies of Search.",
+        "Bring things over" => "Choose a browser profile or an exported file. For passwords, select a CSV exported by your browser.",
         "Export spaces" => "Choose bookmarks for another browser, or use Search’s own format to move your spaces to another copy of Search.",
         "Export bookmarks" => "Saves the current profile’s bookmarks as an HTML file. Use Bring things over to import the file again.",
         "Preview Markdown files" => "Web previews are read-only. Local edits stay in the tab until you save. Open or reload a file to see a change to this setting.",
@@ -1674,7 +1674,7 @@ internal sealed partial class WpfSettings
         "Open links from other apps" => ("\uE774", "Choose Search for web links in Windows"),
         "Email links open in" => ("\uE715", "Write mail in an app or a browser tab"),
         "Make Search open email links" => ("\uE8A7", "Open email links from other apps in your webmail"),
-        "Bring things over" => ("\uE896", "Import bookmarks, history, open tabs and extensions"),
+        "Bring things over" => ("\uE896", "Import bookmarks, history, passwords, open tabs and extensions"),
         "Ask where to save each download" => ("\uE8E5", "Choose a location each time you save a file"),
         "Show screenshots in Downloads" => ("\uE722", null),
         "Show download speed" => ("\uEC4A", null),
@@ -1733,12 +1733,14 @@ internal sealed partial class WpfSettings
         "The page as a card" => ("rectangle.inset.filled", "A little room around the page, with rounded corners"),
         "Window buttons beside the tabs in full screen" => ("\uE740", "Keep the window controls beside your tabs"),
         "Menu bar over the page in full screen" => ("\uE737", "Keep the page still when you reveal the menu at the top"),
-        "Correct spelling as you type" => ("\uE8C1", "Allow corrections where both Windows and the site support them"),
-        "Show inline predictions" => ("\uE765", "Windows manages suggestions above the cursor on supported keyboards"),
+        "Correct spelling as you type" => ("\uE8C1", "Allow corrections on supported sites. Also in the Spelling and Grammar menu."),
+        "Show inline predictions" => ("\uE765", "Allow suggestions where the keyboard and site support them. Also in the Spelling and Grammar menu."),
         "Fill in sign-ins" => ("key", "Fill a saved Search account on a secure sign-in page"),
+        "Addresses and cards saved in Search" => ("creditcard", "Fill shipping and billing addresses or choose a saved payment card. Confirm with Windows Hello before filling a card."),
+        "Use WebView2 form autofill" => ("person", "Let WebView2 remember names, addresses and other form entries. Payment cards are excluded."),
         "Offer passkeys" => ("person.badge.key", "Sign in with Windows Hello on sites that offer passkeys"),
         "Offer codes from Messages" => ("key", "Right-click a verification field on an HTTPS page to paste a code copied from Phone Link or Messages"),
-        "Let coding agents use Search" => ("terminal", "For this session only. Review each site and choose what text to share in an isolated window"),
+        "Let coding agents use Search" => ("terminal", "For this session only. Review sites and text in an isolated window. Stop with Ctrl+Alt+Shift+."),
         "Suggest strong passwords" => ("\uE192", "Right-click an empty new-password field on a secure sign-up form"),
         "Allow local test plans" => ("\uE943", "Review each JSON plan before running it on isolated built-in test pages"),
         "Windows updates" => ("\uE895", "Search " + WindowsUpdater.RunningVersion),
@@ -1833,7 +1835,6 @@ internal sealed partial class WpfSettings
         "Clear browsing history" => ("clock.arrow.circlepath", "Remove visited pages from this profile"),
         "Cookies and sign-ins" => ("person.crop.circle.badge.xmark", "Sign out of sites in this profile"),
         "Let sites ask to send notifications" => ("bell.badge", "Choose whether a site can send notifications when it asks"),
-        "Found something wrong?" => ("\uE939", "Open a draft in your email app"),
         "Browser data" => ("\uE8B7", null),
         _ => ("", null)
     };

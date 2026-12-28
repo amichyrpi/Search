@@ -871,6 +871,8 @@ public sealed partial class Browser
     public bool MoveSplitRow(Tab source, Tab target, bool after, bool separate = false)
     {
         if (!CanMoveSplitRow(source, target)) return false;
+        if (!separate && CarriesLooseSelection(source))
+            return PlaceTab(source, new(target.GroupId, target.Id, after));
         var members = separate ? [source] : SplitMembers(source);
         var destination = SplitMembers(target);
         var before = SplitScene.Capture(Space);

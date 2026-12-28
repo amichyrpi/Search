@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 
@@ -30,7 +32,7 @@ internal static partial class SmokeTest
                     Check(page.PartialContentCheck != null, $"The truncated document failed after committing ({state}).");
                     var kept = await page.PartialContentCheck!.WaitAsync(token);
                     await Idle(window, token);
-                    bool Notice() => VisualChildren(page.View).OfType<TextBlock>().Any(label =>
+                    bool Notice() => VisualChildren(page.View).OfType<Trouble>().Any(label =>
                         label.Text == TabPage.InterruptedNotice && label.Visibility == Visibility.Visible);
                     if (route == "/cut-blank")
                     {
@@ -44,6 +46,53 @@ internal static partial class SmokeTest
                 }
                 finally { core.NavigationCompleted -= Ended; }
             }
+            core.Navigate(origin + "/before-cut");
+            await WaitFor(page, "/before-cut", token);
+            // Reserve a loopback port without listening, so nothing can
+            // claim the port or respond between the first attempt and retry.
+            using var refused = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            refused.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            string site = refused.LocalEndPoint!.ToString()!;
+            var target = "http://" + site + "/private?omit-this=1";
+            var notice = VisualChildren(page.View).OfType<Trouble>().Single();
+            void Invoke(string name)
+            {
+                var button = VisualChildren(notice).OfType<Button>().Single(b =>
+                    VisualChildren(b).OfType<TextBlock>().Any(label => label.Text == name));
+                Check(button.IsVisible && button.ActualWidth > 0, name + " is available.");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
+            }
+            window.Width = 1180;
+            foreach (var first in new[] { true, false })
+            {
+                var navigation = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                void Ended(object? sender, CoreWebView2NavigationCompletedEventArgs args) =>
+                    navigation.TrySetResult($"{args.WebErrorStatus} HTTP {args.HttpStatusCode}");
+                core.NavigationCompleted += Ended;
+                try
+                {
+                    if (first) core.Navigate(target);
+                    else Invoke("Try again");
+                    var state = await navigation.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
+                    await Idle(window, token);
+                    Check(notice.IsVisible && notice.Text is "The site refused the connection." or "The page didn't load.",
+                        $"A refused connection opens the Search recovery page ({state}, {notice.Text}).");
+                    var copy = string.Join(" ", VisualChildren(notice).OfType<TextBlock>()
+                        .Where(b => b.IsVisible && b.ActualHeight > 0 && b.ActualWidth > 0)
+                        .SelectMany(b => b.Inlines.OfType<System.Windows.Documents.Run>()).Select(r => r.Text));
+                    Check(copy.Contains(site) && !copy.Contains("omit-this"),
+                        $"Expected only host and port {site} in recovery text: {copy}");
+                    if (first)
+                    {
+                        window.Width = 620;
+                        await Idle(window, token);
+                    }
+                }
+                finally { core.NavigationCompleted -= Ended; }
+            }
+            Invoke("Go back");
+            await WaitFor(page, "/before-cut", token);
+            Check(!notice.IsVisible && notice.Child == null, "Returning to a working page releases recovery UI.");
         }
         finally { window.CloseRequested(); }
     }

@@ -345,7 +345,9 @@ public static class SyncSettings
         Flag("search.suggest", p => p.SearchSuggestions, (p, value) => p.SearchSuggestions = value),
         Flag("spaces", p => p.UsesSpaces, (p, value) => p.UsesSpaces = value),
         Flag("pins.list", p => p.ListPins, (p, value) => p.ListPins = value),
-        Flag("pins.home", p => p.PinsGoHome, (p, value) => p.PinsGoHome = value),
+        // Older clients still read this retired preference. A remote
+        // value must never replace a local choice or the current default.
+        new("set:pins.home", p => SyncMerge.Text(p.PinsGoHome), (_, _) => false, text => text is "true" or "false"),
         Choice("tabs.newPlace", p => p.NewTabPosition, (p, value) => p.NewTabPosition = value,
             ("end", NewTabPlacement.End), ("next", NewTabPlacement.BesideCurrent), ("top", NewTabPlacement.Top)),
         Flag("tabs.shortcuts", p => p.ShowsTabShortcuts, (p, value) => p.ShowsTabShortcuts = value),
@@ -529,6 +531,10 @@ public sealed partial class Library
     public Dictionary<string, Guid>? SyncSharedPinIds { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public HashSet<Guid>? SyncRetainedSpaces { get; set; }
+    // StoredProfile keeps only layout. Retain the synced pin records separately
+    // so reopening a profile never needs a saved browsing session or a peer.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? SyncProfilePins { get; set; }
 
     internal void AdoptSyncBookmarks(IReadOnlyList<BookmarkNode> nodes) =>
         AdoptBookmarks(nodes, BookmarkImportSource, LastBookmarkFolder, ExpandedBookmarkFolders, SideExpandedBookmarkFolders);
@@ -609,7 +615,7 @@ public static class SyncItems
         profile == "Default" && space.Id == library.SyncHomeSpace ? SyncFolder.PersonalHome : space.Id;
 
     public static Dictionary<string, string> ProfileItems(IReadOnlyList<Workspace> spaces, string profile, Library library,
-        IReadOnlyDictionary<string, string> agreed)
+        IReadOnlyDictionary<string, string> agreed, bool catalogOnly = false)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         var syncedSpaces = spaces.Where(space => library.SyncRetainedSpaces?.Contains(space.Id) != true)
@@ -637,7 +643,11 @@ public static class SyncItems
             if (space.Color.Length > 0 && SpacePalette.Index(space.Color) == 0 && OKLab.Parse(space.Color) != null)
                 result[Key("wincolour:", id)] = SyncMerge.Text(space.Color);
             var pinIds = new List<Guid>();
-            foreach (var pin in space.Tabs.Where(tab => tab.Pinned && !tab.Private && tab.SharedPinUrl == null))
+            // Heading gaps belong to this device. Publish folders first at
+            // each level so two layouts never overwrite one another's order.
+            var pins = space.Tabs.Where(tab => tab.Pinned && !tab.Private && tab.SharedPinUrl == null).ToList();
+            if (space.Groups.Any(group => group.AfterPin != null)) PinTree.Arrange(space, pins, localGaps: false);
+            foreach (var pin in pins)
             {
                 if (Web(pin.PinHome ?? pin.Url) is not { } address) continue;
                 var pinId = PinIdentity(pin, owner, agreed);
@@ -692,6 +702,17 @@ public static class SyncItems
         if (sharedIds.Count > 0) result["order:pins:shared"] = SyncMerge.OrderText(sharedIds);
         library.SyncSharedPinIds = sharedIdentity.Count == 0 ? null : sharedIdentity;
         CaptureBookmarks(library, result, agreed);
+        // Earlier versions advanced the checkpoint even when a closed profile's
+        // layout could not receive peer changes. Missing catalog rows are not
+        // evidence of deletion. Preserve their order until they can be applied.
+        if (catalogOnly && spaces.Count > 0)
+        {
+            var missingSpace = false;
+            foreach (var (key, value) in agreed)
+                if (IsSpaceItem(key) && result.TryAdd(key, value) && key.StartsWith("space:", StringComparison.Ordinal))
+                    missingSpace = true;
+            if (missingSpace && agreed.TryGetValue("order:spaces", out var order)) result["order:spaces"] = order;
+        }
         return result;
     }
 
@@ -727,10 +748,31 @@ public static class SyncItems
     public static bool IsSpaceItem(string key) =>
         key.StartsWith("space:", StringComparison.Ordinal) || key.StartsWith("gradient:", StringComparison.Ordinal) ||
         key.StartsWith("strength:", StringComparison.Ordinal) || key.StartsWith("wincolour:", StringComparison.Ordinal) ||
+        key == "order:spaces" || IsSpacePinItem(key);
+
+    private static bool IsSpacePinItem(string key) =>
         key.StartsWith("pinfolder:", StringComparison.Ordinal) || key.StartsWith("pinfolders:", StringComparison.Ordinal) ||
-        key.StartsWith("infolder:", StringComparison.Ordinal) || key.StartsWith("title:pin:", StringComparison.Ordinal) || key == "order:spaces" ||
+        key.StartsWith("infolder:", StringComparison.Ordinal) || key.StartsWith("title:pin:", StringComparison.Ordinal) ||
         key.StartsWith("pin:", StringComparison.Ordinal) && !key.StartsWith("pin:shared:", StringComparison.Ordinal) ||
         key.StartsWith("order:pins:", StringComparison.Ordinal) && key != "order:pins:shared";
+
+    public static bool KeepProfilePins(Library library, IReadOnlyDictionary<string, string> live)
+    {
+        var records = live.Where(pair => IsSpacePinItem(pair.Key) && Understood(pair.Key, pair.Value))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        if (records.Count == (library.SyncProfilePins?.Count ?? 0) &&
+            records.All(pair => library.SyncProfilePins!.GetValueOrDefault(pair.Key) == pair.Value)) return false;
+        library.SyncProfilePins = records.Count == 0 ? null : records;
+        return true;
+    }
+
+    public static void RestoreProfilePins(WindowSession session, IReadOnlyDictionary<string, string>? records)
+    {
+        if (records == null || records.Count == 0) return;
+        var noDeletions = new Dictionary<string, SyncEntry>();
+        foreach (var space in session.Spaces)
+            ApplyPins(space, space.Id, records, noDeletions);
+    }
 
     public static bool Understood(string key, string text)
     {
@@ -845,6 +887,7 @@ public static class SyncItems
             if ((group.Name, group.ParentId, group.FeedUrl, group.FolderColour) != (folder.Name, parent, feed, color))
             {
                 if (group.FeedUrl != feed) group.Items = null;
+                if (group.ParentId != parent) group.AfterPin = null;
                 (group.Name, group.ParentId, group.FeedUrl, group.FolderColour) = (folder.Name, parent, feed, color);
                 changed = true;
             }
@@ -921,6 +964,7 @@ public static class SyncItems
         var syncedPins = nextPins.ToHashSet();
         var remainingPins = space.Tabs.Where(tab => tab.Pinned && !syncedPins.Contains(tab)).ToList();
         var tabs = nextPins.Concat(remainingPins).Concat(space.Tabs.Where(tab => !tab.Pinned)).ToList();
+        if (space.Groups.Any(group => group.AfterPin != null)) PinTree.Arrange(space, tabs, localGaps: true);
         if (!tabs.SequenceEqual(space.Tabs) && nextPins.Count > 0)
         {
             space.Tabs = tabs;

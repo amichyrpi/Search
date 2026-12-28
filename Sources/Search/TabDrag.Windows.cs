@@ -8,8 +8,143 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
+    private const string GroupDragFormat = "Search.Windows.Group";
+    private (TabGroup Group, string Token)? activeGroupDrag;
+
+    private void DragGroup(Button heading, TabGroup group, Func<DependencyObject, object, DragDropEffects, DragDropEffects> drag)
+    {
+        if (activeGroupDrag != null || !browser.Space.Groups.Contains(group)) return;
+        var token = Guid.NewGuid().ToString("N");
+        activeGroupDrag = (group, token);
+        try { drag(heading, new DataObject(group.PinFolder ? PinFolderFormat : GroupDragFormat, token), DragDropEffects.Move); }
+        finally { activeGroupDrag = null; }
+    }
+
+    private void AttachTabListDrop(ScrollViewer list, bool horizontal, TabRunPanel run)
+    {
+        (string Token, Point Point, RowDestination Destination)? pending = null;
+        list.AllowDrop = true;
+        list.PreviewDragOver += (_, args) => Receive(args, commit: false);
+        list.PreviewDrop += (_, args) => Receive(args, commit: true);
+
+        void Receive(DragEventArgs args, bool commit)
+        {
+            if (args.Data.GetDataPresent(GroupDragFormat, false))
+            {
+                args.Handled = true;
+                args.Effects = DragDropEffects.None;
+                if (activeGroupDrag is not { } drag || drag.Group.PinFolder ||
+                    args.Data.GetData(GroupDragFormat, false) as string != drag.Token ||
+                    !browser.Space.Groups.Contains(drag.Group) || !args.AllowedEffects.HasFlag(DragDropEffects.Move)) return;
+                args.Effects = DragDropEffects.Move;
+                if (!commit) return;
+                var slot = 0;
+                foreach (var group in browser.Space.Groups)
+                {
+                    if (group.PinFolder || !shortcutRows.TryGetValue(group.Id, out var row) || !row.IsVisible) continue;
+                    var point = args.GetPosition(row);
+                    if (new Rect(row.RenderSize).Contains(point))
+                    {
+                        slot = browser.Space.Groups.Where(item => !item.PinFolder).TakeWhile(item => item != group).Count();
+                        break;
+                    }
+                    if (group != drag.Group && (horizontal ? point.X >= row.ActualWidth / 2 : point.Y >= row.ActualHeight / 2))
+                        slot++;
+                }
+                if (browser.MoveTabGroup(drag.Group, slot))
+                {
+                    DrawChrome();
+                    app.Dirty();
+                }
+                return;
+            }
+
+            var previous = pending;
+            pending = null;
+            if (args.OriginalSource == run && DraggedTab(args) is { } moving && activeTabDrag is { } carry)
+            {
+                var point = args.GetPosition(run);
+                var destination = commit && previous is { } shown && shown.Token == carry.Token && shown.Point == point
+                    ? shown.Destination : GroupGapAt(run, point, moving)?.Destination;
+                if (destination == null) return;
+                args.Handled = true;
+                args.Effects = args.AllowedEffects & DragDropEffects.Move;
+                if (!commit) pending = (carry.Token, point, destination.Value);
+                else if (args.Effects != DragDropEffects.None)
+                {
+                    if (!browser.PlaceTab(moving, destination.Value))
+                        args.Effects = DragDropEffects.None;
+                    else { DrawChrome(); app.Dirty(); }
+                }
+                return;
+            }
+
+            // Do not turn internal row moves into searches. Defer text retrieval
+            // until release, and leave editable fields to WPF.
+            if (args.Data.GetDataPresent(TabDragFormat, false) || args.Data.GetDataPresent(PinFolderFormat, false) ||
+                args.Data.GetDataPresent(DataFormats.FileDrop) || args.OriginalSource is TextBox) return;
+            var link = args.Data.GetDataPresent(AddressFieldMenu.InternetShortcut, false);
+            if (!link && !args.Data.GetDataPresent(DataFormats.UnicodeText)) return;
+            args.Handled = true;
+            args.Effects = args.AllowedEffects.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy :
+                args.AllowedEffects & DragDropEffects.Link;
+            if (!commit || args.Effects == DragDropEffects.None) return;
+            var text = AddressFieldMenu.Read(() => args.Data, preferLink: true);
+            var target = link ? Address.Pasted(text) : Address.DroppedText(text, Prefs.Engine);
+            if (target is not { Scheme: "https" or "http" }) { args.Effects = DragDropEffects.None; return; }
+            OpenTab(target.AbsoluteUri, isPrivate: PrivateWindow || Active?.Private == true);
+        }
+    }
+
     private const string TabDragFormat = "Search.Windows.Tab";
     private (Tab Tab, string Token)? activeTabDrag;
+    internal Tab? LiftedTab { get; private set; }
+
+    // Selecting rebuilds the strip, replacing the pressed button. Keep this
+    // gesture on the window until release so it cannot click the new button.
+    private void SelectOnPress(Tab tab, Point origin)
+    {
+        var previous = Active;
+        Select(tab);
+        if (closed || Active != tab || !CaptureMouse()) return;
+        PreviewMouseMove += Move;
+        PreviewMouseUp += Release;
+        LostMouseCapture += Lost;
+        Deactivated += End;
+
+        void Move(object sender, MouseEventArgs args)
+        {
+            if (args.LeftButton != MouseButtonState.Pressed || Active != tab) { End(); return; }
+            var delta = args.GetPosition(this) - origin;
+            if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            args.Handled = true;
+            End();
+            // A carried tab can split with the page visible before the press.
+            if (!tab.IsPin && previous != null && browser.Space.Tabs.Contains(previous))
+                Select(previous, focus: false);
+            UpdateLayout();
+            if (VisibleTabButton(tab) is { } button) DragTab(button, tab);
+        }
+        void Release(object sender, MouseButtonEventArgs args)
+        {
+            if (args.ChangedButton != MouseButton.Left) return;
+            args.Handled = true;
+            End();
+        }
+        void Lost(object sender, MouseEventArgs args)
+        {
+            if (args.OriginalSource == this) End();
+        }
+        void End(object? sender = null, EventArgs? args = null)
+        {
+            PreviewMouseMove -= Move;
+            PreviewMouseUp -= Release;
+            LostMouseCapture -= Lost;
+            Deactivated -= End;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+        }
+    }
 
     private void DragTab(Button button, Tab tab) => DragTab(button, tab, () => Forms.Cursor.Position,
         (source, data) => DragDrop.DoDragDrop(source, data, DragDropEffects.Move), WindowAtTabDrop);
@@ -20,37 +155,76 @@ internal sealed partial class BrowserWindow
         var space = browser.Space;
         if (activeTabDrag != null || !space.Tabs.Contains(tab)) return;
         HideHoverCards();
-        var canLeave = !tab.IsPin && !Transient && !little;
+        var canLeave = !tab.IsPin && !Transient && !little && !PrivateWindow;
         var cancelled = false;
+        var liftedAtRelease = false;
         TabDropPoint? release = null;
         DragDropEffects effect;
-        bool StillHere() => !closed && browser.Space == space && space.Tabs.Contains(tab);
+        var initialPair = space.Splits.Find(split => split.Contains(tab.Id))?.ToArray();
+        var rowCenter = button.PointToScreen(new Point(button.ActualWidth / 2, button.ActualHeight / 2));
+        bool StillHere()
+        {
+            if (closed || browser.Space != space || !space.Tabs.Contains(tab)) return false;
+            var pair = space.Splits.Find(split => split.Contains(tab.Id));
+            return initialPair == null ? pair == null : pair?.SequenceEqual(initialPair) == true;
+        }
+
+        bool Lifted(TabDropPoint at)
+        {
+            var point = PointFromScreen(new Point(at.X, at.Y));
+            const double slack = 8;
+            if (top) return point.X < 0 || point.X >= ActualWidth || point.Y < 0 ||
+                point.Y > PointFromScreen(rowCenter).Y + button.ActualHeight / 2 + slack;
+            if (!sidebar.IsVisible || point.Y < 0 || point.Y >= ActualHeight) return true;
+            var local = TranslatePoint(point, sidebar);
+            return local.X < -sidebar.Margin.Left - slack ||
+                local.X > sidebar.ActualWidth + sidebar.Margin.Right + slack;
+        }
 
         using (var preview = new TabDragPreview(this, tab, pointer()))
         {
             var sourceOpacity = button.Opacity;
+            void ShowAt(TabDropPoint at)
+            {
+                var lifted = Lifted(at);
+                LiftedTab = lifted && canLeave ? tab : null;
+                if (lifted && !canLeave) preview.Hide();
+                else preview.Move(at, lifted);
+            }
             void Continue(object sender, QueryContinueDragEventArgs args)
             {
                 cancelled |= args.EscapePressed || args.Action == DragAction.Cancel || !StillHere();
                 if (cancelled)
                 {
+                    LiftedTab = null;
+                    preview.Hide();
                     args.Action = DragAction.Cancel;
                     args.Handled = true;
                 }
                 else if (!args.KeyStates.HasFlag(DragDropKeyStates.LeftMouseButton))
+                {
                     release = pointer();
+                    liftedAtRelease = Lifted(release.Value);
+                }
             }
 
             void Follow(object sender, GiveFeedbackEventArgs args)
             {
-                if (!StillHere()) return;
+                if (!StillHere())
+                {
+                    cancelled = true;
+                    LiftedTab = null;
+                    preview.Hide();
+                    return;
+                }
                 var at = pointer();
                 var target = windowAt(at);
-                var transfers = canLeave && target != null && target != this && CanMoveDraggedTab(tab, target);
+                var transfers = canLeave && target != null && target != this &&
+                    AcceptsWindowMove(browser.WindowDragTabs(tab), target);
                 var insertion = target == this || transfers ? target?.TabInsertionAt(tab, at, transfers) : null;
-                preview.Move(at);
+                ShowAt(at);
                 preview.ShowInsertion(insertion);
-                var accepts = insertion != null || transfers || canLeave && CanTearOffAt(tab, at, target);
+                var accepts = insertion != null || transfers || LiftedTab != null && CanTearOffAt(tab, at, target);
                 if (!accepts) return;
                 Mouse.SetCursor(Cursors.Arrow);
                 args.UseDefaultCursors = false;
@@ -64,12 +238,13 @@ internal sealed partial class BrowserWindow
                 var token = Guid.NewGuid().ToString("N");
                 activeTabDrag = (tab, token);
                 button.SetCurrentValue(OpacityProperty, sourceOpacity * .45);
-                preview.Move(pointer());
+                ShowAt(pointer());
                 effect = drag(button, new DataObject(TabDragFormat, token));
             }
             finally
             {
                 activeTabDrag = null;
+                LiftedTab = null;
                 button.QueryContinueDrag -= Continue;
                 button.GiveFeedback -= Follow;
                 button.SetCurrentValue(OpacityProperty, sourceOpacity);
@@ -81,8 +256,8 @@ internal sealed partial class BrowserWindow
         if (!canLeave || cancelled || release is not { } drop || !StillHere()) return;
         var destination = windowAt(drop);
         if (destination != null && destination != this)
-            MoveDraggedTab(tab, destination, drop);
-        else if (effect == DragDropEffects.None && CanTearOffAt(tab, drop, destination))
+            _ = MoveToExistingWindow(browser.WindowDragTabs(tab), destination, tab, drop);
+        else if (liftedAtRelease && effect == DragDropEffects.None && CanTearOffAt(tab, drop, destination))
             MoveToWindow(tab, drop);
     }
 
@@ -92,7 +267,7 @@ internal sealed partial class BrowserWindow
 
     private bool CanTearOffAt(Tab tab, TabDropPoint drop, BrowserWindow? destination)
     {
-        if (!browser.CanTearOff([tab], existingWindow: false)) return false;
+        if (!browser.CanTearOff(browser.WindowDragTabs(tab), existingWindow: false)) return false;
         var screen = new Point(drop.X, drop.Y);
         var point = PointFromScreen(screen);
         if (!new Rect(RenderSize).Contains(point)) return destination == null;
@@ -115,7 +290,7 @@ internal sealed partial class BrowserWindow
 
     private bool CanMoveDraggedTab(Tab tab, BrowserWindow destination) => destination != this &&
         !closed && !Transient && !little && !tab.IsPin && browser.Space.Tabs.Contains(tab) &&
-        !destination.closed && !destination.Transient && !destination.little && browser.CanTearOff([tab], existingWindow: true) &&
+        !destination.closed && !destination.Transient && !destination.little && browser.CanTearOff(browser.WindowDragTabs(tab), existingWindow: true) &&
         PrivateWindow == destination.PrivateWindow && browser.Space.SharesStore(destination.browser.Space) &&
         !destination.browser.Space.Tabs.Exists(item => item.Id == tab.Id);
 
@@ -123,11 +298,13 @@ internal sealed partial class BrowserWindow
     {
         if (!CanMoveDraggedTab(tab, destination)) return false;
         var space = destination.browser.Space;
-        if (!CanTransferTab(tab) || !CanMoveDraggedTab(tab, destination) || destination.browser.Space != space) return false;
+        var moving = browser.WindowDragTabs(tab);
+        if (!moving.All(CanTransferTab) || !CanMoveDraggedTab(tab, destination) || destination.browser.Space != space ||
+            !moving.SequenceEqual(browser.WindowDragTabs(tab))) return false;
         var (slot, group) = destination.TabDropSlot(tab, drop);
-        if (!TransferTabPage(tab, destination)) return false;
-        DetachMovedTab(tab, leaveBlank: true);
-        destination.AcceptMovedTab(tab, slot, group, fromDrag: true);
+        if (!TransferTabPages(moving, destination)) return false;
+        DetachMovedTabs(moving, leaveBlank: true);
+        destination.AcceptMovedTabs(moving, tab, slot, group, fromDrag: true);
         destination.Activate();
         return true;
     }
@@ -159,9 +336,53 @@ internal sealed partial class BrowserWindow
             if (looseOnly && tab.IsPin) continue;
             if (!shortcutRows.TryGetValue(tab.Id, out var row) || hit != row && !row.IsAncestorOf(hit)) continue;
             var position = row.PointFromScreen(screen);
-            return (tab, row, top ? position.X > row.ActualWidth / 2 : position.Y > row.ActualHeight / 2);
+            return (tab, row, TabRowPlacement(tab, row, position).After);
         }
         return null;
+    }
+
+    // The pair is one reorder target even though each half has its own
+    // button. Compare against its rendered middle for both marker and drop.
+    private (Tab Edge, bool After) TabRowPlacement(Tab tab, FrameworkElement row, Point point)
+    {
+        var bounds = new Rect(row.RenderSize);
+        var members = tab.IsPin ? null : SplitRowMembers(tab);
+        if (members != null)
+            foreach (var member in members)
+            {
+                if (shortcutRows.GetValueOrDefault(member.Id) is not { IsVisible: true } part) continue;
+                bounds.Union(new Rect(part.TranslatePoint(new Point(), row), part.RenderSize));
+            }
+        var after = top ? point.X > bounds.X + bounds.Width / 2 : point.Y > bounds.Y + bounds.Height / 2;
+        return (members == null ? tab : after ? members[^1] : members[0], after);
+    }
+
+    // Resolve only the exposed spaces between rows. A direct hit on a
+    // button retains the usual reorder, split and pin behavior.
+    private (RowDestination Destination, TabInsertion Line)? GroupGapAt(TabRunPanel run, Point point, Tab moving)
+    {
+        if (run.Bands.Count == 0 || moving.IsPin || !new Rect(run.RenderSize).Contains(point)) return null;
+        var axis = top ? point.X : point.Y;
+        var first = run.BandBounds(run.Bands[0]);
+        if (axis < (top ? first.Left : first.Top)) return null;
+        var frames = new List<RowFrame>();
+        foreach (var band in run.Bands)
+        {
+            var bounds = run.BandBounds(band);
+            var title = band.Heading;
+            frames.Add(new(band.Group.Id, band.Group.Id, new(bounds.Left, bounds.Top,
+                top ? title.ActualWidth : bounds.Width, top ? bounds.Height : title.ActualHeight), band.Group.Collapsed));
+        }
+        foreach (var tab in browser.Space.Tabs)
+        {
+            if (tab.IsPin || !shortcutRows.TryGetValue(tab.Id, out var row) || !run.IsAncestorOf(row)) continue;
+            var start = row.TranslatePoint(new Point(), run);
+            frames.Add(new(tab.Id, tab.GroupId, new(start.X, start.Y, row.ActualWidth, row.ActualHeight)));
+        }
+        var resolved = RowPlacement.Resolve(frames, moving.Id, point.X, point.Y, !top, icons ? 0 : 14);
+        if (resolved is not { } place || moving.Private && place.Destination.Group != null ||
+            !shortcutRows.TryGetValue(place.Line, out var line)) return null;
+        return (place.Destination, new(line, place.After, top));
     }
 
     private readonly record struct TabInsertion(FrameworkElement Row, bool After, bool Across);
@@ -170,6 +391,7 @@ internal sealed partial class BrowserWindow
     {
         var screen = new Point(at.X, at.Y);
         if (!IsLoaded || InputHitTest(PointFromScreen(screen)) is not Visual hit) return null;
+        if (!transfers && hit is TabRunPanel run) return GroupGapAt(run, run.PointFromScreen(screen), moving)?.Line;
         if (TabRowAt(hit, screen) is { } location)
         {
             var (target, row, after) = location;
@@ -178,10 +400,9 @@ internal sealed partial class BrowserWindow
             if (movesSplit && !browser.CanMoveSplitRow(moving, target) && !browser.CanDropOnTab(moving, target)) return null;
             // A settled column split replaces the row content with a two-pane preview.
             if (row is Button { Content: System.Windows.Controls.Primitives.UniformGrid { IsHitTestVisible: false } }) return null;
-            if ((transfers || movesSplit) && browser.Space.Splits.Find(ids => ids.Contains(target.Id)) is { } split)
+            if (!target.IsPin && SplitRowMembers(target) is { } split)
             {
-                // Transfers and intact split moves land at the edge of the whole split.
-                var edge = after ? split[^1] : split[0];
+                var edge = after ? split[^1].Id : split[0].Id;
                 if (shortcutRows.GetValueOrDefault(edge) is { IsVisible: true } outerRow) row = outerRow;
             }
             return new TabInsertion(row, after, top);
@@ -209,16 +430,35 @@ internal sealed partial class BrowserWindow
         return CanCloseDocument(tab) && !closed && browser.Space == space && space.Tabs.Contains(tab);
     }
 
-    private bool TransferTabPage(Tab tab, BrowserWindow destination)
+    private bool TransferTabPages(Tab[] tabs, BrowserWindow destination)
+    {
+        if (tabs.Length == 0 || tabs.Any(tab => destination.web.ContainsKey(tab.Id) ||
+            destination.privateSites.ContainsKey(tab.Id) || destination.browser.Space.Tabs.Exists(t => t.Id == tab.Id)))
+            return false;
+
+        // Move every native controller before changing either tab list. If one
+        // can't be reparented, the original windows still own the whole selection.
+        var moved = new List<TabPage>();
+        foreach (var tab in tabs)
+        {
+            if (web.GetValueOrDefault(tab.Id) is not { Core: not null } page) continue;
+            if (!page.ReparentWebView(destination))
+            {
+                foreach (var previous in moved) previous.ReparentWebView(this);
+                Status("The page couldn't be moved to another window.");
+                return false;
+            }
+            moved.Add(page);
+        }
+        foreach (var tab in tabs) TransferTabPage(tab, destination);
+        return true;
+    }
+
+    private void TransferTabPage(Tab tab, BrowserWindow destination)
     {
         if (web.GetValueOrDefault(tab.Id) is { } page)
         {
             var live = page.Core != null;
-            if (live && !page.ReparentWebView(destination))
-            {
-                Status("The page couldn't be moved to another window.");
-                return false;
-            }
             web.Remove(tab.Id);
             ForgetFloatingVideo(page);
             page.CancelSwipe();
@@ -232,22 +472,25 @@ internal sealed partial class BrowserWindow
             else page.Dispose();
         }
         if (privateSites.Remove(tab.Id, out var local)) destination.privateSites.Add(tab.Id, local);
-        return true;
     }
 
-    private void DetachMovedTab(Tab tab, bool leaveBlank)
+    private void DetachMovedTabs(Tab[] tabs, bool leaveBlank)
     {
         DismissOverlay();
         ReleaseFind();
         CancelPageCapture();
-        CloseStack(tab.Id);
-        TidyTitleClosed(tab);
-        RemoveDocument(tab);
-        ForgetSwitcherPreview(tab.Id);
-        browser.CloseOne(tab, remember: false);
+        // Remove the front page last so neighbours being moved never wake.
+        foreach (var item in tabs.OrderBy(item => item == Active))
+        {
+            CloseStack(item.Id);
+            TidyTitleClosed(item);
+            RemoveDocument(item);
+            ForgetSwitcherPreview(item.Id);
+            browser.CloseOne(item, remember: false);
+        }
         if (Active == null)
         {
-            if (!leaveBlank && (PrivateWindow || Transient || !browser.KeepsEmptyTab && tab.Url == Address.Blank))
+            if (!leaveBlank && (PrivateWindow || Transient || !browser.KeepsEmptyTab && tabs.All(item => item.Url == Address.Blank)))
             {
                 CloseRequested();
                 return;
@@ -257,17 +500,24 @@ internal sealed partial class BrowserWindow
         Draw();
     }
 
-    private void AcceptMovedTab(Tab tab, int slot, Guid? group, bool fromDrag)
+    private void AcceptMovedTabs(Tab[] tabs, Tab carried, int slot, Guid? group, bool fromDrag, bool replaceBlank = false)
     {
         DismissOverlay();
         ReleaseFind();
         ClosePeek();
-        tab.GroupId = group;
-        tab.OpenedFrom = tab.LinkOpener = null;
-        // The original mirrored row publishes a removal. The arriving row publishes this page as a new member.
-        if (fromDrag && MirrorsTabs) tab.TwinId = null;
-        browser.Space.Tabs.Insert(slot, tab);
-        browser.Select(tab);
+        foreach (var tab in tabs)
+        {
+            tab.GroupId = group;
+            tab.OpenedFrom = tab.LinkOpener = null;
+            // Each arriving mirrored page is a new member of this window.
+            if (fromDrag && MirrorsTabs) tab.TwinId = null;
+        }
+        var blanks = replaceBlank ? browser.Space.Tabs.Where(tab => !tab.IsPin).ToArray() : [];
+        browser.Space.Tabs.InsertRange(slot, tabs);
+        browser.Select(carried);
+        if (blanks.Length > 0 && blanks.All(tab => tab.Url == Address.Blank && tab.Draft.Length == 0 && tab.Name == null &&
+            tab.GroupId == null && !web.ContainsKey(tab.Id) && !browser.Space.Splits.Any(split => split.Contains(tab.Id))))
+            foreach (var blank in blanks) browser.CloseOne(blank, remember: false);
         Draw();
         app.Dirty();
     }
@@ -309,6 +559,8 @@ internal sealed partial class BrowserWindow
     {
         private readonly HwndSource source;
         private readonly Size size;
+        private string? monitor;
+        private DpiScale scale;
         private Int32Rect bounds;
         private AdornerLayer? insertionLayer;
         private TabInsertionAdorner? insertion;
@@ -354,20 +606,31 @@ internal sealed partial class BrowserWindow
             return -1; // HTTRANSPARENT.
         }
 
-        internal void Move(TabDropPoint at)
+        internal void Hide()
         {
-            var scale = source.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
-            var width = (int)Math.Ceiling(size.Width * scale.M11);
-            var height = (int)Math.Ceiling(size.Height * scale.M22);
-            var area = Forms.Screen.FromPoint(at).Bounds;
-            // Hold the chip where its title begins, with the pointer inside it.
-            var x = Math.Clamp(at.X - (int)Math.Round(30 * scale.M11), area.Left, Math.Max(area.Left, area.Right - width));
-            var y = Math.Clamp(at.Y - height / 2, area.Top, Math.Max(area.Top, area.Bottom - height));
-            var next = new Int32Rect(x, y, width, height);
+            ShowInsertion(null);
+            if (bounds.IsEmpty) return;
+            bounds = Int32Rect.Empty;
+            ShowHoverHwnd(source.Handle, 0, 0, 0, 0, 0, 0x0080 | 0x0010 | 0x0007); // SWP_HIDEWINDOW
+        }
+
+        internal void Move(TabDropPoint at, bool lifted)
+        {
+            if (source.RootVisual is Border card) card.Opacity = lifted ? 1 : .85;
+            var screen = Forms.Screen.FromPoint(at);
+            if (monitor != screen.DeviceName)
+            {
+                // Before SetWindowPos the preview HWND still reports the
+                // previous display's scale. Use the pointer's display now.
+                scale = DropScale(screen);
+                monitor = screen.DeviceName;
+            }
+            var frame = TabDropBounds(screen.Bounds, at, size, scale, new Point(30, size.Height / 2));
+            var next = new Int32Rect(frame.X, frame.Y, frame.Width, frame.Height);
             if (next == bounds) return;
             bounds = next;
             const uint show = 0x0040, noActivate = 0x0010;
-            ShowHoverHwnd(source.Handle, -1, x, y, width, height, show | noActivate);
+            ShowHoverHwnd(source.Handle, -1, frame.X, frame.Y, frame.Width, frame.Height, show | noActivate);
         }
 
         internal void ShowInsertion(TabInsertion? placement)

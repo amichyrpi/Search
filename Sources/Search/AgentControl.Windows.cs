@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Windows.Automation;
 using Microsoft.Win32.SafeHandles;
 
 namespace Search.Windows;
@@ -17,6 +18,16 @@ internal sealed partial class App
     private AgentBanner? agentBanner;
     internal bool AgentsEnabled => agentListener != null;
     internal bool HasAgent => agentBanner != null;
+    internal event Action? AgentChanged;
+    internal AgentBanner? AgentFor(BrowserWindow owner) => agentBanner?.Owner == owner ? agentBanner : null;
+
+    private void SetAgent(AgentBanner? banner)
+    {
+        if (agentBanner == banner) return;
+        agentBanner = banner;
+        AgentChanged?.Invoke();
+    }
+
     internal static bool IsStopAgentKey(Key key, ModifierKeys mods) =>
         key == Key.OemPeriod && mods == (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Shift);
 
@@ -28,20 +39,54 @@ internal sealed partial class App
     [DllImport("kernel32.dll")]
     private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint id);
 
-    private static bool SameSearchProcess(PipeStream pipe, bool server)
+    private static bool SameSearchProcess(PipeStream pipe, bool server, out string? launcher)
     {
+        launcher = null;
         if (!(server ? GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var id)
                      : GetNamedPipeServerProcessId(pipe.SafePipeHandle, out id))) return false;
         try
         {
             using var peer = Process.GetProcessById((int)id);
             using var self = Process.GetCurrentProcess();
-            return peer.SessionId == self.SessionId && Environment.ProcessPath is { } exe &&
-                exe.Equals(peer.MainModule?.FileName, StringComparison.OrdinalIgnoreCase);
+            if (peer.SessionId != self.SessionId || Environment.ProcessPath is not { } exe ||
+                !exe.Equals(peer.MainModule?.FileName, StringComparison.OrdinalIgnoreCase)) return false;
+            if (server) launcher = AgentLauncherName(peer);
+            return !peer.HasExited;
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
         {
             return false;
+        }
+    }
+
+    // A parent PID is useful context for a human reviewing the question.
+    // It can be chosen by the launcher and is never an authentication token.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessBasicInformation
+    {
+        internal nint ExitStatus, Peb, AffinityMask, Priority, ProcessId, ParentId;
+    }
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(SafeProcessHandle process, int informationClass,
+        out ProcessBasicInformation information, int size, out int returned);
+
+    internal static string? AgentLauncherName(Process bridge)
+    {
+        try
+        {
+            var size = Marshal.SizeOf<ProcessBasicInformation>();
+            if (bridge.HasExited || NtQueryInformationProcess(bridge.SafeHandle, 0, out var info, size, out var returned) != 0 ||
+                returned != size || info.ProcessId != bridge.Id || info.ParentId <= 0 || info.ParentId > int.MaxValue) return null;
+            using var launcher = Process.GetProcessById((int)info.ParentId);
+            if (launcher.SessionId != bridge.SessionId || launcher.StartTime > bridge.StartTime ||
+                launcher.HasExited || bridge.HasExited) return null;
+            return Path.GetFileName(launcher.MainModule?.FileName);
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or
+            System.ComponentModel.Win32Exception or EntryPointNotFoundException)
+        {
+            return null;
         }
     }
 
@@ -53,7 +98,7 @@ internal sealed partial class App
             using var client = new NamedPipeClientStream(".", AgentPipe(data), PipeDirection.InOut,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, TokenImpersonationLevel.Identification);
             client.Connect(2000);
-            if (!SameSearchProcess(client, server: false)) return 1;
+            if (!SameSearchProcess(client, server: false, out _)) return 1;
             AgentControl.RelayAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(), client, CancellationToken.None)
                 .GetAwaiter().GetResult();
             return 0;
@@ -91,7 +136,7 @@ internal sealed partial class App
     internal void StopAgent()
     {
         var banner = agentBanner;
-        agentBanner = null;
+        SetAgent(null);
         agentConnection?.Cancel();
         banner?.Close();
     }
@@ -108,10 +153,10 @@ internal sealed partial class App
                 agentConnection = connection;
                 try
                 {
-                    if (SameSearchProcess(listener, server: true))
+                    if (SameSearchProcess(listener, server: true, out var launcher))
                     {
                         Task<AgentReply> Handle(AgentRequest request, string client, CancellationToken token) =>
-                            Dispatcher.InvokeAsync(() => AgentAction(connection, request, client, token)).Task.Unwrap();
+                            Dispatcher.InvokeAsync(() => AgentAction(connection, request, client, launcher, token)).Task.Unwrap();
                         await AgentControl.ServeAsync(listener, Handle, connection.Token);
                     }
                 }
@@ -137,7 +182,7 @@ internal sealed partial class App
     }
 
     private Task<AgentReply> AgentAction(CancellationTokenSource connection, AgentRequest request, string client,
-        CancellationToken token)
+        string? launcher, CancellationToken token)
     {
         if (connection != agentConnection || connection.IsCancellationRequested || token.IsCancellationRequested || !AgentsEnabled)
             return Task.FromResult(new AgentReply(false, "Search is disconnected."));
@@ -146,7 +191,7 @@ internal sealed partial class App
             // A protocol stop should still receive its response. A subsequent
             // open starts from an empty browser with a new approval prompt.
             var banner = agentBanner;
-            agentBanner = null;
+            SetAgent(null);
             banner?.Close();
             return Task.FromResult(new AgentReply(true, "Agent session stopped."));
         }
@@ -161,24 +206,109 @@ internal sealed partial class App
             created = new AgentBanner(this, owner, () =>
             {
                 if (agentBanner != created) return;
-                agentBanner = null;
+                SetAgent(null);
                 connection.Cancel();
-            }, fixture: null, clientName: client);
+            }, fixture: null, clientName: client, program: launcher, askedFor: request.AskedFor);
             created.PreviewKeyDown += (_, args) =>
             {
                 if (!IsStopAgentKey(args.Key == Key.System ? args.SystemKey : args.Key, Keyboard.Modifiers)) return;
                 args.Handled = true;
                 StopAgent();
             };
-            agentBanner = created;
+            if (IsTest) created.ShowActivated = false;
+            SetAgent(created);
             created.Show();
         }
-        return agentBanner.HandleAsync(request, token);
+        return agentBanner?.HandleAsync(request, token)
+            ?? Task.FromResult(new AgentReply(false, "The agent session ended."));
     }
 }
 
 internal sealed partial class BrowserWindow
 {
+    // Like the update notice, this lives outside the tab rows. A request
+    // appearing or ending must not interrupt a drag or address edit.
+    private void AddAgentNotice(DockPanel parent, bool strip)
+    {
+        if (PrivateWindow || Transient) return;
+        var tile = !strip && (icons || OpeningIcons);
+        var host = new Border();
+        DockPanel.SetDock(host, strip ? Dock.Right : Dock.Bottom);
+        parent.Children.Add(host);
+        void Refresh()
+        {
+            host.Child = Active?.Private != true && app.AgentFor(this) is { } banner
+                ? AgentNotice(banner, strip, tile) : null;
+            host.Visibility = host.Child == null ? Visibility.Collapsed : Visibility.Visible;
+        }
+        host.Loaded += (_, _) => { app.AgentChanged += Refresh; Refresh(); };
+        host.Unloaded += (_, _) => app.AgentChanged -= Refresh;
+        Refresh();
+    }
+
+    private Border AgentNotice(AgentBanner banner, bool strip, bool tile)
+    {
+        var name = banner.ClientName;
+        var description = $"Unverified coding agent “{name}” in a separate InPrivate profile";
+        var frame = new Border
+        {
+            CornerRadius = new CornerRadius(strip ? 12 : 9), BorderThickness = new Thickness(1),
+            Margin = strip ? new Thickness(5, 0, 0, 0) : new Thickness(0, 0, 0, 6),
+            Height = strip ? 24 : tile ? Metrics.iconTile : SidebarRowHeight,
+            VerticalAlignment = VerticalAlignment.Center, ToolTip = description
+        };
+        AutomationProperties.SetAutomationId(frame, strip ? "AgentPill" : tile ? "AgentTile" : "AgentCard");
+        AutomationProperties.SetName(frame, description);
+        Design.Use(frame, Border.BorderBrushProperty, "Hairline");
+        Design.Use(frame, Border.BackgroundProperty, "Wash");
+        var stop = Design.Button(tile ? Design.Icon("\uE71A", "Ink", 13) : Design.Text("Stop", "Ink", 11),
+            $"Stop {description} (Ctrl+Alt+Shift+.)", () =>
+            {
+                if (app.AgentFor(this) == banner) app.StopAgent();
+            }, "Ground");
+        stop.Name = "AgentCardStop";
+        stop.Tag = new CornerRadius(10);
+        stop.MinHeight = 0;
+        stop.Padding = tile ? new Thickness(0) : new Thickness(7, 0, 7, 0);
+        if (tile)
+        {
+            frame.Width = Metrics.iconTile;
+            frame.Child = stop;
+            return frame;
+        }
+
+        var row = new DockPanel { Margin = new Thickness(8, 0, 3, 0) };
+        frame.Child = row;
+        stop.Height = strip ? 18 : 21;
+        stop.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(stop, Dock.Right);
+        row.Children.Add(stop);
+        var label = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        row.Children.Add(label);
+        var icon = Design.Icon("\uE943", "Muted", 13);
+        var words = Design.Text(name, "Ink", strip ? 11 : Prefs.RoomyTabs ? 14 : 12.5);
+        words.Name = "AgentCardName";
+        words.TextTrimming = TextTrimming.None;
+        label.Children.Add(icon);
+        label.Children.Add(words);
+        words.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var needed = Math.Ceiling(words.DesiredSize.Width);
+        void Fit(double width)
+        {
+            var both = width >= needed + 21;
+            words.Visibility = width >= needed ? Visibility.Visible : Visibility.Collapsed;
+            icon.Visibility = both || width < needed ? Visibility.Visible : Visibility.Collapsed;
+            words.Margin = new Thickness(both ? 7 : 0, 0, 0, 0);
+        }
+        if (strip) Fit(120);
+        else label.SizeChanged += (_, args) => Fit(args.NewSize.Width);
+        return frame;
+    }
+
     internal void CopyAgentCommand()
     {
         if (!app.AgentsEnabled || Environment.ProcessPath is not { } exe) return;

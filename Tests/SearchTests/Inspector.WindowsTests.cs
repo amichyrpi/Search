@@ -54,6 +54,35 @@ internal static partial class SmokeTest
         return found;
     }
 
+    private static async Task CheckInspectorScreenshots(BrowserWindow window, InspectorView inspector, CancellationToken token)
+    {
+        Check(InspectorView.ScreenshotName("www.example.com:8443", new DateTime(2026, 12, 1, 13, 4, 8)) ==
+            "Screenshot example.com_8443 2026-12-01 at 13.04.08.png", "Developer screenshot names omit www and replace reserved characters.");
+        var tab = inspector.Target;
+        var viewport = await inspector.InspectorScreenshot(CaptureKind.Visible).WaitAsync(token);
+        var page = await inspector.InspectorScreenshot(CaptureKind.Page).WaitAsync(token);
+        Check(viewport is { Width: > 100, Height: > 100 } && page != null && page.Height >= viewport.Height - 1 &&
+            viewport.Png.AsSpan(0, 4).SequenceEqual(new byte[] { 137, 80, 78, 71 }), "The dock captures a viewport and the full page as PNG.");
+        await tab.Execute("document.getElementById('inspector-target').style.cssText='position:fixed;left:8px;top:8px;width:80px;height:40px'");
+        var node = await inspector.InspectorScreenshot(CaptureKind.Element).WaitAsync(token);
+        var scale = tab.CaptureZoom * tab.CaptureBacking;
+        Check(node != null && Math.Abs(node.Width - 80 * scale) <= 2 && Math.Abs(node.Height - 40 * scale) <= 2,
+            $"Node screenshot must follow the selected border box, got {node?.Width} by {node?.Height} at {scale}.");
+        await tab.Execute("document.getElementById('inspector-target').style.cssText='position:fixed;inset:0'");
+        var pending = inspector.InspectorScreenshot(CaptureKind.Area);
+        var selection = window.PageSelection!;
+        selection.Press(new Point(18, 22));
+        await selection.Release(new Point(68, 52));
+        var selected = await pending.WaitAsync(token);
+        Check(selected != null && Math.Abs(selected.Width - 50 * tab.CaptureBacking) <= 2 && window.PageSelection == null,
+            "Area capture uses the rectangle and leaves the page interactive.");
+        var cancelled = inspector.InspectorScreenshot(CaptureKind.Area);
+        var click = window.PageSelection!;
+        click.Press(new Point(24, 24));
+        await click.Release(new Point(24, 24));
+        Check(await cancelled.WaitAsync(token) == null && window.PageSelection == null, "Clicking without a drag cancels.");
+    }
+
     private static async Task ExerciseWebInspector(App app, string origin, CancellationToken token)
     {
         if (!app.IsTest || !new Uri(origin).IsLoopback)
@@ -63,10 +92,13 @@ internal static partial class SmokeTest
         var prefs = app.Prefs;
         var savedDock = (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight);
         (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = (InspectorDock.Bottom, 485, 338);
-        var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark,
-            prefs.Look, prefs.FloatingNewTab);
+        var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorTheme,
+            prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts);
+        prefs.InspectorShortcuts = null;
+        prefs.InspectorZoom = 1;
         prefs.EnableDeveloperTools = true;
-        prefs.InspectorChrome = prefs.InspectorDark = false;
+        prefs.InspectorChrome = false;
+        prefs.InspectorTheme = Look.System;
         prefs.FloatingNewTab = false;
         prefs.Look = Look.Light;
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
@@ -150,6 +182,59 @@ internal static partial class SmokeTest
             window.InspectWebElement(firstPage, firstPage.InspectorDocument, 25, 25);
             await Until(() => Element<TextBox>("WebInspectorNode")?.Text.Contains("inspector-target") == true,
                 "Inspect Element did not reveal the DOM node at the page location.");
+            await CheckInspectorScreenshots(window, inspector, token);
+
+            ClickInspectorTab(inspector, "CSS overview");
+            async Task CaptureOverview()
+            {
+                var capture = Element<Button>("OverviewCapture")!;
+                capture.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => capture.IsEnabled && Element<ListBox>("OverviewRows")?.Items.Count > 0,
+                    "CSS overview did not capture the page.");
+            }
+            await CaptureOverview();
+            var sections = Element<ListBox>("OverviewGroups")!;
+            var rows = Element<ListBox>("OverviewRows")!;
+            int SelectorCount(string category) => int.Parse(rows.Items.Cast<object>().Select(item => item.ToString()!)
+                .Single(title => title.StartsWith(category + " selectors ", StringComparison.Ordinal)).Split(' ')[^1]);
+            string[] categories = ["Type", "Class", "Attribute", "Universal", "Non-simple", "ID"];
+            var originalSelectors = categories.ToDictionary(category => category, SelectorCount);
+            await firstPage.Execute("""
+                (() => {
+                    const sheet = document.createElement('style');
+                    sheet.id = 'overview-fixture';
+                    sheet.textContent = 'main > span.probe[data-name="a,b"]:is(div,.inside), * { --marker: 1 } @media (min-width: 1px) { #contrast-probe { color: #777; background: #888; font: 16px Arial; left: 31px; border: 2px solid #123456 } }';
+                    document.head.append(sheet);
+                    document.body.insertAdjacentHTML('beforeend', '<span id="contrast-probe">CSS capture</span>');
+                })()
+                """);
+            await CaptureOverview();
+            void SelectOverview(string section, string expected)
+            {
+                sections.SelectedItem = section;
+                var match = rows.Items.Cast<object>().FirstOrDefault(row => row.ToString()!.Contains(expected, StringComparison.OrdinalIgnoreCase));
+                Check(match != null, $"Missing {expected} in {section}: {string.Join(", ", rows.Items.Cast<object>().Take(6))}");
+                rows.SelectedItem = match;
+            }
+            SelectOverview("Overview summary", "Style rules");
+            foreach (var category in categories)
+                Check(SelectorCount(category) == originalSelectors[category] + 1,
+                    $"The fixture adds exactly one {category} selector across three selector compounds.");
+            SelectOverview("Colors", "#123456");
+            Check(Element<ListBox>("OverviewNodes")?.Items.Count == 1, "Four equal border colors count once per element.");
+            SelectOverview("Font info", "Arial");
+            SelectOverview("Unused declarations", "left: 31px");
+            SelectOverview("Media queries", "min-width");
+            SelectOverview("Contrast issues", "#777777 on #888888");
+            Element<ListBox>("OverviewNodes")!.SelectedIndex = 0;
+            await Until(() => Element<TextBox>("WebInspectorNode")?.Text.Contains("contrast-probe") == true,
+                "The contrast issue did not reveal the original span in Elements.");
+            ClickInspectorTab(inspector, "CSS overview");
+            VisualChildren(inspector).OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Clear CSS overview")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(rows.Items.Count == 0, "Clear releases the previous capture.");
+            await firstPage.Execute("document.getElementById('overview-fixture').remove();document.getElementById('contrast-probe').remove()");
+            ClickInspectorTab(inspector, "Elements");
 
             var dock = VisualChildren(inspector).OfType<Button>().Single(button =>
                 AutomationProperties.GetName(button) == "Dock Web Inspector");
@@ -221,6 +306,69 @@ internal static partial class SmokeTest
             Check(window.RunShortcut(Key.J, ModifierKeys.Control | ModifierKeys.Alt), "The Web Console shortcut is registered.");
             await Until(() => Element<TextBox>("WebInspectorPrompt") is not null, "The console did not open.");
             await Until(() => window.InspectorOwnsKeyboard, "The console did not receive keyboard focus.");
+            Check(window.RunShortcut(Key.P, ModifierKeys.Control | ModifierKeys.Shift) &&
+                Element<TextBox>("WebInspectorQuickInput") is { Text: ">", IsKeyboardFocusWithin: true },
+                "The focused dock takes the Run command shortcut ahead of the browser.");
+            Check(window.RunShortcut(Key.Escape, ModifierKeys.None), "Escape dismisses the command menu.");
+            await Until(() => Element<TextBox>("WebInspectorQuickInput") == null &&
+                Element<TextBox>("WebInspectorPrompt")?.IsKeyboardFocusWithin == true,
+                "Dismissing the menu restores focus to the console.");
+            Check(window.RunShortcut(Key.OemPlus, ModifierKeys.Control) && prefs.InspectorZoom == 1.1 &&
+                Math.Abs(inspector.ActualHeight - 278) <= 1, "The focused dock zooms independently of its outer bounds.");
+            Check(window.RunShortcut(Key.D0, ModifierKeys.Control) && prefs.InspectorZoom == 1,
+                "Reset zoom applies to the developer tools.");
+            void DockKey(Key key, ModifierKeys modifiers = ModifierKeys.None) =>
+                Check(window.RunShortcut(key, modifiers), $"The dock did not handle {modifiers} {key}.");
+            void ShortcutButton(string suffix)
+            {
+                var button = Element<Button>("WebInspector" + suffix) ??
+                    throw new InvalidOperationException("Missing DevTools key control " + suffix);
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            DockKey(Key.F1);
+            await Until(() => Element<ComboBox>("WebInspectorShortcutPreset")?.IsKeyboardFocusWithin == true,
+                "F1 opens shortcut settings in the dock.");
+            var preset = Element<ComboBox>("WebInspectorShortcutPreset")!;
+            ShortcutButton("Shortcut-CommandMenu");
+            DockKey(Key.G);
+            Check(inspector.RecordingShortcut && prefs.InspectorShortcuts == null, "Typed letters cannot become shortcuts.");
+            DockKey(Key.Escape);
+            Check(!inspector.RecordingShortcut && preset.IsVisible, "Escape stops recording and keeps settings open.");
+            ShortcutButton("Shortcut-CommandMenu");
+            DockKey(Key.F8);
+            Check(Element<TextBlock>("WebInspectorShortcutWarning-CommandMenu")?.Text.Contains("Pause or resume") == true,
+                "The edited key warns about a conflicting debugger shortcut.");
+            ShortcutButton("ShortcutReset-CommandMenu");
+            Check(prefs.InspectorShortcuts == null, "Resetting the last override removes the stored settings.");
+            ShortcutButton("Shortcut-CommandMenu");
+            DockKey(Key.F2);
+            Check(prefs.InspectorShortcuts?.Overridden(DeveloperShortcutAction.CommandMenu) == true,
+                "The chosen shortcut is saved.");
+            DockKey(Key.Escape);
+            await Until(() => !preset.IsVisible && Element<TextBox>("WebInspectorPrompt")?.IsKeyboardFocusWithin == true,
+                "Closing shortcut settings returns to the current panel.");
+            DockKey(Key.P, ModifierKeys.Control | ModifierKeys.Shift);
+            Check(Element<TextBox>("WebInspectorQuickInput") == null, "The original command shortcut no longer opens the menu.");
+            DockKey(Key.F2);
+            Check(Element<TextBox>("WebInspectorQuickInput")?.Text == ">", "The newly assigned key runs the command menu.");
+            DockKey(Key.Escape);
+            await Until(() => window.InspectorOwnsKeyboard, "The console did not regain focus.");
+            DockKey(Key.F1);
+            preset.SelectedIndex = 1;
+            Check(prefs.InspectorShortcuts is { Preset: DeveloperShortcutPreset.VisualStudioCode, Overrides.Count: 0 },
+                "The Visual Studio Code preset removes custom keys.");
+            DockKey(Key.Escape);
+            await Until(() => !preset.IsVisible && window.InspectorOwnsKeyboard, "The selected preset did not leave settings.");
+            DockKey(Key.F1);
+            Check(Element<TextBox>("WebInspectorQuickInput")?.Text == ">", "Visual Studio Code uses F1 for the command menu.");
+            DockKey(Key.Escape);
+            await Until(() => window.InspectorOwnsKeyboard, "The command menu did not release focus.");
+            DockKey(Key.OemComma, ModifierKeys.Control);
+            await Until(() => preset.IsVisible, "Ctrl+, opens settings in the Visual Studio Code preset.");
+            ShortcutButton("RestoreShortcuts");
+            Check(preset.SelectedIndex == 0 && prefs.InspectorShortcuts == null, "Restore default shortcuts resets the preset.");
+            DockKey(Key.Escape);
+            await Until(() => !preset.IsVisible && window.InspectorOwnsKeyboard, "The dock did not return to the console.");
             Check(window.RunShortcut(Key.F, ModifierKeys.Control) &&
                 Element<TextBox>("WebInspectorFilter")?.IsKeyboardFocusWithin == true,
                 "Find stays inside the focused inspector.");
@@ -239,6 +387,36 @@ internal static partial class SmokeTest
             if (!SystemParameters.HighContrast)
                 Check(((SolidColorBrush)inspector.Background).Color == Color.FromRgb(0x1f, 0x1f, 0x1f),
                     "The open inspector adopts Chrome colors and can stay dark on a light window.");
+
+            async Task ChooseTheme(string label, Look expected)
+            {
+                dock.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(window, token);
+                var menu = dock.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Theme"));
+                var choices = menu.Items.OfType<MenuItem>().ToArray();
+                Check(choices.Length == 3 && Equals(choices.Single(item => item.IsChecked).Tag, prefs.InspectorTheme),
+                    "The inspector theme menu reflects the current preference.");
+                var item = choices.Single(entry => Equals(entry.Header, label));
+                dock.ContextMenu.IsOpen = false;
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await Idle(window, token);
+                Check(prefs.InspectorTheme == expected && !unloaded && ConsoleHas("-100000000000000000000"),
+                    "A theme change keeps the selected panel and console output.");
+            }
+            prefs.Look = Look.Dark;
+            await ChooseTheme("Light", Look.Light);
+            Check(prefs.Look == Look.Dark && (SystemParameters.HighContrast ||
+                ((SolidColorBrush)inspector.Background).Color == Colors.White),
+                "The inspector can stay light on a dark window.");
+            await ChooseTheme("System preference", Look.System);
+            if (!SystemParameters.HighContrast)
+                Check(((SolidColorBrush)inspector.Background).Color == Color.FromRgb(0x1f, 0x1f, 0x1f),
+                    "System preference follows the browser appearance.");
+            prefs.Look = Look.Light;
+            await ChooseTheme("Dark", Look.Dark);
+            Check(prefs.Look == Look.Light && prefs.InspectorDark && (SystemParameters.HighContrast ||
+                ((SolidColorBrush)inspector.Background).Color == Color.FromRgb(0x1f, 0x1f, 0x1f)),
+                "A dark inspector leaves the browser light and updates the legacy switch.");
             prefs.InspectorChrome = prefs.InspectorDark = false;
             app.RefreshWebInspectors();
             if (!SystemParameters.HighContrast)
@@ -261,6 +439,8 @@ internal static partial class SmokeTest
             await Until(() => !inspector.PickingElement && Element<TextBox>("WebInspectorNode")?.Text.Contains("picker-target") == true,
                 "Clicking the page did not reveal the picked element and end picking.");
 
+            await ExerciseInspectorElements(inspector, firstPage, token);
+
             var second = window.OpenTab(origin + "/inspector-second");
             var secondPage = window.GetPage(second);
             await WaitFor(secondPage, "/inspector-second", token);
@@ -271,6 +451,8 @@ internal static partial class SmokeTest
             window.ShowWebConsole();
             Submit("document.querySelector('main').textContent.toUpperCase()");
             await Until(() => ConsoleHas("SECOND INSPECTOR MARKER"), "The second page did not get its own console.");
+            // The console result may arrive before the first WPF arrange pass.
+            await Idle(window, token);
             Check(secondPage.Inspector is { Placement: InspectorDock.Bottom } secondInspector &&
                 Math.Abs(secondInspector.ActualHeight - prefs.DeveloperDockHeight) <= 1,
                 "A newly created inspector restores the last selected edge and height.");
@@ -280,18 +462,68 @@ internal static partial class SmokeTest
             window.Select(first);
             await Until(() => Element<InspectorView>("WebInspector") == inspector, "The first page did not get its dock back.");
             Check(inspector.Placement == InspectorDock.Bottom, "Changing tabs preserves the first page's dock position.");
+            ClickInspectorMenuItem(dock, "Undock into separate window");
+            await Idle(window, token);
+            Check(Window.GetWindow(inspector) is { IsVisible: true } floating && floating != window && floating.Owner == window,
+                "Undocking moves the same inspection session into an owned window.");
+            ClickInspectorMenuItem(dock, "Dock bottom");
+            await Idle(window, token);
+            Check(Window.GetWindow(inspector) == window && firstPage.Inspector == inspector,
+                "Redocking preserves the inspected page and session.");
+            await firstPage.Execute("localStorage.setItem('test.inspector','sample-value')");
+            inspector.ShowTool(InspectorTool.Application);
+            await Until(() => Element<ListView>("ApplicationRows")?.Items.Cast<object>()
+                .Any(x => x.ToString()!.Contains("test.inspector")) == true, "Application could not read local storage.");
+            inspector.ShowTool(InspectorTool.Issues);
+            Check(Element<ListBox>("IssuesList") is not null && Element<TextBox>("IssueDetails") is not null,
+                "The page owns its issue groups and affected resource details.");
+            inspector.ShowTool(InspectorTool.Coverage);
+            Check(InspectorView.CountBlocks([(0, 100, true), (15, 75, false), (30, 40, true)]) == (100, 50, 15),
+                "Nested executed blocks inside an unused region restore only their own length.");
+            Button? RecordingButton(string label) => VisualChildren(inspector).OfType<Button>()
+                .FirstOrDefault(b => AutomationProperties.GetName(b) == label && b.IsEnabled);
+            var reloaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Reloaded(object? sender, CoreWebView2NavigationCompletedEventArgs args) => reloaded.TrySetResult(args.IsSuccess);
+            core.NavigationCompleted += Reloaded;
+            try
+            {
+                RecordingButton("Reload and start coverage")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => RecordingButton("Stop coverage") != null || RecordingButton("Reload and start coverage") != null,
+                    "Coverage did not start.");
+                Check(RecordingButton("Stop coverage") != null, "Recording unavailable: " + Element<TextBlock>("CoverageStatus")?.Text);
+                Check(await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(8), token), "Coverage reload failed.");
+            }
+            finally { core.NavigationCompleted -= Reloaded; }
+            await WaitFor(firstPage, "/inspector-first", token);
+            await firstPage.Execute("const probeStyle=document.createElement('style');probeStyle.textContent='body{color:navy}.unusedRule{margin:9px}';document.head.append(probeStyle);getComputedStyle(document.body).color;");
+            await firstPage.Execute("function neverUsedProbe(){return 18;} window.ranProbe=true;\n//# sourceURL=https://example.test/coverage-fixture.js");
+            RecordingButton("Stop coverage")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var coverage = Element<ListBox>("CoverageResults")!;
+            await Until(() => coverage.Items.Cast<object>().Any(row => row.ToString()!.Contains("coverage-fixture.js")) &&
+                coverage.Items.Cast<object>().Any(row => row.ToString()!.StartsWith("CSS")), "Missing live script or stylesheet coverage.");
+            Element<TextBox>("CoverageFilter")!.Text = "coverage-FIXTURE";
+            Check(coverage.Items.Count == 1, "The coverage filter selects a single script regardless of case.");
             window.ToggleWebInspector();
             Check(!firstPage.WebInspectorOpen && secondPage.WebInspectorOpen && Element<InspectorView>("WebInspector") is null,
                 "Toggling the inspector closes the selected page's dock.");
             for (var round = 0; round < 2; round++)
             {
                 window.Select(first);
+                await Idle(window, token);
+                Check(window.Active == first && window.GetPage(first) == firstPage && !firstPage.WebInspectorOpen,
+                    "Returning to the page keeps the existing browser surface after the dock closes.");
                 Check(window.RunShortcut(Key.T, ModifierKeys.Control), "Ctrl+T opens a new tab after closing the inspector.");
                 await Until(() => window.Active?.Url == Address.Blank && AddressHasFocus(),
                     "The new tab's editor did not receive focus after using Developer Tools.");
+                await Idle(window, token);
+                Check(Keyboard.FocusedElement == Element<TextBox>("AddressEditor") && AddressHasFocus(),
+                    "The live address field retains keyboard focus as the new tab settles.");
                 Keyboard.ClearFocus();
                 Check(window.RunShortcut(Key.L, ModifierKeys.Control), "Ctrl+L opens the address editor.");
                 await Until(AddressHasFocus, "Ctrl+L did not give focus back to the new tab's address editor.");
+                await Idle(window, token);
+                Check(Keyboard.FocusedElement == Element<TextBox>("AddressEditor") && AddressHasFocus(),
+                    "Ctrl+L leaves focus on the mounted address editor after layout.");
             }
             prefs.EnableDeveloperTools = false;
             app.PreferencesChanged();
@@ -324,8 +556,8 @@ internal static partial class SmokeTest
         {
             window.Close();
             (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = savedDock;
-            (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark,
-                prefs.Look, prefs.FloatingNewTab) = saved;
+            (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorTheme,
+                prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts) = saved;
         }
     }
 }

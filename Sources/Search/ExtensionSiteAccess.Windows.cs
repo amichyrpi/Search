@@ -42,6 +42,14 @@ internal static class ExtensionSiteAccessView
             AddText("The extension requests communication with a companion desktop app. WebView2 handles native messaging, and a connection requires a compatible host registered for the extension.");
         }
 
+        if (manifest.LocalFileNotice != null || page is { IsAbsoluteUri: true, IsFile: true })
+        {
+            AddText("Local files", "Ink");
+            AddText(manifest.LocalFileNotice ?? "Website permissions do not determine access to this local file.");
+        }
+
+        foreach (var notice in manifest.CompatibilityNotices()) AddText(notice);
+
         if (page is { IsAbsoluteUri: true, Scheme: "http" or "https" })
         {
             var requests = manifest.RequestsFor(page);
@@ -49,16 +57,18 @@ internal static class ExtensionSiteAccessView
             if (requests.HasFlag(ExtensionSiteRequests.RequiredHost)) matches.Add("requested host access");
             if (requests.HasFlag(ExtensionSiteRequests.OptionalHost)) matches.Add("optional host access");
             if (requests.HasFlag(ExtensionSiteRequests.ContentScript)) matches.Add("a content script declaration");
+            if (requests.HasFlag(ExtensionSiteRequests.ExternalMessaging)) matches.Add("external messaging");
             AddText(matches.Count == 0 ? "No listed website pattern matches this page."
                 : "This page matches " + string.Join(", ", matches) + ".", "Ink");
         }
 
-        if (manifest.RequiredHosts.Count + manifest.OptionalHosts.Count + manifest.ContentScripts.Count == 0)
+        if (manifest.RequiredHosts.Count + manifest.OptionalHosts.Count + manifest.ContentScripts.Count + manifest.ExternalSites.Count == 0)
             AddText("No website patterns are declared in the manifest.");
         else
         {
             AddList("Requested host access", manifest.RequiredHosts);
             AddList("Optional host access", manifest.OptionalHosts);
+            AddList("Sites that can message this extension", manifest.ExternalSites);
             if (manifest.RequiredHosts.Count + manifest.OptionalHosts.Count > 0)
                 AddText("Host permissions apply to matching origins regardless of the path in the pattern.");
             if (manifest.ContentScripts.Count > 0)
@@ -102,6 +112,9 @@ internal static class ExtensionSiteAccessView
         if (script.ExcludeMatches.Count > 0) rows.Add("Excluded patterns  " + Patterns(script.ExcludeMatches));
         if (script.IncludeGlobs.Count > 0) rows.Add("Included URL filters  " + Patterns(script.IncludeGlobs));
         if (script.ExcludeGlobs.Count > 0) rows.Add("Excluded URL filters  " + Patterns(script.ExcludeGlobs));
+        if (script.AllFrames) rows.Add("Includes matching subframes.");
+        if (script.MatchAboutBlank) rows.Add("Includes blank frames opened by matching pages.");
+        if (script.MatchOriginAsFallback) rows.Add("Includes related frames based on their initiating origin.");
         return string.Join("\n", rows);
 
         static string Patterns(IEnumerable<string> values) => string.Join(", ", values.Select(Address.Clean));
@@ -116,6 +129,7 @@ internal sealed partial class WpfSettings
         var name = Address.Clean(extension.Name);
         var entry = library.ExtensionPages.GetValueOrDefault(id);
         var folder = library.ExtensionFolders.GetValueOrDefault(id);
+        var managed = entry?.Version != null && ExtensionStore.Managed(ExtensionsDirectory, id, folder);
         var body = new StackPanel();
         var row = new Border { Child = body, Background = Brushes.Transparent, Padding = new Thickness(14, 10, 14, 10) };
         row.MouseEnter += (_, _) => Design.Use(row, Border.BackgroundProperty, "Hover");
@@ -161,14 +175,23 @@ internal sealed partial class WpfSettings
         var title = Design.Text(name, "Ink", 13);
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         labels.Children.Add(title);
-        var source = folder == null ? "This profile" : ChromeExtensionPackage.IsManagedInstall(ExtensionsDirectory, folder)
+        var source = entry?.UnpackedSource is { } original ? $"Copy of {Path.GetFileName(original)}" :
+            folder == null ? "This profile" : ChromeExtensionPackage.IsManagedInstall(ExtensionsDirectory, folder)
             ? "Chrome Web Store" : $"From “{Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))}”";
         var detail = Design.Text(entry?.Version is { Length: > 0 } version ? $"Version {version} · {source}" : source, "Muted", 11.5);
         detail.TextTrimming = TextTrimming.CharacterEllipsis;
-        detail.ToolTip = folder;
+        detail.ToolTip = entry?.UnpackedSource ?? folder;
         detail.Margin = new Thickness(0, 2, 0, 0);
         labels.Children.Add(detail);
         line.Children.Add(labels);
+        if (managed && entry?.Update?.Available is { } offered && ExtensionUpdate.Newer(offered, entry.Version))
+        {
+            var review = Design.Button($"Review Update…  {offered}", "Review Update", () => RunUpdate(review: true), "Tile");
+            AutomationProperties.SetAutomationId(review, "ReviewExtensionUpdate-" + id);
+            review.HorizontalAlignment = HorizontalAlignment.Left;
+            review.Margin = new Thickness(34, 8, 0, 0);
+            body.Children.Add(review);
+        }
         row.ContextMenuOpening += (_, args) =>
         {
             args.Handled = true;
@@ -177,6 +200,39 @@ internal sealed partial class WpfSettings
         return row;
 
         bool Current() => row.IsVisible && enabled.IsEnabled && browser.ExtensionsAvailable && browser.CurrentExtensions == library;
+
+        async void Reload()
+        {
+            if (!Current() || entry == null) return;
+            row.IsEnabled = false;
+            try
+            {
+                message.Text = "Reloading extension…";
+                var result = await browser.ReloadExtension(library, id, entry, () => row.IsVisible);
+                if (!host.IsVisible || browser.CurrentExtensions != library) return;
+                message.Text = result;
+                await FillExtensions(host, library);
+            }
+            finally { row.IsEnabled = true; }
+        }
+
+        async void RunUpdate(bool review)
+        {
+            if (!Current() || entry == null || !ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry)) return;
+            var store = browser.CurrentSignInStore;
+            row.IsEnabled = false;
+            try
+            {
+                message.Text = review ? "Verifying update…" : "Checking the Chrome Web Store…";
+                var result = review
+                    ? await browser.ReviewExtensionUpdate(library, id, entry, () => row.IsVisible && browser.CurrentSignInStore == store)
+                    : await app.CheckExtensionUpdate(store, library, id, entry);
+                if (!host.IsVisible || browser.CurrentExtensions != library) return;
+                message.Text = result;
+                await FillExtensions(host, library);
+            }
+            finally { row.IsEnabled = true; }
+        }
 
         void OpenMenu(FrameworkElement anchor)
         {
@@ -190,6 +246,7 @@ internal sealed partial class WpfSettings
                 }));
                 if (ExtensionEntry.Page(id, entry.Options) != null)
                     actions.Add(("Options", () => { if (Current()) _ = browser.ShowExtension(id, true, options: true); }));
+                if (browser.CanReloadExtension(library, id, entry)) actions.Add(("Reload", Reload));
             }
             actions.Add((ExtensionSiteAccessView.Title, () =>
             {
@@ -197,6 +254,18 @@ internal sealed partial class WpfSettings
                 details.Content ??= ExtensionSiteAccessView.Details(ExtensionSiteAccessView.Manifest(library, id), extension.IsEnabled);
                 details.Visibility = details.IsVisible ? Visibility.Collapsed : Visibility.Visible;
             }));
+            if (managed && entry != null)
+            {
+                actions.Add(("Check for Updates", () => RunUpdate(review: false)));
+                var automatic = entry.Update?.Automatic == true;
+                actions.Add((automatic ? "Stop Automatic Update Checks" : "Check for Updates Automatically", () =>
+                {
+                    if (!Current() || !ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry)) return;
+                    (entry.Update ??= new()).Automatic = !automatic;
+                    app.Dirty();
+                    if (!automatic) RunUpdate(review: false);
+                }));
+            }
             actions.Add(("", null));
             actions.Add(("Remove", () => { if (Current()) _ = ChangeExtension(extension, true, host, library); }));
             row.ContextMenu = Design.Menu(actions);

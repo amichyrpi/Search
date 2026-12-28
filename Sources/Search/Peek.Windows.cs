@@ -295,58 +295,99 @@ internal sealed partial class BrowserWindow
                 return;
             }
             if (skeleton != null) return;
-            skeleton = PeekSkeleton();
+            skeleton = PeekSkeleton(AnimatePeeks && !SystemParameters.HighContrast);
             content.Children.Add(skeleton);
             if (AnimatePeeks) skeleton.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1,
-                TimeSpan.FromMilliseconds(150)) { FillBehavior = FillBehavior.Stop });
+                TimeSpan.FromMilliseconds(200)) { FillBehavior = FillBehavior.Stop });
             wait.Interval = TimeSpan.FromMilliseconds(40);
         };
         content.Unloaded += (_, _) => wait.Stop();
         wait.Start();
     }
 
-    private Grid PeekSkeleton()
+    private Grid PeekSkeleton(bool motion)
     {
         var surface = new Grid { IsHitTestVisible = false, ClipToBounds = true };
         AutomationProperties.SetAutomationId(surface, "PeekSkeleton");
         Design.Use(surface, Panel.BackgroundProperty, "Ground");
-        var bones = new StackPanel { Margin = new Thickness(30, 25, 30, 0), MaxWidth = 640 };
-        surface.Children.Add(bones);
-        Brush? sheen = null;
-        if (AnimatePeeks && !SystemParameters.HighContrast && TryFindResource("Wash") is SolidColorBrush wash)
+        // All the shapes share one coordinate system. The highlight travels
+        // across the page, including the short bars, without arranging them.
+        var bones = new System.Windows.Shapes.Path { Stretch = Stretch.None };
+        surface.Children.Add(new Canvas { Children = { bones } });
+        if (motion && TryFindResource("Wash") is SolidColorBrush wash)
         {
             var light = Design.IsDark(Prefs.Look) ? (byte)0x39 : (byte)0xf8;
             var offset = new TranslateTransform();
-            sheen = new LinearGradientBrush
+            var sheen = new LinearGradientBrush
             {
-                MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(-160, 0), EndPoint = new Point(0, 0),
-                Transform = offset,
+                MappingMode = BrushMappingMode.Absolute, Transform = offset,
                 GradientStops = { new GradientStop(wash.Color, 0),
                     new GradientStop(Color.FromRgb(light, light, light), .5), new GradientStop(wash.Color, 1) }
             };
-            offset.BeginAnimation(TranslateTransform.XProperty,
-                new DoubleAnimation(0, 800, TimeSpan.FromSeconds(1.45)) { RepeatBehavior = RepeatBehavior.Forever });
-            surface.Unloaded += (_, _) => offset.BeginAnimation(TranslateTransform.XProperty, null);
+            bones.Fill = sheen;
+            void Sweep()
+            {
+                offset.BeginAnimation(TranslateTransform.XProperty, null);
+                var width = surface.ActualWidth;
+                if (!surface.IsVisible || width <= 0) return;
+                var half = width * .3;
+                sheen.StartPoint = new Point(-half, 0);
+                sheen.EndPoint = new Point(half, 0);
+                offset.BeginAnimation(TranslateTransform.XProperty,
+                    new DoubleAnimation(-half, width + half, TimeSpan.FromSeconds(1.3))
+                    {
+                        EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+                        RepeatBehavior = RepeatBehavior.Forever
+                    });
+            }
+            surface.IsVisibleChanged += (_, _) => Sweep();
+            surface.SizeChanged += (_, e) => { if (e.WidthChanged) Sweep(); };
         }
-        Bar(1, 10, 30);
-        Bar(.72, 20, 10);
-        Bar(.46, 18, 19);
-        Bar(.26, 10, 23);
-        Bar(1, 125, 22);
-        foreach (var width in new[] { 1, .97, .93, .98, .62 }) Bar(width, 8, 12);
-        return surface;
-
-        void Bar(double width, double height, double gap)
+        else Design.Use(bones, System.Windows.Shapes.Shape.FillProperty, "Wash");
+        surface.SizeChanged += (_, e) =>
         {
-            var row = new Grid { Margin = new Thickness(0, 0, 0, gap), Height = height };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - width, GridUnitType.Star) });
-            var bar = new Border { CornerRadius = new CornerRadius(Math.Min(height / 2, 9)) };
-            if (sheen == null) Design.Use(bar, Border.BackgroundProperty, "Wash");
-            else bar.Background = sheen;
-            row.Children.Add(bar);
-            bones.Children.Add(row);
+            if (e.WidthChanged) bones.Data = PeekBones(e.NewSize.Width);
+        };
+        return surface;
+    }
+
+    private static Geometry PeekBones(double available)
+    {
+        var page = new GeometryGroup();
+        var width = Math.Clamp(available - 64, 0, 760);
+        var left = (available - width) / 2;
+        void Bar(double x, double y, double length, double height)
+        {
+            var radius = Math.Min(10, height / 2);
+            if (length > 0) page.Children.Add(new RectangleGeometry(new Rect(left + x, y, length, height), radius, radius));
         }
+        Bar(0, 28, Math.Min(22, width), 22);
+        Bar(32, 34, Math.Min(96, width - 32), 10);
+        if (width >= 290)
+        {
+            Bar(width - 152, 35, 44, 8);
+            Bar(width - 98, 35, 52, 8);
+            Bar(width - 36, 35, 36, 8);
+        }
+        Bar(0, 94, width * .72, 22);
+        Bar(0, 128, width * .46, 22);
+        Bar(0, 168, Math.Min(16, width), 16);
+        Bar(24, 172, Math.Min(120, width - 24), 8);
+        Bar(0, 210, width, width * .36);
+        var y = 238 + width * .36;
+        void Paragraph(params double[] lengths)
+        {
+            foreach (var part in lengths)
+            {
+                Bar(0, y, width * part, 9);
+                y += 23;
+            }
+            y += 14;
+        }
+        Paragraph(1, .97, .93, .98, .62);
+        Paragraph(.95, 1, .84);
+        page.Freeze();
+        return page;
     }
 
     private void AttachPeekPinch(Grid content, TabPage target, PeekFan fan)

@@ -5,6 +5,7 @@ public sealed class BlockedPopups
     public const int Limit = 5;
     private readonly List<Uri?> requests = [];
     private readonly HashSet<string> temporary = new(StringComparer.OrdinalIgnoreCase);
+    internal List<AppGrant> AppSites { get; } = [];
     public IReadOnlyList<Uri?> Requests => requests;
 
     public static Uri? Openable(Uri? url) =>
@@ -54,5 +55,6 @@ public sealed class BlockedPopups
     {
         Committed();
         temporary.Clear();
+        AppSites.Clear();
     }
 }

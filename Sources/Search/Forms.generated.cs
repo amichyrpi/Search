@@ -5,10 +5,184 @@ namespace Search.Core;
 public static partial class ContactForms
 {
     public const string Script = """
+        var paymentFields = [
+          ['cc-csc', /cvc|cvv|cvn|(^|[^a-z])csc|(^|[^a-z])cid([^a-z]|$)|security.?code|card.?verif|verification.?(code|number|value)|code.?de.?s[eé]curit|cryptogram|pr[uü]f(nummer|ziffer)|c[oó]digo.?de.?seguridad|codice.?di.?sicurezza/],
+          ['cc-number', /card.?num|card.?no([^a-z]|$)|cc.?num|credit.?card|debit.?card|num[eé]ro.?de.?(la.?)?carte|kartennummer|n[uú]mero.?de.?(la.?)?tarjeta|numero.?(della.?)?carta|^\s*pan\s*$/],
+          ['cc-exp-month', /(exp|expir|valid|ablauf|venc|scad).*(month|mois|monat|mes|mese)|(month|mois|monat|mes|mese).*(exp|expir|valid|ablauf|venc|scad)|cc.?month|card.?month/],
+          ['cc-exp-year', /(exp|expir|valid|ablauf|venc|scad).*(year|ann[eé]e|jahr|a[nñ]o|anno)|(year|ann[eé]e|jahr|a[nñ]o|anno).*(exp|expir|valid|ablauf|venc|scad)|cc.?year|card.?year/],
+          ['cc-exp', /expir|exp.?date|^\s*exp\s*$|valid.?(thru|through|until|till)|mm\s*\/\s*(yy|aa|jj)|date.?d.?exp|ablaufdatum|g[uü]ltig.?bis|vencimiento|caducidad|scadenza/],
+          ['cc-name', /(card|cc).?holder|name.?on.?(the.?)?card|card.?name|cc.?name|nom.?(du.?|sur.?la.?)(titulaire|carte)|titulaire|karteninhaber|titular|intestatario/]
+        ];
+        function paymentBox(tags, hints) {
+          return tags.some(tag => tag.startsWith('cc-')) || paymentFields.some(rule => rule[1].test(hints));
+        }
+        function reservedBox(el) {
+          return paymentBox(tokens(el), words(el)) || codeBox(el);
+        }
+        function accountBox(el) {
+          return reservedBox(el) ? null : judge(el);
+        }
+        function passwordBox(el) {
+          if (!el || el.tagName !== 'INPUT') return false;
+          var kind = (el.type || '').toLowerCase();
+          return kind === 'password' || (kind === 'text' && /(^|\s)current-password(\s|$)/i.test(el.getAttribute('autocomplete') || ''));
+        }
+        // A password box a password can be put in: a text box only while it
+        // draws dots over what is typed (-webkit-text-security), so a fill
+        // never shows the password in clear text.
+        function maskedBox(el) {
+          if (!passwordBox(el) || verificationSecret(el)) return false;
+          if ((el.type || '').toLowerCase() === 'password') return true;
+          try {
+            var s = getComputedStyle(el);
+            var mask = s.webkitTextSecurity || s.getPropertyValue('-webkit-text-security') || 'none';
+            return mask !== 'none';
+          } catch (e) { return false; }
+        }
+        // A box there to see and type in, asked of the boxes a sign-in could
+        // be filled into: a few pixels each way at least, not faded to
+        // nothing, hidden or clipped away, and somewhere on the page rather
+        // than far off past its edges. A box kept out of sight ahead of the
+        // real one, to catch robots or a password, is passed over.
+        function shown(el) {
+          var r = el.getBoundingClientRect();
+          if (r.width < 4 || r.height < 4) return false;
+          var doc = document.documentElement, x = window.scrollX, y = window.scrollY;
+          if (r.right + x <= 0 || r.bottom + y <= 0
+              || r.left + x >= Math.max(doc.scrollWidth, doc.clientWidth)
+              || r.top + y >= Math.max(doc.scrollHeight, doc.clientHeight)) return false;
+          try {
+            if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+          } catch (e) {}
+          for (var up = el, i = 0; up && up.nodeType === 1 && i < 12; up = up.parentElement || (up.getRootNode && up.getRootNode().host), i++) {
+            var s = getComputedStyle(up);
+            if (!(parseFloat(s.opacity) > 0)) return false;
+            if (up === el && s.visibility !== 'visible') return false;
+            if (/inset\(\s*(50|100)%|circle\(\s*0|polygon\(\s*0(px)?\s+0(px)?\s*\)/.test(s.clipPath || '')) return false;
+            var clip = /^rect\((.*)\)$/.exec(s.clip || '');
+            if (clip && (s.position === 'absolute' || s.position === 'fixed')) {
+              var edge = clip[1].split(/[\s,]+/).map(parseFloat);
+              if (edge.length === 4 && edge.every(isFinite) && (edge[1] - edge[3] < 4 || edge[2] - edge[0] < 4)) return false;
+            }
+            if (up !== el && (s.overflowX !== 'visible' || s.overflowY !== 'visible')) {
+              var b = up.getBoundingClientRect();
+              if (b.width < 4 || b.height < 4) return false;
+            }
+          }
+          return true;
+        }
+        var passwordBoxes = 'input[type="password"], input[autocomplete~="current-password" i]';
+        // The box the caret is in, inside open shadow roots too: from out
+        // here, the active element is only their host.
         function active() {
           var a = document.activeElement;
           for (var i = 0; a && a.shadowRoot && a.shadowRoot.activeElement && i < 32; i++) a = a.shadowRoot.activeElement;
           return a;
+        }
+        // Every box on the page in its order, those in open shadow roots
+        // where their host is: web components (a design system's inputs,
+        // a sign-in widget) keep theirs there. Only looked through for a box
+        // in a shadow root.
+        function deepInputs() {
+          var out = [];
+          (function walk(root, depth) {
+            var all = root.querySelectorAll('*');
+            for (var i = 0; i < all.length; i++) {
+              if (all[i].tagName === 'INPUT') out.push(all[i]);
+              if (all[i].shadowRoot && depth < 8) walk(all[i].shadowRoot, depth + 1);
+            }
+          })(document, 0);
+          return out;
+        }
+        function pair(near) {
+          var root = near && near.getRootNode ? near.getRootNode() : document;
+          var shadowed = root !== document && root.nodeType === 11;
+          function seenBox(b) { return maskedBox(b) && shown(b); }
+          var boxes = Array.prototype.filter.call((shadowed ? root : document).querySelectorAll(passwordBoxes), seenBox);
+          if (shadowed && !boxes.length) boxes = deepInputs().filter(seenBox);
+          if (!boxes.length) return null;
+          var pass = boxes[0];
+          if (near && boxes.indexOf(near) >= 0) {
+            pass = near;
+          } else if (near && near.tagName === 'INPUT') {
+            var form = formOf(near);
+            var mine = form ? boxes.filter(function (b) { return formOf(b) === form; }) : boxes;
+            var after = mine.filter(function (b) { return near.compareDocumentPosition(b) === Node.DOCUMENT_POSITION_FOLLOWING; });
+            if (after.length) pass = after[0];
+            else if (form && mine.length) pass = mine[0];
+          }
+          return { user: nameBefore(pass), pass: pass };
+        }
+        // The last box before a password box that could hold the name.
+        function nameBefore(pass) {
+          var scope = formOf(pass);
+          var all = scope ? scope.querySelectorAll('input')
+            : pass.getRootNode() === document ? document.querySelectorAll('input') : deepInputs();
+          var user = null, blind = blanket(pass);
+          for (var i = 0; i < all.length; i++) {
+            if (all[i] === pass) break;
+            if (couldBeName(all[i], !scope, blind)) user = all[i];
+          }
+          return user;
+        }
+        function couldBeName(el, loose, blind) {
+          var kind = (el.type || 'text').toLowerCase();
+          if (kind !== 'text' && kind !== 'email' && kind !== 'tel') return false;
+          if (passwordBox(el)) return false;
+          if (vouched(el) && !elsewhere(el)) return true;
+          if (el.disabled || el.readOnly || el.getAttribute('aria-hidden') === 'true') return false;
+          if (!shown(el)) return false;
+          var off = !!blind && sayNothing(el);
+          return !aside(el) && !elsewhere(el, off) && (off || !loose || claimsName(el));
+        }
+        // A page that turns password managers off by marking every box
+        // autocomplete="new-password", the box for the name too: an app
+        // framework's sign-in (an airline crew portal's, idea 1169) with no
+        // form, no names and a placeholder alone. A box to type a name in that
+        // says new-password, and is not a password shown in clear, says
+        // nothing; nor then does the one password box after it, the only one
+        // in its form (or on the page): a sign-up asks for the name with its
+        // own hint and, often, for the password twice.
+        function sayNothing(el) {
+          if (!el || el.tagName !== 'INPUT' || passwordBox(el) || el.disabled || el.readOnly) return false;
+          var kind = (el.type || 'text').toLowerCase();
+          if (kind !== 'text' && kind !== 'email' && kind !== 'tel') return false;
+          return tokens(el).indexOf('new-password') >= 0
+            && !/pass|pwd|mot de passe|contrase|kennwort|wachtwoord|senha|parol/.test(words(el));
+        }
+        function blanket(pass) {
+          if (!pass || tokens(pass).indexOf('new-password') < 0) return false;
+          var within = formOf(pass) || (pass.getRootNode ? pass.getRootNode() : document);
+          var boxes = Array.prototype.filter.call(within.querySelectorAll(passwordBoxes), function (b) { return maskedBox(b) && shown(b); });
+          if (boxes.length !== 1 || boxes[0] !== pass) return false;
+          var all = within.querySelectorAll('input');
+          for (var i = 0; i < all.length && all[i] !== pass; i++) {
+            if (sayNothing(all[i]) && shown(all[i])) return true;
+          }
+          return false;
+        }
+
+        // Which boxes a saved account is offered in. Strict on purpose, as
+        // Safari's and Chrome's are: an account list under a project's name
+        // or a message is noise, and a pick there types a login into a page
+        // that never asked for one (#631).
+        //
+        // A password box, unless it is for a new password. A name box beside
+        // a password, in its form or saying it is one. Or, with no password
+        // box in sight — impots.gouv.fr, Google, Microsoft, Okta, which ask
+        // for the name first — a box that says it takes a name, an address
+        // or a phone number, alone in its form or nearly, and never one for
+        // a search, a code, a title, a message or a checkout. Its page then
+        // has to look like a sign-in's (its address, its form's, a button
+        // labelled Next or Sign in) for the site's other hosts' accounts to
+        // come; otherwise only accounts kept for this very host do (wide:
+        // false).
+        function texty(el) {
+          if (!el || (el.tagName || '').toLowerCase() !== 'input' || el.disabled || el.readOnly) return false;
+          var kind = (el.type || 'text').toLowerCase();
+          if (['text', 'email', 'tel', 'number'].indexOf(kind) < 0) return false;
+          var r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
         }
         function tokens(el) {
           return (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).filter(Boolean);
@@ -16,6 +190,13 @@ public static partial class ContactForms
         // autocomplete says it is something else: a person's name, an
         // organisation, an address, a card, a code, a delivery's email.
         var foreign = /^(name|honorific-prefix|given-name|additional-name|family-name|honorific-suffix|nickname|organization|organization-title|one-time-code|new-password|street-address|postal-code|country|country-name|bday(-.*)?|sex|url|photo|language|impp|transaction-.*|cc-.*|address-.*|shipping|billing)$/;
+        // `blind`: new-password, from a page marking every box so (blanket), is no sign.
+        function elsewhere(el, blind) {
+          return tokens(el).some(function (t) { return !(blind && t === 'new-password') && foreign.test(t); });
+        }
+        function vouched(el) {
+          return tokens(el).some(function (t) { return /^(username|email|webauthn)$/.test(t); });
+        }
         function labels(el) {
           var out = [];
           try { (el.labels || []).forEach(function (l) { out.push(l.textContent || ''); }); } catch (e) {}
@@ -29,6 +210,224 @@ public static partial class ContactForms
         function words(el) {
           return [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), labels(el)]
             .join(' ').toLowerCase();
+        }
+        function aside(el) {
+          if (/^(q|to|cc|bcc|subject)$/.test(((el.name || '') + '').toLowerCase()) || /^(q|to|cc|bcc|subject)$/.test((el.id || '').toLowerCase())) return true;
+          if (/(^|[\s_\-\[])title($|[\s_\-\]])|query|search|recherche|suche|buscar|otp|otc|one-time|captcha|code|coupon|promo|voucher|gift|recipient|destinataire|comment|message|description|project|projet/.test(words(el))) return true;
+          return !!(el.closest && el.closest('[role="search"], [role="combobox"] input, form[role="search"]'))
+            || (el.getAttribute('role') || '') === 'combobox' && !vouched(el);
+        }
+        // What a box says it takes: a name to sign in with, in a few languages.
+        var who = /user|login|log-in|logon|e-?mail|courriel|correo|identifi|account|compte|cuenta|konto|phone|mobile|portable|t[e\u00e9]l[e\u00e9]phone|benutzer|nutzer|anmelde|usuario|utente|utilizador|gebruiker|nom d.utilisateur|fiscal|(^|[\s_\-])spi($|[\s_\-])/;
+        function claimsName(el) {
+          return vouched(el) || (el.type || '').toLowerCase() === 'email' || who.test(words(el)) || who.test(caption(el));
+        }
+        // What is written just above or before a box that has no <label>, no
+        // name and no placeholder, as an app's boxes are drawn (a div saying
+        // "Email" over a bare input, idea 1031): the element before it, or
+        // before its wrapper, when that is a few words with no box of its own.
+        function caption(el) {
+          var up = el;
+          for (var i = 0; up && i < 3; i++, up = up.parentElement) {
+            var before = up.previousElementSibling;
+            if (!before) continue;
+            if (before.matches('input, select, textarea, button') || before.querySelector('input, select, textarea, button')) return '';
+            var said = (before.textContent || '').replace(/\s+/g, ' ').trim();
+            return said.length <= 40 ? said.toLowerCase() : '';
+          }
+          return '';
+        }
+        // A form, or a page, that is clearly about something else.
+        var otherForm = /project|projet|title|titre|descri|comment|message|compose|reply|(?<!e-?mail[\s_\-]?)address|adresse|coupon|promo|newsletter|subscri|abonn|checkout|cart|basket|panier|shipping|billing|payment|paiement|search|contact|feedback|survey|invite|share/;
+        var otherPage = /checkout|\/cart|basket|panier|commande|payment|paiement|newsletter|subscribe|abonnement/;
+        function about(scope) {
+          if (!scope || scope === document || !scope.getAttribute) return '';
+          return [scope.id, scope.getAttribute('name'), scope.getAttribute('class'), scope.getAttribute('aria-label'),
+            scope.getAttribute('action')].join(' ').toLowerCase();
+        }
+        // The page looks like a sign-in: its address or its form's says so,
+        // or a button near the box is a sign-in's.
+        var signInPath = /log-?in|log-?on|sign-?in|sign_in|signon|auth(?!or)|account|identif|connexion|connect|session|sso|saml|idp/;
+        var signInHost = /^(login|signin|auth|accounts?|sso|id|idp|identity|connexion|connect|secure|compte)\./;
+        var signInButton = /^(next|continue|continuer|suivant|sign ?in|log ?in|login|log on|se connecter|connexion|me connecter|s.identifier|weiter|anmelden|einloggen|siguiente|continuar|iniciar sesi[o\u00f3]n|entrar|acceder|avanti|accedi|volgende|inloggen|doorgaan|dalej|zaloguj)(\s|$)/;
+        function looksLikeSignIn(el, scope) {
+          if (signInHost.test(location.hostname) || signInPath.test(location.pathname.toLowerCase())) return true;
+          var action = scope && scope.getAttribute ? scope.getAttribute('action') : '';
+          if (action) {
+            try { if (signInPath.test(new URL(action, location.href).pathname.toLowerCase())) return true; } catch (e) {}
+          }
+          // The nearest buttons: the form's, or those of the few boxes around
+          // the field when there is no form (Google's Next is outside it).
+          var near = el;
+          for (var up = 0; near && up < 5; up++, near = near.parentElement) {
+            var buttons = near.querySelectorAll('button, input[type="submit"], [role="button"]');
+            for (var i = 0; i < buttons.length && i < 20; i++) {
+              var b = buttons[i];
+              var said = ((b.tagName || '').toLowerCase() === 'input' ? (['submit', 'button'].includes(b.type) ? b.getAttribute('value') : '') : b.textContent) || b.getAttribute('aria-label') || '';
+              said = said.replace(/[^\p{L}\s']/gu, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+              if (said.length <= 40 && signInButton.test(said)) return true;
+            }
+            if (near === scope) break;
+          }
+          return false;
+        }
+        // The name box of a sign-in that asks for the password on the next
+        // page: "wide", "exact" (only this host's accounts), or nothing.
+        function firstStep(el) {
+          // What the box says of itself first: texty measures it, which lays
+          // the page out, and most boxes never claim a name (each focus runs this).
+          if (!el || (el.tagName || '').toLowerCase() !== 'input' || elsewhere(el) || !claimsName(el) || aside(el) || !texty(el)) return null;
+          var scope = el.form || (el.closest && el.closest('form')) || document;
+          if (otherForm.test(about(scope)) || otherPage.test(location.pathname.toLowerCase())) return null;
+          var all = scope.querySelectorAll('input'), others = 0;
+          for (var i = 0; i < all.length; i++) {
+            if (all[i] !== el && texty(all[i]) && !aside(all[i])) others++;
+          }
+          if (others > (vouched(el) ? 1 : 0)) return null;
+          if (!vouched(el) && !scope.querySelector('button, input[type="submit"], input[type="image"], [role="button"]')) return null;
+          return looksLikeSignIn(el, scope) ? 'wide' : 'exact';
+        }
+        function nameBox(el) { return !!firstStep(el); }
+        function newPassword(el) { return tokens(el).indexOf('new-password') >= 0 && !blanket(el); }
+        // What a box the caret is in is offered: null for nothing.
+        function judge(el, previous) {
+          if (!el || (el.tagName || '').toLowerCase() !== 'input') return null;
+          if (verificationSecret(el)) return null;
+          var both = pair(el);
+          if (both) {
+            if (el === both.pass) return newPassword(el) ? null : { name: false, wide: true, password: true };
+            if (el !== both.user || newPassword(both.pass)) return null;
+            var off = sayNothing(el) && blanket(both.pass);
+            if (aside(el) || elsewhere(el, off)) return null;
+            var together = !!el.form && el.form === both.pass.form;
+            return together || off || claimsName(el) ? { name: false, wide: true } : null;
+          }
+          // Show password turns the focused box into text. Keep its list while
+          // it still says current-password. Leave pair() masked-only for fills.
+          if (previous && previous.password && el.type === 'text' && passwordBox(el) &&
+              !el.disabled && !el.readOnly && !elsewhere(el) && shown(el)) return previous;
+          var step = firstStep(el);
+          return step ? { name: true, wide: step === 'wide' } : null;
+        }
+        function cells(el) {
+          // maxLength first: texty measures the box, which lays the page out,
+          // and this runs on every input event a page sends.
+          if (!el || el.maxLength !== 1 || !texty(el)) return null;
+          var up = el.parentElement;
+          for (var i = 0; up && i < 4; i++, up = up.parentElement) {
+            var row = Array.prototype.filter.call(up.querySelectorAll('input'), function (b) { return texty(b); });
+            if (row.length < 4) continue;
+            return row.length <= 8 && row.every(function (b) { return b.maxLength === 1; }) ? row : null;
+          }
+          return null;
+        }
+        var codeWords = /otp([^a-z]|$)|(^|[^a-z])[th]?otp(code|pin|token|input|field|value)|(^|[^a-z])otc([^a-z]|$)|one[\s_\-]?time|(^|[^a-z0-9])[2tm]fa|two[\s_\-]?(factor|step)|2[\s_\-]?step|second[\s_\-]?factor|passcode|authenticator|usage unique|verif[a-z]*[\s_\-]?code|security[\s_\-]?code|auth[a-z]*[\s_\-]?code|login[\s_\-]?code|code[\s_\-]+(de[\s_\-]+|d.)?(v[e\u00e9]rif|valid|s[e\u00e9]curit|authentif|authentic|confirm)/;
+        // The same, in the other languages of Europe a sign-in asks in (idea
+        // 1346: a Catalan university's SSO says "Introdueixi codi de
+        // verificacio", accented): a code to check, confirm or sign in with,
+        // and a code for one use.
+        var codeWordsAbroad = [
+          /(code|codi|codice|c[o\u00f3]digo|(^|[^a-z])cod|(^|[^a-z])kod|koodi)[\s_\-]*(de[\s_\-]+|di[\s_\-]+|do[\s_\-]+|da[\s_\-]+|d.)?(v[e\u00e9]rifi|verifica|valida|confirma|seguretat|seguridad|seguran|sicurezza|autentica|acc[e\u00e9]s|accesso|weryfik|jednoraz|bezpiecz|un[\s_\-]+(solo|sol|s\u00f3l)|uso[\s_\-]+([\u00fau]nico)|monouso)/,
+          /(best\u00e4tigungs|verifizierungs|sicherheits|einmal|anmelde|pr\u00fcf)[\s_\-]?(code|kennwort|passwort)/,
+          /(verificatie|bevestigings|beveiligings|eenmalige|inlog)[\s_\-]?code/,
+          /(verifierings|verifikations|eng\u00e5ngs|s\u00e4kerhets|bekr\u00e6ftelses|bekreftelses|engangs|sikkerheds|verifiserings|sikkerhets)[\s_\-]?(kod|kode)([^a-z]|$)/,
+          /(vahvistus|varmennus|turva|kertak\u00e4ytt\u00f6)[\s_\-]?koodi/,
+          /ov\u011b\u0159ovac\u00ed[\s_\-]+k\u00f3d|do\u011frulama[\s_\-]+kodu|(^|[^a-z])cod[\s_\-]+(de[\s_\-]+)?verificare/
+        ];
+        function saysCodeAbroad(said) { return codeWordsAbroad.some(function (re) { return re.test(said); }); }
+        var plainCode = /code([^a-z]|$)|c[o\u00f3]digo|codi([^a-z]|$)|codice|(^|[^a-z])kod([^a-z]|$)|koodi/;
+        var otherCode = /promo|coupon|voucher|discount|gift|cadeau|r[e\u00e9]duc|gutschein|rabatt|descuento|descompte|cup[o\u00f3]n|regal|sconto|buono|desconto|(^|[^a-z])vale([^a-z]|$)|korting|tarjeta|targeta|cart[a\u00e3]o|kreditkart|postleitzahl|postal|post[\s_\-]?code|area[\s_\-]?code|dial[\s_\-]?code|country|referr|parrain|invit|affili|sponsor|captcha|barcode|backup|recovery|secours|r[e\u00e9]cup|card|carte|siret|siren|product|produit|source|embed|snippet|license|licence|activation|serial|(^|[^a-z])(zip|pays|qr|vat|tva|tax|sku|iban|cvv|cvc|csc)/;
+        function digitsOnly(el) {
+          var kind = (el.type || 'text').toLowerCase(), mode = (el.getAttribute('inputmode') || '').toLowerCase();
+          return kind === 'tel' || kind === 'number' || mode === 'numeric' || mode === 'decimal'
+            || /\\d|0-9/.test(el.getAttribute('pattern') || '') || (el.maxLength >= 4 && el.maxLength <= 10);
+        }
+        function saysCode(el) { return tokens(el).indexOf('one-time-code') >= 0; }
+        // Some sites use password inputs just to draw dots over an SMS code.
+        // An explicit OTP token wins even in a malformed autocomplete list.
+        // Without it, use the field's own words, never its length or the
+        // surrounding form. For a password autocomplete hint, require the
+        // user-facing label or placeholder, not just an internal field name.
+        function verificationSecret(el) {
+          if (saysCode(el)) return true;
+          if (!passwordBox(el)) return false;
+          var hints = tokens(el);
+          if (hints.some(function (t) { return t.indexOf('cc-') === 0; })) return false;
+          var said = words(el);
+          if (otherCode.test(said)) return false;
+          if (hints.indexOf('current-password') >= 0 || hints.indexOf('new-password') >= 0)
+            said = [labels(el), el.getAttribute('aria-label'), el.placeholder].join(' ').toLowerCase();
+          return saysCodeAbroad(said) ||
+            /(^|[^a-z])([th]?otp([^a-z]|$)|one[\s_-]*time|(?:sms|verification|authentication)[\s_-]*code)/.test(said);
+        }
+        // A box whose own name, label or placeholder says it is a second
+        // factor's: adAS SSO's #input2factor (idea 1346, its caption a long
+        // sentence), a "2fa", "mfa", "totp" or authenticator box. A code there
+        // is always a sign-in's, whatever the page's address and buttons say.
+        var secondFactor = /2[\s_\-]?fa(ctor)?([^a-z]|$)|(^|[^a-z0-9])[tm]fa([^a-z]|$)|(two|multi|second|double|doble|dos)[\s_\-]?(factor|facteur|faktor)|zwei[\s_\-]?faktor|authenticator|(^|[^a-z])t?otp([^a-z]|$)/;
+        // Not the phone or the address a second factor is sent to ("mfa_phone"),
+        // nor a box on a page that sets one up or changes it: its secret, the
+        // name of the device, the method, the number texts go to.
+        var factorSetup = /secret|key|seed|name|nickname|label|device|method|sms|number|enable/;
+        function factorBox(said) { return secondFactor.test(said) && !factorSetup.test(said) && !who.test(said) && !otherCode.test(said); }
+        // Sure enough for codes kept above this host: the box says it takes
+        // one, says it is a second factor's, or its words say code on a page
+        // that is plainly a sign-in's (an SSO on adas.example.edu, the code
+        // kept for example.edu: idea 1346).
+        function sureCode(el) {
+          if (saysCode(el)) return true;
+          if (factorBox(words(el))) return true;
+          var said = words(el), above = caption(el);
+          if (!(codeWords.test(said) || saysCodeAbroad(said) || codeWords.test(above) || saysCodeAbroad(above))) return false;
+          return looksLikeSignIn(el, el.form || (el.closest && el.closest('form')) || document);
+        }
+        function codeBox(el) {
+          if (!el || el.tagName !== 'INPUT' || el.disabled || el.readOnly || forPasskeys(el)) return false;
+          if (passwordBox(el)) return verificationSecret(el) && shown(el);
+          if (!texty(el)) return false;
+          if (saysCode(el) || cells(el)) return true;
+          if (elsewhere(el) || vouched(el) || (el.type || '').toLowerCase() === 'email') return false;
+          var said = words(el);
+          if (otherCode.test(said)) return false;
+          var scope = el.form || (el.closest && el.closest('form')) || document;
+          // Not what a form's address asks: that is often a long random token.
+          if (otherForm.test(about(scope).split('?')[0]) || otherPage.test(location.pathname.toLowerCase())) return false;
+          if (el.closest && el.closest('[role="search"], form[role="search"]')) return false;
+          // What is written before a box with no label of its own counts too:
+          // a line over a bare box (idea 1346).
+          var above = caption(el);
+          if (above && otherCode.test(above)) return false;
+          if (factorBox(said)) return true;
+          // A second factor's setting that doesn't say code ("totp_secret",
+          // "mfa_device_name"): no code goes in it.
+          if (secondFactor.test(said) && factorSetup.test(said) && !plainCode.test(said)) return false;
+          if (codeWords.test(said) || saysCodeAbroad(said) || codeWords.test(above) || saysCodeAbroad(above)) return true;
+          if (!plainCode.test(said) && !plainCode.test(above)) return bareCode(el, said, scope);
+          // Only "code": the one thing its form asks for, and for digits or a sign-in.
+          var all = scope.querySelectorAll('input');
+          for (var i = 0; i < all.length; i++) {
+            if (all[i] !== el && texty(all[i]) && !aside(all[i])) return false;
+          }
+          return digitsOnly(el) || looksLikeSignIn(el, scope);
+        }
+        // A box that says nothing of itself, alone in a sign-in's form, for a
+        // few digits: the step after the password of an SSO that labels it
+        // only in a line of its own, or not at all. A guess, so it gets this
+        // host's codes alone.
+        function bareCode(el, said, scope) {
+          if (claimsName(el) || /[a-z]{3}/.test(said.replace(/(^|\s)(input|field|text|value|valor|valeur|wert|v\d+|\d+)(?=\s|$)/g, ' '))) return false;
+          var mode = (el.getAttribute('inputmode') || '').toLowerCase(), kind = (el.type || 'text').toLowerCase();
+          var digits = mode === 'numeric' || kind === 'tel' || kind === 'number' || /\\d|0-9/.test(el.getAttribute('pattern') || '');
+          if (!digits || !(el.maxLength >= 4 && el.maxLength <= 8)) return false;
+          var all = scope.querySelectorAll('input');
+          for (var i = 0; i < all.length; i++) {
+            if (all[i] !== el && texty(all[i]) && !aside(all[i])) return false;
+          }
+          return looksLikeSignIn(el, scope);
+        }
+        function forPasskeys(el) {
+          return !!(el && (el.tagName || '').toLowerCase() === 'input' &&
+            /(^|\s)webauthn(\s|$)/i.test(el.getAttribute('autocomplete') || ''));
         }
         var contactToken = /^(name|given-name|additional-name|family-name|organization|email|tel|tel-national|street-address|address-line[12]|address-level[12]|postal-code|country|country-name)$/;
         // In order: "company name" is a company's, "e-mail address" an email.
@@ -69,6 +468,7 @@ public static partial class ContactForms
         // Cheap: asked of every box of a form whenever the caret moves.
         function slot(el) {
           if (!el || el.disabled || el.readOnly) return false;
+          if (el.matches(':disabled, [aria-disabled="true" i], [aria-readonly="true" i]')) return false;
           var tag = (el.tagName || '').toLowerCase();
           if (tag === 'input') {
             if (['text', 'email', 'tel', ''].indexOf((el.getAttribute('type') || '').toLowerCase()) < 0) return false;
@@ -129,6 +529,7 @@ public static partial class ContactForms
           var t = all.filter(function (w) { return !/^(section-.*|shipping|billing|home|work|mobile)$/.test(w); });
           var last = t[t.length - 1];
           var w = words(el).replace(notEmail, ' ');
+          if (paymentBox(all, w) || codeBox(el)) return null;
           if (last && contactToken.test(last)) return { kind: last, sure: true, group: contactGroup(all, w) };
           // A part of a number split over boxes (tel-area-code…) takes no
           // whole number.
@@ -175,6 +576,7 @@ public static partial class ContactForms
           var all = scope.querySelectorAll(fillable), out = [], mine = false, form = el ? formOf(el) : null;
           for (var i = 0; i < all.length && out.length < 40; i++) {
             if (scope.tagName !== 'FORM' && formOf(all[i]) !== form) continue;
+            if (el && all[i].form !== el.form) continue;
             var k = contactKind(all[i]);
             if (!k) continue;
             out.push({ box: all[i], kind: k.kind, group: k.group });
@@ -241,6 +643,7 @@ public static partial class ContactForms
           var want = wanted.filter(Boolean).map(function (w) { return w.trim().toLowerCase(); });
           for (var i = 0; i < select.options.length; i++) {
             var o = select.options[i];
+            if (o.matches(':disabled')) continue;
             if (want.indexOf((o.value || '').trim().toLowerCase()) >= 0 || want.indexOf((o.text || '').trim().toLowerCase()) >= 0) {
               put(select, o.value);
               return true;
@@ -284,8 +687,12 @@ public static partial class ContactForms
           var mine = boxes.filter(function (b) { return b.box === el; })[0];
           var group = (mine && mine.group) || (boxes.filter(function (b) { return b.group; })[0] || {}).group || '';
           var filled = 0, took = [];
+          var owner = el.form;
           boxes.forEach(function (b) {
             var box = b.box, kind = b.kind, tag = (box.tagName || '').toLowerCase();
+            if (active() !== el || el.form !== owner || box.form !== owner || !box.isConnected) return;
+            var current = contactKind(box);
+            if (!current || current.kind !== kind || (!alone && current.group !== b.group)) return;
             if (box !== el) {
               if (b.group && b.group !== group) return;
               if (tag === 'select' ? !unchosen(box) : (box.value || '').trim()) return;

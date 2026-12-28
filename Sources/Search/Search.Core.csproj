@@ -3,17 +3,23 @@
     <TargetFramework>net8.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="AgentControl.cs;PasswordProof.cs;MessageCodeTarget.cs;SharedPinSplit.cs;SharedSignIns.cs" />
+    <Compile Include="Substitutions.cs;AppSites.cs;ExtensionUpdate.cs;Authentication.cs;AgentControl.cs;TrustAnswers.cs;PasswordProof.cs;MessageCodeTarget.cs;SharedPinSplit.cs;SharedSignIns.cs" />
     <Compile Include="CustomFilters.cs;FilterRules.cs;FilterResponses.cs;SpaceRoutes.cs;Fold.cs;Omnibox.Layout.cs" />
     <Compile Include="History.cs;TypedAddressNavigation.cs;ImportArc.generated.cs;InternationalDomain.cs" />
     <Compile Include="AddressCommands.generated.cs;TidyTitles.cs;Scrollbars.cs;PullRequestStatus.cs" />
     <Compile Include="Swipe.cs;DevMode.cs;DNSRetry.cs;OneWindow.cs" />
     <Compile Include="Pinless.cs;Inspector.cs;FrameRate.cs;CaptivePortal.cs;HTTPSFirst.cs;HTTPSGuess.cs;Sync.cs;SyncMerge.cs" />
     <Compile Include="Twins.cs;Proxy.cs;ExtensionSiteAccess.cs;ExtensionSitePatterns.cs" />
-    <Compile Include="../DevToolsShared/DeviceToolbar.cs;../DevToolsShared/Lighthouse.cs;../DevToolsShared/Recorder.cs;ImportBrowsers.cs;ImportSession.cs" />
+    <Compile Include="../DevToolsShared/DeviceToolbar.cs;../DevToolsShared/Lighthouse.cs;../DevToolsShared/Recorder.cs;ImportBrowsers.cs;ImportRecord.cs;ImportSession.cs" />
     <Compile Include="../DevToolsFull/DeveloperConsoleLogic.cs;../DevToolsFull/DeveloperConsoleObjects.cs;../DevToolsFull/DeveloperConsoleView.cs" />
-    <Compile Include="../DevToolsFull/DeveloperToolsSessionTypes.cs;../DevToolsFull/DeveloperNetworkTools.cs;../DevToolsFull/DeveloperNetworkDetails.cs;../DevToolsFull/DeveloperNetworkCookies.cs;../DevToolsFull/DeveloperNetworkFilter.cs;../DevToolsFull/DeveloperNetworkColumns.cs" />
-    <Compile Include="MenuBarOverPage.cs;Typing.cs;StrongPasswords.cs;Updater.cs;LocalAutomation.cs" />
+    <Compile Include="../DevToolsFull/DeveloperNetworkMessages.cs" />
+    <Compile Include="../DevToolsFull/DeveloperDebugger.cs;../DevToolsFull/DeveloperSourcesSearch.cs" />
+    <Compile Include="../DevToolsFull/DeveloperSourcesQuickOpen.cs;../DevToolsFull/DeveloperSourcesFormatting.cs;../DevToolsFull/DeveloperSourcesGrouping.cs" />
+    <Compile Include="../DevToolsFull/DeveloperShortcutBindings.cs" />
+    <Compile Include="../DevToolsFull/DeveloperPerformance.cs;../DevToolsFull/DeveloperPerformanceTrace.cs" />
+    <Compile Include="../DevToolsFull/DeveloperNetworkPayload.cs" />
+    <Compile Include="../DevToolsFull/DeveloperToolsSessionTypes.cs;../DevToolsFull/DeveloperNetworkTools.cs;../DevToolsFull/DeveloperNetworkDetails.cs;../DevToolsFull/DeveloperNetworkCookies.cs;../DevToolsFull/DeveloperNetworkFilter.cs;../DevToolsFull/DeveloperNetworkColumns.cs;../DevToolsFull/DeveloperNetworkTiming.cs;../DevToolsFull/DeveloperNetworkList.cs;../DevToolsFull/DeveloperNetworkResponse.cs;../DevToolsFull/DeveloperNetworkFormats.cs" />
+    <Compile Include="MenuBarOverPage.cs;Typing.cs;StrongPasswords.cs;Updater.cs;GitHubUpdates.cs;LocalAutomation.cs" />
     <Compile Include="WebMIDI.cs" />
     <Compile Include="OptIn.cs;WhatsNew.cs" />
     <Compile Include="Dialogs.generated.cs;FullScreenTitle.generated.cs" />
@@ -25,11 +31,11 @@
     <Compile Include="ExtensionPopup.cs;ExtensionPopup.generated.cs" />
     <Compile Include="ExtensionPins.cs;Fold.generated.cs" />
     <Compile Include="Fold.constants.cs" />
-    <Compile Include="Side.generated.cs;SideIcons.generated.cs" />
+    <Compile Include="Side.generated.cs;SideIcons.generated.cs;GroupWindow.cs" />
     <Compile Include="Browser.TabActions.cs;ClosedWindows.cs;ProfileRemoval.cs;Profiles.Stored.cs" />
     <Compile Include="HistoryExport.cs;HistoryPick.cs;History.generated.cs" />
-    <Compile Include="Player.cs;Player.generated.cs;Spotify.cs" />
-    <Compile Include="ImportFile.cs;ImportGeckoTabs.cs;ImportHistory.cs" />
+    <Compile Include="Player.cs;Print.cs;Player.generated.cs;Spotify.cs" />
+    <Compile Include="ImportFile.cs;ImportWebKit.cs;ImportGeckoTabs.cs;ImportHistory.cs" />
     <Compile Include="Autoplay.cs;VideoKeys.generated.cs" />
     <Compile Include="BookmarksBar.generated.cs;Bookmarks.cs;BookmarksExport.cs;SpaceFolders.cs" />
     <Compile Include="MediaKeys.cs" />
@@ -55,8 +61,8 @@
     <Compile Include="Keyword.cs;SiteSearch.cs;SiteSearch.generated.cs" />
     <Compile Include="Peek.cs;Registrable.cs;PinFolders.cs;BrowserPinFolders.cs;UnreadBadge.cs;LiveFolders.cs" />
     <EmbeddedResource Include="public_suffix_list.dat" LogicalName="Search.Core.public_suffix_list.dat" />
-    <Compile Include="ImportSidebars.cs;PinDrop.cs;PinIconHome.cs;SpaceGradient.cs;SpacesExport.cs" />
-    <Compile Include="Address.cs;AddressCommands.cs;GoToSelection.cs;Crx.cs;Fuzzy.cs;ImportArc.cs;ImportZen.cs;Library.cs;LocalText.cs;Loot.cs;MarkdownDocument.cs;Prefs.cs;Session.cs;SettingsTransfer.cs;Shield.cs;Store.cs;WheelZoom.cs" />
+    <Compile Include="ImportSidebars.cs;PinDrop.cs;RowPlacement.cs;PinIconHome.cs;SpaceGradient.cs;SpacesExport.cs" />
+    <Compile Include="Address.cs;AddressCommands.cs;GoToSelection.cs;Crx.cs;UnpackedExtension.cs;Fuzzy.cs;ImportArc.cs;ImportZen.cs;Library.cs;LocalText.cs;Loot.cs;MarkdownDocument.cs;Prefs.cs;Session.cs;SettingsTransfer.cs;Shield.cs;Store.cs;WheelZoom.cs" />
     <EmbeddedResource Include="Shield.json" LogicalName="Search.Core.Shield.json" />
     <InternalsVisibleTo Include="Search.Tests" />
     <InternalsVisibleTo Include="Search" />

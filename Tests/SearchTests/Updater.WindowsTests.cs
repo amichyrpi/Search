@@ -14,6 +14,17 @@ internal static partial class SmokeTest
             portable.State.LastChecked is null && portable.State.Message == WindowsUpdater.PortableMessage,
             "Portable Search explains that it has no update provider.");
 
+        var staged = 0;
+        var github = new WindowsUpdater(() => prefs, new WindowsUpdateProvider("Windows betas from GitHub.", true,
+            _ => Task.FromResult(new WindowsUpdateCheck(UpdateStage.Available, "New beta", "1.0.30 beta10",
+                (_, _, _) => { staged++; return Task.FromResult(WindowsUpdateInstall.Completed); })), GitHub: true));
+        await github.CheckAsync(manual: false);
+        Check(staged == 0 && github.State.CanInstall && github.InstallAction == "Download update" && github.ShouldShowNotice,
+            "Manual GitHub updates wait for a download request.");
+        await github.InstallAsync();
+        Check(staged == 1 && github.State.Stage == UpdateStage.Ready && github.ReadyAction == "Run installer",
+            "A staged GitHub installer waits for approval instead of requesting packaged activation.");
+
         var enterprise = WindowsUpdateSources.AppInstallerResult(PackageUpdateAvailability.Required);
         Check(enterprise.Stage == UpdateStage.Available && enterprise.Install is null &&
             WindowsUpdateSources.AppInstallerResult(PackageUpdateAvailability.Unknown).Stage == UpdateStage.Failed &&

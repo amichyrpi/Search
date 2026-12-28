@@ -23,6 +23,27 @@ public sealed class ExtensionControlsTests
         Assert.Equal((225d, 33d), ExtensionCardPlacement.At(650, 400, 200, 150, null, ExtensionCardEdge.Below));
     }
 
+    [Theory]
+    [InlineData(10, 7, ExtensionCardEdge.Right, 5, 37)]
+    [InlineData(614, 7, ExtensionCardEdge.Left, 445, 37)]
+    [InlineData(10, 367, ExtensionCardEdge.Right, 5, 213)]
+    [InlineData(614, 367, ExtensionCardEdge.Left, 445, 213)]
+    [InlineData(10, 26, ExtensionCardEdge.Right, 40, 5)]
+    [InlineData(10, 25, ExtensionCardEdge.Right, 5, 55)]
+    public void PopoverTurnsWhenTheSafeAttachmentWouldMissTheButton(
+        double x, double y, ExtensionCardEdge edge, double left, double top)
+    {
+        Assert.Equal((left, top), ExtensionCardPlacement.At(650, 400, 200, 150, new ExtensionCell(x, y, 26, 26), edge));
+    }
+
+    [Fact]
+    public void PopoverKeepsItsSideWhenThereIsNoVerticalRoom()
+    {
+        var anchor = new ExtensionCell(10, 7, 26, 26);
+        Assert.Equal((40d, 5d), ExtensionCardPlacement.At(650, 100, 200, 90, anchor, ExtensionCardEdge.Right));
+        Assert.Equal((40d, 5d), ExtensionCardPlacement.At(650, 400, 200, 385, anchor, ExtensionCardEdge.Right));
+    }
+
     [Fact]
     public void ActionIconsPreferAHighResolutionSourceAndFallBackToManifestIcons()
     {

@@ -70,15 +70,7 @@ internal sealed partial class BrowserWindow
     {
         if (kind == LibraryPage.Bookmarks) return BuildBookmarksPanel(dismiss);
         var panel = SidePanel();
-        var header = new DockPanel { Margin = new Thickness(9, 6, 8, 3) };
-        var close = Design.Button("×", "Close panel", dismiss);
-        DockPanel.SetDock(close, Dock.Right);
-        header.Children.Add(close);
-        var title = Design.Text(kind.ToString(), "Ink", 16);
-        title.FontWeight = FontWeights.SemiBold;
-        header.Children.Add(title);
-        DockPanel.SetDock(header, Dock.Top);
-        panel.Children.Add(header);
+        Design.LibraryHeader(panel, "History", dismiss);
         ShowHistoryPanel(panel);
         return panel;
     }
@@ -232,6 +224,41 @@ internal sealed partial class BrowserWindow
     private string? BookmarkProfileLabel() => app.ManagedProfileSpaces().Any(space => App.ProfileName(space.Profile) != CurrentProfile)
         ? AddressProfileName(CurrentProfile, browser.Space.Name) : null;
 
+    private Tab? pendingSiteInformation;
+
+    private Button? SiteInformationTile(Tab tab) =>
+        tab.SharedPinKey is { } key && shortcutRows.GetValueOrDefault(key) is Button { IsVisible: true } shared
+            ? shared : VisibleTabButton(tab);
+
+    private void ShowSiteInformation(Tab tab)
+    {
+        if (closed || !browser.Space.Tabs.Contains(tab) || !Address.IsBookmark(tab.Url)) return;
+        DismissOverlay();
+        if (peek != null) ClosePeek();
+        Select(tab, focus: false);
+        if (ActivePage is not { } target || target.Tab != tab) return;
+        // Sleeping and restored pins do not yet have a document. Keep the
+        // request with this tab until WebView2 supplies the actual origin.
+        pendingSiteInformation = tab;
+        PresentSiteInformation(target);
+    }
+
+    private void PresentSiteInformation(TabPage target)
+    {
+        if (target.Source is not { Scheme: "https" or "http" }) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (pendingSiteInformation != target.Tab) return;
+            pendingSiteInformation = null;
+            if (closed || target.IsDisposed || target != (peek ?? ActivePage) ||
+                target.Source is not { Scheme: "https" or "http" }) return;
+            UpdateLayout();
+            var tab = target.Tab;
+            if (RenameRow(tab) != null && !icons && !OpeningIcons) EditTabAddress(tab);
+            else ShowSiteCard(SiteInformationTile(tab) ?? PaneAddressAnchor ?? addressAnchor);
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
     private void ShowSiteCard() => ShowSiteCard(PaneAddressAnchor ?? addressAnchor);
 
     private void ShowSiteCard(FrameworkElement? anchor) =>
@@ -255,6 +282,51 @@ internal sealed partial class BrowserWindow
         return new Rect(Math.Clamp(x, left, right - width), flip ? above - height : below, width, height);
     }
 
+    private void FollowSiteCard(Border card, FrameworkElement anchor, double width, bool trailing)
+    {
+        var target = peek ?? ActivePage;
+        var tile = target != null && SiteInformationTile(target.Tab) == anchor;
+        var lastSpot = Rect.Empty;
+        var lastRoom = Rect.Empty;
+        void Follow(object? sender, EventArgs args)
+        {
+            if (!card.IsDescendantOf(overlay)) return;
+            if (target != (peek ?? ActivePage)) { DismissOverlay(); return; }
+            if (!anchor.IsDescendantOf(root))
+            {
+                var current = tile && target != null ? SiteInformationTile(target.Tab) :
+                    anchor is RestingAddressButton ? PaneAddressAnchor ?? addressAnchor : null;
+                if (current == null || !current.IsDescendantOf(root)) { DismissOverlay(); return; }
+                anchor = current;
+                trailing = current is RestingAddressButton { CardAtEnd: true };
+            }
+            var spot = new Rect(anchor.TranslatePoint(new Point(), root), anchor.RenderSize);
+            var room = SiteCardWorkArea(anchor);
+            if (room.Width <= 16 || room.Height <= 16 || (spot == lastSpot && room == lastRoom)) return;
+            lastSpot = spot;
+            lastRoom = room;
+            card.Width = Math.Min(width, room.Width - 16);
+            card.MaxHeight = room.Height - 16;
+            card.Margin = new Thickness();
+            card.Measure(new Size(card.Width, card.MaxHeight));
+            var frame = SiteCardPlacement(card.DesiredSize, spot, room, trailing);
+            card.MaxHeight = frame.Height;
+            card.Margin = new Thickness(frame.Left, frame.Top, 0, 0);
+        }
+        card.Loaded += (_, _) =>
+        {
+            LocationChanged += Follow;
+            card.LayoutUpdated += Follow;
+            Follow(null, EventArgs.Empty);
+        };
+        card.Unloaded += (_, _) =>
+        {
+            LocationChanged -= Follow;
+            card.LayoutUpdated -= Follow;
+        };
+        Follow(null, EventArgs.Empty);
+    }
+
     private Rect SiteCardWorkArea(FrameworkElement anchor)
     {
         var point = anchor.PointToScreen(new Point(anchor.ActualWidth / 2, anchor.ActualHeight / 2));
@@ -270,6 +342,11 @@ internal sealed partial class BrowserWindow
     {
         if ((peek ?? ActivePage) is not { Source: { } uri } target || uri.Scheme is not ("http" or "https")) return;
         DismissOverlay();
+        ShowCard(SiteCardContents(target, uri, () => anchor, trailing), anchor, 320, trailing: trailing, padding: 0);
+    }
+
+    private ScrollViewer SiteCardContents(TabPage target, Uri uri, Func<FrameworkElement?> anchor, bool trailing)
+    {
         var site = Site(target, uri);
         var panel = new StackPanel { Margin = new Thickness(0, 5, 0, 5), UseLayoutRounding = true };
         var host = uri.IdnHost.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.IdnHost[4..] : uri.IdnHost;
@@ -280,7 +357,7 @@ internal sealed partial class BrowserWindow
         url.Height = SiteCardMenu.RowHeight;
         panel.Children.Add(url);
         panel.Children.Add(SiteCardMenu.Command(target.Connection(uri).Title,
-            () => ShowConnection(target, uri, anchor, trailing), "›"));
+            () => ShowConnection(target, uri, anchor(), trailing), "›"));
         void Command(string title, Action invoke, string? id = null)
         {
             panel.Children.Add(SiteCardMenu.Command(title, () => Run(invoke), id is null ? "" : SiteCardShortcut(id)));
@@ -301,7 +378,8 @@ internal sealed partial class BrowserWindow
         Command("Print…", () => target.Core?.ShowPrintUI(CoreWebView2PrintDialogKind.System), "print");
         AddZoomControls(panel, target, uri);
         var paused = Shield.Paused(Prefs.PausedShieldSites, uri.IdnHost);
-        SiteCardMenu.AddSwitch(panel, "Block Ads and Trackers", !paused && (site?.BlockAds ?? Prefs.Shield), toggle =>
+        var blocking = !paused && (site?.BlockAds ?? Prefs.Shield);
+        SiteCardMenu.AddSwitch(panel, "Block Ads and Trackers", blocking, toggle =>
             {
                 if (target.IsDisposed || target.Source?.IdnHost != uri.IdnHost ||
                     Shield.Paused(Prefs.PausedShieldSites, uri.IdnHost) || Site(target, uri, true) is not { } options) return;
@@ -309,13 +387,15 @@ internal sealed partial class BrowserWindow
                 app.Dirty();
                 target.Reload();
             },
-            help: paused ? "Shield is paused in Privacy settings." : "Turn off here if the site breaks. The page reloads.",
+            help: paused ? "Shield is paused in Privacy settings." :
+                blocking && Shield.MayShowAdWall(uri.IdnHost) ? "This site may ask you to turn off ad blocking. Changing this setting reloads the page." :
+                "Turn off here if the site breaks. The page reloads.",
             enabled: !paused);
         AddSharedSignInChoice(panel, target, uri);
         panel.Children.Add(SiteCardMenu.Command("Site Permissions", () =>
         {
             if (!target.IsDisposed && target.Source == uri && target == (peek ?? ActivePage))
-                ShowSitePermissions(target, uri, anchor, trailing);
+                ShowSitePermissions(target, uri, anchor(), trailing);
         }, "›"));
         AddAutoplayChoice(panel, target, uri);
         AddFloatChoice(panel, target, uri);
@@ -340,7 +420,7 @@ internal sealed partial class BrowserWindow
         }
         var viewport = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         ChromeScrollbars.Use(viewport);
-        ShowCard(viewport, anchor, 320, trailing: trailing, padding: 0);
+        return viewport;
     }
 
     private string SiteCardShortcut(string id) =>

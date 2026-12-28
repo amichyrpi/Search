@@ -3,6 +3,16 @@ namespace Search.Core;
 /// <summary>Page layout scale, independent of transient pinch magnification.</summary>
 public static class PageZoom
 {
+    internal static (double Scale, double X, double Y) SmartTarget(double x, double y, double scale,
+        double width, double left, double column, double scrollX, double scrollY)
+    {
+        if (scale > 1.05)
+            return (1, Math.Max(0, scrollX + x / scale - x), Math.Max(0, scrollY + y / scale - y));
+        var target = Math.Clamp(width / (column + 24), 1, 3);
+        if (target < 1.15) target = Math.Min(3, scale * 2);
+        return (target, Math.Max(0, scrollX + left - 12), Math.Max(0, scrollY + y / scale - y / target));
+    }
+
     public const double Epsilon = .004;
     public const double MinimumDefault = .50;
     public const double MaximumDefault = 3;

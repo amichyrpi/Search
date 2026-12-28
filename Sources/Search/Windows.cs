@@ -47,7 +47,7 @@ internal sealed partial class App
             ShowOneWindowSpace(window, space);
             return;
         }
-        if (profileLayouts.TryGetValue(profile, out var saved) && saved.Open(Prefs.UsesSpaces) is { } session)
+        if (profileLayouts.TryGetValue(profile, out var saved) && OpenSyncedProfile(saved) is { } session)
         {
             var origin = front;
             var target = OpenWindow(session, show: false);
@@ -58,9 +58,12 @@ internal sealed partial class App
         RegularWindow(profile);
     }
 
+    private readonly List<WindowSession> restoringWindows = [];
+
     internal List<WindowSession> SavedWindows()
     {
         var regular = windows.Where(window => !window.PrivateWindow && !window.Transient).Select(window => window.Capture()).ToList();
+        if (restoringWindows.Count != 0) return OneWindow.Carry(regular, restoringWindows);
         return regular.Count > 0 ? regular : closedWindows;
     }
 

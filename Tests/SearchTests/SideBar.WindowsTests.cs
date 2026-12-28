@@ -1,4 +1,5 @@
 using System.Windows.Automation;
+using System.Windows.Media.Imaging;
 
 namespace Search.Windows;
 
@@ -12,6 +13,7 @@ internal static partial class SmokeTest
     private static async Task ExerciseSidebarVisuals(App app, CancellationToken token)
     {
         Check(app.IsTest, "Sidebar visuals use a test profile.");
+        await ExerciseNarrowColumn(app, token);
         var prefs = app.Prefs;
         var before = (prefs.Layout, prefs.Sidebar, prefs.SidebarWidth, prefs.SidebarOnRight, prefs.HideSidebarUntilHover,
             prefs.ShowSidebarButton, prefs.ShowBack, prefs.ShowForward, prefs.ShowReload, prefs.AlwaysShowAddress, prefs.ArcSidebar,
@@ -102,6 +104,25 @@ internal static partial class SmokeTest
                 "The Windows caption buttons fit the 52-point Search title band.");
             Check(controls.Skip(3).Select((point, index) => Math.Abs(point.X - (113 + 30 * index)) < 1).All(fits => fits),
                 "The fold control and three navigation buttons have four-point gaps after the lights.");
+            if (!SystemParameters.HighContrast)
+            {
+                foreach (var name in names.Skip(4))
+                {
+                    var button = Find(name);
+                    Check(!button.IsEnabled, "Blank tabs leave navigation disabled.");
+                    var bitmap = new RenderTargetBitmap(26, 26, 96, 96, PixelFormats.Pbgra32);
+                    var drawing = new DrawingVisual();
+                    using (var context = drawing.RenderOpen())
+                        context.DrawRectangle(new VisualBrush(button), null, new Rect(0, 0, 26, 26));
+                    bitmap.Render(drawing);
+                    var pixels = new uint[26 * 26];
+                    bitmap.CopyPixels(pixels, 26 * 4, 0);
+                    var marks = Enumerable.Range(0, pixels.Length).Where(i => (pixels[i] >> 24) > 8).ToArray();
+                    Check(marks.Length > 0 && pixels.Max(pixel => pixel >> 24) is > 38 and < 154 &&
+                        Math.Abs((marks.First() / 26 + marks.Last() / 26 + 1) / 2.0 - 13) <= 1,
+                        $"{name} has legible, centered, dimmed ink on the caption line.");
+                }
+            }
             var captions = (CaptionButtons)Find("Close").Parent;
             Check(captions.Children.OfType<CaptionButton>().Select(button => button.Action)
                 .SequenceEqual([CaptionAction.Minimize, CaptionAction.Maximize, CaptionAction.Close]),
@@ -207,6 +228,41 @@ internal static partial class SmokeTest
                 await Layout();
                 Check(Fill(Find(home.Label), "RowLive").A == 19 && Fill(Find(pins[0].Label), "PinRest").A == 10,
                     "An edge-to-edge page uses the release's plain column palette.");
+                foreach (var look in new[] { Look.Dark, Look.Light })
+                {
+                    prefs.Look = look;
+                    window.RefreshPreferences();
+                    await Layout();
+                    var letter = VisualChildren(Find(pins[1].Label)).OfType<TextBlock>().First(b => b.Text == "P");
+                    var marks = new Visual[] { (Visual)Find("Extensions (Ctrl+Alt+E)").Content,
+                        (Visual)Find("Bookmarks").Content, (Visual)Find("Reload (Ctrl+R)").Content, letter };
+                    foreach (var mark in marks)
+                    {
+                        // Magnify the real artwork to sample full strokes, independently of
+                        // antialiased edge coverage or the disabled button's outer opacity.
+                        const int size = 96;
+                        var bitmap = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
+                        var drawing = new DrawingVisual();
+                        using (var context = drawing.RenderOpen())
+                            context.DrawRectangle(new VisualBrush(mark), null, new Rect(0, 0, size, size));
+                        bitmap.Render(drawing);
+                        var pixels = new uint[size * size];
+                        bitmap.CopyPixels(pixels, size * 4, 0);
+                        var stroke = pixels.MaxBy(pixel => pixel >> 24);
+                        double Over(double grey) => (stroke & 255) / 255d + (1 - (stroke >> 24) / 255d) * grey;
+                        for (var step = 0; step <= 20; step++)
+                        {
+                            var grey = step / 20d;
+                            var expected = look == Look.Dark ? .5281 + .4719 * grey : .55 * grey;
+                            Check(Math.Abs(Over(grey) - expected) < .035,
+                                $"{look} sidebar mark {Array.IndexOf(marks, mark)} with stroke {stroke:X8} matches title ink over {grey}.");
+                        }
+                        var plain = look == Look.Dark ? Design.DarkGround / 255d : 1;
+                        Check(Math.Abs(Over(plain) - (look == Look.Dark ? .58 : .55)) <= 2d / 255,
+                            $"The plain {look} surface keeps its resting ink ({stroke:X8}).");
+                    }
+                }
+                prefs.Look = Look.Dark;
                 prefs.PageCard = true;
                 var current = window.ActiveProfileSpace;
                 current.Color = "#005F42";
@@ -234,8 +290,13 @@ internal static partial class SmokeTest
             await Layout();
             var thumb = VisualChildren(window).OfType<System.Windows.Controls.Primitives.Thumb>()
                 .Single(t => AutomationProperties.GetAutomationId(t) == "ColumnEdge");
+            var userWidth = prefs.SidebarWidth;
+            var pageBefore = window.ActualWidth - userWidth;
             window.ResizeColumn(Metrics.sideMin);
             await Layout();
+            Check(prefs.SidebarWidth == userWidth && Math.Abs(Centre(thumb).X - Metrics.sideMin) < 10 &&
+                window.ActualWidth - Centre(thumb).X > pageBefore,
+                "The column edge follows the drag before any width is saved.");
             Check(Bounds(Find(names[3])).Right <= Bounds(Find(names[4])).Left &&
                 Centre(Find(names[4])).Y > Centre(Find(names[0])).Y + 20,
                 "Navigation wraps during the resize without waiting for mouse-up.");
@@ -251,7 +312,10 @@ internal static partial class SmokeTest
             // The lights are still turning. Compare to the original navigation band.
             Check(thumb.IsVisible && Math.Abs(Centre(Find(names[4])).Y - controls[4].Y) < 1,
                 "The original grip stays mounted when navigation returns to the caption.");
-            window.FinishColumnResize();
+            Check(prefs.SidebarWidth == userWidth, "The original preference survives multiple layout changes.");
+            thumb.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0, 0, false)
+                { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragCompletedEvent });
+            Check(prefs.SidebarWidth == 260, "Releasing the thumb commits the final column width.");
             prefs.ShowSidebarButton = prefs.ShowForward = prefs.ShowBack = prefs.ShowReload = false;
             window.RefreshPreferences();
             await Layout();

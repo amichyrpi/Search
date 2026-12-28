@@ -26,6 +26,11 @@ public sealed partial class WindowSession
 
 public static class OneWindow
 {
+    // The WPF launch path reuses the saved first window as well. A live
+    // snapshot always wins over a pending copy with the same identity.
+    public static List<WindowSession> Carry(IEnumerable<WindowSession> open, IEnumerable<WindowSession> pending) =>
+        open.Concat(pending).Where(window => !window.PrivateWindow).DistinctBy(window => window.WindowId).ToList();
+
     public static IEnumerable<WindowSession> Members(WindowSession window)
     {
         yield return window;
@@ -38,7 +43,7 @@ public static class OneWindow
         Func<string, string>? canonicalProfile = null)
     {
         canonicalProfile ??= profile => profile;
-        var windows = records.SelectMany(Members).Select(window => Copy(window)).ToList();
+        var windows = records.SelectMany(Members).DistinctBy(window => window.WindowId).Select(Copy).ToList();
         if (enabled)
             windows = windows.SelectMany(window => Separate(window, canonicalProfile)).ToList();
 
@@ -65,6 +70,7 @@ public static class OneWindow
 
     private static WindowSession Copy(WindowSession window) => new()
     {
+        WindowId = window.WindowId,
         Spaces = [.. window.Spaces],
         SpaceId = window.SpaceId,
         Width = window.Width,
@@ -96,6 +102,7 @@ public static class OneWindow
             .Select(group =>
             {
                 var member = Copy(window);
+                if (!group.Key.Equals(profile, StringComparison.OrdinalIgnoreCase)) member.WindowId = Guid.NewGuid();
                 member.MergeId = merge;
                 member.Tucked = window.Tucked || !group.Key.Equals(profile, StringComparison.OrdinalIgnoreCase);
                 member.Spaces = group.ToList();

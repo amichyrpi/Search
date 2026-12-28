@@ -27,6 +27,7 @@ internal sealed class AgentBanner : Window
     private readonly TextBlock preview = new() { Name = "AgentApprovalPreview", TextWrapping = TextWrapping.Wrap };
     private readonly Border approval = new() { Visibility = Visibility.Collapsed };
     private readonly Button allow;
+    private readonly Button deny;
     private readonly Func<Uri, (int Status, string Headers, string Body)?>? fixture;
     private readonly bool offline;
     private readonly List<Uri> history = [];
@@ -38,17 +39,21 @@ internal sealed class AgentBanner : Window
     private bool busy;
     private Uri? resourceOrigin;
     private string? loadedSource;
+    internal string ClientName { get; }
     private TaskCompletionSource<bool>? decision;
+    private TaskCompletionSource<bool>? pressedDecision;
     private PendingNavigation? navigation;
 
     internal AgentBanner(App app, Window owner, Action stop) : this(app, owner, stop, null) { }
 
     internal AgentBanner(App app, Window owner, Action stop,
-        Func<Uri, (int Status, string Headers, string Body)?>? fixture, string? clientName = null)
+        Func<Uri, (int Status, string Headers, string Body)?>? fixture, string? clientName = null,
+        string? program = null, string? askedFor = null)
     {
         if (fixture is not null && !app.IsTest)
             throw new InvalidOperationException("Agent fixtures require the smoke-test app.");
         this.fixture = fixture;
+        ClientName = clientName ?? "A program";
         offline = app.IsTest;
         Owner = owner;
         Title = "Search — Coding Agent";
@@ -82,6 +87,12 @@ internal sealed class AgentBanner : Window
             client.TextTrimming = TextTrimming.CharacterEllipsis;
             labels.Children.Add(client);
         }
+        var detail = Design.Text(AgentQuestion.Detail(program, askedFor), "Muted", 12);
+        detail.Name = "AgentQuestionPlace";
+        detail.TextWrapping = TextWrapping.Wrap;
+        detail.TextTrimming = TextTrimming.None;
+        detail.Margin = new Thickness(0, 4, 0, 4);
+        labels.Children.Add(detail);
         status.TextWrapping = TextWrapping.Wrap;
         labels.Children.Add(status);
 
@@ -98,29 +109,29 @@ internal sealed class AgentBanner : Window
         Design.Use(preview, TextBlock.ForegroundProperty, "Ink");
         review.Children.Add(new ScrollViewer
         {
-            Content = preview, MaxHeight = 150, Margin = new Thickness(0, 8, 0, 8),
+            Content = preview, MaxHeight = 120, Margin = new Thickness(0, 8, 0, 8),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         });
         var responses = new StackPanel { Orientation = Orientation.Horizontal };
         review.Children.Add(responses);
-        var deny = Design.Button("Decline", "Decline request", () => decision?.TrySetResult(false), "Ground");
+        deny = Design.Button("Decline", "Decline request", () => decision?.TrySetResult(false), "Ground");
         deny.Name = "AgentDecline";
         responses.Children.Add(deny);
         allow = Design.Button("Open page", "Approve request", () =>
         {
-            if (offline) decision?.TrySetResult(true);
+            if (fixture != null) decision?.TrySetResult(true);
         }, "Ground");
         allow.Margin = new Thickness(8, 0, 0, 0);
         allow.Name = "AgentApprove";
+        // Return and Space already in flight must never approve a new prompt.
+        allow.Focusable = false;
         // An automation invocation of the button's Click cannot approve a live request.
+        allow.PreviewMouseLeftButtonDown += (_, _) => pressedDecision = IsActive ? decision : null;
         allow.PreviewMouseLeftButtonUp += (_, _) =>
         {
-            if (IsActive && allow.IsPressed && allow.IsMouseOver) decision?.TrySetResult(true);
-        };
-        allow.PreviewKeyDown += (_, args) =>
-        {
-            if (IsActive && allow.IsKeyboardFocused && !args.IsRepeat && args.Key is Key.Space or Key.Enter)
-                args.Handled = decision?.TrySetResult(true) == true;
+            if (IsActive && allow.IsPressed && allow.IsMouseOver && pressedDecision == decision)
+                decision?.TrySetResult(true);
+            pressedDecision = null;
         };
         responses.Children.Add(allow);
 
@@ -181,7 +192,8 @@ internal sealed class AgentBanner : Window
             return request.Action switch
             {
                 "open" => await OpenAsync(request.Url, token),
-                "read" => await ReadAsync(token),
+                "read" or "outline_page" or "find_in_page" => await ReadAsync(request, token),
+                "scroll" => await ScrollAsync(request.ScrollTo, token),
                 "back" => await StepAsync(-1, token),
                 "forward" => await StepAsync(1, token),
                 _ => new(false, "Unknown agent action.")
@@ -233,16 +245,75 @@ internal sealed class AgentBanner : Window
         return new(true, "Opened a previously approved page.");
     }
 
-    private async Task<AgentReply> ReadAsync(CancellationToken token)
+    private async Task<AgentReply> ScrollAsync(string? end, CancellationToken token)
+    {
+        if (end is not ("top" or "bottom")) return new(false, "Choose the top or bottom of the page.");
+        if (core is not { } web || loadedSource is not { } source || web.Source != source)
+            return new(false, "Open a page before scrolling.");
+        if (!await ReviewAsync("An unverified local coding agent wants to scroll this page.",
+            $"Scroll to the {end} of the page.", "Scroll", token))
+            return new(false, "Scrolling was declined.");
+        if (web.Source != source) return new(false, "The page changed before scrolling.");
+        var script = end == "top" ? "window.scrollTo({top:0,behavior:'instant'})"
+            : "window.scrollTo({top:document.scrollingElement.scrollHeight,behavior:'instant'})";
+        await web.ExecuteScriptAsync(script).WaitAsync(LoadTimeout, token);
+        return new(true, "Scrolled the approved page.");
+    }
+
+    private sealed record VisibleLine(string Text, int Level);
+
+    private static string CleanLine(string text)
+    {
+        var clean = new string(text.Where(c => !char.IsControl(c) &&
+            char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format).ToArray());
+        return WebAddresses.Replace(clean, "[web address removed]").Trim();
+    }
+
+    private static string Outline(IEnumerable<VisibleLine> lines)
+    {
+        var result = new List<string>();
+        var section = new List<string>();
+        void FinishSection()
+        {
+            if (section.Count == 0) return;
+            var words = string.Join(" ", section).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var preview = string.Join(" ", words.Take(12)) + (words.Length > 12 ? "\u2026" : "");
+            result.Add($"{words.Length} {(words.Length == 1 ? "word" : "words")} \u00b7 {preview}");
+            section.Clear();
+        }
+        foreach (var line in lines)
+        {
+            if (line.Level == 0) section.Add(line.Text);
+            else
+            {
+                FinishSection();
+                result.Add(new string('#', line.Level) + " " + line.Text);
+            }
+        }
+        FinishSection();
+        return string.Join("\n", result);
+    }
+
+    private async Task<AgentReply> ReadAsync(AgentRequest request, CancellationToken token)
     {
         if (core is not { } web || loadedSource is not { } source || web.Source != source)
             return new(false, "Open a page before requesting its text.");
         var json = await web.ExecuteScriptAsync(ReadVisibleText).WaitAsync(LoadTimeout, token);
-        var text = JsonSerializer.Deserialize<string>(json);
-        if (string.IsNullOrWhiteSpace(text)) return new(false, "There is no visible page text to share.");
-        var clean = new string(text.Where(c => c is '\n' or '\t' ||
-            !char.IsControl(c) && char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format).ToArray());
-        var shared = WebAddresses.Replace(clean, "[web address removed]").Trim();
+        var visible = JsonSerializer.Deserialize<VisibleLine[]>(json) ?? [];
+        // Never search the unfiltered document. Even an empty search result must
+        // go through review, so a client cannot probe the page without consent.
+        var lines = visible.Select(line => line with { Text = CleanLine(line.Text) })
+            .Where(line => line.Text.Length != 0).ToArray();
+        string shared;
+        if (request.Action == "find_in_page")
+        {
+            var words = request.Words;
+            if (string.IsNullOrWhiteSpace(words)) return new(false, "Supply words to find.");
+            shared = string.Join("\n", lines.Where(line => line.Text.Contains(words, StringComparison.OrdinalIgnoreCase))
+                .Select(line => line.Text));
+            if (shared.Length == 0) shared = "No matching visible text.";
+        }
+        else shared = request.Action == "outline_page" ? Outline(lines) : string.Join("\n", lines.Select(line => line.Text));
         if (shared.Length > TextLimit)
             shared = shared[..(char.IsHighSurrogate(shared[TextLimit - 1]) ? TextLimit - 1 : TextLimit)];
         if (shared.Length == 0) return new(false, "There is no visible page text to share.");
@@ -263,7 +334,12 @@ internal sealed class AgentBanner : Window
         allow.ToolTip = action;
         System.Windows.Automation.AutomationProperties.SetName(allow, action);
         approval.Visibility = Visibility.Visible;
-        if (!offline && !IsActive) Activate();
+        if (!offline)
+        {
+            if (!IsActive) Activate();
+            // Escape and keyboard dismissal remain available on every request.
+            deny.Focus();
+        }
         try
         {
             var accepted = await pending.Task.WaitAsync(token);
@@ -272,7 +348,7 @@ internal sealed class AgentBanner : Window
         }
         finally
         {
-            decision = null;
+            pressedDecision = decision = null;
             approval.Visibility = Visibility.Collapsed;
             preview.Text = "";
         }
@@ -478,7 +554,7 @@ internal sealed class AgentBanner : Window
     // The WebView runs no page scripts. These fixed host scripts accept no agent or page input.
     private const string ReadVisibleText = """
         (() => {
-            if (!document.body || !['text/html', 'text/plain'].includes(document.contentType)) return '';
+            if (!document.body || !['text/html', 'text/plain'].includes(document.contentType)) return [];
             const excluded = 'a,area,button,input,select,textarea,option,label,form,details,summary,iframe,object,embed,' +
                 'video,audio,canvas,svg,script,style,template,[hidden],[inert],[contenteditable],[tabindex],[aria-hidden="true"],' +
                 '[role="button"],[role="link"],[role="textbox"],[role="combobox"],[role="checkbox"],[role="radio"],' +
@@ -486,7 +562,7 @@ internal sealed class AgentBanner : Window
             const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
             const range = document.createRange();
             const lines = [];
-            let length = 0;
+            let length = 0, lastHeading = null;
             for (let node, visited = 0; visited < 8000 && (node = walker.nextNode()); visited++) {
                 const element = node.parentElement;
                 if (!element || element.closest(excluded) || node.length > 12000 ||
@@ -516,10 +592,14 @@ internal sealed class AgentBanner : Window
                         .every(([x, y]) => document.elementFromPoint(x, y) === element);
                 })) continue;
                 if (length + line.length + 1 > 12000) break;
-                lines.push(line);
+                const heading = element.closest('h1,h2,h3,h4,h5,h6,[role="heading"]');
+                const level = heading ? Number(heading.tagName[1]) || Number(heading.getAttribute('aria-level')) : 0;
+                if (heading && heading === lastHeading) lines[lines.length - 1].Text += ' ' + line;
+                else lines.push({Text: line, Level: !heading ? 0 : Number.isInteger(level) && level >= 1 && level <= 6 ? level : 2});
+                lastHeading = heading;
                 length += line.length + 1;
             }
-            return lines.join('\n');
+            return lines;
         })()
         """;
 }

@@ -322,6 +322,100 @@ public sealed class TabCloseParityTests
         Assert.Equal(group.Id, second.GroupId);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MovingTheMiddlePickedTabPreservesSourceOrderAndUndoesAsOneAction(bool drag)
+    {
+        var row = Enumerable.Range(0, 7).Select(i => Page(i.ToString())).ToArray();
+        var browser = Make(new(), row[3], row);
+        Assert.True(browser.GroupTabs(row[0], "Work"));
+        var group = Assert.Single(browser.Space.Groups);
+        Tab[] picked = [row[1], row[2], row[4], row[5], row[6]];
+        browser.Selection.UnionWith(picked.Reverse().Select(tab => tab.Id));
+        var order = browser.Space.Tabs.ToArray();
+        Assert.Equal(picked, browser.WindowDragTabs(row[4]));
+        Assert.Equal([row[0]], browser.WindowDragTabs(row[0]));
+        Assert.True(drag ? browser.DropTab(row[4], DropZone.Loose, 0, group.Id) : browser.GroupTabs(row[4], "Work"));
+        Assert.Equal(drag ? picked.Append(row[0]) : picked.Prepend(row[0]),
+            browser.Space.Tabs.Where(tab => tab.GroupId == group.Id));
+        Assert.True(browser.UndoTabMove());
+        Assert.Equal(order, browser.Space.Tabs);
+        Assert.All(picked, tab => Assert.Null(tab.GroupId));
+        Assert.False(browser.UndoTabMove());
+    }
+
+    [Fact]
+    public void LooseTabsEnterNewAndExistingPinFoldersAndUndoRestoresTheLooseGroup()
+    {
+        var row = Enumerable.Range(0, 7).Select(i => Page(i.ToString())).ToArray();
+        var browser = Make(new() { Layout = TabLayout.Sidebar, PinFolders = true, ListPins = true }, row[0], row);
+        Assert.True(browser.GroupTabs(row[4], "Old"));
+        var old = row[4].GroupId;
+        Assert.True(browser.MakeFolderWithPinRows([row[1], row[2]], "Reading"));
+        var folder = Assert.Single(browser.Space.Groups, group => group.PinFolder);
+        Assert.False(browser.FilePinRows([row[4]], null));
+        Assert.True(browser.FilePinRows([row[4], row[5]], folder));
+        Assert.DoesNotContain(browser.Space.Groups, group => group.Id == old);
+        Assert.Equal(new[] { row[1], row[2], row[4], row[5] }, browser.FolderPins(folder));
+        Assert.All(browser.FolderPins(folder), tab => Assert.True(tab.PinnedAsRow && tab.PinHome == tab.Url));
+        Assert.True(browser.UndoTabMove());
+        Assert.Equal(old, row[4].GroupId);
+        Assert.False(row[4].IsPin);
+        Assert.False(row[5].IsPin);
+        browser.Selection.UnionWith([row[4].Id, row[5].Id]);
+        var priorOrder = browser.Space.Tabs.Where(tab => browser.Selection.Contains(tab.Id)).ToArray();
+        Assert.True(browser.DropTab(row[5], DropZone.Listed, 0, folder.Id));
+        Assert.Equal(priorOrder.Concat([row[1], row[2]]), browser.FolderPins(folder));
+        Assert.False(row[0].IsPin || row[3].IsPin);
+    }
+
+    [Fact]
+    public void DroppedTextUsesTheDefaultEngineAndCannotOpenInternalIdsScriptsOrLocalFiles()
+    {
+        var engine = new SearchEngine("DuckDuckGo", "https://duckduckgo.com/?q=%s");
+        Uri? Drop(string text) => Address.DroppedText(text, engine);
+        var id = Guid.NewGuid().ToString();
+        foreach (var text in new[] { "    \n", id, "tab:" + id, "group:" + id, "search-group:" + id,
+            "file:///C:/Documents/test.txt", @"W:\notes.txt" })
+            Assert.Null(Drop(text));
+        foreach (var words in new[] { "serendipity", "javascript:alert(1)", "javascript://x%0Aalert(1)",
+            "chrome-extension://abc/page.html", "what is " + id })
+            Assert.Equal(engine.Search(words), Drop(words));
+        Assert.Equal(engine.Search("hello world"), Drop("  hello\n\n  world\t"));
+        Assert.Equal("https://apple.com/", Drop("apple.com")!.AbsoluteUri);
+        Assert.Equal("https://example.org/a?b=1", Drop(" https://example.org/a?b=1 ")!.AbsoluteUri);
+        Assert.Equal("http://localhost:3000/", Drop("localhost:3000")!.AbsoluteUri);
+    }
+
+    [Fact]
+    public void HeadingOrderKeepsFoldersLooseRowsAndSplitMembersTogetherAndUndoes()
+    {
+        var first = new TabGroup { Name = "First", Collapsed = true };
+        var second = new TabGroup { Name = "Second" };
+        var folder = new TabGroup { Name = "Pins", PinFolder = true };
+        var tabs = Enumerable.Range(0, 5).Select(i => Page(i.ToString())).ToArray();
+        var browser = Make(new Preferences(), tabs[2], tabs);
+        var space = browser.Space;
+        space.Groups = [first, folder, second];
+        tabs[0].SetPin(true, true, folder.Id);
+        tabs[1].GroupId = first.Id;
+        tabs[2].GroupId = tabs[3].GroupId = second.Id;
+        space.Splits.Add([tabs[2].Id, tabs[3].Id]);
+        Assert.False(browser.MoveTabGroup(folder, 0));
+        Assert.False(browser.MoveTabGroup(first, 2));
+        Assert.False(browser.MoveTabGroup(new TabGroup(), 0));
+        Assert.True(browser.MoveTabGroup(second, 0));
+        Assert.Equal([second, folder, first], space.Groups);
+        Assert.Equal([tabs[0], tabs[2], tabs[3], tabs[1], tabs[4]], space.Tabs);
+        Assert.True(first.Collapsed);
+        Assert.Same(tabs[2], space.Active);
+        Assert.Single(space.Splits);
+        Assert.True(browser.UndoTabMove());
+        Assert.Equal([first, folder, second], space.Groups);
+        Assert.Equal(tabs, space.Tabs);
+    }
+
     private static Tab Page(string name) => new() { Url = "https://example.test/" + name };
 
     private static Browser Make(Preferences prefs, Tab active, params Tab[] tabs)

@@ -44,6 +44,7 @@ internal sealed partial class BrowserWindow
 
     private SpaceCreation? spaceCreation;
     private FrameworkElement? spaceCreationCard;
+    private ScrollViewer? spaceCreationScroller;
     private bool ShowsInlineSpaceCreation => spaceCreation?.Source == browser.Space && !little && !WebsitePopup;
 
     internal IReadOnlyList<Workspace> SpaceRows => browser.Session.Spaces;
@@ -335,6 +336,14 @@ internal sealed partial class BrowserWindow
             PanningMode = horizontal ? PanningMode.HorizontalOnly : PanningMode.VerticalOnly
         };
         ChromeScrollbars.Use(viewport);
+        if (ShowsInlineSpaceCreation)
+        {
+            // The card replaces the tab list. Keep the return gesture on
+            // this viewport without losing the list's saved scroll offset.
+            spaceCreationScroller = viewport;
+            AutomationProperties.SetAutomationId(viewport, "NewSpaceScroller");
+            AttachTabGestures(viewport, horizontal);
+        }
         return viewport;
 
         string SignInDetail() => draft.SeparateSignIns ? "Its own cookies and sign-ins, starting from none." :
@@ -360,6 +369,7 @@ internal sealed partial class BrowserWindow
     {
         spaceCreation = null;
         spaceCreationCard = null;
+        spaceCreationScroller = null;
     }
 
     private void CancelSpaceCreation()
@@ -369,7 +379,7 @@ internal sealed partial class BrowserWindow
         ClearSpaceCreation();
         if (inline) DrawChrome();
         else DismissOverlay(restorePageFocus: false);
-        ActivePage?.FocusPage();
+        if (IsActive) FocusSelectedContent();
     }
 
     private void FinishSpaceCreation(SpaceCreation creation)
@@ -681,7 +691,7 @@ internal sealed partial class BrowserWindow
         {
             var current = space == browser.Space;
             var dot = !current && dots;
-            var bold = current && space.Strength == SpaceStrength.Bold && SpaceTint(space) != null;
+            var bold = current && BoldWash;
             var button = ToolButton("", space.Name, anchor =>
             {
                 if (current) ShowSpaces(anchor);
@@ -690,6 +700,7 @@ internal sealed partial class BrowserWindow
             ApplySpacePress(button);
             AddSpaceConversionMenu(button, space);
             shortcutSpaces[space.Id] = button;
+            int? shortcut = null;
             button.Margin = vertical ? new Thickness(0, 2, 0, 0) : new Thickness(1, 0, 1, 0);
             SizeSpaceButton(button, vertical ? 26 : dot ? 14 : size, vertical && dot ? 14 : 26);
             if (current)
@@ -709,6 +720,7 @@ internal sealed partial class BrowserWindow
             button.MouseEnter += (_, _) => { hovering = true; Face(); };
             button.MouseLeave += (_, _) => { hovering = false; Face(); };
             button.IsKeyboardFocusedChanged += (_, _) => Face();
+            spaceFaces[space.Id] = number => { shortcut = number; Face(); };
             Face();
             faces.Add(holding =>
             {
@@ -728,6 +740,14 @@ internal sealed partial class BrowserWindow
 
             void Face()
             {
+                if (shortcut is int number)
+                {
+                    var digit = Design.Text(number.ToString(), "Ink", 11);
+                    digit.FontWeight = FontWeights.Medium;
+                    Typography.SetNumeralAlignment(digit, FontNumeralAlignment.Tabular);
+                    button.Content = digit;
+                    return;
+                }
                 var highlighted = hovering || button.IsKeyboardFocused || carried;
                 var ink = current ? "Ink" : arc ? highlighted ? "SpaceHoverText" : "SpaceRestText" : highlighted ? "Ink" : "Muted";
                 if (dot) ink = highlighted ? "Ink" : "Muted";
@@ -980,7 +1000,8 @@ internal sealed partial class BrowserWindow
     private void ActivateSpace(Workspace space, FrameworkElement anchor)
     {
         var keyboard = anchor.IsKeyboardFocused && InputManager.Current.MostRecentInputDevice is KeyboardDevice;
-        ChangeSpace(space);
+        if (keyboard) ChangeSpace(space);
+        else GoToSpace(space);
         if (!keyboard || browser.Space != space) return;
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
@@ -1035,14 +1056,18 @@ internal sealed partial class BrowserWindow
         return brush;
     }
 
-    private void AddSpaceWash()
+    private Workspace? CurrentWash => browser.WashSpace(spaceCreation != null);
+    private bool BoldWash => CurrentWash is { Strength: SpaceStrength.Bold } space &&
+        (space.Gradient is { Drawn.Length: >= 2 } || Paint(space.Color) != null);
+
+    // Keep the picker and the window on the same colour, gradient geometry,
+    // grain, and strength, including older imported Windows theme colours.
+    private Grid? MakeSpaceWash(Workspace? space, bool dark)
     {
-        if (SystemParameters.HighContrast) return;
-        var space = browser.Space;
-        var dark = Design.IsDark(Prefs.Look);
-        var strength = space.Strength;
+        if (SystemParameters.HighContrast) return null;
+        var strength = space?.Strength ?? SpaceStrength.Subtle;
         var surface = new Grid { IsHitTestVisible = false };
-        if (space.Gradient is { Drawn.Length: >= 2 } gradient)
+        if (space?.Gradient is { Drawn.Length: >= 2 } gradient)
         {
             var brush = GradientBrush(gradient, strength, dark);
             brush.MappingMode = BrushMappingMode.Absolute;
@@ -1065,11 +1090,20 @@ internal sealed partial class BrowserWindow
                     }
                 });
         }
-        else if (OKLab.Parse(space.Color) is { } colour)
+        else if (OKLab.Parse(space?.Color) is { } colour)
             surface.Background = new SolidColorBrush(Rgb(strength.Tone(colour, dark)));
-        else if (Paint(space.Color) is { } existing) surface.Background = existing.Clone();
+        else if (space?.Color is { } color && Paint(color) is { } existing) surface.Background = existing;
         else if (GlassActive) surface.Background = ((Brush)FindResource("Frame")).Clone();
-        else return;
+        else return null;
+        surface.Background.Opacity = GlassActive ? (1 - Prefs.GlassClear) * .31 : strength.Opacity(dark);
+        return surface;
+    }
+
+    private void AddSpaceWash()
+    {
+        if (MakeSpaceWash(CurrentWash, Design.IsDark(Prefs.Look)) is not { } surface) return;
+        spacePaint = surface;
+        AutomationProperties.SetAutomationId(surface, "WindowSpaceWash");
         if (GlassActive)
         {
             // Darken the desktop underneath the space colour, never the tabs or page.
@@ -1079,7 +1113,6 @@ internal sealed partial class BrowserWindow
             glassSurface = surface;
             RefreshGlassAppearance();
         }
-        else surface.Background.Opacity = strength.Opacity(dark);
         Grid.SetRowSpan(surface, 2);
         chrome.Children.Insert(GlassActive ? 1 : 0, surface);
     }
@@ -1118,18 +1151,10 @@ internal sealed partial class BrowserWindow
             var dark = Design.IsDark(Prefs.Look);
             var name = active?.Name ?? SpacePalette.Names[index];
             var preview = new Grid { Height = 76 };
-            Design.Use(preview, Panel.BackgroundProperty, "Frame");
-            Brush? tint = active is not null ? GradientBrush(active, space.Strength, dark) :
-                OKLab.Parse(space.Color) is { } lab ? new SolidColorBrush(Rgb(space.Strength.Tone(lab, dark))) : null;
-            if (tint is LinearGradientBrush direction)
-            {
-                var (x1, y1, x2, y2) = gradient.Points(268, 76);
-                direction.MappingMode = BrushMappingMode.Absolute;
-                direction.StartPoint = new Point(x1, y1);
-                direction.EndPoint = new Point(x2, y2);
-            }
-            var wash = new Border { Background = tint, Opacity = TintOpacity() };
-            preview.Children.Add(wash);
+            AutomationProperties.SetAutomationId(preview, "SpaceLookPreview");
+            Design.Use(preview, Panel.BackgroundProperty, PageIsCard ? "Frame" : "Ground");
+            var wash = MakeSpaceWash(space, dark);
+            if (wash != null) preview.Children.Add(wash);
             preview.Children.Add(SpaceSymbol(space, false, 21));
             var label = Design.Text(name, "Ink", 11);
             label.VerticalAlignment = VerticalAlignment.Bottom;
@@ -1171,7 +1196,7 @@ internal sealed partial class BrowserWindow
                 AddGlassSlider("Transparency", "window.glass.clear", Prefs.GlassClear, value =>
                 {
                     Prefs.GlassClear = value;
-                    wash.Opacity = TintOpacity();
+                    if (GlassActive && wash != null) wash.Background.Opacity = (1 - value) * .31;
                 });
                 AddGlassSlider("Grain", "window.glass.grain", Prefs.GlassGrain, value => Prefs.GlassGrain = value);
             }
@@ -1219,8 +1244,6 @@ internal sealed partial class BrowserWindow
                 panel.Children.Add(line);
             }
             panel.Children.Add(Design.Button("Done", "Done", DismissOverlay, "Tile"));
-
-            double TintOpacity() => GlassActive ? (1 - Prefs.GlassClear) * .31 : space.Strength.Opacity(dark);
         }
 
         void AddGlassSlider(string title, string key, double value, Action<double> set)

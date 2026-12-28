@@ -25,6 +25,17 @@ public sealed record SavedLoginSite
 
     public string Profile { get; }
     public string Origin { get; }
+    public HttpAuthSpace? Http { get; private init; }
+    public string StorageScope => Http == null ? Origin :
+        "HTTP authentication\n" + Origin + "\n" + Http.Method + "\n" + Http.Realm;
+
+    public static SavedLoginSite? ForHttp(string profile, HttpAuthSpace space, Uri? page, bool regular)
+    {
+        if (!space.CanRemember(page, regular) || space.Method is not ("BASIC" or "DIGEST" or "NTLM") ||
+            space.Realm is { Length: 0 or > 8192 } || space.Realm?.Any(char.IsControl) == true ||
+            For(profile, page, regular) is not { } site) return null;
+        return site with { Http = space };
+    }
 
     public static SavedLoginSite? For(string profile, Uri? page, bool regular)
     {
@@ -64,6 +75,9 @@ public sealed class PasswordProof
     private readonly TimeProvider clock;
     private object? verifiedWindow;
     private long verifiedAt;
+    private WeakReference<object>? cardWindow;
+    private SavedLoginSite? cardSite;
+    private long cardVerifiedAt;
     private long generation;
     private bool verifying;
     private bool sessionAvailable = true;
@@ -116,8 +130,35 @@ public sealed class PasswordProof
         }
     }
 
+    // A card selection can reuse the biometric prompt only. The checkout
+    // form and the document are checked again on every explicit selection.
+    public Task<bool> CardFillAsync(object window, SavedLoginSite site, Func<bool> isCurrent,
+        Func<Task<bool>> verify, Func<Task<bool>> checkFields, Action use)
+    {
+        if (site.Http != null) return Task.FromResult(false);
+        bool FreshCard() => cardSite == site && cardWindow != null && cardWindow.TryGetTarget(out var last) &&
+            ReferenceEquals(last, window) && clock.GetElapsedTime(cardVerifiedAt) < Lifetime;
+        bool reuse = false;
+        return ManageAsync(() => isCurrent() && (!reuse || FreshCard()), async () =>
+        {
+            lock (gate) reuse = FreshCard();
+            return (reuse || await verify()) && isCurrent() && await checkFields();
+        }, () =>
+        {
+            if (!reuse)
+            {
+                cardWindow = new(window);
+                cardSite = site;
+                cardVerifiedAt = clock.GetTimestamp();
+            }
+            use();
+        });
+    }
+
     private void Clear()
     {
+        cardSite = null;
+        cardWindow = null;
         verifiedWindow = null;
         generation++;
     }

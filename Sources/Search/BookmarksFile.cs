@@ -45,19 +45,7 @@ internal sealed partial class BrowserWindow
         var panel = SidePanel();
         panel.MaxWidth = OwnPageMetrics.listTabCap;
         panel.VerticalAlignment = VerticalAlignment.Top;
-        panel.Margin = new Thickness(0, back == null ? 44 : 20, 0, 0);
-        var header = new DockPanel { Margin = new Thickness(22, 0, 22, 20) };
-        if (back != null)
-        {
-            var close = Design.Quick(Symbols.Draw("xmark", "Muted", 11), "Close panel", back, icon: true);
-            DockPanel.SetDock(close, Dock.Right);
-            header.Children.Add(close);
-        }
-        var title = Design.Text("Bookmarks", "Ink", 22);
-        title.FontWeight = FontWeights.SemiBold;
-        header.Children.Add(title);
-        DockPanel.SetDock(header, Dock.Top);
-        panel.Children.Add(header);
+        Design.LibraryHeader(panel, "Bookmarks", back);
         var filter = HistorySearch(panel, "Search bookmarks", "Search bookmarks", "Clear bookmark search");
         var count = Design.Text("", "Muted", 12);
         count.VerticalAlignment = VerticalAlignment.Center;

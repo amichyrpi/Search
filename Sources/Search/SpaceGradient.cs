@@ -19,6 +19,18 @@ public sealed class WindowRoom
     }
 }
 
+public sealed partial class Browser
+{
+    // A space keeps its look while hidden, but a private window or the
+    // new-space card must never inherit the previous space's tint.
+    internal Workspace? WashSpace(bool makingSpace = false)
+    {
+        if (!prefs.UsesSpaces || Session.PrivateWindow || makingSpace) return null;
+        var space = Space;
+        return space.Gradient is { Drawn.Length: >= 2 } || !string.IsNullOrWhiteSpace(space.Color) ? space : null;
+    }
+}
+
 public static class SpaceWash
 {
     public static double Opacity(this SpaceStrength strength, bool dark) => strength switch

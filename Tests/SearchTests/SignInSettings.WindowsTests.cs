@@ -54,10 +54,27 @@ internal static partial class SmokeTest
             Check(!VisualChildren(window).OfType<CheckBox>().Any(item =>
                 AutomationProperties.GetName(item) == "Fill in your contact details"),
                 "Windows offers saved addresses without a separate Contacts integration.");
-            await Toggle("Addresses saved in Search", true);
-            Check(prefs.FillsSavedAddresses && Control<Button>("Manage addresses…").IsEnabled,
+            var nativeAutofill = prefs.NativeAutofill;
+            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            var find = Control<TextBox>("Find a setting");
+            foreach (var query in new[] { "credit card", "cards.fill" })
+            {
+                find.Text = query;
+                await WaitForSettingsSearch(window, settings, query, token);
+                Check(Control<CheckBox>("Addresses and cards saved in Search").IsChecked == false &&
+                    VisualChildren(settings).OfType<TextBlock>().Any(label =>
+                        label.Text.Contains("choose a saved payment card", StringComparison.Ordinal)),
+                    "A payment card search explains how to fill a card in Windows.");
+            }
+            settings.SwitchTo("Passwords");
+            await Idle(window, token);
+            await Toggle("Addresses and cards saved in Search", true);
+            Check(prefs.FillsSavedAddresses && Control<Button>("Manage addresses and cards…").IsEnabled,
                 "Saved addresses can be used without access to Windows Contacts.");
-            await Toggle("Addresses saved in Search", false);
+            Check(prefs.NativeAutofill == nativeAutofill &&
+                Control<CheckBox>("Use WebView2 form autofill").IsChecked == nativeAutofill,
+                "Address filling leaves WebView2 form storage unchanged.");
+            await Toggle("Addresses and cards saved in Search", false);
             await Toggle("Offer codes from Messages", true);
 
             Check(prefs.ProvePasswordFill && prefs.OffersMessageCodes, "Both password switches update the live settings.");

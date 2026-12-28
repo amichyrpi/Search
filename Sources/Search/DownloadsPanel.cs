@@ -31,21 +31,25 @@ internal sealed class DownloadsPanel : DockPanel
         UseLayoutRounding = true;
         Design.Use(this, BackgroundProperty, "Ground");
 
-        var header = new DockPanel { Margin = new Thickness(12, 8, 12, 8) };
-        var closeButton = HeaderButton("xmark", "Close downloads", close);
-        DockPanel.SetDock(closeButton, Dock.Right);
-        header.Children.Add(closeButton);
-        var folderButton = HeaderButton("folder", "Open downloads folder", () => Launch(app.Fetches.FolderFor(owner)));
-        DockPanel.SetDock(folderButton, Dock.Right);
-        header.Children.Add(folderButton);
-        var title = Design.Text("Downloads", "Ink", 12.5);
-        title.FontWeight = FontWeights.SemiBold;
-        header.Children.Add(title);
-        DockPanel.SetDock(header, Dock.Top);
-        Children.Add(header);
-        AddRule(this, Dock.Top);
+        if (fullPage) Design.LibraryHeader(this, "Downloads");
+        else
+        {
+            var header = new DockPanel { Margin = new Thickness(12, 8, 12, 8) };
+            var closeButton = HeaderButton("xmark", "Close downloads", close);
+            DockPanel.SetDock(closeButton, Dock.Right);
+            header.Children.Add(closeButton);
+            var folderButton = HeaderButton("folder", "Open downloads folder", () => Launch(app.Fetches.FolderFor(owner)));
+            DockPanel.SetDock(folderButton, Dock.Right);
+            header.Children.Add(folderButton);
+            var title = Design.Text("Downloads", "Ink", 12.5);
+            title.FontWeight = FontWeights.SemiBold;
+            header.Children.Add(title);
+            DockPanel.SetDock(header, Dock.Top);
+            Children.Add(header);
+            AddRule(this, Dock.Top);
+        }
 
-        if (!floating)
+        if (!floating && !fullPage)
         {
             filter = Design.Entry("Search downloads");
             filter.Margin = new Thickness(12, 12, 12, 0);
@@ -64,7 +68,8 @@ internal sealed class DownloadsPanel : DockPanel
         });
         clear.Focusable = !floating;
         clear.HorizontalAlignment = HorizontalAlignment.Right;
-        var footerActions = new DockPanel { Margin = new Thickness(12, 8, 12, 8) };
+        var footerActions = new DockPanel { Margin = fullPage ? new Thickness(0, 14, 0, 26) : new Thickness(12, 8, 12, 8) };
+        if (fullPage) footer.Margin = new Thickness(22, 18, 22, 0);
         DockPanel.SetDock(clear, Dock.Right);
         footerActions.Children.Add(clear);
         if (fullPage)
@@ -82,7 +87,7 @@ internal sealed class DownloadsPanel : DockPanel
         scroll = new ScrollViewer
         {
             Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Margin = new Thickness(12), Focusable = false, IsTabStop = false,
+            Margin = fullPage ? new Thickness(22, 0, 22, 0) : new Thickness(12), Focusable = false, IsTabStop = false,
         };
         ChromeScrollbars.Use(scroll);
         scroll.ScrollChanged += (_, _) => FadeScrollEdges();

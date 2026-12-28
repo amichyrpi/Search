@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Automation;
 using System.Windows.Data;
@@ -38,17 +40,125 @@ internal static partial class SmokeTest
             var query = Element<TextBox>(inspector, "WebInspectorNetworkFilter");
             var details = Element<TextBox>(inspector, "WebInspectorNetworkDetails");
 
+            var recording = Element<Button>(inspector, "WebInspectorNetworkRecord");
+            Check(inspector.TryInspectorKey(Key.E, ModifierKeys.Control) &&
+                AutomationProperties.GetName(recording) == "Record network log", "Ctrl+E stops network capture.");
+            await page.Execute("fetch('/developer-unrecorded').then(() => window.recordTestDone = true); void 0;");
+            for (var n = 0; n < 100 && await page.Execute("window.recordTestDone") != "true"; n++)
+                await Task.Delay(20, token);
+            Check(await page.Execute("window.recordTestDone") == "true", "The local request completed during the pause.");
+            Check(inspector.TryInspectorKey(Key.E, ModifierKeys.Control) &&
+                AutomationProperties.GetName(recording) == "Stop recording network log", "Ctrl+E resumes network capture.");
+            query.Text = "developer-unrecorded";
+            Check(list.Items.Count == 0, "Requests made while recording was off stay out of the Network log.");
+            query.Clear();
+
+            var screenshots = Element<CheckBox>(inspector, "WebInspectorNetworkScreenshots");
+            Check(screenshots.IsChecked == false, "Network screenshots are off by default.");
+            screenshots.IsChecked = true;
             await page.Execute("""
                 fetch('/developer-slow').then(response => response.text()); void 0;
                 """);
             query.Text = "is:running /developer-slow/";
             await Until(() => list.Items.Count == 1, "Network did not show the pending fetch.");
+            await Until(() => VisualChildren(inspector).OfType<StackPanel>().Any(panel =>
+                AutomationProperties.GetAutomationId(panel) == "WebInspectorNetworkFrames" && panel.Children.Count > 0),
+                "The pending fetch did not produce an inspected-tab screenshot.");
+            screenshots.IsChecked = false;
             query.Text = "/developer-slow/ -is:running";
             Check(list.Items.Count == 0, "A pending request is excluded by a negated running filter.");
             releaseSlow.SetResult();
             await Until(() => list.Items.Count == 1, "The pending fetch did not become a completed row.");
             Check(NetworkCell(list.Items[0], "Size").Length > 0 && NetworkCell(list.Items[0], "Time").Length > 0,
                 "A completed fetch displays its transfer size and duration.");
+            var overview = Element<DeveloperNetworkOverview>(inspector, "WebInspectorNetworkOverview");
+            Check(overview.Scale.Span > 0 && overview.ColorByType, "Network starts with the full recording and type colors.");
+            KeyDown(list, Key.End);
+            Check(list.SelectedIndex == 0 && details.Text.Contains("Server timing: fixture") &&
+                details.Text.Contains("Waiting for server response") && details.Text.Contains("Request initiator chain"),
+                "Keyboard selection reveals timing phases, server metrics and the request chain.");
+            var mode = Element<ComboBox>(inspector, "WebInspectorResponseMode");
+            mode.SelectedItem = "Response";
+            await Until(() => details.Text.StartsWith("<!doctype html>"), "The response did not load from WebView2.");
+            var find = Element<TextBox>(inspector, "WebInspectorResponseFind");
+            find.Text = "fixture";
+            KeyDown(find, Key.Enter);
+            Check(details.SelectedText == "fixture", "Enter in the response search selects the match.");
+            await page.Execute("fetch('/developer-json').then(r=>r.json()); fetch('/developer-binary').then(r=>r.arrayBuffer()); void 0");
+            query.Text = "developer-json -is:running";
+            await Until(() => list.Items.Count == 1, "The JSON response did not complete.");
+            list.SelectedIndex = 0;
+            mode.SelectedItem = "JSON tree";
+            var tree = Element<TreeView>(inspector, "WebInspectorResponseJson");
+            await Until(() => tree.Items.Count == 1 && ((TreeViewItem)tree.Items[0]).Items.Count == 2,
+                "The JSON preview did not open the root object.");
+            var largeObject = (TreeViewItem)((TreeViewItem)tree.Items[0]).Items[1];
+            largeObject.IsExpanded = true;
+            Check(largeObject.Items.Count == 201 && largeObject.Items[^1] is Button, "Large JSON objects are expanded a page at a time.");
+            ((Button)largeObject.Items[^1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(largeObject.Items.Count == 205 && largeObject.Items[^1] is TreeViewItem,
+                "The second page contains the remaining JSON properties.");
+            mode.SelectedItem = "Pretty JSON";
+            await Until(() => details.Text.Contains("  \"data\": ["), "The JSON response did not pretty-print.");
+            query.Text = "developer-binary -is:running";
+            await Until(() => list.Items.Count == 1, "The binary response did not complete.");
+            list.SelectedIndex = 0;
+            mode.SelectedItem = "Hex viewer";
+            await Until(() => details.Text.StartsWith("00000000  00 ff 41"), "The binary hex viewer lost response bytes.");
+            mode.SelectedItem = "Base64";
+            await Until(() => details.Text == "AP9B", "The Base64 response lost binary data.");
+            mode.SelectedItem = "UTF-8";
+            await Until(() => details.Text.EndsWith("\uFFFDA"), "The UTF-8 view did not replace malformed bytes.");
+            mode.SelectedItem = "Details";
+
+            await page.Execute("""
+                window.devSocket = new WebSocket("ws://" + location.host + "/developer-socket");
+                devSocket.onopen = () => devSocket.send("fixture-client");
+                window.devEvents = new EventSource("/developer-events");
+                devEvents.addEventListener("fixture-ready", () => devEvents.close());
+                void 0;
+                """);
+            query.Text = "developer-socket resource-type:websocket status-code:101";
+            await Until(() => list.Items.Count == 1, "The loopback WebSocket handshake did not reach the Network list.");
+            list.SelectedIndex = 0;
+            Check(details.Text.Contains("Sec-WebSocket-Accept", StringComparison.OrdinalIgnoreCase),
+                "The WebSocket handshake response shows its server headers.");
+            mode.SelectedItem = "Messages";
+            var messages = Element<ListView>(inspector, "WebInspectorNetworkMessages");
+            var direction = Element<ComboBox>(inspector, "WebInspectorMessageDirection");
+            var messageFilter = Element<TextBox>(inspector, "WebInspectorMessageFilter");
+            var preview = Element<TextBox>(inspector, "WebInspectorMessagePreview");
+            await Until(() => messages.Items.Count == 3, "The socket did not capture one client and two server messages.");
+            direction.SelectedItem = "Send";
+            Check(messages.Items.Count == 1 && ((DeveloperNetworkMessage)messages.Items[0]).Data == "fixture-client",
+                "Sent messages are filtered independently.");
+            direction.SelectedItem = "Receive";
+            Check(messages.Items.Count == 2, "Received messages include text and binary frames.");
+            messageFilter.Text = "FIXTURE-(server|client)";
+            messages.SelectedIndex = 0;
+            Check(messages.Items.Count == 1 && preview.Text.Contains("  \"message\": \"fixture-server\""),
+                "The message filter uses a case-insensitive regular expression and the preview formats JSON.");
+            messageFilter.Clear();
+            messages.SelectedIndex = 1;
+            Check(preview.Text == "00000000  00 ff 41", "The socket preview displays binary data as bytes.");
+            direction.SelectedItem = "All";
+            Click(inspector, "Clear network messages");
+            Check(messages.Items.Count == 0 && preview.Text == "", "Clearing a socket removes its rows and selected preview.");
+            await page.Execute("devSocket.send('resume'); void 0");
+            await Until(() => messages.Items.Cast<DeveloperNetworkMessage>().Any(frame => frame.Data == "resumed"),
+                "The socket did not continue recording after clearing the message view.");
+            Check(messages.Items.Cast<DeveloperNetworkMessage>().All(frame => frame.Data != "fixture-client"),
+                "Cleared messages stay hidden when new frames arrive.");
+            await page.Execute("devSocket.close(); void 0");
+            query.Text = "developer-events resource-type:eventsource";
+            await Until(() => list.Items.Count == 1, "The EventSource request was not captured.");
+            list.SelectedIndex = 0;
+            await Until(() => messages.Items.Count == 1, "The SSE message was not captured.");
+            messageFilter.Text = "fixture-ready event-27";
+            Check(messages.Items.Count == 1 && direction.Visibility == Visibility.Collapsed &&
+                ((DeveloperNetworkMessage)messages.Items[0]) is { EventName: "fixture-ready", EventId: "event-27", Data: "fixture-data" },
+                "EventSource uses event type and event ID columns and includes both fields in the filter.");
+            mode.SelectedItem = "Details";
 
             await page.Execute("""
                 (async () => {
@@ -73,6 +183,18 @@ internal static partial class SmokeTest
             list.SelectedIndex = 0;
             Check(details.Text.Contains("X-Hop: final") && details.Text.Contains("X-Request-Fixture: bravo") &&
                 !details.Text.Contains("X-Hop: redirect"), "The final hop shows the actual request and response headers.");
+            mode.SelectedItem = "Cookies";
+            var cookies = Element<DataGrid>(inspector, "WebInspectorNetworkCookies");
+            Check(cookies.Items.Cast<DeveloperNetworkCookie>().Any(cookie => cookie is
+                { Received: true, Name: "devtools", Value: "fixture-cookie", Path: "/", HttpOnly: true }),
+                "The cookie table shows attributes received in a Set-Cookie header.");
+            Check(cookies.Columns.All(column => column.CanUserSort), "Every cookie column supports sorting.");
+            mode.SelectedItem = "Raw headers";
+            Check(details.Text.Contains("GET /developer-final HTTP/1.1") && details.Text.Contains("HTTP/1.1 200 OK"),
+                "Raw headers include the request and response lines.");
+            mode.SelectedItem = "Timing";
+            Check(details.Text.Contains("Queued at") && details.Text.Contains("Started at"), "Timing shows offsets from the shared ruler.");
+            mode.SelectedItem = "Details";
 
             query.Text = "developer-post method:POST status-code:201 cookie-name:devtools cookie-value:fixture-cookie";
             await Until(() => list.Items.Count == 1, "The POST did not show the cookie sent by WebView2.");
@@ -80,6 +202,57 @@ internal static partial class SmokeTest
             Check(details.Text.Contains("Authorization: Bearer fixture-only", StringComparison.OrdinalIgnoreCase) &&
                 !details.Text.Contains("fixture-post-body"), "Network shows the inspected request headers without retaining the POST payload.");
 
+            var post = await inspector.SelectedRequestForCopy();
+            Check(post is { HasPostData: true, ImportedPostData: "fixture-post-body" } &&
+                DeveloperRequestCopy.Curl(post).Contains("--data-raw 'fixture-post-body'") &&
+                DeveloperRequestCopy.PowerShell(post).Contains("fixture-post-body") &&
+                DeveloperRequestCopy.Fetch(post).Contains("fixture-post-body"),
+                "Only an explicit request copy retrieves the live POST payload.");
+            mode.SelectedItem = "Cookies";
+            Check(cookies.Items.Cast<DeveloperNetworkCookie>().Count(cookie => !cookie.Received && cookie.Name == "devtools") == 1,
+                "The table avoids duplicating sent cookies from extra protocol events.");
+            mode.SelectedItem = "Payload";
+            await Until(() => PayloadText() == "fixture-post-body", "The request body did not load when Payload was selected.");
+            mode.SelectedItem = "Details";
+            Check(PayloadText() == null && !details.Text.Contains("fixture-post-body"), "Leaving Payload releases the transient POST text.");
+            Check(await page.Execute("postExamples(); true") == "true", "The page script did not start the form examples.");
+            query.Text = "developer-urlencoded -is:running";
+            await Until(() => list.Items.Count == 1, "The form request did not complete.");
+            list.SelectedIndex = 0;
+            mode.SelectedItem = "Initiator";
+            Check(details.Text.Contains("postExamples @ ") && details.Text.Contains("Request call stack"),
+                "The initiator includes the JavaScript function which called fetch.");
+            mode.SelectedItem = "Payload";
+            await Until(() => PayloadText()?.Contains("word: first last") == true, "Form fields did not decode.");
+            Check(Element<TextBox>(inspector, "WebInspectorPayloadQuery").Text.Contains("key: one two") &&
+                PayloadText()!.Contains("word: +"), "The query and form fields distinguish plus signs and encoded spaces.");
+            Element<ComboBox>(inspector, "WebInspectorPayloadQueryFormat").SelectedItem = "URL-encoded";
+            Check(Element<TextBox>(inspector, "WebInspectorPayloadQuery").Text.Contains("key: %26"),
+                "Query parameters can be displayed URL-encoded.");
+            Element<ComboBox>(inspector, "WebInspectorPayloadBodyFormat").SelectedItem = "Source";
+            Check(PayloadText() == "word=first+last&word=%2B", "The form source preserves the wire encoding.");
+            query.Text = "developer-multipart -is:running";
+            await Until(() => list.Items.Count == 1, "The multipart request did not complete.");
+            list.SelectedIndex = 0;
+            await Until(() => PayloadText()?.Contains("alpha: before") == true && PayloadText()?.Contains("alpha: after") == true,
+                "The inspector did not parse repeated fields in the browser's multipart form.");
+            query.Text = "developer-upload -is:running";
+            await Until(() => list.Items.Count == 1, "The upload did not complete.");
+            list.SelectedIndex = 0;
+            Check(await inspector.SelectedRequestForCopy() == null, "A partial multipart upload never becomes a copied command.");
+            await Until(() => VisualChildren(inspector).OfType<TextBlock>().Any(label => label.Text.Contains("WebView2 omits uploaded")),
+                "The payload panel did not explain omitted upload data.");
+            query.Text = "developer-request-json -is:running";
+            await Until(() => list.Items.Count == 1, "The JSON POST did not complete.");
+            list.SelectedIndex = 0;
+            await Until(() => VisualChildren(inspector).OfType<TreeView>().Any(view =>
+                AutomationProperties.GetAutomationId(view) == "WebInspectorPayloadJson" && view.Items.Count == 1),
+                "The JSON request did not render as a tree.");
+            Element<ComboBox>(inspector, "WebInspectorPayloadBodyFormat").SelectedItem = "Source";
+            Check(PayloadText() == """{"data":{"hello":1}}""", "The JSON request source remains available.");
+            mode.SelectedItem = "Details";
+            string? PayloadText() => VisualChildren(inspector).OfType<TextBox>().FirstOrDefault(box =>
+                AutomationProperties.GetAutomationId(box) == "WebInspectorPayloadBody")?.Text;
             query.Text = "developer-cache status-code:304 has-response-header:x-revalidated";
             await Until(() => list.Items.Count == 1, "The revalidated request did not show its 304 status and wire headers.");
             list.SelectedIndex = 0;
@@ -101,6 +274,13 @@ internal static partial class SmokeTest
             var columns = (GridView)list.View;
             var menu = columns.ColumnHeaderContextMenu;
             menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            ToggleOption("Color-code resource types", false);
+            Check(!overview.ColorByType, "Resource colors can be turned off.");
+            ToggleOption("Color-code resource types", true);
+            KeyDown(list, Key.End);
+            Check(list.SelectedIndex == 2 && details.Text.Contains("developer-post"), "End selects the last matching request.");
+            KeyDown(list, Key.Home);
+            Check(list.SelectedIndex == 0 && details.Text.Contains("developer-redirect"), "Home selects the first matching request.");
             var requestHeaders = (MenuItem)menu.Items[0];
             var headerChoice = requestHeaders.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "x-request-fixture"));
             headerChoice.IsChecked = true;
@@ -163,12 +343,40 @@ internal static partial class SmokeTest
                 NetworkCell(row, "Status") == "200"), "Network did not capture the iframe document.");
             Check(list.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-next-document"),
                 "An iframe commit keeps its parent document's requests.");
+            ToggleOption("Group by frame", true);
+            await Until(() => list.Items.Cast<object>().Any(row => NetworkCell(row, "Name").StartsWith("▶")),
+                "The subframe requests did not collapse under their own row.");
+            var group = list.Items.Cast<object>().First(row => NetworkCell(row, "Name").StartsWith("▶"));
+            list.SelectedItem = group;
+            KeyDown(list, Key.Return);
+            Check(list.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-frame"),
+                "Expanding the subframe restores its document request.");
+            ToggleOption("Group by frame", false);
+
+            void ToggleOption(string name, bool enabled)
+            {
+                var option = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, name));
+                option.IsChecked = enabled;
+                option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            }
 
             var secret = window.OpenTab(origin + "/developer-private-document", isPrivate: true);
             var secretPage = window.GetPage(secret);
             await WaitFor(secretPage, "/developer-private-document", token);
             Check(secretPage.Core!.Profile.IsInPrivateModeEnabled, "The private test tab uses an InPrivate WebView2 controller.");
             var secretInspector = Dock(secretPage, InspectorTool.Console);
+            var publicKeys = prefs.InspectorShortcuts;
+            secretInspector.TryInspectorKey(Key.F1, ModifierKeys.None);
+            await Idle(window, token);
+            var secretPreset = Element<ComboBox>(secretInspector, "WebInspectorShortcutPreset");
+            secretPreset.SelectedIndex = 1;
+            Check(secretPreset.IsVisible && ReferenceEquals(prefs.InspectorShortcuts, publicKeys),
+                "A private inspector keeps shortcut edits out of shared preferences.");
+            secretInspector.TryInspectorKey(Key.Escape, ModifierKeys.None);
+            secretInspector.TryInspectorKey(Key.F1, ModifierKeys.None);
+            Check(Element<TextBox>(secretInspector, "WebInspectorQuickInput").Text == ">",
+                "The private shortcut preset applies to this inspector.");
+            secretInspector.TryInspectorKey(Key.Escape, ModifierKeys.None);
             var privatePrompt = Element<TextBox>(secretInspector, "WebInspectorPrompt");
             var privateConsole = Element<ListBox>(secretInspector, "WebInspectorConsole");
             KeyDown(privatePrompt, Key.Up);
@@ -193,6 +401,11 @@ internal static partial class SmokeTest
             window.Select(secret, focus: false);
             Check(window.CloseWebInspector() && !secretPage.WebInspectorOpen, "Closing detaches the private inspector.");
             var reopened = Dock(secretPage, InspectorTool.Console);
+            reopened.TryInspectorKey(Key.F1, ModifierKeys.None);
+            await Idle(window, token);
+            Check(Element<ComboBox>(reopened, "WebInspectorShortcutPreset").SelectedIndex == 0,
+                "Closing the private inspector drops its temporary shortcut preset.");
+            reopened.TryInspectorKey(Key.Escape, ModifierKeys.None);
             var reopenedPrompt = Element<TextBox>(reopened, "WebInspectorPrompt");
             KeyDown(reopenedPrompt, Key.Up);
             Check(reopenedPrompt.Text == "", "Reopening starts with empty private command history.");
@@ -247,7 +460,7 @@ internal static partial class SmokeTest
             KeyDown(field, Key.Enter);
         }
 
-        void KeyDown(TextBox field, Key key) => field.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+        void KeyDown(Control field, Key key) => field.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
             PresentationSource.FromVisual(window)!, Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
     }
 
@@ -282,17 +495,48 @@ internal static partial class SmokeTest
                         if (colon > 0) headers[line[..colon]] = line[(colon + 1)..].Trim();
                     }
                     var payload = "";
-                    if (headers.TryGetValue("Content-Length", out var length) && int.TryParse(length, out var bytes) && bytes is > 0 and <= 256)
+                    if (headers.TryGetValue("Content-Length", out var length) && int.TryParse(length, out var bytes) && bytes is > 0 and <= 4096)
                     {
                         var buffer = new char[bytes];
                         var count = await reader.ReadBlockAsync(buffer, token).ConfigureAwait(false);
                         payload = new string(buffer, 0, count);
                     }
                     if (path == "/developer-failed") return;
+                    if (path == "/developer-events")
+                    {
+                        var data = "retry: 60000\nid: event-27\nevent: fixture-ready\ndata: fixture-data\n\n";
+                        await stream.WriteAsync(Encoding.UTF8.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" +
+                            $"Cache-Control: no-store\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n{data}"), token).ConfigureAwait(false);
+                        return;
+                    }
+                    if (path == "/developer-socket" && headers.TryGetValue("Sec-WebSocket-Key", out var key))
+                    {
+                        // RFC 6455 specifies SHA-1 over the client nonce and the protocol GUID.
+                        var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+                        await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\n" +
+                            $"Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"), token).ConfigureAwait(false);
+                        using var socket = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, Timeout.InfiniteTimeSpan);
+                        var payloadBuffer = new byte[128];
+                        await socket.ReceiveAsync(payloadBuffer.AsMemory(), token).ConfigureAwait(false);
+                        await socket.SendAsync("{\"message\":\"fixture-server\"}"u8.ToArray().AsMemory(),
+                            WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+                        await socket.SendAsync(new byte[] { 0, 255, 65 }.AsMemory(), WebSocketMessageType.Binary, true, token).ConfigureAwait(false);
+                        if ((await socket.ReceiveAsync(payloadBuffer.AsMemory(), token).ConfigureAwait(false)).MessageType == WebSocketMessageType.Text)
+                            await socket.SendAsync("resumed"u8.ToArray().AsMemory(), WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+                        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "", token).ConfigureAwait(false);
+                        return;
+                    }
+                    if (path == "/developer-binary")
+                    {
+                        await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nConnection: close\r\n\r\n"u8.ToArray(), token).ConfigureAwait(false);
+                        await stream.WriteAsync(new byte[] { 0, 255, 65 }, token).ConfigureAwait(false);
+                        return;
+                    }
                     if (path == "/developer-slow") await releaseSlow.WaitAsync(token).ConfigureAwait(false);
 
                     var (status, extra) = path switch
                     {
+                        "/developer-slow" => ("200 OK", "Server-Timing: fixture;dur=2.5\r\n"),
                         "/developer-redirect" => ("302 Found", "Location: /developer-final\r\nX-Hop: redirect\r\n"),
                         "/developer-final" => ("200 OK", "X-Hop: final\r\nSet-Cookie: devtools=fixture-cookie; Path=/; HttpOnly\r\n"),
                         "/developer-post" => (payload == "fixture-post-body" ? "201 Created" : "400 Bad Request", ""),
@@ -301,6 +545,27 @@ internal static partial class SmokeTest
                         _ => ("200 OK", "")
                     };
                     var body = status.StartsWith("304", StringComparison.Ordinal) ? "" : "<!doctype html><title>Developer Tools fixture</title>";
+                    if (path == "/developer-start") body += """
+                        <script>
+                        async function postExamples() {
+                            const post = async (path, body) => (await fetch(path, {method: 'POST', body})).text();
+                            await post('/developer-urlencoded?key=one+two&key=%26',
+                                new URLSearchParams([['word','first last'], ['word','+']]));
+                            const form = new FormData();
+                            form.append('alpha', 'before'); form.append('alpha', 'after');
+                            await post('/developer-multipart', form);
+                            form.append('upload', new Blob(['fixture-file-data'], {type:'text/plain'}), 'sample.txt');
+                            await post('/developer-upload', form);
+                            await post('/developer-request-json', JSON.stringify({data: {hello: 1}}));
+                        }
+                        </script>
+                        """;
+                    if (path == "/developer-json") body = System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        data = new object[] { true, 42 },
+                        values = Enumerable.Range(0, 205).ToDictionary(index => "key" + index, index => index)
+                    });
+                    var mime = path == "/developer-json" ? "application/json" : "text/html";
                     var cache = path switch
                     {
                         "/developer-cache" => "Cache-Control: no-cache\r\nETag: \"fixture\"\r\n",
@@ -308,10 +573,11 @@ internal static partial class SmokeTest
                         _ => "Cache-Control: no-store\r\n"
                     };
                     await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nConnection: close\r\n" +
-                        $"Content-Type: text/html; charset=utf-8\r\nContent-Length: {body.Length}\r\n{cache}{extra}\r\n{body}"), token)
+                        $"Content-Type: {mime}; charset=utf-8\r\nContent-Length: {body.Length}\r\n{cache}{extra}\r\n{body}"), token)
                         .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (WebSocketException) { } // The test window may close before the peer sends a close frame.
                 catch (IOException) { } // WebView2 may preconnect or cancel its fetch during navigation.
             }
         }

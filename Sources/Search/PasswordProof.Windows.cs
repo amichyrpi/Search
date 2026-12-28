@@ -68,7 +68,7 @@ internal sealed class PasswordProofWindows
     internal static Task<bool> Verify(BrowserWindow window, string origin, Func<bool> isCurrent) =>
         VerifyAction(window, "fill a saved Search login for " + origin, isCurrent);
 
-    internal static async Task<bool> VerifyAction(BrowserWindow window, string action, Func<bool> isCurrent)
+    internal static async Task<bool> VerifyAction(Window window, string action, Func<bool> isCurrent)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) || !window.IsActive) return false;
         var handle = new WindowInteropHelper(window).Handle;
@@ -102,7 +102,8 @@ internal sealed record SavedPasswordEntry(SavedLoginSite Site, Guid AccountId, G
         _ => (AccountId == Guid.Empty ? "Older login for “" : "Username “") + UserName + "”"
     };
 
-    public string DisplayLabel => Site.Origin + " — " + AccountLabel;
+    public string DisplayLabel => Site.Origin + (Site.Http is { } http
+        ? $" ({http.Method} sign-in{(http.Realm == null ? "" : " · " + http.Realm)})" : "") + " — " + AccountLabel;
 }
 
 internal enum SavedPasswordWriteResult { Saved, Duplicate, Changed }
@@ -117,7 +118,7 @@ internal sealed class WindowsSavedLoginStore
     private readonly Func<byte[], byte[], byte[]> protect;
     private readonly Func<byte[], byte[], byte[]> unprotect;
 
-    private sealed record Metadata(string Origin, string UserName, Guid Revision, Guid AccountId);
+    private sealed record Metadata(string Origin, string UserName, Guid Revision, Guid AccountId, HttpAuthSpace? Http = null);
 
     internal WindowsSavedLoginStore(string dataPath) : this(dataPath,
         (bytes, scope) => ProtectedData.Protect(bytes, scope, DataProtectionScope.CurrentUser),
@@ -209,7 +210,8 @@ internal sealed class WindowsSavedLoginStore
         {
             CryptographicOperations.ZeroMemory(clear);
         }
-        clear = JsonSerializer.SerializeToUtf8Bytes(new Metadata(entry.Site.Origin, login.UserName, entry.Revision, entry.AccountId));
+        clear = JsonSerializer.SerializeToUtf8Bytes(new Metadata(entry.Site.Origin, login.UserName, entry.Revision,
+            entry.AccountId, entry.Site.Http));
         byte[] metadata;
         try { metadata = protect(clear, ListScope(entry.Site.Profile, modern: true)); }
         finally { CryptographicOperations.ZeroMemory(clear); }
@@ -244,6 +246,10 @@ internal sealed class WindowsSavedLoginStore
 
     internal IReadOnlyList<SavedPasswordEntry> List(SavedLoginSite site) =>
         List(site.Profile, EntryPrefix(site) + "*.login", site, out _);
+
+    internal IReadOnlyList<SavedPasswordEntry> ListSignIns(SavedLoginSite site) =>
+        site.Http == null ? [] : List(site).OrderByDescending(entry =>
+            File.GetLastWriteTimeUtc(Entry(site, entry.AccountId))).ToArray();
 
     private IReadOnlyList<SavedPasswordEntry> List(string profile, string pattern, SavedLoginSite? site, out int unlisted)
     {
@@ -296,7 +302,8 @@ internal sealed class WindowsSavedLoginStore
             if (value is not { UserName.Length: <= 512 } || !modern && (value.AccountId != Guid.Empty || value.Revision == Guid.Empty) ||
                 value.UserName.IndexOfAny(['\0', '\r', '\n']) >= 0 ||
                 !Uri.TryCreate(value.Origin, UriKind.Absolute, out var address) ||
-                SavedLoginSite.For(profile, address, regular: true) is not { } site || site.Origin != value.Origin ||
+                (value.Http == null ? SavedLoginSite.For(profile, address, regular: true) :
+                    SavedLoginSite.ForHttp(profile, value.Http, address, regular: true)) is not { } site || site.Origin != value.Origin ||
                 file.Length - file.Position is <= 0 or > MaximumPartSize)
                 throw new InvalidDataException("Invalid saved login metadata.");
             return new(site, value.AccountId, value.Revision, value.UserName);
@@ -345,10 +352,10 @@ internal sealed class WindowsSavedLoginStore
     }
 
     private static byte[] SiteScope(SavedLoginSite site) =>
-        Encoding.UTF8.GetBytes("Search Saved Login v1\n" + site.Profile + "\n" + site.Origin);
+        Encoding.UTF8.GetBytes("Search Saved Login v1\n" + site.Profile + "\n" + site.StorageScope);
 
     private static byte[] AccountScope(SavedPasswordEntry entry) => Encoding.UTF8.GetBytes(
-        $"Search Saved Login v3\n{entry.Site.Profile}\n{entry.Site.Origin}\n{entry.AccountId:N}\n{entry.Revision:N}");
+        $"Search Saved Login v3\n{entry.Site.Profile}\n{entry.Site.StorageScope}\n{entry.AccountId:N}\n{entry.Revision:N}");
 
     private static byte[] ListScope(string profile, bool modern) =>
         Encoding.UTF8.GetBytes((modern ? "Search Saved Login List v3\n" : "Search Saved Login List v2\n") + profile);

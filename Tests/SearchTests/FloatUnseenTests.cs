@@ -179,13 +179,25 @@ internal static partial class SmokeTest
             Press("Back to tab");
             await WentBack();
             Check(window.Active == video, "Back to tab selects the source.");
-            window.ChangeSpace(second);
+            ExerciseSpaceFloatRequests(prefs, window, page, first, second);
             await ComesOut();
+            await Wait(() => !window.Players.Holds.Held(video.Id), "Old and current probes release their own holds.");
+            Check(window.Capture().SpaceId == second.Id && window.Players.IsPictured(video.Id),
+                "Only the new request completed, without selecting its source space.");
+            await page.Execute("document.documentElement.className='theme-dark app-blurred'");
+            await window.RefreshMovie();
+            await AssertPage("document.documentElement.classList.contains('theme-dark') && " +
+                "getComputedStyle(marker).visibility==='hidden' && getComputedStyle(testMovie).visibility==='visible'",
+                "Replacing the root class leaves the floating video isolated.");
             Press("Back to tab");
             await WentBack();
-            Check(window.Active == video, "The return button also restores the original space.");
+            Check(window.Capture().SpaceId == first.Id && window.Active == video,
+                "The return button also restores the original space.");
+            await AssertPage("document.documentElement.className==='theme-dark app-blurred'",
+                "Landing the video preserves the page's new classes.");
 
-            library.Site(new Uri(origin)).NoFloat = true;
+            await ExerciseGroundedMenu(app, origin, window, page, first, second, token);
+            Check(library.Site(new Uri(origin)).NoFloat, "The last site command left this video grounded.");
             window.Select(other, focus: false);
             await Stays("The per-site switch keeps the video on its page.");
             window.Select(video, focus: false);

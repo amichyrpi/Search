@@ -29,16 +29,36 @@ internal static partial class SmokeTest
                     await StageAcrossWindows();
                     continue;
                 }
+                if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG") == "1")
+                    await ExerciseTabMonitor(app, origin, space => Present(space), token);
+                await ExerciseSidebarPress(app, origin, space => Present(space, width: 1300), token);
+                await ExerciseRowCarry(app, space => Present(space, width: 1300), token);
+                await ExerciseTabSelectionDrag(app, space => Present(space, width: 1300), token);
                 await RowDrop(enabled: false, SplitSide.Right, settle: true);
                 await RowDrop(enabled: true, SplitSide.Right, settle: true);
                 if (layout == TabLayout.Sidebar)
                 {
+                    await ExercisePairSeparation(app, space => Present(space), token);
+                    await ExerciseNoisyRehome(origin, space => Present(space), token);
+                    await ExercisePeekBeyond(app, origin, space => Present(space), token);
+                    await ExercisePeekSkeleton(app, origin, space => Present(space), token);
+                    await ExerciseGroupWindow(app, origin, space => Present(space), token);
+                    await ExerciseWindowMove(app, origin, space => Present(space), token);
+                    await ExerciseTabNavigation(app, origin, space => Present(space), token);
+                    await ExercisePinFolderColumn(app, space => Present(space), token);
+                    await ExerciseSidebarMerge(app, space => Present(space), token);
+                    await CarryInColumn(pair: false, folded: false);
+                    await CarryInColumn(pair: true, folded: false);
+                    await CarryInColumn(pair: false, folded: true);
                     await ExerciseSidebarSplitDrag(app, space => Present(space, width: 1300), token);
                     await RowDrop(enabled: true, SplitSide.Left, settle: true);
                     await RowDrop(enabled: true, SplitSide.Right, settle: false);
                 }
+                await GroupHeadingDrop();
+                await GroupBands();
                 await StageSplit();
                 await StageAcrossWindows();
+                await PickedAcrossWindows();
                 await TearOff(pinless: false);
                 await TearOff(pinless: true);
             }
@@ -47,6 +67,193 @@ internal static partial class SmokeTest
         {
             (prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.HideSidebarUntilHover,
                 prefs.MirrorsTabs, prefs.SplitsOnDrop, prefs.TabsOutPinless, prefs.Welcomed) = saved;
+        }
+
+        async Task CarryInColumn(bool pair, bool folded)
+        {
+            prefs.HideSidebarUntilHover = folded;
+            prefs.SplitsOnDrop = true;
+            var rows = Enumerable.Range(0, 10).Select(i => new Tab { Name = $"Carried row {i}" }).ToArray();
+            var space = new Workspace { Tabs = [.. rows], ActiveId = rows[0].Id };
+            if (pair) space.Splits.Add([rows[2].Id, rows[3].Id]);
+            var window = Present(space);
+            try
+            {
+                await Idle(window, token);
+                if (folded)
+                {
+                    window.ShowEdgeColumn(true);
+                    await Idle(window, token);
+                    Check(window.IsFloatingColumn, "The hovering column covers the page.");
+                }
+                var moving = rows[2];
+                var destination = pair ? 4 : rows.Length - 1;
+                var source = TabRow(window, moving);
+                var target = TabRow(window, rows[destination]);
+                var first = DragPoint(source, .3, .5);
+                var last = DragPoint(target, .3, .84);
+                Drag(window, moving, route =>
+                {
+                    if (folded)
+                    {
+                        route.Over(window, window.DragStagePoint(.95, .5));
+                        SettleTabDrag();
+                        Check(window.ZonePreview.Edge == SplitEdge.Right, "A floating column leaves the uncovered page available to split.");
+                        foreach (var now in new[] { 0, 1000 })
+                            window.UpdateFoldPointer(new Point(), 900, 2, true, false, true, now).GetAwaiter().GetResult();
+                        Check(window.IsFloatingColumn, "The column survives a drag past its normal dismissal delay.");
+                    }
+                    var steps = pair ? 6 : 60;
+                    for (int step = 1; step <= steps; step++)
+                    {
+                        route.Over(window, new ScreenPoint(last.X, first.Y + (last.Y - first.Y) * step / steps));
+                        Check(space.Tabs.SequenceEqual(rows) && TabRow(window, moving) == source &&
+                            TabRow(window, rows[destination]) == target && window.Active == rows[0],
+                            "Row drag feedback keeps the original tab order, selection and live controls.");
+                    }
+                    SettleTabDrag();
+                    Check(BrowserWindow.DragInsertionOn(target) == true && window.ZonePreview.Edge == null,
+                        $"Column marker over page (pair={pair}, folded={folded}, mark={BrowserWindow.DragInsertionOn(target)}, edge={window.ZonePreview.Edge}, pos={last}, bounds={window.ActualHeight}).");
+                    route.Release();
+                });
+                var end = pair ? 4 : 3;
+                var expected = rows[..2].Concat(rows[end..(destination + 1)]).Concat(rows[2..end]).Concat(rows[(destination + 1)..]);
+                Check(space.Tabs.SequenceEqual(expected) && (pair
+                        ? space.Splits.Single().SequenceEqual(new[] { rows[2].Id, rows[3].Id })
+                        : space.Splits.Count == 0),
+                    "Release commits one reorder with the carried row intact and no incidental split.");
+                if (folded)
+                {
+                    await window.UpdateFoldPointer(new Point(), 900, 2, true, false, false, 2000);
+                    await window.UpdateFoldPointer(new Point(), 900, 2, true, false, false, 3000);
+                    await Idle(window, token);
+                    Check(!window.IsFloatingColumn, "The column can fold again once the drag ends.");
+                }
+            }
+            finally
+            {
+                window.CloseRequested();
+                prefs.HideSidebarUntilHover = false;
+            }
+        }
+
+        async Task GroupBands()
+        {
+            var a = new TabGroup { Name = "First", FolderColour = 2 };
+            var b = new TabGroup { Name = "Second", FolderColour = 4 };
+            var one = new Tab { Name = "First page", Url = origin + "/group-first", GroupId = a.Id };
+            var two = new Tab { Name = "Second page", Url = origin + "/group-second", GroupId = b.Id };
+            var loose = new Tab { Name = "Outside", Url = origin + "/outside" };
+            var space = new Workspace { Tabs = [one, two, loose], ActiveId = one.Id, Groups = [a, b] };
+            var window = Present(space, width: 1300);
+            var prior = prefs.ShowGroupColourBelowTabs;
+            BrowserWindow.TabRunPanel Panel() => VisualChildren(window).OfType<BrowserWindow.TabRunPanel>()
+                .Single(panel => panel.IsVisible && panel.Bands.Count == 2);
+            try
+            {
+                await WaitFor(window.GetPage(one), "/group-first", token);
+                await Idle(window, token);
+                var panel = Panel();
+                var band = panel.Bands[0];
+                var rect = panel.BandBounds(band);
+                var next = panel.BandBounds(panel.Bands[1]);
+                Check(band.Fill is SolidColorBrush brush && brush.Color == BrowserWindow.ParseColor(SpacePalette.Colour(2)) &&
+                    brush.Opacity == (Design.IsDark(prefs.Look) ? .11 : .07), "Group uses the chosen space color and wash strength.");
+                if (prefs.Layout == TabLayout.AcrossTop)
+                {
+                    Check(rect.Height == 28 && Math.Abs(next.Left - rect.Right - 10) < 1 &&
+                        rect.Contains(TabRow(window, one).TranslatePoint(new Point(4, 4), panel)),
+                        $"The 28 point band spans the group and leaves ten points before the next. {rect}, {next}");
+                }
+                else
+                {
+                    Check(TabRow(window, one).Margin.Left == 14 && TabRow(window, one).Margin.Right == 4,
+                        "The column keeps a member gutter and color inset.");
+                    prefs.ShowGroupColourBelowTabs = true;
+                    window.RefreshPreferences();
+                    await Idle(window, token);
+                    panel = Panel();
+                    var bottom = TabRow(window, one);
+                    Check(Math.Abs(panel.BandBounds(panel.Bands[0]).Bottom -
+                        bottom.TranslatePoint(new Point(0, bottom.ActualHeight), panel).Y - 4) < 1,
+                        "Show group color below extends the wash four points.");
+                    prefs.Sidebar = SidebarState.Icons;
+                    window.RefreshPreferences();
+                    await Idle(window, token);
+                    Check(Panel().Bands.All(item => item.Bracket), "Expanded icon groups have a leading bracket.");
+                    prefs.Sidebar = SidebarState.Full;
+                    window.RefreshPreferences();
+                    await Idle(window, token);
+                }
+                panel = Panel();
+                rect = panel.BandBounds(panel.Bands[0]);
+                next = panel.BandBounds(panel.Bands[1]);
+                var point = prefs.Layout == TabLayout.AcrossTop
+                    ? new Point((rect.Right + next.Left) / 2, rect.Top + 12)
+                    : new Point(6, TabRow(window, one).TranslatePoint(new Point(0, 12), panel).Y);
+                var here = panel.PointToScreen(point);
+                Drag(window, one, drag =>
+                {
+                    Check(drag.Over(window, new((int)Math.Round(here.X), (int)Math.Round(here.Y))) == DragDropEffects.Move,
+                        "The exposed gutter accepts a drag out of a group.");
+                    drag.Release();
+                });
+                await Idle(window, token);
+                Check(!space.Groups.Contains(a) && one.GroupId == null && space.Tabs.SequenceEqual([two, one, loose]) &&
+                    space.Active == one, "The gutter drops before the first loose tab and removes the last member's empty group.");
+            }
+            finally
+            {
+                prefs.Sidebar = SidebarState.Full;
+                prefs.ShowGroupColourBelowTabs = prior;
+                if (!window.IsClosed) window.CloseRequested();
+            }
+        }
+
+        async Task GroupHeadingDrop()
+        {
+            var a = new TabGroup { Name = "First" };
+            var b = new TabGroup { Name = "Second" };
+            var one = new Tab { Name = "First page", Url = origin + "/group-first", GroupId = a.Id };
+            var two = new Tab { Name = "Second page", Url = origin + "/group-second", GroupId = b.Id };
+            var space = new Workspace { Tabs = [one, two], ActiveId = one.Id, Groups = [a, b] };
+            var window = Present(space, width: 1300);
+            Button Heading(TabGroup group) => VisualChildren(window).OfType<Button>().Single(button =>
+                AutomationProperties.GetAutomationId(button) == "SectionHeading-" + group.Id);
+            try
+            {
+                await WaitFor(window.GetPage(one), "/group-first", token);
+                await Idle(window, token);
+                var first = Heading(a);
+                var target = DragPoint(Heading(b), .5, .5);
+                window.DragTestGroup(first, a, data =>
+                {
+                    var drag = new RoutedOleDrag(DragPoint(first, .5, .5));
+                    drag.Begin(first, data);
+                    Check(drag.Over(window, target) == DragDropEffects.Move, "A heading accepts another group's move.");
+                    drag.Release();
+                    return drag.Effect;
+                });
+                await Idle(window, token);
+                Check(space.Groups.SequenceEqual([b, a]) && space.Tabs.SequenceEqual([two, one]) && space.Active == one,
+                    "Dropping a heading on a heading reorders the groups and their pages without navigating.");
+                void DropText(string value)
+                {
+                    var source = Heading(b);
+                    var point = DragPoint(Heading(a), .5, .5);
+                    var drag = new RoutedOleDrag(point, DragDropEffects.Copy);
+                    drag.Begin(source, new DataObject(DataFormats.UnicodeText, value));
+                    drag.Over(window, point);
+                    drag.Release();
+                }
+                DropText("search-group:" + b.Id);
+                Check(space.Tabs.Count == 2 && space.Active == one, "A pasted drag identifier cannot open a page.");
+                DropText(origin + "/group-link");
+                Check(space.Tabs.Count == 3 && space.Active?.Url == origin + "/group-link",
+                    "An external link dropped on the tab list opens a foreground page.");
+                await WaitFor(window.GetPage(space.Active!), "/group-link", token);
+            }
+            finally { if (!window.IsClosed) window.CloseRequested(); }
         }
 
         async Task RowDrop(bool enabled, SplitSide side, bool settle)
@@ -175,6 +382,53 @@ internal static partial class SmokeTest
             }
             finally
             {
+                destination.CloseRequested();
+                source.CloseRequested();
+            }
+        }
+
+        async Task PickedAcrossWindows()
+        {
+            var a = new Tab { Name = "Picked first", Url = origin + "/picked-a" };
+            var b = new Tab { Name = "Left alone" };
+            var c = new Tab { Name = "Picked last", Url = origin + "/picked-c" };
+            var single = new Tab { Name = "Unpicked" };
+            var target = new Tab { Name = "Existing tab" };
+            var space = new Workspace { Tabs = [a, b, c, single], ActiveId = a.Id };
+            var other = new Workspace { Tabs = [target], ActiveId = target.Id };
+            var source = Present(space);
+            var destination = Present(other, offset: 280);
+            BrowserWindow? torn = null;
+            try
+            {
+                var page = source.GetPage(a);
+                await WaitFor(page, "/picked-a", token);
+                await page.Execute("window.pickedValue = 73");
+                source.ExtendDragSelection(c);
+                await Idle(destination, token);
+                var point = destination.DragStagePoint(.95, .5);
+                Drag(source, single, route => { route.Over(destination, point); route.Release(); });
+                Check(other.Tabs.SequenceEqual([target, single]), "An unselected tab moves alone.");
+                await Idle(source, token);
+                Drag(source, c, route => { route.Over(destination, point); route.Release(); });
+                Check(other.Tabs.SequenceEqual([target, single, a, c]) && space.Tabs.SequenceEqual([b]) &&
+                    destination.Active == c, "Dragging the last picked tab preserves selection order and leaves unpicked tabs behind.");
+                Check(destination.GetPage(a) == page && await page.Execute("window.pickedValue") == "73",
+                    "An inactive member of a drag keeps its live page.");
+                await WaitFor(destination.GetPage(c), "/picked-c", token);
+                destination.ExtendDragSelection(a);
+                await Idle(destination, token);
+                var existing = app.TwinWindows.ToArray();
+                var outside = new ScreenPoint(Forms.SystemInformation.VirtualScreen.Right + 30, 50);
+                Drag(destination, a, route => { route.Over(null, outside); route.Release(); });
+                torn = app.TwinWindows.Except(existing).Single();
+                Check(torn.TwinSpace.Tabs.SequenceEqual([a, c]) && torn.Active == a &&
+                    other.Tabs.SequenceEqual([target, single]) && torn.GetPage(a) == page &&
+                    await page.Execute("window.pickedValue") == "73", "Selected tabs tear off into a single new window.");
+            }
+            finally
+            {
+                torn?.CloseRequested();
                 destination.CloseRequested();
                 source.CloseRequested();
             }
@@ -357,9 +611,9 @@ internal static partial class SmokeTest
 
     // Call the WPF OLE adapters that perform the actual hit test and raise the
     // preview, bubble and source events. The coordinates belong to this drag.
-    private sealed class RoutedOleDrag(ScreenPoint start)
+    private sealed class RoutedOleDrag(ScreenPoint start, DragDropEffects allowed = DragDropEffects.Move)
     {
-        private const int Move = (int)DragDropEffects.Move, LeftDown = (int)DragDropKeyStates.LeftMouseButton;
+        private const int LeftDown = (int)DragDropKeyStates.LeftMouseButton;
         private const int Drop = 0x40100, Cancel = 0x40101;
         private static readonly Type Source = typeof(DragDrop).Assembly.GetType("System.Windows.OleDragSource", true)!;
         private static readonly Type Target = typeof(DragDrop).Assembly.GetType("System.Windows.OleDropTarget", true)!;
@@ -393,12 +647,12 @@ internal static partial class SmokeTest
                 if (oleTarget != null) Leave.Invoke(oleTarget, null);
                 targetWindow = window;
                 oleTarget = window == null ? null : Create(Target, new WindowInteropHelper(window).Handle);
-                if (oleTarget != null) Enter.Invoke(oleTarget, [data, LeftDown, Position, Move]);
+                if (oleTarget != null) Enter.Invoke(oleTarget, [data, LeftDown, Position, (int)allowed]);
             }
             overEffect = 0;
             if (oleTarget != null)
             {
-                object?[] args = [LeftDown, Position, Move];
+                object?[] args = [LeftDown, Position, (int)allowed];
                 OverTarget.Invoke(oleTarget, args);
                 overEffect = (int)args[2]!;
             }
@@ -412,7 +666,7 @@ internal static partial class SmokeTest
         {
             Check((int)Query.Invoke(oleSource, [0, 0])! == Drop, "The drag source accepts the left-button release.");
             if (oleTarget == null) return;
-            object?[] args = [data, 0, Position, Move];
+            object?[] args = [data, 0, Position, (int)allowed];
             DropTarget.Invoke(oleTarget, args);
             Effect = (DragDropEffects)(int)args[3]!;
         }
@@ -505,6 +759,15 @@ internal static partial class SmokeTest
 
 internal sealed partial class BrowserWindow
 {
+    internal void DragTestGroup(Button heading, TabGroup group, Func<DataObject, DragDropEffects> send) =>
+        DragGroup(heading, group, (_, data, _) => send((DataObject)data));
+
+    internal void ExtendDragSelection(Tab tab)
+    {
+        browser.ExtendSelection(tab, range: false);
+        DrawChrome();
+    }
+
     internal static bool? DragInsertionOn(FrameworkElement row) =>
         AdornerLayer.GetAdornerLayer(row)?.GetAdorners(row)?.OfType<TabInsertionAdorner>().SingleOrDefault()?.Placement.After;
 

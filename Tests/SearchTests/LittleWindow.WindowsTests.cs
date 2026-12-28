@@ -45,6 +45,7 @@ internal static partial class SmokeTest
                 !VisualChildren(preview).OfType<Button>().Any(button => AutomationProperties.GetName(button) == "Search menu"),
                 "Little shows the committed site and destination without standard browser controls. Visible text was " +
                 string.Join(", ", VisualChildren(preview).OfType<TextBlock>().Select(label => label.Text)));
+            await ExerciseLittleCommands(preview, source, app, engine, token);
 
             var pop = JsonSerializer.Serialize(new
             {
@@ -59,7 +60,11 @@ internal static partial class SmokeTest
                 await childPage.Execute("window.opener !== null") == "true" &&
                 childPage.Core?.Profile.ProfileName == engine.Core.Profile.ProfileName,
                 "A page-opened Little window inherits the profile and retains its real opener.");
-            child.CloseRequested();
+            var beforeClose = source.CurrentTabs.ToArray();
+            Check(child.RunShortcut(Key.W, ModifierKeys.Control | ModifierKeys.Shift), "The child takes Close Window.");
+            await Idle(child, token);
+            Check(child.IsClosed && !preview.IsClosed && !source.IsClosed && beforeClose.SequenceEqual(source.CurrentTabs),
+                "Close Window closes only the child preview.");
 
             engine.Core.Navigate(origin + "/little-live-second");
             await WaitFor(engine, "/little-live-second", token);
@@ -75,7 +80,9 @@ internal static partial class SmokeTest
             for (var i = 0; i <= index; i++) preview.RunShortcut(Key.Down, ModifierKeys.None);
             preview.RunShortcut(Key.Enter, ModifierKeys.None);
             await Idle(source, token);
-            Check(index >= 0 && preview.IsClosed && source.CurrentLinkSpace == reading.Id && source.Active == tab &&
+            Check(index >= 0 && preview.IsClosed && !preview.IsVisible && preview.Content == null &&
+                !app.LittleWindows().Contains(preview) && Window.GetWindow(engine.View) == source &&
+                source.CurrentLinkSpace == reading.Id && source.Active == tab &&
                 source.GetPage(tab) == engine && engine.Core.CanGoBack && await engine.Execute("window.__littleLive") == "true",
                 "The chooser moves the original tab and controller into another space with the same profile.");
 
@@ -99,7 +106,7 @@ internal static partial class SmokeTest
             await WaitFor(oldPage, "/little-other-profile", token);
             Check(await oldPage.CheckSleep() is { Typed: false }, "The profile fixture has no pending form entries.");
             await oldPage.Execute("window.__littleFromOriginalProfile = true;");
-            Check(await across.KeepLittlePageIn(foreign.Id).WaitAsync(token) && across.IsClosed,
+            Check(await across.KeepLittlePageIn(foreign.Id).WaitAsync(token) && across.IsClosed && across.Content == null,
                 "A page without pending form entries can open in another profile.");
             var fresh = separate.GetPage(separate.Active!);
             await WaitFor(fresh, "/little-other-profile", token);

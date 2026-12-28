@@ -3,10 +3,17 @@ using System.Text.Json.Serialization;
 namespace Search.Core;
 
 public enum TabCloseAction { Single, Above, Below, Others, Selected, Clear, Group }
-public sealed record ClosedPages(Guid Id, string Title, int Count, DateTimeOffset At, string Profile);
+public sealed record ClosedPages(Guid Id, string Title, int Count, DateTimeOffset At, string Profile)
+{
+    public bool IsBatch { get; init; }
+}
 
 public sealed partial class Preferences
 {
+    // The release always enables groups in Settings. Temporarily hiding
+    // headings must leave the saved membership and collapsed state intact.
+    [JsonIgnore] public bool UsesTabGroups { get; set; } = true;
+
     [JsonPropertyName("tabs.newAfterLast")]
     public bool NewTabAfterLast { get; set; } = true;
 
@@ -22,6 +29,20 @@ public sealed partial class Preferences
 
 public sealed partial class Browser
 {
+    public IEnumerable<TabGroup> VisibleTabGroups => prefs.UsesTabGroups
+        ? Space.Groups.Where(group => !group.PinFolder).DistinctBy(group => group.Id) : [];
+
+    public IEnumerable<Tab> LooseRow
+    {
+        get
+        {
+            var groups = VisibleTabGroups.Select(group => group.Id).ToHashSet();
+            var paired = Space.Splits.SelectMany(split => split.Skip(1)).ToHashSet();
+            return DrawnTabs.Where(tab => !tab.IsPin && !paired.Contains(tab.Id) &&
+                (tab.GroupId is not Guid id || !groups.Contains(id)));
+        }
+    }
+
     public Tab[] ReloadTargets(bool fromOrigin = false, Tab? front = null)
     {
         if (!fromOrigin && Selection.Count > 0)
@@ -49,6 +70,16 @@ public sealed partial class Browser
     private bool IsAwakeTab(Tab tab) => !tab.PutDown && !tab.Suspended &&
         (!tab.Waiting || Space.Panes.Contains(tab.Id) || tab.Url == Address.Blank ||
             !tab.IsPin && tab.GroupId == null && lastLeft.GetValueOrDefault(Space.Id)?.Contains(tab.Id) == true);
+
+    // Resolve the destination before removing Home. Closing first can load
+    // an adjacent sleeping pin even when we immediately switch away.
+    public Tab? EscapeDestination()
+    {
+        if (Active is not { Url: Address.Blank, Draft.Length: 0, IsPin: false } blank ||
+            Space.Panes.Count > 1) return null;
+        return DrawnTabs.Where(tab => tab != blank && (!tab.IsPin || IsAwakeTab(tab)))
+            .MaxBy(tab => tab.LastUsed);
+    }
 
     private Tab? PreviousForClose(Tab tab) => PreviouslyLeft(tab, item =>
         !Hides(item) && (!item.IsPin || IsAwakeTab(item)));
@@ -104,7 +135,8 @@ public sealed partial class Browser
                 TabCloseAction.Clear => Entries.Count == 1 ? "Cleared Tab" : $"{Entries.Count} Cleared Tabs",
                 _ => Entries.Count == 1 ? "Closed Tab" : $"{Entries.Count} Closed Tabs"
             };
-            return new(Id, title, Entries.Count, At, Profile);
+            return new(Id, title, Entries.Count, At, Profile)
+                { IsBatch = kind != TabCloseAction.Single || Entries.Count > 1 };
         }
     }
 
@@ -122,22 +154,22 @@ public sealed partial class Browser
     public Guid? LastCloseToUndo => prefs.UndoReopensTab && lastClose is Guid id &&
         closed.Any(action => action.Id == id && action.Space == Space && CanReopen(action)) ? id : null;
 
-    private sealed record MoveScene(SplitScene Layout, (TabGroup Group, Guid? Parent)[] Folders)
+    private sealed record MoveScene(SplitScene Layout, (TabGroup Group, Guid? Parent, Guid? AfterPin)[] Folders)
     {
         internal static MoveScene Capture(Workspace space) => new(SplitScene.Capture(space),
-            space.Groups.Select(group => (group, group.ParentId)).ToArray());
+            space.Groups.Select(group => (group, group.ParentId, group.AfterPin)).ToArray());
 
         internal bool Matches(Workspace space) => Layout.Active == space.Active && Layout.Matches(space) &&
-            Folders.SequenceEqual(space.Groups.Select(group => (group, group.ParentId)));
+            Folders.SequenceEqual(space.Groups.Select(group => (group, group.ParentId, group.AfterPin)));
     }
 
-    private void RememberTabMove(MoveScene before)
+    private void RememberTabMove(MoveScene before, bool preserveSelection = false)
     {
         if (before.Matches(Space)) return;
         ForgetCloseUndo();
         ForgetSplitUndo();
         lastTabMove = (before, MoveScene.Capture(Space));
-        Selection.Clear();
+        if (!preserveSelection) Selection.Clear();
     }
 
     public bool UndoTabMove()
@@ -148,7 +180,8 @@ public sealed partial class Browser
         Space.Tabs = move.Before.Layout.Row.Select(state => state.Tab).ToList();
         Space.Groups = move.Before.Layout.Groups.Select(state => state.Group).ToList();
         foreach (var (group, collapsed) in move.Before.Layout.Groups) group.Collapsed = collapsed;
-        foreach (var (group, parent) in move.Before.Folders) group.ParentId = parent;
+        foreach (var (group, parent, afterPin) in move.Before.Folders)
+            (group.ParentId, group.AfterPin) = (parent, afterPin);
         Selection.Clear();
         return true;
     }
@@ -157,11 +190,39 @@ public sealed partial class Browser
         Space.Tabs.Where(item => (item == tab || Selection.Contains(tab.Id) && Selection.Contains(item.Id)) &&
             item.Private == tab.Private && eligible(item)).ToArray();
 
+    public Tab[] WindowDragTabs(Tab tab) => Selection.Contains(tab.Id)
+        ? TabsForMove(tab, item => !item.IsPin)
+        : [tab];
+
     private void RemoveEmptyGroups(IEnumerable<Guid?> previous)
     {
         foreach (var id in previous.OfType<Guid>().Distinct())
             if (!Space.Tabs.Exists(tab => tab.GroupId == id) && !Space.Groups.Exists(group => group.ParentId == id))
                 Space.Groups.RemoveAll(group => group.Id == id && !group.PinFolder);
+    }
+
+    public bool MoveTabGroup(TabGroup group, int index)
+    {
+        var groups = Space.Groups.Where(item => !item.PinFolder).ToList();
+        var from = groups.IndexOf(group);
+        if (from < 0 || index < 0 || index >= groups.Count || from == index) return false;
+        var before = MoveScene.Capture(Space);
+        groups.RemoveAt(from);
+        groups.Insert(index, group);
+        var rank = new Dictionary<Guid, int>();
+        for (int i = 0, slot = 0; i < Space.Groups.Count; i++)
+        {
+            if (Space.Groups[i].PinFolder) continue;
+            Space.Groups[i] = groups[slot];
+            rank[groups[slot].Id] = slot;
+            slot++;
+        }
+        // Keep pins first and loose rows last. Stable sorting preserves the
+        // order of each group's tabs, including the panes of a split.
+        Space.Tabs = Space.Tabs.OrderBy(tab => tab.IsPin ? -1 : tab.GroupId is Guid id
+            ? rank.GetValueOrDefault(id, groups.Count) : groups.Count).ToList();
+        RememberTabMove(before);
+        return true;
     }
 
     public bool GroupTabs(Tab tab, string name, bool pinned = false)
@@ -328,7 +389,11 @@ public sealed partial class Browser
             case TabCloseAction.Selected:
                 return loose.Where(tab => Selection.Contains(tab.Id)).ToArray();
             case TabCloseAction.Clear:
-                var all = loose.Where(tab => tab.GroupId == null && !Address.IsInternal(tab.Url)).ToArray();
+                // Clear includes every pane of a loose split. Protect named
+                // groups even when their headings are temporarily hidden.
+                var groups = Space.Groups.Where(group => !group.PinFolder).Select(group => group.Id).ToHashSet();
+                var all = loose.Where(tab => (tab.GroupId is not Guid id || !groups.Contains(id)) &&
+                    !Address.IsInternal(tab.Url)).ToArray();
                 var others = all.Where(tab => !Space.Panes.Contains(tab.Id) && !Selection.Contains(tab.Id)).ToArray();
                 return prefs.ClearKeepsFront && others.Length != 0 ? others : all;
             default: return [anchor];
@@ -344,6 +409,15 @@ public sealed partial class Browser
             going = going.Where(tab => tab.Url != Address.Blank || !visible.Contains(tab.Id)).ToArray();
         if (going.Length == 0 || approve != null && !going.All(approve)) return [];
         var ids = going.Select(tab => tab.Id).ToHashSet();
+        if (kind == TabCloseAction.Others && (anchor ?? Active) is { } keep)
+        {
+            // The foreground pick wins. When it isn't picked, the first
+            // selected row wins even if a different pick opened the menu.
+            if (Selection.Contains(keep.Id))
+                keep = Active is { } front && Selection.Contains(front.Id)
+                    ? front : SelectionOrder().FirstOrDefault(item => Selection.Contains(item.Id)) ?? keep;
+            Select(keep);
+        }
         CloseTogether(() =>
         {
             if (anchor != null && Active != null && ids.Contains(Active.Id) && !ids.Contains(anchor.Id))

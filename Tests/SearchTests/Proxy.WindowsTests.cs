@@ -41,6 +41,7 @@ internal static partial class SmokeTest
         await CheckLoopbackProxy(ProxyMode.Http, deadline.Token);
         await CheckLoopbackProxy(ProxyMode.Socks5, deadline.Token);
         await CheckHttpConnect(deadline.Token);
+        await ExerciseProxyProfiles(token);
 
         void RequiresRefusal(ProxySettingsValue? settings, string? flags)
         {

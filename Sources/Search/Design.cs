@@ -184,6 +184,26 @@ internal static class Design
         }
     }
 
+    // A library tab is closed by its tab. Only a separate card has a door.
+    internal static void LibraryHeader(DockPanel panel, string title, Action? back = null)
+    {
+        var header = new DockPanel
+        {
+            Margin = back == null ? new Thickness(22, 44, 22, 20) : new Thickness(22, 18, 22, 14)
+        };
+        if (back != null)
+        {
+            var close = Quick(global::Search.Windows.Symbols.Draw("xmark", "Muted", 11), "Close panel", back, icon: true);
+            DockPanel.SetDock(close, Dock.Right);
+            header.Children.Add(close);
+        }
+        var label = Text(title, "Ink", back == null ? 22 : 17);
+        label.FontWeight = FontWeights.SemiBold;
+        header.Children.Add(label);
+        DockPanel.SetDock(header, Dock.Top);
+        panel.Children.Add(header);
+    }
+
     internal static Button Quick(object content, string name, Action click, bool icon = false)
     {
         var button = Button(content, name, click, icon ? null : "Wash");
@@ -343,6 +363,8 @@ internal static class Design
             BorderThickness = new Thickness(1), FontSize = 13
         };
         StyleEntry(box);
+        if (Application.Current is App app)
+            box.SetBinding(TextBox.InputScopeProperty, app.TypingControls.Bind(nameof(Typing.FieldScope)));
         AutomationProperties.SetName(box, label);
         return box;
     }
