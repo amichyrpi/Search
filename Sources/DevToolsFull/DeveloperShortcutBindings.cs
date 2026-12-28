@@ -13,6 +13,10 @@ public sealed partial class Preferences
 
     [JsonPropertyName("developerTools.elements.showComments")]
     public bool InspectorShowComments { get; set; } = true;
+    [JsonPropertyName("developerTools.elements.showUserAgentShadowDOM")]
+    public bool InspectorShowUserAgentShadow { get; set; }
+    [JsonPropertyName("developerTools.elements.wrapLines")]
+    public bool InspectorWrapDOMLines { get; set; }
 
     [JsonPropertyName("DeveloperSourcesInlineValues")]
     public bool InspectorInlineValues { get; set; } = true;

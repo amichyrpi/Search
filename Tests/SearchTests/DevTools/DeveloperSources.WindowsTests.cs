@@ -109,7 +109,9 @@ internal static partial class SmokeTest
         await File.WriteAllTextAsync(Fixture("second.html").LocalPath, "<!doctype html><title>Second target</title>", token);
 
         var prefs = app.Prefs;
-        var saved = (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored);
+        var saved = (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored,
+            prefs.DeveloperJavaScriptSourceMaps, prefs.DeveloperCSSSourceMaps);
+        prefs.DeveloperJavaScriptSourceMaps = prefs.DeveloperCSSSourceMaps = true;
         prefs.GroupSourcesByAuthored = false;
         prefs.InspectorWatches = [];
         prefs.EnableDeveloperTools = prefs.Welcomed = true;
@@ -530,7 +532,45 @@ internal static partial class SmokeTest
                     var dock = target.Inspector!;
                     dock.ShowTool(InspectorTool.Sources);
                     var navigator = Find<TreeView>(dock, "WebInspectorSourcesTree");
+                    await ExerciseSourceMapPreferences();
                     await ExerciseWorkspace();
+
+                    async Task ExerciseSourceMapPreferences()
+                    {
+                        const string jsMap = "{\"version\":3,\"sources\":[\"webpack://fixture/js-source.ts\"],\"sourcesContent\":[\"const fromJavaScriptMap = 1;\"],\"mappings\":\"AAAA\"}";
+                        const string cssMap = "{\"version\":3,\"sources\":[\"webpack://fixture/styles.scss\"],\"sourcesContent\":[\"$tone: teal;\"],\"mappings\":\"AAAA\"}";
+                        responses["/maps.js"] = Encoding.UTF8.GetBytes("window.mapsReady = true;\n//# sourceMappingURL=data:application/json;base64," +
+                            Convert.ToBase64String(Encoding.UTF8.GetBytes(jsMap)));
+                        responses["/maps.css"] = Encoding.UTF8.GetBytes(".fixture { color: teal; }\n/*# sourceMappingURL=data:application/json;base64," +
+                            Convert.ToBase64String(Encoding.UTF8.GetBytes(cssMap)) + " */");
+                        responses["/maps"] = "<!doctype html><link rel='stylesheet' href='/maps.css'><script src='/maps.js'></script>"u8.ToArray();
+                        target.Navigate(new Uri(origin + "/maps"));
+                        await Until(() => Items(navigator, "maps.js").Any() && Items(navigator, "maps.css").Any(),
+                            "The loopback source map fixture did not load its deployed resources.");
+                        await Until(() => Items(navigator, "js-source.ts").Any() && Items(navigator, "styles.scss").Any(),
+                            "Both enabled source map languages should add authored files.");
+                        Check(prefs.DeveloperJavaScriptSourceMaps && prefs.DeveloperCSSSourceMaps,
+                            "JavaScript and CSS source maps default to the pinned enabled values.");
+
+                        Check(dock.TryInspectorKey(Key.F1, ModifierKeys.None), "F1 opens the loopback inspector preferences.");
+                        await ShowInspectorPreferences(dock, window, token);
+                        SetInspectorPreference(dock, "JavaScriptSourceMaps", false);
+                        await Until(() => !Items(navigator, "js-source.ts").Any() && Items(navigator, "styles.scss").Any(),
+                            "Disabling JavaScript maps must clear only JavaScript authored files.");
+                        Check(Items(navigator, "maps.js").Any() && Items(navigator, "maps.css").Any(),
+                            "Disabling a map language keeps both deployed resources navigable.");
+                        Items(navigator, "maps.js").Single().IsSelected = true;
+                        await Until(() => Find<TextBox>(dock, "WebInspectorSourceText").Text.Contains("mapsReady", StringComparison.Ordinal),
+                            "The deployed JavaScript source stopped opening after disabling its map.");
+                        SetInspectorPreference(dock, "JavaScriptSourceMaps", true);
+                        await Until(() => Items(navigator, "js-source.ts").Any(), "Re-enabling JavaScript maps did not rescan the deployed script.");
+                        SetInspectorPreference(dock, "CSSSourceMaps", false);
+                        await Until(() => !Items(navigator, "styles.scss").Any() && Items(navigator, "js-source.ts").Any(),
+                            "Disabling CSS maps must clear only CSS authored files.");
+                        SetInspectorPreference(dock, "CSSSourceMaps", true);
+                        await Until(() => Items(navigator, "styles.scss").Any(), "Re-enabling CSS maps did not rescan the stylesheet.");
+                        Check(dock.TryInspectorKey(Key.Escape, ModifierKeys.None), "Escape closes the loopback inspector preferences.");
+                    }
                     async Task ExerciseWorkspace()
                     {
                         target.Navigate(new Uri(origin + "/workspace"));
@@ -1093,7 +1133,8 @@ internal static partial class SmokeTest
         finally
         {
             if (!window.IsClosed) window.Close();
-            (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored) = saved;
+            (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored,
+                prefs.DeveloperJavaScriptSourceMaps, prefs.DeveloperCSSSourceMaps) = saved;
         }
 
         Uri Fixture(string path) => new(Path.Combine(fixture.FullName, path));

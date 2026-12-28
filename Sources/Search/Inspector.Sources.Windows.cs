@@ -72,6 +72,8 @@ internal sealed partial class InspectorView
     private int sourceTreeRevision;
     private int sourceTextRevision;
     private int sourceSearchRevision;
+    private bool? javaScriptSourceMaps;
+    private bool? cssSourceMaps;
 
     private void BuildSourcesPane()
     {
@@ -326,6 +328,48 @@ internal sealed partial class InspectorView
         ScheduleSourceRefresh();
     }
 
+    private bool SourceMapsEnabled(string language) => language == "js"
+        ? Target.JavaScriptSourceMaps
+        : language == "css" && Target.CSSSourceMaps;
+
+    private void ApplySourceMapSettings(Preferences prefs)
+    {
+        var javascriptChanged = javaScriptSourceMaps is { } oldJavaScript && oldJavaScript != prefs.DeveloperJavaScriptSourceMaps;
+        var cssChanged = cssSourceMaps is { } oldCss && oldCss != prefs.DeveloperCSSSourceMaps;
+        javaScriptSourceMaps = prefs.DeveloperJavaScriptSourceMaps;
+        cssSourceMaps = prefs.DeveloperCSSSourceMaps;
+        if (!javascriptChanged && !cssChanged) return;
+
+        sourceMapScan?.Cancel();
+        requestedMap = null;
+        var selectedWasRemoved = false;
+        foreach (var script in sourceFiles.Where(file =>
+                     javascriptChanged && file.Language == "js" || cssChanged && file.Language == "css"))
+        {
+            if (SourceMapsEnabled(script.Language)) continue;
+            scannedScripts.Remove(script);
+            sourceLinks.Remove(script);
+            foreach (var original in authored.Where(pair => pair.Value.Parent == script).ToArray())
+            {
+                selectedWasRemoved |= selectedSource == original.Key;
+                authoredCharacters -= original.Value.Text?.Length ?? 0;
+                authored.Remove(original.Key);
+            }
+        }
+        if (selectedWasRemoved)
+        {
+            selectedSource = null;
+            currentFile = null;
+            formattedSource = null;
+            sourceTextRevision++;
+            sourceText.Clear();
+            sourceStatus.Text = "Select a file to view its source.";
+        }
+        RenderSourceTree();
+        UpdatePerformanceSourceLink();
+        ScheduleSourceRefresh();
+    }
+
     private async Task RefreshSources()
     {
         if (dead || inspectedCore is not { } core) return;
@@ -564,7 +608,7 @@ internal sealed partial class InspectorView
                 "Source text is unavailable.";
             return;
         }
-        if (file.Language is "js" or "css" && !authored.ContainsKey(file)) ScanSourceMaps(file);
+        if (file.Language is "js" or "css" && SourceMapsEnabled(file.Language) && !authored.ContainsKey(file)) ScanSourceMaps(file);
         if (tab.Pretty)
         {
             try
@@ -722,11 +766,12 @@ internal sealed partial class InspectorView
                 authored.Count < DeveloperSourcesGrouping.OriginalLimit && scannedScripts.Count < 300)
             {
                 var file = requestedMap ?? sourceFiles.FirstOrDefault(item =>
-                    item.Language is "js" or "css" && !scannedScripts.Contains(item) &&
+                    item.Language is "js" or "css" && SourceMapsEnabled(item.Language) && !scannedScripts.Contains(item) &&
                     (item.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
                         item.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)));
                 requestedMap = null;
                 if (file == null) break;
+                if (!SourceMapsEnabled(file.Language)) continue;
                 if (!sourceFiles.Contains(file) || !scannedScripts.Add(file)) continue;
                 try
                 {
@@ -759,6 +804,7 @@ internal sealed partial class InspectorView
                         return DeveloperSourcesGrouping.ReadMap(bytes, address.AbsoluteUri, token: token, links: links);
                     }, token);
                     if (originals is not { Count: > 0 } || !CurrentDocument(document) || token.IsCancellationRequested ||
+                        !SourceMapsEnabled(file.Language) ||
                         !sourceFiles.Contains(file)) continue;
                     SourceMapTransport = transport;
                     if (links.Count > 0) sourceLinks[file] = links;

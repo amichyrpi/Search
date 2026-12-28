@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows.Automation;
+using System.Windows.Data;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -273,8 +274,82 @@ internal sealed partial class InspectorView
     private Dictionary<string, string> usedStyles = new();
     private string[] inspectionLines = [];
     private int inspectionRevision;
+    private bool showUserAgentShadow;
+    private bool wrapDOMLines;
     private bool showComments = true;
+    private readonly CheckBox wrapDOMLinesButton = Design.Tick("Word wrap", false);
+
+    private void ChangeUserAgentShadow(bool value)
+    {
+        ApplyUserAgentShadow(value);
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorShowUserAgentShadow = value);
+    }
+
+    private void ApplyUserAgentShadow(bool value)
+    {
+        if (showUserAgentShadow == value) return;
+        showUserAgentShadow = value;
+        // A selected node might belong to a browser shadow tree that is now hidden.
+        if (revealed is not null) elements.Items.Remove(revealed);
+        revealed = null;
+        revealRevision++;
+        _ = RefreshElements();
+    }
+
+    private void ChangeWrapDOMLines(bool value)
+    {
+        ApplyWrapDOMLines(value);
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorWrapDOMLines = value);
+    }
+
+    private void ApplyWrapDOMLines(bool value)
+    {
+        if (wrapDOMLines == value) return;
+        wrapDOMLines = value;
+        wrapDOMLinesButton.IsChecked = value;
+        ScrollViewer.SetHorizontalScrollBarVisibility(elements,
+            value ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto);
+        foreach (var row in LoadedNodes(elements).OfType<DOMTreeItem>())
+            row.HeaderTemplate = value ? wrappedDOMLine : null;
+    }
+
+    private static readonly DataTemplate wrappedDOMLine = WrapDOMLineTemplate();
+
+    private static DataTemplate WrapDOMLineTemplate()
+    {
+        var label = new FrameworkElementFactory(typeof(TextBlock));
+        label.SetBinding(TextBlock.TextProperty, new Binding());
+        label.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+        // The WPF tree's default header column measures its content unconstrained.
+        var width = new MultiBinding { Converter = new DOMLineWidth() };
+        width.Bindings.Add(new Binding(nameof(ActualWidth))
+            { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(TreeView), 1) });
+        width.Bindings.Add(new Binding(nameof(DOMTreeItem.Depth))
+            { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(DOMTreeItem), 1) });
+        label.SetBinding(FrameworkElement.MaxWidthProperty, width);
+        return new DataTemplate { VisualTree = label };
+    }
+
     private readonly CheckBox showCommentsButton = Design.Tick("Show HTML comments", true);
+
+    private sealed class DOMTreeItem(int depth) : TreeViewItem
+    {
+        public int Depth { get; } = depth;
+    }
+
+    private sealed class DOMLineWidth : IMultiValueConverter
+    {
+        public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+        {
+            if (values[0] is not double width || values[1] is not int depth) return DependencyProperty.UnsetValue;
+            const double indent = 20;
+            var inset = SystemParameters.VerticalScrollBarWidth + 4 + indent * (depth + 1);
+            return Math.Max(24, width - inset);
+        }
+
+        public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+            throw new NotSupportedException();
+    }
 
     private void ChangeShowComments(bool value)
     {
@@ -380,6 +455,10 @@ internal sealed partial class InspectorView
         AutomationProperties.SetAutomationId(scroll, "WebInspectorScrollToNode");
         var treeTools = new WrapPanel();
         treeTools.Children.Add(showCommentsButton);
+        wrapDOMLinesButton.Margin = showCommentsButton.Margin;
+        AutomationProperties.SetAutomationId(wrapDOMLinesButton, "WebInspectorWrapDOMLines");
+        wrapDOMLinesButton.Click += (_, _) => ChangeWrapDOMLines(wrapDOMLinesButton.IsChecked == true);
+        treeTools.Children.Add(wrapDOMLinesButton);
         treeTools.Children.Add(scroll);
         DockPanel.SetDock(treeTools, Dock.Top);
         treePane.Children.Add(treeTools);

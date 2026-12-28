@@ -2870,7 +2870,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourceMaps.swift": [
       "Partial",
-      "DeveloperSourcesGrouping.cs and DeveloperSources.WindowsTests.cs decode embedded and same-origin fetched maps with 5,000 originals, validate malformed offsets and bound the mapping index. One concurrent inline load failed. Both passed in isolation, with dispatcher stalls remaining."
+      "DeveloperSourcesGrouping.cs and DeveloperSources.WindowsTests.cs decode embedded and same-origin fetched maps with 5,000 originals, validate malformed offsets and bound the mapping index. DeveloperSources.WindowsTests.cs also uses a loopback page to disable and re-enable JavaScript and CSS maps independently while preserving deployed sources. One concurrent inline load failed in an earlier run. Both passed in isolation, with dispatcher stalls remaining."
     ],
     "Tests/SearchTests/CloseClickTests.swift": [
       "Verified",
@@ -3406,7 +3406,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSettingsView.swift": [
       "Partial",
-      "DeveloperShortcutBindings.Windows.cs supports shortcut capture, presets, conflict handling and reset. DeveloperPreferences.Windows.cs shares Appearance, Global, Elements, Console, Sources, Network and Performance settings with their live panels. DevTools smoke tests cover theme, docking, zoom, comments, inline values, indentation, logging, caching and flame-chart navigation. Several release controls and separate workspace, ignore-list and throttling sections remain."
+      "DeveloperShortcutBindings.Windows.cs supports shortcut capture, presets, conflict handling and reset. DeveloperPreferences.Windows.cs shares Appearance, Global, Elements, Console, Sources, Network and Performance settings with their live panels. DevTools smoke tests cover theme, docking, zoom, comment visibility, browser shadow DOM, word wrap, independent JavaScript and CSS source maps, inline values, indentation, logging, caching and flame-chart navigation. Several release controls and separate workspace, ignore-list and throttling sections remain."
     ],
     "Sources/DevToolsFull/DeveloperControls.swift": [
       "Partial",
@@ -3506,7 +3506,7 @@
     ],
     "Sources/DevToolsFull/DeveloperElementsSettings.swift": [
       "Partial",
-      "DeveloperElements.Windows.cs implements Show HTML comments with a saved default. InspectorElements.WindowsTests.cs checks the shared preference, Elements checkbox, visible row and search header. User-agent roots, rulers, detailed inspect tooltip and tree wrapping remain."
+      "DeveloperElements.Windows.cs saves comment visibility, user-agent shadow visibility and word wrap. InspectorElements.WindowsTests.cs checks the shared controls, browser shadow roots on a real WebView2 range input, retained author roots and multiline markup in a narrow pane. Hover rulers and the detailed inspect tooltip remain."
     ],
     "Sources/DevToolsFull/DeveloperFontEditor.swift": [
       "Partial",

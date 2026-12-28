@@ -60,13 +60,17 @@ internal sealed partial class InspectorView
             () => NumberKeysSwitchPanels, SetPanelNumberKeys);
         AutomationProperties.SetAutomationId(numberKeys, "WebInspectorNumberKeysSwitchPanels");
         var dom = PreferenceGroup("Elements");
+        Toggle(dom, "ShowUserAgentShadow", "Show user agent shadow DOM", () => showUserAgentShadow, ChangeUserAgentShadow);
         Toggle(dom, "ShowComments", "Show HTML comments", () => showComments, ChangeShowComments);
+        Toggle(dom, "WrapDOMLines", "Word wrap", () => wrapDOMLines, ChangeWrapDOMLines);
         var consoleSettings = PreferenceGroup("Console");
         Toggle(consoleSettings, "PreserveConsole", "Preserve log upon navigation", () => preserveConsole,
             value => preserveConsole = value);
         AsyncToggle(consoleSettings, "CustomFormatters", "Enable custom formatters", () => customFormatters.IsChecked,
             value => ChangeCustomFormatters(value));
         var sources = PreferenceGroup("Sources");
+        SourceMapToggle("JavaScriptSourceMaps", "Enable JavaScript source maps", javascript: true);
+        SourceMapToggle("CSSSourceMaps", "Enable CSS source maps", javascript: false);
         Toggle(sources, "TabMovesFocus", "Tab moves focus", () => !copyEditor.AcceptsTab, SetSourceTabFocus);
         Toggle(sources, "DetectIndentation", "Detect indentation", () => detectSourceIndentation, SetDetectSourceIndentation);
         Toggle(sources, "InlineValues", "Display variable values inline while debugging",
@@ -88,6 +92,17 @@ internal sealed partial class InspectorView
             Margin = new Thickness(10, 4, 10, 8), MaxWidth = 680,
             Children = { appearance, global, dom, consoleSettings, sources, network, flame }
         };
+
+        void SourceMapToggle(string id, string caption, bool javascript)
+        {
+            Func<bool> read = javascript ? () => Target.JavaScriptSourceMaps : () => Target.CSSSourceMaps;
+            var option = PreferenceToggle(sources, id, caption, read);
+            option.Click += (_, _) =>
+            {
+                Target.RememberInspectorSourceMaps(javascript, option.IsChecked == true);
+                option.IsChecked = read();
+            };
+        }
 
         void ChangeZoom(int step)
         {
@@ -169,7 +184,10 @@ internal sealed partial class InspectorView
     private void RefreshInspectorPresentation(Preferences prefs)
     {
         if (Target.Tab.Private && painted) return;
+        ApplySourceMapSettings(prefs);
         ApplyShowComments(prefs.InspectorShowComments);
+        ApplyUserAgentShadow(prefs.InspectorShowUserAgentShadow);
+        ApplyWrapDOMLines(prefs.InspectorWrapDOMLines);
         ApplyInlineValues(prefs.InspectorInlineValues);
         ApplySourceEditingPreferences(prefs);
         foldPreview.IsChecked = prefs.InspectorFoldQuickSource;

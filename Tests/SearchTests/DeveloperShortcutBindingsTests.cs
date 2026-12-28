@@ -129,6 +129,8 @@ public sealed class DeveloperShortcutBindingsTests
     {
         var preferences = JsonSerializer.Deserialize<Preferences>("{}")!;
         Assert.True(preferences.InspectorShowComments);
+        Assert.False(preferences.InspectorShowUserAgentShadow);
+        Assert.False(preferences.InspectorWrapDOMLines);
         Assert.True(preferences.InspectorInlineValues);
         Assert.True(preferences.InspectorDetectSourceIndentation);
         Assert.True(preferences.InspectorNetworkTypeColors);
@@ -138,11 +140,14 @@ public sealed class DeveloperShortcutBindingsTests
         Assert.Equal("    ", preferences.InspectorSourceIndentation);
 
         preferences.InspectorShowComments = preferences.InspectorInlineValues = false;
+        preferences.InspectorShowUserAgentShadow = preferences.InspectorWrapDOMLines = true;
         preferences.InspectorDetectSourceIndentation = preferences.InspectorNetworkTypeColors = false;
         preferences.InspectorFoldQuickSource = preferences.InspectorCustomFormatters = preferences.InspectorSourceTabMovesFocus = true;
         preferences.InspectorSourceIndentation = "\t";
         var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(preferences))!;
         Assert.False(restored.InspectorShowComments);
+        Assert.True(restored.InspectorShowUserAgentShadow);
+        Assert.True(restored.InspectorWrapDOMLines);
         Assert.False(restored.InspectorInlineValues);
         Assert.False(restored.InspectorDetectSourceIndentation);
         Assert.False(restored.InspectorNetworkTypeColors);

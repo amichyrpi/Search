@@ -225,6 +225,49 @@ internal static partial class SmokeTest
         await Until(() => details.Text.Contains("Natural size: 1 × 1 px") && details.Text.Contains("Rendered size: 2 × 2"),
             "The image's intrinsic size was conflated with its CSS dimensions.");
         mode.SelectedItem = "Markup";
+        await page.Execute("""
+            document.body.insertAdjacentHTML("beforeend",
+                '<input type="range" id="parity-range" aria-label="A long author attribute used to confirm word wrap in the Elements tree">' +
+                '<div id="author-shadow"></div>');
+            document.querySelector("#author-shadow").attachShadow({mode:"open"}).innerHTML = "<span>Author shadow</span>";
+            """);
+        var range = await Select("#parity-range");
+        Check(!Rows(range).Any(row => Equals(row.Header, "#shadow-root (user-agent)")),
+            "Browser shadow roots are hidden by default.");
+        var window = (BrowserWindow)Window.GetWindow(inspector);
+        await ShowInspectorPreferences(inspector, window, token);
+        SetInspectorPreference(inspector, "ShowUserAgentShadow", true);
+        SetInspectorPreference(inspector, "WrapDOMLines", true);
+        Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to the Elements tree.");
+        range = await Select("#parity-range");
+        Check(Rows(range).Any(row => Equals(row.Header, "#shadow-root (user-agent)")),
+            "The range input exposes the real browser shadow tree when requested.");
+        tree.MaxWidth = 180;
+        try
+        {
+            inspector.UpdateLayout();
+            var label = VisualChildren(range).OfType<TextBlock>().Single(item => Equals(item.Text, range.Header));
+            Check(label.TextWrapping == TextWrapping.Wrap && label.ActualHeight > label.FontSize * 2 &&
+                ScrollViewer.GetHorizontalScrollBarVisibility(tree) == ScrollBarVisibility.Disabled,
+                $"The visible markup label spans multiple lines within the narrow Elements viewport. " +
+                $"Tree {tree.ActualWidth}, label {label.ActualWidth} x {label.ActualHeight}, font {label.FontSize}.");
+        }
+        finally { tree.ClearValue(FrameworkElement.MaxWidthProperty); }
+        var wrap = Field<CheckBox>("WebInspectorWrapDOMLines");
+        Check(wrap.IsChecked == true, "The Elements toolbar shares the word wrap preference.");
+        wrap.IsChecked = false;
+        wrap.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        Check(range.HeaderTemplate == null &&
+            ScrollViewer.GetHorizontalScrollBarVisibility(tree) == ScrollBarVisibility.Auto,
+            "The toolbar restores single-line markup and horizontal scrolling.");
+        await ShowInspectorPreferences(inspector, window, token);
+        SetInspectorPreference(inspector, "ShowUserAgentShadow", false);
+        Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to Elements after hiding browser roots.");
+        range = await Select("#parity-range");
+        Check(!Rows(range).Any(row => Equals(row.Header, "#shadow-root (user-agent)")),
+            "Turning the preference off removes browser shadow nodes.");
+        Check(Rows(await Select("#author-shadow")).Any(row => Equals(row.Header, "#shadow-root (open)")),
+            "Author shadow roots remain inspectable.");
         await Select("#title");
     }
 }
