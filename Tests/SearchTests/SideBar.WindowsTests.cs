@@ -1,4 +1,5 @@
 using System.Windows.Automation;
+using System.Windows.Media.Imaging;
 
 namespace Search.Windows;
 
@@ -102,6 +103,25 @@ internal static partial class SmokeTest
                 "The Windows caption buttons fit the 52-point Search title band.");
             Check(controls.Skip(3).Select((point, index) => Math.Abs(point.X - (113 + 30 * index)) < 1).All(fits => fits),
                 "The fold control and three navigation buttons have four-point gaps after the lights.");
+            if (!SystemParameters.HighContrast)
+            {
+                foreach (var name in names.Skip(4))
+                {
+                    var button = Find(name);
+                    Check(!button.IsEnabled, "Blank tabs leave navigation disabled.");
+                    var bitmap = new RenderTargetBitmap(26, 26, 96, 96, PixelFormats.Pbgra32);
+                    var drawing = new DrawingVisual();
+                    using (var context = drawing.RenderOpen())
+                        context.DrawRectangle(new VisualBrush(button), null, new Rect(0, 0, 26, 26));
+                    bitmap.Render(drawing);
+                    var pixels = new uint[26 * 26];
+                    bitmap.CopyPixels(pixels, 26 * 4, 0);
+                    var marks = Enumerable.Range(0, pixels.Length).Where(i => (pixels[i] >> 24) > 8).ToArray();
+                    Check(marks.Length > 0 && pixels.Max(pixel => pixel >> 24) is > 38 and < 154 &&
+                        Math.Abs((marks.First() / 26 + marks.Last() / 26 + 1) / 2.0 - 13) <= 1,
+                        $"{name} has legible, centered, dimmed ink on the caption line.");
+                }
+            }
             var captions = (CaptionButtons)Find("Close").Parent;
             Check(captions.Children.OfType<CaptionButton>().Select(button => button.Action)
                 .SequenceEqual([CaptionAction.Minimize, CaptionAction.Maximize, CaptionAction.Close]),
@@ -234,8 +254,13 @@ internal static partial class SmokeTest
             await Layout();
             var thumb = VisualChildren(window).OfType<System.Windows.Controls.Primitives.Thumb>()
                 .Single(t => AutomationProperties.GetAutomationId(t) == "ColumnEdge");
+            var userWidth = prefs.SidebarWidth;
+            var pageBefore = window.ActualWidth - userWidth;
             window.ResizeColumn(Metrics.sideMin);
             await Layout();
+            Check(prefs.SidebarWidth == userWidth && Math.Abs(Centre(thumb).X - Metrics.sideMin) < 10 &&
+                window.ActualWidth - Centre(thumb).X > pageBefore,
+                "The column edge follows the drag before any width is saved.");
             Check(Bounds(Find(names[3])).Right <= Bounds(Find(names[4])).Left &&
                 Centre(Find(names[4])).Y > Centre(Find(names[0])).Y + 20,
                 "Navigation wraps during the resize without waiting for mouse-up.");
@@ -251,7 +276,10 @@ internal static partial class SmokeTest
             // The lights are still turning. Compare to the original navigation band.
             Check(thumb.IsVisible && Math.Abs(Centre(Find(names[4])).Y - controls[4].Y) < 1,
                 "The original grip stays mounted when navigation returns to the caption.");
-            window.FinishColumnResize();
+            Check(prefs.SidebarWidth == userWidth, "The original preference survives multiple layout changes.");
+            thumb.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0, 0, false)
+                { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragCompletedEvent });
+            Check(prefs.SidebarWidth == 260, "Releasing the thumb commits the final column width.");
             prefs.ShowSidebarButton = prefs.ShowForward = prefs.ShowBack = prefs.ShowReload = false;
             window.RefreshPreferences();
             await Layout();

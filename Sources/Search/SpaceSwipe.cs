@@ -5,6 +5,7 @@ namespace Search.Windows;
 internal sealed partial class BrowserWindow
 {
     private WheelSteps wheel = new();
+    private ScrollViewer? SpaceScroller => spaceCreationScroller ?? tabScroller;
     private const int MouseHorizontalWheel = 0x020E;
 
     private void AttachOwnPageButtons(Tab tab, Border pane)
@@ -38,7 +39,7 @@ internal sealed partial class BrowserWindow
 
     private IntPtr SpaceMessages(IntPtr handle, int message, IntPtr value, IntPtr coordinates, ref bool handled)
     {
-        if (message != MouseHorizontalWheel || tabScroller is not { IsLoaded: true, IsVisible: true } tabs ||
+        if (message != MouseHorizontalWheel || SpaceScroller is not { IsLoaded: true, IsVisible: true } tabs ||
             Keyboard.Modifiers != ModifierKeys.None) return IntPtr.Zero;
         var packed = coordinates.ToInt64();
         var point = tabs.PointFromScreen(new Point((short)packed, (short)(packed >> 16)));
@@ -49,7 +50,7 @@ internal sealed partial class BrowserWindow
 
     internal bool ScrollTabs(ScrollViewer scroller, int dx, int dy, bool pen)
     {
-        if (scroller != tabScroller || dx == 0 && dy == 0) return false;
+        if (scroller != SpaceScroller || dx == 0 && dy == 0) return false;
         var sidebar = Prefs.Layout == TabLayout.Sidebar;
         var delta = dx != 0 ? dx : dy;
         var precise = delta % Mouse.MouseWheelDeltaForOneLine != 0;
@@ -74,7 +75,7 @@ internal sealed partial class BrowserWindow
     }
 
     private bool CanStepSpaces => Prefs.UsesSpaces && !PrivateWindow && !little &&
-        tabScroller is { IsVisible: true } && !closed;
+        SpaceScroller is { IsVisible: true } && !closed;
 
     private Workspace? AdjacentProfileSpace(int step)
     {
@@ -90,7 +91,13 @@ internal sealed partial class BrowserWindow
     private bool MoveBySpace(int step, bool precise = false)
     {
         if (!CanStepSpaces) return false;
-        if (AdjacentProfileSpace(step) is { } next)
+        if (step < 0 && spaceCreation != null)
+        {
+            // The creation card is one stop past the last space. Return to
+            // the tab behind it before stepping back to an earlier space.
+            CancelSpaceCreation();
+        }
+        else if (AdjacentProfileSpace(step) is { } next)
         {
             if (!app.TryJoinProfileSpace(this, next, precise, step)) ChangeSpace(next, precise);
         }

@@ -2611,6 +2611,122 @@
     "Tests/SearchTests/FloatingSidebarShortcutTests.swift": [
       "Verified",
       "FoldIconsEdgeTests.cs assigns the unbound Toggle Floating Sidebar command, checks pointer exit, second press, Escape, instant closure, adopting an existing reveal, docking, and top-strip refusal. Browser.cs consumes repeats."
+    ],
+    "Tests/SearchTests/ColumnDragTests.swift": [
+      "Verified",
+      "SideBar.WindowsTests.cs checks live column width and page movement before a single release commit. FoldIconsEdgeTests.cs exercises repeated panel thumb deltas, cancellation, reset and persisted width on both sides."
+    ],
+    "Tests/SearchTests/HelmAlignTests.swift": [
+      "Verified",
+      "SideBar.WindowsTests.cs checks the navigation centres against the caption row and compares enabled and dimmed button pixels."
+    ],
+    "Tests/SearchTests/ColumnDragPaceTests.swift": [
+      "Verified",
+      "TabDrag.WindowsTests.cs sends 60 routed drag samples for a row and six for an intact pair. The tab order, selection and button identities stay stable until release. The final insertion preserves both split members."
+    ],
+    "Tests/SearchTests/FoldedColumnDragTests.swift": [
+      "Verified",
+      "TabDrag.WindowsTests.cs carries a tab from an open floating column onto the live split zone and back through its rows. The column holds during the drag, clears the page preview and reorders without splitting before normal dismissal resumes."
+    ],
+    "Tests/SearchTests/NarrowColumnTests.swift": [
+      "Partial",
+      "IconCloseTests.cs, SideBar.WindowsTests.cs and FullScreenHelm.WindowsTests.cs cover alignment, spacing, live width changes, reuse and animated redistribution. A continuous inset sweep and long-title measurements remain."
+    ],
+    "Tests/SearchTests/BackupsWipeStrayTests.swift": [
+      "Verified",
+      "HistoryLoadingTests.cs checks hour-old temporary files, fresh writes, arbitrary names and other records across the session, recent windows, preferences and profile history. Store.cs uses the release one-minute threshold."
+    ],
+    "Tests/SearchTests/DataLossTests.swift": [
+      "Partial",
+      "Store.cs, HistoryLoadingTests.cs, InstalledListGuardTests.cs and ProfileRemoval.WindowsTests.cs cover atomic writes, truncated sessions, preserving a readable backup, profile deletion and history purge. Windows lacks the release daily and shrink archives."
+    ],
+    "Tests/SearchTests/LaunchFocusTests.swift": [
+      "Verified",
+      "HomeFocus.WindowsTests.cs checks the intended WPF field or live WebView2 document on launch, Ctrl+Tab, number shortcuts and tab-row selection."
+    ],
+    "Tests/SearchTests/TabSwitchFocusTests.swift": [
+      "Verified",
+      "HomeFocus.WindowsTests.cs checks the intended WPF field or live WebView2 document on launch, Ctrl+Tab, number shortcuts and tab-row selection."
+    ],
+    "Tests/SearchTests/NewTabFieldFocusTests.swift": [
+      "Partial",
+      "HomeFocus.WindowsTests.cs covers Home focus, handoff to editors and tiles, stale page fields, cursor edges, new-space card navigation and blank-to-blank typing. Stage fade and cancelled continuous swipes remain."
+    ],
+    "Tests/SearchTests/DevToolsStageFocusTests.swift": [
+      "Verified",
+      "Inspector.WindowsTests.cs opens and closes the dock on a loopback page and repeats the New Tab and location shortcuts after layout."
+    ],
+    "Tests/SearchTests/DevTools/DevToolsFullElementsTests.swift": [
+      "Verified",
+      "InspectorElements.WindowsTests.cs checks live matched and computed styles, document and shadow adopted sheets, editing conflicts, variables, roles, contrast, grid, regex and source order."
+    ],
+    "Sources/DevToolsFull/DeveloperElementsView.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs, Inspector.Protocol.Windows.cs and InspectorElements.WindowsTests.cs exercise matched and computed styles, adopted sheets, edits, variable chains and filters in the dock. Some editor controls, math probes and automation remain."
+    ],
+    "Sources/DevToolsFull/DeveloperElementsSidebar.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs, Inspector.Protocol.Windows.cs and InspectorElements.WindowsTests.cs exercise matched and computed styles, adopted sheets, edits, variable chains and filters in the dock. Some editor controls, math probes and automation remain."
+    ],
+    "Sources/DevToolsFull/DeveloperElementsAdoptedSheets.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs, Inspector.Protocol.Windows.cs and InspectorElements.WindowsTests.cs exercise matched and computed styles, adopted sheets, edits, variable chains and filters in the dock. Some editor controls, math probes and automation remain."
+    ],
+    "Sources/DevToolsFull/DeveloperElementsEditing.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs, Inspector.Protocol.Windows.cs and InspectorElements.WindowsTests.cs exercise matched and computed styles, adopted sheets, edits, variable chains and filters in the dock. Some editor controls, math probes and automation remain."
+    ],
+    "Sources/DevToolsFull/DeveloperStylesEditing.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs, Inspector.Protocol.Windows.cs and InspectorElements.WindowsTests.cs exercise matched and computed styles, adopted sheets, edits, variable chains and filters in the dock. Some editor controls, math probes and automation remain."
+    ],
+    "Sources/DevToolsFull/DeveloperStyleChains.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs, Inspector.Protocol.Windows.cs and InspectorElements.WindowsTests.cs exercise matched and computed styles, adopted sheets, edits, variable chains and filters in the dock. Some editor controls, math probes and automation remain."
+    ],
+    "Sources/DevToolsFull/DeveloperStyleEditors.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs, Inspector.Protocol.Windows.cs and InspectorElements.WindowsTests.cs exercise matched and computed styles, adopted sheets, edits, variable chains and filters in the dock. Some editor controls, math probes and automation remain."
+    ],
+    "Sources/DevToolsFull/DeveloperIssuesIsolation.swift": [
+      "Partial",
+      "InspectorElements.WindowsTests.cs exercises invalid ARIA roles in the selected page. The full Issues panel is not available."
+    ],
+    "Sources/DevToolsFull/DeveloperColorContrast.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs exercises APCA for opaque colors. Color suggestions and full compositing remain."
+    ],
+    "Sources/DevToolsFull/DeveloperCSSOverview.swift": [
+      "Partial",
+      "DeveloperCSSOverview.js and DeveloperCSSOverview.Windows.cs capture on demand for the dock. Inspector.WindowsTests.cs checks selector counts, colors, fonts, static offsets, media, contrast, element reveal and clear. Hover highlighting, wide-gamut contrast and all unused-rule cases remain."
+    ],
+    "Sources/DevToolsFull/DeveloperCSSOverviewModel.swift": [
+      "Partial",
+      "DeveloperCSSOverview.js and DeveloperCSSOverview.Windows.cs capture on demand for the dock. Inspector.WindowsTests.cs checks selector counts, colors, fonts, static offsets, media, contrast, element reveal and clear. Hover highlighting, wide-gamut contrast and all unused-rule cases remain."
+    ],
+    "Sources/DevToolsFull/DeveloperCSSOverviewView.swift": [
+      "Partial",
+      "DeveloperCSSOverview.js and DeveloperCSSOverview.Windows.cs capture on demand for the dock. Inspector.WindowsTests.cs checks selector counts, colors, fonts, static offsets, media, contrast, element reveal and clear. Hover highlighting, wide-gamut contrast and all unused-rule cases remain."
+    ],
+    "Tests/SearchTests/CrxLengthTests.swift": [
+      "Verified",
+      "ExtensionPackageTests.cs checks valid signed packages, a modified archive, another ID and malformed length fields."
+    ],
+    "Tests/SearchTests/ExtensionDownloadNameTests.swift": [
+      "Verified",
+      "UnpackedExtension.WindowsTests.cs runs chrome.downloads.download in WebView2 with and without a redirect, checks final names and verifies a subsequent unrequested name stays independent."
+    ],
+    "Tests/SearchTests/ExtensionFolderLinkTests.swift": [
+      "Verified",
+      "ExtensionFolderLinkTests.cs tests actual NTFS junctions including internal chains, external targets, cycles and missing targets. Review materializes internal targets in a separate copy and leaves the development tree intact."
+    ],
+    "Tests/SearchTests/InstalledListGuardTests.swift": [
+      "Verified",
+      "InstalledListGuardTests.cs covers first save, reopening, recovery when unreadable and rejection of locked replacement. The recovered bytes survive the first save in the normal rotating backup."
+    ],
+    "Tests/SearchTests/UnpackedIDTests.swift": [
+      "Partial",
+      "UnpackedExtension.WindowsTests.cs and ExtensionFolderLinkTests.cs verify native path IDs, aliases, redirected sources, duplicate prevention and key removal. Copied packages take WebView2’s installation-path ID. Legacy Mac IDs do not migrate."
     ]
   },
   "settings": {
@@ -3052,7 +3168,7 @@
     ],
     "devtools": [
       "Partial",
-      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains."
+      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing."
     ],
     "updates.version": [
       "Verified",
@@ -3316,7 +3432,7 @@
     ],
     "sidebar.evenHelm": [
       "Verified",
-      "IconCloseTests.cs and FullScreenHelm.WindowsTests.cs check the narrow row, hidden lights, left and right columns, optional navigation buttons and toolbar placement."
+      "IconCloseTests.cs and FullScreenHelm.WindowsTests.cs check the narrow row, hidden captions, left and right columns, optional navigation buttons and toolbar placement. Changing the setting reuses the same controls and animates to the new centres."
     ],
     "sidebar.icons.crossMiddle": [
       "Verified",
@@ -3922,7 +4038,7 @@
     ],
     "Developer Tools Lite, Full and their tests": [
       "Partial",
-      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete."
+      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock."
     ],
     "Settings and spaces file transfer": [
       "Verified",

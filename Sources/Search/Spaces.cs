@@ -44,6 +44,7 @@ internal sealed partial class BrowserWindow
 
     private SpaceCreation? spaceCreation;
     private FrameworkElement? spaceCreationCard;
+    private ScrollViewer? spaceCreationScroller;
     private bool ShowsInlineSpaceCreation => spaceCreation?.Source == browser.Space && !little && !WebsitePopup;
 
     internal IReadOnlyList<Workspace> SpaceRows => browser.Session.Spaces;
@@ -335,6 +336,14 @@ internal sealed partial class BrowserWindow
             PanningMode = horizontal ? PanningMode.HorizontalOnly : PanningMode.VerticalOnly
         };
         ChromeScrollbars.Use(viewport);
+        if (ShowsInlineSpaceCreation)
+        {
+            // The card replaces the tab list. Keep the return gesture on
+            // this viewport without losing the list's saved scroll offset.
+            spaceCreationScroller = viewport;
+            AutomationProperties.SetAutomationId(viewport, "NewSpaceScroller");
+            AttachTabGestures(viewport, horizontal);
+        }
         return viewport;
 
         string SignInDetail() => draft.SeparateSignIns ? "Its own cookies and sign-ins, starting from none." :
@@ -360,6 +369,7 @@ internal sealed partial class BrowserWindow
     {
         spaceCreation = null;
         spaceCreationCard = null;
+        spaceCreationScroller = null;
     }
 
     private void CancelSpaceCreation()
@@ -369,7 +379,7 @@ internal sealed partial class BrowserWindow
         ClearSpaceCreation();
         if (inline) DrawChrome();
         else DismissOverlay(restorePageFocus: false);
-        ActivePage?.FocusPage();
+        if (IsActive) FocusSelectedContent();
     }
 
     private void FinishSpaceCreation(SpaceCreation creation)

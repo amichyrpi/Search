@@ -164,11 +164,12 @@ internal sealed partial class WpfSettings
         var title = Design.Text(name, "Ink", 13);
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         labels.Children.Add(title);
-        var source = folder == null ? "This profile" : ChromeExtensionPackage.IsManagedInstall(ExtensionsDirectory, folder)
+        var source = entry?.UnpackedSource is { } original ? $"Copy of {Path.GetFileName(original)}" :
+            folder == null ? "This profile" : ChromeExtensionPackage.IsManagedInstall(ExtensionsDirectory, folder)
             ? "Chrome Web Store" : $"From “{Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))}”";
         var detail = Design.Text(entry?.Version is { Length: > 0 } version ? $"Version {version} · {source}" : source, "Muted", 11.5);
         detail.TextTrimming = TextTrimming.CharacterEllipsis;
-        detail.ToolTip = folder;
+        detail.ToolTip = entry?.UnpackedSource ?? folder;
         detail.Margin = new Thickness(0, 2, 0, 0);
         labels.Children.Add(detail);
         line.Children.Add(labels);

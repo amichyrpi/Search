@@ -26,7 +26,8 @@ internal sealed partial class App
         foreach (var window in windows.ToArray()) window.RefreshExtensionBadge(library, id, entry);
     }
 
-    internal void RegisterExtension(ExtensionCatalog library, CoreWebView2BrowserExtension extension, string folder)
+    internal void RegisterExtension(ExtensionCatalog library, CoreWebView2BrowserExtension extension, string folder,
+        string? unpackedSource = null)
     {
         var path = Path.Combine(folder, "manifest.json");
         var entry = new ExtensionEntry(Address.Clean(extension.Name), null, null, null);
@@ -40,6 +41,8 @@ internal sealed partial class App
         var previous = library.ExtensionPages.GetValueOrDefault(extension.Id);
         entry.Pinned = previous?.Pinned ?? false;
         entry.Size = previous?.Size;
+        entry.UnpackedSource = unpackedSource ?? (library.ExtensionFolders.GetValueOrDefault(extension.Id) == folder
+            ? previous?.UnpackedSource : null);
         entry.Enabled = extension.IsEnabled;
         library.ExtensionFolders[extension.Id] = folder;
         library.ExtensionPages[extension.Id] = entry;

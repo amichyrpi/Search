@@ -36,12 +36,55 @@ internal static partial class SmokeTest
             var bounds = window.RestoreBounds;
             var chrome = WindowChrome.GetWindowChrome(window);
             CheckRow(65, [30.33, 75, 119.67], "Windowed navigation takes its own evenly spaced row.");
+            var initial = Navigation();
+            prefs.EvenNavigation = false;
+            await Refresh();
+            CheckRow(65, [23, 53, 83], "Unspaced navigation sits at the start.");
+            prefs.InstantMotion = false;
+            prefs.EvenNavigation = true;
+            await Refresh();
+            Check(initial.SequenceEqual(Navigation()), "Switching spacing retains the three original buttons.");
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                var inFlight = false;
+                for (var n = 0; n < 36; n++)
+                {
+                    var x = Center(initial[2]).X;
+                    if (x is > 87 and < 115) inFlight = true;
+                    if (n > 4 && Near(x, 119.67) && inFlight) break;
+                    await Task.Delay(12, token);
+                }
+                Check(inFlight, "Reload glides through an intermediate position.");
+            }
+            prefs.InstantMotion = true;
+            await Refresh();
+            CheckRow(65, [30.33, 75, 119.67], "Reload finishes in the last third.");
 
             Check(window.RunShortcut(Key.F11, ModifierKeys.None), "F11 enters browser full screen.");
             await Layout();
             Check(window.WindowFillsScreen && Named("Close") == null, "Full screen hides the caption buttons by default.");
             CheckRow(26, [30.33, 75, 119.67], "Even navigation takes the vacated first row at a narrow titled width.");
 
+            var fullScreenButtons = Navigation();
+            prefs.InstantMotion = false;
+            foreach (var width in new[] { 180, 150 })
+            {
+                prefs.SidebarWidth = width;
+                await Refresh();
+                Check(fullScreenButtons.SequenceEqual(Navigation()), "Resizing across the spacing threshold keeps the same controls.");
+                var intermediate = false;
+                var end = width == 180 ? 83 : 119.67;
+                for (var n = 0; n < 45 && SystemParameters.ClientAreaAnimation; n++)
+                {
+                    var x = Center(fullScreenButtons[2]).X;
+                    if (x is > 87 and < 115) intermediate = true;
+                    if (n > 20 && Near(x, end)) break;
+                    await Task.Delay(12, token);
+                }
+                Check((!SystemParameters.ClientAreaAnimation || intermediate) && Near(Center(fullScreenButtons[2]).X, end),
+                    "Reload glides in both directions as full-screen navigation gains or loses its own row.");
+            }
+            prefs.InstantMotion = true;
             prefs.SidebarOnRight = true;
             await Refresh();
             CheckRow(26, [30.33, 75, 119.67], "The right sidebar spreads navigation within its own column.");

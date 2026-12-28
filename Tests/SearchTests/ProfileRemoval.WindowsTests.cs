@@ -77,6 +77,9 @@ internal static partial class SmokeTest
             files.Write("library-" + target, targetLibrary);
             files.Write("library-" + target, targetLibrary);
             files.Write("library-" + other, otherLibrary);
+            var abandoned = LibraryPath(target) + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            await File.WriteAllTextAsync(abandoned, "{", token);
+            File.SetLastWriteTimeUtc(abandoned, DateTime.UtcNow.AddHours(-1));
             Check(File.Exists(LibraryPath(target) + ".bak"), "The selected profile has a library recovery copy.");
             prefs.OneWindowProfileOrder = [.. saved.OneWindowProfileOrder, target, other];
             prefs.SpaceRoutes = [.. saved.SpaceRoutes, new("delete.example", separate.Id), new("keep.example", retained.Id)];
@@ -111,7 +114,7 @@ internal static partial class SmokeTest
             Check(!File.Exists(ArchivePath(target)) && !File.Exists(ArchivePath(separateStore)) &&
                 otherArchive.SequenceEqual(await File.ReadAllBytesAsync(ArchivePath(other), token)),
                 "Deletion erases both selected archives and preserves the other archive byte for byte.");
-            Check(!File.Exists(LibraryPath(target)) && !File.Exists(LibraryPath(target) + ".bak") &&
+            Check(!File.Exists(abandoned) && !File.Exists(LibraryPath(target)) && !File.Exists(LibraryPath(target) + ".bak") &&
                 File.Exists(LibraryPath(other)) && app.Library(other).ProfileLabel == "Keep this fixture",
                 "Deletion removes the selected library and recovery copy.");
             var survivingHistory = files.Read("closed-windows", () => new ClosedWindows()).Entries.Single(entry => entry.Id == remembered);

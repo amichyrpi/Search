@@ -142,6 +142,7 @@ internal static partial class SmokeTest
             await (await profile.GetBrowserExtensionsAsync()).Single(item => item.Id == id).RemoveAsync();
             catalog.ForgetExtension(id);
             catalog.ExtensionFolders.Remove(id);
+            await ExerciseUnpackedExtension(app, window, token);
 
             async Task CheckPopup(string version)
             {

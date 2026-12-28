@@ -128,27 +128,41 @@ internal static class InspectorProtocol
         error is InvalidOperationException or ArgumentException or COMException or JsonException or NotImplementedException or KeyNotFoundException;
 }
 
-internal sealed record InspectorNode(int BackendId, int ChildCount, string Title, IReadOnlyList<InspectorNode> Children)
+internal sealed record InspectorNode(int BackendId, int ChildCount, string Title, IReadOnlyList<InspectorNode> Children,
+    bool UnknownRole = false)
 {
     internal static InspectorNode Read(JsonElement node)
     {
         var title = node.GetProperty("nodeName").GetString() ?? "";
         var value = node.GetProperty("nodeValue").GetString() ?? "";
+        var unknownRole = false;
+        if (node.TryGetProperty("shadowRootType", out var shadow)) title = $"#shadow-root ({shadow.GetString()})";
         if (node.GetProperty("nodeType").GetInt32() == 1)
         {
             var attributes = node.TryGetProperty("attributes", out var pairs) ? pairs : default;
             var parts = new List<string>();
             if (attributes.ValueKind == JsonValueKind.Array)
-                for (var index = 0; index + 1 < Math.Min(8, attributes.GetArrayLength()); index += 2)
-                    parts.Add($" {attributes[index].GetString()}=\"{Short(attributes[index + 1].GetString() ?? "")}\"");
+                for (var index = 0; index + 1 < attributes.GetArrayLength(); index += 2)
+                {
+                    var name = attributes[index].GetString();
+                    var attribute = attributes[index + 1].GetString() ?? "";
+                    if (name == "role") unknownRole = DeveloperStyle.UnknownRole(attribute);
+                    if (index < 8) parts.Add($" {name}=\"{Short(attribute)}\"");
+                }
             title = "<" + title.ToLowerInvariant() + string.Concat(parts) + ">";
         }
         else if (value.Length != 0) title += " " + Short(value.Trim());
-        var children = node.TryGetProperty("children", out var descendants)
-            ? descendants.EnumerateArray().Take(250).Select(Read).ToArray() : [];
+        var children = new List<InspectorNode>();
+        // A depth-limited host must still expand to show its light DOM children.
+        if (node.TryGetProperty("shadowRoots", out var roots) &&
+            (node.TryGetProperty("children", out _) || !node.TryGetProperty("childNodeCount", out var length) || length.GetInt32() == 0))
+            foreach (var root in roots.EnumerateArray())
+                if (root.GetProperty("shadowRootType").GetString() == "open") children.Add(Read(root));
+        if (node.TryGetProperty("children", out var descendants))
+            children.AddRange(descendants.EnumerateArray().Take(250).Select(Read));
         return new(node.GetProperty("backendNodeId").GetInt32(),
-            node.TryGetProperty("childNodeCount", out var count) ? count.GetInt32() : children.Length,
-            title, children);
+            node.TryGetProperty("childNodeCount", out var count) ? count.GetInt32() : children.Count,
+            title, children, unknownRole);
     }
 
     private static string Short(string value) => value.Length > 90 ? value[..90] + "…" : value;
@@ -275,6 +289,7 @@ internal sealed partial class InspectorView
     {
         CancelPick();
         dead = true;
+        ClearCSSOverview();
         sourceRefresh.Stop();
         Recorder.Close();
         foreach (var (receiver, handler) in subscriptions)
@@ -293,9 +308,11 @@ internal sealed partial class InspectorView
     {
         CancelPick();
         ResetSources();
+        ClearCSSOverview();
         elements.Items.Clear();
         revealed = null;
-        details.Clear();
+        detailsRevision++;
+        ResetElementDetails();
         messages.Clear();
         prompt.Clear();
         historyCursor.Reset();
@@ -314,7 +331,7 @@ internal sealed partial class InspectorView
             if (revealed is not null) elements.Items.Remove(revealed);
             var selected = revealed;
             detailsRevision++;
-            details.Clear();
+            ResetElementDetails();
             elements.Items.Clear();
             var item = ElementItem(root, document);
             elements.Items.Add(item);
@@ -336,6 +353,11 @@ internal sealed partial class InspectorView
     private TreeViewItem ElementItem(InspectorNode node, long document)
     {
         var item = new TreeViewItem { Header = node.Title, Tag = node };
+        if (node.UnknownRole)
+        {
+            item.Header = node.Title + "  ⚠ role";
+            item.ToolTip = "The role attribute names no recognized ARIA role.";
+        }
         Design.Use(item, Control.ForegroundProperty, "Ink");
         foreach (var child in node.Children) item.Items.Add(ElementItem(child, document));
         if (node.Children.Count <= 0 && node.ChildCount > 0)
@@ -346,6 +368,7 @@ internal sealed partial class InspectorView
                 if (args.OriginalSource == item) _ = LoadChildren(item, node, document);
             };
         }
+        else _ = AddAdoptedSheets(item, node, document);
         return item;
     }
 
@@ -356,10 +379,11 @@ internal sealed partial class InspectorView
         item.Items.Clear();
         try
         {
-            var result = await InspectorProtocol.Call(core, "DOM.describeNode", new { backendNodeId = node.BackendId, depth = 1 });
+            var result = await InspectorProtocol.Call(core, "DOM.describeNode", new { backendNodeId = node.BackendId, depth = 1, pierce = true });
             if (!CurrentDocument(document)) return;
             var inspected = InspectorNode.Read(result.GetProperty("node"));
             foreach (var child in inspected.Children) item.Items.Add(ElementItem(child, document));
+            _ = AddAdoptedSheets(item, inspected, document);
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error))
         {
@@ -372,15 +396,21 @@ internal sealed partial class InspectorView
     private async void ShowDetails(InspectorNode node)
     {
         if (dead || inspectedCore is not { } core) return;
-        details.Text = node.Title;
+        ResetElementDetails(node.Title);
         var document = Target.InspectorDocument;
         var revision = ++detailsRevision;
+        if (node.Title.StartsWith('<'))
+        {
+            pendingStyles = node;
+            RequestElementStyles();
+        }
         try
         {
             var response = await InspectorProtocol.Call(core, "DOM.getOuterHTML", new { backendNodeId = node.BackendId });
             if (!CurrentDocument(document) || revision != detailsRevision) return;
             var html = response.GetProperty("outerHTML").GetString() ?? "";
-            details.Text = html.Length > 16000 ? html[..16000] + "…" : html;
+            elementMarkup = html.Length > 16000 ? html[..16000] + "…" : html;
+            if (elementMode.SelectedIndex == 0) RenderElementDetails();
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
     }
@@ -392,7 +422,7 @@ internal sealed partial class InspectorView
         var revision = ++revealRevision;
         try
         {
-            var response = await InspectorProtocol.Call(core, "DOM.describeNode", new { backendNodeId, depth = 1 });
+            var response = await InspectorProtocol.Call(core, "DOM.describeNode", new { backendNodeId, depth = 2, pierce = true });
             if (!CurrentDocument(document) || !Target.CanUseInspector || revision != revealRevision) return;
             if (revealed is not null) elements.Items.Remove(revealed);
             revealed = ElementItem(InspectorNode.Read(response.GetProperty("node")), document);

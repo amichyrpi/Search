@@ -81,6 +81,12 @@ internal sealed partial class TabPage : IDisposable
         pendingRestore = tab.ScrollX != 0 || tab.ScrollY != 0;
         AttachDownloadDrops();
         control.DefaultBackgroundColor = Design.WebBackground(app.Prefs.Look);
+        control.PreviewGotKeyboardFocus += (_, args) =>
+        {
+            // A WebView left attached during a pane change can request focus
+            // after Home has opened. A click or keyboard traversal still works.
+            if (!IsPeek && this.owner.KeepsHomeKeys) args.Handled = true;
+        };
         control.GotKeyboardFocus += (_, _) => this.owner.PageFocused(this);
         control.MouseDown += (_, _) =>
         {
@@ -442,12 +448,19 @@ internal sealed partial class TabPage : IDisposable
 
     internal void FocusPage()
     {
-        if (!disposed && control.IsVisible)
-            _ = control.Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
-            {
-                if (!disposed && control.IsVisible && owner.IsActive && !owner.AddressEditorOpen && app.GlobalField == null &&
-                    (IsPeek || owner.Active == Tab)) control.Focus();
-            });
+        // The pane can still be detached at selection time. Let Loaded mount
+        // it, then wait for the composition controller to accept keyboard input.
+        if (disposed) return;
+        _ = control.Dispatcher.BeginInvoke(DispatcherPriority.Input, async () =>
+        {
+            if (!CanTakeKeys()) return;
+            if (initialization is { IsCompleted: false } starting) await starting;
+            if (CanTakeKeys()) control.Focus();
+        });
+
+        bool CanTakeKeys() => !disposed && control.IsVisible && owner.IsActive && !owner.AddressEditorOpen &&
+            app.GlobalField == null && (IsPeek || owner.Active == Tab) &&
+            Keyboard.FocusedElement is not (TextBox { IsVisible: true } or PasswordBox { IsVisible: true });
     }
 
     internal void Navigate(Uri url, bool typed = false)

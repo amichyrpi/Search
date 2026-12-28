@@ -155,8 +155,10 @@ internal static partial class SmokeTest
         var checkCorpus = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FIELD_CORPUS") == "1";
         var checkPicture = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PICTURE_MENU") == "1";
         var checkArchive = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PAGE_SAVE") == "1";
+        var checkRemoval = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PROFILE_REMOVAL") == "1";
+        var checkHomeFocus = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HOME_FOCUS") == "1";
         var checkCards = Environment.GetEnvironmentVariable("SEARCH_SMOKE_CARDS_FILL") == "1";
-        if (checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
+        if (checkRemoval || checkHomeFocus || checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
         {
             try
             {
@@ -164,6 +166,16 @@ internal static partial class SmokeTest
                 app.Prefs.Welcomed = true;
                 app.OpenWindow(show: false);
                 var checks = new List<string>();
+                if (checkRemoval)
+                {
+                    await ExerciseProfileRemoval(app, baseUrl, timeout.Token);
+                    checks.Add("profile deletion and recovery cleanup");
+                }
+                if (checkHomeFocus)
+                {
+                    await ExerciseHomeFocus(app, baseUrl, timeout.Token);
+                    checks.Add("New Tab and address field focus");
+                }
                 if (checkTransition)
                 {
                     await ExerciseFullScreenTransition(app, baseUrl, timeout.Token);

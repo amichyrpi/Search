@@ -121,6 +121,7 @@ internal sealed partial class BrowserWindow
         }
         else
         {
+            columnNav = null;
             scene.ColumnDefinitions.Add(new ColumnDefinition());
             Grid.SetColumn(page, 0);
         }
@@ -421,7 +422,7 @@ internal sealed partial class BrowserWindow
         }
         const double controlWidth = 26;
         const double controlGap = 4;
-        var navigation = MakeNav(iconHeader);
+        var navigation = MakeNav(iconHeader, column: true);
         var doors = Prefs.Toolbar ? 0 : navigation.Children.Count;
         var navWidth = doors * controlWidth + Math.Max(0, doors - 1) * controlGap;
         var puzzleWidth = !Prefs.Toolbar && ShowExtensionDoor && AddressInColumn &&
@@ -457,6 +458,8 @@ internal sealed partial class BrowserWindow
         var layout = Arrange(available);
         var (below, foldBelow, keyWidth, spreadUp, _, _) = layout;
         adjustHeader = width => Arrange(width) == layout;
+        if (columnNav != null)
+            columnNav.Place(spreadUp || below && Prefs.EvenNavigation && doors > 1, AddressMotion.Animates(Prefs));
         if (Prefs.ShowSidebarButton)
         {
             var fold = Design.Button(Symbols.Draw(Prefs.SidebarOnRight ? "sidebar.right" : "sidebar.left", size: 14), "Fold or show tabs (Ctrl+S)", FoldFromButton);
@@ -733,18 +736,89 @@ internal sealed partial class BrowserWindow
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern nint SendMessage(nint handle, int message, nint value, nint coordinates);
 
-    private StackPanel MakeNav(bool compact)
+    // Preserve button identity and the location of each glyph across the
+    // stack/grid change. Moving a row never reattaches the web controller.
+    private sealed class ColumnNavigation(Button back, Button forward, Button reload)
+    {
+        internal readonly Button Back = back, Forward = forward, Reload = reload;
+        private bool? spaced;
+        private readonly Dictionary<Button, double> previous = [];
+
+        internal void Detach()
+        {
+            previous.Clear();
+            foreach (var button in new[] { Back, Forward, Reload })
+            {
+                if (button.Parent is not Panel parent) continue;
+                if (button.ActualWidth > 0) previous[button] = button.TranslatePoint(new Point(), parent).X;
+                parent.Children.Remove(button);
+                button.ClearValue(Grid.ColumnProperty);
+                button.ClearValue(HorizontalAlignmentProperty);
+            }
+        }
+
+        internal void Place(bool spread, bool animated)
+        {
+            var move = animated && spaced.HasValue && spaced != spread;
+            spaced = spread;
+            foreach (var (button, from) in previous)
+            {
+                if (!animated) button.RenderTransform = Transform.Identity;
+                if (!move || button.Parent == null) continue;
+                button.RenderTransform = Transform.Identity;
+                button.LayoutUpdated += Placed;
+                void Placed(object? sender, EventArgs args)
+                {
+                    if (button.Parent is not Panel panel || !button.IsVisible)
+                    {
+                        button.LayoutUpdated -= Placed;
+                        return;
+                    }
+                    if (!button.IsArrangeValid || !panel.IsArrangeValid) return;
+                    button.LayoutUpdated -= Placed;
+                    var offset = from - button.TranslatePoint(new Point(), panel).X;
+                    if (Math.Abs(offset) < .5) return;
+                    var translate = new TranslateTransform();
+                    button.RenderTransform = translate;
+                    translate.BeginAnimation(TranslateTransform.XProperty,
+                        new DoubleAnimation(offset, 0, TimeSpan.FromSeconds(.42))
+                        {
+                            EasingFunction = new SpaceSpringEase(.34, .82, .42),
+                            FillBehavior = FillBehavior.Stop
+                        });
+                }
+            }
+        }
+    }
+
+    private ColumnNavigation? columnNav;
+
+    private StackPanel MakeNav(bool compact, bool column = false)
     {
         // Picking tabs redraws the sidebar without rebuilding the split toolbars.
         RefreshPaneNavigation();
         var nav = new StackPanel { Orientation = compact ? Orientation.Vertical : Orientation.Horizontal };
         var state = NavigationFor();
-        var back = Design.Button(Symbols.Draw("chevron.left", size: 14), "Back (Ctrl+[)", () => _ = StepPage(true, peek ?? ActivePage));
-        var forward = Design.Button(Symbols.Draw("chevron.right", size: 14), "Forward (Ctrl+])", () => _ = StepPage(false, peek ?? ActivePage));
-        HookHistoryButton(back, back: true);
-        HookHistoryButton(forward, back: false);
-        var reload = Design.Button(Symbols.Draw(state.Loading ? "xmark" : "arrow.clockwise", size: 14),
-            state.Loading ? "Stop loading" : "Reload (Ctrl+R)", () => PressReload());
+        if (column && (compact || Prefs.Toolbar)) columnNav = null;
+        var reuse = column ? columnNav : null;
+        reuse?.Detach();
+        var back = reuse?.Back ?? Design.Button(Symbols.Draw("chevron.left", size: 14), "Back (Ctrl+[)", () => _ = StepPage(true, peek ?? ActivePage));
+        var forward = reuse?.Forward ?? Design.Button(Symbols.Draw("chevron.right", size: 14), "Forward (Ctrl+])", () => _ = StepPage(false, peek ?? ActivePage));
+        var label = state.Loading ? "Stop loading" : "Reload (Ctrl+R)";
+        var reload = reuse?.Reload ?? Design.Button(Symbols.Draw(state.Loading ? "xmark" : "arrow.clockwise", size: 14),
+            label, () => PressReload());
+        if (reuse == null)
+        {
+            HookHistoryButton(back, back: true);
+            HookHistoryButton(forward, back: false);
+            if (column && !compact && !Prefs.Toolbar) columnNav = new(back, forward, reload);
+        }
+        else if (!Equals(reload.ToolTip, label))
+        {
+            reload.Content = Symbols.Draw(state.Loading ? "xmark" : "arrow.clockwise", size: 14);
+            reload.ToolTip = label;
+            AutomationProperties.SetName(reload, label);
+        }
         SetNavigationEnabled(back, state.Back);
         SetNavigationEnabled(forward, state.Forward);
         SetNavigationEnabled(reload, state.ReloadEnabled);

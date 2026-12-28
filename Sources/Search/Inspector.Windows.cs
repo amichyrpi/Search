@@ -151,7 +151,7 @@ internal sealed partial class BrowserWindow
     }
 }
 
-internal enum InspectorTool { Elements, Console, Sources, Network, Lighthouse, Recorder }
+internal enum InspectorTool { Elements, Console, Sources, Network, Lighthouse, Recorder, CSSOverview }
 
 internal sealed partial class InspectorView : Border
 {
@@ -172,7 +172,7 @@ internal sealed partial class InspectorView : Border
     private readonly Button clear;
     private readonly TextBox filter = new();
     private readonly TextBox prompt = new();
-    private readonly TextBox details = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 120 };
+    private readonly TextBox details = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap };
     private readonly TreeView elements = new();
     private readonly ListBox console = new();
     private readonly ObservableCollection<string> messages = [];
@@ -296,7 +296,8 @@ internal sealed partial class InspectorView : Border
         lighthouseTab = ToolTab("Lighthouse", InspectorTool.Lighthouse);
         recorderTab = ToolTab("Recorder", InspectorTool.Recorder);
         AutomationProperties.SetAutomationId(recorderTab.Child, "WebInspectorRecorderTab");
-        tabs = new ToolStrip(SelectTool, elementsTab, consoleTab, sourcesTab, networkTab, lighthouseTab, recorderTab);
+        tabs = new ToolStrip(SelectTool, elementsTab, consoleTab, sourcesTab, networkTab, lighthouseTab, recorderTab,
+            ToolTab("CSS overview", InspectorTool.CSSOverview));
 
         var close = Design.Button(Design.Icon("\uE711"), "Close Web Inspector", () => owner.CloseWebInspector());
         var dockButton = Design.Button(Design.Icon("\uE712"), "Dock Web Inspector", () => { });
@@ -332,16 +333,7 @@ internal sealed partial class InspectorView : Border
         DockPanel.SetDock(actions, Dock.Top);
         body.Children.Add(actions);
 
-        SetEntry(details, "WebInspectorNode", "Selected element markup");
-        details.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-        DockPanel.SetDock(details, Dock.Bottom);
-        elementPane.Children.Add(details);
-        StyleList(elements, "WebInspectorElements", "Elements tree");
-        elements.SelectedItemChanged += (_, e) =>
-        {
-            if (e.NewValue is TreeViewItem { Tag: InspectorNode node }) ShowDetails(node);
-        };
-        elementPane.Children.Add(elements);
+        BuildElementPane();
 
         SetEntry(prompt, "WebInspectorPrompt", "JavaScript expression");
         prompt.PreviewKeyDown += (_, args) =>
@@ -395,6 +387,7 @@ internal sealed partial class InspectorView : Border
         tools.Children.Add(networkPane);
         tools.Children.Add(auditPane);
         tools.Children.Add(Recorder);
+        tools.Children.Add(cssPane);
         body.Children.Add(tools);
         ShowTool(InspectorTool.Elements);
         UpdateLiteAvailability();
@@ -468,6 +461,8 @@ internal sealed partial class InspectorView : Border
         auditPane.Visibility = isAudit ? Visibility.Visible : Visibility.Collapsed;
         Recorder.Visibility = isRecorder ? Visibility.Visible : Visibility.Collapsed;
         if (isRecorder) Recorder.UpdateControls();
+        cssPane.Visibility = value == InspectorTool.CSSOverview ? Visibility.Visible : Visibility.Collapsed;
+        if (value == InspectorTool.CSSOverview && cssPane.Child == null) BuildCSSOverview();
         if (isNetwork) RenderNetwork();
         tabs.Select(tool);
     }
@@ -617,6 +612,7 @@ internal sealed partial class InspectorView : Border
         if (!IsVisible || dead) return;
         if (tool == InspectorTool.Console) prompt.Focus();
         else if (tool == InspectorTool.Sources) FocusSources();
+        else if (tool == InspectorTool.CSSOverview) cssCapture?.Focus();
         else if (tool == InspectorTool.Network) networkList.Focus();
         else if (tool == InspectorTool.Lighthouse) (auditPane.Child as LiteAuditPanel)?.FocusRun();
         else if (tool == InspectorTool.Recorder) Recorder.FocusSteps();
@@ -631,7 +627,7 @@ internal sealed partial class InspectorView : Border
             FindSource(find);
             return;
         }
-        if (tool == InspectorTool.Lighthouse) return;
+        if (tool is InspectorTool.Lighthouse or InspectorTool.CSSOverview) return;
         if (tool == InspectorTool.Recorder)
         {
             if (find == InspectorFind.Field) Recorder.FocusSteps();

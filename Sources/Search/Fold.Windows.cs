@@ -55,6 +55,9 @@ internal sealed partial class BrowserWindow
     private void SetupEdgeColumn()
     {
         AutomationProperties.SetAutomationId(edgeColumn, "FoldedColumn");
+        // The floating column overlaps the stage, so leaving its drop target
+        // does not necessarily mean leaving its bounds.
+        edgeColumn.PreviewDragEnter += (_, _) => ClearStageDrop();
         edgeTimer.Tick += PollFoldPointer;
         IsVisibleChanged += (_, _) => RefreshEdgeTracking();
         Closed += (_, _) => edgeTimer.Stop();
@@ -117,7 +120,9 @@ internal sealed partial class BrowserWindow
         bool beside, bool pressed, long now, Func<bool>? stillPressed = null)
     {
         if (closed) return;
-        if (keyboardReveal || SearchMenu.IsOpen)
+        // An OLE drag can leave the column for longer than the hover grace period.
+        // Keep its source and insertion markers alive until release or cancellation.
+        if (keyboardReveal || SearchMenu.IsOpen || activeTabDrag != null || activeGroupDrag != null)
         {
             leaveAt = null;
             edgeCandidate = null;

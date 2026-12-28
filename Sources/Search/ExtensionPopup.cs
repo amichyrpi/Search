@@ -29,6 +29,8 @@ public sealed partial record ExtensionEntry(string Name, string? Popup, string? 
     public bool Pinned { get; set; }
     public bool Enabled { get; set; } = true;
     public string? Version { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UnpackedSource { get; set; }
     public string? ActionTitle { get; init; }
     // Both the title and popup can change during a worker's lifetime. Keep
     // those values separate from the installed manifest and out of backups.

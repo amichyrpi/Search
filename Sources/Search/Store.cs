@@ -7,7 +7,7 @@ public sealed class Store(string directory)
 {
     public string DirectoryPath { get; } = Path.GetFullPath(directory);
     public string? ReadWarning { get; private set; }
-    private readonly HashSet<string> recoveredLibraries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> recoveredFiles = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -42,7 +42,7 @@ public sealed class Store(string directory)
             {
                 using var stream = File.OpenRead(path + ".bak");
                 var recovered = JsonSerializer.Deserialize<T>(stream, Options);
-                if (recovered is Library) recoveredLibraries.Add(path);
+                if (recovered is not null) recoveredFiles.Add(path);
                 return recovered ?? fallback();
             }
             catch (Exception error) when (error is JsonException or IOException) { }
@@ -64,6 +64,27 @@ public sealed class Store(string directory)
         }
     }
 
+    internal void PurgeRecoveryFiles(string name)
+    {
+        if (!Directory.Exists(DirectoryPath)) return;
+        var prefix = name + ".json.";
+        var cutoff = DateTime.UtcNow.AddMinutes(-1);
+        // Only clean Store.Write's temporary files for this specific record.
+        // Another process may still be writing a fresh one.
+        foreach (var file in new DirectoryInfo(DirectoryPath).EnumerateFiles("*.tmp"))
+        {
+            if (file.Name.Length != prefix.Length + 32 + 4 ||
+                !file.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+                !file.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
+                !Guid.TryParseExact(file.Name.AsSpan(prefix.Length, 32), "N", out _) ||
+                (file.Attributes & FileAttributes.ReparsePoint) != 0 || file.LastWriteTimeUtc >= cutoff) continue;
+            try { file.Delete(); }
+            // An exclusive writer can still be active after the cutoff on slow disks.
+            catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { }
+        }
+        File.Delete(Path.Combine(DirectoryPath, name + ".json.bak"));
+    }
+
     public void Write<T>(string name, T value, bool keepBackup = true)
     {
         Directory.CreateDirectory(DirectoryPath);
@@ -76,15 +97,14 @@ public sealed class Store(string directory)
                 JsonSerializer.Serialize(stream, value, Options);
                 stream.Flush(flushToDisk: true);
             }
-            if (!keepBackup)
-                File.Delete(path + ".bak");
-            // After recovering a profile, rotating its corrupt primary over the
+            if (!keepBackup) PurgeRecoveryFiles(name);
+            // After recovering a file, rotating its corrupt primary over the
             // only readable backup would make the next recovery lose history.
             if (File.Exists(path))
-                File.Replace(temp, path, keepBackup && !recoveredLibraries.Contains(path) ? path + ".bak" : null);
+                File.Replace(temp, path, keepBackup && !recoveredFiles.Contains(path) ? path + ".bak" : null);
             else
                 File.Move(temp, path);
-            recoveredLibraries.Remove(path);
+            recoveredFiles.Remove(path);
         }
         finally
         {

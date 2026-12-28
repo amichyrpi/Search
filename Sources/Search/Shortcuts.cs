@@ -204,6 +204,13 @@ internal sealed partial class BrowserWindow
             if ((peek ?? ActivePage)?.CancelPermission() == true) return true;
             if (siteChip != null) { ClearSiteSearch(); return true; }
             if (HasFloatingDownloads) { CloseDownloadsPopup(); return true; }
+            if (mods == ModifierKeys.None && address != null && !addressFloating &&
+                Active?.Url == Address.Blank && peek == null)
+            {
+                DismissOverlay(restorePageFocus: false);
+                FocusAddress(true);
+                return true;
+            }
             if (mods == ModifierKeys.None && !switchMode && !launching && peek == null && findTerm == null &&
                 !ExtensionPanelVisible && websitePanel == null && spreadSurface == null &&
                 !hiddenRevealed && browser.Selection.Count == 0 && !LittlePreview && !WebsitePopup &&
@@ -1026,6 +1033,8 @@ internal sealed partial class BrowserWindow
         SlideToSpace(direction, precise);
         if (libraryPanel == LibraryPage.Downloads) { CloseDownloadSidePanel(); ShowDownloadsSidePanel(toggle: false); }
         else if (libraryPanel is { } panel) ShowLibrary(panel);
+        else if (IsActive && !EditingChrome && spreadSurface == null && app.GlobalField == null)
+            FocusSelectedContent();
         app.Dirty();
     }
 

@@ -421,7 +421,7 @@ internal sealed partial class App : Application
         try
         {
             SaveProfileLayouts();
-            store.Write("preferences", Prefs, keepBackup: pendingProfileRemovals.Count == 0);
+            store.Write("preferences", Prefs, keepBackup: !purgeSessionBackup && pendingProfileRemovals.Count == 0);
             SaveSiteStyles();
             SaveHiddenElements();
             if (RecentlyClosedWindows.Dirty)

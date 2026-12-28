@@ -235,6 +235,8 @@ internal sealed partial class BrowserWindow
             _ = LoadOffers(box.Text, !deletingAddress);
         };
         if (!anchored) InstallHomeSites(stack, box);
+        if (!anchored && editing != null && editingPeek == null)
+            box.LostKeyboardFocus += RecoverHomeKeys;
         box.PreviewKeyDown += (_, args) =>
         {
             deletingAddress = args.Key is Key.Back or Key.Delete;
@@ -262,7 +264,7 @@ internal sealed partial class BrowserWindow
             _ = LoadOffers(initial);
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
-            if (address != box || closed) return;
+            if (address != box || closed || editing != null && editing != Active) return;
             box.Focus();
             if (box.Text != initial) return;
             if (editing != null && initial == editing.Draft && initial.Length > 0) box.CaretIndex = box.Text.Length;

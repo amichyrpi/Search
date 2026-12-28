@@ -245,20 +245,34 @@ internal sealed partial class BrowserWindow
             Design.Use(card, Border.BackgroundProperty, "Ground");
             Design.Use(card, Border.BorderBrushProperty, "Hairline");
 
-            grip.DragStarted += (_, _) => draggingWidth = owner.Prefs.SidePanelWidth;
+            (double Width, double X)? start = null;
+            double GripX() => grip.TranslatePoint(new Point(), owner.page).X;
+            grip.DragStarted += (_, _) => start = (View.Width, GripX());
             grip.DragDelta += (_, args) =>
             {
-                if (draggingWidth is not { } width) return;
-                draggingWidth = WebPanelSites.KeptWidth(width + (onLeft ? args.HorizontalChange : -args.HorizontalChange));
+                if (start is not { } from) return;
+                // The thumb moves with the panel. Several deltas can arrive before
+                // the next arrange, and a narrow window can cap the starting width.
+                var offset = GripX() + args.HorizontalChange - from.X;
+                draggingWidth = WebPanelSites.KeptWidth(from.Width + (onLeft ? offset : -offset));
                 SizeToRoom();
             };
             grip.DragCompleted += (_, args) =>
             {
-                if (!args.Canceled && draggingWidth is { } width) HoldWidth(width);
+                if (!args.Canceled && start is { } from && draggingWidth is { } width && Math.Abs(View.Width - from.Width) >= 1)
+                    HoldWidth(width);
+                start = null;
                 draggingWidth = null;
                 SizeToRoom();
             };
-            grip.MouseDoubleClick += (_, args) => { args.Handled = true; HoldWidth(WebPanelSites.DefaultWidth); };
+            grip.PreviewMouseDoubleClick += (_, args) =>
+            {
+                if (args.ChangedButton != MouseButton.Left) return;
+                args.Handled = true;
+                start = null;
+                draggingWidth = null;
+                HoldWidth(WebPanelSites.DefaultWidth);
+            };
             View.Children.Add(grip);
             View.Children.Add(card);
             owner.page.SizeChanged += PageSizeChanged;

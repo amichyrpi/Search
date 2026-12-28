@@ -1,5 +1,6 @@
 using System.Windows.Automation;
 using System.Windows.Shell;
+using System.Windows.Controls.Primitives;
 
 namespace Search.Windows;
 
@@ -316,6 +317,51 @@ internal static partial class SmokeTest
             window.ShowEdgeColumn(false);
             Check(!window.IsFloatingColumn && !VisualChildren(window).OfType<Border>().Any(item =>
                 AutomationProperties.GetAutomationId(item) == "FoldedColumn"), "Reduce animations is immediate.");
+
+            var storedWidth = p.SidePanelWidth;
+            try
+            {
+                p.SidePanelWidth = 340;
+                p.SidebarOnRight = false;
+                window.ShowWebPanel(tab);
+                foreach (var right in new[] { false, true })
+                {
+                    p.SidebarOnRight = right;
+                    window.RefreshPreferences();
+                    await Idle(window, token);
+                    var grip = VisualChildren(window).OfType<Thumb>().Single(item =>
+                        AutomationProperties.GetName(item) == "Resize website side panel");
+                    var panel = (DockPanel)grip.Parent;
+                    var width = panel.Width;
+                    void Start() => grip.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                    void Pull(double dx) => grip.RaiseEvent(new DragDeltaEventArgs(right ? dx : -dx, 0)
+                        { RoutedEvent = Thumb.DragDeltaEvent });
+                    void Finish(bool cancel) => grip.RaiseEvent(new DragCompletedEventArgs(0, 0, cancel)
+                        { RoutedEvent = Thumb.DragCompletedEvent });
+                    Start();
+                    Pull(14);
+                    Pull(30);
+                    window.UpdateLayout();
+                    Check(Math.Abs(panel.Width - width - 30) < 1 && p.SidePanelWidth == width,
+                        "Two changes before layout count the pointer once and leave the preference untouched.");
+                    Pull(8);
+                    window.UpdateLayout();
+                    Check(Math.Abs(panel.Width - width - 38) < 1 && p.SidePanelWidth == width,
+                        "The moving grip carries its initial position across layouts.");
+                    Finish(false);
+                    Check(Math.Abs(p.SidePanelWidth - width - 38) < 1, "The side panel commits its width on release.");
+                    Start();
+                    Pull(-50);
+                    Finish(true);
+                    Check(panel.Width == p.SidePanelWidth && Math.Abs(p.SidePanelWidth - width - 38) < 1,
+                        "Cancel restores the committed panel size.");
+                }
+            }
+            finally
+            {
+                window.CloseWebPanel();
+                p.SidePanelWidth = storedWidth;
+            }
         }
         finally
         {

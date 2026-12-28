@@ -60,11 +60,13 @@ internal sealed partial class BrowserWindow : Window
     internal Library Library => app.Library(browser.Space.Profile);
     internal Tab? Active => browser.Active;
     internal bool IsClosed => closed;
+    internal bool FocusContentOnLoad { get; set; }
     internal bool AllowExit => forceClose || app.IsExiting;
 
     internal BrowserWindow(App app, WindowSession session)
     {
         this.app = app;
+        FocusContentOnLoad = !app.IsTest;
         browser = new Browser(session, Prefs, app.Library);
         browser.Restore(resetPins: !session.MovingTab);
         browser.SharedPinsChanged += (profile, localSpace, returning) =>
@@ -157,11 +159,12 @@ internal sealed partial class BrowserWindow : Window
             TidyTitlesRefresh();
             sleepTimer.Start();
             if (!Transient) StartFeedRefresh();
-            if (!app.IsTest && !Welcoming && !WebsitePopup && Active?.Url == Address.Blank &&
-                browser.Space.Tabs.Count == 1 && !app.HasLaunchTarget)
+            if (FocusContentOnLoad && !Welcoming && !WebsitePopup && Active is { } opening)
                 _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
                 {
-                    if (Active?.Url == Address.Blank && IsActive) FocusAddress(true);
+                    if (closed || !IsActive || Active != opening || EditingChrome || app.GlobalField != null ||
+                        opening.Url == Address.Blank && app.HasLaunchTarget) return;
+                    FocusSelectedContent();
                 });
         };
         StateChanged += (_, _) =>
@@ -425,7 +428,11 @@ internal sealed partial class BrowserWindow : Window
             OpenedInBackground(tab);
         app.Dirty();
         if (focus)
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { if (!closed && tab == Active) FocusAddress(tab.Url == Address.Blank || Prefs.FloatingNewTab); });
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (!closed && tab == Active && !EditingChrome && spaceCreation == null)
+                    FocusAddress(tab.Url == Address.Blank || Prefs.FloatingNewTab);
+            });
         return tab;
     }
 
@@ -597,9 +604,16 @@ internal sealed partial class BrowserWindow : Window
         Draw();
         if (findTerm is not null) _ = FindText();
         app.Dirty();
-        if (focus && (peek ?? ActivePage) is { } target) target.FocusPage();
-        else if (focus && CurrentMarkdown is { IsEditing: true } document) document.FocusEditor();
-        else if (focus && tab.Url == Address.Blank) FocusAddress(true);
+        if (focus) FocusSelectedContent();
+    }
+
+    private void FocusSelectedContent()
+    {
+        // An existing WebView may have navigated to about:blank. Only the
+        // native Home surface should open a new-tab editor.
+        if ((peek ?? ActivePage) is { } target) target.FocusPage();
+        else if (CurrentMarkdown is { IsEditing: true } document) document.FocusEditor();
+        else if (Active?.Url == Address.Blank) FocusAddress(true);
     }
 
     internal void PageFocused(TabPage target)

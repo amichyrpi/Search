@@ -151,6 +151,58 @@ internal static partial class SmokeTest
             await Until(() => Element<TextBox>("WebInspectorNode")?.Text.Contains("inspector-target") == true,
                 "Inspect Element did not reveal the DOM node at the page location.");
 
+            ClickInspectorTab(inspector, "CSS overview");
+            async Task CaptureOverview()
+            {
+                var capture = Element<Button>("OverviewCapture")!;
+                capture.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => capture.IsEnabled && Element<ListBox>("OverviewRows")?.Items.Count > 0,
+                    "CSS overview did not capture the page.");
+            }
+            await CaptureOverview();
+            var sections = Element<ListBox>("OverviewGroups")!;
+            var rows = Element<ListBox>("OverviewRows")!;
+            int SelectorCount(string category) => int.Parse(rows.Items.Cast<object>().Select(item => item.ToString()!)
+                .Single(title => title.StartsWith(category + " selectors ", StringComparison.Ordinal)).Split(' ')[^1]);
+            string[] categories = ["Type", "Class", "Attribute", "Universal", "Non-simple", "ID"];
+            var originalSelectors = categories.ToDictionary(category => category, SelectorCount);
+            await firstPage.Execute("""
+                (() => {
+                    const sheet = document.createElement('style');
+                    sheet.id = 'overview-fixture';
+                    sheet.textContent = 'main > span.probe[data-name="a,b"]:is(div,.inside), * { --marker: 1 } @media (min-width: 1px) { #contrast-probe { color: #777; background: #888; font: 16px Arial; left: 31px; border: 2px solid #123456 } }';
+                    document.head.append(sheet);
+                    document.body.insertAdjacentHTML('beforeend', '<span id="contrast-probe">CSS capture</span>');
+                })()
+                """);
+            await CaptureOverview();
+            void SelectOverview(string section, string expected)
+            {
+                sections.SelectedItem = section;
+                var match = rows.Items.Cast<object>().FirstOrDefault(row => row.ToString()!.Contains(expected, StringComparison.OrdinalIgnoreCase));
+                Check(match != null, $"Missing {expected} in {section}: {string.Join(", ", rows.Items.Cast<object>().Take(6))}");
+                rows.SelectedItem = match;
+            }
+            SelectOverview("Overview summary", "Style rules");
+            foreach (var category in categories)
+                Check(SelectorCount(category) == originalSelectors[category] + 1,
+                    $"The fixture adds exactly one {category} selector across three selector compounds.");
+            SelectOverview("Colors", "#123456");
+            Check(Element<ListBox>("OverviewNodes")?.Items.Count == 1, "Four equal border colors count once per element.");
+            SelectOverview("Font info", "Arial");
+            SelectOverview("Unused declarations", "left: 31px");
+            SelectOverview("Media queries", "min-width");
+            SelectOverview("Contrast issues", "#777777 on #888888");
+            Element<ListBox>("OverviewNodes")!.SelectedIndex = 0;
+            await Until(() => Element<TextBox>("WebInspectorNode")?.Text.Contains("contrast-probe") == true,
+                "The contrast issue did not reveal the original span in Elements.");
+            ClickInspectorTab(inspector, "CSS overview");
+            VisualChildren(inspector).OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Clear CSS overview")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(rows.Items.Count == 0, "Clear releases the previous capture.");
+            await firstPage.Execute("document.getElementById('overview-fixture').remove();document.getElementById('contrast-probe').remove()");
+            ClickInspectorTab(inspector, "Elements");
+
             var dock = VisualChildren(inspector).OfType<Button>().Single(button =>
                 AutomationProperties.GetName(button) == "Dock Web Inspector");
             var menuOpened = false;
@@ -261,6 +313,8 @@ internal static partial class SmokeTest
             await Until(() => !inspector.PickingElement && Element<TextBox>("WebInspectorNode")?.Text.Contains("picker-target") == true,
                 "Clicking the page did not reveal the picked element and end picking.");
 
+            await ExerciseInspectorElements(inspector, firstPage, token);
+
             var second = window.OpenTab(origin + "/inspector-second");
             var secondPage = window.GetPage(second);
             await WaitFor(secondPage, "/inspector-second", token);
@@ -286,12 +340,21 @@ internal static partial class SmokeTest
             for (var round = 0; round < 2; round++)
             {
                 window.Select(first);
+                await Idle(window, token);
+                Check(window.Active == first && window.GetPage(first) == firstPage && !firstPage.WebInspectorOpen,
+                    "Returning to the page keeps the existing browser surface after the dock closes.");
                 Check(window.RunShortcut(Key.T, ModifierKeys.Control), "Ctrl+T opens a new tab after closing the inspector.");
                 await Until(() => window.Active?.Url == Address.Blank && AddressHasFocus(),
                     "The new tab's editor did not receive focus after using Developer Tools.");
+                await Idle(window, token);
+                Check(Keyboard.FocusedElement == Element<TextBox>("AddressEditor") && AddressHasFocus(),
+                    "The live address field retains keyboard focus as the new tab settles.");
                 Keyboard.ClearFocus();
                 Check(window.RunShortcut(Key.L, ModifierKeys.Control), "Ctrl+L opens the address editor.");
                 await Until(AddressHasFocus, "Ctrl+L did not give focus back to the new tab's address editor.");
+                await Idle(window, token);
+                Check(Keyboard.FocusedElement == Element<TextBox>("AddressEditor") && AddressHasFocus(),
+                    "Ctrl+L leaves focus on the mounted address editor after layout.");
             }
             prefs.EnableDeveloperTools = false;
             app.PreferencesChanged();

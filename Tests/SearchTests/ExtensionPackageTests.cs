@@ -45,6 +45,16 @@ public sealed class ExtensionPackageTests
         var container = Join("Cr24"u8.ToArray(), LittleEndian(3), LittleEndian(header.Length), header, payload);
 
         var package = ChromeExtensionPackage.Verify(container, id);
+        Assert.Throws<InvalidDataException>(() => ChromeExtensionPackage.Verify(container, Id));
+        using var other = RSA.Create(2048);
+        var otherProof = Join(Field(1, other.ExportSubjectPublicKeyInfo()),
+            Field(2, other.SignData(message, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)));
+        var otherHeader = Join(Field(2, otherProof), Field(10000, signed));
+        var wrongSigner = Join("Cr24"u8.ToArray(), LittleEndian(3), LittleEndian(otherHeader.Length), otherHeader, payload);
+        Assert.Throws<InvalidDataException>(() => ChromeExtensionPackage.Verify(wrongSigner, id));
+        container[^1] ^= 1;
+        Assert.Throws<InvalidDataException>(() => ChromeExtensionPackage.Verify(container, id));
+        Array.Clear(container);
         var path = Path.Combine(Path.GetTempPath(), "search-extension-test-" + Guid.NewGuid().ToString("N"));
         var folder = package.Unpack(path);
         try
@@ -58,9 +68,19 @@ public sealed class ExtensionPackageTests
             Directory.Delete(path);
         }
 
-        Assert.Throws<InvalidDataException>(() => ChromeExtensionPackage.Verify(container, Id));
-        container[^1] ^= 1;
-        Assert.Throws<InvalidDataException>(() => ChromeExtensionPackage.Verify(container, id));
+    }
+
+    [Fact]
+    public void Crx3RejectsLengthsBeyondTheRemainingSignedHeaderWithoutOverflow()
+    {
+        foreach (var size in new[] { Varint(4000), Varint(uint.MaxValue),
+                     new byte[] { 255, 255, 255, 255, 255, 255, 255, 255, 127 }, new byte[] { 128 } })
+        {
+            var header = Join(Varint(10000 << 3 | 2), size, [1, 2, 3]);
+            // Include a payload so the envelope passes and the inner length is actually read.
+            var container = Join("Cr24"u8.ToArray(), LittleEndian(3), LittleEndian(header.Length), header, [80, 75, 3, 4]);
+            Assert.Throws<InvalidDataException>(() => ChromeExtensionPackage.Verify(container, Id));
+        }
     }
 
     private static byte[] Field(uint field, byte[] payload) => Join(Varint((field << 3) | 2), Varint((uint)payload.Length), payload);

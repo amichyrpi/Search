@@ -33,6 +33,9 @@ internal static partial class SmokeTest
                 await RowDrop(enabled: true, SplitSide.Right, settle: true);
                 if (layout == TabLayout.Sidebar)
                 {
+                    await CarryInColumn(pair: false, folded: false);
+                    await CarryInColumn(pair: true, folded: false);
+                    await CarryInColumn(pair: false, folded: true);
                     await ExerciseSidebarSplitDrag(app, space => Present(space, width: 1300), token);
                     await RowDrop(enabled: true, SplitSide.Left, settle: true);
                     await RowDrop(enabled: true, SplitSide.Right, settle: false);
@@ -50,6 +53,74 @@ internal static partial class SmokeTest
         {
             (prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.HideSidebarUntilHover,
                 prefs.MirrorsTabs, prefs.SplitsOnDrop, prefs.TabsOutPinless, prefs.Welcomed) = saved;
+        }
+
+        async Task CarryInColumn(bool pair, bool folded)
+        {
+            prefs.HideSidebarUntilHover = folded;
+            prefs.SplitsOnDrop = true;
+            var rows = Enumerable.Range(0, 10).Select(i => new Tab { Name = $"Carried row {i}" }).ToArray();
+            var space = new Workspace { Tabs = [.. rows], ActiveId = rows[0].Id };
+            if (pair) space.Splits.Add([rows[2].Id, rows[3].Id]);
+            var window = Present(space);
+            try
+            {
+                await Idle(window, token);
+                if (folded)
+                {
+                    window.ShowEdgeColumn(true);
+                    await Idle(window, token);
+                    Check(window.IsFloatingColumn, "The hovering column covers the page.");
+                }
+                var moving = rows[2];
+                var destination = pair ? 4 : rows.Length - 1;
+                var source = TabRow(window, moving);
+                var target = TabRow(window, rows[destination]);
+                var first = DragPoint(source, .3, .5);
+                var last = DragPoint(target, .3, .84);
+                Drag(window, moving, route =>
+                {
+                    if (folded)
+                    {
+                        route.Over(window, window.DragStagePoint(.95, .5));
+                        SettleTabDrag();
+                        Check(window.ZonePreview.Edge == SplitEdge.Right, "A floating column leaves the uncovered page available to split.");
+                        foreach (var now in new[] { 0, 1000 })
+                            window.UpdateFoldPointer(new Point(), 900, 2, true, false, true, now).GetAwaiter().GetResult();
+                        Check(window.IsFloatingColumn, "The column survives a drag past its normal dismissal delay.");
+                    }
+                    var steps = pair ? 6 : 60;
+                    for (int step = 1; step <= steps; step++)
+                    {
+                        route.Over(window, new ScreenPoint(last.X, first.Y + (last.Y - first.Y) * step / steps));
+                        Check(space.Tabs.SequenceEqual(rows) && TabRow(window, moving) == source &&
+                            TabRow(window, rows[destination]) == target && window.Active == rows[0],
+                            "Row drag feedback keeps the original tab order, selection and live controls.");
+                    }
+                    SettleTabDrag();
+                    Check(BrowserWindow.DragInsertionOn(target) == true && window.ZonePreview.Edge == null,
+                        $"Column marker over page (pair={pair}, folded={folded}, mark={BrowserWindow.DragInsertionOn(target)}, edge={window.ZonePreview.Edge}, pos={last}, bounds={window.ActualHeight}).");
+                    route.Release();
+                });
+                var end = pair ? 4 : 3;
+                var expected = rows[..2].Concat(rows[end..(destination + 1)]).Concat(rows[2..end]).Concat(rows[(destination + 1)..]);
+                Check(space.Tabs.SequenceEqual(expected) && (pair
+                        ? space.Splits.Single().SequenceEqual(new[] { rows[2].Id, rows[3].Id })
+                        : space.Splits.Count == 0),
+                    "Release commits one reorder with the carried row intact and no incidental split.");
+                if (folded)
+                {
+                    await window.UpdateFoldPointer(new Point(), 900, 2, true, false, false, 2000);
+                    await window.UpdateFoldPointer(new Point(), 900, 2, true, false, false, 3000);
+                    await Idle(window, token);
+                    Check(!window.IsFloatingColumn, "The column can fold again once the drag ends.");
+                }
+            }
+            finally
+            {
+                window.CloseRequested();
+                prefs.HideSidebarUntilHover = false;
+            }
         }
 
         async Task GroupBands()

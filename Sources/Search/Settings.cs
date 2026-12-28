@@ -2090,10 +2090,12 @@ internal sealed partial class WpfSettings : UserControl
                 if (!Confirm($"Remove {extension.Name}?") || !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
                 var id = extension.Id;
                 await extension.RemoveAsync();
+                var copied = library.ExtensionPages.GetValueOrDefault(id)?.UnpackedSource != null;
                 library.ForgetExtension(id);
                 if (library.ExtensionFolders.Remove(id, out var folder))
                 {
-                    ChromeExtensionPackage.RemoveInstall(ExtensionsDirectory, folder);
+                    if (copied) await app.RemoveUnpackedCopy(id, folder);
+                    else ChromeExtensionPackage.RemoveInstall(ExtensionsDirectory, folder);
                     app.Dirty();
                 }
             }
@@ -2115,25 +2117,19 @@ internal sealed partial class WpfSettings : UserControl
     {
         if (!browser.ExtensionsAvailable) return;
         var library = browser.CurrentExtensions;
+        var section = current;
         using var dialog = new Forms.FolderBrowserDialog { Description = "Choose the extension folder containing manifest.json" };
         if (dialog.ShowDialog() != Forms.DialogResult.OK) return;
         if (!File.Exists(Path.Combine(dialog.SelectedPath, "manifest.json")))
         { message.Text = "Choose a folder containing manifest.json."; return; }
         try
         {
-            var manifest = ExtensionStore.ReadManifest(dialog.SelectedPath);
-            if (!Confirm("Load this extension? Its requested permissions can grant it access to pages and data in this profile.")) return;
-            if (!browser.ExtensionsAvailable || browser.CurrentExtensions != library ||
-                await browser.BrowserProfile() is not { IsInPrivateModeEnabled: false } profile ||
-                !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
-            if (manifest != ExtensionStore.ReadManifest(dialog.SelectedPath))
-                throw new InvalidDataException("The extension manifest changed during review. Review it again before installing.");
-            var extension = await profile.AddBrowserExtensionAsync(dialog.SelectedPath);
-            app.RegisterExtension(library, extension, dialog.SelectedPath);
-            message.Text = extension.Name + " installed.";
-            Render();
+            bool Current() => IsVisible && browser.CurrentExtensions == library && current == section;
+            if (await browser.InstallUnpacked(dialog.SelectedPath, Current, Confirm, text => message.Text = text) && Current())
+                Render();
         }
         catch (Exception error) when (error is InvalidOperationException or COMException or InvalidDataException or
-            IOException or UnauthorizedAccessException or JsonException) { message.Text = error.Message; }
+            IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
+        { message.Text = error.Message; }
     }
 }

@@ -51,6 +51,9 @@ public sealed partial class ChromeExtensionPackage
             throw InvalidPackage();
         var headerSize = BinaryPrimitives.ReadUInt32LittleEndian(container.AsSpan(8, 4));
         if (headerSize > 1024 * 1024 || headerSize >= container.Length - 12) throw InvalidPackage();
+        // The package may wait for review. Keep the bytes being verified
+        // independent of the caller's mutable download buffer.
+        container = (byte[])container.Clone();
         var header = ParseFields(container.AsMemory(12, (int)headerSize));
         var payload = container.AsMemory(12 + (int)headerSize);
         var signed = RequiredField(header, 10000);
