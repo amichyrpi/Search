@@ -67,7 +67,7 @@ internal sealed partial class InspectorView
     private bool? temporaryClassicFlameWheel;
     private bool ClassicFlameWheel => temporaryClassicFlameWheel ?? Target.UsesClassicFlameWheel;
 
-    private UIElement FlameChartPreferences()
+    private StackPanel FlameChartPreferences()
     {
         var label = "Flamechart mouse wheel action";
         var options = new ComboBox

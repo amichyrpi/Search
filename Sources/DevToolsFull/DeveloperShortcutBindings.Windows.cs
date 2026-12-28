@@ -6,6 +6,14 @@ namespace Search.Windows;
 internal sealed partial class TabPage
 {
     internal DeveloperShortcutBindings? SavedInspectorKeys => app.Prefs.InspectorShortcuts;
+    internal bool SavedInspectorNumberKeys => app.Prefs.InspectorNumberKeysSwitchPanels;
+
+    internal void RememberInspectorNumberKeys(bool enabled)
+    {
+        if (Tab.Private) return;
+        app.Prefs.InspectorNumberKeysSwitchPanels = enabled;
+        app.Dirty();
+    }
 
     internal void RememberInspectorKeys(DeveloperShortcutBindings value)
     {
@@ -19,6 +27,9 @@ internal sealed partial class InspectorView
 {
     private static readonly DeveloperShortcutBindings defaultBindings = new();
     private DeveloperShortcutBindings? temporaryBindings;
+    private const string NumberKeysLabel = "Ctrl + 1–9 shortcut to switch panels";
+    private bool? temporaryNumberKeys;
+    private bool NumberKeysSwitchPanels => temporaryNumberKeys ?? Target.SavedInspectorNumberKeys;
     private DeveloperShortcutBindings Bindings => temporaryBindings ?? Target.SavedInspectorKeys ?? defaultBindings;
     private readonly DockPanel shortcutSettings = new() { Visibility = Visibility.Collapsed };
     private readonly ComboBox shortcutPreset = new();
@@ -44,7 +55,7 @@ internal sealed partial class InspectorView
         heading.Children.Add(Design.Text("Settings", "Ink", 15));
         shortcutSettings.Children.Add(heading);
         var list = new StackPanel { Margin = new Thickness(10, 0, 10, 8), MaxWidth = 680 };
-        var preferences = FlameChartPreferences();
+        var preferences = BuildInspectorPreferences();
         var content = new ScrollViewer
         {
             Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -143,6 +154,40 @@ internal sealed partial class InspectorView
             recordingKey = null;
             RefreshShortcutSettings();
         };
+    }
+
+    private StackPanel BuildInspectorPreferences()
+    {
+        var numberKeys = Design.Tick("Enable " + NumberKeysLabel, NumberKeysSwitchPanels);
+        AutomationProperties.SetAutomationId(numberKeys, "WebInspectorNumberKeysSwitchPanels");
+        numberKeys.IsVisibleChanged += (_, _) =>
+        {
+            if (numberKeys.IsVisible) numberKeys.IsChecked = NumberKeysSwitchPanels;
+        };
+        numberKeys.Click += (_, _) => SetPanelNumberKeys(numberKeys.IsChecked == true);
+        var flame = FlameChartPreferences();
+        flame.Margin = new Thickness(0, 14, 0, 0);
+        return new StackPanel
+        {
+            Margin = new Thickness(10, 4, 10, 8),
+            Children = { Design.Text("Global", "Ink", 15), numberKeys, flame }
+        };
+    }
+
+    private void SetPanelNumberKeys(bool enabled)
+    {
+        if (Target.Tab.Private) temporaryNumberKeys = enabled;
+        else Target.RememberInspectorNumberKeys(enabled);
+    }
+
+    private bool TryNumberedInspectorPanel(Key key, ModifierKeys modifiers)
+    {
+        if (!NumberKeysSwitchPanels || modifiers != ModifierKeys.Control || key is < Key.D1 or > Key.D9)
+            return false;
+        var panel = tabs.Children.OfType<Border>().Where(tab => tab.Visibility != Visibility.Collapsed)
+            .ElementAtOrDefault(key - Key.D1);
+        if (panel?.Tag is InspectorTool tool) SelectTool(tool);
+        return true;
     }
 
     private void OpenShortcutSettings()

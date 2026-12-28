@@ -2830,7 +2830,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourcesSearch.swift": [
       "Partial",
-      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs cover grouped multi-file search, case and regex modes, UTF-16 ranges, truncated results and docked search and stepping shortcuts. Full workspace and key coverage remain."
+      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs cover grouped multi-file search, case and regex modes, UTF-16 ranges, truncated results and docked search and stepping shortcuts. Inspector.WindowsTests.cs verifies opt-in Ctrl+1–9 with a reordered strip and dock focus. Full workspace and key coverage remain."
     ],
     "Sources/DevToolsFull/DeveloperToolsKeys.swift": [
       "Partial",
@@ -3406,7 +3406,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSettingsView.swift": [
       "Partial",
-      "DeveloperShortcutBindings.Windows.cs supports live shortcut capture, presets, conflict handling and reset. Its Preferences section offers the two flame chart wheel modes. Inspector.Windows.cs exposes docking, theme and contrast. The remaining preference sections and underlying controls need separate coverage."
+      "DeveloperShortcutBindings.Windows.cs supports live shortcut capture, presets, conflict handling and reset. Its Preferences section offers the two flame chart wheel modes and the numbered panel shortcut. Inspector.Windows.cs exposes docking, theme and contrast. The remaining preference sections and underlying controls need separate coverage."
     ],
     "Sources/DevToolsFull/DeveloperControls.swift": [
       "Partial",

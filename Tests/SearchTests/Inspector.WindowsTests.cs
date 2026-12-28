@@ -610,11 +610,12 @@ internal static partial class SmokeTest
     private static async Task ExerciseFlameChartWheel(App app, InspectorView inspector, BrowserWindow window,
         CancellationToken token)
     {
-        var saved = app.Prefs.InspectorFlameChartNavigation;
+        var saved = (app.Prefs.InspectorFlameChartNavigation, app.Prefs.InspectorNumberKeysSwitchPanels);
         var path = Path.Combine(app.DataPath, "performance-wheel-fixture.json");
         try
         {
             app.Prefs.InspectorFlameChartNavigation = "modern";
+            app.Prefs.InspectorNumberKeysSwitchPanels = false;
             var calls = Enumerable.Range(0, 28).Select(depth =>
                 new DeveloperPerformanceEvent("JavaScriptFrame", $"frame {depth}", depth, 200 - depth * 2, Depth: depth));
             var recording = new DeveloperPerformanceProfile(calls, 200, "Wheel navigation");
@@ -637,10 +638,16 @@ internal static partial class SmokeTest
             var packed = (nint)((uint)(ushort)(short)position.X | (uint)(ushort)(short)position.Y << 16);
             SendMessage(host.Handle, 0x020E, 120 << 16, packed);
             Check(AutomationProperties.GetHelpText(chart) != zoomed, "A native horizontal wheel message pans the time range.");
+            Check(!inspector.TryInspectorKey(Key.D1, ModifierKeys.Control), "Numbered panel selection is off by default.");
             Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "F1 opens DevTools settings.");
             var mode = await OpenFlameChartPreferences(inspector, window, token);
             Check(mode.SelectedIndex == 0, "The default wheel mode is Modern.");
             mode.SelectedIndex = 1;
+            var numbers = VisualChildren(inspector).OfType<CheckBox>().Single(box =>
+                AutomationProperties.GetAutomationId(box) == "WebInspectorNumberKeysSwitchPanels");
+            numbers.IsChecked = true;
+            numbers.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(app.Prefs.InspectorNumberKeysSwitchPanels, "The numbered shortcut choice is saved.");
             Check(app.Prefs.InspectorFlameChartNavigation == "classic", "Changing to Classic updates the saved preference.");
             Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Escape returns to the timeline.");
             await Idle(window, token);
@@ -650,11 +657,17 @@ internal static partial class SmokeTest
             var offset = chart.RowsOffset;
             Check(inspector.NavigateFlameChart(chart.ActualWidth / 2, 0, -120, ModifierKeys.Shift) &&
                 chart.RowsOffset > offset, "Classic Shift+wheel scrolls the call rows.");
+            inspector.ShowTool(InspectorTool.Console);
+            inspector.FocusTool();
+            await Idle(window, token);
+            Check(window.RunShortcut(Key.D3, ModifierKeys.Control) &&
+                inspector.SelectedTool == InspectorTool.Performance && inspector.ToolOrder[2] == InspectorTool.Performance,
+                "Ctrl+3 selects the Performance panel at its reordered position while DevTools has focus.");
             chart.MaxHeight = double.PositiveInfinity;
         }
         finally
         {
-            app.Prefs.InspectorFlameChartNavigation = saved;
+            (app.Prefs.InspectorFlameChartNavigation, app.Prefs.InspectorNumberKeysSwitchPanels) = saved;
             File.Delete(path);
             inspector.ShowTool(InspectorTool.Console);
             inspector.FocusTool();

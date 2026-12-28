@@ -7,6 +7,9 @@ public sealed partial class Preferences
     [JsonPropertyName("developerTools.shortcuts")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DeveloperShortcutBindings? InspectorShortcuts { get; set; }
+
+    [JsonPropertyName("developerTools.numberKeysSwitchPanels")]
+    public bool InspectorNumberKeysSwitchPanels { get; set; }
 }
 
 public enum DeveloperShortcutPreset { DevTools, VisualStudioCode }
