@@ -358,6 +358,7 @@ internal static partial class SmokeTest
             {
                 timeout.CancelAfter(TimeSpan.FromMinutes(3));
                 app.Prefs.Welcomed = true;
+                await ExerciseMotionSettings(app, timeout.Token);
                 await ExerciseBlankReturn(app, baseUrl, timeout.Token);
                 await ExerciseTabRename(app, baseUrl, timeout.Token);
                 await ExerciseSpaceButtons(app, timeout.Token);
@@ -383,6 +384,62 @@ internal static partial class SmokeTest
                 await ExerciseSpaceMoves(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
                     "PASS tab and split moves, live WebView reuse, separate sign-ins, session restore data, and site routing across profiles.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_PLAYER") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExercisePlayerRows(app, baseUrl, timeout.Token);
+                await ExerciseOneWindow(app, baseUrl, timeout.Token);
+                await ExerciseVideoKeys(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS player rows, single window and media keys.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_FLOAT") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseFloatingVideo(app, baseUrl, timeout.Token);
+                await ExerciseFloatControls(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS floating video and controls.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_LITTLE") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                var host = app.OpenWindow(new WindowSession());
+                await ExerciseLittleWindows(host, app, baseUrl, timeout.Token);
+                await ExerciseLittleWindowInteractions(host, app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS Little windows and interactions.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DUSK") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                var host = app.OpenWindow(new WindowSession());
+                await ExercisePageDialogs(app, baseUrl, timeout.Token);
+                await ExerciseDusk(app, baseUrl, timeout.Token);
+                await ExerciseTabEditAside(host, app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS Dusk, peek, editor overrides and tab address edits.");
                 app.Shutdown();
             }
             finally { timeout.Cancel(); }
@@ -696,6 +753,7 @@ internal static partial class SmokeTest
             await ExerciseSplitStageFrame(app, timeout.Token);
             await ExerciseSplitResize(app, baseUrl, timeout.Token);
             await ExerciseTabSleep(app, baseUrl, timeout.Token);
+            await ExercisePageDialogs(app, baseUrl, timeout.Token);
             await ExerciseDusk(app, baseUrl, timeout.Token);
             await ExerciseImageBackdrop(app, baseUrl, timeout.Token);
             await ExerciseReader(app, baseUrl, timeout.Token);
@@ -872,6 +930,7 @@ internal static partial class SmokeTest
             await ExerciseRoutingVisuals(window, app, baseUrl, timeout.Token);
             await ExerciseFloatingAddress(window, app, timeout.Token);
             await ExerciseAddressLineLaunch(window, app, baseUrl, timeout.Token);
+            await ExerciseTabEditAside(window, app, baseUrl, timeout.Token);
             ExerciseAddressPasteMenu();
             ExerciseAddressDragOut();
             await ExerciseStartTabPaste(app, baseUrl, timeout.Token);

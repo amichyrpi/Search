@@ -15,7 +15,10 @@ internal sealed class DesktopGlass : IDisposable
     private nint layer;
     private Compositor? compositor;
     private DesktopWindowTarget? target;
-    private SpriteVisual? visual;
+    private global::Windows.UI.Composition.ContainerVisual? sheet;
+    private readonly List<SpriteVisual> panes = [];
+    internal Rect? Hole { get; private set; }
+    private Size client;
     private CompositionEffectBrush? effect;
     private CompositionBackdropBrush? background;
     private bool placing;
@@ -61,10 +64,17 @@ internal sealed class DesktopGlass : IDisposable
         effect = factory.CreateBrush();
         background = compositor.CreateBackdropBrush();
         effect.SetSourceParameter(DesktopBlur.Input, background);
-        visual = compositor.CreateSpriteVisual();
-        visual.RelativeSizeAdjustment = new(1, 1);
-        visual.Brush = effect;
-        target.Root = visual;
+        sheet = compositor.CreateContainerVisual();
+        sheet.RelativeSizeAdjustment = new(1, 1);
+        for (var i = 0; i < 4; i++)
+        {
+            var pane = compositor.CreateSpriteVisual();
+            pane.Brush = effect;
+            panes.Add(pane);
+            sheet.Children.InsertAtTop(pane);
+        }
+        panes[0].RelativeSizeAdjustment = new(1, 1);
+        target.Root = sheet;
     }
 
     internal void Place(bool square)
@@ -82,11 +92,57 @@ internal sealed class DesktopGlass : IDisposable
 
             // ClientToScreen maps the first POINT only. Right/Bottom retain
             // the client width and height, excluding the maximized resize frame.
+            var size = new Size(rect.Right, rect.Bottom);
+            if (size != client)
+            {
+                Whole();
+                client = size;
+            }
             UpdateCorners(square);
             const uint noActivate = 0x10, show = 0x40, noOwnerZOrder = 0x200;
             SetWindowPos(layer, window, rect.Left, rect.Top, rect.Right, rect.Bottom, noActivate | show | noOwnerZOrder);
         }
         finally { placing = false; }
+    }
+
+    // A single, relatively sized visual follows the HWND during a resize.
+    // Once still, four non-overlapping strips avoid sampling the desktop
+    // under opaque web content. Coordinates on this target are device pixels.
+    internal void Whole()
+    {
+        if (Hole == null) return;
+        Hole = null;
+        foreach (var pane in panes)
+        {
+            pane.Size = default;
+            pane.Offset = default;
+        }
+        panes[0].RelativeSizeAdjustment = new(1, 1);
+    }
+
+    internal void Cut(Rect screen, double scale)
+    {
+        if (layer == 0 || !GetClientRect(window, out var rect) || !ClientToScreen(window, ref rect)) return;
+        screen.Offset(-rect.Left, -rect.Top);
+        screen.Inflate(-16 * scale, -16 * scale);
+        screen.Intersect(new Rect(client));
+        if (screen.Width <= 40 * scale || screen.Height <= 40 * scale) return;
+        var left = Math.Ceiling(screen.Left);
+        var right = Math.Floor(screen.Right);
+        var top = Math.Ceiling(screen.Top);
+        var bottom = Math.Floor(screen.Bottom);
+        Hole = new Rect(left, top, right - left, bottom - top);
+        panes[0].RelativeSizeAdjustment = default;
+        PlacePane(0, 0, 0, client.Width, top);
+        PlacePane(1, 0, bottom, client.Width, client.Height - bottom);
+        PlacePane(2, 0, top, left, bottom - top);
+        PlacePane(3, right, top, client.Width - right, bottom - top);
+
+        void PlacePane(int index, double x, double y, double width, double height)
+        {
+            panes[index].Offset = new((float)x, (float)y, 0);
+            panes[index].Size = new((float)width, (float)height);
+        }
     }
 
     private int lastCorners;
@@ -109,7 +165,9 @@ internal sealed class DesktopGlass : IDisposable
         layer = 0;
         DestroyWindow(handle);
         target?.Dispose();
-        visual?.Dispose();
+        foreach (var pane in panes) pane.Dispose();
+        panes.Clear();
+        sheet?.Dispose();
         effect?.Dispose();
         background?.Dispose();
         compositor?.Dispose();

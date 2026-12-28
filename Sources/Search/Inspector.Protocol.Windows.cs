@@ -13,6 +13,25 @@ internal sealed partial class TabPage
         Source is { Scheme: "http" or "https" or "file" };
 
     internal bool CanUseInspector => owner.CanInspectPage(this);
+    internal string[] InspectorWatches => DeveloperDebugger.LoadWatches(app.Prefs, Tab.Private);
+    internal bool GroupSourcesByAuthored
+    {
+        get => app.Prefs.GroupSourcesByAuthored;
+        set
+        {
+            if (Tab.Private) return;
+            app.Prefs.GroupSourcesByAuthored = value;
+            app.Dirty();
+        }
+    }
+
+    internal void RememberInspectorWatches(IEnumerable<string> expressions)
+    {
+        if (Tab.Private) return;
+        app.Prefs.InspectorWatches = expressions.ToArray();
+        app.Dirty();
+    }
+
     internal void RememberInspectorDock(InspectorDock placement, double? extent = null)
     {
         if (Tab.Private) return;
@@ -288,6 +307,7 @@ internal sealed partial class InspectorView
     internal void CloseProtocol()
     {
         CancelPick();
+        CloseDebugger();
         dead = true;
         ClearCSSOverview();
         sourceRefresh.Stop();

@@ -11,6 +11,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="LiquidTab.ps" LogicalName="LiquidTab.ps" />
     <Compile Include="AgentBanner.cs;AgentControl.Windows.cs;PasswordProof.Windows.cs;SavedPasswords.Windows.cs;TypedPassword.cs;Passwords.cs;LoginOffer.Windows.cs;Cards.cs;CardsUI.cs;MessageCodeTarget.Windows.cs" />
     <Compile Include="SharedSignIns.Windows.cs;SharedSignInsSettings.cs;SessionCookies.cs;SiteDataReload.cs" />
     <Compile Include="Spaces.cs;Pins.cs;FolderPeek.cs;PinPreview.cs;SideIcons.cs;PinFolderViews.cs" />
@@ -24,7 +25,7 @@
     <Compile Include="SpaceSwipe.cs" />
     <Compile Include="BlockedPopups.Views.cs" />
     <Compile Include="WebsitePopup.cs" />
-    <Compile Include="Browser.Capture.cs" />
+    <Compile Include="Browser.Capture.cs;PageDialogs.Windows.cs" />
     <Compile Include="CaptureChoices.cs;SiteCard.cs" />
     <Compile Include="ExtensionsUI.cs;SidePanel.cs" />
     <Compile Include="Browser.TabCommands.cs;Browser.TabHistory.Windows.cs;Sharing.cs" />
@@ -51,6 +52,8 @@
     <Compile Include="../DevToolsFull/DeveloperColorContrast.Windows.cs;../DevToolsFull/DeveloperStyleChains.Windows.cs" />
     <EmbeddedResource Include="../DevToolsFull/DeveloperCSSOverview.js" LogicalName="Search.Windows.Assets.DeveloperCSSOverview.js" />
     <Compile Include="../DevToolsFull/DeveloperNetworkMessages.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperDebugger.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperSourcesTabs.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperNetworkPayload.Windows.cs" />
     <Compile Include="SettingsIndex.cs;SettingsIndex.generated.cs;Profiles.cs" />
     <Compile Include="Twins.Windows.cs;LivePages.cs;Proxy.Windows.cs;ExtensionSiteAccess.Windows.cs;SearchRequests.Windows.cs" />

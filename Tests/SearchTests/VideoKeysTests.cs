@@ -10,7 +10,7 @@ internal static partial class SmokeTest
     private static async Task ExerciseVideoKeys(App app, string origin, CancellationToken token)
     {
         var prefs = app.Prefs;
-        var before = (prefs.Autoplay, prefs.VideoKeys);
+        var before = (prefs.Autoplay, prefs.VideoKeys, prefs.KeepsMediaKeys, prefs.SettingsPage);
         prefs.Autoplay = AutoplayChoice.Never;
         prefs.VideoKeys = true;
         var window = app.OpenWindow(new WindowSession());
@@ -20,6 +20,24 @@ internal static partial class SmokeTest
         var wasAllowed = site?.AllowAutoplay;
         try
         {
+            prefs.KeepsMediaKeys = false;
+            window.ShowSettingsCategory("Keyboard & Mouse");
+            await Idle(window, token);
+            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            var search = VisualChildren(settings).OfType<TextBox>()
+                .Single(box => AutomationProperties.GetName(box) == "Find a setting");
+            foreach (var query in new[] { "apple music", "media keys" })
+            {
+                search.Text = query;
+                await WaitForSettingsSearch(window, settings, query, token);
+                var keep = VisualChildren(settings).OfType<CheckBox>().Single(box =>
+                    box.IsVisible && AutomationProperties.GetAutomationId(box) == "media.keepKeys");
+                var enable = query == "apple music";
+                Check(keep.IsChecked == !enable, "The advanced media key preference is searchable by " + query);
+                keep.IsChecked = enable;
+                keep.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(prefs.KeepsMediaKeys == enable, "The media key preference changes in both directions.");
+            }
             var tab = window.OpenTab(origin + "/media-controls");
             var page = window.GetPage(tab);
             await WaitFor(page, "/media-controls", token);
@@ -126,8 +144,9 @@ internal static partial class SmokeTest
             await Expect("!media.paused && media.currentTime > originalTime", "The transport fixture is playing.");
             Check(await page.TransportKey(play: false).WaitAsync(token), "Pause reaches the playing element.");
             await Expect("media.paused", "The transport pause takes effect.");
+            await page.Execute("media.dispatchEvent(new Event('loadstart')); media.dispatchEvent(new Event('emptied'))");
             Check(await page.TransportKey(play: true).WaitAsync(token), "Play reaches the most recent pause.");
-            await Expect("!media.paused", "The transport play takes effect.");
+            await Expect("!media.paused && !media.muted", "Synthetic source changes cannot release the paused track.");
             await page.Execute("media.pause(); media.removeAttribute('src'); media.load(); media.dispatchEvent(new Event('playing'))");
             await Expect("media.paused && media.readyState === 0", "Replacing the track clears the media element.");
             Check(!await page.TransportKey(play: true).WaitAsync(token), "A synthetic event cannot claim the play key.");
@@ -184,7 +203,7 @@ internal static partial class SmokeTest
         {
             if (site == null) library.Sites.Remove(host);
             else site.AllowAutoplay = wasAllowed == true;
-            (prefs.Autoplay, prefs.VideoKeys) = before;
+            (prefs.Autoplay, prefs.VideoKeys, prefs.KeepsMediaKeys, prefs.SettingsPage) = before;
             window.Close();
         }
     }

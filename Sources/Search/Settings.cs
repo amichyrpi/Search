@@ -814,26 +814,25 @@ internal sealed partial class WpfSettings : UserControl
 
                 Section("Pages", "doc.richtext");
                 if (MatchRow("Page zoom", "default size scale")) PageZoomSetting();
-                Toggle("Correct spelling as you type", Prefs.Autocorrect, value =>
+                // These live in Spelling and Grammar and remain searchable here.
+                if (terms.Length > 0 && MatchRow("Correct spelling as you type", "automatic corrections typing Spelling and Grammar"))
                 {
-                    Prefs.Autocorrect = value;
-                    _ = app.ApplyWebTypingPreference();
-                }, "autocorrect automatic spelling corrections typing");
-                if (MatchRow("Show inline predictions", "suggestions Windows keyboard typing inlinePredictions"))
+                    const string label = "Correct spelling as you type";
+                    var spelling = Design.Toggle(label, Prefs.Autocorrect);
+                    spelling.SetBinding(CheckBox.IsCheckedProperty, app.TypingControls.Bind(nameof(Typing.Autocorrect)));
+                    spelling.Click += (_, _) => Changed();
+                    Row(label, spelling);
+                }
+                if (terms.Length > 0 && MatchRow("Show inline predictions", "Windows keyboard typing Spelling and Grammar"))
                 {
                     const string label = "Show inline predictions";
                     var predictions = Design.Toggle(label, Prefs.InlinePredictions != false);
-                    predictions.Click += (_, _) =>
-                    {
-                        Prefs.InlinePredictions = predictions.IsChecked == true;
-                        _ = app.ApplyWebTypingPreference();
-                        Changed();
-                    };
+                    predictions.SetBinding(CheckBox.IsCheckedProperty, app.TypingControls.Bind(nameof(Typing.InlinePredictions)));
+                    predictions.Click += (_, _) => Changed();
                     var system = Design.Button(Design.Text("Typing settings…"), "Open Windows typing settings",
                         () => App.OpenSystem(Typing.WindowsSettingsUri));
                     system.HorizontalAlignment = HorizontalAlignment.Left;
-                    Row(label, predictions, presentation: (RowPresentation(label).Symbol,
-                        "Allow writing suggestions in web forms when supported by the site and keyboard."), below: system);
+                    Row(label, predictions, below: system);
                 }
                 AddTranslationSettings(Found);
                 if (MatchRow("Your own style for a site", "boost boosts CSS stylesheet customize custom CSS Arc theme"))

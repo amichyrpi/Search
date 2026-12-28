@@ -1,4 +1,7 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Windows.Data;
+using System.Windows.Input;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -6,6 +9,8 @@ namespace Search.Windows;
 internal sealed partial class App
 {
     private readonly List<WeakReference<WebTyping>> webTyping = [];
+    private Typing? typing;
+    internal Typing TypingControls => typing ??= new(this);
 
     internal async Task AttachWebTyping(CoreWebView2 core)
     {
@@ -26,6 +31,7 @@ internal sealed partial class App
 
     internal Task ApplyWebTypingPreference()
     {
+        typing?.Refresh();
         var updates = new List<Task>();
         webTyping.RemoveAll(reference =>
         {
@@ -37,9 +43,62 @@ internal sealed partial class App
     }
 }
 
-internal static class Typing
+internal sealed class Typing(App app) : INotifyPropertyChanged
 {
     internal const string WindowsSettingsUri = "ms-settings:typing";
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public bool Autocorrect
+    {
+        get => app.Prefs.Autocorrect;
+        set { app.Prefs.Autocorrect = value; Apply(); }
+    }
+
+    public bool InlinePredictions
+    {
+        get => app.Prefs.InlinePredictions != false;
+        set { app.Prefs.InlinePredictions = value; Apply(); }
+    }
+
+    // Win32 IS_SEARCH_INCREMENTAL has the standard touch keyboard layout
+    // without word predictions. WPF doesn't name this newer input scope.
+    private const InputScopeNameValue SearchIncremental = (InputScopeNameValue)52;
+    private readonly InputScope noSuggestions = new() { Names = { new InputScopeName(SearchIncremental) } };
+    public InputScope? FieldScope => InlinePredictions ? null : noSuggestions;
+
+    internal Binding Bind(string property) => new(property)
+    {
+        Source = this,
+        Mode = property == nameof(FieldScope) ? BindingMode.OneWay : BindingMode.TwoWay
+    };
+
+    internal void Refresh() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+
+    private void Apply()
+    {
+        app.Dirty();
+        _ = app.ApplyWebTypingPreference();
+    }
+}
+
+internal sealed partial class BrowserWindow
+{
+    private MenuItem SpellingMenu()
+    {
+        var menu = new MenuItem { Header = "Spelling and Grammar" };
+        var correction = Add("Correct Spelling Automatically", nameof(Typing.Autocorrect));
+        correction.Click += (_, _) => Status(correction.IsChecked ? "Autocorrect on" : "Autocorrect off");
+        Add("Show Inline Predictions", nameof(Typing.InlinePredictions));
+        return menu;
+
+        MenuItem Add(string title, string property)
+        {
+            var item = new MenuItem { Header = title, IsCheckable = true };
+            item.SetBinding(MenuItem.IsCheckedProperty, app.TypingControls.Bind(property));
+            menu.Items.Add(item);
+            return item;
+        }
+    }
 }
 
 internal sealed class WebTyping

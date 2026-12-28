@@ -40,6 +40,7 @@ internal sealed partial class BrowserWindow
         new("tabs.visitedBack", "Previous Visited Tab", Key.None, ModifierKeys.None, ""),
         new("tabs.visitedForward", "Next Visited Tab", Key.None, ModifierKeys.None, ""),
         new("tabs.sleep", "Put Tab to Sleep", Key.None, ModifierKeys.None, ""),
+        new("tabs.mute", "Mute Tab", Key.None, ModifierKeys.None, ""),
         new("history.archive", "Archived Tabs…", Key.None, ModifierKeys.None, ""),
         new("bookmarks.bar", "Show Bookmarks Bar", Key.None, ModifierKeys.None, ""),
         new("bookmarks.all", "Bookmark all tabs", Key.None, ModifierKeys.None, ""),
@@ -101,6 +102,7 @@ internal sealed partial class BrowserWindow
         new("extensions", "Extensions", Key.E, Ctrl | Alt, "Ctrl+Alt+E"),
         new("openFile", "Open file", Key.O, Ctrl, "Ctrl+O"),
         new("file.savePage", "Save Page As…", Key.None, ModifierKeys.None, ""),
+        new("file.exportPDF", "Save as PDF…", Key.None, ModifierKeys.None, ""),
         new("print", "Print", Key.P, Ctrl, "Ctrl+P"),
         new("zoomIn", "Zoom in", Key.OemPlus, Ctrl, "Ctrl+="),
         new("zoomOut", "Zoom out", Key.OemMinus, Ctrl, "Ctrl+-"),
@@ -279,7 +281,7 @@ internal sealed partial class BrowserWindow
                 return true;
             }
             if (LittlePreview && shortcut.Id is not (AddressCommands.BackHistory or AddressCommands.ForwardHistory) &&
-                TakeLittleShortcut(shortcut.Id)) return true;
+                TakeLittleShortcut(shortcut.Id) is bool taken) return taken;
             if (shortcut.Id.StartsWith("spaces.", StringComparison.Ordinal) &&
                 int.TryParse(shortcut.Id.AsSpan(7), out var number))
             {
@@ -302,6 +304,7 @@ internal sealed partial class BrowserWindow
     internal void ExecuteCommand(string id)
     {
         if (closed) return;
+        if (LittlePreview && RunLittlePageCommand(id)) return;
         var target = peek ?? ActivePage;
         if (id.StartsWith("profiles.", StringComparison.Ordinal))
         {
@@ -375,6 +378,7 @@ internal sealed partial class BrowserWindow
             case "download": ShowDownloads(); break;
             case "toggleDownloadsPanel": ShowDownloadsSidePanel(toggle: true); break;
             case "tabs.sleep": SleepFront(); break;
+            case "tabs.mute": if (Active is { } audible) ToggleMute(audible); break;
             case "history.archive": ShowArchive(); break;
             case "view.reader": case "reader": if (target is not null) _ = target.ToggleReader(); break;
             case "view.dusk": target?.ToggleDusk(); break;
@@ -432,6 +436,7 @@ internal sealed partial class BrowserWindow
                 else OpenFile();
                 break;
             case "file.savePage": SavePage(); break;
+            case "file.exportPDF": SavePdf(); break;
             case "print": (target?.Core ?? CurrentMarkdown?.PreviewCore)?.ShowPrintUI(CoreWebView2PrintDialogKind.System); break;
             case "zoomIn": case "zoomOut": case "zoomReset": ZoomCommand(id); break;
         }
@@ -925,6 +930,8 @@ internal sealed partial class BrowserWindow
             ("Send Feedback", WriteFeedback),
             ("Exit Search", app.ExitSearch)
         ]);
+        var find = menu.Items.OfType<MenuItem>().First(item => item.Header as string == "Find on page");
+        menu.Items.Insert(menu.Items.IndexOf(find) + 1, SpellingMenu());
         if (!PrivateWindow && !Transient && Active is not { Private: true })
         {
             var side = new MenuItem { Header = "Side Panel" };

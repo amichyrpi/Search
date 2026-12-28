@@ -29,7 +29,11 @@ internal static partial class SmokeTest
                 var until = DateTime.UtcNow.AddSeconds(5);
                 while (page.DuskShown != on || await page.Execute(test) != "true")
                 {
-                    Check(DateTime.UtcNow < until, reason + $" Mode {page.DuskMode}, shown {page.DuskShown}.");
+                    if (DateTime.UtcNow >= until)
+                    {
+                        var colors = await page.Execute("[document.body,document.documentElement].map(x => [getComputedStyle(x).color,getComputedStyle(x).backgroundColor])");
+                        throw new InvalidOperationException($"{reason} Mode {page.DuskMode}, shown {page.DuskShown}, colours {colors}.");
+                    }
                     await Task.Delay(35, token);
                 }
             }
@@ -75,6 +79,18 @@ internal static partial class SmokeTest
             await page.Execute("frames[0].location.replace('/dusk-light?retry');");
             await Expect(true, "frames[0]?.location.search === '?retry' && " + frame + " === 'rgb(255, 255, 255)'",
                 "The next light document in a reused frame gets its own engine.");
+            var opener = page;
+            window.PeekLink(opener, new Uri(origin + "/dusk-light?peek"));
+            page = await Poll(() => window.FrontPeek, token, "A separate Peek is visible.");
+            await WaitFor(page, "/dusk-light?peek", token);
+            await Expect(true, white, "Dusk follows the Peek, even though its page is outside the tab list.");
+            Switch(pause: true);
+            await Expect(false, black, "A pause restores the Peek while it is open.");
+            Switch(pause: true);
+            await Expect(true, white, "Resuming repaints the Peek.");
+            window.RunShortcut(Key.Escape, ModifierKeys.None);
+            Check(page.IsDisposed && window.FrontPeek == null && window.Active == opener.Tab, "Closing Peek releases its page.");
+            page = opener;
             Switch(pause: true);
             await Expect(false, black + " && " + frame + " === 'rgb(0, 0, 0)'", "Pause restores the page and its frames.");
             Check(app.DuskPaused && prefs.DarkenPages && prefs.DuskSites.Count == 0, "Pausing is temporary.");
@@ -83,6 +99,39 @@ internal static partial class SmokeTest
             Switch();
             await Expect(false, black, "The site can stay light.");
             Check(prefs.DuskSites.TryGetValue(host, out var enabled) && !enabled, "A light override is remembered.");
+
+            const string editors = "docs.google.com";
+            var web = page.Core!;
+            web.AddWebResourceRequestedFilter("https://docs.google.com/*", Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.All,
+                Microsoft.Web.WebView2.Core.CoreWebView2WebResourceRequestSourceKinds.All);
+            web.WebResourceRequested += (_, args) =>
+            {
+                if (new Uri(args.Request.Uri).Host != editors) return;
+                var data = System.Text.Encoding.UTF8.GetBytes("<!doctype html><body style='background:white;color:black'>Editor");
+                args.Response = web.Environment.CreateWebResourceResponse(new MemoryStream(data), 200, "OK",
+                    "Content-Type: text/html; charset=utf-8");
+            };
+            page.Navigate(new Uri("https://docs.google.com/document/editor-fixture"));
+            await WaitFor(page, "/document/editor-fixture", token);
+            await Expect(false, black, "Google editors are exempt from automatic darkening.");
+            Switch();
+            await Expect(true, """
+                (() => {
+                  const style = getComputedStyle(document.body);
+                  // Computed colours may be expressed as OKLCH or sRGB.
+                  const ctx = document.createElement('canvas').getContext('2d');
+                  const rgb = value => {
+                    ctx.fillStyle = value;
+                    ctx.fillRect(0, 0, 1, 1);
+                    return ctx.getImageData(0, 0, 1, 1).data.slice(0, 3);
+                  };
+                  return rgb(style.color).every(x => x > 160) && rgb(style.backgroundColor).every(x => x < 96);
+                })()
+                """, "A user can explicitly darken Google editors with legible light text.");
+            Check(prefs.DuskSites.GetValueOrDefault(editors), "The editor override is remembered.");
+            Switch();
+            await Expect(false, black, "Switching back restores the editor exception.");
+            Check(!prefs.DuskSites.ContainsKey(editors), "The built-in exception needs no stored override.");
 
             page = window.GetPage(window.OpenTab(origin + "/dusk-light", isPrivate: true));
             await WaitFor(page, "/dusk-light", token);

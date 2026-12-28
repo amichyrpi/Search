@@ -184,6 +184,11 @@ internal sealed partial class BrowserWindow : Window
         {
             UpdateHints(Keyboard.Modifiers);
             HideHoverCards();
+            if (args.Key == Key.Escape && !AddressEditorOpen && (peek ?? ActivePage)?.CancelPageDialog() == true)
+            {
+                args.Handled = true;
+                return;
+            }
             if (args.IsRepeat && KeepFullScreenRepeat(args.Key)) { args.Handled = true; return; }
             if (args.IsRepeat && IsSwitcherGesture(args.Key == Key.System ? args.SystemKey : args.Key, Keyboard.Modifiers))
             {

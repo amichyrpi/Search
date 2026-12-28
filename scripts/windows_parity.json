@@ -314,7 +314,7 @@
     ],
     "Sources/Search/Player.swift": [
       "Partial",
-      "The live sidebar lists audible tabs and uses release JavaScript for page and frame playback. Cross-window aggregation and some audio sources remain."
+      "PlayerRowTests.cs and OneWindow.WindowsTests.cs cover rows and playback across frames, spaces and tucked profile windows. Live Spotify session controls still require verification."
     ],
     "Sources/Search/Crx.swift": [
       "Partial",
@@ -406,11 +406,11 @@
     ],
     "Sources/Search/Glass.swift": [
       "Partial",
-      "Glass.cs, GlassSettings.WindowsTests.cs and Glass.WindowsTests.cs cover acrylic blur, live tint, grain and transparent pages. Apple Liquid and the folded-column transition use different materials."
+      "DesktopGlass.Windows.cs and Glass.cs use two blur radii, full material during reflow and a cutout under opaque pages. Glass.WindowsTests.cs covers transitions and material settings. Matching macOS refraction at window edges remains open."
     ],
     "Sources/Search/LiquidTab.swift": [
       "Partial",
-      "LiquidTab.Windows.cs adapts the release spring, velocity stretch and motion-only displacement to WPF. Apple optical refraction differs. Glass.WindowsTests.cs checks tab, pin and rail selection. TabBar.WindowsTests.cs checks motion and settling."
+      "LiquidTab.Windows.cs and LiquidTab.hlsl apply the release spring, velocity stretch and local refraction. TabBar.WindowsTests.cs verifies interrupting and resuming, Glass.WindowsTests.cs checks selection and rendered pixels. Pin grid motion and platform materials still differ."
     ],
     "Sources/Search/ICloudSync.swift": [
       "macOS only",
@@ -469,16 +469,16 @@
       "ZenImportTests.cs checks malformed inputs, current and recovery data, legacy SQLite with WAL, workspace backups, profiles and private tab exclusion. ZenImport.WindowsTests.cs checks installed and manual entry points and applies a synthetic profile import."
     ],
     "Tests/SearchTests/FoldGlassTests.swift": [
-      "macOS only",
-      "Test for an Apple-specific platform exclusion."
+      "Verified",
+      "Glass.WindowsTests.cs exercises the leaving glass, gradual page reveal, cleanup, opaque hover overlay and redocking on both sides."
     ],
     "Tests/SearchTests/GlassColumnEdgeTests.swift": [
-      "macOS only",
-      "Test for an Apple-specific platform exclusion."
+      "Verified",
+      "Glass.WindowsTests.cs, FoldIconsEdgeTests.cs and HomeTiles.WindowsTests.cs verify glass, edge-to-edge, folded and card seams, including Home behind the tabs on both sides."
     ],
     "Tests/SearchTests/GlassPanesTests.swift": [
-      "macOS only",
-      "Test for an Apple-specific platform exclusion."
+      "Verified",
+      "DesktopGlass.Windows.cs and Glass.WindowsTests.cs verify four composition strips outside the stationary opaque page, whole blur on unfolding and no cutout for transparent pages. The strict glass run requires a live desktop compositor."
     ],
     "Tests/SearchTests/LiquidPinTests.swift": [
       "macOS only",
@@ -1057,8 +1057,8 @@
       "ImportFileTests.cs covers HTML, ZIP, one-level directory scans, cancellation and merging while editing. Additional import types remain."
     ],
     "Tests/SearchTests/PlayerTests.swift": [
-      "Partial",
-      "PlayerTests.cs, PlayerRowTests.cs and SpotifyTests.cs cover HTML media, frame commands and simulated Windows transport sessions. Live Spotify and cross-profile cases remain."
+      "Verified",
+      "PlayerTests.cs, PlayerRowTests.cs and OneWindow.WindowsTests.cs exercise out-of-sight players, simultaneous float requests, paused rows, audio, multiple tabs and tucked profile windows."
     ],
     "Tests/SearchTests/SpotifyTests.swift": [
       "Partial",
@@ -1073,8 +1073,8 @@
       "AutoplayChoiceTests.cs checks the release default, migration, persisted choices and which media must wait."
     ],
     "Tests/SearchTests/MediaKeysKeeperTests.swift": [
-      "Partial",
-      "MediaKeysKeeperTests.cs exercises the ten-second release, foreground hold, setting changes, playing priority, and track replacement. The Windows handoff uses system transport controls."
+      "Verified",
+      "MediaKeysKeeperTests.cs and VideoKeysTests.cs cover the ten-second foreground and background decisions, most recent pause, switch defaults and discovery, and replacement tracks."
     ],
     "Tests/SearchTests/BookmarkAllTabsTests.swift": [
       "Verified",
@@ -1469,8 +1469,8 @@
       "FloatControls.WindowsTests.cs and the resize fixtures exercise native player geometry, docking and edge constraints. Physical devices and desktop transitions need validation."
     ],
     "Tests/SearchTests/FloatDisplaysTests.swift": [
-      "Partial",
-      "FloatControls.WindowsTests.cs and the resize fixtures exercise native player geometry, docking and edge constraints. Physical devices and desktop transitions need validation."
+      "Verified",
+      "FloatDisplaysTests.cs exercises edge transfer with one or two monitors, missing neighbours and the overlapping stretches of staggered displays."
     ],
     "Tests/SearchTests/FloatUnseenTests.swift": [
       "Partial",
@@ -1550,7 +1550,7 @@
     ],
     "Sources/Search/Dialogs.swift": [
       "Partial",
-      "Dialogs.generated.cs translates alert-call decisions. Integration of all JavaScript dialogs remains."
+      "PageDialogs.Windows.cs and PageDialogs.WindowsTests.cs cover tab-owned alerts, confirmations, prompt text, the answer delay and one-shot replies. Before-unload and all frame cases still need live tests."
     ],
     "Sources/Search/FullScreenTitle.swift": [
       "Verified",
@@ -2461,8 +2461,8 @@
       "DeveloperNetworkList.cs and DeveloperNetworkView.Windows.cs implement sorting, grouping, keyboard traversal and initiator graphs. DeveloperNetwork.WindowsTests.cs covers the dock. Some row and toolbar details remain."
     ],
     "Tests/SearchTests/LiquidLensTests.swift": [
-      "Partial",
-      "Glass.WindowsTests.cs and TabBar.WindowsTests.cs exercise reduced motion, stretching, retargeting and resizing in transit, and the final highlighted position. Detach and resume of an in-flight lens remain unverified."
+      "Verified",
+      "TabBar.WindowsTests.cs checks scrolling, reduced motion, stretching, retargeting on resize and holding position while detached before resuming. Glass.WindowsTests.cs checks displacement and sharp settling on both axes."
     ],
     "Sources/DevToolsFull/DeveloperNetworkBinary.swift": [
       "Verified",
@@ -2747,6 +2747,142 @@
     "Tests/SearchTests/LiveIconTests.swift": [
       "Verified",
       "FaviconMemory.WindowsTests.cs checks a live badge against a regular cached favicon in a real WebView2 tab. A query or fragment keeps it. Changing paths drops it and ignores stale icon announcements. New documents reset it."
+    ],
+    "Tests/SearchTests/SignedScrollTests.swift": [
+      "Verified",
+      "KeptScroll.cs and SleepLifecycle.WindowsTests.cs exercise native suspension and delayed panel growth at −400 in reversed and RTL lists and +400 in a regular list."
+    ],
+    "Tests/SearchTests/DuskGoogleEditorsTests.swift": [
+      "Verified",
+      "DuskSwitchTests.WindowsTests.cs intercepts a Google editor in WebView2, checks its exemption, forces darkening and verifies restored defaults using rendered colours."
+    ],
+    "Tests/SearchTests/DuskApartTests.swift": [
+      "Verified",
+      "DuskSwitchTests.WindowsTests.cs verifies independent live Peek darkening, pause, resume and disposal."
+    ],
+    "Tests/SearchTests/TabEditAsideTests.swift": [
+      "Verified",
+      "AddressLineLaunchTests.cs exercises Ctrl+Enter behind the edited tab, Ctrl+Shift+Enter in front and Enter in place on live pages."
+    ],
+    "Tests/SearchTests/ClosedTabQuestionTests.swift": [
+      "Verified",
+      "PageDialogs.WindowsTests.cs opens a live question, changes tabs, closes an unrelated page, then closes the asking tab and checks that no question or outstanding reply remains."
+    ],
+    "Sources/Search/Accounts.swift": [
+      "Partial",
+      "LoginOffer.Windows.cs and PasswordProof.WindowsTests.cs exercise arrow keys, Enter, Escape, filtering and changing fields on a real WebView2 sign-in page. Passkey and Apple account rows differ."
+    ],
+    "Tests/SearchTests/AccountListKeysTests.swift": [
+      "Partial",
+      "LoginOffer.Windows.cs and PasswordProof.WindowsTests.cs exercise arrow keys, Enter, Escape, filtering and changing fields on a real WebView2 sign-in page. Passkey and Apple account rows differ."
+    ],
+    "Tests/SearchTests/AccountListRoomTests.swift": [
+      "Partial",
+      "PasswordProof.WindowsTests.cs exercises long and short account lists, top and bottom placement and scrolling to the last row. Little window and glass appearance need separate checks."
+    ],
+    "Tests/SearchTests/ReduceAnimationsTests.swift": [
+      "Partial",
+      "MotionSettings.WindowsTests.cs checks the motion preference, energy saving and live animation changes. Platform-specific transition effects remain."
+    ],
+    "Sources/Search/YouTubePiPSkip.swift": [
+      "Verified",
+      "NativePiP.cs and YouTubePiPSkip.WindowsTests.cs exercise the floated player only, disabled controls, trusted activation, temporary access keys, conflicts and expiry in WebView2."
+    ],
+    "Tests/SearchTests/YouTubePiPSkipTests.swift": [
+      "Verified",
+      "NativePiP.cs and YouTubePiPSkip.WindowsTests.cs exercise the floated player only, disabled controls, trusted activation, temporary access keys, conflicts and expiry in WebView2."
+    ],
+    "Tests/SearchTests/SpaceFloatTests.swift": [
+      "Verified",
+      "SpaceFloat.WindowsTests.cs and FloatUnseenTests.cs exercise overlapping requests, stale results, disabled floating, a switch with no video and return to the source space."
+    ],
+    "Tests/SearchTests/PinFolderColumnTests.swift": [
+      "Verified",
+      "PinFolderColumnTests.cs and PinFolderColumn.WindowsTests.cs exercise folder order, tint bands, live rows, fold state, density, heading drag, flat mode, peek, open pins, persisted state and subtree undo."
+    ],
+    "Tests/SearchTests/PinStuckTests.swift": [
+      "Verified",
+      "PinStuck.WindowsTests.cs exercises lost drag completion, a second press and Escape for a pin over the grid and the rows."
+    ],
+    "Tests/SearchTests/SidebarMergeTests.swift": [
+      "Verified",
+      "SidebarMerge.WindowsTests.cs and TabDrag.WindowsTests.cs exercise side changes, existing split insertions, cancelled and unsettled drops on an isolated Windows desktop."
+    ],
+    "Tests/SearchTests/SharedPinReuseTests.swift": [
+      "Partial",
+      "SharedPinReuseTests.cs and WindowsSpacesSmoke.cs cover player slot travel and title metadata. Native PiP continuity still needs verification."
+    ],
+    "Sources/DevToolsFull/DeveloperToolsTheme.swift": [
+      "Verified",
+      "InspectorDockTests.cs checks all three theme choices, invalid values and legacy settings. Inspector.WindowsTests.cs checks live menu selection and independent palette changes in the open dock."
+    ],
+    "Sources/DevToolsFull/DeveloperDebugger.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs exercise live breakpoints, conditions, step controls, call frames, locals, watches and resume on close. Worker debugging, DOM stops and object expansion remain."
+    ],
+    "Sources/DevToolsFull/DeveloperDebuggerSidebar.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs exercise live breakpoints, conditions, step controls, call frames, locals, watches and resume on close. Worker debugging, DOM stops and object expansion remain."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesView.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs exercise live breakpoints, conditions, step controls, call frames, locals, watches and resume on close. Worker debugging, DOM stops and object expansion remain."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesSearch.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs cover grouped multi-file search, case and regex modes, UTF-16 ranges, truncated results and docked search and stepping shortcuts. Full workspace and key coverage remain."
+    ],
+    "Sources/DevToolsFull/DeveloperToolsKeys.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs cover grouped multi-file search, case and regex modes, UTF-16 ranges, truncated results and docked search and stepping shortcuts. Full workspace and key coverage remain."
+    ],
+    "Tests/SearchTests/LittleKeepTests.swift": [
+      "Verified",
+      "LittleWindow.WindowsTests.cs checks stage release, removal from the open list and transfer of the same living WebView with history to its destination."
+    ],
+    "Tests/SearchTests/LittleTitleBarTests.swift": [
+      "Verified",
+      "LittleWindowCommands.WindowsTests.cs checks hits over the site and empty line, excludes controls and page content and disables dragging while the spaces menu is up."
+    ],
+    "Tests/SearchTests/LittleWindowCommandsTests.swift": [
+      "Verified",
+      "LittleWindowCommands.WindowsTests.cs and LittleWindow.WindowsTests.cs check all 13 command bindings, menu routing, reassignment, printing the preview, media pause, bookmarks and independent Close Window."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesGrouping.swift": [
+      "Verified",
+      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs verify grouped and flat navigation, saved menu state, inline TypeScript originals, folder compaction and hiding empty groups."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesQuickOpen.swift": [
+      "Verified",
+      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs verify fuzzy file and path ranking, symbols across files, line and column targets and keyboard selection."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesFormatting.swift": [
+      "Partial",
+      "DeveloperSourcesFormatting.cs and DeveloperSources.WindowsTests.cs exercise formatting and mapped breakpoint positions. Syntax coverage remains partial."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesTabs.swift": [
+      "Partial",
+      "DeveloperSourcesTabs.Windows.cs and DeveloperSources.WindowsTests.cs cover neighbour selection, middle click, group closing, compact paths and position restoration. Editable overrides are missing."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesNavigator.swift": [
+      "Partial",
+      "DeveloperSourcesTabs.Windows.cs and DeveloperSources.WindowsTests.cs cover neighbour selection, middle click, group closing, compact paths and position restoration. Editable overrides are missing."
+    ],
+    "Sources/DevToolsFull/DeveloperSourceMaps.swift": [
+      "Partial",
+      "DeveloperSourcesGrouping.cs and DeveloperSources.WindowsTests.cs cover embedded originals. External maps and full mapping table decoding still need implementation."
+    ],
+    "Tests/SearchTests/CloseClickTests.swift": [
+      "Verified",
+      "CloseClick.WindowsTests.cs routes pointer presses over the close button and adjacent row and checks hidden buttons, release and capture."
+    ],
+    "Tests/SearchTests/SidebarPressTests.swift": [
+      "Partial",
+      "SidebarPress.WindowsTests.cs and TabDrag.WindowsTests.cs exercise both layouts, split halves, edit suppression, speaker and close isolation, pin selection, middle release and reorder. Hover measurement and rename details still need coverage."
+    ],
+    "Tests/SearchTests/TabNavigationTests.swift": [
+      "Verified",
+      "TabNavigation.WindowsTests.cs checks WebView2-owned history state, modified clicks and swipes through both directions, cancellation before headers and a response arriving at release."
     ]
   },
   "settings": {
@@ -2783,8 +2919,8 @@
       "GlassSettings.WindowsTests.cs exercises Advanced and the space picker. Glass.WindowsTests.cs checks the 64-point grain tile and its independent opacity."
     ],
     "tabs.liquid": [
-      "Partial",
-      "GlassSettings.WindowsTests.cs checks defaults, search and transfer. Glass.WindowsTests.cs, SideIcons.WindowsTests.cs and TabBar.WindowsTests.cs check rows, strips, icon-only tabs, pins, both expanded sidebar sides and reduced motion. Windows moves labels and icons without the macOS compositor refraction."
+      "Verified",
+      "GlassSettings.WindowsTests.cs checks defaults, search and transfer. Glass.WindowsTests.cs, SideIcons.WindowsTests.cs and TabBar.WindowsTests.cs exercise pins, side and top tabs, icon-only selection, pixel refraction, reduced motion, retargeting and reattachment. The visual material is implemented in WPF."
     ],
     "tabs.liquid.pins": [
       "Verified",
@@ -3128,7 +3264,7 @@
     ],
     "passwords.fill": [
       "Verified",
-      "SignInSettings.WindowsTests.cs and PasswordProof.WindowsTests.cs verify persisted settings, real field clicks, multiple same-origin accounts in a native picker, a single fill without submission, proof denial and revocation when fields or preferences change."
+      "SignInSettings.WindowsTests.cs and PasswordProof.WindowsTests.cs verify persisted settings, real field clicks, multiple same-origin accounts in a native picker, a single fill without submission, proof denial and revocation when fields or preferences change. The keyboard tests cover account filtering, scrolling and selection without submitting."
     ],
     "contacts.fill": [
       "Excluded on Windows",
@@ -3732,7 +3868,7 @@
     ],
     "float.youtubeSkipAd": [
       "Partial",
-      "The option is exposed and the floating video can relay the site's control. Live YouTube behavior remains unverified."
+      "YouTubePiPSkip.WindowsTests.cs verifies the temporary key, trusted click and cleanup on a local player. Live YouTube ad playback remains unverified."
     ],
     "meet.pip": [
       "Partial",
@@ -3892,11 +4028,11 @@
     ],
     "autocorrect": [
       "Partial",
-      "Typing.WindowsTests.cs covers restoring site preferences, dynamic forms and frames. Real keyboard correction depends on Windows."
+      "TypingTests.cs and Typing.WindowsTests.cs check the menu, Settings, restart, page and frame preferences and trusted WebView2 keyboard input. Physical correction behavior still depends on Windows."
     ],
     "inlinePredictions": [
       "Partial",
-      "TypingTests.cs and Typing.WindowsTests.cs check the switch, persistence, site overrides and suppression and restoration of writing suggestions in live WebView2 fields. Hardware predictions depend on Windows. The WPF input controls lack a matching switch."
+      "TypingTests.cs and Typing.WindowsTests.cs verify persistence, menu and Settings changes, WebView2 suppression and restoration, trusted typing and the native touch keyboard input scope. Physical keyboard suggestions are Windows-controlled."
     ],
     "signins.manage": [
       "Verified",

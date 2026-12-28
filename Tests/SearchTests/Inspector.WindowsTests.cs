@@ -63,10 +63,11 @@ internal static partial class SmokeTest
         var prefs = app.Prefs;
         var savedDock = (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight);
         (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = (InspectorDock.Bottom, 485, 338);
-        var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark,
+        var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorTheme,
             prefs.Look, prefs.FloatingNewTab);
         prefs.EnableDeveloperTools = true;
-        prefs.InspectorChrome = prefs.InspectorDark = false;
+        prefs.InspectorChrome = false;
+        prefs.InspectorTheme = Look.System;
         prefs.FloatingNewTab = false;
         prefs.Look = Look.Light;
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
@@ -291,6 +292,36 @@ internal static partial class SmokeTest
             if (!SystemParameters.HighContrast)
                 Check(((SolidColorBrush)inspector.Background).Color == Color.FromRgb(0x1f, 0x1f, 0x1f),
                     "The open inspector adopts Chrome colors and can stay dark on a light window.");
+
+            async Task ChooseTheme(string label, Look expected)
+            {
+                dock.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(window, token);
+                var menu = dock.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Theme"));
+                var choices = menu.Items.OfType<MenuItem>().ToArray();
+                Check(choices.Length == 3 && Equals(choices.Single(item => item.IsChecked).Tag, prefs.InspectorTheme),
+                    "The inspector theme menu reflects the current preference.");
+                var item = choices.Single(entry => Equals(entry.Header, label));
+                dock.ContextMenu.IsOpen = false;
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await Idle(window, token);
+                Check(prefs.InspectorTheme == expected && !unloaded && ConsoleHas("-100000000000000000000"),
+                    "A theme change keeps the selected panel and console output.");
+            }
+            prefs.Look = Look.Dark;
+            await ChooseTheme("Light", Look.Light);
+            Check(prefs.Look == Look.Dark && (SystemParameters.HighContrast ||
+                ((SolidColorBrush)inspector.Background).Color == Colors.White),
+                "The inspector can stay light on a dark window.");
+            await ChooseTheme("System preference", Look.System);
+            if (!SystemParameters.HighContrast)
+                Check(((SolidColorBrush)inspector.Background).Color == Color.FromRgb(0x1f, 0x1f, 0x1f),
+                    "System preference follows the browser appearance.");
+            prefs.Look = Look.Light;
+            await ChooseTheme("Dark", Look.Dark);
+            Check(prefs.Look == Look.Light && prefs.InspectorDark && (SystemParameters.HighContrast ||
+                ((SolidColorBrush)inspector.Background).Color == Color.FromRgb(0x1f, 0x1f, 0x1f)),
+                "A dark inspector leaves the browser light and updates the legacy switch.");
             prefs.InspectorChrome = prefs.InspectorDark = false;
             app.RefreshWebInspectors();
             if (!SystemParameters.HighContrast)
@@ -387,7 +418,7 @@ internal static partial class SmokeTest
         {
             window.Close();
             (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = savedDock;
-            (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorDark,
+            (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorTheme,
                 prefs.Look, prefs.FloatingNewTab) = saved;
         }
     }

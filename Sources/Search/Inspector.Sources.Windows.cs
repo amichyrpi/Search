@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows.Automation;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -18,13 +19,17 @@ internal sealed partial class InspectorView
     private readonly ListBox sourceResults = new() { Visibility = Visibility.Collapsed };
     private readonly TextBox sourceQuery = new();
     private readonly CheckBox sourceSearchAll = Design.Tick("All files", false);
+    private readonly CheckBox sourceMatchCase = Design.Tick("Aa", false);
+    private readonly CheckBox sourceRegex = Design.Tick(".*", false);
     private readonly TextBox sourceText = new()
     {
         IsReadOnly = true, IsUndoEnabled = false, IsInactiveSelectionHighlightEnabled = true,
         TextWrapping = TextWrapping.NoWrap, AcceptsReturn = true,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
     };
-    private readonly TextBlock sourceAddress = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Dictionary<SourceFile, (SourceFile Parent, string Text)> authored = [];
+    private IEnumerable<SourceFile> AllSources => sourceFiles.Concat(authored.Keys);
+    private bool groupSources;
     private readonly TextBlock sourceStatus = new() { Text = "Select a file to view its source." };
     private readonly TextBlock sourceSearchStatus = new();
     private readonly DispatcherTimer sourceRefresh = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
@@ -48,16 +53,30 @@ internal sealed partial class InspectorView
             args.Handled = true;
             FindSource(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? InspectorFind.Previous : InspectorFind.Next);
         };
-        sourceSearchAll.Checked += (_, _) => ResetSourceSearch();
-        sourceSearchAll.Unchecked += (_, _) => ResetSourceSearch();
-        AutomationProperties.SetAutomationId(sourceSearchAll, "WebInspectorSourcesSearchAll");
+        AutomationProperties.SetAutomationId(sourceSearchStatus, "WebInspectorSourcesSearchStatus");
         var actions = new DockPanel();
         var refreshFiles = Design.Button(Design.Icon("\uE72C"), "Refresh page resources", () => _ = RefreshSources());
         var previous = Design.Button(Design.Icon("\uE70E"), "Previous match", () => FindSource(InspectorFind.Previous));
         var next = Design.Button(Design.Icon("\uE70D"), "Next match", () => FindSource(InspectorFind.Next));
-        foreach (var button in new[] { refreshFiles, previous, next }) actions.Children.Add(button);
-        DockPanel.SetDock(sourceSearchAll, Dock.Right);
-        actions.Children.Add(sourceSearchAll);
+        foreach (var button in new[] { refreshFiles, previous, next })
+        {
+            button.Padding = new Thickness(4, 2, 4, 2);
+            actions.Children.Add(button);
+        }
+        void Option(CheckBox option, string id, string title)
+        {
+            option.Margin = new Thickness(5, 0, 0, 0);
+            option.ToolTip = title;
+            option.Checked += (_, _) => ResetSourceSearch();
+            option.Unchecked += (_, _) => ResetSourceSearch();
+            AutomationProperties.SetAutomationId(option, "WebInspectorSources" + id);
+            AutomationProperties.SetName(option, title);
+            DockPanel.SetDock(option, Dock.Right);
+            actions.Children.Add(option);
+        }
+        Option(sourceSearchAll, "SearchAll", "All files");
+        Option(sourceRegex, "Regex", "Use regular expression");
+        Option(sourceMatchCase, "MatchCase", "Match case");
         actions.Children.Add(sourceQuery);
         DockPanel.SetDock(actions, Dock.Top);
         sourcesPane.Children.Add(actions);
@@ -65,6 +84,14 @@ internal sealed partial class InspectorView
         sourcesPane.Children.Add(sourceSearchStatus);
 
         StyleList(sourceTree, "WebInspectorSourcesTree", "Page resources");
+        groupSources = Target.GroupSourcesByAuthored;
+        var group = new MenuItem { Header = "Group by Authored/Deployed", IsCheckable = true, IsChecked = groupSources };
+        group.Click += (_, _) =>
+        {
+            Target.GroupSourcesByAuthored = groupSources = group.IsChecked;
+            RenderSourceTree();
+        };
+        sourceTree.ContextMenu = new ContextMenu { Items = { group } };
         sourceTree.SelectedItemChanged += (_, args) =>
         {
             if (args.NewValue is TreeViewItem { Tag: SourceFile file } && file != selectedSource)
@@ -74,11 +101,14 @@ internal sealed partial class InspectorView
             }
         };
         StyleList(sourceResults, "WebInspectorSourcesResults", "Source search results");
+        var preview = new FrameworkElementFactory(typeof(ContentPresenter));
+        preview.SetBinding(ContentPresenter.ContentProperty, new System.Windows.Data.Binding(nameof(SourceMatch.Preview)));
+        sourceResults.ItemTemplate = new DataTemplate { VisualTree = preview };
         sourceResults.SelectionChanged += (_, _) =>
         {
             if (sourceResults.SelectedItem is SourceMatch match)
             {
-                _ = OpenSource(match.File, match.Offset, sourceQuery.Text.Length);
+                _ = OpenSource(match.File, match.Line.First.Offset, match.Line.First.Length);
                 SelectSourceItem(match.File);
             }
         };
@@ -89,7 +119,8 @@ internal sealed partial class InspectorView
         SetEntry(sourceText, "WebInspectorSourceText", "Read-only source");
         sourceText.FontFamily = ChromeFonts.Text;
         sourceText.FontSize = 12;
-        var lineNumbers = new SourceLineNumbers(sourceText);
+        lineNumbers = new SourceLineNumbers(sourceText, ToggleSourceBreakpoint, EditSourceBreakpoint);
+        BuildDebugger(navigator);
         AutomationProperties.SetAutomationId(lineNumbers, "WebInspectorSourceLineNumbers");
         Design.Use(lineNumbers, TextElement.ForegroundProperty, "Ink");
         var code = new DockPanel();
@@ -98,12 +129,11 @@ internal sealed partial class InspectorView
         code.Children.Add(sourceText);
 
         var viewer = new DockPanel { Margin = new Thickness(4, 0, 0, 0) };
-        DockPanel.SetDock(sourceAddress, Dock.Top);
-        viewer.Children.Add(sourceAddress);
+        BuildSourceTabs(viewer);
         DockPanel.SetDock(sourceStatus, Dock.Bottom);
         viewer.Children.Add(sourceStatus);
         viewer.Children.Add(code);
-        foreach (var label in new[] { sourceAddress, sourceStatus, sourceSearchStatus })
+        foreach (var label in new[] { sourceStatus, sourceSearchStatus })
         {
             label.Margin = new Thickness(4, 2, 4, 2);
             Design.Use(label, TextBlock.ForegroundProperty, "Ink");
@@ -122,7 +152,8 @@ internal sealed partial class InspectorView
         split.Children.Add(navigator);
         split.Children.Add(splitter);
         split.Children.Add(viewer);
-        sourcesPane.Children.Add(split);
+        BuildWatchPane(split);
+        sourcesPane.Children.Add(WithQuickOpen(split));
         sourcesPane.IsVisibleChanged += (_, _) => ScheduleSourceRefresh();
         sourceRefresh.Tick += (_, _) =>
         {
@@ -133,6 +164,7 @@ internal sealed partial class InspectorView
 
     private void StartSources()
     {
+        StartDebugger();
         foreach (var name in new[] { "Page.frameNavigated", "Page.frameDetached", "Page.loadEventFired", "Network.loadingFinished" })
             Subscribe(name, _ => ScheduleSourceRefresh());
     }
@@ -150,6 +182,10 @@ internal sealed partial class InspectorView
 
     private void ResetSources()
     {
+        CloseConditionEditor();
+        ResetSourceTabs();
+        debugger.ResetDocument();
+        ShowDebuggerState();
         if (selectedSource is { } file && sourceFrames.FirstOrDefault() is { } root)
             sourceToRestore = (root.Url, file.FrameId, file.Url);
         sourceTreeRevision++;
@@ -159,9 +195,8 @@ internal sealed partial class InspectorView
         sourceItems.Clear();
         sourceFrames = [];
         sourceFiles = [];
+        authored.Clear();
         sourceText.Clear();
-        sourceAddress.Text = "";
-        sourceAddress.ToolTip = null;
         sourceStatus.Text = "Loading page resources…";
         ResetSourceSearch();
         ScheduleSourceRefresh();
@@ -182,7 +217,11 @@ internal sealed partial class InspectorView
             if (sourceFrames.SequenceEqual(frames) && sourceFiles.SequenceEqual(files)) return;
             sourceFrames = frames.ToArray();
             sourceFiles = files.ToArray();
+            var deployed = sourceFiles.ToHashSet();
+            foreach (var pair in authored.ToArray())
+                if (!deployed.Contains(pair.Value.Parent)) authored.Remove(pair.Key);
             RenderSourceTree();
+            if (debugger.PauseReason is not null && selectedSource is null) RevealDebuggerFrame();
             if (sourceToRestore is { } restore)
             {
                 if (sourceFrames[0].Url != restore.DocumentUrl) sourceToRestore = null;
@@ -217,7 +256,10 @@ internal sealed partial class InspectorView
                 var type = resource.GetProperty("type").GetString();
                 if (type is not ("Document" or "Stylesheet" or "StyleSheet" or "Script" or "XHR" or "Fetch")) continue;
                 var address = resource.GetProperty("url").GetString()!;
-                assets.TryAdd(address, new SourceFile(id, loader, address));
+                assets.TryAdd(address, new SourceFile(id, loader, address, type switch
+                {
+                    "Script" => "js", "Stylesheet" or "StyleSheet" => "css", "Document" => "html", _ => "json"
+                }));
             }
         files.AddRange(assets.Values.OrderBy(file => file.Url, StringComparer.Ordinal));
         if (tree.TryGetProperty("childFrames", out var children))
@@ -232,16 +274,30 @@ internal sealed partial class InspectorView
         var byFrame = sourceFiles.ToLookup(file => file.FrameId);
         sourceTree.Items.Clear();
         sourceItems.Clear();
-        foreach (var root in byParent[null]) sourceTree.Items.Add(FrameItem(root));
+        ItemsControl deployed = sourceTree;
+        if (groupSources && authored.Count > 0)
+        {
+            var originals = Branch("Authored", new SourceBranch("authored", "", ""), true);
+            AddOrigins(originals, authored.Keys, "authored");
+            sourceTree.Items.Add(originals);
+        }
+        if (groupSources && byParent[null].Any())
+        {
+            deployed = Branch("Deployed", new SourceBranch("deployed", "", ""), true);
+            sourceTree.Items.Add(deployed);
+        }
+        foreach (var root in byParent[null]) deployed.Items.Add(FrameItem(root));
+        SyncSourceTabs();
         if (selectedSource is not { } selected) return;
         if (sourceItems.TryGetValue(selected, out var item)) item.IsSelected = true;
         else
         {
             selectedSource = null;
+            currentFile = null;
+            formattedSource = null;
+            prettyButton.IsEnabled = false;
             sourceTextRevision++;
             sourceText.Clear();
-            sourceAddress.Text = "";
-            sourceAddress.ToolTip = null;
             var replacement = sourceFiles.FirstOrDefault(file => file.FrameId == selected.FrameId && file.Url == selected.Url);
             if (replacement is not null) SelectSourceItem(replacement);
         }
@@ -249,9 +305,18 @@ internal sealed partial class InspectorView
         TreeViewItem FrameItem(SourceFrame frame)
         {
             var item = Branch(frame.Name, new SourceBranch(frame.Id, "", ""), expanded: true);
-            foreach (var group in byFrame[frame.Id].GroupBy(file => SourceOrigin(file.Url)).OrderBy(group => group.Key, StringComparer.Ordinal))
+            var files = byFrame[frame.Id];
+            if (!groupSources && frame.Parent == null) files = files.Concat(authored.Keys);
+            AddOrigins(item, files, frame.Id);
+            foreach (var child in byParent[frame.Id]) item.Items.Add(FrameItem(child));
+            return item;
+        }
+
+        void AddOrigins(TreeViewItem item, IEnumerable<SourceFile> files, string frameId)
+        {
+            foreach (var group in files.GroupBy(file => SourceOrigin(file.Url)).OrderBy(group => group.Key, StringComparer.Ordinal))
             {
-                var origin = Branch(group.Key, new SourceBranch(frame.Id, group.Key, ""), expanded: true);
+                var origin = Branch(group.Key, new SourceBranch(frameId, group.Key, ""), expanded: true);
                 item.Items.Add(origin);
                 var folders = new Dictionary<string, TreeViewItem>(StringComparer.Ordinal) { [""] = origin };
                 foreach (var file in group)
@@ -263,7 +328,7 @@ internal sealed partial class InspectorView
                         path += "/" + segment;
                         if (!folders.TryGetValue(path, out var child))
                         {
-                            child = Branch(Uri.UnescapeDataString(segment), new SourceBranch(frame.Id, group.Key, path), expanded: false);
+                            child = Branch(Uri.UnescapeDataString(segment), new SourceBranch(frameId, group.Key, path), expanded: false);
                             folder.Items.Add(child);
                             folders.Add(path, child);
                         }
@@ -274,9 +339,22 @@ internal sealed partial class InspectorView
                     sourceItems.Add(file, resource);
                     folder.Items.Add(resource);
                 }
+                foreach (var folder in folders.Values.Reverse())
+                {
+                    if (folder != origin && folder.Items.Count == 1 && folder.Items[0] is TreeViewItem { Tag: SourceBranch } only)
+                    {
+                        folder.Header = $"{folder.Header}/{only.Header}";
+                        folder.Items.Clear();
+                        var children = only.Items.Cast<TreeViewItem>().ToArray();
+                        only.Items.Clear();
+                        foreach (var child in children) folder.Items.Add(child);
+                    }
+                    var sorted = folder.Items.Cast<TreeViewItem>().OrderBy(child => child.Tag is SourceFile)
+                        .ThenBy(child => child.Header.ToString(), StringComparer.OrdinalIgnoreCase).ToArray();
+                    folder.Items.Clear();
+                    foreach (var child in sorted) folder.Items.Add(child);
+                }
             }
-            foreach (var child in byParent[frame.Id]) item.Items.Add(FrameItem(child));
-            return item;
         }
 
         TreeViewItem Branch(string name, SourceBranch key, bool expanded)
@@ -306,12 +384,14 @@ internal sealed partial class InspectorView
     private async Task OpenSource(SourceFile file, int offset = -1, int length = 0)
     {
         if (dead || inspectedCore is not { } core) return;
+        CloseConditionEditor();
         var revision = ++sourceTextRevision;
         var search = sourceSearchRevision;
         var document = Target.InspectorDocument;
+        ActivateSourceTab(file);
+        var tab = currentFile!;
         selectedSource = file;
-        sourceAddress.Text = SourceName(file.Url);
-        sourceAddress.ToolTip = file.Url;
+        UpdateSourceMarkers();
         sourceText.Clear();
         sourceStatus.Text = "Loading source…";
         var content = await ReadSource(core, file);
@@ -321,17 +401,66 @@ internal sealed partial class InspectorView
             sourceStatus.Text = "Source text is unavailable.";
             return;
         }
-        sourceText.Text = loaded.Text;
+        if (!loaded.Truncated && file.Language is "js" or "css" && !authored.ContainsKey(file) &&
+            loaded.Text.Contains("sourceMappingURL=data:", StringComparison.OrdinalIgnoreCase))
+        {
+            var originals = await Task.Run(() => DeveloperSourcesGrouping.InlineSources(loaded.Text, file.Url));
+            if (!CurrentDocument(document) || revision != sourceTextRevision) return;
+            var urls = AllSources.Select(source => source.Url).ToHashSet(StringComparer.Ordinal);
+            var oldCount = authored.Count;
+            foreach (var original in originals)
+            {
+                if (authored.Count >= 500 || !urls.Add(original.Url)) continue;
+                var language = original.Url.EndsWith(".css", StringComparison.OrdinalIgnoreCase) ? "css" : "authored";
+                authored.Add(new SourceFile(file.FrameId, file.Loader, original.Url, language), (file, original.Content));
+            }
+            if (authored.Count > oldCount) RenderSourceTree();
+        }
+        if (tab.Pretty)
+        {
+            try
+            {
+                var formatted = await Task.Run(() => new DeveloperSourcesFormatting(loaded.Text, file.Language));
+                if (!CurrentDocument(document) || revision != sourceTextRevision) return;
+                formattedSource = formatted;
+            }
+            catch (InvalidOperationException)
+            {
+                if (!CurrentDocument(document) || revision != sourceTextRevision) return;
+                tab.Pretty = false;
+            }
+        }
+        sourceText.Text = formattedSource?.Text ?? loaded.Text;
+        UpdateFormatButton();
+        UpdateSourceMarkers();
+        RefreshQuickOpen();
         sourceText.ScrollToHome();
         sourceStatus.Text = loaded.Truncated ? "Preview truncated." : "";
+        if (debuggerFrames.SelectedItem is DeveloperDebugger.Frame frame && frame.Location.Url == file.Url)
+        {
+            RevealSourceLine(frame.Location.Line, frame.Column);
+            return;
+        }
         if (search == sourceSearchRevision && offset >= 0 && offset + length <= loaded.Text.Length)
-            RevealSourceMatch(offset, length);
-        else if (sourceSearchAll.IsChecked != true)
+        {
+            var start = formattedSource?.ToFormatted(offset) ?? offset;
+            var end = formattedSource?.ToFormatted(offset + length) ?? offset + length;
+            RevealSourceMatch(start, end - start);
+        }
+        else if (sourceSearchAll.IsChecked != true && sourceQuery.Text.Length != 0)
             FindInOpenSource(previous: false, fromStart: true);
+        else
+        {
+            var start = Math.Min(tab.Start, sourceText.Text.Length);
+            sourceText.Select(start, Math.Min(tab.Length, sourceText.Text.Length - start));
+            sourceText.ScrollToHorizontalOffset(tab.X);
+            sourceText.ScrollToVerticalOffset(tab.Y);
+        }
     }
 
-    private static async Task<(string Text, bool Truncated)?> ReadSource(CoreWebView2 core, SourceFile file)
+    private async Task<(string Text, bool Truncated)?> ReadSource(CoreWebView2 core, SourceFile file)
     {
+        if (authored.TryGetValue(file, out var original)) return (original.Text, false);
         try
         {
             var result = await InspectorProtocol.Call(core, "Page.getResourceContent", new { frameId = file.FrameId, url = file.Url });
@@ -370,6 +499,7 @@ internal sealed partial class InspectorView
     {
         if (find == InspectorFind.Field)
         {
+            quickBox.Visibility = Visibility.Collapsed;
             sourceQuery.Focus();
             sourceQuery.SelectAll();
             return;
@@ -391,6 +521,16 @@ internal sealed partial class InspectorView
         }
     }
 
+    private DeveloperSourcesSearch? SourceSearchExpression()
+    {
+        try { return new DeveloperSourcesSearch(sourceQuery.Text, sourceMatchCase.IsChecked == true, sourceRegex.IsChecked == true); }
+        catch (ArgumentException)
+        {
+            SetSourceSearchStatus("Invalid regular expression.");
+            return null;
+        }
+    }
+
     private void FindInOpenSource(bool previous, bool fromStart)
     {
         var query = sourceQuery.Text;
@@ -400,13 +540,13 @@ internal sealed partial class InspectorView
             SetSourceSearchStatus("");
             return;
         }
-        var matches = new List<int>();
-        for (var start = 0; start <= text.Length - query.Length;)
+        if (SourceSearchExpression() is not { } expression) return;
+        List<DeveloperSourcesSearch.Hit> matches;
+        try { matches = expression.Matches(text); }
+        catch (RegexMatchTimeoutException)
         {
-            var offset = text.IndexOf(query, start, StringComparison.OrdinalIgnoreCase);
-            if (offset < 0) break;
-            matches.Add(offset);
-            start = offset + query.Length;
+            SetSourceSearchStatus("Regular expression timed out.");
+            return;
         }
         if (matches.Count == 0)
         {
@@ -415,26 +555,38 @@ internal sealed partial class InspectorView
             return;
         }
         var index = fromStart ? 0 : previous
-            ? matches.FindLastIndex(offset => offset < sourceText.SelectionStart)
-            : matches.FindIndex(offset => offset > sourceText.SelectionStart);
+            ? matches.FindLastIndex(hit => hit.Offset < sourceText.SelectionStart)
+            : matches.FindIndex(hit => hit.Offset > sourceText.SelectionStart);
         if (index < 0) index = previous ? matches.Count - 1 : 0;
-        RevealSourceMatch(matches[index], query.Length);
+        RevealSourceMatch(matches[index].Offset, matches[index].Length);
         SetSourceSearchStatus($"{index + 1} of {matches.Count} matches");
     }
 
     private async Task SearchLoadedSources(bool previous)
     {
-        var query = sourceQuery.Text;
-        if (query.Length == 0 || dead || inspectedCore is not { } core) return;
+        if (sourceQuery.Text.Length == 0 || dead || inspectedCore is not { } core || SourceSearchExpression() is not { } expression) return;
         var document = Target.InspectorDocument;
         var revision = ++sourceSearchRevision;
         var results = new List<SourceMatch>();
         SetSourceSearchStatus("Searching…");
-        foreach (var file in sourceFiles)
+        foreach (var file in AllSources.ToArray())
         {
             var content = await ReadSource(core, file);
             if (!CurrentDocument(document) || revision != sourceSearchRevision) return;
-            if (content is { } loaded) AddSourceMatches(file, query, loaded.Text, results);
+            if (content is not { } loaded) continue;
+            try
+            {
+                var remaining = SourceMatchLimit - results.Count;
+                var lines = await Task.Run(() => expression.MatchingLines(loaded.Text, remaining));
+                if (!CurrentDocument(document) || revision != sourceSearchRevision) return;
+                results.AddRange(lines.Select(line => new SourceMatch(file, line)));
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                if (CurrentDocument(document) && revision == sourceSearchRevision)
+                    SetSourceSearchStatus("Regular expression timed out.");
+                return;
+            }
             if (results.Count == SourceMatchLimit) break;
         }
         sourceResults.ItemsSource = results;
@@ -445,22 +597,6 @@ internal sealed partial class InspectorView
             _ => $"{results.Count} matching {(results.Count == 1 ? "line" : "lines")}"
         });
         if (results.Count > 0) sourceResults.SelectedIndex = previous ? results.Count - 1 : 0;
-    }
-
-    private static void AddSourceMatches(SourceFile file, string query, string text, List<SourceMatch> results)
-    {
-        for (int start = 0, line = 1; start < text.Length && results.Count < SourceMatchLimit; line++)
-        {
-            var end = text.IndexOf('\n', start);
-            if (end < 0) end = text.Length;
-            var offset = text.IndexOf(query, start, end - start, StringComparison.OrdinalIgnoreCase);
-            if (offset >= 0)
-            {
-                var preview = Math.Max(start, offset - 30);
-                results.Add(new SourceMatch(file, offset, line, text.Substring(preview, Math.Min(end - preview, 160)).Trim()));
-            }
-            start = end + 1;
-        }
     }
 
     private void RevealSourceMatch(int offset, int length)
@@ -481,17 +617,22 @@ internal sealed partial class InspectorView
         sourceSearchStatus.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private static string SourceOrigin(string url) => Uri.TryCreate(url, UriKind.Absolute, out var address) && address.Host.Length != 0
-        ? address.Authority : "(no domain)";
+    private static string SourceOrigin(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var address)) return "(no domain)";
+        if (address.Scheme is not ("file" or "http" or "https") && url.Contains("://", StringComparison.Ordinal))
+            return address.Scheme + "://" + address.Authority;
+        return address.Host.Length != 0 ? address.Authority : "(no domain)";
+    }
 
     private static IEnumerable<string> SourceFolders(string url) => Uri.TryCreate(url, UriKind.Absolute, out var address) &&
-        address.Scheme is "http" or "https" or "file"
+        url.Contains("://", StringComparison.Ordinal)
         ? address.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).SkipLast(address.AbsolutePath.EndsWith('/') ? 0 : 1)
         : [];
 
     private static string SourceName(string url)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var address) || address.Scheme is not ("http" or "https" or "file"))
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var address) || !url.Contains("://", StringComparison.Ordinal))
             return url.Length > 60 ? url[..60] + "…" : url;
         var path = address.AbsolutePath;
         var name = path.EndsWith('/') ? "(index)" : Uri.UnescapeDataString(path[(path.LastIndexOf('/') + 1)..]);
@@ -499,33 +640,89 @@ internal sealed partial class InspectorView
     }
 
     private sealed record SourceFrame(string Id, string? Parent, string Url, string Name);
-    private sealed record SourceFile(string FrameId, string Loader, string Url);
-    private sealed record SourceBranch(string FrameId, string Origin, string Path);
-    private sealed record SourceMatch(SourceFile File, int Offset, int Line, string Preview)
+    private sealed record SourceFile(string FrameId, string Loader, string Url, string Language = "html")
     {
-        public override string ToString() => $"{SourceName(File.Url)}:{Line}  {Preview}";
+        internal bool Script => Language == "js";
+    }
+    private sealed record SourceBranch(string FrameId, string Origin, string Path);
+    private sealed record SourceMatch(SourceFile File, DeveloperSourcesSearch.Line Line)
+    {
+        public TextBlock Preview
+        {
+            get
+            {
+                var preview = new TextBlock { ToolTip = File.Url };
+                preview.Inlines.Add($"{SourceName(File.Url)}:{Line.Number}:{Line.Column}  ");
+                var start = 0;
+                foreach (var range in Line.Highlights)
+                {
+                    if (range.Offset > start) preview.Inlines.Add(Line.Preview[start..range.Offset]);
+                    preview.Inlines.Add(new Run(Line.Preview.Substring(range.Offset, range.Length))
+                    {
+                        Background = SystemColors.HighlightBrush,
+                        Foreground = SystemColors.HighlightTextBrush,
+                        FontWeight = FontWeights.Bold
+                    });
+                    start = range.Offset + range.Length;
+                }
+                if (start < Line.Preview.Length) preview.Inlines.Add(Line.Preview[start..]);
+                return preview;
+            }
+        }
+        public override string ToString() => $"{SourceName(File.Url)}:{Line.Number}:{Line.Column}  {Line.Preview}";
     }
 }
 
 internal sealed class SourceLineNumbers : FrameworkElement
 {
     private readonly TextBox editor;
+    private readonly Action<int> toggle;
+    private readonly Action<int> edit;
+    private Dictionary<int, string> breakpoints = [];
+    private int? executionLine;
     private int lineCount;
 
-    internal SourceLineNumbers(TextBox editor)
+    internal SourceLineNumbers(TextBox editor, Action<int> toggle, Action<int> edit)
     {
         this.editor = editor;
-        IsHitTestVisible = false;
+        this.toggle = toggle;
+        this.edit = edit;
+        Cursor = Cursors.Hand;
+        ToolTip = "Click to toggle a breakpoint. Right-click to edit its condition.";
         ClipToBounds = true;
-        Width = 24;
+        Width = 32;
         editor.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => InvalidateVisual()));
         editor.SizeChanged += (_, _) => InvalidateVisual();
         editor.TextChanged += (_, _) =>
         {
             lineCount = 1 + editor.Text.Count(character => character == '\n');
-            Width = Math.Max(24, 10 + lineCount.ToString(CultureInfo.InvariantCulture).Length * 8);
+            Width = Math.Max(32, 18 + lineCount.ToString(CultureInfo.InvariantCulture).Length * 8);
             InvalidateVisual();
         };
+    }
+
+    internal void Mark(Dictionary<int, string> lines, int? current)
+    {
+        breakpoints = lines;
+        executionLine = current;
+        InvalidateVisual();
+    }
+
+    protected override HitTestResult HitTestCore(PointHitTestParameters hit) => new PointHitTestResult(this, hit.HitPoint);
+
+    protected override void OnMouseDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.ChangedButton is not (MouseButton.Left or MouseButton.Right)) return;
+        var y = e.GetPosition(editor).Y;
+        var index = editor.GetCharacterIndexFromPoint(new Point(0, y), snapToText: true);
+        if (index < 0) return;
+        var caret = editor.GetRectFromCharacterIndex(index);
+        if (caret.IsEmpty || y < caret.Top || y > caret.Bottom) return;
+        e.Handled = true;
+        var line = editor.GetLineIndexFromCharacterIndex(index) + 1;
+        if (e.ChangedButton == MouseButton.Right) edit(line);
+        else toggle(line);
     }
 
     protected override void OnRender(DrawingContext drawing)
@@ -544,8 +741,19 @@ internal sealed class SourceLineNumbers : FrameworkElement
             if (index < 0) continue;
             var caret = editor.GetRectFromCharacterIndex(index);
             if (caret.IsEmpty) continue;
+            if (line + 1 == executionLine)
+                drawing.DrawRectangle(SystemColors.HighlightBrush, null, new Rect(11, caret.Y, ActualWidth - 11, caret.Height));
+            if (breakpoints.TryGetValue(line + 1, out var condition))
+            {
+                var middle = caret.Y + caret.Height / 2;
+                if (condition.Length > 0)
+                    drawing.DrawRectangle(SystemParameters.HighContrast ? brush : Brushes.MediumPurple, null,
+                        new Rect(2, middle - 4, 8, 8));
+                else
+                    drawing.DrawEllipse(SystemParameters.HighContrast ? brush : Brushes.IndianRed, null, new Point(6, middle), 4, 4);
+            }
             var number = new FormattedText((line + 1).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight, typeface, editor.FontSize, brush, dpi);
+                FlowDirection.LeftToRight, typeface, editor.FontSize, line + 1 == executionLine ? SystemColors.HighlightTextBrush : brush, dpi);
             drawing.DrawText(number, new Point(ActualWidth - number.Width - 5, caret.Y));
         }
     }

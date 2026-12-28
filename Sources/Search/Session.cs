@@ -89,6 +89,8 @@ public sealed class TabGroup
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? ParentId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? AfterPin { get; set; }
     public string Name { get; set; } = "Group";
     public bool Collapsed { get; set; }
     public bool PinFolder { get; set; }
@@ -455,7 +457,7 @@ public sealed partial class Browser(WindowSession session, Preferences prefs, Fu
         foreach (var member in PinUnit(tab)) member.PutDown = false;
         tab.LastUsed = DateTimeOffset.UtcNow;
         tab.Looked = true;
-        if (keepFolded) return;
+        if (keepFolded || tab.Pinned) return;
         var seen = new HashSet<Guid>();
         for (var id = tab.GroupId; id is Guid groupId && seen.Add(groupId) &&
              Space.Groups.Find(candidate => candidate.Id == groupId) is { } group; id = group.ParentId)
@@ -678,8 +680,14 @@ public sealed partial class Browser(WindowSession session, Preferences prefs, Fu
             var local = SharedPinIn(destination, key);
             if (ReusableSharedPin(destination, key, local, owner, leaving) is not { } incoming) continue;
             var (source, live) = incoming;
-            var replacement = local ?? new Tab { Url = live.SharedPinUrl!, Title = live.Title,
-                SharedPinUrl = live.SharedPinUrl, SharedPinId = live.SharedPinId, LastUsed = DateTimeOffset.MinValue };
+            // The vacant slot still represents the pin at home. Only the
+            // running page takes its document title and playback state along.
+            var replacement = local ?? new Tab
+            {
+                Url = live.SharedPinUrl!, SharedPinUrl = live.SharedPinUrl, SharedPinId = live.SharedPinId,
+                Name = live.Name, Title = live.PinTitle ?? live.Title, PinTitle = live.PinTitle,
+                PinLetter = live.PinLetter, PinnedAsRow = live.PinnedAsRow, LastUsed = DateTimeOffset.MinValue
+            };
             Replace(source, live, replacement);
             if (local is null) destination.Tabs.Add(live);
             else

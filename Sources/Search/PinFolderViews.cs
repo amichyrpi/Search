@@ -231,7 +231,7 @@ internal sealed partial class BrowserWindow
         var compactFolder = compact && folder;
         var heading = Design.Button(surface, group.Name, () => { }, compact && !folder ? "Tile" : null);
         heading.Tag = new CornerRadius(compact && !folder ? 6 : arc ? 10 : 9);
-        if (!SystemParameters.HighContrast && group.FolderColour is > 0 &&
+        if (!folder && !SystemParameters.HighContrast && group.FolderColour is > 0 &&
             ParseColor(SpacePalette.Colour(group.FolderColour.Value)) is { } tint)
             heading.Background = new SolidColorBrush(tint) { Opacity = Design.IsDark(Prefs.Look) ? .11 : .07 };
         heading.Height = compact ? folder ? Metrics.iconTile : 18 : horizontal ? 28 : !folder ? 24 : SidebarRowHeight;
@@ -617,7 +617,7 @@ internal sealed partial class BrowserWindow
 
         void Move(Guid? parent)
         {
-            if (PinTree.Move(space, folder.Id, parent)) FolderChanged();
+            if (browser.PlacePinFolder(folder, parent)) FolderChanged();
         }
     }
 
@@ -669,9 +669,7 @@ internal sealed partial class BrowserWindow
             HideHoverCards();
             try
             {
-                if (folder.PinFolder)
-                    DragDrop.DoDragDrop(heading, new DataObject(PinFolderFormat, folder.Id.ToString()), DragDropEffects.Move);
-                else DragGroup(heading, folder, DragDrop.DoDragDrop);
+                DragGroup(heading, folder, DragDrop.DoDragDrop);
             }
             finally
             {
@@ -685,12 +683,13 @@ internal sealed partial class BrowserWindow
             args.Handled = true;
             if (carry == folder) return;
             var before = folder.IsLive || args.GetPosition(heading).Y < heading.ActualHeight / 3;
-            if (PinTree.Move(browser.Space, carry.Id, before ? folder.ParentId : folder.Id, before ? folder.Id : null))
+            if (browser.PlacePinFolder(carry, before ? folder.ParentId : folder.Id, before ? folder.Id : null))
                 FolderChanged();
         };
     }
 
     private TabGroup? DraggedFolder(DragEventArgs args) =>
-        args.Data.GetDataPresent(PinFolderFormat) && Guid.TryParse(args.Data.GetData(PinFolderFormat) as string, out var id)
-            ? browser.Space.Groups.Find(group => group.PinFolder && group.Id == id) : null;
+        activeGroupDrag is { } drag && drag.Group.PinFolder && args.AllowedEffects.HasFlag(DragDropEffects.Move) &&
+        args.Data.GetData(PinFolderFormat, autoConvert: false) as string == drag.Token &&
+        browser.Space.Groups.Contains(drag.Group) ? drag.Group : null;
 }

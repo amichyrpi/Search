@@ -183,7 +183,7 @@ internal sealed partial class TabPage
 
     private async Task<SavedLoginFillResult> FillSavedLogin(SavedLoginDocument target, PasswordProof proof,
         WindowsSavedLoginStore store, Func<SavedLoginSite, IReadOnlyList<SavedPasswordEntry>, SavedPasswordEntry?> choose,
-        Func<Func<bool>, Task<bool>> verify, string offer = "")
+        Func<Func<bool>, Task<bool>> verify, string offer = "", string typed = "")
     {
         if (!app.Prefs.FillsPasswords) return SavedLoginFillResult.Unavailable;
         var revision = app.Prefs.PasswordFillRevision;
@@ -197,8 +197,8 @@ internal sealed partial class TabPage
         var context = await PasswordFillContext(core).WaitAsync(TimeSpan.FromSeconds(2));
         if (!StillHere()) return SavedLoginFillResult.SiteChanged;
         if (context is null || !await PasswordFillCall(core, context,
-            "function (token, origin, offer) { return globalThis.searchSavedLogins?.prepare(token, origin, offer) === true; }",
-            token, origin, offer).WaitAsync(TimeSpan.FromSeconds(2))) return SavedLoginFillResult.FieldsChanged;
+            "function (token, origin, offer, typed) { return globalThis.searchSavedLogins?.prepare(token, origin, offer, typed) === true; }",
+            token, origin, offer, typed).WaitAsync(TimeSpan.FromSeconds(2))) return SavedLoginFillResult.FieldsChanged;
 
         if (!StillHere()) return SavedLoginFillResult.SiteChanged;
         if (choose(target.Site, choices) is not { } selected) return SavedLoginFillResult.Cancelled;
@@ -278,10 +278,11 @@ internal sealed partial class TabPage
             return probe.validity.valueMissing ? probe : null;
           }
 
-          function accepts(box, value) {
+          function accepts(box, value, typed = '') {
             if ((box.maxLength >= 0 && value.length > box.maxLength) || box.minLength > value.length) return false;
-            const probe = emptyCopy(box);
+            const probe = typed === '' ? emptyCopy(box) : box.value === typed ? box.cloneNode(false) : null;
             if (!probe) return false;
+            probe.required = true;
             setValue.call(probe, value);
             return probe.validity.valid;
           }
@@ -348,7 +349,7 @@ internal sealed partial class TabPage
             if (password) {
               const fields = signIn(password, focused);
               if (!fields || !emptyCopy(password) || (fields.name && !emptyCopy(fields.name))) return;
-              offered = { id: String(++serial), focused, password, ...fields };
+              offered = { id: String(++serial), focused, password, typed: '', ...fields };
             } else {
               // Classification is requested by the native view only if the user opted in.
               if (!['text', 'email', 'tel', 'textarea'].includes(focused.type)) return;
@@ -357,7 +358,22 @@ internal sealed partial class TabPage
             const id = offered.id;
             globalThis.__searchLoginOffer(JSON.stringify([id, rect.left, rect.top, rect.bottom, rect.width]));
           }, true);
-          for (const event of ['focusout', 'input', 'keydown', 'scroll', 'resize', 'pagehide', 'pointerdown'])
+          addEventListener('keydown', event => {
+            if (offered?.name === event.target && offered.focused === event.target &&
+                !['Escape', 'Tab', 'Enter'].includes(event.key)) return;
+            dismiss(event);
+          }, true);
+          addEventListener('input', event => {
+            // Never observe a password or a code. Only a trusted edit of the
+            // original, still eligible username field can narrow this picker.
+            if (!event.isTrusted || !offered?.name || offered.name !== event.target ||
+                offered.focused !== event.target ||
+                signIn(offered.password, offered.focused)?.name !== offered.name ||
+                offered.name.value.length > 256) return dismiss();
+            offered.typed = offered.name.value;
+            globalThis.__searchLoginOffer?.('filter:' + JSON.stringify([offered.id, offered.typed]));
+          }, true);
+          for (const event of ['focusout', 'scroll', 'resize', 'pagehide', 'pointerdown'])
             addEventListener(event, dismiss, true);
 
           function contactKind(id) {
@@ -374,7 +390,7 @@ internal sealed partial class TabPage
               offered = null;
               return contacts.fillContact(JSON.parse(data), alone === '1', box, 'rgba(86,156,255,0.28)') > 0;
             },
-            prepare(token, origin, offer) {
+            prepare(token, origin, offer, typed) {
               selected = null;
               if (location.origin !== origin) return false;
               const focused = document.activeElement;
@@ -382,9 +398,10 @@ internal sealed partial class TabPage
               const fields = signIn(password, focused);
               if (!fields || !emptyCopy(password)) return false;
               if (offer && (offered?.id !== offer || offered.focused !== focused ||
-                  fields.name !== offered.name || fields.form !== offered.form)) return false;
+                  fields.name !== offered.name || fields.form !== offered.form ||
+                  offered.typed !== typed || (fields.name && fields.name.value !== typed))) return false;
               offered = null;
-              selected = { token, href: location.href, focused: new WeakRef(focused), password: new WeakRef(password),
+              selected = { token, typed, href: location.href, focused: new WeakRef(focused), password: new WeakRef(password),
                 form: new WeakRef(fields.form), name: fields.name ? new WeakRef(fields.name) : null };
               return true;
             },
@@ -399,7 +416,8 @@ internal sealed partial class TabPage
               const fields = signIn(box, picked.focused.deref());
               if (!fields || fields.form !== picked.form.deref() || !accepts(box, password)) return false;
               const nameBox = fields.name;
-              if (name && (!nameBox || nameBox !== picked.name?.deref() || !accepts(nameBox, name))) return false;
+              if (picked.typed && !name) return false;
+              if (name && (!nameBox || nameBox !== picked.name?.deref() || !accepts(nameBox, name, picked.typed))) return false;
               if (name) setValue.call(nameBox, name);
               setValue.call(box, password);
               // Leave input events and submission to the user and the site.

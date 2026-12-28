@@ -173,6 +173,46 @@ internal static partial class SmokeTest
             Pick(await Poll(Offers, token, "A password click reopens the picker."));
             for (var n = 0; n < 100 && await page.Execute(filled) != "true"; n++) await Task.Delay(20, token);
             Check(await page.Execute(filled) == "true" && Offers() == null, "A native account choice fills once without submitting.");
+            await Open(page, origin, "/inline-keys");
+            await ClickField("name");
+            var keyed = await Poll(Offers, token, "A new login offers accounts for keyboard navigation.");
+            bool Press(Key key)
+            {
+                var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
+                    Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                window.RaiseEvent(e);
+                return e.Handled;
+            }
+            Check(!Press(Key.Up) && Press(Key.Down) && Press(Key.Up) && !Press(Key.Up),
+                "Up starts with the page and moves the highlight from the first account back to the field.");
+            Check(Press(Key.Down) && Press(Key.Down) && Press(Key.Down),
+                "Down stops at the last matching account.");
+            async Task Type(string text) => await core.CallDevToolsProtocolMethodAsync("Input.insertText",
+                JsonSerializer.Serialize(new { text })).WaitAsync(token);
+            await Type("THÉ");
+            await Poll(() => keyed.IsVisible && VisualChildren(keyed).OfType<Button>().Count() == 1 ? keyed : null,
+                token, "A mid-name match ignores case and accents.");
+            Check(Press(Key.Enter), "Return picks the account that stayed highlighted when the list narrowed.");
+            const string chosen = "document.querySelector('#name').value === 'synthetic-login' && " +
+                "document.querySelector('#password').value === 'synthetic-password'";
+            for (var n = 0; n < 100 && await page.Execute(chosen) != "true"; n++) await Task.Delay(20, token);
+            Check(await page.Execute(chosen) == "true" && Offers() == null,
+                "The typed query is completed with the chosen login, without a submission.");
+            await Open(page, origin, "/inline-narrow");
+            await ClickField("name");
+            var narrow = await Poll(Offers, token, "Another picker opens.");
+            await Type("zzz");
+            await Poll(() => !narrow.IsVisible ? narrow : null, token, "No match hides the list.");
+            await page.Execute("document.querySelector('#name').select()");
+            await Type("synt");
+            await Poll(() => narrow.IsVisible && VisualChildren(narrow).OfType<Button>().Count() == 1 ? narrow : null,
+                token, "Correcting a query restores matching rows.");
+            reads = protection.SecretReads;
+            await page.Execute("document.querySelector('#name').value = 'changed-by-page'");
+            Pick(narrow);
+            await Task.Delay(150, token);
+            Check(protection.SecretReads == reads && await page.Execute("document.querySelector('#password').value") == "\"\"",
+                "A script changing typed text invalidates the choice before a secret is opened.");
             await Open(page, origin, "/inline-proof");
             app.Prefs.ProvePasswordFill = true;
             reads = protection.SecretReads;
@@ -219,6 +259,35 @@ internal static partial class SmokeTest
                         JsonSerializer.Serialize(new { type, button = "left", buttons, x, y, clickCount = 1 })).WaitAsync(token);
             }
 
+            for (var i = 0; i < 38; i++) store.Save(site, new($"user{i:00}", "unused"));
+            await Open(page, origin, "/many-accounts");
+            await ClickField("name");
+            var many = await Poll(Offers, token, "A long list opens.");
+            await Idle(window, token);
+            var viewer = VisualChildren(many).OfType<ScrollViewer>().Single();
+            Check(many.ActualHeight > 300 && many.Margin.Top + many.ActualHeight <= page.View.ActualHeight - 7 &&
+                viewer.VerticalOffset == 0 && viewer.ScrollableHeight > 0,
+                "Many accounts use the available room below the field without exceeding the page.");
+            for (var i = 0; i < 38; i++) Check(Press(Key.Down), "Arrow down walks the full list.");
+            await Idle(window, token);
+            Check(viewer.VerticalOffset > 500 && VisualChildren(many).OfType<TextBlock>()
+                .Any(item => item.Text == origin && item.TranslatePoint(new Point(), many).Y > many.ActualHeight - 40),
+                "The highlighted row scrolls into view while the sign-in origin stays at the foot.");
+            await page.Execute("document.querySelector('form').style.cssText = 'position:fixed;bottom:25px;left:15px'");
+            await ClickField("name");
+            var low = await Poll(() => Offers() is { } menu && menu != many ? menu : null, token,
+                "The picker reopens by the low field.");
+            await Idle(window, token);
+            var fieldTop = double.Parse((await page.Execute("document.querySelector('#name').getBoundingClientRect().top"))!,
+                System.Globalization.CultureInfo.InvariantCulture);
+            Check(low.TranslatePoint(new Point(), page.View).Y >= 7 && Math.Abs(low.TranslatePoint(new Point(), page.View).Y + low.ActualHeight - (fieldTop - 6)) < 2,
+                "A field near the bottom places the picker six units above it.");
+            await Type("synt");
+            await Poll(() => low.ActualHeight is > 40 and < 100 ? low : null, token,
+                "A filtered picker hugs the one remaining row.");
+            Check(Math.Abs(low.TranslatePoint(new Point(), page.View).Y + low.ActualHeight - (fieldTop - 6)) < 2,
+                "Narrowing the list preserves the field anchor.");
+            Check(Press(Key.Escape) && Offers() == null, "Escape closes the list.");
             app.Prefs.PrivateTabsInSeparateWindow = false;
             var privateTab = window.OpenTab(Address.Blank, isPrivate: true);
             var privatePage = window.GetPage(privateTab);

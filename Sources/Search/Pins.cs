@@ -91,6 +91,7 @@ internal sealed partial class BrowserWindow
         }
         if (!browser.Space.Tabs.Any(other => other.SharedPinKey == home))
         {
+            PinTree.Leaving(browser.Space, [tab]);
             tab.SetPin(false);
             tab.SharedPinUrl = home;
             tab.PinLetter = string.IsNullOrEmpty(shared.Letter) ? null : shared.Letter;

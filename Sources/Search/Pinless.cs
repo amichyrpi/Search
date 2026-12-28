@@ -35,7 +35,7 @@ public sealed partial class Workspace
             LandHere = [.. LandHere],
             Groups = Groups.Where(group => group.PinFolder).Select(group => new TabGroup
             {
-                Id = group.Id, ParentId = group.ParentId, Name = group.Name, PinFolder = true,
+                Id = group.Id, ParentId = group.ParentId, AfterPin = group.AfterPin, Name = group.Name, PinFolder = true,
                 Collapsed = group.Collapsed, FolderColour = group.FolderColour, FeedUrl = group.FeedUrl,
                 Items = group.Items?.ToList()
             }).ToList()

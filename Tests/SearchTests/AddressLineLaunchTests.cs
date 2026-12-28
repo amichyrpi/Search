@@ -2,6 +2,35 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseTabEditAside(BrowserWindow window, App app, string origin, CancellationToken token)
+    {
+        var original = window.OpenTab(origin + "/editing");
+        var space = window.SpaceRows.First(space => space.Active == original);
+        await WaitFor(window.GetPage(original), "/editing", token);
+        var count = space.Tabs.Count;
+        async Task Edit(string path, bool aside, bool front)
+        {
+            window.FocusAddress(true);
+            await Idle(window, token);
+            var editor = AddressEditor(window);
+            editor.Text = origin + path;
+            window.SubmitAddress(editor.Text, false, aside, front);
+            await Idle(window, token);
+            Check(!window.FloatingAddressVisible, "Submitting dismisses the tab editor.");
+        }
+        await Edit("/behind", true, false);
+        Check(window.Active == original && original.Url == origin + "/editing" && space.Tabs.Count == count + 1 &&
+            space.Tabs.Any(tab => tab.Url == origin + "/behind"), "Ctrl+Enter keeps the edited page in front.");
+        await Edit("/ahead", true, true);
+        var ahead = window.Active!;
+        await WaitFor(window.GetPage(ahead), "/ahead", token);
+        Check(ahead != original && space.Tabs.Count == count + 2 && original.Url == origin + "/editing",
+            "Ctrl+Shift+Enter brings the new tab forward.");
+        await Edit("/same", false, false);
+        await WaitFor(window.GetPage(ahead), "/same", token);
+        Check(window.Active == ahead && space.Tabs.Count == count + 2, "Enter navigates the tab that was edited.");
+    }
+
     private static async Task ExerciseAddressLineLaunch(BrowserWindow window, App app, string origin, CancellationToken token)
     {
         var prefs = app.Prefs;

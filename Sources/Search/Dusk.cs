@@ -30,7 +30,7 @@ internal sealed partial class BrowserWindow
     {
         foreach (var page in web.Values) page.RefreshDusk();
         foreach (var page in peekStacks.Values.SelectMany(stack => stack)) page.RefreshDusk();
-        peek?.RefreshDusk();
+        // The front Peek is already in its opener's stack.
     }
 }
 

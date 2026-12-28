@@ -9,6 +9,8 @@ internal sealed partial class TabPage
     private Border? loginOffer;
     private Window? loginOfferOwner;
     private int loginOfferRevision;
+    private Action<string, string>? filterLogins;
+    private Func<Key, bool>? navigateOffer;
     internal WindowsSavedLoginStore? TestOfferStore { get; set; }
 
     private async Task InstallLoginOffers(CoreWebView2 core)
@@ -29,8 +31,18 @@ internal sealed partial class TabPage
                 if (message.GetProperty("name").GetString() != binding ||
                     !passwordFillContexts.TryGetValue(message.GetProperty("executionContextId").GetInt32(), out var context))
                     return;
+                var payload = message.GetProperty("payload").GetString();
+                if (payload is { Length: < 2048 } && payload.StartsWith("filter:", StringComparison.Ordinal))
+                {
+                    using var change = JsonDocument.Parse(payload[7..]);
+                    var fields = change.RootElement;
+                    if (fields.GetArrayLength() == 2 && fields[0].GetString() is { } offerId &&
+                        fields[1].GetString() is { Length: <= 256 } query)
+                        filterLogins?.Invoke(offerId, query);
+                    return;
+                }
                 DismissLoginOffer();
-                if (message.GetProperty("payload").GetString() is not { Length: > 0 and < 256 } payload ||
+                if (payload is not { Length: > 0 and < 256 } ||
                     fillingSavedLogin || !owner.IsActive ||
                     PasswordDocument() is not { } target) return;
                 var revision = loginOfferRevision;
@@ -48,6 +60,22 @@ internal sealed partial class TabPage
                 var width = box[4].GetDouble() * scale;
                 if (!(bottom > 0 && top < container.ActualHeight && left < container.ActualWidth && left + width > 0))
                     return;
+                // Keep typed text local to this picker, including input arriving while
+                // account metadata loads. Neither labels nor matches enter the page.
+                var typed = "";
+                Action<string>? narrow = null;
+                if (!contact && id != "generate")
+                    filterLogins = (forId, text) =>
+                    {
+                        if (id != forId || revision != loginOfferRevision) return;
+                        if (!owner.IsActive || PasswordDocument() != target || fillRevision != app.Prefs.PasswordFillRevision)
+                        {
+                            DismissLoginOffer();
+                            return;
+                        }
+                        typed = text;
+                        narrow?.Invoke(text);
+                    };
                 if (context != await PasswordFillContext(core).WaitAsync(TimeSpan.FromSeconds(2))) return;
                 if (revision != loginOfferRevision || PasswordDocument() != target) return;
                 if (contact)
@@ -78,9 +106,9 @@ internal sealed partial class TabPage
                 ShowLoginOffer(target, left, top, bottom, width, accounts.Select(account =>
                 {
                     var label = string.IsNullOrEmpty(account.UserName) ? account.AccountLabel : Address.Clean(account.UserName);
-                    Task Choose() => ChooseOfferedLogin(target, store, account, id);
+                    Task Choose() => ChooseOfferedLogin(target, store, account, id, typed);
                     return (label, "Fill " + label, (Func<Task>)Choose);
-                }));
+                }), enableFilter: filter => { narrow = filter; filter(typed); });
             }
             catch (Exception error) when (SavedLoginUnavailable(error)) { DismissLoginOffer(); }
         };
@@ -129,6 +157,8 @@ internal sealed partial class TabPage
     private void DismissLoginOffer()
     {
         loginOfferRevision++;
+        navigateOffer = null;
+        filterLogins = null;
         if (loginOffer == null) return;
         if (loginOfferOwner != null)
         {
@@ -152,41 +182,70 @@ internal sealed partial class TabPage
     {
         // Shift-click fills only the focused contact field.
         if (args.Key is Key.LeftShift or Key.RightShift && loginOffer?.Tag is true) return;
+        if (Keyboard.Modifiers == ModifierKeys.None && navigateOffer?.Invoke(args.Key) == true)
+        {
+            args.Handled = true;
+            return;
+        }
+        // The isolated field observer closes the list on focus loss or an
+        // unrelated edit. Let normal text input and IME composition reach it.
+        if (filterLogins != null && args.Key is not (Key.Escape or Key.Enter or Key.Tab)) return;
+        var visible = loginOffer?.Visibility == Visibility.Visible;
         DismissLoginOffer();
-        if (args.Key == Key.Escape) args.Handled = true;
+        if (visible && args.Key == Key.Escape) args.Handled = true;
     }
 
     private void ShowLoginOffer(SavedLoginDocument target, double left, double top, double bottom, double width,
-        IEnumerable<(string Label, string Name, Func<Task> Choose)> choices, IReadOnlyList<string>? details = null)
+        IEnumerable<(string Label, string Name, Func<Task> Choose)> choices, IReadOnlyList<string>? details = null,
+        Action<Action<string>>? enableFilter = null)
     {
         // Keep the entire picker, including account labels, outside the renderer.
-        const double gap = 4;
-        var below = container.ActualHeight - bottom - gap;
-        var above = top - gap;
-        var available = Math.Max(above, below);
+        const double gap = 6, margin = 8;
+        var below = container.ActualHeight - bottom - gap - margin;
+        var above = top - gap - margin;
+        var up = below < 140 && above > below;
+        var available = up ? above : below;
         if (available < 64 || container.ActualWidth < 150) return;
         var rows = new StackPanel();
         var header = Design.Text(target.Site.Origin, "Muted", 11);
         header.Margin = new Thickness(8, 4, 8, 5);
         header.TextTrimming = TextTrimming.CharacterEllipsis;
-        rows.Children.Add(header);
+        // The origin must stay visible even when the last account is highlighted.
+        var body = new DockPanel();
+        DockPanel.SetDock(header, Dock.Bottom);
+        body.Children.Add(header);
+        var scroll = new ScrollViewer
+        {
+            Content = rows, Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        body.Children.Add(scroll);
         var menu = new Border
         {
             CornerRadius = new CornerRadius(10), Padding = new Thickness(4), BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left,
-            Width = Math.Min(container.ActualWidth, Math.Clamp(width, 232, 384)),
-            MaxHeight = Math.Min(260, available),
-            Child = new ScrollViewer
-            {
-                Content = rows, Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
-            }
+            VerticalAlignment = up ? VerticalAlignment.Bottom : VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Width = Math.Min(container.ActualWidth - 2 * margin, Math.Clamp(width, 240, 360)),
+            MaxHeight = available,
+            Child = body
         };
         menu.Tag = details != null;
         AutomationProperties.SetAutomationId(menu, "SavedLoginOffers");
-        Design.Use(menu, Border.BackgroundProperty, "Ground");
-        Design.Use(menu, Border.BorderBrushProperty, "Hairline");
+        if (enableFilter != null && owner.GlassActive && !SystemParameters.HighContrast)
+        {
+            // Keep the text legible even over a page of opposite brightness.
+            var tint = ((Brush)owner.FindResource("Ground")).Clone();
+            tint.Opacity = app.Prefs.GlassStyle == GlassStyle.Liquid ? .92 : .96;
+            menu.Background = tint;
+            menu.BorderBrush = owner.LoginOfferEdge;
+        }
+        else
+        {
+            Design.Use(menu, Border.BackgroundProperty, "Ground");
+            Design.Use(menu, Border.BorderBrushProperty, "Hairline");
+        }
         var fillRevision = app.Prefs.PasswordFillRevision;
+        var all = new List<(string Label, Button Row)>();
         var index = 0;
         foreach (var (text, name, choose) in choices)
         {
@@ -201,13 +260,15 @@ internal sealed partial class TabPage
             }
             var button = Design.Button(content, name, async () =>
             {
-                if (loginOffer != menu) return;
+                if (loginOffer != menu || !menu.IsVisible || PasswordDocument() != target) return;
                 DismissLoginOffer();
                 if (fillRevision == app.Prefs.PasswordFillRevision)
                     await choose();
             });
+            if (enableFilter != null) button.MinHeight = 32;
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
             button.Focusable = false;
+            all.Add((text, button));
             rows.Children.Add(button);
         }
         loginOffer = menu;
@@ -217,13 +278,53 @@ internal sealed partial class TabPage
         owner.PreviewKeyDown += LoginOfferKey;
         container.Children.Add(menu);
         Panel.SetZIndex(menu, 10);
-        menu.Measure(new Size(menu.Width, menu.MaxHeight));
-        var y = below >= menu.DesiredSize.Height ? bottom + gap : above - menu.DesiredSize.Height;
-        menu.Margin = new Thickness(Math.Clamp(left, 0, container.ActualWidth - menu.Width), Math.Max(0, y), 0, 0);
+        Button? lit = null;
+        var visible = all.Select(item => item.Row).ToList();
+        void Highlight(Button? next)
+        {
+            if (lit != null) lit.Background = Brushes.Transparent;
+            lit = next;
+            if (lit == null) return;
+            Design.Use(lit, Control.BackgroundProperty, "Hover");
+            lit.BringIntoView();
+        }
+        navigateOffer = key =>
+        {
+            if (visible.Count == 0 || !owner.IsActive || PasswordDocument() != target) return false;
+            var current = lit == null ? -1 : visible.IndexOf(lit);
+            switch (key)
+            {
+                case Key.Down: Highlight(visible[Math.Min(current + 1, visible.Count - 1)]); return true;
+                case Key.Up when current >= 0: Highlight(current == 0 ? null : visible[current - 1]); return true;
+                case Key.Enter when lit != null:
+                    lit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    return true;
+                default: return false;
+            }
+        };
+        // Anchor the near edge. The ScrollViewer can remeasure after filtering
+        // or when its scrollbar disappears, so a first-pass height is unreliable.
+        menu.Margin = new Thickness(Math.Clamp(left, margin, container.ActualWidth - menu.Width - margin),
+            up ? 0 : bottom + gap, 0, up ? container.ActualHeight - top + gap : 0);
+        enableFilter?.Invoke(text =>
+        {
+            var query = text.Trim();
+            var collator = System.Globalization.CultureInfo.CurrentCulture.CompareInfo;
+            const System.Globalization.CompareOptions compare = System.Globalization.CompareOptions.IgnoreCase |
+                System.Globalization.CompareOptions.IgnoreNonSpace;
+            visible = all.Select(item => (item.Row, At: collator.IndexOf(item.Label, query, compare)))
+                .Where(item => item.At >= 0).OrderByDescending(item => item.At == 0).Select(item => item.Row).ToList();
+            rows.Children.Clear();
+            foreach (var row in visible) rows.Children.Add(row);
+            menu.Visibility = visible.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (lit != null && !visible.Contains(lit)) Highlight(null);
+            if (lit != null) lit.BringIntoView();
+            else scroll.ScrollToTop();
+        });
     }
 
     private async Task ChooseOfferedLogin(SavedLoginDocument target, WindowsSavedLoginStore store,
-        SavedPasswordEntry account, string id)
+        SavedPasswordEntry account, string id, string typed)
     {
         if (fillingSavedLogin || !owner.IsActive || PasswordDocument() != target) return;
         fillingSavedLogin = true;
@@ -232,7 +333,7 @@ internal sealed partial class TabPage
             var result = await FillSavedLogin(target, PasswordProofWindows.Shared.Proof, store,
                 (_, choices) => choices.Contains(account) ? account : null,
                 current => app.IsTest ? Task.FromResult(false) :
-                    PasswordProofWindows.Verify(target.Window, target.Site.Origin, current), id);
+                    PasswordProofWindows.Verify(target.Window, target.Site.Origin, current), id, typed);
             if (result == SavedLoginFillResult.VerificationFailed && PasswordDocument() == target)
                 owner.Status("Windows Hello didn’t verify this fill.");
         }

@@ -317,6 +317,8 @@ internal sealed partial class TabPage : IDisposable
             };
             ObservePageTint(core);
             core.NewWindowRequested += NewWindowRequested;
+            core.Settings.AreDefaultScriptDialogsEnabled = false;
+            core.ScriptDialogOpening += PageDialogOpening;
             core.PermissionRequested += PermissionRequested;
             core.BasicAuthenticationRequested += SignInRequested;
             core.ClientCertificateRequested += CertificateRequested;
@@ -449,6 +451,7 @@ internal sealed partial class TabPage : IDisposable
         if (!show || !IsPeek && owner.Active != Tab) CancelPicker();
         if (show) UpdatePinMode();
         control.Visibility = show || owner.IsFloating(this) ? Visibility.Visible : Visibility.Hidden;
+        UpdatePageDialog();
         UpdateAuthenticationVisibility();
         if (show) WakeIfNeeded();
         if (show) RefreshReader();
@@ -480,7 +483,7 @@ internal sealed partial class TabPage : IDisposable
         {
             if (!CanTakeKeys()) return;
             if (initialization is { IsCompleted: false } starting) await starting;
-            if (CanTakeKeys()) control.Focus();
+            if (CanTakeKeys() && !FocusPageDialog()) control.Focus();
         });
 
         bool CanTakeKeys() => !disposed && control.IsVisible && owner.IsActive && !owner.AddressEditorOpen &&
@@ -574,6 +577,7 @@ internal sealed partial class TabPage : IDisposable
             owner.StartedNewPage(Tab);
         if (PopupGesture.LeavesDocument(url, Source, reload: false, method: null)) Gesture.Clear();
         CancelPermission();
+        CancelPageDialog();
         ReleaseSleepingPreview();
         lastPreview = null;
         browserCapture = null;
@@ -1143,6 +1147,7 @@ internal sealed partial class TabPage : IDisposable
     {
         if (disposed) return;
         CancelLookupWait();
+        CancelPageDialog();
         DismissLoginOffer();
         owner.ForgetFullScreen(this);
         ResetReader();

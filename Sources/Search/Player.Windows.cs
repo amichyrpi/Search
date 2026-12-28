@@ -174,6 +174,9 @@ internal sealed partial class TabPage
     internal async Task TogglePlayer()
     {
         if (disposed || changingPlayer || !app.Prefs.ShowsPlayer || Core is not { IsSuspended: false }) return;
+        // A detached frame can otherwise stall the whole tab's pause while
+        // WebView2 waits for an answer from a document that no longer exists.
+        PruneMediaFrames();
         var resume = owner.Players.IsPaused(Tab.Id);
         if (!resume && !noisy) return;
         changingPlayer = true;

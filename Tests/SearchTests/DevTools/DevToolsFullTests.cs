@@ -6,6 +6,245 @@ namespace Search.Tests;
 
 public sealed class DevToolsFullTests
 {
+    [Fact]
+    public void EmbeddedSourceMapsResolveOriginalsAndSkipMissingOrDuplicateContent()
+    {
+        const string script = "https://example.test/assets/index.js";
+        const string map = """{"version":3,"sourceRoot":"../src","sources":["file.ts","./file.ts","missing.ts","a/b.ts"],"sourcesContent":["first","second",null,"other"]}""";
+        var originals = DeveloperSourcesGrouping.InlineSources("//# sourceMappingURL=data:application/json," + Uri.EscapeDataString(map), script);
+        Assert.Equal([new DeveloperSourcesGrouping.Original("https://example.test/src/file.ts", "first"),
+            new DeveloperSourcesGrouping.Original("https://example.test/src/a/b.ts", "other")], originals);
+        Assert.Empty(DeveloperSourcesGrouping.InlineSources("//# sourceMappingURL=not-loaded.map", script));
+        Assert.Empty(DeveloperSourcesGrouping.InlineSources("//# sourceMappingURL=data:application/json;base64,???", script));
+        var prefs = new Preferences();
+        Assert.False(prefs.GroupSourcesByAuthored);
+        prefs.GroupSourcesByAuthored = true;
+        Assert.True(JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(prefs))!.GroupSourcesByAuthored);
+    }
+
+    [Theory]
+    [InlineData("bundle.js:24:7", "bundle.js", 24, 7)]
+    [InlineData("bundle.js:24:", "bundle.js", 24, null)]
+    [InlineData("bundle.js:", "bundle.js", null, null)]
+    [InlineData("http://localhost:9000/app.js:7", "http://localhost:9000/app.js", 7, null)]
+    [InlineData("file.js:xyz", "file.js:xyz", null, null)]
+    public void QuickOpenDecodesFileLocations(string query, string file, int? line, int? column) =>
+        Assert.Equal((file, line, column), DeveloperSourcesQuickOpen.Location(query));
+
+    [Fact]
+    public void QuickOpenRanksOrderedMatchesAndClampsLocations()
+    {
+        Assert.True(DeveloperSourcesQuickOpen.Score("ab", "AppBundle.js") > DeveloperSourcesQuickOpen.Score("ab", "xabc.js"));
+        Assert.Null(DeveloperSourcesQuickOpen.Score("xyz", "zyx.js"));
+        Assert.Equal(0, DeveloperSourcesQuickOpen.Score("", "app.js"));
+        Assert.Equal(5, DeveloperSourcesQuickOpen.Offset("a\n😀b\nc", 2, 100));
+        Assert.Equal(6, DeveloperSourcesQuickOpen.Offset("a\n😀b\nc", 100, -1));
+    }
+
+    [Fact]
+    public void QuickOpenListsSymbolsAcrossScriptsAndStylesWithUtf16Offsets()
+    {
+        const string html = """
+            <script>// function hidden() {}
+            class Row { get count(){return 3;} }
+            function* build(a, b = [0,1]) {}
+            tools.start = async (x,y) => x;
+            const x = "function skip() {}"; const run = a => a; const re = /function ignore()/;
+            </script><style>/*note*/ .target, body { content: '{'; }</style>
+            """;
+        var symbols = DeveloperSourcesQuickOpen.Outline(html, "html");
+        Assert.Equal(["class Row", "count()", "build(a, b=[0, 1])", "tools.start(x, y)", "run(a)", ".target, body"],
+            symbols.Select(item => item.Name));
+        Assert.Equal(html.IndexOf("tools.start", StringComparison.Ordinal), symbols[3].Offset);
+    }
+
+    [Theory]
+    [InlineData("js", "function sum(a,b){const re=/[};]/;return a*b;}", "    const re = /[};]/;")]
+    [InlineData("js", "for(let i=0;i<5;i++){log(`row ${i}`);}", "    log(`row ${i}`);")]
+    [InlineData("css", "body{content:'}';color:red;}", "    content: '}';")]
+    [InlineData("json", "{\"a\":[1,2],\"b\":true}", "        2")]
+    [InlineData("html", "<body><script>const text='</span>';</script></body>", "        const text = '</span>';")]
+    public void FormattingPreservesTokensAndMapsBackToTheOriginal(string language, string input, string expectedLine)
+    {
+        var formatted = new DeveloperSourcesFormatting(input, language);
+        Assert.Contains(expectedLine, formatted.Text.Split('\n'));
+        for (var i = 0; i < input.Length; i++)
+        {
+            if (char.IsWhiteSpace(input[i])) continue;
+            var position = formatted.ToFormatted(i);
+            Assert.Equal(input[i], formatted.Text[position]);
+            Assert.Equal(i, formatted.ToOriginal(position));
+        }
+    }
+
+    [Fact]
+    public async Task ReplacingConditionalBreakpointsRestoresThePreviousOneOnFailure()
+    {
+        var debugger = new DeveloperDebugger();
+        var location = new DeveloperDebugger.Location("https://example.test/script.js", 42);
+        var commands = new List<string>();
+        Task<JsonElement> Send(string method, object args)
+        {
+            var payload = JsonSerializer.SerializeToElement(args);
+            if (method == "Debugger.removeBreakpoint")
+                commands.Add("remove " + payload.GetProperty("breakpointId").GetString());
+            else
+            {
+                Assert.Equal("Debugger.setBreakpointByUrl", method);
+                Assert.Equal(41, payload.GetProperty("lineNumber").GetInt32());
+                var test = payload.GetProperty("condition").GetString();
+                commands.Add("set " + test);
+                if (test == "invalid") throw new InvalidOperationException();
+            }
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { breakpointId = "bp" + commands.Count }));
+        }
+        await debugger.SetBreakpoint(location, "  x > 2 ", Send);
+        await debugger.SetBreakpoint(location, "x > 2", Send);
+        Assert.Equal("x > 2", debugger.ConditionAt(location));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => debugger.SetBreakpoint(location, "invalid", Send));
+        Assert.Equal("x > 2", debugger.ConditionAt(location));
+        await debugger.SetBreakpoint(location, "  ", Send);
+        Assert.Equal("", debugger.ConditionAt(location));
+        await debugger.ToggleBreakpoint(location, Send);
+        Assert.Null(debugger.ConditionAt(location));
+        Assert.Equal(["set x > 2", "remove bp1", "set invalid", "set x > 2", "remove bp4", "set ", "remove bp6"], commands);
+    }
+
+    [Fact]
+    public void WatchesPersistOnlyExpressionsAndPrivateInspectorsStartEmpty()
+    {
+        var prefs = new Preferences { InspectorWatches = ["", " ", .. Enumerable.Range(1, 60).Select(i => "value" + i)] };
+        var json = JsonSerializer.Serialize(prefs);
+        var restored = JsonSerializer.Deserialize<Preferences>(json)!;
+        var values = DeveloperDebugger.LoadWatches(restored, false);
+        Assert.Equal(50, values.Length);
+        Assert.Equal("value1", values.First());
+        Assert.Equal("value50", values.Last());
+        Assert.Empty(DeveloperDebugger.LoadWatches(restored, true));
+    }
+
+    [Theory]
+    [InlineData(null, "Runtime.evaluate")]
+    [InlineData("frame-id", "Debugger.evaluateOnCallFrame")]
+    public async Task WatchEvaluationUsesTheSelectedContextWithoutInvokingPageSideEffects(string? frameId, string method)
+    {
+        var value = await DeveloperDebugger.EvaluateWatch("total + 1", frameId, "group", (command, args) =>
+        {
+            Assert.Equal(method, command);
+            var payload = JsonSerializer.SerializeToElement(args);
+            Assert.Equal("total + 1", payload.GetProperty("expression").GetString());
+            Assert.Equal("group", payload.GetProperty("objectGroup").GetString());
+            Assert.True(payload.GetProperty("silent").GetBoolean());
+            Assert.True(payload.GetProperty("throwOnSideEffect").GetBoolean());
+            if (frameId is null) Assert.False(payload.TryGetProperty("callFrameId", out _));
+            else Assert.Equal(frameId, payload.GetProperty("callFrameId").GetString());
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { result = new { type = "number", value = 42 } }));
+        });
+        Assert.Equal("42", value);
+        var unavailable = await DeveloperDebugger.EvaluateWatch("missing", frameId, "group", (_, _) =>
+            Task.FromResult(JsonSerializer.SerializeToElement(new { exceptionDetails = new { text = "ReferenceError" } })));
+        Assert.Equal("<not available>", unavailable);
+    }
+
+    [Fact]
+    public void SourceSearchRespectsCaseAndRegularExpressionMatchLengths()
+    {
+        var source = "    Dog DOGs\ncat dog\n";
+        var literal = new DeveloperSourcesSearch("dog", matchCase: true, regex: false);
+        Assert.Equal(new DeveloperSourcesSearch.Hit(17, 3), Assert.Single(literal.Matches(source)));
+        Assert.Empty(new DeveloperSourcesSearch("dog.", false, false).Matches(source));
+        var expression = new DeveloperSourcesSearch("dogs?", matchCase: false, regex: true);
+        Assert.Equal([3, 4, 3], expression.Matches(source).Select(match => match.Length));
+        var lines = expression.MatchingLines(source, 100);
+        Assert.Equal(2, lines.Count);
+        Assert.Equal((1, 5, "Dog DOGs"), (lines[0].Number, lines[0].Column, lines[0].Preview));
+        Assert.Equal([new DeveloperSourcesSearch.Hit(0, 3), new DeveloperSourcesSearch.Hit(4, 4)], lines[0].Highlights);
+        Assert.Equal((2, 5, "cat dog"), (lines[1].Number, lines[1].Column, lines[1].Preview));
+        Assert.Single(expression.MatchingLines(source, 1));
+        Assert.Empty(new DeveloperSourcesSearch(@"(?=dog)", false, true).MatchingLines(source, 10));
+        Assert.ThrowsAny<ArgumentException>(() => new DeveloperSourcesSearch("[", false, true));
+    }
+
+    [Fact]
+    public void SourceSearchShowsLongLineAndMultilineMatchesAtTheirUtf16Offsets()
+    {
+        var text = "\n\n😀" + new string('a', 500) + "start\nend" + new string('b', 500);
+        var expression = new DeveloperSourcesSearch(@"start\s+end", false, true);
+        var line = Assert.Single(expression.MatchingLines(text, 100));
+        Assert.Equal((3, 503), (line.Number, line.Column));
+        Assert.Equal("start\nend", text.Substring(line.First.Offset, line.First.Length));
+        Assert.StartsWith("…", line.Preview);
+        Assert.Equal(251, line.Preview.Length);
+        var highlight = Assert.Single(line.Highlights);
+        Assert.Equal("start", line.Preview.Substring(highlight.Offset, highlight.Length));
+    }
+
+    [Fact]
+    public async Task UrlBreakpointsSurviveReloadAndRemoveByProtocolId()
+    {
+        var debugger = new DeveloperDebugger();
+        var location = new DeveloperDebugger.Location("https://example.test/app.js?v=1", 2);
+        var sent = new List<(string Method, JsonElement Params)>();
+        var reply = new TaskCompletionSource<JsonElement>();
+        Task<JsonElement> Send(string method, object args)
+        {
+            sent.Add((method, JsonSerializer.SerializeToElement(args)));
+            return reply.Task;
+        }
+
+        var installation = debugger.ToggleBreakpoint(location, Send);
+        await debugger.ToggleBreakpoint(location, Send);
+        Assert.Empty(debugger.Breakpoints);
+        var command = Assert.Single(sent);
+        Assert.Equal("Debugger.setBreakpointByUrl", command.Method);
+        Assert.Equal(1, command.Params.GetProperty("lineNumber").GetInt32());
+        Assert.Equal(location.Url, command.Params.GetProperty("url").GetString());
+        reply.SetResult(JsonSerializer.SerializeToElement(new { breakpointId = "bp-17" }));
+        await installation;
+        debugger.ResetDocument();
+        Assert.Equal(location, Assert.Single(debugger.Breakpoints));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            debugger.ToggleBreakpoint(location, (_, _) => throw new InvalidOperationException()));
+        Assert.Equal(location, Assert.Single(debugger.Breakpoints));
+        await debugger.ToggleBreakpoint(location, Send);
+        Assert.Equal("Debugger.removeBreakpoint", sent.Last().Method);
+        Assert.Equal("bp-17", sent.Last().Params.GetProperty("breakpointId").GetString());
+        Assert.Empty(debugger.Breakpoints);
+    }
+
+    [Fact]
+    public void PausesResolveScriptIdsAndDiscardStaleScopeHandles()
+    {
+        var debugger = new DeveloperDebugger();
+        debugger.ScriptParsed(JsonSerializer.SerializeToElement(new { scriptId = "7", url = "https://example.test/main.js" }));
+        using var pause = JsonDocument.Parse("""
+            {"reason":"other","hitBreakpoints":["bp-17"],"callFrames":[
+                {"functionName":"compute","callFrameId":"f1","url":"","location":{"scriptId":"7","lineNumber":1,"columnNumber":3},
+                 "scopeChain":[{"type":"local","name":"compute","object":{"objectId":"s1"}},{"type":"global","object":{"objectId":"s2"}}]},
+                {"functionName":"","callFrameId":"f2","url":"https://example.test/index.html","location":{"lineNumber":5,"columnNumber":0}}
+            ]}
+            """);
+        debugger.Paused(pause.RootElement);
+        Assert.Equal("Paused on breakpoint", debugger.PauseReason);
+        Assert.Equal(2, debugger.Frames.Count);
+        var frame = debugger.Frames[0];
+        Assert.Equal("compute  main.js:2:4", frame.ToString());
+        Assert.Equal("https://example.test/main.js", frame.Location.Url);
+        Assert.Equal("s1", frame.Scopes[0].ObjectId);
+        Assert.Equal("local (compute)", frame.Scopes[0].Name);
+        Assert.Equal("(anonymous)  index.html:6:1", debugger.Frames[1].ToString());
+        using var properties = JsonDocument.Parse("""
+            {"result":[{"name":"x","value":{"type":"number","value":3}},{"name":"computed","get":{"type":"function"}}]}
+            """);
+        Assert.Equal(["x = 3", "computed = (accessor)"], DeveloperDebugger.Properties(properties.RootElement));
+        debugger.Resumed();
+        Assert.Empty(debugger.Frames);
+        Assert.Null(debugger.PauseReason);
+        debugger.ResetDocument();
+        debugger.Paused(pause.RootElement);
+        Assert.Empty(debugger.Frames[0].Location.Url);
+    }
+
     [Theory]
     [InlineData("""{"type":"number","value":1e20}""", "100000000000000000000")]
     [InlineData("""{"type":"number","value":-1e20}""", "-100000000000000000000")]

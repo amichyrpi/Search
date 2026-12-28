@@ -17,13 +17,44 @@ internal sealed partial class BrowserWindow
     private DesktopGlass? desktopGlass;
     private bool systemBackdrop;
     private bool glassRefreshPending;
+    private System.Windows.Threading.DispatcherTimer? glassSettle;
+    internal bool UsesDesktopGlass => desktopGlass != null;
+    internal Rect? GlassHole => desktopGlass?.Hole;
+
+    private void UnsettleGlass()
+    {
+        glassSettle?.Stop();
+        if (desktopGlass == null || closed) return;
+        desktopGlass.Whole();
+        if (PagesOnGlass || browser.Space.Panes.Count > 1 || fullScreen || ActivePage == null) return;
+        if (glassSettle == null)
+        {
+            glassSettle = new() { Interval = TimeSpan.FromMilliseconds(300) };
+            glassSettle.Tick += (_, _) =>
+            {
+                glassSettle.Stop();
+                if (closed || desktopGlass == null || PagesOnGlass || fullScreen || foldPageClip != null ||
+                    browser.Space.Panes.Count > 1 || ActivePage?.OpaqueGlassView is not { } view ||
+                    !stageCard.IsAncestorOf(view) || !view.IsArrangeValid || !view.IsVisible ||
+                    view.ActualWidth <= 72 || view.ActualHeight <= 72) return;
+                var area = new Rect(view.PointToScreen(default), view.PointToScreen(new Point(view.ActualWidth, view.ActualHeight)));
+                area.Intersect(new Rect(stageCard.PointToScreen(default),
+                    stageCard.PointToScreen(new Point(stageCard.ActualWidth, stageCard.ActualHeight))));
+                if (!area.IsEmpty) desktopGlass.Cut(area, VisualTreeHelper.GetDpi(this).DpiScaleX);
+            };
+        }
+        glassSettle.Start();
+    }
 
     private void WatchGlass()
     {
         if (PresentationSource.FromVisual(this) is not HwndSource source) return;
         source.AddHook(GlassSettingsChanged);
+        stageCard.SizeChanged += (_, _) => UnsettleGlass();
+        SizeChanged += (_, _) => UnsettleGlass();
         Closed += (_, _) =>
         {
+            glassSettle?.Stop();
             desktopGlass?.Dispose();
             desktopGlass = null;
             if (!source.IsDisposed) source.RemoveHook(GlassSettingsChanged);
@@ -94,6 +125,7 @@ internal sealed partial class BrowserWindow
             foreach (var tab in peekStacks.Values.SelectMany(stack => stack)) tab.RefreshGlassCanvas();
             peek?.RefreshGlassCanvas();
         }
+        UnsettleGlass();
     }
 
     private void ApplyBackdrop(HwndSource source, bool enabled, bool dark, GlassStyle style)
@@ -165,6 +197,8 @@ internal sealed partial class BrowserWindow
     private static readonly Brush FrostedEdge = GlassLight(new Point(0, 1), 46, 14, 25);
     private static readonly Brush LiquidEdge = GlassLight(new Point(.55, 1), 93, 16, 105);
     private static readonly Brush LiquidLight = GlassLight(new Point(.12, 1), 21, 0, 12);
+
+    internal Brush LoginOfferEdge => Prefs.GlassStyle == GlassStyle.Liquid ? LiquidEdge : FrostedEdge;
 
     private static Brush GlassLight(Point end, byte top, byte middle, byte bottom)
     {
@@ -279,6 +313,9 @@ internal sealed partial class BrowserWindow
 
 internal sealed partial class TabPage
 {
+    internal FrameworkElement? OpaqueGlassView =>
+        !disposed && control.DefaultBackgroundColor.A == 255 && Source is { Scheme: "http" or "https" } ? control : null;
+
     internal void RefreshGlassCanvas()
     {
         if (disposed || Core == null) return;

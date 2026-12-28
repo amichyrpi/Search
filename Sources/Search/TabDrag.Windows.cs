@@ -13,10 +13,10 @@ internal sealed partial class BrowserWindow
 
     private void DragGroup(Button heading, TabGroup group, Func<DependencyObject, object, DragDropEffects, DragDropEffects> drag)
     {
-        if (activeGroupDrag != null || group.PinFolder || !browser.Space.Groups.Contains(group)) return;
+        if (activeGroupDrag != null || !browser.Space.Groups.Contains(group)) return;
         var token = Guid.NewGuid().ToString("N");
         activeGroupDrag = (group, token);
-        try { drag(heading, new DataObject(GroupDragFormat, token), DragDropEffects.Move); }
+        try { drag(heading, new DataObject(group.PinFolder ? PinFolderFormat : GroupDragFormat, token), DragDropEffects.Move); }
         finally { activeGroupDrag = null; }
     }
 
@@ -33,7 +33,8 @@ internal sealed partial class BrowserWindow
             {
                 args.Handled = true;
                 args.Effects = DragDropEffects.None;
-                if (activeGroupDrag is not { } drag || args.Data.GetData(GroupDragFormat, false) as string != drag.Token ||
+                if (activeGroupDrag is not { } drag || drag.Group.PinFolder ||
+                    args.Data.GetData(GroupDragFormat, false) as string != drag.Token ||
                     !browser.Space.Groups.Contains(drag.Group) || !args.AllowedEffects.HasFlag(DragDropEffects.Move)) return;
                 args.Effects = DragDropEffects.Move;
                 if (!commit) return;
@@ -97,6 +98,52 @@ internal sealed partial class BrowserWindow
 
     private const string TabDragFormat = "Search.Windows.Tab";
     private (Tab Tab, string Token)? activeTabDrag;
+
+    // Selecting rebuilds the strip, replacing the pressed button. Keep this
+    // gesture on the window until release so it cannot click the new button.
+    private void SelectOnPress(Tab tab, Point origin)
+    {
+        var previous = Active;
+        Select(tab);
+        if (closed || Active != tab || !CaptureMouse()) return;
+        PreviewMouseMove += Move;
+        PreviewMouseUp += Release;
+        LostMouseCapture += Lost;
+        Deactivated += End;
+
+        void Move(object sender, MouseEventArgs args)
+        {
+            if (args.LeftButton != MouseButtonState.Pressed || Active != tab) { End(); return; }
+            var delta = args.GetPosition(this) - origin;
+            if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            args.Handled = true;
+            End();
+            // A carried tab can split with the page visible before the press.
+            if (!tab.IsPin && previous != null && browser.Space.Tabs.Contains(previous))
+                Select(previous, focus: false);
+            UpdateLayout();
+            if (VisibleTabButton(tab) is { } button) DragTab(button, tab);
+        }
+        void Release(object sender, MouseButtonEventArgs args)
+        {
+            if (args.ChangedButton != MouseButton.Left) return;
+            args.Handled = true;
+            End();
+        }
+        void Lost(object sender, MouseEventArgs args)
+        {
+            if (args.OriginalSource == this) End();
+        }
+        void End(object? sender = null, EventArgs? args = null)
+        {
+            PreviewMouseMove -= Move;
+            PreviewMouseUp -= Release;
+            LostMouseCapture -= Lost;
+            Deactivated -= End;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+        }
+    }
 
     private void DragTab(Button button, Tab tab) => DragTab(button, tab, () => Forms.Cursor.Position,
         (source, data) => DragDrop.DoDragDrop(source, data, DragDropEffects.Move), WindowAtTabDrop);

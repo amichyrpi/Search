@@ -29,10 +29,14 @@ internal static partial class SmokeTest
                     await StageAcrossWindows();
                     continue;
                 }
+                await ExerciseSidebarPress(app, origin, space => Present(space, width: 1300), token);
                 await RowDrop(enabled: false, SplitSide.Right, settle: true);
                 await RowDrop(enabled: true, SplitSide.Right, settle: true);
                 if (layout == TabLayout.Sidebar)
                 {
+                    await ExerciseTabNavigation(app, origin, space => Present(space), token);
+                    await ExercisePinFolderColumn(app, space => Present(space), token);
+                    await ExerciseSidebarMerge(app, space => Present(space), token);
                     await CarryInColumn(pair: false, folded: false);
                     await CarryInColumn(pair: true, folded: false);
                     await CarryInColumn(pair: false, folded: true);

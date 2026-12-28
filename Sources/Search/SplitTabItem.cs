@@ -79,6 +79,14 @@ internal sealed partial class BrowserWindow
             ClearStageDrop();
             clearSidebarDrop?.Invoke();
         };
+        // A cancelled drag can lose the final DragLeave when the source
+        // window deactivates. A new press must never inherit its open slot.
+        PreviewMouseDown += (_, _) =>
+        {
+            if (activeTabDrag != null) return;
+            ClearStageDrop();
+            clearSidebarDrop?.Invoke();
+        };
     }
 
     private void ClearStageDrop()
@@ -304,6 +312,7 @@ internal sealed partial class BrowserWindow
                         void ShowCross()
                         {
                             var visible = hovering || close.IsKeyboardFocused;
+                            close.IsHitTestVisible = visible;
                             close.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
                             close.Opacity = visible ? 1 : 0;
                             leading.Visibility = visible && button.ActualWidth < 55 ?
@@ -398,7 +407,11 @@ internal sealed partial class BrowserWindow
         }
 
         timer.Tick += (_, _) => Show();
-        button.PreviewDragOver += (_, args) =>
+        // Replacing the button's content with the split preview changes the
+        // hit-tested element. The next movement can arrive as DragEnter.
+        button.PreviewDragEnter += Track;
+        button.PreviewDragOver += Track;
+        void Track(object sender, DragEventArgs args)
         {
             if (top || !Prefs.SplitsOnDrop || DraggedTab(args) is not { } moved) { Clear(); return; }
             var point = args.GetPosition(button);
@@ -428,7 +441,7 @@ internal sealed partial class BrowserWindow
             if (flipped && shown) Show();
             args.Effects = DragDropEffects.Move;
             args.Handled = true;
-        };
+        }
         button.PreviewDragLeave += (_, args) =>
         {
             if (!new Rect(button.RenderSize).Contains(args.GetPosition(button))) Clear();

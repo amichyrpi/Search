@@ -101,6 +101,18 @@ public sealed class PlayerTests
     }
 
     [Fact]
+    public void ATuckedProfileHasNoVisiblePanes()
+    {
+        var space = new Workspace { Tabs = [first, second, third], ActiveId = first.Id };
+        space.Splits.Add([first.Id, second.Id]);
+        foreach (var tab in space.Tabs) player.Heard(tab.Id, true);
+        Assert.Equal([third], player.Rows(prefs, [space], space, false));
+        Assert.Equal([third, second, first], player.Rows(prefs, [space], space, false, includeActive: true));
+        player.Picture(second.Id, true);
+        Assert.Equal([third, first], player.Rows(prefs, [space], space, false, includeActive: true));
+    }
+
+    [Fact]
     public void ParkedAndPinnedPlayersAreIncludedWithinTheCurrentPrivacyBoundary()
     {
         first.Pinned = true;

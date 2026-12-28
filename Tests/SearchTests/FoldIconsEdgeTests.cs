@@ -190,7 +190,8 @@ internal static partial class SmokeTest
             p.SidebarOnRight = false;
             window.RefreshPreferences();
             window.ShowEdgeColumn(true);
-            Check(Card().CornerRadius.TopLeft == 0 && Card().Margin.Left == 0, "Edge to edge can stay flush.");
+            Check(Card().CornerRadius.TopLeft == 0 && Card().Margin.Left == 0 &&
+                Card().BorderThickness == new Thickness(0, 0, 1, 0), "The flush folded column separates only its inner edge.");
             window.ShowEdgeColumn(false);
             window.ExecuteCommand("sidebar");
             Check(!window.HasSquareCorners && p.Sidebar == SidebarState.Full, "Ctrl+S restores normal corners.");

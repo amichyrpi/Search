@@ -127,6 +127,7 @@ public sealed partial class Browser
         }
         else moving = tabs.SelectMany(PinUnit).Distinct().ToArray();
         var previous = moving.Select(tab => tab.GroupId).ToArray();
+        if (!pinned) PinTree.Leaving(Space, moving);
         foreach (var tab in moving) tab.SetPin(pinned, listed);
         Space.Tabs.RemoveAll(moving.Contains);
         Space.Tabs.InsertRange(AfterPins(includeRows: !pinned || listed), moving);
@@ -156,17 +157,18 @@ public sealed partial class Browser
             tabs.All(item => item.SharedPinId != null)) ? tabs : [tab];
     }
 
-    public bool DropTab(Tab tab, DropZone zone, int slot, Guid? folder = null) =>
-        DropTab(tab, zone, slot, folder, null);
+    public bool DropTab(Tab tab, DropZone zone, int slot, Guid? folder = null, Tab? afterPin = null) =>
+        DropTab(tab, zone, slot, folder, null, afterPin);
 
     public bool PlaceTab(Tab tab, RowDestination destination) => !tab.IsPin &&
         DropTab(tab, DropZone.Loose, int.MaxValue, destination.Group, destination);
 
-    private bool DropTab(Tab tab, DropZone zone, int slot, Guid? folder, RowDestination? destination)
+    private bool DropTab(Tab tab, DropZone zone, int slot, Guid? folder, RowDestination? destination, Tab? afterPin = null)
     {
         if (zone == DropZone.None || !Space.Tabs.Contains(tab) || tab.SharedPinUrl is not null) return false;
         var pin = zone != DropZone.Loose;
-        var groupMove = destination.HasValue || folder.HasValue || tab.GroupId.HasValue;
+        var groupMove = destination.HasValue || folder.HasValue || tab.GroupId.HasValue ||
+            zone == DropZone.Listed && prefs.PinFolders && Space.Groups.Exists(group => group.PinFolder);
         var split = Space.Splits.Find(ids => ids.Contains(tab.Id));
         if (!pin && folder != null && (tab.Private || !Space.Groups.Exists(group => group.Id == folder && !group.PinFolder))) return false;
         if (folder != null && (pin && split != null || Space.Groups.Exists(group => group.Id == folder && group.IsLive))) return false;
@@ -202,6 +204,9 @@ public sealed partial class Browser
         var end = candidates.LastOrDefault(item => !moving.Contains(item));
         var ordered = groupMove ? Space.Tabs.Where(moving.Contains).ToArray() : unit;
         var previous = ordered.Select(item => item.GroupId).ToArray();
+        if (afterPin != null && (zone != DropZone.Listed || !candidates.Contains(afterPin) || moving.Contains(afterPin)))
+            return false;
+        PinTree.Leaving(Space, moving);
         Space.Tabs.RemoveAll(moving.Contains);
         var index = anchor != null ? Space.Tabs.IndexOf(anchor) + (destination?.After == true ? 1 : 0) :
             next != null ? Space.Tabs.IndexOf(next) :
@@ -217,6 +222,14 @@ public sealed partial class Browser
         }
         foreach (var item in ordered) item.SetPin(pin, zone == DropZone.Listed, folder);
         Space.Tabs.InsertRange(index, ordered);
+        // Immediately below a pin means ahead of folders in the same gap.
+        if (afterPin != null)
+        {
+            var key = PinTree.Key(PinUnit(afterPin)[^1]);
+            foreach (var heading in Space.Groups.Where(item => item.ParentId == folder && item.AfterPin == key))
+                heading.AfterPin = PinTree.Key(ordered[^1]);
+        }
+        if (zone == DropZone.Listed && prefs.PinFolders) PinTree.Arrange(Space);
         if (!pin && folder != null && Space.Groups.Find(group => group.Id == folder) is { } entered)
             entered.Collapsed = false;
         if (before != null)

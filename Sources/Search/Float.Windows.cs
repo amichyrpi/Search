@@ -11,7 +11,6 @@ internal sealed partial class BrowserWindow
     private TabPage.Movie? movie;
     private FloatingVideo? floatingVideo;
     private FloatReason liftedFor;
-    private int floatRevision;
     private bool returningToVideo, windowAway;
     private int movieCommands;
     private readonly SemaphoreSlim movieRefresh = new(1);
@@ -21,6 +20,7 @@ internal sealed partial class BrowserWindow
     internal Window? FloatingVideoWindow => floatingVideo;
     internal bool CheckingForVideo => lifting != null;
     internal bool IsFloating(TabPage target) => movie?.Page == target && !movie.Native;
+    internal bool IsFloating(TabPage.Movie current) => movie == current && !current.Native;
 
     private void SetupFloatingVideo()
     {
@@ -120,11 +120,7 @@ internal sealed partial class BrowserWindow
             FloatPolicy.MayLift(Prefs, uri, reason, tab.Private, Site(target, uri)?.NoFloat == true);
     }
 
-    private void CancelFloatRequest()
-    {
-        floatRevision++;
-        lifting = null;
-    }
+    private void CancelFloatRequest() => lifting = null;
 
     internal void ForgetFloatingVideo(TabPage target)
     {
@@ -151,7 +147,9 @@ internal sealed partial class BrowserWindow
             w.movie != null || w.lifting != null || automatic && w.web.Keys.Any(w.Players.IsPictured))) return false;
         var targets = pages.Where(page => CanLift(page, reason)).ToArray();
         if (targets.Length == 0) return false;
-        var revision = ++floatRevision;
+        // The array belongs to this request alone. Returning to a space and
+        // immediately leaving again can start another probe of the same tab.
+        bool Pending() => lifting == targets;
         lifting = targets;
         liftedFor = reason;
         foreach (var target in targets) Players.Holds.Begin(target.Tab.Id);
@@ -159,14 +157,17 @@ internal sealed partial class BrowserWindow
         {
             foreach (var target in targets)
             {
-                if (revision != floatRevision) return false;
+                if (!Pending()) return false;
                 if (!CanLift(target, reason)) continue;
                 var found = await target.LiftMovie(automatic, Prefs.FloatStyle == FloatStyle.System,
-                    Prefs.MeetPiP && MeetPiP.Applies(target.Source));
+                    Prefs.MeetPiP && MeetPiP.Applies(target.Source), Pending);
                 if (found == null) continue;
                 if (found.EndedNative) return true;
                 var stillHere = browser.Space.Panes.Contains(target.Tab.Id);
-                if (revision != floatRevision || !found.Current || !CanLift(target, reason) ||
+                if (!Pending() || !found.Current || !CanLift(target, reason) ||
+                    !browser.Session.Spaces.Any(space => space.Tabs.Contains(target.Tab)) ||
+                    automatic && app.Windows.OfType<BrowserWindow>().Any(w => w.web.Keys.Any(id =>
+                        (id != target.Tab.Id || !found.Native) && w.Players.IsPictured(id))) ||
                     reason == FloatReason.LeaveTab && stillHere || reason != FloatReason.LeaveTab && !stillHere)
                 {
                     await found.Return();
@@ -186,11 +187,11 @@ internal sealed partial class BrowserWindow
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or COMException)
         {
-            if (floatRevision == revision) LandVideo();
+            if (Pending()) LandVideo();
         }
         finally
         {
-            if (revision == floatRevision) lifting = null;
+            if (Pending()) lifting = null;
             foreach (var target in targets) Players.Holds.End(target.Tab.Id);
             app.MediaKeysSettingChanged();
             RefreshPlayers();

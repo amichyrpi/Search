@@ -78,6 +78,11 @@ internal static partial class SmokeTest
                         AutomationProperties.GetAutomationId(item) == "PageCard");
                     var frame = VisualChildren(window).OfType<Border>().Single(item =>
                         AutomationProperties.GetAutomationId(item) == "HomeChromeTint");
+                    var seam = VisualChildren(window).OfType<Border>().Single(item =>
+                        AutomationProperties.GetAutomationId(item) == "ColumnHairline");
+                    Check(seam.Width == 1 && seam.HorizontalAlignment == (right ? HorizontalAlignment.Left : HorizontalAlignment.Right) &&
+                        !BrowserWindow.ShowColumnSeam(true, false, true, true),
+                        "Home behind the tabs keeps the inner seam beside the card only while docked.");
                     var corner = sheet.TranslatePoint(new Point(), frame);
                     Check(sheet.HasCard && sheet.Child?.Clip != null && frame.Clip is { } mask &&
                         mask.FillContains(corner + new Vector(1, 1)) &&

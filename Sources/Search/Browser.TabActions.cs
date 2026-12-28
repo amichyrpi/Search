@@ -132,13 +132,13 @@ public sealed partial class Browser
     public Guid? LastCloseToUndo => prefs.UndoReopensTab && lastClose is Guid id &&
         closed.Any(action => action.Id == id && action.Space == Space && CanReopen(action)) ? id : null;
 
-    private sealed record MoveScene(SplitScene Layout, (TabGroup Group, Guid? Parent)[] Folders)
+    private sealed record MoveScene(SplitScene Layout, (TabGroup Group, Guid? Parent, Guid? AfterPin)[] Folders)
     {
         internal static MoveScene Capture(Workspace space) => new(SplitScene.Capture(space),
-            space.Groups.Select(group => (group, group.ParentId)).ToArray());
+            space.Groups.Select(group => (group, group.ParentId, group.AfterPin)).ToArray());
 
         internal bool Matches(Workspace space) => Layout.Active == space.Active && Layout.Matches(space) &&
-            Folders.SequenceEqual(space.Groups.Select(group => (group, group.ParentId)));
+            Folders.SequenceEqual(space.Groups.Select(group => (group, group.ParentId, group.AfterPin)));
     }
 
     private void RememberTabMove(MoveScene before)
@@ -158,7 +158,8 @@ public sealed partial class Browser
         Space.Tabs = move.Before.Layout.Row.Select(state => state.Tab).ToList();
         Space.Groups = move.Before.Layout.Groups.Select(state => state.Group).ToList();
         foreach (var (group, collapsed) in move.Before.Layout.Groups) group.Collapsed = collapsed;
-        foreach (var (group, parent) in move.Before.Folders) group.ParentId = parent;
+        foreach (var (group, parent, afterPin) in move.Before.Folders)
+            (group.ParentId, group.AfterPin) = (parent, afterPin);
         Selection.Clear();
         return true;
     }

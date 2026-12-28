@@ -323,7 +323,7 @@ internal sealed partial class BrowserWindow
             var title = id switch
             {
                 "address" or "switch" or "nextTab" or "previousTab" or "edit.findNext" or "edit.findPrevious" or
-                    "toggleDownloadsPanel" or "developer" or "tabs.pin" or "tabs.pinRow" => null,
+                    "toggleDownloadsPanel" or "developer" or "tabs.pin" or "tabs.pinRow" or "tabs.mute" or "file.exportPDF" => null,
                 "tabs.closeAbove" => browser.Closing(TabCloseAction.Above).Length == 0 ? null : top ? "Close Tabs to the Left" : shortcut.Title,
                 "tabs.closeBelow" => browser.Closing(TabCloseAction.Below).Length == 0 ? null : top ? "Close Tabs to the Right" : shortcut.Title,
                 "tabs.closeOthers" => browser.Closing(TabCloseAction.Others).Length == 0 ? null : shortcut.Title,

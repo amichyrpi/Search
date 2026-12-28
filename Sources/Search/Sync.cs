@@ -641,7 +641,11 @@ public static class SyncItems
             if (space.Color.Length > 0 && SpacePalette.Index(space.Color) == 0 && OKLab.Parse(space.Color) != null)
                 result[Key("wincolour:", id)] = SyncMerge.Text(space.Color);
             var pinIds = new List<Guid>();
-            foreach (var pin in space.Tabs.Where(tab => tab.Pinned && !tab.Private && tab.SharedPinUrl == null))
+            // Heading gaps belong to this device. Publish folders first at
+            // each level so two layouts never overwrite one another's order.
+            var pins = space.Tabs.Where(tab => tab.Pinned && !tab.Private && tab.SharedPinUrl == null).ToList();
+            if (space.Groups.Any(group => group.AfterPin != null)) PinTree.Arrange(space, pins, localGaps: false);
+            foreach (var pin in pins)
             {
                 if (Web(pin.PinHome ?? pin.Url) is not { } address) continue;
                 var pinId = PinIdentity(pin, owner, agreed);
@@ -881,6 +885,7 @@ public static class SyncItems
             if ((group.Name, group.ParentId, group.FeedUrl, group.FolderColour) != (folder.Name, parent, feed, color))
             {
                 if (group.FeedUrl != feed) group.Items = null;
+                if (group.ParentId != parent) group.AfterPin = null;
                 (group.Name, group.ParentId, group.FeedUrl, group.FolderColour) = (folder.Name, parent, feed, color);
                 changed = true;
             }
@@ -957,6 +962,7 @@ public static class SyncItems
         var syncedPins = nextPins.ToHashSet();
         var remainingPins = space.Tabs.Where(tab => tab.Pinned && !syncedPins.Contains(tab)).ToList();
         var tabs = nextPins.Concat(remainingPins).Concat(space.Tabs.Where(tab => !tab.Pinned)).ToList();
+        if (space.Groups.Any(group => group.AfterPin != null)) PinTree.Arrange(space, tabs, localGaps: true);
         if (!tabs.SequenceEqual(space.Tabs) && nextPins.Count > 0)
         {
             space.Tabs = tabs;

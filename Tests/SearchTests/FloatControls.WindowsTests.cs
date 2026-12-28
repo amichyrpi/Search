@@ -57,6 +57,7 @@ internal static partial class SmokeTest
             window.Show();
             var page = window.GetPage(video);
             await WaitFor(page, "/float-controls", token);
+            await ExerciseYouTubePiPSkip(page.Core!, token);
             Check(await page.Execute(LocalMovie) == "true", "The local canvas generated the video.");
             for (var attempt = 0; attempt < 120; attempt++)
             {

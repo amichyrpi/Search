@@ -37,6 +37,16 @@ internal sealed partial class BrowserWindow
     private int motionTicket;
     private bool? wasColumnVisible;
     private bool foldingAway;
+    private double dockedGlassWidth;
+    private double departingGlassWidth;
+    private RectangleGeometry? foldPageClip;
+
+    private void EndGlassFold()
+    {
+        if (foldPageClip != null && page.Clip == foldPageClip) page.Clip = null;
+        foldPageClip = null;
+        departingGlassWidth = 0;
+    }
     // Ctrl+S is a deliberate fold. Only a rail chosen as the permanent layout
     // can peek titles on hover. The fold marker survives redraws and restarts.
     private bool IconsAtEdge => !top && !ShowsInlineSpaceCreation && Prefs.Sidebar == SidebarState.Icons &&
@@ -263,6 +273,9 @@ internal sealed partial class BrowserWindow
         var visible = !top && !little && !WebsitePopup && (!barHidden || OverPage);
         var changed = wasColumnVisible.HasValue && wasVisible != visible;
         wasColumnVisible = visible;
+        var leavingGlass = dockedGlassWidth;
+        dockedGlassWidth = visible && !OverPage && GlassActive
+            ? icons ? Design.IconColumn : LiveColumnWidth : 0;
         var fades = !SystemParameters.ClientAreaAnimation;
         var duration = FoldGesture.Duration(visible, Prefs.SlidesColumn, Prefs.InstantMotion, fades);
         var oldElement = foldingAway || edgeColumn.RenderTransform is TranslateTransform ||
@@ -286,20 +299,29 @@ internal sealed partial class BrowserWindow
             motionTicket++;
             foldingAway = !visible && barHidden;
         }
+        if (changed || !animate || !GlassActive) EndGlassFold();
+        if (animate && changed && foldingAway && GlassActive && !fades)
+            departingGlassWidth = leavingGlass;
+        var glassSlide = departingGlassWidth > 0;
         if (OverPage || foldingAway)
         {
-            var card = FoldGesture.Floats(true, fullScreen, Prefs.PageCard, !top, Prefs.FloatingColumn);
+            var card = !glassSlide && FoldGesture.Floats(true, fullScreen, Prefs.PageCard, !top, Prefs.FloatingColumn);
             var gap = card ? Design.CardGap : 0;
             edgeColumn.Margin = new Thickness(gap);
             edgeColumn.CornerRadius = new CornerRadius(card ? Design.CardRadius : 0);
-            edgeColumn.BorderThickness = new Thickness(card ? 1 : 0);
+            // This surface overlays the page, so its opaque inner edge needs a
+            // separator even when the underlying window uses desktop glass.
+            var seam = !top && ShowColumnSeam(Prefs.PageCard, glassSlide, false, true);
+            edgeColumn.BorderThickness = card ? new Thickness(1) : !seam ? new Thickness(0) :
+                Prefs.SidebarOnRight ? new Thickness(1, 0, 0, 0) : new Thickness(0, 0, 1, 0);
             edgeColumn.Effect = card ? new DropShadowEffect { BlurRadius = 16, ShadowDepth = 3, Opacity = .16 } : null;
             edgeColumn.HorizontalAlignment = top ? HorizontalAlignment.Stretch :
                 Prefs.SidebarOnRight ? HorizontalAlignment.Right : HorizontalAlignment.Left;
             edgeColumn.VerticalAlignment = top ? VerticalAlignment.Top : VerticalAlignment.Stretch;
-            edgeColumn.Width = top ? double.NaN : Math.Clamp(Prefs.SidebarWidth, Metrics.sideMin, Metrics.sideMax);
+            edgeColumn.Width = top ? double.NaN : glassSlide ? departingGlassWidth : Math.Clamp(Prefs.SidebarWidth, Metrics.sideMin, Metrics.sideMax);
             edgeColumn.IsHitTestVisible = !foldingAway;
-            Design.Use(edgeColumn, Border.BackgroundProperty, Prefs.PageCard ? "Frame" : "Ground");
+            if (glassSlide) edgeColumn.Background = Brushes.Transparent;
+            else Design.Use(edgeColumn, Border.BackgroundProperty, Prefs.PageCard ? "Frame" : "Ground");
             Design.Use(edgeColumn, Border.BorderBrushProperty, "Hairline");
             if (top) edgeColumn.Child = MakeTopStrip();
             else
@@ -314,7 +336,7 @@ internal sealed partial class BrowserWindow
         if (!changed || !animate) return;
         FrameworkElement element = OverPage || foldingAway ? edgeColumn : sidebar;
         var ticket = motionTicket;
-        var travel = (Prefs.SidebarOnRight ? 1 : -1) * (Prefs.SidebarWidth + Design.CardGap * 2);
+        var travel = (Prefs.SidebarOnRight ? 1 : -1) * (glassSlide ? departingGlassWidth : Prefs.SidebarWidth + Design.CardGap * 2);
         var start = fades ? 0 : travel;
         var end = fades ? 1 : 0;
         var movement = new DoubleAnimation(wasMoving && element == oldElement ? before : visible ? start : end,
@@ -326,6 +348,7 @@ internal sealed partial class BrowserWindow
         movement.Completed += (_, _) =>
         {
             if (closed || ticket != motionTicket) return;
+            EndGlassFold();
             if (foldingAway)
             {
                 foldingAway = false;
@@ -342,6 +365,17 @@ internal sealed partial class BrowserWindow
         {
             var slide = new TranslateTransform();
             element.RenderTransform = slide;
+            if (glassSlide)
+            {
+                // Expose the same desktop material as the docked column. Move
+                // only the page clip, leaving WebView2 at its final size.
+                var reveal = new TranslateTransform();
+                foldPageClip = new RectangleGeometry(new Rect(0, 0, scene.ActualWidth, scene.ActualHeight))
+                    { Transform = reveal };
+                page.Clip = foldPageClip;
+                reveal.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-travel, 0, duration)
+                    { EasingFunction = movement.EasingFunction, FillBehavior = FillBehavior.Stop });
+            }
             slide.BeginAnimation(TranslateTransform.XProperty, movement);
         }
     }

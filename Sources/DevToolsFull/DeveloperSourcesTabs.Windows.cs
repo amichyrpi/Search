@@ -1,0 +1,357 @@
+using System.Windows.Automation;
+using System.Windows.Threading;
+
+namespace Search.Windows;
+
+internal sealed partial class InspectorView
+{
+    private sealed class OpenFile(SourceFile file)
+    {
+        internal SourceFile File = file;
+        internal bool Pretty;
+        internal int Start, Length;
+        internal double X, Y;
+    }
+
+    private readonly List<OpenFile> openFiles = [];
+    private readonly StackPanel sourceTabs = new() { Orientation = Orientation.Horizontal };
+    private readonly TextBox quickInput = new();
+    private readonly ListBox quickList = new() { MaxHeight = 210 };
+    private readonly DockPanel quickBox = new() { Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Top,
+        MaxWidth = 580, Margin = new Thickness(6, 0, 6, 6) };
+    private Button prettyButton = null!;
+    private DeveloperSourcesFormatting? formattedSource;
+    private OpenFile? currentFile;
+    private string? tabsDocument;
+    private int quickRevision;
+    private string? outlineText;
+    private IReadOnlyList<DeveloperSourcesQuickOpen.Symbol> outline = [];
+
+    private void BuildSourceTabs(DockPanel viewer)
+    {
+        var row = new DockPanel();
+        DockPanel.SetDock(row, Dock.Top);
+        viewer.Children.Add(row);
+        var open = Design.Button("Open…", "Quick open (Ctrl+P)", () => ShowQuickOpen(""));
+        AutomationProperties.SetAutomationId(open, "WebInspectorSourceOpen");
+        row.Children.Add(open);
+        prettyButton = Design.Button("{ }", "Pretty-print source", () => _ = ToggleFormatting());
+        AutomationProperties.SetAutomationId(prettyButton, "WebInspectorSourceFormat");
+        prettyButton.IsEnabled = false;
+        row.Children.Add(prettyButton);
+        AutomationProperties.SetAutomationId(sourceTabs, "WebInspectorSourceTabs");
+        row.Children.Add(new ScrollViewer { Content = sourceTabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
+    }
+
+    private Grid WithQuickOpen(Grid content)
+    {
+        var layer = new Grid();
+        layer.Children.Add(content);
+        layer.Children.Add(quickBox);
+        Design.Use(quickBox, Panel.BackgroundProperty, "Ground");
+        SetEntry(quickInput, "WebInspectorQuickInput", "File, file:line:column, :line or @symbol");
+        DockPanel.SetDock(quickInput, Dock.Top);
+        quickBox.Children.Add(quickInput);
+        StyleList(quickList, "WebInspectorQuickResults", "Quick open results");
+        quickBox.Children.Add(quickList);
+        quickInput.TextChanged += (_, _) => RefreshQuickOpen();
+        quickBox.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key is Key.Escape or Key.Enter or Key.Down or Key.Up)
+            {
+                args.Handled = true;
+                QuickKey(args.Key);
+            }
+        };
+        quickList.PreviewMouseLeftButtonUp += (_, args) =>
+        {
+            if (args.OriginalSource is DependencyObject child && ItemsControl.ContainerFromElement(quickList, child) is ListBoxItem item)
+            {
+                quickList.SelectedItem = item.Content;
+                QuickKey(Key.Enter);
+            }
+        };
+        return layer;
+    }
+
+    private bool SourceEditorKey(Key key, ModifierKeys modifiers)
+    {
+        if (quickBox.IsVisible && modifiers == ModifierKeys.None && key is Key.Up or Key.Down or Key.Enter or Key.Escape)
+        {
+            QuickKey(key);
+            return true;
+        }
+        switch (key, modifiers)
+        {
+            case (Key.E, ModifierKeys.Control) when sourceText.IsKeyboardFocusWithin && sourceText.SelectionLength > 0:
+                var selection = sourceText.SelectedText;
+                sourceSearchAll.IsChecked = false;
+                sourceRegex.IsChecked = false;
+                sourceQuery.Text = selection;
+                return true;
+            case (Key.F, ModifierKeys.Control):
+                sourceSearchAll.IsChecked = false;
+                FindSource(InspectorFind.Field);
+                return true;
+            case (Key.O or Key.P, ModifierKeys.Control): ShowQuickOpen(""); return true;
+            case (Key.O, ModifierKeys.Control | ModifierKeys.Shift): ShowQuickOpen("@"); return true;
+            case (Key.G, ModifierKeys.Control) when sourceQuery.Text.Length == 0: ShowQuickOpen(":"); return true;
+            case (Key.W, ModifierKeys.Alt) when currentFile is not null: CloseSourceTab(currentFile); return true;
+            case (Key.PageUp or Key.PageDown, ModifierKeys.Control) when openFiles.Count > 0:
+                var index = currentFile is null ? (key == Key.PageDown ? -1 : 0) : openFiles.IndexOf(currentFile);
+                var next = (index + (key == Key.PageDown ? 1 : -1) + openFiles.Count) % openFiles.Count;
+                SelectSourceItem(openFiles[next].File);
+                return true;
+            default: return false;
+        }
+    }
+
+    private void ShowQuickOpen(string prefix)
+    {
+        quickBox.Visibility = Visibility.Visible;
+        if (quickInput.Text == prefix) RefreshQuickOpen();
+        else quickInput.Text = prefix;
+        quickInput.Focus();
+        quickInput.CaretIndex = prefix.Length;
+    }
+
+    private sealed record SourceChoice(string Label, SourceFile? File = null, int? Line = null, int? Column = null, int? Offset = null)
+    {
+        public override string ToString() => Label;
+    }
+
+    private void RefreshQuickOpen()
+    {
+        if (quickBox.Visibility != Visibility.Visible) return;
+        var query = quickInput.Text.Trim();
+        IEnumerable<SourceChoice> rows;
+        if (query.StartsWith(':'))
+        {
+            var pieces = query[1..].Split(':');
+            var count = Math.Max(1, sourceText.LineCount);
+            var col = pieces.Length > 1 && int.TryParse(pieces[1], out var column) ? Math.Max(1, column) : 1;
+            var line = int.TryParse(pieces[0], out var n) ? Math.Clamp(n, 1, count) : 0;
+            rows = line == 0 ? [new SourceChoice($"Enter a line from 1 to {count}.")] :
+                [new SourceChoice($"Go to line {line}, column {col}", Offset: DeveloperSourcesQuickOpen.Offset(sourceText.Text, line, col))];
+        }
+        else if (query.StartsWith('@'))
+        {
+            if (outlineText != sourceText.Text)
+            {
+                outlineText = sourceText.Text;
+                outline = DeveloperSourcesQuickOpen.Outline(outlineText, selectedSource?.Language ?? "");
+            }
+            var search = query[1..];
+            rows = outline.Select(symbol => (symbol, score: DeveloperSourcesQuickOpen.Score(search, symbol.Name)))
+                .Where(item => item.score != null).OrderByDescending(item => item.score)
+                .Select(item => new SourceChoice(item.symbol.Name, Offset: item.symbol.Offset));
+        }
+        else
+        {
+            var location = DeveloperSourcesQuickOpen.Location(query);
+            rows = AllSources.Select(file => (file, score: DeveloperSourcesQuickOpen.Score(location.Name, SourceName(file.Url)) ??
+                    DeveloperSourcesQuickOpen.Score(location.Name, file.Url) / 2))
+                .Where(item => item.score != null).OrderByDescending(item => item.score)
+                .Select(item => new SourceChoice(SourceName(item.file.Url) + "   " + item.file.Url,
+                    item.file, location.Line, location.Column));
+        }
+        quickList.ItemsSource = rows.Take(500).DefaultIfEmpty(new SourceChoice("No results found")).ToArray();
+        quickList.SelectedIndex = 0;
+        quickList.ScrollIntoView(quickList.SelectedItem);
+    }
+
+    private void QuickKey(Key key)
+    {
+        if (key is Key.Up or Key.Down)
+        {
+            if (quickList.Items.Count == 0) return;
+            quickList.SelectedIndex = Math.Clamp(quickList.SelectedIndex + (key == Key.Up ? -1 : 1), 0, quickList.Items.Count - 1);
+            quickList.ScrollIntoView(quickList.SelectedItem);
+            return;
+        }
+        var choice = quickList.SelectedItem as SourceChoice;
+        quickBox.Visibility = Visibility.Collapsed;
+        quickList.ItemsSource = null;
+        outlineText = null;
+        outline = [];
+        sourceText.Focus();
+        if (key != Key.Enter || choice is null) return;
+        if (choice.File is { } file) _ = OpenAtLocation(file, choice.Line, choice.Column);
+        else if (choice.Offset is int offset && offset <= sourceText.Text.Length) RevealSourceMatch(offset, 0);
+    }
+
+    private async Task OpenAtLocation(SourceFile file, int? line, int? column)
+    {
+        var revision = ++quickRevision;
+        if (selectedSource != file || sourceText.Text.Length == 0)
+        {
+            var loading = OpenSource(file);
+            SelectSourceItem(file);
+            await loading;
+        }
+        if (dead || revision != quickRevision || selectedSource != file || line == null) return;
+        var offset = DeveloperSourcesQuickOpen.Offset(formattedSource?.Original ?? sourceText.Text, line.Value, column ?? 1);
+        sourceText.UpdateLayout();
+        RevealSourceMatch(formattedSource?.ToFormatted(offset) ?? offset, 0);
+    }
+
+    private void RememberSourcePosition()
+    {
+        if (currentFile is not { } tab || sourceText.Text.Length == 0) return;
+        tab.Start = sourceText.SelectionStart;
+        tab.Length = sourceText.SelectionLength;
+        tab.X = sourceText.HorizontalOffset;
+        tab.Y = sourceText.VerticalOffset;
+    }
+
+    private void ResetSourceTabs()
+    {
+        RememberSourcePosition();
+        currentFile = null;
+        formattedSource = null;
+        prettyButton.IsEnabled = false;
+        sourceTabs.Children.Clear();
+        quickBox.Visibility = Visibility.Collapsed;
+        quickList.ItemsSource = null;
+        outlineText = null;
+        outline = [];
+        quickRevision++;
+    }
+
+    private void SyncSourceTabs()
+    {
+        if (sourceFrames.FirstOrDefault()?.Url != tabsDocument) openFiles.Clear();
+        tabsDocument = sourceFrames.FirstOrDefault()?.Url;
+        foreach (var tab in openFiles.ToArray())
+        {
+            if (sourceItems.ContainsKey(tab.File)) continue;
+            if (sourceFiles.FirstOrDefault(file => file.Url == tab.File.Url && file.FrameId == tab.File.FrameId) is { } updated)
+                tab.File = updated;
+            else openFiles.Remove(tab);
+        }
+        RenderSourceTabs();
+        RefreshQuickOpen();
+    }
+
+    private void ActivateSourceTab(SourceFile file)
+    {
+        RememberSourcePosition();
+        currentFile = openFiles.Find(tab => tab.File.Url == file.Url);
+        if (currentFile is null) openFiles.Add(currentFile = new OpenFile(file));
+        currentFile.File = file;
+        formattedSource = null;
+        prettyButton.IsEnabled = false;
+        RenderSourceTabs();
+    }
+
+    private void RenderSourceTabs()
+    {
+        sourceTabs.Children.Clear();
+        foreach (var tab in openFiles)
+        {
+            var name = SourceName(tab.File.Url);
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var select = Design.Button(name, name, () => SelectSourceItem(tab.File), tab == currentFile ? "Wash" : null);
+            select.ToolTip = tab.File.Url;
+            var close = Design.Button("×", "Close " + name, () => CloseSourceTab(tab));
+            close.Padding = new Thickness(4, 0, 4, 0);
+            row.Children.Add(select);
+            row.Children.Add(close);
+            row.PreviewMouseDown += (_, args) =>
+            {
+                if (args.ChangedButton != MouseButton.Middle) return;
+                args.Handled = true;
+                CloseSourceTab(tab);
+            };
+            var menu = new ContextMenu();
+            void Action(string title, Action run)
+            {
+                var item = new MenuItem { Header = title };
+                item.Click += (_, _) => run();
+                menu.Items.Add(item);
+            }
+            Action("Close", () => CloseSourceTab(tab));
+            Action("Close others", () => CloseSourceTabs(openFiles.Where(item => item != tab)));
+            Action("Close to the right", () => CloseSourceTabs(openFiles.Skip(openFiles.IndexOf(tab) + 1)));
+            Action("Close all", () => CloseSourceTabs(openFiles));
+            row.ContextMenu = menu;
+            sourceTabs.Children.Add(row);
+            if (tab == currentFile) row.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => row.BringIntoView());
+        }
+    }
+
+    private void CloseSourceTab(OpenFile tab) => CloseSourceTabs([tab]);
+
+    private void CloseSourceTabs(IEnumerable<OpenFile> tabs)
+    {
+        var index = currentFile is null ? 0 : openFiles.IndexOf(currentFile);
+        var removed = tabs.ToHashSet();
+        openFiles.RemoveAll(removed.Contains);
+        if (currentFile is not null && removed.Contains(currentFile))
+        {
+            if (selectedSource is { } selected && sourceItems.TryGetValue(selected, out var item)) item.IsSelected = false;
+            currentFile = null;
+            selectedSource = null;
+            formattedSource = null;
+            sourceTextRevision++;
+            sourceText.Clear();
+            sourceStatus.Text = "Select a file to view its source.";
+            prettyButton.IsEnabled = false;
+            CloseConditionEditor();
+            if (openFiles.Count != 0) SelectSourceItem(openFiles[Math.Clamp(index, 0, openFiles.Count - 1)].File);
+        }
+        RenderSourceTabs();
+    }
+
+    private async Task ToggleFormatting()
+    {
+        if (currentFile is not { } tab || sourceText.Text.Length == 0) return;
+        var revision = ++sourceTextRevision;
+        var selection = sourceText.SelectionStart;
+        var end = selection + sourceText.SelectionLength;
+        prettyButton.IsEnabled = false;
+        try
+        {
+            if (formattedSource is { } formatted)
+            {
+                selection = formatted.ToOriginal(selection);
+                end = formatted.ToOriginal(end);
+                sourceText.Text = formatted.Original;
+                formattedSource = null;
+            }
+            else
+            {
+                var text = sourceText.Text;
+                var result = await Task.Run(() => new DeveloperSourcesFormatting(text, tab.File.Language));
+                if (dead || revision != sourceTextRevision) return;
+                formattedSource = result;
+                sourceText.Text = result.Text;
+                selection = result.ToFormatted(selection);
+                end = result.ToFormatted(end);
+            }
+            tab.Pretty = formattedSource is not null;
+            UpdateSourceMarkers();
+            UpdateFormatButton();
+            sourceText.UpdateLayout();
+            RevealSourceMatch(selection, Math.Max(0, end - selection));
+            if (sourceSearchAll.IsChecked != true && sourceQuery.Text.Length > 0) FindInOpenSource(false, true);
+            RefreshQuickOpen();
+        }
+        catch (InvalidOperationException)
+        {
+            if (!dead && revision == sourceTextRevision)
+            {
+                sourceStatus.Text = "Formatted source exceeds the preview limit.";
+                UpdateFormatButton();
+            }
+        }
+    }
+
+    private void UpdateFormatButton()
+    {
+        prettyButton.IsEnabled = sourceText.Text.Length > 0;
+        prettyButton.Content = formattedSource is null ? "{ }" : "Raw";
+        prettyButton.ToolTip = formattedSource is null ? "Pretty-print source" : "Show original source";
+    }
+}

@@ -277,8 +277,7 @@ internal sealed partial class BrowserWindow
     {
         var nav = NavigationFor(tab);
         if (!browser.Space.Panes.Contains(tab.Id) || !(back ? nav.Back : nav.Forward)) return;
-        FocusPane(tab);
-        _ = StepPage(back, peek ?? ActivePage);
+        HistoryClick(back, tab);
     }
 
     private void RefreshPaneToolbars()

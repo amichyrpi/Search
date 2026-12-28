@@ -193,7 +193,20 @@ internal static partial class SmokeTest
                     Check(LivePill().RenderTransform is TransformGroup moving &&
                         moving.Children.OfType<ScaleTransform>().Any(transform => transform.HasAnimatedProperties),
                         "Liquid Glass stretches in transit.");
-                    await Task.Delay(580, token);
+                    var travelling = LivePill();
+                    var plate = (Canvas)travelling.Parent;
+                    var motion = (TransformGroup)travelling.RenderTransform;
+                    plate.Children.Remove(travelling);
+                    await Idle(win, token);
+                    await Task.Delay(65, token);
+                    var held = motion.Value;
+                    await Task.Delay(540, token);
+                    Check(motion.Value == held && Math.Abs(held.OffsetX - Bounds(Find(blank)).Left +
+                        Bounds(plate).Left) > .01, "Detaching holds the travelling lens in place.");
+                    plate.Children.Add(travelling);
+                    await Task.Delay(620, token);
+                    Check(!VisualChildren(win).OfType<ContentPresenter>().Any(item => item.Effect is RefractingLabel),
+                        "The optical pass is released after the lens resumes.");
                     Check(Bounds(LivePill()) == Bounds(Find(blank)), "The glass settles exactly on the next tab.");
                     win.Select(current, focus: false);
                     await Layout(false);

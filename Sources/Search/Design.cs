@@ -343,6 +343,8 @@ internal static class Design
             BorderThickness = new Thickness(1), FontSize = 13
         };
         StyleEntry(box);
+        if (Application.Current is App app)
+            box.SetBinding(TextBox.InputScopeProperty, app.TypingControls.Bind(nameof(Typing.FieldScope)));
         AutomationProperties.SetName(box, label);
         return box;
     }

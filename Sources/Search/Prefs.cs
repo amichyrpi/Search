@@ -74,7 +74,26 @@ public sealed partial class Preferences
     [System.Text.Json.Serialization.JsonPropertyName("privacy.httpsFirst")] public bool TriesHTTPSFirst { get; set; } = true;
     [System.Text.Json.Serialization.JsonPropertyName("network.captivePortal")] public bool DetectsCaptivePortals { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName("inspector.chrome")] public bool InspectorChrome { get; set; }
-    [System.Text.Json.Serialization.JsonPropertyName("inspector.dark")] public bool InspectorDark { get; set; }
+    // Older profiles only have the "Keep the Web Inspector dark" switch.
+    // Setting that switch and choosing a theme in the dock share one value.
+    [System.Text.Json.Serialization.JsonPropertyName("inspector.dark")]
+    public bool InspectorDark
+    {
+        get => InspectorTheme == Look.Dark;
+        set
+        {
+            if (value) InspectorTheme = Look.Dark;
+            else if (InspectorTheme == Look.Dark) InspectorTheme = Look.System;
+        }
+    }
+
+    [System.Text.Json.Serialization.JsonPropertyName("inspector.theme")]
+    public Look InspectorTheme
+    {
+        get => inspectorTheme;
+        set => inspectorTheme = Enum.IsDefined(value) ? value : Look.System;
+    }
+    private Look inspectorTheme;
     public Dictionary<string, double> PageZoomByHost { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Look Look { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName("window.glass")]

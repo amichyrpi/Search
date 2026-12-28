@@ -13,19 +13,34 @@ internal static partial class SmokeTest
         token = lifetime.Token;
         var fixture = Directory.CreateDirectory(Path.Combine(app.DataPath, "sources"));
         Directory.CreateDirectory(Path.Combine(fixture.FullName, "assets"));
+        Directory.CreateDirectory(Path.Combine(fixture.FullName, "assets", "deep", "nested"));
+        const string minified = "function compact(x){const value=x*2;window.mini=value;}";
+        await File.WriteAllTextAsync(Fixture("assets/deep/nested/mini.js").LocalPath, minified, token);
+        const string map = """{"version":3,"sourceRoot":"webpack://fixture/","sources":["src/models/run.ts"],"sourcesContent":["const authoredMarker: number = 4;"],"names":[],"mappings":"AAAA"}""";
+        await File.WriteAllTextAsync(Fixture("assets/mapped.js").LocalPath, "window.mapped = 4;\n//# sourceMappingURL=data:application/json;base64," +
+            Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(map)), token);
         var script = Fixture("assets/app.js");
         await File.WriteAllTextAsync(script.LocalPath, "const marker = 'Needle';\r\n\r\n//" + new string(' ', 220) + "second needle\r\n", token);
         await File.WriteAllTextAsync(Fixture("assets/site.css").LocalPath, "/* fixture-style */\nbody { color: teal; }", token);
-        await File.WriteAllTextAsync(Fixture("assets/late.js").LocalPath, "// dynamically loaded fixture", token);
+        await File.WriteAllTextAsync(Fixture("assets/late.js").LocalPath, """
+            function compute(x) {
+                const doubled = x * 2;
+                window.debuggerResult = doubled;
+            }
+            """, token);
         await File.WriteAllTextAsync(Fixture("frame.html").LocalPath, "<script src='assets/app.js'></script>Frame", token);
         await File.WriteAllTextAsync(Fixture("first.html").LocalPath, """
             <!doctype html><link rel="stylesheet" href="assets/site.css">
-            <script src="assets/app.js"></script><iframe name="child" src="frame.html"></iframe>
+            <script src="assets/app.js"></script><script src="assets/deep/nested/mini.js"></script>
+            <script src="assets/mapped.js"></script>
+            <iframe name="child" src="frame.html"></iframe>
             """, token);
         await File.WriteAllTextAsync(Fixture("second.html").LocalPath, "<!doctype html><title>Second target</title>", token);
 
         var prefs = app.Prefs;
-        var saved = (prefs.EnableDeveloperTools, prefs.Welcomed);
+        var saved = (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored);
+        prefs.GroupSourcesByAuthored = false;
+        prefs.InspectorWatches = [];
         prefs.EnableDeveloperTools = prefs.Welcomed = true;
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 1080, Height = 720, SpaceId = space.Id, Spaces = [space] }, show: false);
@@ -68,19 +83,189 @@ internal static partial class SmokeTest
             await Until(() => source.HorizontalOffset > 0, "Find did not scroll to the match on a long line.");
             inspector.Find(InspectorFind.Previous);
             Check(source.SelectedText == "Needle", "Previous match goes back to the first line.");
+            var matchCase = Find<CheckBox>(inspector, "WebInspectorSourcesMatchCase");
+            var regex = Find<CheckBox>(inspector, "WebInspectorSourcesRegex");
+            matchCase.IsChecked = true;
+            Check(source.SelectedText == "needle", "Match case skips the uppercase occurrence.");
+            regex.IsChecked = true;
+            query.Text = "[";
+            Check(Find<TextBlock>(inspector, "WebInspectorSourcesSearchStatus").Text == "Invalid regular expression.",
+                "An invalid pattern is reported inside the dock.");
+            query.Text = @"second\s+n\w+";
+            Check(source.SelectedText == "second needle", "Regular expressions select the full match.");
 
             var allFiles = Find<CheckBox>(inspector, "WebInspectorSourcesSearchAll");
-            allFiles.IsChecked = true;
-            query.Text = "fixture-style";
+            Check(inspector.TrySourceKey(Key.F, ModifierKeys.Control | ModifierKeys.Shift) && allFiles.IsChecked == true,
+                "The Sources search shortcut targets all files.");
+            query.Text = @"fixture-\w+";
             inspector.Find(InspectorFind.Next);
             var results = Find<ListBox>(inspector, "WebInspectorSourcesResults");
             await Until(() => results.Items.Count == 1 && source.SelectedText == "fixture-style",
                 "Search across files did not open the stylesheet at its match.");
+            Check(!gutter.IsHitTestVisible && !Find<Button>(inspector, "WebInspectorDebuggerToggle").IsEnabled,
+                "The stylesheet has no script breakpoint actions.");
             allFiles.IsChecked = false;
             query.Clear();
+            matchCase.IsChecked = regex.IsChecked = false;
 
             await page.Execute("const late = document.createElement('script'); late.src = 'assets/late.js'; document.head.append(late); void 0;");
             await Until(() => Items(tree, "late.js").Any(), "Sources did not discover a script loaded after opening the panel.");
+            Items(tree, "late.js").Single().IsSelected = true;
+            await Until(() => source.Text.Contains("function compute", StringComparison.Ordinal) && source.LineCount == 4,
+                "The debugger fixture did not open.");
+            var status = Find<TextBlock>(inspector, "WebInspectorDebuggerStatus");
+            Check(gutter.IsHitTestVisible && Find<Button>(inspector, "WebInspectorDebuggerToggle").IsEnabled,
+                "The script exposes breakpoint actions in the gutter and toolbar.");
+            void Command(string id) => Find<Button>(inspector, "WebInspectorDebugger" + id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            source.CaretIndex = source.GetCharacterIndexFromLineIndex(1);
+            Command("Toggle");
+            await Until(() => status.Text == "1 breakpoint", "Line two did not register a URL breakpoint.");
+            Command("Condition");
+            var condition = Find<TextBox>(inspector, "WebInspectorDebuggerConditionInput");
+            Check(condition.IsVisible && condition.Text.Length == 0, "A regular breakpoint starts without a condition.");
+            condition.Text = "x === 3";
+            Command("ApplyCondition");
+            var clear = Find<Button>(inspector, "WebInspectorDebuggerClear");
+            await Until(() => clear.ToolTip?.ToString()?.EndsWith("if x === 3", StringComparison.Ordinal) == true,
+                "The condition did not replace the original breakpoint.");
+            Command("Condition");
+            Check(condition.Text == "x === 3", "The condition editor restores an existing condition.");
+            condition.Text = "false";
+            Command("CancelCondition");
+            Command("Watch");
+            var watchInput = Find<TextBox>(inspector, "WebInspectorDebuggerWatchInput");
+            var watches = Find<ListBox>(inspector, "WebInspectorDebuggerWatches");
+            void SaveWatch(string expression)
+            {
+                watchInput.Text = expression;
+                Command("WatchSave");
+            }
+            SaveWatch("window.debuggerResult");
+            await Until(() => watches.Items.Contains("window.debuggerResult = undefined"), "The running page watch did not evaluate.");
+            await page.Execute("setTimeout(() => { compute(1); compute(3); }, 100); void 0;");
+            await Until(() => status.Text == "Paused on breakpoint", "The page did not pause on the requested line.");
+            var stack = Find<ComboBox>(inspector, "WebInspectorDebuggerFrames");
+            var locals = Find<ListBox>(inspector, "WebInspectorDebuggerProperties");
+            Check(stack.SelectedItem is DeveloperDebugger.Frame { Function: "compute", Location.Line: 2 } paused &&
+                source.SelectionStart == source.GetCharacterIndexFromLineIndex(1) + paused.Column - 1 &&
+                source.SelectedText.EndsWith("x * 2;", StringComparison.Ordinal),
+                $"The dock reveals the top call frame at its paused statement. Frame {stack.SelectedItem}, selection '{source.SelectedText}'.");
+            await Until(() => locals.Items.Contains("x = 3"), "The local scope did not expose the argument.");
+            await Until(() => watches.Items.Contains("window.debuggerResult = 2"),
+                "The false condition did not let the first call complete before the second call paused.");
+            SaveWatch("x * 4");
+            await Until(() => watches.Items.Contains("x * 4 = 12"), "A watch did not evaluate in the selected paused frame.");
+            Check(stack.Items.Count > 1, "The fixture has a caller frame.");
+            stack.SelectedIndex = 1;
+            await Until(() => watches.Items.Contains("x * 4 = <not available>"), "A watch leaked the callee's local variable to its caller.");
+            stack.SelectedIndex = 0;
+            await Until(() => watches.Items.Contains("x * 4 = 12"), "Reselecting a frame did not refresh its watch values.");
+            watches.SelectedIndex = 1;
+            Command("WatchEdit");
+            Check(watchInput.Text == "x * 4", "Editing a watch restores its expression.");
+            SaveWatch("doubled + 1");
+            Check(inspector.TrySourceKey(Key.F10, ModifierKeys.None), "F10 steps over while paused.");
+            await Until(() => stack.SelectedItem is DeveloperDebugger.Frame { Function: "compute", Location.Line: 3 } &&
+                locals.Items.Contains("doubled = 6"), "Stepping failed to refresh the call frame and local scope.");
+            await Until(() => watches.Items.Contains("doubled + 1 = 7"), "Stepping did not refresh the edited expression.");
+            Command("Clear");
+            await Until(() => !Find<Button>(inspector, "WebInspectorDebuggerClear").IsEnabled, "The breakpoint was not removed.");
+            Command("Pause");
+            await Until(() => stack.Items.Count == 0 && locals.Items.Count == 0 && status.Text.Length == 0,
+                "Resuming left stale call frames or local variables in the dock.");
+            Check(await page.Execute("window.debuggerResult") == "6", "Resuming did not complete the paused function.");
+            await Until(() => watches.Items.Contains("window.debuggerResult = 6") &&
+                watches.Items.Contains("doubled + 1 = <not available>"), "Resuming did not restore the page watch context.");
+            watches.SelectedIndex = 1;
+            Command("WatchRemove");
+            await page.Execute("window.debuggerResult = 8");
+            Command("WatchRefresh");
+            await Until(() => watches.Items.Count == 1 && watches.Items.Contains("window.debuggerResult = 8"),
+                "Removing and refreshing a watch did not update its value.");
+            Check(prefs.InspectorWatches.SequenceEqual(["window.debuggerResult"]), "Only the watch expression is saved.");
+            Command("Watch");
+            Check(!inspector.TrySourceKey(Key.F10, ModifierKeys.None) && !inspector.TrySourceKey(Key.F11, ModifierKeys.None),
+                "Stepping shortcuts return to the browser while JavaScript is running.");
+            var quick = Find<TextBox>(inspector, "WebInspectorQuickInput");
+            var choices = Find<ListBox>(inspector, "WebInspectorQuickResults");
+            var tabs = Find<StackPanel>(inspector, "WebInspectorSourceTabs");
+            var tabCount = tabs.Children.Count;
+            void EditorKey(Key key, ModifierKeys mods = ModifierKeys.None) =>
+                Check(inspector.TrySourceKey(key, mods), $"The Sources editor did not handle {key}.");
+            EditorKey(Key.P, ModifierKeys.Control);
+            Check(choices.Items.Count > 1, "Quick open initially lists multiple loaded resources.");
+            EditorKey(Key.Down);
+            Check(choices.SelectedIndex == 1, "Down selects the next quick-open result.");
+            EditorKey(Key.Up);
+            Check(choices.SelectedIndex == 0, "Up selects the previous quick-open result.");
+            EditorKey(Key.Escape);
+            Check(!quick.IsVisible && tabs.Children.Count == tabCount, "Escape dismisses quick open without changing files.");
+            EditorKey(Key.O, ModifierKeys.Control);
+            quick.Text = "mni.js:1:10";
+            Check(choices.SelectedIndex == 0 && choices.SelectedItem?.ToString()?.StartsWith("mini.js", StringComparison.Ordinal) == true,
+                $"Quick open should prioritize the partial filename over path matches. First result was {choices.SelectedItem}.");
+            EditorKey(Key.Enter);
+            await Until(() => source.Text == minified && source.SelectionStart == 9, "The file did not open on the requested column.");
+            Check(tabs.Children.Count == tabCount + 1, "Opening a file adds a source tab.");
+            var format = Find<Button>(inspector, "WebInspectorSourceFormat");
+            format.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => source.LineCount == 4 && source.Text.Contains("    window.mini = value;", StringComparison.Ordinal),
+                "The script was not pretty-printed in the editor.");
+            EditorKey(Key.O, ModifierKeys.Control | ModifierKeys.Shift);
+            quick.Text = "@cpt";
+            Check(choices.SelectedItem?.ToString() == "compact(x)", "Quick open displays function parameters.");
+            EditorKey(Key.Enter);
+            Check(source.SelectionStart == 9, "The symbol opens at its identifier.");
+            EditorKey(Key.G, ModifierKeys.Control);
+            quick.Text = ":3:5";
+            EditorKey(Key.Enter);
+            Check(source.SelectionStart == source.GetCharacterIndexFromLineIndex(2) + 4, "Go to line honors the requested column.");
+            EditorKey(Key.PageUp, ModifierKeys.Control);
+            await Until(() => source.Text.Contains("function compute", StringComparison.Ordinal), "Previous file did not restore the previous tab.");
+            EditorKey(Key.PageDown, ModifierKeys.Control);
+            await Until(() => source.Text.Contains("window.mini = value", StringComparison.Ordinal) &&
+                source.SelectionStart == source.GetCharacterIndexFromLineIndex(2) + 4, "The tab lost its formatting or caret.");
+            Command("Toggle");
+            await Until(() => status.Text == "1 breakpoint", "The formatted line did not register a breakpoint.");
+            await page.Execute("setTimeout(() => compact(5), 100); void 0;");
+            await Until(() => status.Text == "Paused on breakpoint" && source.SelectedText.Contains("window.mini", StringComparison.Ordinal),
+                "A formatted breakpoint did not map to the original script column.");
+            await Until(() => locals.Items.Contains("value = 10"), "The formatted breakpoint stopped at the wrong statement.");
+            Command("Clear");
+            await Until(() => !clear.IsEnabled, "The formatted breakpoint was not removed.");
+            Command("Pause");
+            await Until(() => status.Text.Length == 0, "The formatted script did not resume.");
+            format.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(source.Text == minified, "The raw view restores the original text verbatim.");
+            EditorKey(Key.W, ModifierKeys.Alt);
+            await Until(() => tabs.Children.Count == tabCount && source.Text.Contains("function compute", StringComparison.Ordinal),
+                "Closing the selected source did not activate its neighbor.");
+            Check(Items(tree, "deep/nested").Any() && !Items(tree, "Deployed").Any(), "Single-child folder chains collapse under the origin.");
+            var group = tree.ContextMenu.Items.OfType<MenuItem>().Single(entry => Equals(entry.Header, "Group by Authored/Deployed"));
+            group.IsChecked = true;
+            group.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(prefs.GroupSourcesByAuthored && Items(tree, "Deployed").Any() && !Items(tree, "Authored").Any(),
+                "The empty Authored group stays hidden.");
+            Items(tree, "mapped.js").Single().IsSelected = true;
+            await Until(() => Items(tree, "run.ts").Any(), "The inline map did not add its authored file.");
+            var authored = Items(tree, "Authored").Single();
+            Check(Items(authored, "webpack://fixture").Any() && Items(authored, "src/models").Any() &&
+                Items(Items(tree, "Deployed").Single(), "mapped.js").Any(), "Authored files group separately by origin and path.");
+            Items(authored, "run.ts").Single().IsSelected = true;
+            await Until(() => source.Text == "const authoredMarker: number = 4;", "The authored source text did not open.");
+            group.IsChecked = false;
+            group.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(!Items(tree, "Authored").Any() && Items(Items(tree, "top").Single(), "run.ts").Any(),
+                "Turning grouping off returns authored sources to the main frame.");
+            EditorKey(Key.F, ModifierKeys.Control | ModifierKeys.Shift);
+            query.Text = "authoredMarker";
+            inspector.Find(InspectorFind.Next);
+            await Until(() => results.Items.Count == 1 && source.SelectedText == "authoredMarker",
+                "The all-files search did not find the original TypeScript source.");
+            EditorKey(Key.F, ModifierKeys.Control);
+            Check(allFiles.IsChecked == false && source.SelectedText == "authoredMarker",
+                "Ctrl+F returns to in-file find on the authored document.");
+            query.Clear();
             Items(tree, "app.js").First().IsSelected = true;
             await Until(() => source.Text.Contains("'Needle'", StringComparison.Ordinal), "The original source did not reopen.");
 
@@ -89,6 +274,12 @@ internal static partial class SmokeTest
             await WaitFor(other, Fixture("second.html").AbsolutePath, token);
             window.ShowWebInspector(other);
             other.Inspector!.ShowTool(InspectorTool.Sources);
+            Find<Button>(other.Inspector, "WebInspectorDebuggerWatch").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var otherWatches = Find<ListBox>(other.Inspector, "WebInspectorDebuggerWatches");
+            await Until(() => otherWatches.Items.Contains("window.debuggerResult = undefined"),
+                "A new inspector should restore expressions and evaluate them against its own document.");
+            Find<Button>(other.Inspector, "WebInspectorDebuggerWatchClear").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(otherWatches.Items.Count == 0 && prefs.InspectorWatches.Length == 0, "Clear all removes saved watches.");
             var otherTree = Find<TreeView>(other.Inspector, "WebInspectorSourcesTree");
             await Until(() => Items(otherTree, "second.html").Any(), "The other target's Sources tree did not load.");
             Check(!Items(otherTree, "app.js").Any() && !inspector.IsVisible &&
@@ -107,11 +298,16 @@ internal static partial class SmokeTest
                 "Navigation left the previous document's source visible.");
             Check(!page.Core!.Settings.AreDevToolsEnabled && ExternalInspector(page.Core.BrowserProcessId, "second.html") == 0,
                 "Sources stays inside Search's dock.");
+            await page.Execute("setTimeout(() => { debugger; window.afterDetach = true; }, 100); void 0;");
+            await Until(() => stack.Items.Count > 0, "The debugger did not pause after navigation.");
+            Check(window.CloseWebInspector(), "The paused inspector did not close.");
+            Check(await page.Execute("window.afterDetach").WaitAsync(TimeSpan.FromSeconds(5), token) == "true",
+                "Closing a paused debugger resumes the inspected document.");
         }
         finally
         {
             if (!window.IsClosed) window.Close();
-            (prefs.EnableDeveloperTools, prefs.Welcomed) = saved;
+            (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored) = saved;
         }
 
         Uri Fixture(string path) => new(Path.Combine(fixture.FullName, path));

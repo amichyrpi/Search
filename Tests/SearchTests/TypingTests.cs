@@ -20,6 +20,32 @@ public sealed class TypingTests
         Assert.Null(JsonSerializer.Deserialize<Preferences>("{}")!.InlinePredictions);
     }
 
+    [Fact]
+    public void RestartPreservesEachChoiceWithoutWritingAnImplicitPredictionOverride()
+    {
+        var directory = Directory.CreateTempSubdirectory("search-typing-");
+        try
+        {
+            var profile = new Store(directory.FullName);
+            var prefs = profile.ReadPreferences();
+            prefs.Autocorrect = false;
+            Assert.Null(prefs.InlinePredictions);
+            foreach (bool? choice in new bool?[] { null, false, true })
+            {
+                prefs.InlinePredictions = choice;
+                profile.Write("preferences", prefs);
+                prefs = new Store(directory.FullName).ReadPreferences();
+                Assert.False(prefs.Autocorrect);
+                Assert.Equal(choice, prefs.InlinePredictions);
+            }
+        }
+        finally
+        {
+            foreach (var file in directory.EnumerateFiles()) file.Delete();
+            directory.Delete();
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

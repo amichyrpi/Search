@@ -6,6 +6,34 @@ namespace Search.Tests;
 public sealed class InspectorDockTests
 {
     [Theory]
+    [InlineData(Look.System)]
+    [InlineData(Look.Light)]
+    [InlineData(Look.Dark)]
+    public void InspectorThemeIsIndependentAndRoundTrips(Look theme)
+    {
+        var prefs = new Preferences { Look = Look.Dark, InspectorTheme = theme };
+        var json = System.Text.Json.JsonSerializer.Serialize(prefs);
+        var restored = System.Text.Json.JsonSerializer.Deserialize<Preferences>(json)!;
+        Assert.Equal(Look.Dark, restored.Look);
+        Assert.Equal(theme, restored.InspectorTheme);
+        Assert.Equal(theme == Look.Dark, restored.InspectorDark);
+    }
+
+    [Fact]
+    public void InspectorThemeKeepsTheLegacyDarkSwitch()
+    {
+        var prefs = System.Text.Json.JsonSerializer.Deserialize<Preferences>("""{"inspector.dark":true}""")!;
+        Assert.Equal(Look.Dark, prefs.InspectorTheme);
+        prefs.InspectorDark = false;
+        Assert.Equal(Look.System, prefs.InspectorTheme);
+        prefs.InspectorTheme = Look.Light;
+        prefs.InspectorDark = true;
+        Assert.Equal(Look.Dark, prefs.InspectorTheme);
+        prefs.InspectorTheme = (Look)42;
+        Assert.Equal(Look.System, prefs.InspectorTheme);
+    }
+
+    [Theory]
     [InlineData(InspectorDock.Right, 1000, 720, 485)]
     [InlineData(InspectorDock.Left, 700, 900, 485)]
     [InlineData(InspectorDock.Bottom, 1000, 720, 338)]

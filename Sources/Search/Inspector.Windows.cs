@@ -54,6 +54,7 @@ internal sealed partial class BrowserWindow
 
     internal bool TryWebInspectorKey(Key key, ModifierKeys modifiers)
     {
+        if (dockedInspector is { IsKeyboardFocusWithin: true } inspector && inspector.TrySourceKey(key, modifiers)) return true;
         var find = InspectorKeys.Find(InspectorOwnsKeyboard, key switch { Key.F => 'F', Key.G => 'G', _ => '\0' },
             modifiers.HasFlag(ModifierKeys.Control), modifiers.HasFlag(ModifierKeys.Shift),
             (modifiers & (ModifierKeys.Alt | ModifierKeys.Windows)) != 0);
@@ -84,7 +85,7 @@ internal sealed partial class BrowserWindow
         dockedInspector = next;
         if (next is null) return;
         next.UpdateLiteAvailability();
-        next.Paint(Prefs.Look, Prefs.InspectorChrome, Prefs.InspectorDark);
+        next.Paint(Prefs);
         RedockWebInspector(next);
         DockBesidePage(next);
     }
@@ -99,13 +100,20 @@ internal sealed partial class BrowserWindow
     {
         if (Prefs.EnableDeveloperTools)
         {
-            dockedInspector?.Paint(Prefs.Look, Prefs.InspectorChrome, Prefs.InspectorDark);
+            dockedInspector?.Paint(Prefs);
             return;
         }
         var focusedPage = InspectorOwnsKeyboard ? dockedInspector?.Target : null;
         foreach (var target in web.Values.Concat(peekStacks.Values.SelectMany(stack => stack)))
             target.ReleaseWebInspector();
         focusedPage?.FocusPage();
+    }
+
+    internal void SetInspectorTheme(Look theme)
+    {
+        Prefs.InspectorTheme = theme;
+        app.Dirty();
+        app.RefreshWebInspectors();
     }
 
     internal bool CloseWebInspector()
@@ -310,12 +318,23 @@ internal sealed partial class InspectorView : Border
             entry.Click += (_, _) => { if (side != Placement) { SetDock(side); target.RememberInspectorDock(side); } };
             dockButton.ContextMenu.Items.Add(entry);
         }
-        dockButton.Click += (_, _) =>
+        var themeMenu = new MenuItem { Header = "Theme" };
+        foreach (var (theme, label) in new[] { (Look.System, "System preference"), (Look.Light, "Light"), (Look.Dark, "Dark") })
+        {
+            var entry = new MenuItem { Header = label, IsCheckable = true, Tag = theme };
+            entry.Click += (_, _) => owner.SetInspectorTheme(theme);
+            themeMenu.Items.Add(entry);
+        }
+        dockButton.ContextMenu.Items.Add(new Separator());
+        dockButton.ContextMenu.Items.Add(themeMenu);
+        dockButton.ContextMenu.Opened += (_, _) =>
         {
             foreach (var item in dockButton.ContextMenu.Items.OfType<MenuItem>())
-                item.IsChecked = item.Tag is InspectorDock side && side == Placement;
-            Design.ShowMenu(dockButton, dockButton.ContextMenu);
+                if (item.Tag is InspectorDock side) item.IsChecked = side == Placement;
+            foreach (var item in themeMenu.Items.OfType<MenuItem>())
+                item.IsChecked = item.Tag is Look theme && theme == prefs.InspectorTheme;
         };
+        dockButton.Click += (_, _) => Design.ShowMenu(dockButton, dockButton.ContextMenu);
         DockPanel.SetDock(close, Dock.Right);
         DockPanel.SetDock(dockButton, Dock.Right);
         DockPanel.SetDock(deviceToggle, Dock.Right);
@@ -579,9 +598,11 @@ internal sealed partial class InspectorView : Border
         Recorder.UpdateControls();
     }
 
-    internal void Paint(Look look, bool chrome, bool dark)
+    internal void Paint(Preferences prefs)
     {
-        var display = dark || Design.IsDark(look) ? Look.Dark : Look.Light;
+        var chrome = prefs.InspectorChrome;
+        var look = prefs.InspectorTheme == Look.System ? prefs.Look : prefs.InspectorTheme;
+        var display = Design.IsDark(look) ? Look.Dark : Look.Light;
         var contrast = SystemParameters.HighContrast;
         if (painted && display == paintedLook && chrome == chromeColors && contrast == highContrast) return;
         painted = true;

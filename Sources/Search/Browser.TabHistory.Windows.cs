@@ -120,6 +120,38 @@ internal sealed partial class BrowserWindow
             yield return ("Show Forward History", () => ExecuteCommand(AddressCommands.ForwardHistory));
     }
 
+    private void HistoryClick(bool back, Tab? pane = null)
+    {
+        var modifiers = Keyboard.Modifiers;
+        if (modifiers.HasFlag(ModifierKeys.Control))
+        {
+            if (HistoryPage(pane) is { } page) _ = OpenHistoryStep(page, back, modifiers);
+            return;
+        }
+        if (pane != null) FocusPane(pane);
+        _ = StepPage(back, peek ?? ActivePage);
+    }
+
+    internal async Task OpenHistoryStep(TabPage page, bool back, ModifierKeys modifiers, TabPage.SwipeHistoryEntry? picked = null)
+    {
+        if (page.Core is not { } core || !page.HasHistory(back)) return;
+        var source = page.IsPeek ? browser.Space.Tabs.Find(tab => tab.Id == peekFrom) : page.Tab;
+        if (source == null || source.Private != page.Tab.Private || HistoryPage(source) != page) return;
+        var front = Active;
+        var navigation = page.MarkdownNavigationId;
+        var current = core.Source;
+        var entries = await HistoryEntries(page, core, back);
+        var target = picked == null ? entries.FirstOrDefault() : entries.FirstOrDefault(entry =>
+            entry.Id == picked.Id && entry.SavedSteps == picked.SavedSteps && entry.Url.AbsoluteUri == picked.Url);
+        // The native history list is asynchronous. Don't act on a different
+        // document, a switched tab or a page transferred into another window.
+        if (closed || page.IsDisposed || page.Core != core || Active != front || HistoryPage(source) != page ||
+            page.MarkdownNavigationId != navigation || core.Source != current ||
+            target?.Url is not { } url || !Address.IsWebContent(url) ||
+            url.AbsoluteUri == Address.Blank) return;
+        OpenPageLink(source, url, modifiers.HasFlag(ModifierKeys.Shift), controlClick: false);
+    }
+
     private void HookHistoryButton(Button button, bool back, Tab? pane = null)
     {
         var hold = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(350) };
