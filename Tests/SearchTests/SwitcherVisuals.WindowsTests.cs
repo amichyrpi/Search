@@ -30,6 +30,7 @@ internal static partial class SmokeTest
         try
         {
             ShowFixture(host);
+            await ExerciseSwitcherCache();
             host.Select(row[3], focus: false);
             host.Select(pair[1], focus: false);
             await Task.WhenAll(WaitFor(host.GetPage(pair[0]), "/switcher-left", token),
@@ -207,6 +208,39 @@ internal static partial class SmokeTest
         {
             while (!owner.SwitcherShown) await Task.Delay(20, token);
             await Idle(owner, token);
+        }
+
+        async Task ExerciseSwitcherCache()
+        {
+            // Detached controllers let us test burst eviction without starting a dozen network loads.
+            var entries = Enumerable.Range(0, 12).Select(i => new Tab { Url = origin + "/preview-" + i }).ToArray();
+            var first = new Workspace { Tabs = [.. entries], ActiveId = entries[^1].Id };
+            var second = new Workspace { Tabs = [new Tab()] };
+            var sample = app.OpenWindow(new WindowSession { SpaceId = first.Id, Spaces = [first, second] }, show: false);
+            try
+            {
+                var image = new System.Windows.Media.Imaging.RenderTargetBitmap(2, 2, 96, 96, PixelFormats.Pbgra32);
+                image.Freeze();
+                foreach (var item in entries)
+                {
+                    sample.GetPage(item);
+                    sample.RememberSwitcherDeparture(item.Id, image);
+                }
+                Check(entries.Take(2).All(item => !sample.HasSwitcherPicture(item.Id)) &&
+                    entries.Skip(2).All(item => sample.HasSwitcherPicture(item.Id)), "Only the ten most recent pictures survive a burst.");
+                var returning = sample.GetPage(entries[2]);
+                returning.SetVisible(false);
+                returning.SetVisible(true);
+                Check(!sample.HasSwitcherPicture(entries[2].Id), "Returning to the page discards its departure picture.");
+                sample.RunShortcut(Key.Tab, ctrl);
+                sample.RunShortcut(Key.Escape, ModifierKeys.None);
+                sample.ChangeSpace(second);
+                await Task.Delay(250, token);
+                Check(sample.ActiveProfileSpace == second && !sample.SwitcherShown &&
+                    entries.All(item => !sample.HasSwitcherPicture(item.Id)),
+                    "Changing spaces drops all departure pictures and cancels pending reveal.");
+            }
+            finally { sample.CloseRequested(); }
         }
 
         static void ShowFixture(BrowserWindow fixture)

@@ -470,6 +470,7 @@ internal sealed partial class TabPage : IDisposable
     {
         if (owner.PageFillsScreen(this)) show = true;
         if (visible && !show) Tab.LeftScreen = DateTimeOffset.UtcNow;
+        if (!visible && show) owner.ForgetSwitcherPreview(this);
         visible = show;
         if (show) app.BackgroundLoads.Shown(this);
         // Selecting another tab before the first Loaded event can detach a

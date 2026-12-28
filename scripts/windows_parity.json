@@ -294,7 +294,7 @@
     ],
     "Sources/Search/PeekBeyond.swift": [
       "Partial",
-      "Side-panel link previews and a small native window. Upstream peek policies, controls and gestures remain open."
+      "PeekBeyond.WindowsTests.cs verifies no speculative WebView2 controllers or tab rows during reversible adjacent-profile gestures. The release disables drawing beyond the edge. Windows has no equivalent drawing-only store for the two model tests."
     ],
     "Sources/Search/Little.swift": [
       "Partial",
@@ -1286,7 +1286,7 @@
     ],
     "Tests/SearchTests/TabSwitcherTests.swift": [
       "Partial",
-      "TabSwitcherTests.cs and SwitcherVisuals.WindowsTests.cs exercise ordering, focus, split and small windows, actions, rendered page colors and closed-tab cleanup. The cache uses weak page references and reuses the departure image. Burst and slow capture scenarios remain."
+      "TabSwitcherTests.cs and SwitcherVisuals.WindowsTests.cs exercise ordering, focus, split and small windows, rendered page colors, closed-tab cleanup, burst eviction, space reset and cancellation. Slow controller cases remain."
     ],
     "Tests/SearchTests/FullScreenLightsTests.swift": [
       "Partial",
@@ -3287,6 +3287,22 @@
     "Sources/Search/SecureInput.swift": [
       "Partial",
       "SecureInputRelease.WindowsTests.cs checks focus release on hiding a WebView2 password field and preserving a sibling editor. Windows manages secure input. Inactive-window and native credential transitions remain unverified."
+    ],
+    "Tests/SearchTests/PeekSkeletonTests.swift": [
+      "Verified",
+      "PeekSkeleton.WindowsTests.cs checks a delayed WebView2 navigation, motion preference, resizing without repeating layout and stop/restart on detachment."
+    ],
+    "Tests/SearchTests/PairSeparateTests.swift": [
+      "Verified",
+      "PairSeparate.WindowsTests.cs drives a split pane over another tab, holds to separate, returns to its own slot, and cancels and restarts a drag in an isolated desktop."
+    ],
+    "Tests/SearchTests/NoisyRehomeTests.swift": [
+      "Verified",
+      "NoisyRehome.WindowsTests.cs checks the playing state of moved, unloaded and retained WebView2 tabs across profile and pin changes."
+    ],
+    "Tests/SearchTests/PeekBeyondTests.swift": [
+      "Partial",
+      "PeekBeyond.WindowsTests.cs verifies no speculative WebView2 controllers or tab rows during reversible adjacent-profile gestures. The release disables drawing beyond the edge. Windows has no equivalent drawing-only store for the two model tests."
     ]
   },
   "settings": {

@@ -38,6 +38,10 @@ internal static partial class SmokeTest
                 await RowDrop(enabled: true, SplitSide.Right, settle: true);
                 if (layout == TabLayout.Sidebar)
                 {
+                    await ExercisePairSeparation(app, space => Present(space), token);
+                    await ExerciseNoisyRehome(origin, space => Present(space), token);
+                    await ExercisePeekBeyond(app, origin, space => Present(space), token);
+                    await ExercisePeekSkeleton(app, origin, space => Present(space), token);
                     await ExerciseGroupWindow(app, origin, space => Present(space), token);
                     await ExerciseWindowMove(app, origin, space => Present(space), token);
                     await ExerciseTabNavigation(app, origin, space => Present(space), token);

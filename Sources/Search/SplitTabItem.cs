@@ -428,6 +428,10 @@ internal sealed partial class BrowserWindow
         button.PreviewDragOver += Track;
         void Track(object sender, DragEventArgs args)
         {
+            // OLE can send DragLeave with the old row's last coordinates.
+            // Withdraw its hint even when this row is the held pane itself
+            // and cannot accept a drop or start another preview.
+            if (clearSidebarDrop != Clear) clearSidebarDrop?.Invoke();
             if (top || !Prefs.SplitsOnDrop || DraggedTab(args) is not { } moved) { Clear(); return; }
             var point = args.GetPosition(button);
             var position = SplitLayout.DropSide(point.X, point.Y, button.ActualWidth, button.ActualHeight);
@@ -441,7 +445,6 @@ internal sealed partial class BrowserWindow
             if (pending != moved || side.HasValue != position.HasValue ||
                 position == null && below != after || (point - anchor).Length >= 6 && (!shown || position == null))
             {
-                clearSidebarDrop?.Invoke();
                 Clear();
                 pending = moved;
                 anchor = point;

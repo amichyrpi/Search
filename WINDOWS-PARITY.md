@@ -11,8 +11,8 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
 | Swift application, build, and plugin files | 96 | 247 | 131 | 13 | 72.4% | 20.3% |
-| Swift regression and test support files | 318 | 140 | 67 | 8 | 87.2% | 60.6% |
-| All v1.0.30 Swift files | 414 | 387 | 198 | 21 | 80.2% | 41.4% |
+| Swift regression and test support files | 321 | 141 | 63 | 8 | 88.0% | 61.1% |
+| All v1.0.30 Swift files | 417 | 388 | 194 | 21 | 80.6% | 41.7% |
 | v1.0.30 Settings index | 259 | 23 | 0 | 9 | 100.0% | 91.8% |
 | User-facing features | 23 | 26 | 0 | 1 | 100.0% | 46.9% |
 
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 315 | 137 | 61 | 8 | 88.1% | 61.4% |
+| Tests/SearchTests | 318 | 138 | 57 | 8 | 88.9% | 62.0% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -773,7 +773,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/Passkeys.swift](Sources/Search/Passkeys.swift) | Partial | 0% | Passkeys.cs implements the page-origin check. Windows and WebView2 provide the actual passkey prompts. Search-specific management remains. |
 | [Sources/Search/Passwords.swift](Sources/Search/Passwords.swift) | Partial | 0% | Passwords.cs and PasswordProof.Windows.cs support multiple accounts, a saved logins manager, CSV import, and optional Windows Hello proof. Inline suggestions and automatic saving remain partial. |
 | [Sources/Search/Peek.swift](Sources/Search/Peek.swift) | Partial | 0% | PeekCards.WindowsTests.cs covers stacked cards and overview, Alt-click, preserving pages, keyboard actions and privacy. Full pointer and animation fidelity remains. |
-| [Sources/Search/PeekBeyond.swift](Sources/Search/PeekBeyond.swift) | Partial | 0% | Side-panel link previews and a small native window. Upstream peek policies, controls and gestures remain open. |
+| [Sources/Search/PeekBeyond.swift](Sources/Search/PeekBeyond.swift) | Partial | 0% | PeekBeyond.WindowsTests.cs verifies no speculative WebView2 controllers or tab rows during reversible adjacent-profile gestures. The release disables drawing beyond the edge. Windows has no equivalent drawing-only store for the two model tests. |
 | [Sources/Search/PeekMission.swift](Sources/Search/PeekMission.swift) | Partial | 0% | PeekCards.WindowsTests.cs covers stacked cards and overview, Alt-click, preserving pages, keyboard actions and privacy. Full pointer and animation fidelity remains. |
 | [Sources/Search/PerfLog.swift](Sources/Search/PerfLog.swift) | Open | 0% | — |
 | [Sources/Search/PinDrop.swift](Sources/Search/PinDrop.swift) | Verified | 100% | `PinDrop.cs` and `PinDragTests.cs` cover zone boundaries, nearest cell, ghost row offsets and loose slot conversion. The window gesture suite is tracked separately. |
@@ -1183,7 +1183,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/NewTabFieldFocusTests.swift](Tests/SearchTests/NewTabFieldFocusTests.swift) | Verified | 100% | HomeFocus.WindowsTests.cs exercises all 14 cases including the 150 ms Home fade, interrupted and reversed same-profile swipes, editor focus and instant motion. Windows wheel gestures settle on the WheelSteps interval. |
 | [Tests/SearchTests/NewTabsPrivateTests.swift](Tests/SearchTests/NewTabsPrivateTests.swift) | Verified | 100% | `NewTabsPrivateTests.cs` covers the default, regular blank replacement, retained drafts, grouped and split tabs, and closing the last page. `PrivateWindowTests.cs` moves typed text from Ctrl+L to private Ctrl+T. |
 | [Tests/SearchTests/NoWindowsTests.swift](Tests/SearchTests/NoWindowsTests.swift) | Open | 0% | — |
-| [Tests/SearchTests/NoisyRehomeTests.swift](Tests/SearchTests/NoisyRehomeTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/NoisyRehomeTests.swift](Tests/SearchTests/NoisyRehomeTests.swift) | Verified | 100% | NoisyRehome.WindowsTests.cs checks the playing state of moved, unloaded and retained WebView2 tabs across profile and pin changes. |
 | [Tests/SearchTests/NotificationTabTests.swift](Tests/SearchTests/NotificationTabTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/OmniboxTransitionTests.swift](Tests/SearchTests/OmniboxTransitionTests.swift) | Verified | 100% | OmniboxTransition.WindowsTests.cs checks two launch and dismissal cycles with split support on and off, keyboard focus, first input, both sidebar sides, page and window centering and the right pane of a live split. |
 | [Tests/SearchTests/OneWindowFitTests.swift](Tests/SearchTests/OneWindowFitTests.swift) | Partial | 0% | OneWindow.WindowsTests.cs verifies window visibility and geometry, controller retention and switches in full screen. Intermediate transitions and mixed displays remain. |
@@ -1205,7 +1205,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/PageDraftTests.swift](Tests/SearchTests/PageDraftTests.swift) | Verified | 100% | PageDraft.WindowsTests.cs and SleepFrontTests.cs cover replacement and reattachment, open shadow roots, same-origin and cross-origin frames, and sleep protection until edits clear or the frame detaches. |
 | [Tests/SearchTests/PageRoomSeenTests.swift](Tests/SearchTests/PageRoomSeenTests.swift) | Verified | 100% | PageRoom.WindowsTests.cs checks live WebView2 document visibility before moving to the background, while hidden, and after returning to the foreground. |
 | [Tests/SearchTests/PageSaveTests.swift](Tests/SearchTests/PageSaveTests.swift) | Verified | 100% | PageSave.WindowsTests.cs switches tabs before saving MHTML, reopens the requested page with styling and rejects stale navigation and executable destinations. |
-| [Tests/SearchTests/PairSeparateTests.swift](Tests/SearchTests/PairSeparateTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/PairSeparateTests.swift](Tests/SearchTests/PairSeparateTests.swift) | Verified | 100% | PairSeparate.WindowsTests.cs drives a split pane over another tab, holds to separate, returns to its own slot, and cancels and restarts a drag in an isolated desktop. |
 | [Tests/SearchTests/PaneLayersGeometryTests.swift](Tests/SearchTests/PaneLayersGeometryTests.swift) | Verified | 100% | PaneLayersGeometryTests.WindowsTests.cs checks every descendant for finite nonnegative sizes at layout and render time through opening, switching, editing and closing live pages, and verifies the active host fills the stage. |
 | [Tests/SearchTests/PanelFrameFallbackTests.swift](Tests/SearchTests/PanelFrameFallbackTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/PanelOwnSitesTests.swift](Tests/SearchTests/PanelOwnSitesTests.swift) | Verified | 100% | PanelOwnSitesTests.generated.cs checks four data rules. SidePanel.WindowsTests.cs saves the active page and rejects private pages. |
@@ -1217,10 +1217,10 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/PasswordOfferShapesTests.swift](Tests/SearchTests/PasswordOfferShapesTests.swift) | Partial | 0% | StrongPasswords.WindowsTests.cs checks generation with hidden, ambiguous, constrained and changed fields, a native menu command and paired fields. The release also covers saving and speech. |
 | [Tests/SearchTests/PasteAndGoTests.swift](Tests/SearchTests/PasteAndGoTests.swift) | Verified | 100% | PasteAndGo.WindowsTests.cs verifies menu visibility, keyboard focus, a replaced clipboard, native URL data, normal Paste and navigation in the same live start tab. AddressTests.cs checks invalid clipboard destinations. |
 | [Tests/SearchTests/PeekAddressTests.swift](Tests/SearchTests/PeekAddressTests.swift) | Partial | 0% | PeekStackTests.cs checks Ctrl+L inline and floating, Ctrl+K, repeated focus, Return, Escape and field ownership on tab switches. More layout variants remain. |
-| [Tests/SearchTests/PeekBeyondTests.swift](Tests/SearchTests/PeekBeyondTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/PeekBeyondTests.swift](Tests/SearchTests/PeekBeyondTests.swift) | Partial | 0% | PeekBeyond.WindowsTests.cs verifies no speculative WebView2 controllers or tab rows during reversible adjacent-profile gestures. The release disables drawing beyond the edge. Windows has no equivalent drawing-only store for the two model tests. |
 | [Tests/SearchTests/PeekMissionTests.swift](Tests/SearchTests/PeekMissionTests.swift) | Partial | 0% | PeekStackTests.cs checks the overview list, foreground order, picking an underlying page and closing all stacks without affecting tabs. Large and narrow grid cases remain. |
 | [Tests/SearchTests/PeekReloadTests.swift](Tests/SearchTests/PeekReloadTests.swift) | Verified | 100% | PeekStackTests.cs uses live document markers to test reload and reload from origin against the top peek, then normal reload against the opener after closing. |
-| [Tests/SearchTests/PeekSkeletonTests.swift](Tests/SearchTests/PeekSkeletonTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/PeekSkeletonTests.swift](Tests/SearchTests/PeekSkeletonTests.swift) | Verified | 100% | PeekSkeleton.WindowsTests.cs checks a delayed WebView2 navigation, motion preference, resizing without repeating layout and stop/restart on detachment. |
 | [Tests/SearchTests/PeekStackTests.swift](Tests/SearchTests/PeekStackTests.swift) | Partial | 0% | PeekStackTests.cs exercises target-blank activation, background stacks, visibility, muting, order and live promotion. Cross-window handoff and covered-page permission cases remain. |
 | [Tests/SearchTests/PictureMenuTests.swift](Tests/SearchTests/PictureMenuTests.swift) | Partial | 0% | PictureMenu.WindowsTests.cs invokes WebView2 context menus on the page, a link, a linked image and an image. It checks private link opening, link precedence and a real split image pane. Chromium owns Save and Copy. Blob images and extension-contributed entries remain unverified. |
 | [Tests/SearchTests/PinAwakeRingTests.swift](Tests/SearchTests/PinAwakeRingTests.swift) | Verified | 100% | PinSleepAppearance.WindowsTests.cs checks coloured perimeter pixels and clear centres, ordinary and Arc pins, shared and loose rows, toggles, active pages, sleeping pages and opened icon layouts. |
@@ -1388,7 +1388,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/TabShortcutHintTests.swift](Tests/SearchTests/TabShortcutHintTests.swift) | Partial | 0% | TabShortcutHintTests.cs and SpaceShortcutHintTests.cs cover persisted settings, numbering, modifier changes, selected destinations and folded groups. Physical key delivery and foreground changes need verification. |
 | [Tests/SearchTests/TabSpeakerClickTests.swift](Tests/SearchTests/TabSpeakerClickTests.swift) | Verified | 100% | The matching WPF test invokes the ordinary tab speaker in the column and strip, checks WebView2 mute state and preserves selection. |
 | [Tests/SearchTests/TabSwitchFocusTests.swift](Tests/SearchTests/TabSwitchFocusTests.swift) | Verified | 100% | HomeFocus.WindowsTests.cs checks the intended WPF field or live WebView2 document on launch, Ctrl+Tab, number shortcuts and tab-row selection. |
-| [Tests/SearchTests/TabSwitcherTests.swift](Tests/SearchTests/TabSwitcherTests.swift) | Partial | 0% | TabSwitcherTests.cs and SwitcherVisuals.WindowsTests.cs exercise ordering, focus, split and small windows, actions, rendered page colors and closed-tab cleanup. The cache uses weak page references and reuses the departure image. Burst and slow capture scenarios remain. |
+| [Tests/SearchTests/TabSwitcherTests.swift](Tests/SearchTests/TabSwitcherTests.swift) | Partial | 0% | TabSwitcherTests.cs and SwitcherVisuals.WindowsTests.cs exercise ordering, focus, split and small windows, rendered page colors, closed-tab cleanup, burst eviction, space reset and cancellation. Slow controller cases remain. |
 | [Tests/SearchTests/TabTearOffTests.swift](Tests/SearchTests/TabTearOffTests.swift) | Verified | 100% | TabTearOffTests.cs covers last pages, lone blanks, existing destinations and mixed selections. TabDrag.WindowsTests.cs verifies moving the last visible page leaves a blank in the source. |
 | [Tests/SearchTests/TestWorld.swift](Tests/SearchTests/TestWorld.swift) | Open | 0% | — |
 | [Tests/SearchTests/TidyTitlesSearchTests.swift](Tests/SearchTests/TidyTitlesSearchTests.swift) | Verified | 100% | TidyTitlesSearchTests.cs and TidyTitles.WindowsTests.cs check matching the original title and using it for copied Markdown links and new-tab tiles. |

@@ -1098,6 +1098,7 @@ internal sealed partial class BrowserWindow
         DismissOverlay();
         CloseAllPeeks();
         ReleaseFind();
+        if (space != browser.Space) switcherPreviews.Clear();
         browser.SwitchSpace(space);
         if (taking != null && space.Tabs.Contains(taking))
         {
