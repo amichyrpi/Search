@@ -4078,7 +4078,7 @@
     ],
     "Installer/background.swift": [
       "Partial",
-      "Installer/Open Search.html supplies a self-contained illustrated ZIP extraction and launch guide with local icons, dark mode and links to the required runtimes. build-windows.ps1 checks it in both archives. No Finder drop targets or disk image."
+      "The portable ZIP includes README.md with extraction and launch instructions and links to both Windows runtimes. Windows uses Explorer for extraction and has no installer window or disk image."
     ]
   },
   "settings": {

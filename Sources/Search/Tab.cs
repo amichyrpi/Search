@@ -358,7 +358,9 @@ internal sealed partial class TabPage : IDisposable
             core.WindowCloseRequested += (_, _) => owner.PageAskedToClose(this);
             core.ContainsFullScreenElementChanged += (_, _) => owner.OnWebFullscreen(this, core.ContainsFullScreenElement);
             privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested, onFileRequest);
+#if SEARCH_SMOKE_TESTS
             if (app.IsTest) SmokeTest.AttachMediaShieldFixture(core, app.Runtime);
+#endif
             await privacyNavigation.ObserveTLS(core);
             if (disposed) return;
             await InstallWebMIDI(core);

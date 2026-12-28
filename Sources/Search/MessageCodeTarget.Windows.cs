@@ -13,7 +13,9 @@ internal sealed partial class TabPage
     private long messageCodeMenu;
     private bool messageCodeCertificateError;
     private bool messageCodeSecurePage;
+#if SEARCH_SMOKE_TESTS
     private Func<string?>? messageCodeClipboardForTest;
+#endif
 
     private async Task InstallMessageCodesAsync(CoreWebView2 core)
     {
@@ -105,8 +107,13 @@ internal sealed partial class TabPage
         catch (Exception error) when (MessageCodeUnavailable(error)) { }
     }
 
-    private string? ReadMessageCodeClipboard() => app.IsTest ? messageCodeClipboardForTest?.Invoke() :
-        System.Windows.Clipboard.GetText(TextDataFormat.UnicodeText);
+    private string? ReadMessageCodeClipboard()
+    {
+#if SEARCH_SMOKE_TESTS
+        if (app.IsTest) return messageCodeClipboardForTest?.Invoke();
+#endif
+        return System.Windows.Clipboard.GetText(TextDataFormat.UnicodeText);
+    }
 
     private async Task<Func<Task<bool>>?> RequestMessageCodeCommand(CoreWebView2 core, long menu, Func<string?> readClipboard, object? point)
     {

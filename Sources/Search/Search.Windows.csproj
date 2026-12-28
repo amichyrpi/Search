@@ -9,6 +9,8 @@
     <AssemblyName>Search</AssemblyName>
     <ApplicationIcon>../../Icon/Search.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <IncludeSmokeTests Condition="'$(IncludeSmokeTests)' == '' and '$(Configuration)' == 'Debug'">true</IncludeSmokeTests>
+    <DefineConstants Condition="'$(IncludeSmokeTests)' == 'true'">$(DefineConstants);SEARCH_SMOKE_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="LiquidPanel.ps" LogicalName="LiquidPanel.ps" />
@@ -17,12 +19,10 @@
     <Compile Include="AgentBanner.cs;AgentControl.Windows.cs;PasswordProof.Windows.cs;SavedPasswords.Windows.cs;TypedPassword.cs;Passwords.cs;LoginOffer.Windows.cs;Cards.cs;CardsUI.cs;MessageCodeTarget.Windows.cs" />
     <Compile Include="SharedSignIns.Windows.cs;SharedSignInsSettings.cs;SessionCookies.cs;SiteDataReload.cs" />
     <Compile Include="Spaces.cs;Pins.cs;FolderPeek.cs;PinPreview.cs;SideIcons.cs;PinFolderViews.cs" />
-    <Compile Include="FrameBench.Windows.cs;ProcessHealth.Windows.cs;Substitutions.Windows.cs;Scripting.Windows.cs" />
+    <Compile Include="ProcessHealth.Windows.cs;Substitutions.Windows.cs;Scripting.Windows.cs" />
     <Compile Include="DeveloperMemory.Windows.cs;DeveloperPerformanceExtras.Windows.cs;DeveloperNetworkExtras.Windows.cs" />
     <Compile Include="App.cs;Browser.cs;LoadTurns.Windows.cs;BrowserPanels.cs;DefaultBrowser.cs;AppSites.Windows.cs;ExtensionUpdate.Windows.cs;Authentication.Windows.cs;Design.cs;Glass.cs;DesktopGlass.Windows.cs;LiquidTab.Windows.cs;Dusk.cs;DownloadsFloat.cs;DownloadsPanel.cs;Extensions.cs;Fetching.cs;GlobalUsings.cs;ImportPanel.cs;KeptScroll.cs;Launcher.cs;Lights.cs;WindowCorners.cs;LocalMarkdownView.cs;Omnibox.cs;PageScripts.cs;RemoteMarkdown.cs;DataPages.Windows.cs;Screenshots.cs;Settings.cs;Shortcuts.cs;Side.cs;TabBar.cs;TabDrag.Windows.cs;Tab.cs" />
     <Compile Include="../../Icon/IconSource.cs" Link="IconSource.cs" />
-    <Compile Include="../../Tests/WindowsRecorderSmoke.cs" Link="WindowsRecorderSmoke.cs" />
-    <Compile Include="../../Tests/WindowsSmoke.cs" Link="WindowsSmoke.cs" />
     <Compile Include="ShieldSettings.cs;WebShield.cs;Windows.cs;SpaceRouteSettings.cs" />
     <Compile Include="Little.cs;HotKey.cs;AddressLauncher.Windows.cs" />
     <Compile Include="AtRest.Windows.cs" />
@@ -72,7 +72,6 @@
     <Compile Include="DeveloperLite.Windows.cs;../DevToolsShared/LighthouseScripts.cs;../DevToolsShared/Recorder.Windows.cs;../DevToolsShared/RecorderScripts.Windows.cs;BrowserImport.Windows.cs" />
     <Compile Include="CardEdge.Windows.cs;Symbols.Windows.cs;Symbols.SettingsAL.cs;Symbols.SettingsMZ.cs" />
     <Compile Include="MenuBarOverPage.Windows.cs;Typing.Windows.cs;StrongPasswords.Windows.cs;Updater.Windows.cs;UpdateNotice.cs;LocalAutomation.Windows.cs" />
-    <Compile Include="../../Tests/SearchTests/SitePanelFrameRateTests.cs" Link="SitePanelFrameRateTests.cs" />
     <Compile Include="WebMIDI.Windows.cs;WebMIDIScript.cs;WebMIDI.Input.Windows.cs" />
     <Compile Include="WindowTitle.cs;Links.cs;OptIn.Windows.cs;Welcome.cs;Welcome.Import.cs;WhatsNew.Windows.cs" />
     <Compile Include="ImportZen.Windows.cs" />
@@ -84,6 +83,15 @@
     <Compile Include="BookmarksBar.cs;BookmarksFile.cs;OtherBrowsers.cs;MediaKeys.Windows.cs;LocalMarkdownPreview.cs" />
     <Compile Include="History.Views.cs;Player.Views.cs;Player.Windows.cs;Print.Windows.cs;FileReadRoot.Windows.cs;Spotify.Windows.cs" />
     <Compile Include="VideoKeys.cs;NativePiP.cs" />
+    <EmbeddedResource Include="Reader.js;Player.js;YouTubeShield.js;../../Icon/Search.ico" LogicalName="Search.Windows.Assets.%(Filename)%(Extension)" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <ProjectReference Include="Search.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(IncludeSmokeTests)' == 'true'">
+    <Compile Include="FrameBench.Windows.cs" />
+    <Compile Include="../../Tests/WindowsRecorderSmoke.cs" Link="WindowsRecorderSmoke.cs" />
+    <Compile Include="../../Tests/WindowsSmoke.cs" Link="WindowsSmoke.cs" />
+    <Compile Include="../../Tests/SearchTests/SitePanelFrameRateTests.cs" Link="SitePanelFrameRateTests.cs" />
     <Compile Include="../../Tests/WindowsRoutingSmoke.cs" Link="WindowsRoutingSmoke.cs" />
     <Compile Include="../../Tests/SearchTests/PrivateWindowTests.cs" Link="PrivateWindowTests.cs" />
     <Compile Include="../../Tests/SearchTests/FloatingAddressCommandTests.cs" Link="FloatingAddressCommandTests.cs" />
@@ -137,8 +145,5 @@
     <Compile Include="../../Tests/WindowsPinsSmoke.cs" Link="WindowsPinsSmoke.cs" />
     <Compile Include="../../Tests/SearchTests/PinSpeakerClickTests.cs;../../Tests/SearchTests/TabSpeakerClickTests.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../../Tests/WindowsDownloadSmoke.cs" Link="WindowsDownloadSmoke.cs" />
-    <EmbeddedResource Include="Reader.js;Player.js;YouTubeShield.js;../../Icon/Search.ico" LogicalName="Search.Windows.Assets.%(Filename)%(Extension)" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
-    <ProjectReference Include="Search.Core.csproj" />
   </ItemGroup>
 </Project>

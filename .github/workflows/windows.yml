@@ -85,7 +85,7 @@ jobs:
             ./build-windows.ps1 -Runtime $runtime
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $zip = Get-Item "build/windows/Search-*-$runtime.zip"
-            if ($zip.Length -gt 11000000) { throw "$runtime ZIP exceeds 11 MB" }
+            if ($zip.Length -gt 9500000) { throw "$runtime ZIP exceeds 9.5 MB" }
           }
       - name: Verify packaged architectures and embedded suffix list
         shell: python
@@ -97,6 +97,10 @@ jobs:
           for rid, machine in [("win-x64", 0x8664), ("win-arm64", 0xAA64)]:
               with ZipFile(next(Path("build/windows").glob(f"Search-*-{rid}.zip"))) as archive:
                   assert archive.testzip() is None, rid
+                  assert not any(name.lower().endswith(".html") for name in archive.namelist()), rid
+                  app = archive.read("Search.dll")
+                  for marker in (b"SmokeTest", b"FrameBench", b"Search.Windows.FieldFixtures."):
+                      assert marker not in app, (rid, marker)
                   assert suffixes and suffixes in archive.read("Search.Core.dll"), rid
                   for name in ("Search.exe", "WebView2Loader.dll"):
                       image = archive.read(name)

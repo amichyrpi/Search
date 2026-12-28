@@ -82,7 +82,11 @@ internal sealed partial class App : Application
                 explicitData = true;
             }
             else if (args[index] == "--smoke-test")
+#if SEARCH_SMOKE_TESTS
                 test = true;
+#else
+                return 2;
+#endif
             else if (MailDraft.IsMailto(args[index]))
                 target = args[index];
             else if (Address.LocalFile(args[index]) is { } file)
@@ -162,18 +166,22 @@ internal sealed partial class App : Application
         {
             Directory.CreateDirectory(DataPath);
             var browserArguments = ProxyWindows.ConfigureAtStartup(Prefs.Proxy, WebMIDIWindows.BrowserArguments);
+#if SEARCH_SMOKE_TESTS
             if (IsTest && SmokeTest.ShieldOnly) browserArguments += " " + SmokeTest.ShieldBrowserArguments;
             if (IsTest && Environment.GetEnvironmentVariable("SEARCH_SMOKE_DNS_RETRY") == "1")
                 browserArguments += " --no-proxy-server --host-resolver-rules=\"MAP retry.parity.test ~NOTFOUND\"";
+#endif
             await ReloadPageScripts();
             environment = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(DataPath, "WebView2"),
                 options: ProxyWindows.BrowserOptions(Prefs.Proxy, browserArguments));
+#if SEARCH_SMOKE_TESTS
             if (IsTest)
             {
                 if (await FrameBench.RunIfRequested(this)) return;
                 await SmokeTest.Run(this);
                 return;
             }
+#endif
 
             var savedSession = store.Read("session", () => new List<WindowSession>());
             RestoreProfileRemovals(savedSession);

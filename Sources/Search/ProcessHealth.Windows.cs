@@ -13,8 +13,10 @@ internal static class ProcessHealth
 
     internal static void Install(App app)
     {
+#if SEARCH_SMOKE_TESTS
         if (app.IsTest && Environment.GetEnvironmentVariable("SEARCH_PERF") == "1")
             FrameBench.Install(app);
+#endif
 
         app.Deactivated += (_, _) => CheckMemory();
         var lastRules = app.Filters.Rules;

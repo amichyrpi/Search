@@ -145,7 +145,7 @@ The archives are in `build\windows\`. Both ZIPs use the installed runtimes. They
 
 ### Testing it without closing it
 
-Run the unit tests from PowerShell. Add `-Smoke` for the desktop tests, which open the browser with a separate data folder and serve test pages over loopback. The desktop tests require an interactive Windows session.
+Run the unit tests from PowerShell. Add `-Smoke` for the desktop tests, which open the browser with a separate data folder and serve test pages over loopback. The desktop tests require an interactive Windows session. Debug builds include the test harness. For a Release test build, use `dotnet build Sources/Search/Search.Windows.csproj -c Release -p:IncludeSmokeTests=true`. Portable ZIPs omit the harness and test pages.
 
 ```powershell
 .\Tests\test-windows.ps1

@@ -17,23 +17,23 @@ $zip = Join-Path $root "build/windows/Search-$version-$Runtime.zip"
 
 # A RID-specific publish already puts WebView2Loader.dll beside Search.exe.
 # Disable the WebView2 SDK's extra copy under runtimes/ for AnyCPU builds.
-& $DotNet publish $project -c Release -r $Runtime --self-contained false -p:DebugType=None -o $output `
+& $DotNet publish $project -c Release -r $Runtime --self-contained false -p:DebugType=None -p:IncludeSmokeTests=false -o $output `
     -p:WebView2NeverCopyLoaderDllToOutputDirectory=true -p:PublishReferencesDocumentationFiles=false
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Copy-Item -LiteralPath (Join-Path $root 'Installer/Open Search.html') -Destination $output
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $output
-Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $output
-$images = New-Item -Path (Join-Path $output '.github') -ItemType Directory -Force
-Copy-Item -LiteralPath (Join-Path $root '.github/screenshot.png') -Destination $images.FullName
-Copy-Item -LiteralPath (Join-Path $root 'WINDOWS-PARITY.md') -Destination $output
+# Keep setup instructions offline and link the two larger repository assets.
+$readme = [IO.File]::ReadAllText((Join-Path $root 'README.md'))
+$readme = $readme.Replace('(.github/screenshot.png)', '(https://raw.githubusercontent.com/amichyrpi/Search/next/.github/screenshot.png)')
+$readme = $readme.Replace('(WINDOWS-PARITY.md)', '(https://github.com/amichyrpi/Search/blob/next/WINDOWS-PARITY.md)')
+[IO.File]::WriteAllText((Join-Path $output 'README.md'), $readme)
 
 # Use the publish manifest so stale files from older builds cannot leak into
 # a release. Search.Core.dll already embeds the complete public suffix list.
 $deps = Get-Content -Raw -LiteralPath (Join-Path $output 'Search.deps.json') | ConvertFrom-Json
 $target = $deps.targets.($deps.runtimeTarget.name)
 $files = @('Search.exe', 'Search.deps.json', 'Search.runtimeconfig.json',
-           'LICENSE', 'README.md', 'Open Search.html', '.github/screenshot.png', 'WINDOWS-PARITY.md')
+           'LICENSE', 'README.md')
 foreach ($library in $target.PSObject.Properties.Value) {
     foreach ($asset in 'runtime', 'native') {
         if ($library.$asset) {
@@ -70,7 +70,7 @@ try {
                              'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll',
                              'Microsoft.Web.WebView2.WinForms.dll', 'Microsoft.Windows.SDK.NET.dll',
                              'WinRT.Runtime.dll', 'Search.deps.json', 'Search.runtimeconfig.json',
-                             'LICENSE', 'README.md', 'Open Search.html', '.github/screenshot.png', 'WINDOWS-PARITY.md') {
+                             'LICENSE', 'README.md') {
             if ($paths -notcontains $required) { throw "Missing $required in $zip" }
         }
         $bundled = $paths -match '(^|/)(coreclr\.dll|hostfxr\.dll|msedgewebview2\.exe|public_suffix_list\.dat|.*\.(ttf|otf))$'
