@@ -135,9 +135,12 @@ internal sealed partial class BrowserWindow
     private static bool OverPreviewSpeaker(Visual? over)
     {
         for (var item = over; item is not null; item = VisualTreeHelper.GetParent(item) as Visual)
-            if (item is Button button) return button.DataContext == tileControl && button.ToolTip is "Mute tab" or "Unmute tab";
+            if (item is Button button) return IsPreviewSpeaker(button.DataContext, button.ToolTip as string, tileControl);
         return false;
     }
+
+    internal static bool IsPreviewSpeaker(object? owner, string? toolTip, object expectedOwner) =>
+        ReferenceEquals(owner, expectedOwner) && toolTip is "Mute tab" or "Unmute tab";
 
     internal static Rect HoverCardPlacement(Rect anchor, Rect area, Size size, Dock side, double gap, double shadow,
         double topOverlap, bool preferClearSide = false)
@@ -165,10 +168,12 @@ internal sealed partial class BrowserWindow
 
     internal HwndSource? ShowHoverCard(FrameworkElement anchor, Border card, Dock side, bool interactive)
     {
-        if (PresentationSource.FromVisual(anchor) is null || anchor.ActualWidth <= 0 || anchor.ActualHeight <= 0) return null;
+        var anchorSource = PresentationSource.FromVisual(anchor);
+        var nested = !interactive && anchorSource != null && anchorSource == folderPopup;
+        if (anchorSource == null || (!nested && anchorSource != PresentationSource.FromVisual(this)) ||
+            anchor.ActualWidth <= 0 || anchor.ActualHeight <= 0) return null;
         var bounds = HoverScreenBounds(anchor);
         if (bounds.IsEmpty) return null;
-        var nested = !interactive && PresentationSource.FromVisual(anchor) == folderPopup;
         if (nested && top)
             side = bounds.Left + bounds.Width / 2 < PointToScreen(new Point(ActualWidth / 2, 0)).X ? Dock.Right : Dock.Left;
         var monitor = System.Windows.Forms.Screen.FromPoint(

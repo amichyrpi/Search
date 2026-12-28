@@ -390,6 +390,18 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_WINDOW_CARRY") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseWindowCarry(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS saved window carry through quiet startup.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_PIN_DOUBLE") == "1")
         {
             try

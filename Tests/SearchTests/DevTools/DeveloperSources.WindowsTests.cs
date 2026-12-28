@@ -737,7 +737,7 @@ internal static partial class SmokeTest
                         finally { dock.ChooseWorkspace = chooser; }
                     }
 
-                    foreach (var route in new[] { "nomap", "hostile", "fetched", "inline" })
+                    foreach (var route in new[] { "nomap", "hostile", "missing", "fetched", "inline" })
                     {
                         var clock = Stopwatch.StartNew();
                         var last = TimeSpan.Zero;
@@ -1298,13 +1298,14 @@ internal static partial class SmokeTest
             ["/nomap.js"] = Encoding.UTF8.GetBytes(script),
             ["/hostile.js"] = Encoding.UTF8.GetBytes(script + "//# sourceMappingURL=hostile.js.map"),
             ["/hostile.js.map"] = Encoding.UTF8.GetBytes("""{"version":3,"sources":["bad.js"],"mappings":"gggggggA"}"""),
+            ["/missing.js"] = Encoding.UTF8.GetBytes(script + "//# sourceMappingURL=missing.js.map"),
             ["/fetched.js"] = Encoding.UTF8.GetBytes(script + "//# sourceMappingURL=fetched.js.map"),
             ["/fetched.js.map"] = Map("fetched"),
             ["/inline.js"] = Encoding.UTF8.GetBytes(script + "//# sourceMappingURL=data:application/json;base64," +
                 Convert.ToBase64String(Map("inline"))),
             ["/blank"] = "<!doctype html><title>blank</title>"u8.ToArray()
         };
-        foreach (var name in new[] { "nomap", "hostile", "fetched", "inline" })
+        foreach (var name in new[] { "nomap", "hostile", "missing", "fetched", "inline" })
             files["/" + name] = Encoding.UTF8.GetBytes($"<!doctype html><title>maps</title><script src='/{name}.js'></script>");
         return files;
     }
@@ -1337,7 +1338,8 @@ internal static partial class SmokeTest
                     {
                         ".js" => "text/javascript", ".css" => "text/css", ".map" => "application/json", _ => "text/html"
                     };
-                    var header = $"HTTP/1.1 200 OK\r\nContent-Type: {type}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n";
+                    var status = path == "/missing.js.map" ? "404 Not Found" : "200 OK";
+                    var header = $"HTTP/1.1 {status}\r\nContent-Type: {type}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n";
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(header), token);
                     await stream.WriteAsync(content, token);
                 }

@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Windows.Automation;
+using System.Windows.Interop;
 using System.Windows.Threading;
 
 namespace Search.Windows;
@@ -771,16 +772,27 @@ internal static partial class SmokeTest
 
     private static async Task ExercisePinDoubleRouting(App app, string origin, CancellationToken token)
     {
+        var previewOwner = new object();
+        Check(BrowserWindow.IsPreviewSpeaker(previewOwner, "Mute tab", previewOwner) &&
+            BrowserWindow.IsPreviewSpeaker(previewOwner, "Unmute tab", previewOwner),
+            "The owning tab's speaker keeps its preview open while muting or unmuting.");
+        Check(!BrowserWindow.IsPreviewSpeaker(new object(), "Mute tab", previewOwner) &&
+            !BrowserWindow.IsPreviewSpeaker(previewOwner, "Close tab", previewOwner),
+            "A foreign speaker or other button does not keep the preview open.");
+
         var prefs = app.Prefs;
-        var old = (prefs.Layout, prefs.Sidebar, prefs.ListPins, prefs.NarrowsToIcons, prefs.HideSidebarUntilHover);
+        var old = (prefs.Layout, prefs.Sidebar, prefs.ListPins, prefs.NarrowsToIcons, prefs.HideSidebarUntilHover,
+            prefs.PinPreviews, prefs.TabPreviews);
         prefs.Layout = TabLayout.Sidebar;
         prefs.Sidebar = SidebarState.Full;
-        prefs.ListPins = prefs.NarrowsToIcons = prefs.HideSidebarUntilHover = false;
+        prefs.ListPins = prefs.NarrowsToIcons = prefs.HideSidebarUntilHover = prefs.TabPreviews = false;
+        prefs.PinPreviews = true;
         var home = origin + "/pin-double-home";
         var away = origin + "/pin-double-away";
         var pin = new Tab { Pinned = true, Url = home, PinHome = home, Name = "Double click pin" };
         var active = new Tab { Url = Address.Blank, Name = "Current page" };
-        var space = new Workspace { Tabs = [active, pin], ActiveId = active.Id };
+        var plain = new Tab { Url = origin + "/preview-plain" };
+        var space = new Workspace { Tabs = [active, pin, plain], ActiveId = active.Id };
         var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -790,6 +802,30 @@ internal static partial class SmokeTest
         {
             await Idle(window, token);
             Check(!window.IsActive, "The pin double-click route runs in an offscreen inactive window.");
+            Check(!window.CanPreviewTab(plain) && !window.CanPreviewTab(active) && window.CanPreviewTab(pin),
+                "Pin previews initially exclude a plain tab and the active pane.");
+            prefs.TabPreviews = true;
+            Check(window.CanPreviewTab(plain) && !window.CanPreviewTab(active),
+                "All-tab previews include a plain tab but still exclude the active pane.");
+            prefs.PinPreviews = false;
+            Check(!window.CanPreviewTab(pin) && !window.CanPreviewTab(plain),
+                "Turning off previews disables both pin and plain tab previews.");
+            Check(window.ShowHoverCard(new Button(), new Border(), Dock.Right, interactive: false) == null,
+                "A detached anchor cannot create a preview.");
+            using (var foreignHost = new HwndSource(new HwndSourceParameters("Foreign preview anchor")
+            {
+                WindowStyle = unchecked((int)0x80000000),
+                PositionX = -30000, PositionY = -30000, Width = 100, Height = 30
+            }))
+            {
+                var foreignAnchor = new Button { Width = 100, Height = 30 };
+                foreignHost.RootVisual = foreignAnchor;
+                foreignAnchor.Measure(new Size(100, 30));
+                foreignAnchor.Arrange(new Rect(0, 0, 100, 30));
+                Check(PresentationSource.FromVisual(foreignAnchor) == foreignHost && foreignAnchor.ActualWidth > 0 &&
+                    window.ShowHoverCard(foreignAnchor, new Border(), Dock.Right, interactive: false) == null,
+                    "A laid-out anchor in a different HWND cannot start this window's preview.");
+            }
             Button Tile() => VisualChildren(window).OfType<Button>().Single(button =>
                 button.IsVisible && AutomationProperties.GetName(button) == pin.Label);
             window.Select(pin, focus: false);
@@ -812,7 +848,8 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (prefs.Layout, prefs.Sidebar, prefs.ListPins, prefs.NarrowsToIcons, prefs.HideSidebarUntilHover) = old;
+            (prefs.Layout, prefs.Sidebar, prefs.ListPins, prefs.NarrowsToIcons, prefs.HideSidebarUntilHover,
+                prefs.PinPreviews, prefs.TabPreviews) = old;
         }
 
         static void Press(FrameworkElement target, int clicks)

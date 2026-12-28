@@ -681,8 +681,8 @@
       "UnreadTests.generated.cs translates every test in this release fixture and exercises the compiled Windows implementation in xUnit."
     ],
     "Tests/SearchTests/PinPreviewTests.swift": [
-      "Partial",
-      "`PinPreviewTests.cs` and `WindowsPinsSmoke.cs` cover mailbox parsing, defaults, live and suspended pages, private tabs and settings lookup. HoverPointer.WindowsTests.cs exercises speaker, keyboard and wheel events. Explicit foreign anchor checks remain."
+      "Verified",
+      "PinPreviewTests.cs covers mailbox parsing and default settings. WindowsPinsSmoke.cs checks preview eligibility, rejects detached and foreign HWND anchors, and checks when a speaker owns its preview. HoverPointer.WindowsTests.cs exercises speaker, keyboard and wheel events."
     ],
     "Tests/SearchTests/GroupPeekTests.swift": [
       "Verified",
@@ -3077,8 +3077,8 @@
       "GroundedMenu.WindowsTests.cs and GroundedMenuTests.cs exercise real page and video menu choices, excluding links, cross-window landing and manual overrides. Meet and native PiP races remain policy-tested."
     ],
     "Tests/SearchTests/WindowCarryTests.swift": [
-      "Partial",
-      "WindowCarryTests.cs checks saved identity, deduplication, open and pending windows and private filtering. The separate macOS launch recovery observer is not reproduced."
+      "Verified",
+      "WindowCarryTests.cs checks saved identity and repeated writes, geometry, deduplication, and private filtering. WindowCarry.WindowsTests.cs drives WPF session restore with stored windows, excludes native tool and private windows, and verifies quiet startup and subsequent saves preserve both restored windows."
     ],
     "Tests/SearchTests/ProfileSwapFrameTests.swift": [
       "Verified",
@@ -3186,7 +3186,7 @@
     ],
     "Tests/SearchTests/DevTools/SourceMapStallTests.swift": [
       "Partial",
-      "DeveloperSources.WindowsTests.cs indexes 5,000 originals in 15 MB inline and same-origin fetched maps and measures dispatcher gaps. Missing bytes and transient COM failures have bounded retries. Direct response streams and long dispatcher gaps remain open."
+      "DeveloperSources.WindowsTests.cs indexes 5,000 originals from inline and same-origin fetched maps of about 15 MB, rejects invalid and missing maps, and measures dispatcher gaps. In the verified run the inline map used the CDP fallback and the longest gap was about 1.34 seconds. Direct response streaming and responsiveness remain open."
     ],
     "Sources/DevToolsFull/DeveloperScreenshots.swift": [
       "Partial",
