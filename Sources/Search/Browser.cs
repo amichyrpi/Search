@@ -728,7 +728,7 @@ internal sealed partial class BrowserWindow : Window
         bookmarkRowEditor?.IsKeyboardFocusWithin == true || address?.IsKeyboardFocusWithin == true ||
         findBox?.IsKeyboardFocusWithin == true || overlay.Visibility == Visibility.Visible;
 
-    internal void PageChanged(TabPage target)
+    internal void PageChanged(TabPage target, bool titleOnly = false)
     {
         if (closed) return;
         if (target == fullScreenPage && fullScreenVideo != null)
@@ -746,13 +746,17 @@ internal sealed partial class BrowserWindow : Window
         }
         if (!target.Loading) TidyTitleSaw(target.Tab);
         var space = browser.Session.Spaces.Find(space => space.Tabs.Contains(target.Tab));
-        if (space != null && Prefs.SaveHistory && !target.Tab.Private && target.Tab.Title is { Length: > 0 } title && !target.Loading)
+        var firstTitle = space != null && Prefs.SaveHistory && !target.Tab.Private &&
+            target.Tab.Title is { Length: > 0 } title && !target.Loading &&
             app.VisitLibrary(space).Retitle(target.Tab.Url, title);
-        if (space != browser.Space) return;
-        QueuePageChrome();
-        if (pendingSiteInformation == target.Tab) PresentSiteInformation(target);
-        UpdateTitle();
-        app.Dirty();
+        if (space == browser.Space)
+        {
+            QueuePageChrome();
+            if (pendingSiteInformation == target.Tab) PresentSiteInformation(target);
+            UpdateTitle();
+        }
+        if (firstTitle || (!titleOnly && space == browser.Space)) app.Dirty();
+        else if (titleOnly) app.QueueTwins();
     }
 
     // A background tab may get its WebView2 controller only when selected.

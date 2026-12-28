@@ -453,8 +453,8 @@
       "Tests/AddressRegression/AddressTests.cs checks local and public host schemes, invalid inputs, nine international roots, restricted and malformed names, port, escaped Unicode path, query and fragment after removing credentials."
     ],
     "Tests/HistoryRegression/main.swift": [
-      "Partial",
-      "Tests/HistoryRegression/LibraryTests.cs covers scheme, port, path and query variants, selective retitling and deletion, trailing slash migration, one-letter precedence, case-safe completion and credential removal. Full migration equivalence remains open."
+      "Verified",
+      "LibraryTests.cs and TitlePersistenceTests.cs cover the release runner cases for schemes, ports, path and query case, selective retitling and deletion, legacy origin credits and slash migration, credential removal, address completion, ranking, and saving the first title while later changes wait for the next write."
     ],
     "Tests/SearchTests/CleanLinkTests.swift": [
       "Verified",
@@ -1698,7 +1698,7 @@
     ],
     "Sources/Search/Proxy.swift": [
       "Partial",
-      "ProxyTests.cs and ProxyProfiles.WindowsTests.cs exercise validation, HTTP, CONNECT, SOCKS5, managed requests, actual regular and private startup routing and failure without direct fallback. Extension PAC is profile-scoped. Credentials and private-specific settings remain."
+      "ProxyTests.cs and ProxyProfiles.WindowsTests.cs exercise validation, HTTP, CONNECT, SOCKS5, managed requests, regular and private startup routing and failure without direct fallback. A two-environment fixture isolates direct and proxied WebView2 traffic. Extension PAC is profile-scoped. The application still lacks a distinct private route and full credential handling."
     ],
     "Sources/Search/ExtensionSiteAccess.swift": [
       "Partial",
@@ -3701,12 +3701,12 @@
       "DuskSwitchTests.WindowsTests.cs exercises WebView2 with the local /dusk-* routes in WindowsSmoke.cs, checking computed foreground, dark-page opt-out, frame and image handling. The WebKit cross-origin stylesheet harness is not reproduced."
     ],
     "Tests/HistoryRegression/Stubs.swift": [
-      "Partial",
-      "Tests/HistoryRegression/LibraryTests.cs compiles against Search.Core and exercises History grouping, forgetting and suggestions with isolated in-memory fixtures. The Swift-only observable-object and icon substitutes are unnecessary for this runner."
+      "Verified",
+      "The Windows runner uses the production Search.Core library and Store in disposable directories. LibraryTests.cs and TitlePersistenceTests.cs supply isolated visit sets, persisted bytes, load and save checks without the Swift observable-object and icon substitutes."
     ],
     "Tests/NavPlain/main.swift": [
       "Partial",
-      "LocalAutomation.Windows.cs and LocalAutomation.WindowsTests.cs exercise a dedicated WebView2 with fixed isolated pages and history navigation. A raw WKWebView switch-by-switch latency comparison is outside this check."
+      "TabNavigation.WindowsTests.cs checks link and form submissions, separate SPA history entries, and back and forward in a real WebView2. LocalAutomation.WindowsTests.cs exercises isolated pages. The original modes and standalone navigation timing comparison remain."
     ],
     "Tests/RelaunchProbe/main.swift": [
       "Partial",
@@ -3714,7 +3714,7 @@
     ],
     "Tests/ScrollPlain/main.swift": [
       "Partial",
-      "Scrollbars.WindowsTests.cs exercises a real WebView2 with nested scrollable content, frame and protocol wheel input. It does not simulate macOS trackpad phases or produce the original standalone JSON report."
+      "Scrollbars.WindowsTests.cs exercises a real WebView2 with nested scrollable content, frame and protocol wheel input, ordinary and passive-listener scrolling, and outer scrolling at the inner limit with and without overscroll containment. Native macOS trackpad phases and the standalone metrics remain."
     ],
     "Tests/SearchTests/BlankAheadTests.swift": [
       "Partial",
@@ -4432,7 +4432,7 @@
     ],
     "profiles.extensions": [
       "Partial",
-      "ProfileExtensions.WindowsTests.cs verifies the Settings explanation, permission review, extension isolation and removal through shared, separate and restored startup phases. WebView2 gives each profile its own installation and runtime."
+      "ProfileExtensions.WindowsTests.cs verifies both Settings entry points, the single-profile gate, permission review, isolation and removal through shared, separate and restored startup phases. Windows offers approved copies in the shared phase. macOS shares extension data with the first profile."
     ],
     "spaces.links": [
       "Verified",
@@ -4480,7 +4480,7 @@
     ],
     "privacy.clickIDs": [
       "Partial",
-      "ConsumerPrivacy.WindowsTests.cs checks 27 Windows click-ID rules, signed links, escaping and fragments, real settings toggles, deferred and site-opened tabs, and the website panel preference snapshot until reopening. Apple's live WebPrivacy list is unavailable. ClickIDsTests.cs checks migration of existing StripTracking values to privacy.clickIDs."
+      "ConsumerPrivacy.WindowsTests.cs checks Windows click-ID cleanup with real settings toggles, signed links, encoding, fragments, deferred and site-opened tabs, and the website panel preference snapshot. ClickIDsTests.cs checks all 27 observed names, case-sensitive exceptions, percent-encoded names, the low-entropy byte exception and migration from StripTracking. Apple's live WebPrivacy list is unavailable."
     ],
     "privacy.gpc": [
       "Verified",
@@ -5402,7 +5402,7 @@
     ],
     "Network proxy, private proxy routes, and PAC": [
       "Partial",
-      "ProxyProfiles.WindowsTests.cs verifies WebView2 manual HTTP routing at startup for regular and private tabs and extension PAC routing for its own profile. Private-only routes, PAC policy and proxy credentials remain."
+      "ProxyProfiles.WindowsTests.cs verifies WebView2 manual HTTP routing at startup for regular and private tabs, extension PAC routing for its own profile, and separate runtime environments with direct and proxied traffic. The application still lacks a distinct private route; PAC policy and proxy credentials remain."
     ],
     "Standalone benches and user-approved automation tools": [
       "Partial",

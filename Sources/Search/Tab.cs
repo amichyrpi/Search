@@ -323,7 +323,7 @@ internal sealed partial class TabPage : IDisposable
             {
                 Tab.Title = Address.Clean(core.DocumentTitle);
                 if (Tab.Title.Length == 0) Tab.Title = null;
-                owner.PageChanged(this);
+                owner.PageChanged(this, titleOnly: true);
             };
             core.FaviconChanged += async (_, _) =>
             {

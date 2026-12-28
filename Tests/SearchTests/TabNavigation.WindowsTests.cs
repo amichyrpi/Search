@@ -7,6 +7,31 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExercisePlainNavigation(TabPage page, string origin, CancellationToken token)
+    {
+        await page.Execute("document.body.innerHTML = \"<a id=next href='/nav-link?via=anchor'>next</a>\"");
+        await page.Execute("document.getElementById('next').click()");
+        await WaitFor(page, "/nav-link?via=anchor", token);
+        Check(page.Core!.Source == origin + "/nav-link?via=anchor",
+            "A real anchor click navigates to its complete path and query.");
+
+        await page.Execute("document.body.innerHTML = `" +
+            "<form action='/nav-form' method=get><input name=via value=form><button id=b>go</button></form>`");
+        await page.Execute("document.getElementById('b').click()");
+        await WaitFor(page, "/nav-form?via=form", token);
+        Check(page.Core!.Source == origin + "/nav-form?via=form",
+            "A real GET form submission navigates with its serialized query.");
+
+        await page.Execute("history.pushState({}, '', '/nav-spa?step=1'); window.__spaClick = 0");
+        await WaitFor(page, "/nav-spa?step=1", token);
+        Check(page.Core.Source == origin + "/nav-spa?step=1" &&
+            await page.Execute("window.__spaClick") == "0",
+            "A pushState SPA transition changes the URL without replacing the document.");
+        await page.Execute("history.pushState({}, '', '/nav-spa?step=2')");
+        await WaitFor(page, "/nav-spa?step=2", token);
+        Check(page.HasHistory(true), "A second SPA history entry remains traversable.");
+    }
+
     private static async Task ExerciseTabNavigation(App app, string origin, Func<Workspace, BrowserWindow> present,
         CancellationToken token)
     {
@@ -45,6 +70,8 @@ internal static partial class SmokeTest
             page.Navigate(new Uri(origin + "/nav-last"));
             await WaitFor(page, "/nav-last", token);
             await CancelPending("/nav-last", true);
+
+            await ExercisePlainNavigation(page, origin, token);
         }
         finally
         {

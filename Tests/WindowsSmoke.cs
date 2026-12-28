@@ -336,6 +336,22 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_NAVIGATION_SCROLL") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                var probe = app.OpenWindow(new WindowSession { Width = 1040, Height = 730 });
+                var page = probe.GetPage(probe.OpenTab(baseUrl + "/nav-probe"));
+                await WaitFor(page, "/nav-probe", timeout.Token);
+                await ExercisePlainNavigation(page, baseUrl, timeout.Token);
+                await ExerciseScrollbars(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS loopback navigation and scroll regressions.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SHORTCUT_NAVIGATION") == "1")
         {
             try
