@@ -118,13 +118,14 @@ internal static partial class SmokeTest
             await Layout();
             CheckActionPill(Named<Button>("Clear archived tabs"));
             var archive = Named<TextBox>("Search the tabs Search closed");
-            Check(archive.IsKeyboardFocused && HasText("3 tabs") && HasText("· kept for 30 days") &&
+            var archiveTab = window.Active;
+            Check(archiveTab?.Url == Address.ArchivedTabs && archive.IsKeyboardFocused && HasText("3 tabs") && HasText("· kept for 30 days") &&
                 Named<Button>("Reopen " + remove.Title).Padding == new Thickness(14, 9, 14, 9),
                 "Archive focuses its search and shares the History row metrics, with a retention count in the footer.");
             Check(Named<Button>("Reopen " + remove.Title).Focus(), "An archived tab can receive keyboard focus.");
             Invoke(window, "Remove " + remove.Title);
             await Layout();
-            Check(library.ArchivedTabs.Count == 2 && HasText("2 tabs") && window.Active == historyTab,
+            Check(library.ArchivedTabs.Count == 2 && HasText("2 tabs") && window.Active == archiveTab,
                 "The Archive row action removes just that entry.");
             Invoke(window, "Reopen " + reopen.Title);
             await Layout();
@@ -137,7 +138,12 @@ internal static partial class SmokeTest
             archive = Named<TextBox>("Search the tabs Search closed");
             archive.Text = "no matching archive tab";
             await Layout();
-            Check(HasText("Nothing matches.") && HasText("0 tabs"), "Archive reports when its search matches no tabs.");
+            window.Select(historyTab!);
+            window.ShowArchive();
+            await Layout();
+            Check(window.Active == archiveTab && ReferenceEquals(archive, Named<TextBox>("Search the tabs Search closed")) &&
+                archive.Text == "no matching archive tab" && HasText("Nothing matches.") && HasText("0 tabs"),
+                "Opening Archived Tabs again reuses its tab, search and empty result.");
             Invoke(window, "Clear archived tabs");
             Invoke(window, "Clear archive search");
             await Layout();

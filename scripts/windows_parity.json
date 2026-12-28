@@ -210,7 +210,7 @@
     ],
     "Sources/Search/Bookmarks.swift": [
       "Partial",
-      "Bookmarks.cs preserves ordered per-profile folders, duplicate names, expansion state, manual addresses, all-tab snapshots and profile recovery. Full native outline editing remains."
+      "Bookmarks.cs preserves ordered per-profile folders, duplicate names, expansion state, manual addresses, all-tab snapshots and recovery. BookmarkOutline.WindowsTests.cs and the isolated bookmark suite check edit, cancel, save, invalid addresses, folder rename, bookmark icons and routed drag. The remaining cross-browser and visual comparisons are open."
     ],
     "Sources/Search/BookmarksBar.swift": [
       "Partial",
@@ -641,8 +641,8 @@
       "`PinLinkWayTests.cs` checks ordinary links, redirect hosts, new windows, blank pages, same-site navigation and tab precedence. A trusted click runs in `WindowsPinsSmoke.cs`."
     ],
     "Tests/SearchTests/PinDoubleTests.swift": [
-      "Partial",
-      "`PinDoubleTests.cs` exercises second-press decisions. Driving an actual WPF double-click is pending."
+      "Verified",
+      "PinDoubleTests.cs covers the release rule for selection, returning home, and editing a pin letter on its second press. WindowsPinsSmoke.cs routes the first and second WPF presses to an offscreen pin row, checks the first press redraws it while staying on the current page, and confirms the second returns it home."
     ],
     "Tests/SearchTests/PinRowCrossTests.swift": [
       "Verified",
@@ -714,7 +714,7 @@
     ],
     "Tests/SearchTests/PinFoldersTests.swift": [
       "Partial",
-      "`PinFoldersTests.cs` covers ordering, malformed parent chains, repeated IDs, five-level limits, moving and folded visibility. Legacy folder files and complete placement tests remain."
+      "PinFoldersTests.cs covers ordering, malformed parent chains, repeated IDs, five-level limits, moving and folded visibility. A persisted nested Windows tree with omitted folder state restores the order and membership. The original macOS file fixtures and full pin drop and peek matrix remain."
     ],
     "Tests/SearchTests/NamedTabReopenTests.swift": [
       "Verified",
@@ -1033,8 +1033,8 @@
       "CopyAddressTabTests.cs and TabCommandsTests.cs verify front, background, selected and peek address ownership without changing selection."
     ],
     "Tests/SearchTests/ClearRecentlyClosedTests.swift": [
-      "Partial",
-      "ClearRecentlyClosedTests.cs covers date cutoffs and profiles. Swift per-space history clearing remains."
+      "Verified",
+      "ClearRecentlyClosedTests.cs checks clearing all or recent entries, grouped closes, undo and reopening, and profile isolation. HistoryRefresh.WindowsTests.cs verifies through the visible History controls that clearing one space keeps its closed tab available to reopen."
     ],
     "Tests/SearchTests/MarkdownTests.swift": [
       "Verified",
@@ -1357,8 +1357,8 @@
       "SplitManyTests.cs covers adding up to four pages, pane and row order, closing and reopening, old sessions, focus and sizing. Removing and restoring a pane now preserves untouched divider widths."
     ],
     "Sources/Search/Archive.swift": [
-      "Partial",
-      "HistoryVisuals.WindowsTests.cs and HistoryRefresh.WindowsTests.cs exercise grouped lists, selection, time filters, clearing and live refresh across windows of one profile. Standalone navigation remains."
+      "Verified",
+      "Archive.cs and Archive.Windows.cs implement profile-scoped archival and the standalone Archived Tabs page. ArchiveTests.cs covers ordering, retention, capacity and disk persistence. HistoryVisuals.WindowsTests.cs checks tab reuse, retained search, opening and removing entries. HistoryRefresh.WindowsTests.cs confirms live updates across windows and ProfileRemoval.WindowsTests.cs checks profile deletion."
     ],
     "Sources/Search/PageDrafts.swift": [
       "Verified",
@@ -1389,8 +1389,8 @@
       "KeepAwakeTests.cs covers exact domains, privacy, preferences and exemptions. The desktop test exercises kept tabs. Retirement and changes during pending checks need more coverage."
     ],
     "Tests/SearchTests/ArchiveTests.swift": [
-      "Partial",
-      "ArchiveTests.cs, TabCloseTests.cs and SleepFrontTests.cs exercise expiry, deduplication, clearing, exemptions, split retirement and recovery. Additional session and timing cases remain."
+      "Verified",
+      "ArchiveTests.cs verifies newest-first order, repeated tabs, timestamp ties, retention and capacity, search, remove and clear, removing URL credentials, and actual profile files after reopening Store. ProfileRemoval.WindowsTests.cs verifies deleting one profile retires its archive and keeps the other profile’s on disk."
     ],
     "Tests/SearchTests/TabCloseTests.swift": [
       "Partial",
@@ -1609,8 +1609,8 @@
       "PanelOwnSitesTests.generated.cs checks four data rules. SidePanel.WindowsTests.cs saves the active page and rejects private pages."
     ],
     "Tests/SearchTests/SidePanelToolbarTests.swift": [
-      "Partial",
-      "Generated tests cover web-only destinations and editing. The full long-site layout needs verification."
+      "Verified",
+      "SidePanel.WindowsTests.cs checks both defaults and settings entries, web-only parsing, full URL selection after navigation, and head truncation in the actual panel toolbar with a local synthetic long host."
     ],
     "Tests/SearchTests/WebMIDIInputTests.swift": [
       "Verified",
@@ -2046,7 +2046,7 @@
     ],
     "Tests/SearchTests/SettingsIndexTests.swift": [
       "Partial",
-      "SettingsFindTimingTests.WindowsTests.cs checks 91 release search phrases for 52 settings, renders all 280 Windows entries by label and key, and tests full-screen dependencies. SettingsParity.WindowsTests.cs exercises find-only notes, live prerequisite text, group order, gated controls, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain."
+      "SettingsFindTimingTests.WindowsTests.cs checks 93 release search phrases for 54 settings and renders all 280 Windows entries by label and key. It checks full-screen dependencies and the disabled, enabled and saved shared-pin choice. SettingsParity.WindowsTests.cs covers notes, requirements, ordering and other settings. Further release cases remain."
     ],
     "Tests/SearchTests/DefaultsOnTests.swift": [
       "Partial",
@@ -2262,7 +2262,7 @@
     ],
     "Tests/SearchTests/SidebarDefaultTests.swift": [
       "Partial",
-      "SidebarLayoutTests.cs covers new, saved and migrated layouts. Detection of legacy installations and isolated Swift test worlds differs."
+      "SidebarLayoutTests.cs covers first and second launch, saved full, icon and hidden sidebar states, and existing theme-only profiles without a layout choice. Windows uses the application Store, which differs from macOS UserDefaults traces and its test-world startup."
     ],
     "Tests/SearchTests/SpaceHeadingTests.swift": [
       "Verified",
@@ -3834,7 +3834,7 @@
     ],
     "Tests/SearchTests/ExtensionDownloadPageTests.swift": [
       "Partial",
-      "UnpackedExtension.WindowsTests verifies native chrome.downloads output and redirects in a disposable regular profile. ExtensionPopupSizingTests checks private tabs hide the regular panel. No private-front download test."
+      "ExtensionDownloadPrivacy.WindowsTests.cs verifies native downloads land in the regular profile with a regular or private tab in front and never send the private tab’s fixture cookie. WebView2 also completes the regular extension download when only private browser tabs remain. The pinned behavior declines that case."
     ],
     "Tests/SearchTests/ExtensionFetchTests.swift": [
       "Partial",

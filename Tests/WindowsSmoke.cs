@@ -390,6 +390,42 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_PIN_DOUBLE") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExercisePinDoubleRouting(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS routed pin double-click.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SIDE_PANEL_TOOLBAR") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseWebPanel(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS website side panel and its address toolbar.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_EXTENSION_DOWNLOAD_PRIVACY") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseExtensionDownloadPrivacy(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS native extension download profile isolation.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_PANEL_LIFECYCLE") == "1")
         {
             try

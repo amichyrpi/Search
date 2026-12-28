@@ -986,7 +986,7 @@ internal sealed partial class BrowserWindow : Window
                     Address.History => HistoryTabView(tab),
                     Address.Bookmarks => BookmarksTabView(tab),
                     Address.Passwords => PasswordsTabView(tab),
-                    Address.ArchivedTabs => BuildArchivePanel(() => CloseTab(tab, single: true), () => { }),
+                    Address.ArchivedTabs => ArchiveTabView(tab),
                     Address.ReleaseNotes or Address.Import => NativeInformationPage(tab),
                     Address.Blank when !web.ContainsKey(tab.Id) => MakeHome(tab),
                     _ => MarkdownSurface(tab) ?? GetPage(tab).View

@@ -41,7 +41,8 @@ public sealed partial class Library
     {
         if (tab.Private || Archive.AddressOf(tab.Url) is not { } address) return;
         archived.RemoveAll(entry => entry.Url == address || entry.Closed < now - Archive.Lifetime);
-        archived.Insert(0, new Archived(Guid.NewGuid(), address, tab.Title ?? "", now));
+        var index = archived.FindIndex(entry => entry.Closed <= now);
+        archived.Insert(index >= 0 ? index : archived.Count, new(Guid.NewGuid(), address, tab.Title ?? "", now));
         if (archived.Count > Archive.Cap) archived.RemoveRange(Archive.Cap, archived.Count - Archive.Cap);
     }
 

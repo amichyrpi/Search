@@ -74,6 +74,8 @@ internal static partial class SmokeTest
 
             targetLibrary.ProfileLabel = TargetLabel;
             otherLibrary.ProfileLabel = "Keep this fixture";
+            targetLibrary.ArchiveTab(primaryPage.Tab, DateTimeOffset.UtcNow);
+            otherLibrary.ArchiveTab(otherPage.Tab, DateTimeOffset.UtcNow);
             files.Write("library-" + target, targetLibrary);
             files.Write("library-" + target, targetLibrary);
             files.Write("library-" + other, otherLibrary);
@@ -117,6 +119,9 @@ internal static partial class SmokeTest
             Check(!File.Exists(abandoned) && !File.Exists(LibraryPath(target)) && !File.Exists(LibraryPath(target) + ".bak") &&
                 File.Exists(LibraryPath(other)) && app.Library(other).ProfileLabel == "Keep this fixture",
                 "Deletion removes the selected library and recovery copy.");
+            Check(app.Library(target).ArchivedTabs.Count == 0 &&
+                files.Read("library-" + other, () => new Library()).ArchivedTabs.Single().Url == otherPage.Tab.Url,
+                "Deleting a profile retires its archive and preserves the other profile's archived tab on disk.");
             var survivingHistory = files.Read("closed-windows", () => new ClosedWindows()).Entries.Single(entry => entry.Id == remembered);
             Check(survivingHistory.Profile == other && survivingHistory.Session.Spaces.Single().Id == retained.Id &&
                 !prefs.OneWindowProfileOrder.Contains(target) && prefs.OneWindowProfileOrder.Contains(other) &&

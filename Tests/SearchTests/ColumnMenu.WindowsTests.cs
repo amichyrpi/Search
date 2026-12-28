@@ -158,9 +158,16 @@ internal static partial class SmokeTest
             await Idle(window, token);
             var icons = choices.Items.OfType<MenuItem>().ToArray();
             Check(icons.Length == 24 && icons.Select(item => item.Header).Distinct().Count() == icons.Length &&
-                icons.Select(item => ((TextBlock)item.Icon).Text).Distinct().Count() == icons.Length &&
-                icons.All(item => item.Icon is TextBlock { IsVisible: true, ActualWidth: > 0 }) &&
+                icons.All(item => item.Icon is FrameworkElement { IsVisible: true, ActualWidth: > 0, ActualHeight: > 0 }) &&
                 icons.Count(item => item.IsChecked) == 1, "Each space symbol is selectable and remains visible beside the check.");
+            var silhouettes = new HashSet<string>();
+            foreach (var item in icons)
+            {
+                var pixels = RasterSymbol((FrameworkElement)item.Icon, 2);
+                var alpha = pixels.Where((_, index) => index % 4 == 3).ToArray();
+                Check(alpha.Any(value => value > 0) && silhouettes.Add(Convert.ToHexString(alpha)),
+                    $"The {item.Header} space symbol draws a distinct shape.");
+            }
             choices.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Code"))
                 .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             choices.IsOpen = false;

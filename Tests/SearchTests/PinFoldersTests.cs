@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Search.Core;
 using Xunit;
 
@@ -56,6 +57,41 @@ public sealed class PinFoldersTests
         Assert.Null(pin.GroupId);
         Assert.Equal(2, PinTree.Depth(space, groups[0].Id));
         Assert.Same(pin, Assert.Single(PinTree.Ordered(space, space.Tabs)));
+    }
+
+    [Fact]
+    public void LegacyPersistedNestedPinFoldersRestoreTheirTreeAndPinPlacement()
+    {
+        var root = Guid.NewGuid();
+        var child = Guid.NewGuid();
+        var top = Guid.NewGuid();
+        var direct = Guid.NewGuid();
+        var nested = Guid.NewGuid();
+        // Old session rows omitted newer folder state. Loading and validating
+        // must preserve the parent links and file each pin where its saved ID says.
+        var saved = $$"""
+        {
+          "Groups": [
+            { "Id": "{{root}}", "Name": "Work", "PinFolder": true },
+            { "Id": "{{child}}", "ParentId": "{{root}}", "Name": "Docs", "PinFolder": true }
+          ],
+          "Tabs": [
+            { "Id": "{{top}}", "Url": "https://example.org/top", "Pinned": true, "PinnedAsRow": true },
+            { "Id": "{{direct}}", "Url": "https://example.org/direct", "Pinned": true, "PinnedAsRow": true, "GroupId": "{{root}}" },
+            { "Id": "{{nested}}", "Url": "https://example.org/nested", "Pinned": true, "PinnedAsRow": true, "GroupId": "{{child}}" }
+          ]
+        }
+        """;
+
+        var space = JsonSerializer.Deserialize<Workspace>(saved)!;
+        space.Validate(resetPins: false);
+
+        Assert.Equal(root, space.Groups[0].Id);
+        Assert.Equal(child, space.Groups[1].Id);
+        Assert.Equal(root, space.Groups[1].ParentId);
+        Assert.False(space.Groups[0].Collapsed);
+        Assert.False(space.Groups[1].Collapsed);
+        Assert.Equal([space.Tabs[2], space.Tabs[1], space.Tabs[0]], PinTree.Ordered(space, space.Tabs));
     }
 
     [Fact]

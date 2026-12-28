@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
 using System.Windows.Automation;
 using System.Windows.Threading;
@@ -630,6 +631,7 @@ internal static partial class SmokeTest
         window.Show();
         try
         {
+            await ExercisePinDoubleRouting(app, origin, ct);
             var page = window.GetPage(pin);
             await WaitFor(page, home, ct);
             await Click("<a href='/pin-near'>Same site</a>");
@@ -764,6 +766,82 @@ internal static partial class SmokeTest
             (prefs.PinsGoHome, prefs.PinsPeek, prefs.PinLinksOpenTabs) = previous;
             await timeout.CancelAsync();
             await server;
+        }
+    }
+
+    private static async Task ExercisePinDoubleRouting(App app, string origin, CancellationToken token)
+    {
+        var prefs = app.Prefs;
+        var old = (prefs.Layout, prefs.Sidebar, prefs.ListPins, prefs.NarrowsToIcons, prefs.HideSidebarUntilHover);
+        prefs.Layout = TabLayout.Sidebar;
+        prefs.Sidebar = SidebarState.Full;
+        prefs.ListPins = prefs.NarrowsToIcons = prefs.HideSidebarUntilHover = false;
+        var home = origin + "/pin-double-home";
+        var away = origin + "/pin-double-away";
+        var pin = new Tab { Pinned = true, Url = home, PinHome = home, Name = "Double click pin" };
+        var active = new Tab { Url = Address.Blank, Name = "Current page" };
+        var space = new Workspace { Tabs = [active, pin], ActiveId = active.Id };
+        var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
+        window.ShowActivated = window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
+        try
+        {
+            await Idle(window, token);
+            Check(!window.IsActive, "The pin double-click route runs in an offscreen inactive window.");
+            Button Tile() => VisualChildren(window).OfType<Button>().Single(button =>
+                button.IsVisible && AutomationProperties.GetName(button) == pin.Label);
+            window.Select(pin, focus: false);
+            var page = window.GetPage(pin);
+            await WaitFor(page, "/pin-double-home", token);
+            page.Core!.Navigate(away);
+            await WaitFor(page, "/pin-double-away", token);
+            window.Select(active, focus: false);
+            await Idle(window, token);
+            Press(Tile(), 1);
+            Check(window.Active == pin && pin.Url == away,
+                "The first routed pin press selects the wandered pin without taking it home.");
+            await Idle(window, token);
+            Press(Tile(), 2);
+            Check(window.Active == pin, "The routed double-click selects the pin.");
+            await WaitFor(window.GetPage(pin), "/pin-double-home", token);
+            Check(pin.Url == home,
+                "The second routed pin press takes a wandered pin home.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            (prefs.Layout, prefs.Sidebar, prefs.ListPins, prefs.NarrowsToIcons, prefs.HideSidebarUntilHover) = old;
+        }
+
+        static void Press(FrameworkElement target, int clicks)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var mouse = Mouse.PrimaryDevice;
+            var inputSource = typeof(MouseDevice).GetField("_inputSource", flags)!;
+            var position = typeof(MouseDevice).GetField("_lastPosition", flags)!;
+            var previousSource = inputSource.GetValue(mouse);
+            var previousPosition = position.GetValue(mouse);
+            var source = PresentationSource.FromVisual(target)!;
+            var point = target.TranslatePoint(new Point(target.ActualWidth / 2, target.ActualHeight / 2),
+                (UIElement)source.RootVisual);
+            try
+            {
+                inputSource.SetValue(mouse, Activator.CreateInstance(inputSource.FieldType, flags | BindingFlags.Public,
+                    binder: null, args: [source], culture: null));
+                position.SetValue(mouse, source.CompositionTarget!.TransformToDevice.Transform(point));
+                var args = new MouseButtonEventArgs(mouse, Environment.TickCount, MouseButton.Left)
+                    { RoutedEvent = Mouse.PreviewMouseDownEvent };
+                typeof(MouseButtonEventArgs).GetProperty(nameof(MouseButtonEventArgs.ClickCount))!
+                    .GetSetMethod(true)!.Invoke(args, [clicks]);
+                PlainInput(() => target.RaiseEvent(args));
+            }
+            finally
+            {
+                position.SetValue(mouse, previousPosition);
+                inputSource.SetValue(mouse, previousSource);
+            }
         }
     }
 

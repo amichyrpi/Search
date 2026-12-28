@@ -38,12 +38,12 @@ internal static partial class SmokeTest
             Check(icon is not TextBlock && icon.RenderSize == new Size(12, 12), $"{name} uses the vector icon box.");
             foreach (var scale in new[] { 1d, 1.5, 2 })
             {
-                var pixels = Raster(icon, scale);
+                var pixels = RasterSymbol(icon, scale);
                 Check(pixels.Where((_, index) => index % 4 == 3).Any(alpha => alpha > 0),
                     $"{name} renders at {scale:P0} DPI scaling.");
             }
             if (categories.Contains(name))
-                Check(categoryRasters.Add(Convert.ToHexString(Raster(icon, 2))), $"{name} has a distinct category shape.");
+                Check(categoryRasters.Add(Convert.ToHexString(RasterSymbol(icon, 2))), $"{name} has a distinct category shape.");
             host.Children.Clear();
         }
 
@@ -66,7 +66,7 @@ internal static partial class SmokeTest
             host.Children.Add(named);
             Arrange(host, 13);
             Check(alias is not TextBlock && alias.RenderSize == new Size(13, 13) &&
-                Raster(alias, 2).SequenceEqual(Raster(named, 2)), $"The legacy icon for {name} uses the same vector.");
+                RasterSymbol(alias, 2).SequenceEqual(RasterSymbol(named, 2)), $"The legacy icon for {name} uses the same vector.");
             host.Children.Clear();
         }
 
@@ -77,8 +77,8 @@ internal static partial class SmokeTest
         host.Children.Add(selected);
         host.Children.Add(unselected);
         Arrange(host, 13);
-        var selectedPixels = Raster(selected, 2);
-        var unselectedPixels = Raster(unselected, 2);
+        var selectedPixels = RasterSymbol(selected, 2);
+        var unselectedPixels = RasterSymbol(unselected, 2);
         Check(selectedPixels.Where((_, index) => index % 4 == 2).Any(channel => channel > 0) &&
             unselectedPixels.Where((_, index) => index % 4 == 0).Any(channel => channel > 0) &&
             selectedPixels.Where((_, index) => index % 4 == 3).SequenceEqual(unselectedPixels.Where((_, index) => index % 4 == 3)),
@@ -94,14 +94,14 @@ internal static partial class SmokeTest
             ReferenceEquals(VisualTreeHelper.HitTest(back, new Point(.5, .5))?.VisualHit, back),
             "The icon retains its requested size and the normal content hit area.");
 
-        var light = Raster(back, 2);
+        var light = RasterSymbol(back, 2);
         Design.Apply(host, Look.Dark);
         Arrange(host, 40);
         if (!SystemParameters.HighContrast)
-            Check(!light.SequenceEqual(Raster(back, 2)), "Changing the palette recolours the same icon.");
+            Check(!light.SequenceEqual(RasterSymbol(back, 2)), "Changing the palette recolours the same icon.");
         host.Resources["Ink"] = Brushes.Red;
         Arrange(host, 40);
-        var red = Raster(back, 2);
+        var red = RasterSymbol(back, 2);
         Check(red.Where((_, index) => index % 4 == 2).Any(channel => channel > 0) &&
             red.Where((_, index) => index % 4 == 0).All(channel => channel == 0),
             "The caller's brush key resolves to the current resource.");
@@ -119,16 +119,16 @@ internal static partial class SmokeTest
             element.Arrange(new Rect(0, 0, size, size));
             element.UpdateLayout();
         }
+    }
 
-        static byte[] Raster(FrameworkElement icon, double scale)
-        {
-            var width = (int)Math.Ceiling(icon.ActualWidth * scale);
-            var height = (int)Math.Ceiling(icon.ActualHeight * scale);
-            var bitmap = new RenderTargetBitmap(width, height, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
-            bitmap.Render(icon);
-            var pixels = new byte[width * height * 4];
-            bitmap.CopyPixels(pixels, width * 4, 0);
-            return pixels;
-        }
+    private static byte[] RasterSymbol(FrameworkElement icon, double scale)
+    {
+        var width = (int)Math.Ceiling(icon.ActualWidth * scale);
+        var height = (int)Math.Ceiling(icon.ActualHeight * scale);
+        var bitmap = new RenderTargetBitmap(width, height, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        bitmap.Render(icon);
+        var pixels = new byte[width * height * 4];
+        bitmap.CopyPixels(pixels, width * 4, 0);
+        return pixels;
     }
 }

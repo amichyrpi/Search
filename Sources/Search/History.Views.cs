@@ -695,7 +695,7 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private DockPanel BuildArchiveListing(Action dismiss, Action beforeOpen)
+    private DockPanel BuildArchiveListing(Action dismiss, Action beforeOpen, out TextBox search)
     {
         var library = Library;
         var profile = CurrentProfile;
@@ -712,6 +712,7 @@ internal sealed partial class BrowserWindow
         DockPanel.SetDock(header, Dock.Top);
         body.Children.Add(header);
         var filter = HistorySearch(body, "Search the tabs Search closed", "Search the tabs Search closed", "Clear archive search");
+        search = filter;
 
         var count = Design.Text("", "Muted", 12);
         var summary = new StackPanel { Orientation = Orientation.Horizontal };
