@@ -298,6 +298,8 @@ internal static partial class SmokeTest
                 "The bottom dock gives all tabs room on one row and keeps the inspector mounted.");
 
             grip.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+            // Reverse before layout runs; Thumb coordinates can still be measured from drag start.
+            grip.RaiseEvent(new DragDeltaEventArgs(0, 500) { RoutedEvent = Thumb.DragDeltaEvent });
             grip.RaiseEvent(new DragDeltaEventArgs(0, 60) { RoutedEvent = Thumb.DragDeltaEvent });
             grip.RaiseEvent(new DragCompletedEventArgs(0, 60, false) { RoutedEvent = Thumb.DragCompletedEvent });
             await Idle(window, token);

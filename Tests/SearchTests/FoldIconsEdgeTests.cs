@@ -214,9 +214,29 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(docked == await Bounds() && !window.IsFloatingColumn && p.HideSidebarUntilHover,
                 "Ctrl+S keeps the column out without changing the saved preference.");
+            var saved = System.Text.Json.JsonSerializer.Deserialize<WindowSession>(
+                System.Text.Json.JsonSerializer.Serialize(window.Capture()))!;
+            Check(saved.SidebarDocked, "Session capture saves a docked auto-hide column.");
+            // Keep the source window open while checking a restored copy.
+            saved.WindowId = Guid.NewGuid();
+            var reopened = app.OpenWindow(saved, show: false);
+            reopened.ShowActivated = reopened.ShowInTaskbar = false;
+            reopened.WindowStartupLocation = WindowStartupLocation.Manual;
+            reopened.Left = reopened.Top = -9000;
+            reopened.Show();
+            try
+            {
+                await Idle(reopened, token);
+                var card = VisualChildren(reopened).OfType<CardEdge>().Single(item =>
+                    AutomationProperties.GetAutomationId(item) == "PageCard");
+                Check(card.TranslatePoint(new Point(), reopened).X >= 100 && !reopened.IsFloatingColumn,
+                    "A reopened window restores its docked sidebar even with automatic hiding enabled.");
+            }
+            finally { reopened.CloseRequested(); }
+
             Check(window.RunShortcut(Key.S, ModifierKeys.Control), "A second Ctrl+S returns to automatic hiding.");
             await Idle(window, token);
-            Check(hidden == await Bounds(), "The whole page width returns after undocking.");
+            Check(hidden == await Bounds() && !window.Capture().SidebarDocked, "Undocking restores the page width and clears the saved override.");
             p.PageCard = p.InstantMotion = true;
             foreach (var right in new[] { false, true })
             {
@@ -253,6 +273,9 @@ internal static partial class SmokeTest
                 await Bounds();
                 ToggleButton();
                 var folded = await Bounds();
+                var savedFold = System.Text.Json.JsonSerializer.Deserialize<WindowSession>(
+                    System.Text.Json.JsonSerializer.Serialize(window.Capture()))!;
+                Check(savedFold.SidebarFoldedByButton == p.Sidebar, "Session capture keeps the button's explicit fold mode.");
                 window.ShowEdgeColumn(true, pointerFold: true);
                 Check(!window.IsFloatingColumn && folded == await Bounds() &&
                     p.Sidebar == (compact ? SidebarState.Icons : SidebarState.Hidden),

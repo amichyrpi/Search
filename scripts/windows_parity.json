@@ -46,7 +46,7 @@
     ],
     "Sources/Search/Fold.swift": [
       "Partial",
-      "Fold.cs and Fold.Windows.cs implement edge hover over the page, both sidebar positions, icons, top bar, card placement and slide settings. Per-window state restoration and the full pointer tests remain."
+      "Fold.cs and Fold.Windows.cs implement edge hover over the page, both sidebar positions, icons, top bar, card placement and slide settings. Restored windows remember the docked auto-hide column and manual button fold. Some pointer and transition cases remain."
     ],
     "Sources/Search/TabBar.swift": [
       "Partial",
@@ -130,7 +130,7 @@
     ],
     "Sources/Search/Spaces.swift": [
       "Partial",
-      "`Spaces.cs`, `Side.cs` and `Session.cs` provide icon selection, space buttons, drag movement, profile boundaries and live shared pins. Swipe and multiwindow behavior remain."
+      "`Spaces.cs`, `Side.cs` and `Session.cs` provide icon selection, space buttons, drag movement, profile boundaries and live shared pins. Café and Sport have vector fallbacks in the icon menu, sidebar and link picker. Swipe and multiwindow behavior remain."
     ],
     "Sources/Search/SpaceSettings.swift": [
       "Partial",
@@ -182,7 +182,7 @@
     ],
     "Sources/Search/Settings.swift": [
       "Partial",
-      "SettingsParity.WindowsTests.cs and MotionSettings.WindowsTests.cs cover page memory, delayed search, grouped switches, help disclosures, search-only notes and navigation. Some ordering and controls differ."
+      "SettingsParity.WindowsTests.cs and MotionSettings.WindowsTests.cs cover page memory, queued search, grouped switches, help disclosures, search-only notes and navigation. Some ordering and controls differ."
     ],
     "Sources/Search/SettingsIndex.swift": [
       "Partial",
@@ -1754,7 +1754,7 @@
     ],
     "Sources/Search/Updater.swift": [
       "Partial",
-      "GitHubUpdates.cs checks Windows beta releases and verifies installer hashes. Packaged apps retain their Windows providers. A live beta upgrade still needs a published release."
+      "GitHubUpdates.cs checks Windows beta releases and verifies installer hashes. Packaged apps retain their Windows providers. The Windows updater found and verified the published beta1 asset from GitHub. Launching setup as an upgrade still needs a desktop check."
     ],
     "Sources/Search/Bench.swift": [
       "Partial",
@@ -2046,7 +2046,7 @@
     ],
     "Tests/SearchTests/SettingsIndexTests.swift": [
       "Partial",
-      "SettingsFindTimingTests.WindowsTests.cs checks 91 release search phrases for 52 settings, renders all 282 Windows entries by label and key, and tests full-screen dependencies. SettingsParity.WindowsTests.cs exercises find-only notes, live prerequisite text, group order, gated controls, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain."
+      "SettingsFindTimingTests.WindowsTests.cs checks 91 release search phrases for 52 settings, renders all 280 Windows entries by label and key, and tests full-screen dependencies. SettingsParity.WindowsTests.cs exercises find-only notes, live prerequisite text, group order, gated controls, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain."
     ],
     "Tests/SearchTests/DefaultsOnTests.swift": [
       "Partial",
@@ -4220,7 +4220,7 @@
     ],
     "sidebar.hides": [
       "Verified",
-      "FoldIconsEdgeTests.cs checks that the full-width page stays put during automatic edge reveal, Ctrl+S docks and undocks without overwriting the preference, and a saved manual-only restriction does not block it. SettingsParity.WindowsTests.cs checks the dependent controls."
+      "FoldIconsEdgeTests.cs checks that the full-width page stays put during automatic edge reveal, Ctrl+S docks and undocks without overwriting the preference, and a saved manual-only restriction does not block it. The fixture serializes and reopens the docked window and checks that undocking clears the saved override. SettingsParity.WindowsTests.cs checks the dependent controls."
     ],
     "sidebar.foldIcons": [
       "Verified",
@@ -4520,7 +4520,7 @@
     ],
     "devtools": [
       "Partial",
-      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. A per-inspector workspace maps local files and checks disk changes before saving. Session-local response overrides have live tests for URL, frame, tab and origin isolation. Opt-in filmstrips and third-party dimming are tested in the Performance dock. Inspector.WindowsTests.cs checks detaching and redocking the inspector, inspecting local storage and collecting code coverage."
+      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. A per-inspector workspace maps local files and checks disk changes before saving. Session-local response overrides have live tests for URL, frame, tab and origin isolation. Opt-in filmstrips and third-party dimming are tested in the Performance dock. Inspector.WindowsTests.cs checks detaching and redocking, dock resizing when pointer moves arrive before layout, local storage and code coverage."
     ],
     "updates.version": [
       "Verified",
@@ -5274,7 +5274,7 @@
     ],
     "Search settings and shortcut editing": [
       "Partial",
-      "SettingsFindTimingTests.WindowsTests.cs verifies rendered results for all 280 portable settings by label and key. SettingsParity.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gating, Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps."
+      "SettingsFindTimingTests.WindowsTests.cs verifies rendered results for all 280 portable settings by label and key, latest-query coalescing, and reuse of Windows default-app status. SettingsParity.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gating, Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps."
     ],
     "Visual layout and layout preferences": [
       "Partial",

@@ -49,10 +49,15 @@ internal static partial class SmokeTest
 
         (string Legacy, string Name)[] aliases =
         [
-            ("\uE734", "sparkle"), ("\uE790", "paintbrush"), ("\uE91B", "photo.artframe"), ("\uECA5", "square.stack"),
+            ("\uE701", "globe"), ("\uE734", "sparkle"), ("\uE790", "paintbrush"),
+            ("\uE91B", "photo.artframe"), ("\uECA5", "square.stack"),
             ("\uE192", "key"), ("\uE765", "keyboard"), ("\uE946", "info.circle"), ("\uE721", "magnifyingglass"),
-            ("\uE738", "minus"), ("\uE711", "xmark"), ("\uE74F", "speaker.slash.fill"), ("\uE767", "speaker.wave.2.fill")
+            ("\uE738", "minus"), ("\uE711", "xmark"), ("\uE74F", "speaker.slash.fill"),
+            ("\uE767", "speaker.wave.2.fill"), ("\uE769", "pause")
         ];
+        Check(Symbols.HasShape(BrowserWindow.LinkSpaceGlyph("cup.and.saucer")) &&
+            Symbols.HasShape(BrowserWindow.LinkSpaceGlyph("dumbbell")),
+            "Café and Sport spaces have vector fallbacks for missing Windows glyphs.");
         foreach (var (legacy, name) in aliases)
         {
             var alias = Symbols.Draw(legacy, "Ink", 13);

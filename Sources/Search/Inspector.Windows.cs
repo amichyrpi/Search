@@ -247,17 +247,31 @@ internal sealed partial class InspectorView : Border
         grip.MouseEnter += (_, _) => LightGrip(true);
         grip.MouseLeave += (_, _) => LightGrip(grip.IsDragging);
         double original = 0;
+        (double Extent, double Grip)? dragStart = null;
+        double GripPosition()
+        {
+            if (Window.GetWindow(this) is not { } window) return 0;
+            var point = grip.TranslatePoint(new Point(), window);
+            return Placement == InspectorDock.Bottom ? point.Y : point.X;
+        }
         grip.DragStarted += (_, _) =>
         {
             original = Placement == InspectorDock.Bottom ? bottomExtent : sideExtent;
+            dragStart = (Placement == InspectorDock.Bottom ? ActualHeight : ActualWidth, GripPosition());
             LightGrip(true);
         };
         grip.DragDelta += (_, args) =>
         {
-            // Thumb reports displacement relative to the moving grip.
-            var change = InspectorLayout.Drag(Placement, args.HorizontalChange, args.VerticalChange);
-            if (Placement == InspectorDock.Bottom) bottomExtent = InspectorLayout.StoredExtent(Placement, ActualHeight + change);
-            else sideExtent = InspectorLayout.StoredExtent(Placement, ActualWidth + change);
+            if (dragStart is not { } from) return;
+            // Thumb coordinates can be based on the original pointer until arrange moves the grip.
+            // Rebase against the stable page coordinate so queued layout cannot drop or double-count movement.
+            var change = Placement == InspectorDock.Bottom
+                ? GripPosition() + args.VerticalChange - from.Grip
+                : GripPosition() + args.HorizontalChange - from.Grip;
+            var extent = InspectorLayout.StoredExtent(Placement, from.Extent +
+                InspectorLayout.Drag(Placement, change, change));
+            if (Placement == InspectorDock.Bottom) bottomExtent = extent;
+            else sideExtent = extent;
             InvalidateMeasure();
         };
         grip.DragCompleted += (_, args) =>
@@ -267,9 +281,11 @@ internal sealed partial class InspectorView : Border
             {
                 if (Placement == InspectorDock.Bottom) bottomExtent = original;
                 else sideExtent = original;
+                dragStart = null;
                 InvalidateMeasure();
                 return;
             }
+            dragStart = null;
             target.RememberInspectorDock(Placement, Placement == InspectorDock.Bottom ? bottomExtent : sideExtent);
         };
 

@@ -14,7 +14,11 @@ internal sealed partial class BrowserWindow
     private readonly Border edgeColumn = new();
     private WeakReference<TabPage>? hoverUnderColumn;
     private readonly DispatcherTimer edgeTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(25) };
-    private bool dockedOverride;
+    private bool DockedOverride
+    {
+        get => browser.Session.SidebarDocked;
+        set => browser.Session.SidebarDocked = value;
+    }
     private bool keyboardReveal;
     private bool CanFloatSidebar => !top && RestingFolded;
     private void ToggleFloatingSidebar()
@@ -29,7 +33,11 @@ internal sealed partial class BrowserWindow
     }
     // A click can leave the pointer directly over the newly folded icon rail.
     // Keep that choice until the next toggle without changing the saved hover preference.
-    private SidebarState? buttonFold;
+    private SidebarState? ButtonFold
+    {
+        get => browser.Session.SidebarFoldedByButton;
+        set => browser.Session.SidebarFoldedByButton = value;
+    }
     private Point? edgeCandidate;
     private long edgeSince;
     private bool edgeAsked;
@@ -53,14 +61,14 @@ internal sealed partial class BrowserWindow
     // can peek titles on hover. The fold marker survives redraws and restarts.
     private bool IconsAtEdge => !top && !ShowsInlineSpaceCreation && Prefs.Sidebar == SidebarState.Icons &&
         Prefs.FoldToIcons && !Prefs.IconsTurnedByFold && !Prefs.HideSidebarUntilHover;
-    private bool RestingFolded => !little && !WebsitePopup && !dockedOverride && !ShowsInlineSpaceCreation &&
+    private bool RestingFolded => !little && !WebsitePopup && !DockedOverride && !ShowsInlineSpaceCreation &&
         (Prefs.Sidebar == SidebarState.Hidden || !top && Prefs.HideSidebarUntilHover);
     private bool WantsEdgeColumn => (RestingFolded || IconsAtEdge) && !little && !WebsitePopup;
     private bool OpeningIcons => IconsAtEdge && hiddenRevealed;
     private bool OverPage => WantsEdgeColumn && hiddenRevealed;
     // A column that rests hidden on hover leaves the page's full card in place.
     private bool PageIsCard => Prefs.DrawPageCard(top, little || barHidden && !Prefs.HideSidebarUntilHover, fullScreen);
-    private bool WatchEdge => buttonFold == null && WantsEdgeColumn && !hiddenRevealed && WatchFoldEdge;
+    private bool WatchEdge => ButtonFold == null && WantsEdgeColumn && !hiddenRevealed && WatchFoldEdge;
     internal bool IsFloatingColumn => edgeColumn.Parent == scene && !foldingAway;
     internal bool HasSquareCorners => windowCorners.Square;
 

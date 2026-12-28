@@ -33,7 +33,8 @@ internal sealed partial class WpfSettings : UserControl
     private readonly ContentControl pageIcon = new() { Margin = new Thickness(0, 0, 10, 0), IsHitTestVisible = false };
     private readonly ScrollViewer scroll = new() { Background = Brushes.Transparent, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly ScrollKept position;
-    private readonly DispatcherTimer searchSettle;
+    private DispatcherOperation? pendingSearch;
+    private readonly Dictionary<bool, (bool Assigned, string? Handler)> defaultHandlers = new();
     private readonly TextBlock message = Design.Text("", "Muted", 12);
     private string current = "General";
     private string renderedQuery = "";
@@ -206,24 +207,29 @@ internal sealed partial class WpfSettings : UserControl
         position = new ScrollKept(scroll, () => Prefs.WheelGlides && !Prefs.InstantMotion);
         main.Children.Add(scroll);
         Content = frame;
-        searchSettle = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(120) };
-        searchSettle.Tick += (_, _) => Render();
         search.TextChanged += (_, _) =>
         {
             var empty = search.Text.Length == 0;
             key.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             clear.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
-            searchSettle.Stop();
             if (string.IsNullOrWhiteSpace(search.Text)) Render();
-            else searchSettle.Start();
+            else QueueSearch();
         };
         Loaded += FocusOnOpen;
         // Refreshing chrome detaches the existing Settings view. A query can
         // arrive before the dispatcher delivers that old Unloaded event.
-        Unloaded += (_, _) => { if (!IsLoaded) searchSettle.Stop(); };
+        Unloaded += (_, _) =>
+        {
+            if (IsLoaded) return;
+            browser.Activated -= RefreshDefaultHandlers;
+            CancelPendingSearch();
+            defaultHandlers.Clear();
+        };
         Loaded += (_, _) =>
         {
-            if (renderedQuery != search.Text.Trim() && !searchSettle.IsEnabled) searchSettle.Start();
+            browser.Activated -= RefreshDefaultHandlers;
+            browser.Activated += RefreshDefaultHandlers;
+            QueueSearch();
         };
         PreviewKeyDown += (_, args) =>
         {
@@ -365,9 +371,44 @@ internal sealed partial class WpfSettings : UserControl
         EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
     };
 
+    private void QueueSearch()
+    {
+        if (pendingSearch != null || renderedQuery == search.Text.Trim()) return;
+        // Let pending input and layout finish first. One render uses the latest
+        // text so fast typing never queues a separate visual tree for each key.
+        pendingSearch = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            pendingSearch = null;
+            if (renderedQuery != search.Text.Trim()) Render();
+        });
+    }
+
+    private void CancelPendingSearch()
+    {
+        pendingSearch?.Abort();
+        pendingSearch = null;
+    }
+
+    private static (bool Assigned, string? Handler) ReadDefaultHandler(bool mail)
+    {
+        var assigned = mail ? DefaultBrowser.IsMailDefault : DefaultBrowser.IsBrowserDefault;
+        return (assigned, mail && !assigned ? DefaultBrowser.MailHandlerName : null);
+    }
+
+    private void RefreshDefaultHandlers(object? sender, EventArgs args)
+    {
+        var changed = false;
+        foreach (var (mail, previous) in defaultHandlers.ToArray())
+        {
+            var current = defaultHandlers[mail] = ReadDefaultHandler(mail);
+            if (previous != current) changed = true;
+        }
+        if (changed && IsVisible) Render();
+    }
+
     private void Render()
     {
-        searchSettle.Stop();
+        CancelPendingSearch();
         StopShortcutRecording();
         shortcutHunt = null;
         advancedDisclosure = null;
@@ -1233,13 +1274,9 @@ internal sealed partial class WpfSettings : UserControl
         void DefaultAction(string title, bool mail)
         {
             var name = mail ? "Make Search the default email handler" : "Make Search the default browser";
-            (bool Assigned, string? Handler) Status()
-            {
-                var assigned = mail ? DefaultBrowser.IsMailDefault : DefaultBrowser.IsBrowserDefault;
-                return (assigned, mail && !assigned ? DefaultBrowser.MailHandlerName : null);
-            }
             var needsWebmail = mail && Prefs.EmailLinks == Webmail.WindowsDefault;
-            var status = Status();
+            if (!defaultHandlers.TryGetValue(mail, out var status))
+                status = defaultHandlers[mail] = ReadDefaultHandler(mail);
             var (assigned, handler) = status;
             var (icon, detail) = RowPresentation(title);
             if (assigned) detail = mail ? "Email links from other apps open here" : "Search is the default browser on this PC";
@@ -1257,12 +1294,6 @@ internal sealed partial class WpfSettings : UserControl
                 : Design.Button(Design.Text("Make default"), name, () => OpenDefaultApps(mail));
             if (assigned)
                 AutomationProperties.SetName(control, mail ? "Search is the default email handler" : "Search is the default browser");
-            void Activated(object? sender, EventArgs args)
-            {
-                if (control.IsVisible && status != Status()) Render();
-            }
-            control.Loaded += (_, _) => browser.Activated += Activated;
-            control.Unloaded += (_, _) => browser.Activated -= Activated;
             Row(title, control, primary: !assigned, presentation: (icon, detail));
         }
 

@@ -138,6 +138,9 @@ internal static partial class Symbols
              M6,3.35 A1.4,1.4 0 1 1 6,6.15 A1.4,1.4 0 1 1 6,3.35 Z
              M2.95,9.6 C3.1,7.9 4.3,7.2 6,7.2 C7.7,7.2 8.9,7.9 9.05,9.6
             """),
+        ["cup.and.saucer"] = Outline("M1,10.25 H11 M2,4 H8 V6 A3,3 0 0 1 2,6 Z M8,4.5 H9 A1.4,1.4 0 0 1 9,7.3 H7.7 M4,1.5 V2.5 M6,1.5 V2.5"),
+        ["dumbbell"] = Outline("M1.1,4.35 H2.65 V7.65 H1.1 Z M2.65,3 H4.2 V9 H2.65 Z M4.2,6 H7.8 M7.8,3 H9.35 V9 H7.8 Z M9.35,4.35 H10.9 V7.65 H9.35 Z"),
+        ["pause"] = Solid("M3,2 H5 V10 H3 Z M7,2 H9 V10 H7 Z"),
         ["circle"] = Outline(Circle),
         ["clock.arrow.circlepath"] = Outline("M2,4 A4.5,4.5 0 1 1 1.8,8 M2,1.5 V4 H4.5 M6,3.5 V6 L8,7"),
         ["clock"] = Outline(Circle + " M6,3.35 V6 L7.85,7.05"),
@@ -218,6 +221,9 @@ internal static partial class Symbols
     private static readonly IReadOnlyDictionary<string, string> Aliases = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["hand.raised.fingers.spread"] = "hand.raised",
+        ["\uE701"] = "globe",
+        ["\uE7AB"] = "cup.and.saucer",
+        ["\uEADA"] = "dumbbell",
         ["\uE192"] = "key",
         ["\uE70D"] = "chevron.down",
         ["\uE70E"] = "chevron.up",
@@ -235,6 +241,7 @@ internal static partial class Symbols
         ["\uE74F"] = "speaker.slash.fill",
         ["\uE765"] = "keyboard",
         ["\uE767"] = "speaker.wave.2.fill",
+        ["\uE769"] = "pause",
         ["\uE76B"] = "chevron.left",
         ["\uE76C"] = "chevron.right",
         ["\uE774"] = "globe",

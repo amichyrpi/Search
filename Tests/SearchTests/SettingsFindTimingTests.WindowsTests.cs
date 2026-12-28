@@ -13,12 +13,32 @@ internal static partial class SmokeTest
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Left = window.Top = -30000;
         window.Show();
+        var previousAssociation = app.DefaultAssociationForTest;
+        var associationReads = 0;
+        app.DefaultAssociationForTest = (_, _) =>
+        {
+            associationReads++;
+            return null;
+        };
         try
         {
             window.ShowSettingsCategory("General");
             await Idle(window, token);
             var view = VisualChildren(window).OfType<WpfSettings>().Single();
             var search = VisualChildren(view).OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Find a setting");
+
+            // Results should render on the next dispatcher pass without waiting for a timer.
+            search.Text = "zzzz-no-setting";
+            search.Text = "updates.version";
+            await Idle(window, token);
+            Check(VisualChildren(view).OfType<TextBlock>().Any(label => label.Text == "Settings matching “updates.version”"),
+                "Queued search renders the latest text as soon as input is idle.");
+
+            var readsAfterFirstSearch = associationReads;
+            search.Text = "sidebar";
+            await Idle(window, token);
+            Check(readsAfterFirstSearch != 0 && associationReads == readsAfterFirstSearch,
+                "Typing another query reuses the current Windows default-app status.");
 
             // Merged rows have child labels in Windows. Require an actual child,
             // not a breadcrumb or a match in the index that renders nothing.
@@ -81,6 +101,7 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
+            app.DefaultAssociationForTest = previousAssociation;
             (app.Prefs.SettingsPage, app.Prefs.FullScreenInWindow, app.Prefs.KeepsWindow) = saved;
         }
     }

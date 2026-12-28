@@ -666,11 +666,12 @@ internal sealed partial class BrowserWindow
 
     private void Fold(bool fromButton)
     {
-        buttonFold = null;
+        ButtonFold = null;
         if (!top && Prefs.HideSidebarUntilHover && Prefs.Sidebar != SidebarState.Hidden)
         {
             hiddenRevealed = false;
-            dockedOverride = !dockedOverride;
+            DockedOverride = !DockedOverride;
+            app.Dirty();
             DrawChrome();
             return;
         }
@@ -689,7 +690,7 @@ internal sealed partial class BrowserWindow
             Prefs.IconsTurnedByFold = false;
         }
         if (fromButton && !top && !Prefs.HideSidebarUntilHover && Prefs.Sidebar != SidebarState.Full)
-            buttonFold = Prefs.Sidebar;
+            ButtonFold = Prefs.Sidebar;
         app.PreferencesChanged();
     }
 

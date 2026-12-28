@@ -47,11 +47,11 @@ internal sealed partial class BrowserWindow
         KeepPageMounted(scene.Children, page);
         addressAnchor = null;
         top = Prefs.Layout == TabLayout.AcrossTop;
-        if (!Prefs.HideSidebarUntilHover || top || Prefs.Sidebar == SidebarState.Hidden) dockedOverride = false;
-        if (top || Prefs.HideSidebarUntilHover || !Prefs.ShowSidebarButton || buttonFold != Prefs.Sidebar)
-            buttonFold = null;
+        if (!Prefs.HideSidebarUntilHover || top || Prefs.Sidebar == SidebarState.Hidden) DockedOverride = false;
+        if (top || Prefs.HideSidebarUntilHover || !Prefs.ShowSidebarButton || ButtonFold != Prefs.Sidebar)
+            ButtonFold = null;
         if (keyboardReveal && !CanFloatSidebar) hiddenRevealed = false;
-        if (!WantsEdgeColumn || buttonFold != null && !keyboardReveal) hiddenRevealed = false;
+        if (!WantsEdgeColumn || ButtonFold != null && !keyboardReveal) hiddenRevealed = false;
         if (!hiddenRevealed) keyboardReveal = false;
         icons = !top && !ShowsInlineSpaceCreation && !OpeningIcons && (draggingWidth == null ? Prefs.IconColumn : DraggedStrip);
         barHidden = little || RestingFolded;
@@ -170,7 +170,7 @@ internal sealed partial class BrowserWindow
             headerStrip = MakeTopStrip();
             chrome.Children.Add(headerStrip);
         }
-        if (buttonFold == SidebarState.Hidden && barHidden && !little && !fullScreen &&
+        if (ButtonFold == SidebarState.Hidden && barHidden && !little && !fullScreen &&
             (!Prefs.Toolbar || PaneToolbarsShown))
         {
             // With both bars gone, leave a small way back on the folded side.

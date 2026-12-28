@@ -237,6 +237,7 @@ internal static partial class SmokeTest
                     await ExerciseSettingsSwitcher(app, timeout.Token);
                     await ExerciseSettingsScroll(app, timeout.Token);
                     ExerciseSettingsFindTiming();
+                    ExerciseSymbols();
                     await ExerciseSettingsIndex(app, timeout.Token);
                     await ExerciseSettingsParity(app, timeout.Token);
                     await ExerciseThemesPage(app, timeout.Token);
