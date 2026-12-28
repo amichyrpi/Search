@@ -231,6 +231,16 @@ internal static partial class SmokeTest
             await Until(() => locals.Items.Contains("x = 3"), "The local scope did not expose the argument.");
             Check(inspector.SourceValueAt(source.Text.IndexOf("x *", StringComparison.Ordinal)) == "x = 3",
                 "Hover resolves the selected frame argument without evaluating page code.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "F1 opens DevTools settings while paused.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "InlineValues", false);
+            tree.ContextMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            var inline = tree.ContextMenu.Items.OfType<MenuItem>().Single(item =>
+                Equals(item.Header, "Display variable values inline while debugging"));
+            Check(!inline.IsChecked && !prefs.InspectorInlineValues, "The Sources menu and saved preference agree.");
+            SetInspectorPreference(inspector, "InlineValues", true);
+            Check(prefs.InspectorInlineValues, "The shared setting restores inline values.");
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Closing Preferences returns to the paused source.");
             await Until(() => watches.Items.Contains("window.debuggerResult = 2"),
                 "The false condition did not let the first call complete before the second call paused.");
             SaveWatch("x * 4");
@@ -740,6 +750,25 @@ internal static partial class SmokeTest
                     Menu(">edit local copy");
                     Check(editor.IsVisible && editor.Text == source.Text && !editor.IsReadOnly,
                         "Edit local copy starts with the selected source.");
+                    DockKey(Key.F1);
+                    await ShowInspectorPreferences(inspector, window, token);
+                    SetInspectorPreference(inspector, "TabMovesFocus", true);
+                    Check(!editor.AcceptsTab, "Tab moves focus applies to the live Sources editor.");
+                    SetInspectorPreference(inspector, "TabMovesFocus", false);
+                    SetInspectorPreference(inspector, "DetectIndentation", false);
+                    var indentation = Find<ComboBox>(inspector, "WebInspectorPreferenceIndentation");
+                    indentation.SelectedItem = "2 spaces";
+                    DockKey(Key.Escape);
+                    editor.Text = "line";
+                    editor.CaretIndex = 0;
+                    editor.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
+                        Environment.TickCount, Key.Tab) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    Check(editor.Text == "  line", "Tab uses the default indentation selected in Preferences.");
+                    DockKey(Key.F1);
+                    await ShowInspectorPreferences(inspector, window, token);
+                    SetInspectorPreference(inspector, "DetectIndentation", true);
+                    Find<ComboBox>(inspector, "WebInspectorPreferenceIndentation").SelectedItem = "4 spaces";
+                    DockKey(Key.Escape);
                     editor.Text = "first copy";
                     Menu(">edit local copy");
                     editor.Text = "second copy";

@@ -79,6 +79,7 @@ internal sealed partial class InspectorView
         AutomationProperties.SetAutomationId(foldPreview, "WebInspectorFoldSource");
         foldPreview.Checked += (_, _) => RenderQuickSource();
         foldPreview.Unchecked += (_, _) => RenderQuickSource();
+        foldPreview.Click += (_, _) => ChangeQuickSourceFold(foldPreview.IsChecked == true);
         bar.Children.Add(foldPreview);
         quickSourceName.TextTrimming = TextTrimming.CharacterEllipsis;
         quickSourceName.Margin = new Thickness(6, 3, 0, 0);
@@ -88,6 +89,12 @@ internal sealed partial class InspectorView
         quickSourcePane.Children.Add(quickSourceText);
         shell.SizeChanged += (_, _) => quickSourcePane.Height = Math.Min(240, shell.ActualHeight * 0.35);
         sourceText.TextChanged += (_, _) => RenderQuickSource();
+    }
+
+    private void ChangeQuickSourceFold(bool value)
+    {
+        foldPreview.IsChecked = value;
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorFoldQuickSource = value);
     }
 
     private void ToggleQuickSource()

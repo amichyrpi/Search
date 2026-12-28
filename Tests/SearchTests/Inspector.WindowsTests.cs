@@ -596,15 +596,29 @@ internal static partial class SmokeTest
                 prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts, prefs.InspectorToolOrder) = saved;
         }
     }
-    private static async Task<ComboBox> OpenFlameChartPreferences(InspectorView inspector, BrowserWindow window,
-        CancellationToken token)
+    private static async Task ShowInspectorPreferences(InspectorView inspector, BrowserWindow window, CancellationToken token)
     {
         var preferences = VisualChildren(inspector).OfType<Button>().Single(button =>
             AutomationProperties.GetName(button) == "DevTools preferences");
         preferences.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Idle(window, token);
+    }
+
+    private static async Task<ComboBox> OpenFlameChartPreferences(InspectorView inspector, BrowserWindow window,
+        CancellationToken token)
+    {
+        await ShowInspectorPreferences(inspector, window, token);
         return VisualChildren(inspector).OfType<ComboBox>().Single(box =>
             AutomationProperties.GetAutomationId(box) == "WebInspectorFlameChartNavigation");
+    }
+
+    private static CheckBox SetInspectorPreference(InspectorView inspector, string key, bool value)
+    {
+        var option = VisualChildren(inspector).OfType<CheckBox>().Single(box =>
+            AutomationProperties.GetAutomationId(box) == "WebInspectorPreference" + key);
+        option.IsChecked = value;
+        option.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        return option;
     }
 
     private static async Task ExerciseFlameChartWheel(App app, InspectorView inspector, BrowserWindow window,
@@ -641,6 +655,30 @@ internal static partial class SmokeTest
             Check(!inspector.TryInspectorKey(Key.D1, ModifierKeys.Control), "Numbered panel selection is off by default.");
             Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "F1 opens DevTools settings.");
             var mode = await OpenFlameChartPreferences(inspector, window, token);
+            var theme = VisualChildren(inspector).OfType<ComboBox>().Single(box =>
+                AutomationProperties.GetAutomationId(box) == "WebInspectorPreferenceTheme");
+            var dock = VisualChildren(inspector).OfType<ComboBox>().Single(box =>
+                AutomationProperties.GetAutomationId(box) == "WebInspectorPreferenceDock");
+            var zoom = VisualChildren(inspector).OfType<TextBlock>().Single(label =>
+                AutomationProperties.GetAutomationId(label) == "WebInspectorPreferenceZoom");
+            var priorTheme = theme.SelectedIndex;
+            var priorDock = dock.SelectedIndex;
+            var alternateTheme = priorTheme == (int)Look.Dark ? Look.Light : Look.Dark;
+            theme.SelectedIndex = (int)alternateTheme;
+            Check(app.Prefs.InspectorTheme == alternateTheme, "Appearance selects the existing inspector theme.");
+            theme.SelectedIndex = priorTheme;
+            dock.SelectedIndex = 3;
+            Check(inspector.Placement == InspectorDock.Right, "Appearance moves the existing inspector dock.");
+            dock.SelectedIndex = priorDock;
+            var initialZoom = zoom.Text;
+            var zoomIn = VisualChildren(inspector).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == "Zoom DevTools in");
+            zoomIn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(zoom.Text != initialZoom, "Appearance shows the applied zoom level.");
+            var zoomOut = VisualChildren(inspector).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == "Zoom DevTools out");
+            zoomOut.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(zoom.Text == initialZoom, "The same zoom control returns to the previous level.");
             Check(mode.SelectedIndex == 0, "The default wheel mode is Modern.");
             mode.SelectedIndex = 1;
             var numbers = VisualChildren(inspector).OfType<CheckBox>().Single(box =>

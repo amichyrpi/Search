@@ -1934,7 +1934,7 @@
     ],
     "Sources/DevToolsFull/DeveloperToolsDock.swift": [
       "Partial",
-      "InspectorDockTests.cs and Inspector.WindowsTests.cs check the bottom default, separate stored dimensions, redocking and panel selection. Detached tools and extension panels remain."
+      "InspectorDockTests.cs and Inspector.WindowsTests.cs check the default bottom dock, stored dimensions, Preferences placement, native floating windows, redocking and panel selection. Extension panels and remaining layout details stay open."
     ],
     "Sources/Search/DevToolsPackages.swift": [
       "Partial",
@@ -1966,7 +1966,7 @@
     ],
     "Sources/DevToolsFull/DeveloperNetworkView.swift": [
       "Partial",
-      "DeveloperNetworkView.Windows.cs and DevToolsFullTests.cs cover part of the panel. Windows Web Inspector request list with filtering, details and column choices."
+      "DeveloperNetworkView.Windows.cs and DevToolsFullTests.cs cover request filtering, details and columns. DeveloperNetwork.WindowsTests.cs checks recording, color coding, preservation across navigation, cache bypass and restoration when DevTools closes."
     ],
     "Tests/SearchTests/DevTools/DevToolsFullTests.swift": [
       "Partial",
@@ -2814,7 +2814,7 @@
     ],
     "Sources/DevToolsFull/DeveloperToolsTheme.swift": [
       "Verified",
-      "InspectorDockTests.cs checks all three theme choices, invalid values and legacy settings. Inspector.WindowsTests.cs checks live menu selection and independent palette changes in the open dock."
+      "InspectorDockTests.cs checks all three theme choices, invalid values and legacy settings. Inspector.WindowsTests.cs checks live menu and Preferences selection and independent palette changes in the open dock."
     ],
     "Sources/DevToolsFull/DeveloperDebugger.swift": [
       "Partial",
@@ -3406,7 +3406,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSettingsView.swift": [
       "Partial",
-      "DeveloperShortcutBindings.Windows.cs supports live shortcut capture, presets, conflict handling and reset. Its Preferences section offers the two flame chart wheel modes and the numbered panel shortcut. Inspector.Windows.cs exposes docking, theme and contrast. The remaining preference sections and underlying controls need separate coverage."
+      "DeveloperShortcutBindings.Windows.cs supports shortcut capture, presets, conflict handling and reset. DeveloperPreferences.Windows.cs shares Appearance, Global, Elements, Console, Sources, Network and Performance settings with their live panels. DevTools smoke tests cover theme, docking, zoom, comments, inline values, indentation, logging, caching and flame-chart navigation. Several release controls and separate workspace, ignore-list and throttling sections remain."
     ],
     "Sources/DevToolsFull/DeveloperControls.swift": [
       "Partial",
@@ -3506,7 +3506,7 @@
     ],
     "Sources/DevToolsFull/DeveloperElementsSettings.swift": [
       "Partial",
-      "DeveloperElements.Windows.cs implements Show HTML comments, initially enabled. InspectorElements.WindowsTests.cs checks hiding and restoring the row and its search header. Per-inspector only. No saved defaults or controls for user-agent roots, rulers, inspect tooltip or tree line wrap."
+      "DeveloperElements.Windows.cs implements Show HTML comments with a saved default. InspectorElements.WindowsTests.cs checks the shared preference, Elements checkbox, visible row and search header. User-agent roots, rulers, detailed inspect tooltip and tree wrapping remain."
     ],
     "Sources/DevToolsFull/DeveloperFontEditor.swift": [
       "Partial",
@@ -3554,7 +3554,7 @@
     ],
     "Sources/DevToolsFull/DeveloperConsoleSettings.swift": [
       "Partial",
-      "DeveloperDebugger.Windows.cs exposes preserve-log and custom-formatter toggles in the Console menu. Inspector.Protocol.Windows.cs retains messages on navigation when enabled. Session-only settings, without the full preferences pane, live expressions or sidebar counts."
+      "The Console menu and DevTools Preferences share preserve-log and custom-formatters controls. DeveloperNetwork.WindowsTests.cs checks retaining messages across navigation and rendering a formatter header on a loopback page. DeveloperShortcutBindingsTests.cs checks formatter defaults and persistence. Additional Console preferences, live expressions and sidebar counts remain."
     ],
     "Sources/DevToolsFull/DeveloperConsoleStyledCopy.swift": [
       "Partial",
@@ -3598,7 +3598,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourcesPreferences.swift": [
       "Partial",
-      "DeveloperSourcesCopies.Windows.cs offers indentation detection, 2/4/8 spaces or tabs, and Tab moves focus. DeveloperDebugger.Windows.cs adds an inline-values toggle in the tree menu. Inspector-local settings only. Other preferences and persistence remain absent."
+      "DeveloperPreferences.Windows.cs shares indentation detection and defaults, Tab focus, inline values and Quick source folding with Sources. DeveloperSources.WindowsTests.cs checks the live editor and inline-values menu. DeveloperShortcutBindingsTests.cs verifies persisted choices. Auto-reveal, anonymous-script search, scrolling past the end and folding in the full editor remain."
     ],
     "Sources/DevToolsFull/SourceCarets.swift": [
       "Partial",

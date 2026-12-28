@@ -486,6 +486,37 @@ internal sealed partial class InspectorView
         };
     }
 
+    private static readonly (string Title, string Text)[] SourceIndentations =
+        [("2 spaces", "  "), ("4 spaces", "    "), ("8 spaces", "        "), ("Tab character", "\t")];
+    private bool detectSourceIndentation = true;
+    private int sourceIndentation = 1;
+
+    private void SetSourceTabFocus(bool value)
+    {
+        copyEditor.AcceptsTab = !value;
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorSourceTabMovesFocus = value);
+    }
+
+    private void SetDetectSourceIndentation(bool value)
+    {
+        detectSourceIndentation = value;
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorDetectSourceIndentation = value);
+    }
+
+    private void SetSourceIndentation(int index)
+    {
+        sourceIndentation = index;
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorSourceIndentation = SourceIndentations[index].Text);
+    }
+
+    private void ApplySourceEditingPreferences(Preferences prefs)
+    {
+        copyEditor.AcceptsTab = !prefs.InspectorSourceTabMovesFocus;
+        detectSourceIndentation = prefs.InspectorDetectSourceIndentation;
+        var index = Array.FindIndex(SourceIndentations, item => item.Text == prefs.InspectorSourceIndentation);
+        sourceIndentation = index < 0 ? 1 : index;
+    }
+
     private readonly HashSet<int> extraCarets = [];
     private bool insertingAtCarets;
 
@@ -499,19 +530,22 @@ internal sealed partial class InspectorView
         var detect = new MenuItem { Header = "Detect indentation", IsCheckable = true, IsChecked = true };
         var tabFocus = new MenuItem { Header = "Tab moves focus", IsCheckable = true };
         var indentation = new MenuItem { Header = "Default indentation" };
-        var fallback = "    ";
-        foreach (var unit in new[] { "  ", "    ", "        ", "\t" })
+        for (var index = 0; index < SourceIndentations.Length; index++)
         {
-            var choice = new MenuItem { Header = unit == "\t" ? "Tab character" : $"{unit.Length} spaces",
-                IsCheckable = true, IsChecked = unit == fallback };
-            choice.Click += (_, _) =>
-            {
-                fallback = unit;
-                foreach (MenuItem item in indentation.Items) item.IsChecked = item == choice;
-            };
+            var choiceIndex = index;
+            var choice = new MenuItem { Header = SourceIndentations[index].Title, IsCheckable = true };
+            choice.Click += (_, _) => SetSourceIndentation(choiceIndex);
             indentation.Items.Add(choice);
         }
-        tabFocus.Click += (_, _) => copyEditor.AcceptsTab = !tabFocus.IsChecked;
+        menu.Opened += (_, _) =>
+        {
+            detect.IsChecked = detectSourceIndentation;
+            tabFocus.IsChecked = !copyEditor.AcceptsTab;
+            for (var index = 0; index < indentation.Items.Count; index++)
+                ((MenuItem)indentation.Items[index]).IsChecked = index == sourceIndentation;
+        };
+        detect.Click += (_, _) => SetDetectSourceIndentation(detect.IsChecked);
+        tabFocus.Click += (_, _) => SetSourceTabFocus(tabFocus.IsChecked);
         menu.Items.Add(comment);
         menu.Items.Add(detect);
         menu.Items.Add(indentation);
@@ -560,7 +594,8 @@ internal sealed partial class InspectorView
             {
                 args.Handled = true;
                 var text = copyEditor.Text;
-                var unit = detect.IsChecked ? DeveloperSourcesFormatting.Indentation(text, fallback) : fallback;
+                var fallback = SourceIndentations[sourceIndentation].Text;
+                var unit = detectSourceIndentation ? DeveloperSourcesFormatting.Indentation(text, fallback) : fallback;
                 var column = copyEditor.CaretIndex - (text.AsSpan(0, copyEditor.CaretIndex).LastIndexOf('\n') + 1);
                 InsertAtSourceCarets(unit == "\t" ? unit : unit[(column % unit.Length)..]);
             }

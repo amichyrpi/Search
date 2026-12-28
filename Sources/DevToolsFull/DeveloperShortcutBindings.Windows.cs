@@ -156,24 +156,6 @@ internal sealed partial class InspectorView
         };
     }
 
-    private StackPanel BuildInspectorPreferences()
-    {
-        var numberKeys = Design.Tick("Enable " + NumberKeysLabel, NumberKeysSwitchPanels);
-        AutomationProperties.SetAutomationId(numberKeys, "WebInspectorNumberKeysSwitchPanels");
-        numberKeys.IsVisibleChanged += (_, _) =>
-        {
-            if (numberKeys.IsVisible) numberKeys.IsChecked = NumberKeysSwitchPanels;
-        };
-        numberKeys.Click += (_, _) => SetPanelNumberKeys(numberKeys.IsChecked == true);
-        var flame = FlameChartPreferences();
-        flame.Margin = new Thickness(0, 14, 0, 0);
-        return new StackPanel
-        {
-            Margin = new Thickness(10, 4, 10, 8),
-            Children = { Design.Text("Global", "Ink", 15), numberKeys, flame }
-        };
-    }
-
     private void SetPanelNumberKeys(bool enabled)
     {
         if (Target.Tab.Private) temporaryNumberKeys = enabled;

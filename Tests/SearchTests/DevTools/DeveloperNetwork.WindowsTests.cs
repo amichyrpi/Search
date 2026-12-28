@@ -41,8 +41,12 @@ internal static partial class SmokeTest
             var details = Element<TextBox>(inspector, "WebInspectorNetworkDetails");
 
             var recording = Element<Button>(inspector, "WebInspectorNetworkRecord");
-            Check(inspector.TryInspectorKey(Key.E, ModifierKeys.Control) &&
-                AutomationProperties.GetName(recording) == "Record network log", "Ctrl+E stops network capture.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "F1 opens DevTools settings from Network.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "RecordNetwork", false);
+            Check(AutomationProperties.GetName(recording) == "Record network log",
+                "The shared record preference updates the Network toolbar.");
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Closing Preferences returns to Network.");
             await page.Execute("fetch('/developer-unrecorded').then(() => window.recordTestDone = true); void 0;");
             for (var n = 0; n < 100 && await page.Execute("window.recordTestDone") != "true"; n++)
                 await Task.Delay(20, token);
@@ -352,6 +356,38 @@ internal static partial class SmokeTest
             Check(list.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-frame"),
                 "Expanding the subframe restores its document request.");
             ToggleOption("Group by frame", false);
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Network settings reopen in the same inspector.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "PreserveNetwork", true);
+            SetInspectorPreference(inspector, "PreserveConsole", true);
+            var formatter = SetInspectorPreference(inspector, "CustomFormatters", true);
+            await Until(() => formatter.IsEnabled && formatter.IsChecked == true,
+                "The Console formatter preference did not reach WebView2.");
+            await page.Execute("""
+                window.devtoolsFormatters = [{
+                    header: value => value?.formatFixture ? ['span', {}, 'fixture-custom-header'] : null,
+                    hasBody: () => false
+                }];
+                console.log({formatFixture: true});
+                """);
+            await Until(() => console.Items.Contains("[log] fixture-custom-header"),
+                "Enabling the setting did not show the page's inert custom header.");
+            SetInspectorPreference(inspector, "CustomFormatters", false);
+            await Until(() => formatter.IsEnabled && formatter.IsChecked == false,
+                "The Console formatter toggle did not restore ordinary previews.");
+            SetInspectorPreference(inspector, "TypeColors", false);
+            Check(!overview.ColorByType, "Color coding updates the same Network overview.");
+            SetInspectorPreference(inspector, "TypeColors", true);
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Closing Preferences returns to the current panel.");
+            await page.Execute("console.log('fixture-preserve-across-navigation')");
+            await Until(() => console.Items.Contains("[log] fixture-preserve-across-navigation"), "Console did not capture the preservation fixture.");
+            window.Navigate(origin + "/developer-preserve-target");
+            await WaitFor(page, "/developer-preserve-target", token);
+            await Until(() => list.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-preserve-target"),
+                "Network did not capture the new document with Preserve log enabled.");
+            Check(list.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-next-document") &&
+                console.Items.Contains("[log] fixture-preserve-across-navigation"),
+                "The two preserve preferences retain Console messages and Network requests across navigation.");
 
             void ToggleOption(string name, bool enabled)
             {
@@ -421,6 +457,35 @@ internal static partial class SmokeTest
             reopened.ShowTool(InspectorTool.Network);
             Check(Element<ListView>(reopened, "WebInspectorNetworkRequests").Items.Count == 0,
                 "Reopening starts with an empty private Network log.");
+            var reopenedList = Element<ListView>(reopened, "WebInspectorNetworkRequests");
+            var reopenedQuery = Element<TextBox>(reopened, "WebInspectorNetworkFilter");
+            await secretPage.Execute("fetch('/developer-fresh-cache').then(r=>r.text()).then(()=>window.cacheWarmed=true); void 0");
+            await Until(() => reopenedList.Items.Cast<object>().Any(row => NetworkCell(row, "Name") == "developer-fresh-cache"),
+                "The cacheable fixture did not load.");
+            for (var i = 0; i < 100 && await secretPage.Execute("window.cacheWarmed") != "true"; i++)
+                await Task.Delay(20, token);
+            Check(await secretPage.Execute("window.cacheWarmed") == "true", "The cacheable response completed.");
+            Check(reopened.TryInspectorKey(Key.F1, ModifierKeys.None), "F1 opens cache preferences.");
+            await ShowInspectorPreferences(reopened, window, token);
+            var disableCache = SetInspectorPreference(reopened, "DisableCache", true);
+            await Until(() => disableCache.IsEnabled && disableCache.IsChecked == true,
+                "The controller did not disable caching.");
+            Check(reopened.TryInspectorKey(Key.Escape, ModifierKeys.None), "Closing Preferences keeps DevTools open.");
+            await secretPage.Execute("fetch('/developer-fresh-cache').then(r=>r.text()); void 0");
+            reopenedQuery.Text = "developer-fresh-cache -is:from-cache -is:running";
+            await Until(() => reopenedList.Items.Count == 2, "Disabling cache bypasses the existing cached response.");
+            Check(window.CloseWebInspector(), "Close DevTools with the cache preference enabled.");
+            var afterCache = Dock(secretPage, InspectorTool.Network);
+            var afterCacheQuery = Element<TextBox>(afterCache, "WebInspectorNetworkFilter");
+            var afterCacheList = Element<ListView>(afterCache, "WebInspectorNetworkRequests");
+            await secretPage.Execute("""
+                (async () => {
+                    for (let attempt = 0; attempt < 2; attempt++)
+                        await (await fetch('/developer-fresh-cache')).text();
+                })(); void 0;
+                """);
+            afterCacheQuery.Text = "developer-fresh-cache is:from-cache";
+            await Until(() => afterCacheList.Items.Count > 0, "Closing DevTools restores caching on the page.");
 
             InspectorView Dock(TabPage target, InspectorTool tool)
             {

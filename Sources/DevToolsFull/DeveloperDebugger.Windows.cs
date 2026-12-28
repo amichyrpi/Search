@@ -153,13 +153,9 @@ internal sealed partial class InspectorView
         preserve.Click += (_, _) => preserveConsole = preserve.IsChecked;
         customFormatters.Click += async (_, _) =>
         {
-            customFormatters.IsEnabled = false;
-            if (!await SetCustomFormatters(customFormatters.IsChecked))
-            {
-                customFormatters.IsChecked = !customFormatters.IsChecked;
-                if (!dead) AddMessage("Custom formatters unavailable.");
-            }
-            customFormatters.IsEnabled = true;
+            var enabled = customFormatters.IsChecked;
+            customFormatters.IsChecked = !enabled;
+            await ChangeCustomFormatters(enabled);
         };
         var definition = new MenuItem { Header = "Show function definition", ToolTip = "Starts the debugger for this inspector" };
         definition.Click += (_, _) =>
@@ -221,15 +217,21 @@ internal sealed partial class InspectorView
         return data;
     }
 
-    private async Task<bool> SetCustomFormatters(bool enabled)
+    private async Task ChangeCustomFormatters(bool enabled, bool remember = true)
     {
-        if (inspectedCore is not { } core || enabled && !Target.CanUseInspector) return false;
+        if (dead || !customFormatters.IsEnabled || customFormatters.IsChecked == enabled ||
+            inspectedCore is not { } core || enabled && !Target.CanUseInspector) return;
+        customFormatters.IsEnabled = false;
         try
         {
-            await InspectorProtocol.Call(core, "Runtime.setCustomObjectFormatterEnabled", new { enabled });
-            return true;
+            var applied = await Target.ApplyInspectorProtocolSetting(this, core,
+                "Runtime.setCustomObjectFormatterEnabled", new { enabled });
+            if (dead) return;
+            if (!applied) { AddMessage("Custom formatters unavailable."); return; }
+            customFormatters.IsChecked = enabled;
+            if (remember) Target.RememberInspectorPresentation(prefs => prefs.InspectorCustomFormatters = enabled);
         }
-        catch (Exception error) when (InspectorProtocol.Unavailable(error)) { return false; }
+        finally { customFormatters.IsEnabled = true; }
     }
 
     private async Task RevealFunction(string objectId)
@@ -393,10 +395,24 @@ internal sealed partial class InspectorView
             if (value == null) args.Handled = true;
             else sourceText.ToolTip = value;
         };
-        var show = new MenuItem { Header = "Display variable values inline while debugging", IsCheckable = true, IsChecked = true };
-        show.Click += (_, _) => { inlineValues = show.IsChecked; sourceValues.InvalidateVisual(); };
-        sourceTree.ContextMenu!.Items.Add(show);
+        var show = new MenuItem { Header = "Display variable values inline while debugging", IsCheckable = true };
+        show.Click += (_, _) => ChangeInlineValues(show.IsChecked);
+        sourceTree.ContextMenu!.Opened += (_, _) => show.IsChecked = inlineValues;
+        sourceTree.ContextMenu.Items.Add(show);
         return new Grid { Children = { sourceText, sourceValues } };
+    }
+
+    private void ChangeInlineValues(bool value)
+    {
+        ApplyInlineValues(value);
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorInlineValues = value);
+    }
+
+    private void ApplyInlineValues(bool value)
+    {
+        if (inlineValues == value) return;
+        inlineValues = value;
+        sourceValues.InvalidateVisual();
     }
 
     internal string? SourceValueAt(int offset)
@@ -732,8 +748,11 @@ internal sealed partial class InspectorView
 
     private void CloseDebugger()
     {
-        if (customFormatters.IsChecked || !customFormatters.IsEnabled) _ = SetCustomFormatters(false);
-        if (debuggerActivation is null || inspectedCore is not { } core) return;
+        if (inspectedCore is not { } core) return;
+        if (customFormatters.IsChecked || !customFormatters.IsEnabled)
+            _ = Target.ApplyInspectorProtocolSetting(this, core, "Runtime.setCustomObjectFormatterEnabled",
+                new { enabled = false }, closing: true);
+        if (debuggerActivation is null) return;
         // Queue teardown immediately, before the tab can reopen its inspector.
         if (debugger.PauseReason is not null) _ = Stop(core, "Debugger.resume");
         _ = Stop(core, "Debugger.disable");

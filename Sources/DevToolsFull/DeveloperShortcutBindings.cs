@@ -10,6 +10,30 @@ public sealed partial class Preferences
 
     [JsonPropertyName("developerTools.numberKeysSwitchPanels")]
     public bool InspectorNumberKeysSwitchPanels { get; set; }
+
+    [JsonPropertyName("developerTools.elements.showComments")]
+    public bool InspectorShowComments { get; set; } = true;
+
+    [JsonPropertyName("DeveloperSourcesInlineValues")]
+    public bool InspectorInlineValues { get; set; } = true;
+
+    [JsonPropertyName("DeveloperSourcesCodeFolding")]
+    public bool InspectorFoldQuickSource { get; set; }
+
+    [JsonPropertyName("DeveloperSourcesDetectIndentation")]
+    public bool InspectorDetectSourceIndentation { get; set; } = true;
+
+    [JsonPropertyName("DeveloperSourcesTabMovesFocus")]
+    public bool InspectorSourceTabMovesFocus { get; set; }
+
+    [JsonPropertyName("DeveloperSourcesDefaultIndentation")]
+    public string InspectorSourceIndentation { get; set; } = "    ";
+
+    [JsonPropertyName("developerTools.network.colorCodeResourceTypes")]
+    public bool InspectorNetworkTypeColors { get; set; } = true;
+
+    [JsonPropertyName("developerTools.console.customFormatters")]
+    public bool InspectorCustomFormatters { get; set; }
 }
 
 public enum DeveloperShortcutPreset { DevTools, VisualStudioCode }

@@ -276,7 +276,7 @@ internal sealed partial class InspectorView
             if (!message.TryGetProperty("frame", out var frame) || frame.TryGetProperty("parentId", out _) ||
                 !frame.TryGetProperty("loaderId", out var id) || id.GetString() is not { Length: > 0 } loader) return;
             // The new document request can arrive before this commit event.
-            networkLog.KeepDocument(loader);
+            if (!preserveNetwork) networkLog.KeepDocument(loader);
             ResetNetworkRange();
             RenderNetwork();
         });
@@ -320,7 +320,12 @@ internal sealed partial class InspectorView
     private async Task EnableConsole()
     {
         if (inspectedCore is not { } core) return;
-        try { await InspectorProtocol.Call(core, "Runtime.enable"); }
+        try
+        {
+            await InspectorProtocol.Call(core, "Runtime.enable");
+            if (inspectorOwner.Prefs.InspectorCustomFormatters)
+                await ChangeCustomFormatters(true, remember: false);
+        }
         catch (Exception error) when (InspectorProtocol.Unavailable(error))
         {
             if (!dead) AddMessage("Console messages are unavailable for this page.");
@@ -351,6 +356,7 @@ internal sealed partial class InspectorView
         ClosePerformance();
         CancelPick();
         CloseDebugger();
+        ReleaseNetworkCache();
         dead = true;
         areaCapture?.Cancel();
         screenshotStop.Cancel();

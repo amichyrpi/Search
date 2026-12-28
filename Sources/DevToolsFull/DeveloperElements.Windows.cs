@@ -274,6 +274,22 @@ internal sealed partial class InspectorView
     private string[] inspectionLines = [];
     private int inspectionRevision;
     private bool showComments = true;
+    private readonly CheckBox showCommentsButton = Design.Tick("Show HTML comments", true);
+
+    private void ChangeShowComments(bool value)
+    {
+        ApplyShowComments(value);
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorShowComments = value);
+    }
+
+    private void ApplyShowComments(bool value)
+    {
+        showCommentsButton.IsChecked = value;
+        if (showComments == value) return;
+        showComments = value;
+        foreach (var row in LoadedNodes(elements))
+            if (row.Tag is InspectorNode node) SetCommentVisibility(row, node);
+    }
     private Button applySheet = null!;
     private AdoptedSheet? activeSheet;
     private string elementMarkup = "";
@@ -357,19 +373,13 @@ internal sealed partial class InspectorView
         split.RowDefinitions.Add(new RowDefinition());
         split.RowDefinitions.Add(new RowDefinition());
         var treePane = new DockPanel();
-        var comments = new CheckBox { Content = "Show HTML comments", IsChecked = true, Margin = new Thickness(5, 2, 5, 2) };
-        AutomationProperties.SetAutomationId(comments, "WebInspectorShowComments");
-        Design.Use(comments, Control.ForegroundProperty, "Ink");
-        comments.Click += (_, _) =>
-        {
-            showComments = comments.IsChecked == true;
-            foreach (var row in LoadedNodes(elements))
-                if (row.Tag is InspectorNode node) SetCommentVisibility(row, node);
-        };
+        showCommentsButton.Margin = new Thickness(5, 2, 5, 2);
+        AutomationProperties.SetAutomationId(showCommentsButton, "WebInspectorShowComments");
+        showCommentsButton.Click += (_, _) => ChangeShowComments(showCommentsButton.IsChecked == true);
         var scroll = Design.Button("Scroll into view", "Scroll selected node into view", () => _ = ScrollSelectedNode());
         AutomationProperties.SetAutomationId(scroll, "WebInspectorScrollToNode");
         var treeTools = new WrapPanel();
-        treeTools.Children.Add(comments);
+        treeTools.Children.Add(showCommentsButton);
         treeTools.Children.Add(scroll);
         DockPanel.SetDock(treeTools, Dock.Top);
         treePane.Children.Add(treeTools);

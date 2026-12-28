@@ -167,6 +167,15 @@ internal static partial class SmokeTest
         comments.IsChecked = true;
         comments.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
         Check(comment.Visibility == Visibility.Visible && comment.Header != null, "The comment label is restored.");
+        Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "F1 opens DevTools settings from Elements.");
+        await ShowInspectorPreferences(inspector, (BrowserWindow)Window.GetWindow(inspector), token);
+        SetInspectorPreference(inspector, "ShowComments", false);
+        Check(comments.IsChecked == false && comment.Visibility == Visibility.Collapsed,
+            "The shared preference hides comments and updates the Elements control.");
+        SetInspectorPreference(inspector, "ShowComments", true);
+        Check(comments.IsChecked == true && comment.Visibility == Visibility.Visible,
+            "The shared preference restores comments.");
+        Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Closing Preferences returns to Elements.");
         mode.SelectedItem = "Event listeners";
         await Until(() => details.Text.Contains("inspect-local [capture, once]") && details.Text.Contains("localHandler") &&
             !details.Text.Contains("inspect-global"),

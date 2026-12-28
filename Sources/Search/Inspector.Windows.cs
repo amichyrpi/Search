@@ -835,6 +835,7 @@ internal sealed partial class InspectorView : Border
 
     internal void Paint(Preferences prefs)
     {
+        RefreshInspectorPresentation(prefs);
         var chrome = prefs.InspectorChrome;
         var look = prefs.InspectorTheme == Look.System ? prefs.Look : prefs.InspectorTheme;
         var display = Design.IsDark(look) ? Look.Dark : Look.Light;
