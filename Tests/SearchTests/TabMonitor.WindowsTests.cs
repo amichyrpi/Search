@@ -87,8 +87,9 @@ internal static partial class SmokeTest
                 Drag(torn, moving, route =>
                 {
                     route.Over(source, before);
-                    Check(BrowserWindow.DragInsertionOn(row) == false,
-                        "A returning drag maps to the first half of the source row in physical coordinates.");
+                    var insertion = BrowserWindow.DragInsertionOn(row);
+                    Check(insertion == false,
+                        $"A returning drag maps to the first half of the source row in physical coordinates (marker={insertion}, point={before}, row={row.PointToScreen(new Point())} {row.ActualWidth}x{row.ActualHeight}).");
                     route.Release();
                 });
                 await Idle(source, token);

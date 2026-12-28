@@ -262,7 +262,7 @@
     ],
     "Sources/Search/Privacy.swift": [
       "Partial",
-      "Tracking.Windows.cs, CaptivePortal.Windows.cs and ConsumerPrivacy.WindowsTests.cs cover click IDs, GPC and captive networks. Apple feed updates and immediate shared worker startup remain gaps."
+      "Tracking.Windows.cs, CaptivePortal.Windows.cs and ConsumerPrivacy.WindowsTests.cs cover click IDs, GPC and captive networks. The GPC tests verify shared worker startup with the signal available on the first script. Apple's changing WebPrivacy list for click IDs remains unavailable."
     ],
     "Sources/Search/Find.swift": [
       "Verified",
@@ -1646,7 +1646,7 @@
     ],
     "Sources/Search/Pinless.swift": [
       "Partial",
-      "PinlessWindowTests.cs and TabDrag.WindowsTests.cs check per-window pins, restore, live transfer and reattachment. TabMonitor.WindowsTests.cs exercises four live round trips with drafts and history across three 96 DPI displays in both layouts and verifies placement at simulated 125, 150 and 200 percent. Physical mixed-DPI transitions remain untested."
+      "PinlessWindowTests.cs and TabDrag.WindowsTests.cs check per-window pins, restore, live transfer and reattachment. TabMonitor.WindowsTests.cs exercises four routed drag round trips with drafts and history across three 96 DPI displays in both layouts and verifies placement at simulated 125, 150 and 200 percent. Native pointer drags across physically mixed-DPI displays remain untested."
     ],
     "Sources/Search/EmailTypo.swift": [
       "Partial",
@@ -4483,8 +4483,8 @@
       "ConsumerPrivacy.WindowsTests.cs checks 27 Windows click-ID rules, signed links, escaping and fragments, real settings toggles, deferred and site-opened tabs, and the website panel preference snapshot until reopening. Apple's live WebPrivacy list is unavailable. ClickIDsTests.cs checks migration of existing StripTracking values to privacy.clickIDs."
     ],
     "privacy.gpc": [
-      "Partial",
-      "ConsumerPrivacy.WindowsTests.cs checks headers and scripts in pages, frames and workers. Loopback tests reproduced shared module workers starting before the signal was available, even after waiting for DevTools attachment setup."
+      "Verified",
+      "ConsumerPrivacy.WindowsTests.cs changes the visible Privacy switch, then checks the first request and script, existing loads, redirects, frames, website panels, private tabs and downloads. Three isolated x64 runs also verified initial and live navigator values and request headers for dedicated, classic shared, module shared and service workers with GPC on and off."
     ],
     "privacy.forget": [
       "Verified",
@@ -5418,7 +5418,7 @@
     ],
     "Signed Windows update distribution": [
       "Partial",
-      "Installed packages can use Microsoft Store or App Installer support. Unit tests use fake providers. Portable ZIPs lack a signed update feed and no live signed upgrade was exercised."
+      "GitHubUpdatesTests.cs verifies beta selection, exact asset URL, installer size and SHA-256, staging, and the explicit Run installer action. Windows CI verifies both packaged payloads and an isolated x64 install and uninstall. A live signed upgrade, restart and failed-upgrade rollback remain unverified."
     ],
     "Clipboard, sharing and quick-window workflows": [
       "Partial",

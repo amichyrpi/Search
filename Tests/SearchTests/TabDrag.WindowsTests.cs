@@ -780,10 +780,9 @@ internal sealed partial class BrowserWindow
     internal void ReplayTabDrag(Button button, Tab tab, Func<System.Drawing.Point> pointer,
         Func<BrowserWindow?> target, Func<Button, DataObject, DragDropEffects> drag)
     {
-        // The general suite shares a desktop with unrelated windows. Replay the
-        // same target as WPF received. The dedicated drag run on a private
-        // desktop also checks the OS window hit test at the actual coordinates.
-        var useDesktop = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG") == "1";
+        // A routed OLE replay does not move the system cursor. Only native mouse
+        // tests can resolve the actual drop target through the window hit test.
+        var useDesktop = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG_NATIVE") == "1";
         DragTab(button, tab, pointer, drag, useDesktop ? WindowAtTabDrop : _ => target());
     }
 }
