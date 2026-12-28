@@ -72,9 +72,13 @@ internal static partial class SmokeTest
                 globalThis.detachedTypingEditor = document.getElementById('editor');
                 detachedTypingEditor.remove();
                 document.body.insertAdjacentHTML('beforeend', '<textarea id="dynamic"></textarea>');
+                document.body.insertAdjacentHTML('beforeend', '<div id="lateShadow"></div>');
+                document.getElementById('lateShadow').attachShadow({mode: 'open'}).innerHTML = '<textarea></textarea>';
+                globalThis.lateShadowArea = () => document.getElementById('lateShadow').shadowRoot.querySelector('textarea');
+                lateShadowArea().focus();
                 """);
-            await WaitForDocumentCheck(page, "typingHint('dynamic') === 'off' && !detachedTypingEditor.hasAttribute('autocorrect')",
-                "New fields get the preference and detached fields recover their original hint.", token);
+            await WaitForDocumentCheck(page, "typingHint('dynamic') === 'off' && lateShadowArea().autocorrect === false && !detachedTypingEditor.hasAttribute('autocorrect')",
+                "New fields and a dynamically attached shadow editor get the preference. Detached fields recover their original hint.", token);
 
             await SetAutocorrect(true);
             await WaitForDocumentCheck(page, """

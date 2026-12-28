@@ -372,6 +372,12 @@ internal static partial class SmokeTest
             secretPreset.SelectedIndex = 1;
             Check(secretPreset.IsVisible && ReferenceEquals(prefs.InspectorShortcuts, publicKeys),
                 "A private inspector keeps shortcut edits out of shared preferences.");
+            var wheelMode = await OpenFlameChartPreferences(secretInspector, window, token);
+            var priorWheelMode = wheelMode.SelectedIndex;
+            var savedWheelMode = prefs.InspectorFlameChartNavigation;
+            wheelMode.SelectedIndex = 1 - priorWheelMode;
+            Check(prefs.InspectorFlameChartNavigation == savedWheelMode,
+                "A private inspector's wheel mode stays out of shared preferences.");
             secretInspector.TryInspectorKey(Key.Escape, ModifierKeys.None);
             secretInspector.TryInspectorKey(Key.F1, ModifierKeys.None);
             Check(Element<TextBox>(secretInspector, "WebInspectorQuickInput").Text == ">",
@@ -405,6 +411,9 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(Element<ComboBox>(reopened, "WebInspectorShortcutPreset").SelectedIndex == 0,
                 "Closing the private inspector drops its temporary shortcut preset.");
+            var reopenedWheelMode = await OpenFlameChartPreferences(reopened, window, token);
+            Check(reopenedWheelMode.SelectedIndex == priorWheelMode,
+                "Reopening an inspector on the private page loads the saved wheel mode.");
             reopened.TryInspectorKey(Key.Escape, ModifierKeys.None);
             var reopenedPrompt = Element<TextBox>(reopened, "WebInspectorPrompt");
             KeyDown(reopenedPrompt, Key.Up);

@@ -15,6 +15,25 @@ public sealed partial class Preferences
     public bool InspectorDimThirdParties { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName("developerTools.performance.sidebar")]
     public bool InspectorPerformanceSidebar { get; set; } = true;
+
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.performance.flameChartNavigation")]
+    public string InspectorFlameChartNavigation { get; set; } = "modern";
+}
+
+internal static class DeveloperFlameChartNavigation
+{
+    internal static (double Zoom, double Pan, double Scroll) Move(bool classic, double across, double up,
+        bool control, bool shift)
+    {
+        if (control) return (up, 0, 0);
+        return (classic, shift) switch
+        {
+            (false, true) when across == 0 => (0, up, 0),
+            (false, _) => (0, across, up),
+            (true, true) => (0, 0, up == 0 ? across : up),
+            _ => (up, across, 0)
+        };
+    }
 }
 
 public sealed record DeveloperPerformanceEvent(string Type, string Title, double Start, double Duration,

@@ -199,6 +199,19 @@ public sealed class DeveloperPerformanceTests
     }
 
     [Fact]
+    public void FlameChartWheelModesRouteBothAxesAndKeepControlZoom()
+    {
+        Assert.Equal((0, 0, -30), DeveloperFlameChartNavigation.Move(false, 0, -30, false, false));
+        Assert.Equal((0, -30, 0), DeveloperFlameChartNavigation.Move(false, 0, -30, false, true));
+        Assert.Equal((0, 12, 8), DeveloperFlameChartNavigation.Move(false, 12, 8, false, false));
+        Assert.Equal((-30, 12, 0), DeveloperFlameChartNavigation.Move(true, 12, -30, false, false));
+        Assert.Equal((0, 0, -30), DeveloperFlameChartNavigation.Move(true, 0, -30, false, true));
+        Assert.Equal((0, 0, 12), DeveloperFlameChartNavigation.Move(true, 12, 0, false, true));
+        Assert.Equal((-30, 0, 0), DeveloperFlameChartNavigation.Move(true, 12, -30, true, true));
+        Assert.Equal((-30, 0, 0), DeveloperFlameChartNavigation.Move(false, 12, -30, true, false));
+    }
+
+    [Fact]
     public void FlameHidesMergeIntoTheNearestVisibleCallerAndResetWithinOneBranch()
     {
         var trace = new DeveloperPerformanceProfile([

@@ -3406,7 +3406,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSettingsView.swift": [
       "Partial",
-      "DeveloperShortcutBindings.Windows.cs supports live shortcut capture, presets, conflict handling and reset. Inspector.Windows.cs exposes docking, theme and contrast. Native Windows text and toggle styles differ."
+      "DeveloperShortcutBindings.Windows.cs supports live shortcut capture, presets, conflict handling and reset. Its Preferences section offers the two flame chart wheel modes. Inspector.Windows.cs exposes docking, theme and contrast. The remaining preference sections and underlying controls need separate coverage."
     ],
     "Sources/DevToolsFull/DeveloperControls.swift": [
       "Partial",
@@ -3925,8 +3925,8 @@
       "ExtensionNativeAccess calls chrome.permissions.remove on an optional <all_urls> declaration. The native runtime also dropped the required loopback wildcard while retaining the content-script path. ExtensionSiteAccess warns in review and Settings. No all-sites grant was requested."
     ],
     "Sources/DevToolsFull/DeveloperFlameChartNavigation.swift": [
-      "Partial",
-      "DeveloperPerformanceExtras.Windows.cs anchors Ctrl+wheel zoom under the pointer and pans with Shift+wheel, updating the visible range and breadcrumbs. No Classic preference."
+      "Verified",
+      "DevTools Preferences offers Modern and Classic wheel behavior. DeveloperPerformanceTests.cs checks both axes and modifier precedence. Inspector.WindowsTests.cs checks row scrolling, pointer-anchored zoom and native horizontal panning. DeveloperNetwork.WindowsTests.cs verifies that a private inspector's mode is temporary."
     ],
     "Sources/DevToolsFull/DeveloperLiveMetrics.swift": [
       "Partial",
@@ -4140,7 +4140,7 @@
     ],
     "general.default": [
       "Partial",
-      "BrowserRegistrationTests.cs verifies HTTP, HTTPS and HTML capabilities and rejects invalid protocol arguments. The real Windows Default Apps flow remains unverified. WebmailRoutingTests.cs uses intercepted launches to check registration order, the Settings destination, cancellation and refreshed selection for the running copy."
+      "BrowserRegistrationTests.cs verifies HTTP, HTTPS and HTML capabilities and rejects invalid protocol arguments. WebmailRoutingTests.cs checks the rendered General status against live HTTP and HTTPS assignments from the shell. Fixtures exercise opening Default Apps, cancellation and refreshing the selection. Selection in the real Windows UI remains unverified."
     ],
     "mail.webmail": [
       "Verified",
@@ -4912,7 +4912,7 @@
     ],
     "mail.default": [
       "Partial",
-      "DefaultBrowser.cs registers per-user mailto capabilities on request. BrowserRegistrationTests.cs verifies the handler commands and WebmailRoutingTests.cs checks the picker fallback. Actual Default Apps selection is untested. WebmailRoutingTests.cs uses intercepted launches to check registration order, the Settings destination, cancellation and refreshed selection for the running copy."
+      "DefaultBrowser.cs registers per-user mailto capabilities on request. WebmailRoutingTests.cs checks the rendered General status against the current mailto assignment and friendly name from the Windows shell. Fixtures exercise registration, the picker fallback, cancellation and refreshed selection. Selection in the real Windows UI remains unverified."
     ],
     "find.center": [
       "Verified",
@@ -5168,7 +5168,7 @@
     ],
     "pages.120": [
       "Partial",
-      "Never, On power and Always apply to tabs and side panels. Tests exercise a simulated high-refresh display and power changes. Physical 120 Hz output remains unverified."
+      "Never, On power and Always apply to tabs and side panels. The Windows Settings smoke exercises all three policies on simulated battery and mains power and changes between 120 Hz and 60 Hz. Physical 120 Hz output remains unverified."
     ],
     "tabs.outPinless": [
       "Verified",
@@ -5224,7 +5224,7 @@
     ],
     "autocorrect": [
       "Partial",
-      "TypingTests.cs and Typing.WindowsTests.cs check the menu, Settings, restart, page and frame preferences and trusted WebView2 keyboard input. Physical correction behavior still depends on Windows."
+      "TypingTests.cs and Typing.WindowsTests.cs check Settings and restart, trusted WebView2 keyboard input, frames, editor detachment, and a focused editor in a late-attached shadow root. Physical correction behavior still depends on Windows."
     ],
     "inlinePredictions": [
       "Partial",

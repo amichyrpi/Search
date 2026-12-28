@@ -380,6 +380,7 @@ internal static partial class SmokeTest
             Check(preset.SelectedIndex == 0 && prefs.InspectorShortcuts == null, "Restore default shortcuts resets the preset.");
             DockKey(Key.Escape);
             await Until(() => !preset.IsVisible && window.InspectorOwnsKeyboard, "The dock did not return to the console.");
+            await ExerciseFlameChartWheel(app, inspector, window, token);
             Check(window.RunShortcut(Key.F, ModifierKeys.Control) &&
                 Element<TextBox>("WebInspectorFilter")?.IsKeyboardFocusWithin == true,
                 "Find stays inside the focused inspector.");
@@ -595,4 +596,70 @@ internal static partial class SmokeTest
                 prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts, prefs.InspectorToolOrder) = saved;
         }
     }
+    private static async Task<ComboBox> OpenFlameChartPreferences(InspectorView inspector, BrowserWindow window,
+        CancellationToken token)
+    {
+        var preferences = VisualChildren(inspector).OfType<Button>().Single(button =>
+            AutomationProperties.GetName(button) == "DevTools preferences");
+        preferences.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Idle(window, token);
+        return VisualChildren(inspector).OfType<ComboBox>().Single(box =>
+            AutomationProperties.GetAutomationId(box) == "WebInspectorFlameChartNavigation");
+    }
+
+    private static async Task ExerciseFlameChartWheel(App app, InspectorView inspector, BrowserWindow window,
+        CancellationToken token)
+    {
+        var saved = app.Prefs.InspectorFlameChartNavigation;
+        var path = Path.Combine(app.DataPath, "performance-wheel-fixture.json");
+        try
+        {
+            app.Prefs.InspectorFlameChartNavigation = "modern";
+            var calls = Enumerable.Range(0, 28).Select(depth =>
+                new DeveloperPerformanceEvent("JavaScriptFrame", $"frame {depth}", depth, 200 - depth * 2, Depth: depth));
+            var recording = new DeveloperPerformanceProfile(calls, 200, "Wheel navigation");
+            File.WriteAllBytes(path, DeveloperPerformanceTrace.Export(recording));
+            inspector.ShowTool(InspectorTool.Performance);
+            Check(await inspector.TransferPerformance(true, path), "The deep timeline fixture loads.");
+            await Idle(window, token);
+            var chart = VisualChildren(inspector).OfType<DeveloperPerformanceChart>().Single();
+            chart.MaxHeight = 85;
+            await Idle(window, token);
+            var full = AutomationProperties.GetHelpText(chart);
+            Check(inspector.NavigateFlameChart(chart.ActualWidth / 2, 0, -120, ModifierKeys.None) &&
+                chart.RowsOffset > 0 && AutomationProperties.GetHelpText(chart) == full,
+                "Modern scroll moves the call rows while keeping the time range.");
+            Check(inspector.NavigateFlameChart(chart.ActualWidth / 2, 0, 120, ModifierKeys.Control) &&
+                AutomationProperties.GetHelpText(chart) != full, "Control-scroll zooms around the pointer.");
+            var zoomed = AutomationProperties.GetHelpText(chart);
+            var host = (System.Windows.Interop.HwndSource)PresentationSource.FromVisual(chart);
+            var position = chart.PointToScreen(new Point(chart.ActualWidth / 2, chart.ActualHeight / 2));
+            var packed = (nint)((uint)(ushort)(short)position.X | (uint)(ushort)(short)position.Y << 16);
+            SendMessage(host.Handle, 0x020E, 120 << 16, packed);
+            Check(AutomationProperties.GetHelpText(chart) != zoomed, "A native horizontal wheel message pans the time range.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "F1 opens DevTools settings.");
+            var mode = await OpenFlameChartPreferences(inspector, window, token);
+            Check(mode.SelectedIndex == 0, "The default wheel mode is Modern.");
+            mode.SelectedIndex = 1;
+            Check(app.Prefs.InspectorFlameChartNavigation == "classic", "Changing to Classic updates the saved preference.");
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Escape returns to the timeline.");
+            await Idle(window, token);
+            var previous = AutomationProperties.GetHelpText(chart);
+            Check(inspector.NavigateFlameChart(chart.ActualWidth / 2, 0, 120, ModifierKeys.None) &&
+                AutomationProperties.GetHelpText(chart) != previous, "Classic wheel zooms without a modifier.");
+            var offset = chart.RowsOffset;
+            Check(inspector.NavigateFlameChart(chart.ActualWidth / 2, 0, -120, ModifierKeys.Shift) &&
+                chart.RowsOffset > offset, "Classic Shift+wheel scrolls the call rows.");
+            chart.MaxHeight = double.PositiveInfinity;
+        }
+        finally
+        {
+            app.Prefs.InspectorFlameChartNavigation = saved;
+            File.Delete(path);
+            inspector.ShowTool(InspectorTool.Console);
+            inspector.FocusTool();
+            await Idle(window, token);
+        }
+    }
+
 }

@@ -12,6 +12,14 @@ internal sealed partial class BrowserWindow
 
 internal static partial class SmokeTest
 {
+    private static void ShowMailFixture(BrowserWindow owner)
+    {
+        owner.ShowActivated = owner.ShowInTaskbar = false;
+        owner.WindowStartupLocation = WindowStartupLocation.Manual;
+        owner.Left = owner.Top = -30000;
+        owner.Show();
+    }
+
     private static async Task ExerciseWebmail(App app, BrowserWindow window, CancellationToken token)
     {
         if (!app.IsTest) throw new InvalidOperationException("Mail routing tests require a test application.");
@@ -74,6 +82,51 @@ internal static partial class SmokeTest
         }
     }
 
+    private static async Task ExerciseWindowsDefaultStatus(App app, CancellationToken token)
+    {
+        Check(app.IsTest && app.RegistrationForTest == null, "Default status uses an isolated Search profile.");
+        var savedAssociation = app.DefaultAssociationForTest;
+        var saved = (app.Prefs.EmailLinks, app.Prefs.SettingsPage);
+        var queried = new HashSet<string>();
+        var window = app.OpenWindow(new WindowSession(), show: false);
+        try
+        {
+            app.DefaultAssociationForTest = (scheme, field) =>
+            {
+                queried.Add(scheme);
+                return DefaultBrowser.QueryWindowsHandler(scheme, field);
+            };
+            var executable = DefaultBrowser.AssociationString.Executable;
+            var progId = DefaultBrowser.AssociationString.ProgId;
+            bool IsThisCopy(string scheme) => string.Equals(Environment.ProcessPath,
+                DefaultBrowser.QueryWindowsHandler(scheme, executable), StringComparison.OrdinalIgnoreCase);
+            var browser = BrowserRegistration.HandlesWeb(DefaultBrowser.QueryWindowsHandler("http", progId),
+                DefaultBrowser.QueryWindowsHandler("https", progId)) && IsThisCopy("http") && IsThisCopy("https");
+            var mail = IsThisCopy("mailto");
+            var mailApp = DefaultBrowser.QueryWindowsHandler("mailto", DefaultBrowser.AssociationString.FriendlyAppName);
+            app.Prefs.EmailLinks = Webmail.Gmail;
+            ShowMailFixture(window);
+            window.ShowSettingsCategory("General");
+            await Idle(window, token);
+            var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+            bool HasName(string name) => VisualChildren(settings).Any(item => AutomationProperties.GetName(item) == name);
+            Check(queried.SetEquals(["http", "https", "mailto"]), "General queries the live Windows default handlers.");
+            Check(HasName(browser ? "Search is the default browser" : "Make Search the default browser") &&
+                HasName(mail ? "Search is the default email handler" : "Make Search the default email handler"),
+                "General reports the current Windows defaults for this executable.");
+            if (!mail && mailApp != null)
+                Check(VisualChildren(settings).OfType<TextBlock>()
+                    .Any(label => label.Text == $"Email links from other apps go to {mailApp} now"),
+                    "General displays the shell's friendly name for the current email app.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            app.DefaultAssociationForTest = savedAssociation;
+            (app.Prefs.EmailLinks, app.Prefs.SettingsPage) = saved;
+        }
+    }
+
     private static async Task ExerciseLiveWebmail(App app, CancellationToken token)
     {
         const string mail = "mailto:a@example.com,user+tag@example.com?cc=c@example.com&subject=Hi%20%26%20bye&body=line%201%0D%0Aline%202";
@@ -124,7 +177,7 @@ internal static partial class SmokeTest
                 DefaultBrowser.AssociationString.FriendlyAppName => "Fixture Mail",
                 _ => null
             };
-            Show(window);
+            ShowMailFixture(window);
             window.ShowSettingsCategory("General");
             await Idle(window, token);
             var settings = VisualChildren(window).OfType<WpfSettings>().Single();
@@ -196,7 +249,7 @@ internal static partial class SmokeTest
 
             prefs.PrivateTabsInSeparateWindow = true;
             privateWindow = app.OpenPrivateWindow(profile, origin + "/regular", focus: false, show: false);
-            Show(privateWindow);
+            ShowMailFixture(privateWindow);
             var privateTab = privateWindow.Active!;
             var before = space.Tabs.Count;
             await ClickMail(privateWindow, privateTab, targetBlank: false);
@@ -237,14 +290,6 @@ internal static partial class SmokeTest
             await limit.CancelAsync();
             try { await serving; }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        }
-
-        static void Show(BrowserWindow owner)
-        {
-            owner.ShowActivated = owner.ShowInTaskbar = false;
-            owner.WindowStartupLocation = WindowStartupLocation.Manual;
-            owner.Left = owner.Top = -30000;
-            owner.Show();
         }
 
         bool HasName(string name) => VisualChildren(window).OfType<FrameworkElement>()

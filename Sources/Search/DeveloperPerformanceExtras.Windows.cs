@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Windows.Automation;
+using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 
 namespace Search.Windows;
@@ -48,19 +50,83 @@ internal static class InspectorSpeedIndex
     }
 }
 
+internal sealed partial class TabPage
+{
+    internal bool UsesClassicFlameWheel => app.Prefs.InspectorFlameChartNavigation == "classic";
+
+    internal void RememberFlameWheel(bool classic)
+    {
+        if (Tab.Private) return;
+        app.Prefs.InspectorFlameChartNavigation = classic ? "classic" : "modern";
+        app.Dirty();
+    }
+}
+
 internal sealed partial class InspectorView
 {
+    private bool? temporaryClassicFlameWheel;
+    private bool ClassicFlameWheel => temporaryClassicFlameWheel ?? Target.UsesClassicFlameWheel;
+
+    private UIElement FlameChartPreferences()
+    {
+        var label = "Flamechart mouse wheel action";
+        var options = new ComboBox
+        {
+            ItemsSource = new[] { "Modern", "Classic" }, SelectedIndex = ClassicFlameWheel ? 1 : 0,
+            MinWidth = 115, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 5, 0, 0)
+        };
+        AutomationProperties.SetName(options, label);
+        AutomationProperties.SetAutomationId(options, "WebInspectorFlameChartNavigation");
+        options.SelectionChanged += (_, _) =>
+        {
+            if (options.SelectedIndex < 0) return;
+            var classic = options.SelectedIndex == 1;
+            if (Target.Tab.Private) temporaryClassicFlameWheel = classic;
+            else Target.RememberFlameWheel(classic);
+            UpdateFlameWheelHint();
+        };
+        options.IsVisibleChanged += (_, _) =>
+        {
+            if (options.IsVisible) options.SelectedIndex = ClassicFlameWheel ? 1 : 0;
+        };
+        return new StackPanel
+        {
+            Children = { Design.Text("Performance", "Ink", 15), Design.Text(label), options }
+        };
+    }
+
+    private void UpdateFlameWheelHint() => performanceChart.ToolTip = ClassicFlameWheel
+        ? "Scroll to zoom. Shift+wheel scrolls rows. Right-click for frame options."
+        : "Scroll to move rows. Ctrl+wheel zooms and Shift+wheel pans. Right-click for frame options.";
+
     private void ConfigureFlameChart()
     {
-        performanceChart.ToolTip += " Ctrl+wheel to zoom, Shift+wheel to pan. Right-click for frame options.";
+        UpdateFlameWheelHint();
         performanceChart.PreviewMouseWheel += (_, e) =>
         {
-            if (performanceProfile == null || performanceChart.ActualWidth <= 0 ||
-                Keyboard.Modifiers is not (ModifierKeys.Control or ModifierKeys.Shift)) return;
-            ShiftTimeline(e.GetPosition(performanceChart).X / performanceChart.ActualWidth,
-                Math.Sign(e.Delta), Keyboard.Modifiers == ModifierKeys.Shift);
-            e.Handled = true;
+            e.Handled = NavigateFlameChart(e.GetPosition(performanceChart).X, 0, e.Delta, Keyboard.Modifiers);
         };
+        HwndSource? source = null;
+        performanceChart.Loaded += (_, _) =>
+        {
+            source = PresentationSource.FromVisual(performanceChart) as HwndSource;
+            source?.AddHook(HorizontalWheel);
+        };
+        performanceChart.Unloaded += (_, _) =>
+        {
+            source?.RemoveHook(HorizontalWheel);
+            source = null;
+        };
+        nint HorizontalWheel(nint handle, int message, nint value, nint coordinates, ref bool handled)
+        {
+            const int mouseHorizontalWheel = 0x020E;
+            if (message != mouseHorizontalWheel || handled || !performanceChart.IsVisible) return 0;
+            var packed = coordinates.ToInt64();
+            var point = performanceChart.PointFromScreen(new Point((short)packed, (short)(packed >> 16)));
+            if (!new Rect(performanceChart.RenderSize).Contains(point)) return 0;
+            handled = NavigateFlameChart(point.X, -(short)(value.ToInt64() >> 16), 0, Keyboard.Modifiers);
+            return 0;
+        }
         var menu = new ContextMenu();
         int? pointerEvent = null;
         performanceChart.PreviewMouseRightButtonDown += (_, e) =>
@@ -107,15 +173,23 @@ internal sealed partial class InspectorView
         }
     }
 
-    private void ShiftTimeline(double fraction, int direction, bool pan)
+    internal bool NavigateFlameChart(double pointerX, int across, int up, ModifierKeys modifiers)
     {
-        if (performanceProfile is not { } profile) return;
+        if (performanceProfile is not { } profile || performanceChart.ActualWidth <= 0 ||
+            (modifiers & (ModifierKeys.Alt | ModifierKeys.Windows)) != 0) return false;
+        var pointsPerWheel = 24.0 / Mouse.MouseWheelDeltaForOneLine;
+        var move = DeveloperFlameChartNavigation.Move(ClassicFlameWheel, across * pointsPerWheel,
+            up * pointsPerWheel, modifiers.HasFlag(ModifierKeys.Control), modifiers.HasFlag(ModifierKeys.Shift));
+        if (move.Scroll != 0) performanceChart.ScrollRows(-move.Scroll);
+        if (move.Zoom == 0 && move.Pan == 0) return move.Scroll != 0;
         var range = performanceWindow.Current;
-        var span = pan ? range.Span : Math.Clamp(range.Span * (direction > 0 ? .8 : 1.25), .001, profile.Duration);
-        var delta = pan ? -direction * span / 5 : Math.Clamp(fraction, 0, 1) * (range.Span - span);
+        var width = performanceChart.ActualWidth;
+        var span = Math.Clamp(range.Span / Math.Pow(1.01, move.Zoom), .001, profile.Duration);
+        var delta = Math.Clamp(pointerX / width, 0, 1) * (range.Span - span) - move.Pan / width * span;
         var start = Math.Clamp(range.Start + delta, 0, Math.Max(0, profile.Duration - span));
         performanceWindow.Push(new(start, start + span));
         ShowPerformanceWindow();
+        return true;
     }
 
     private IEnumerable<object> ExtraPerformanceRows(DeveloperPerformanceProfile profile, PerformanceRange range, int mode)

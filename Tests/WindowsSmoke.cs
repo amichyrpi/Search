@@ -240,6 +240,8 @@ internal static partial class SmokeTest
                     ExerciseSymbols();
                     await ExerciseSettingsIndex(app, timeout.Token);
                     await ExerciseSettingsParity(app, timeout.Token);
+                    await ExerciseWindowsDefaultStatus(app, timeout.Token);
+                    await ExerciseFrameRate(app, baseUrl, timeout.Token);
                     await ExerciseThemesPage(app, timeout.Token);
                     await ExerciseHomeTiles(app, baseUrl, timeout.Token);
                     await ExerciseUpdater();
@@ -891,6 +893,7 @@ internal static partial class SmokeTest
             ExerciseSettingsFindTiming();
             await ExerciseSettingsIndex(app, timeout.Token);
             await ExerciseSettingsParity(app, timeout.Token);
+            await ExerciseWindowsDefaultStatus(app, timeout.Token);
             await ExerciseExtensionStore(app, timeout.Token);
             await ExerciseSearchMenus(window, timeout.Token);
             await ExerciseMotionSettings(app, timeout.Token);

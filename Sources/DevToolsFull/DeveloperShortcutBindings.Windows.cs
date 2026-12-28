@@ -41,14 +41,39 @@ internal sealed partial class InspectorView
         var close = Design.Button(Design.Icon("\uE711"), "Close DevTools settings", CloseShortcutSettings);
         DockPanel.SetDock(close, Dock.Right);
         heading.Children.Add(close);
-        heading.Children.Add(Design.Text("Settings  ›  Shortcuts", "Ink", 15));
+        heading.Children.Add(Design.Text("Settings", "Ink", 15));
         shortcutSettings.Children.Add(heading);
         var list = new StackPanel { Margin = new Thickness(10, 0, 10, 8), MaxWidth = 680 };
-        shortcutSettings.Children.Add(new ScrollViewer
+        var preferences = FlameChartPreferences();
+        var content = new ScrollViewer
         {
             Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
-        });
+        };
+        var tabs = new WrapPanel { Margin = new Thickness(8, 0, 0, 6) };
+        DockPanel.SetDock(tabs, Dock.Top);
+        var preferencesTab = Design.Button("Preferences", "DevTools preferences", () => { });
+        var shortcutsTab = Design.Button("Shortcuts", "DevTools shortcuts", () => { });
+        preferencesTab.Click += (_, _) => Show(preferences);
+        shortcutsTab.Click += (_, _) => Show(list);
+        tabs.Children.Add(preferencesTab);
+        tabs.Children.Add(shortcutsTab);
+        shortcutSettings.Children.Add(tabs);
+        shortcutSettings.Children.Add(content);
+
+        void Show(UIElement section)
+        {
+            recordingKey = null;
+            content.Content = section;
+            content.ScrollToTop();
+            var active = section == list ? shortcutsTab : preferencesTab;
+            var inactive = section == list ? preferencesTab : shortcutsTab;
+            inactive.Background = Brushes.Transparent;
+            AutomationProperties.SetItemStatus(inactive, "");
+            Design.Use(active, Control.BackgroundProperty, "Wash");
+            AutomationProperties.SetItemStatus(active, "Selected");
+            if (section == list) RefreshShortcutSettings();
+        }
 
         list.Children.Add(Design.Text("Match shortcuts from preset"));
         shortcutPreset.ItemsSource = new[] { "DevTools (default)", "Visual Studio Code" };
@@ -110,7 +135,7 @@ internal sealed partial class InspectorView
         shortcutSettings.IsVisibleChanged += (_, _) =>
         {
             if (!shortcutSettings.IsVisible) recordingKey = null;
-            else RefreshShortcutSettings();
+            else Show(list);
         };
         shortcutSettings.IsKeyboardFocusWithinChanged += (_, _) =>
         {

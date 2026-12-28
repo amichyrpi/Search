@@ -25,6 +25,39 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
     private HashSet<int> matches = [];
     private HashSet<int> dimmed = [];
     private DeveloperPerformanceHides? hides;
+    private double rowsOffset;
+    private double laneHeight;
+    private double rowsHeight;
+    private double viewportHeight;
+
+    internal double RowsOffset => rowsOffset;
+
+    internal void ScrollRows(double delta)
+    {
+        var next = Math.Clamp(rowsOffset + delta, 0, Math.Max(0, rowsHeight - viewportHeight));
+        if (next == rowsOffset) return;
+        rowsOffset = next;
+        InvalidateVisual();
+    }
+
+    private int Lane(int index)
+    {
+        var item = events[index];
+        return item.Category switch
+        {
+            "Loading" => 1,
+            "Timings" or "Painting" => 0,
+            _ => 2 + Math.Clamp(hides?.Depths[index] ?? item.Depth, 0, DeveloperPerformanceProfile.Limit)
+        };
+    }
+
+    internal void RevealRow(int index)
+    {
+        var start = Lane(index) * laneHeight;
+        if (start < rowsOffset) ScrollRows(start - rowsOffset);
+        else if (start + laneHeight > rowsOffset + viewportHeight)
+            ScrollRows(start + laneHeight - rowsOffset - viewportHeight);
+    }
     internal void SetDimmed(HashSet<int> indices)
     {
         dimmed = indices;
@@ -56,6 +89,7 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
         currentNote = current;
         insightEvents = insight ?? NoInsightEvents;
         hides = hidden;
+        if (events != data) rowsOffset = 0;
         events = data;
         range = window;
         selected = focus;
@@ -87,8 +121,16 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
         }
         var heap = events.Where(item => item.HeapBytes.HasValue && item.Start >= range.Start && item.Start <= range.End).ToArray();
         var heapHeight = heap.Length > 0 ? Math.Min(30, ActualHeight * .22) : 0;
-        var lanes = Math.Clamp(events.Max(item => item.Depth) + 3, 4, 12);
-        var laneHeight = Math.Clamp((ActualHeight - 15 - heapHeight) / lanes, 2, 18);
+        const int rulerHeight = 15;
+        viewportHeight = Math.Max(0, ActualHeight - rulerHeight - heapHeight);
+        var lanes = 4;
+        for (var i = 0; i < events.Length; i++)
+            if (!events[i].HeapBytes.HasValue && hides?.Hidden.Contains(i) != true) lanes = Math.Max(lanes, Lane(i) + 1);
+        laneHeight = Math.Clamp(viewportHeight / lanes, 11, 18);
+        rowsHeight = lanes * laneHeight;
+        rowsOffset = Math.Min(rowsOffset, Math.Max(0, rowsHeight - viewportHeight));
+        var viewport = new Rect(0, rulerHeight, width, viewportHeight);
+        dc.PushClip(new RectangleGeometry(viewport));
         // Timings, network and the sampled JS call stack occupy separate lanes.
         for (var i = 0; i < events.Length; i++)
         {
@@ -96,19 +138,13 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
             var item = events[i];
             if (item.Start > range.End) break;
             if (item.End < range.Start || item.HeapBytes.HasValue) continue;
-            var depth = hides?.Depths[i] ?? item.Depth;
-            var lane = item switch
-            {
-                { Type: "JavaScriptFrame" } => 2 + Math.Min(depth, lanes - 3),
-                { Category: "Loading" } => 1,
-                { Category: "Timings" or "Painting" } => 0,
-                _ => 2 + Math.Min(depth, lanes - 3)
-            };
+            var top = rulerHeight + Lane(i) * laneHeight - rowsOffset;
+            if (top + laneHeight - 1 <= viewport.Top || top >= viewport.Bottom) continue;
             // Keep a point event at the end of the range visible and selectable.
             var left = Math.Min(Math.Max(0, width - 1.5), Math.Clamp((item.Start - range.Start) / range.Span, 0, 1) * width);
             var right = Math.Clamp((item.End - range.Start) / range.Span, 0, 1) * width;
-            var rect = new Rect(left, 15 + lane * laneHeight, Math.Min(width - left, Math.Max(1.5, right - left - 0.5)), laneHeight - 1);
-            regions.Add((rect, i));
+            var rect = new Rect(left, top, Math.Min(width - left, Math.Max(1.5, right - left - 0.5)), laneHeight - 1);
+            regions.Add((Rect.Intersect(rect, viewport), i));
             var color = SystemParameters.HighContrast ? SystemColors.HighlightBrush : ColorsByType[item.Category];
             var dim = !SystemParameters.HighContrast && dimmed.Contains(i) && i != selected && !matches.Contains(i) && !insightEvents.Contains(i);
             if (dim) dc.PushOpacity(.35);
@@ -117,6 +153,7 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
                 SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : Brushes.Black, rect.Width - 6);
             if (dim) dc.Pop();
         }
+        dc.Pop();
         if (heapHeight > 0)
         {
             var lower = heap.Min(sample => sample.HeapBytes!.Value);

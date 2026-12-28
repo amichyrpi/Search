@@ -718,6 +718,7 @@ internal sealed partial class InspectorView
             ShowPerformanceWindow();
         }
         SelectPerformanceEvent(index);
+        performanceChart.RevealRow(index);
     }
 
     private void SelectPerformanceEvent(int index)
