@@ -41,7 +41,7 @@ internal sealed partial class InspectorView
     private readonly CheckBox sourceSearchAll = Design.Tick("All files", false);
     private readonly CheckBox sourceMatchCase = Design.Tick("Aa", false);
     private readonly CheckBox sourceRegex = Design.Tick(".*", false);
-    private readonly TextBox sourceText = new()
+    private readonly SourceCodeTextBox sourceText = new()
     {
         IsReadOnly = true, IsUndoEnabled = false, IsInactiveSelectionHighlightEnabled = true,
         TextWrapping = TextWrapping.NoWrap, AcceptsReturn = true,
@@ -61,6 +61,7 @@ internal sealed partial class InspectorView
     internal string? SourceMapTransport { get; private set; }
     private IEnumerable<SourceFile> AllSources => sourceFiles.Concat(authored.Keys);
     private bool groupSources;
+    private bool autoRevealSources = true;
     private readonly TextBlock sourceStatus = new() { Text = "Select a file to view its source." };
     private readonly TextBlock sourceSearchStatus = new();
     private readonly DispatcherTimer sourceRefresh = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
@@ -157,7 +158,6 @@ internal sealed partial class InspectorView
                 HideCopies();
                 if (editingSnippet != null) CloseSnippet();
                 _ = OpenSource(match.File, match.Line.First.Offset, match.Line.First.Length);
-                SelectSourceItem(match.File);
             }
         };
         var navigator = sourceNavigator;
@@ -468,7 +468,10 @@ internal sealed partial class InspectorView
         foreach (var root in byParent[null]) deployed.Items.Add(FrameItem(root));
         SyncSourceTabs();
         if (selectedSource is not { } selected) return;
-        if (sourceItems.TryGetValue(selected, out var item)) item.IsSelected = true;
+        if (sourceItems.TryGetValue(selected, out var item))
+        {
+            if (autoRevealSources) item.IsSelected = true;
+        }
         else
         {
             selectedSource = null;
@@ -573,13 +576,28 @@ internal sealed partial class InspectorView
         return item;
     }
 
+    private void ChangeSourceAutoReveal(bool enabled)
+    {
+        ApplySourceAutoReveal(enabled);
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorAutoRevealSources = enabled);
+    }
+
+    private void ApplySourceAutoReveal(bool enabled)
+    {
+        if (autoRevealSources == enabled) return;
+        autoRevealSources = enabled;
+        if (enabled && selectedSource is { } file) RevealSourceItem(file);
+    }
+
     private void SelectSourceItem(SourceFile file)
     {
-        if (!sourceItems.ContainsKey(file) && authored.ContainsKey(file))
-        {
-            if (!openFiles.Any(tab => tab.File == file)) openFiles.Add(new OpenFile(file));
-            RenderSourceTree();
-        }
+        if (selectedSource != file) _ = OpenSource(file);
+        else if (autoRevealSources) RevealSourceItem(file);
+    }
+
+    private void RevealSourceItem(SourceFile file)
+    {
+        if (!sourceItems.ContainsKey(file) && authored.ContainsKey(file)) RenderSourceTree();
         if (!sourceItems.TryGetValue(file, out var item)) return;
         for (var parent = ItemsControl.ItemsControlFromItemContainer(item); parent is TreeViewItem ancestor;
             parent = ItemsControl.ItemsControlFromItemContainer(ancestor)) ancestor.IsExpanded = true;
@@ -597,6 +615,7 @@ internal sealed partial class InspectorView
         ActivateSourceTab(file);
         var tab = currentFile!;
         selectedSource = file;
+        if (autoRevealSources) RevealSourceItem(file);
         UpdateSourceMarkers();
         sourceText.Clear();
         sourceStatus.Text = "Loading source…";
@@ -1095,6 +1114,66 @@ internal sealed class SourceOverlay : FrameworkElement
     }
 
     protected override void OnRender(DrawingContext drawing) => render(drawing);
+}
+
+internal sealed class SourceCodeTextBox : TextBox
+{
+    private ScrollViewer? scroll;
+    private FrameworkElement? textView;
+    private Thickness originalMargin;
+    private bool originalContentScroll;
+    private bool scrollPastEnd;
+
+    internal bool ScrollPastEnd
+    {
+        get => scrollPastEnd;
+        set
+        {
+            if (scrollPastEnd == value) return;
+            scrollPastEnd = value;
+            UpdateEndSpacing();
+        }
+    }
+
+    public override void OnApplyTemplate()
+    {
+        if (scroll is not null) scroll.ScrollChanged -= ViewportChanged;
+        base.OnApplyTemplate();
+        scroll = GetTemplateChild("PART_ContentHost") as ScrollViewer;
+        textView = scroll?.Content as FrameworkElement;
+        if (scroll is null || textView is null) return;
+        originalMargin = textView.Margin;
+        originalContentScroll = scroll.CanContentScroll;
+        scroll.ScrollChanged += ViewportChanged;
+        UpdateEndSpacing();
+    }
+
+    protected override void OnTextChanged(TextChangedEventArgs args)
+    {
+        base.OnTextChanged(args);
+        UpdateEndSpacing();
+    }
+
+    private void ViewportChanged(object sender, ScrollChangedEventArgs args)
+    {
+        if (args.ViewportHeightChange != 0) UpdateEndSpacing();
+    }
+
+    private void UpdateEndSpacing()
+    {
+        if (scroll is null || textView is null) return;
+        var extra = ScrollPastEnd && Text.Length != 0
+            ? Math.Max(0, scroll.ViewportHeight - FontSize * FontFamily.LineSpacing - Padding.Top - Padding.Bottom)
+            : 0;
+        // Physical scrolling includes the margin below the text view in its extent.
+        // Leave the document and its text offsets untouched.
+        var contentScroll = extra == 0 && originalContentScroll;
+        if (scroll.CanContentScroll != contentScroll)
+            scroll.SetCurrentValue(ScrollViewer.CanContentScrollProperty, contentScroll);
+        var margin = originalMargin;
+        margin.Bottom += extra;
+        if (textView.Margin != margin) textView.SetCurrentValue(MarginProperty, margin);
+    }
 }
 
 internal sealed class SourceLineNumbers : FrameworkElement

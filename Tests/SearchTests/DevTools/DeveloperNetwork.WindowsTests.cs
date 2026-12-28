@@ -282,9 +282,11 @@ internal static partial class SmokeTest
             Check(!overview.ColorByType, "Resource colors can be turned off.");
             ToggleOption("Color-code resource types", true);
             KeyDown(list, Key.End);
-            Check(list.SelectedIndex == 2 && details.Text.Contains("developer-post"), "End selects the last matching request.");
+            await Until(() => list.SelectedIndex == 2 && details.Text.Contains("developer-post"),
+                "End selects the last matching request and updates its details.");
             KeyDown(list, Key.Home);
-            Check(list.SelectedIndex == 0 && details.Text.Contains("developer-redirect"), "Home selects the first matching request.");
+            await Until(() => list.SelectedIndex == 0 && details.Text.Contains("developer-redirect"),
+                "Home selects the first matching request and updates its details.");
             var requestHeaders = (MenuItem)menu.Items[0];
             var headerChoice = requestHeaders.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "x-request-fixture"));
             headerChoice.IsChecked = true;

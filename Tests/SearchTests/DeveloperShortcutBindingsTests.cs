@@ -131,8 +131,12 @@ public sealed class DeveloperShortcutBindingsTests
         Assert.True(preferences.InspectorShowComments);
         Assert.False(preferences.InspectorShowUserAgentShadow);
         Assert.False(preferences.InspectorWrapDOMLines);
+        Assert.True(preferences.InspectorShowRulersOnHover);
+        Assert.True(preferences.InspectorDetailedInspectTooltip);
         Assert.True(preferences.InspectorInlineValues);
         Assert.True(preferences.InspectorDetectSourceIndentation);
+        Assert.True(preferences.InspectorAutoRevealSources);
+        Assert.True(preferences.InspectorSourceScrollPastEnd);
         Assert.True(preferences.InspectorNetworkTypeColors);
         Assert.False(preferences.InspectorFoldQuickSource);
         Assert.False(preferences.InspectorCustomFormatters);
@@ -141,15 +145,21 @@ public sealed class DeveloperShortcutBindingsTests
 
         preferences.InspectorShowComments = preferences.InspectorInlineValues = false;
         preferences.InspectorShowUserAgentShadow = preferences.InspectorWrapDOMLines = true;
+        preferences.InspectorShowRulersOnHover = preferences.InspectorDetailedInspectTooltip = false;
         preferences.InspectorDetectSourceIndentation = preferences.InspectorNetworkTypeColors = false;
+        preferences.InspectorAutoRevealSources = preferences.InspectorSourceScrollPastEnd = false;
         preferences.InspectorFoldQuickSource = preferences.InspectorCustomFormatters = preferences.InspectorSourceTabMovesFocus = true;
         preferences.InspectorSourceIndentation = "\t";
         var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(preferences))!;
         Assert.False(restored.InspectorShowComments);
         Assert.True(restored.InspectorShowUserAgentShadow);
         Assert.True(restored.InspectorWrapDOMLines);
+        Assert.False(restored.InspectorShowRulersOnHover);
+        Assert.False(restored.InspectorDetailedInspectTooltip);
         Assert.False(restored.InspectorInlineValues);
         Assert.False(restored.InspectorDetectSourceIndentation);
+        Assert.False(restored.InspectorAutoRevealSources);
+        Assert.False(restored.InspectorSourceScrollPastEnd);
         Assert.False(restored.InspectorNetworkTypeColors);
         Assert.True(restored.InspectorFoldQuickSource);
         Assert.True(restored.InspectorCustomFormatters);

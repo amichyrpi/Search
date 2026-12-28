@@ -17,6 +17,10 @@ public sealed partial class Preferences
     public bool InspectorShowUserAgentShadow { get; set; }
     [JsonPropertyName("developerTools.elements.wrapLines")]
     public bool InspectorWrapDOMLines { get; set; }
+    [JsonPropertyName("developerTools.elements.showRulersOnHover")]
+    public bool InspectorShowRulersOnHover { get; set; } = true;
+    [JsonPropertyName("developerTools.elements.detailedInspectTooltip")]
+    public bool InspectorDetailedInspectTooltip { get; set; } = true;
 
     [JsonPropertyName("DeveloperSourcesInlineValues")]
     public bool InspectorInlineValues { get; set; } = true;
@@ -27,6 +31,10 @@ public sealed partial class Preferences
     [JsonPropertyName("DeveloperSourcesDetectIndentation")]
     public bool InspectorDetectSourceIndentation { get; set; } = true;
 
+    [JsonPropertyName("DeveloperSourcesAutoReveal")]
+    public bool InspectorAutoRevealSources { get; set; } = true;
+    [JsonPropertyName("DeveloperSourcesScrollPastEnd")]
+    public bool InspectorSourceScrollPastEnd { get; set; } = true;
     [JsonPropertyName("DeveloperSourcesTabMovesFocus")]
     public bool InspectorSourceTabMovesFocus { get; set; }
 

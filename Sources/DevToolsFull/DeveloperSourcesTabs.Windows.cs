@@ -340,12 +340,7 @@ internal sealed partial class InspectorView
     private async Task OpenAtLocation(SourceFile file, int? line, int? column)
     {
         var revision = ++quickRevision;
-        if (selectedSource != file || sourceText.Text.Length == 0)
-        {
-            var loading = OpenSource(file);
-            SelectSourceItem(file);
-            await loading;
-        }
+        if (selectedSource != file || sourceText.Text.Length == 0) await OpenSource(file);
         if (dead || revision != quickRevision || selectedSource != file || line == null) return;
         var offset = DeveloperSourcesQuickOpen.Offset(formattedSource?.Original ?? sourceText.Text, line.Value, column ?? 1);
         sourceText.UpdateLayout();

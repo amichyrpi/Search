@@ -175,7 +175,33 @@ internal static partial class SmokeTest
         SetInspectorPreference(inspector, "ShowComments", true);
         Check(comments.IsChecked == true && comment.Visibility == Visibility.Visible,
             "The shared preference restores comments.");
+        var window = (BrowserWindow)Window.GetWindow(inspector);
+        await ShowInspectorPreferences(inspector, window, token);
+        var rulers = SetInspectorPreference(inspector, "ShowRulersOnHover", false);
+        var tooltip = SetInspectorPreference(inspector, "DetailedInspectTooltip", false);
+        Check(rulers.IsChecked == false && tooltip.IsChecked == false &&
+            !window.Prefs.InspectorShowRulersOnHover && !window.Prefs.InspectorDetailedInspectTooltip,
+            "The two Elements preferences save their off values with the other inspector preferences.");
         Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Closing Preferences returns to Elements.");
+        var nodeId = ((InspectorNode)target.Tag).BackendId;
+        MoveOverTarget();
+        await Until(() => inspector.DOMHighlight == (nodeId, false, false),
+            "The DOM row routes the saved tooltip and ruler settings through the native hover highlight.");
+        LeaveTree();
+        Check(inspector.DOMHighlight is null, "Leaving the DOM tree clears the active highlight.");
+        await ShowInspectorPreferences(inspector, window, token);
+        SetInspectorPreference(inspector, "ShowRulersOnHover", true);
+        SetInspectorPreference(inspector, "DetailedInspectTooltip", true);
+        Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to Elements after restoring hover preferences.");
+        MoveOverTarget();
+        await Until(() => inspector.DOMHighlight == (nodeId, true, true),
+            "Restoring the preferences did not send the detailed tooltip and rulers on hover.");
+        LeaveTree();
+
+        void MoveOverTarget() => target.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
+            { RoutedEvent = UIElement.MouseMoveEvent });
+        void LeaveTree() => tree.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
+            { RoutedEvent = UIElement.MouseLeaveEvent });
         mode.SelectedItem = "Event listeners";
         await Until(() => details.Text.Contains("inspect-local [capture, once]") && details.Text.Contains("localHandler") &&
             !details.Text.Contains("inspect-global"),
@@ -234,7 +260,6 @@ internal static partial class SmokeTest
         var range = await Select("#parity-range");
         Check(!Rows(range).Any(row => Equals(row.Header, "#shadow-root (user-agent)")),
             "Browser shadow roots are hidden by default.");
-        var window = (BrowserWindow)Window.GetWindow(inspector);
         await ShowInspectorPreferences(inspector, window, token);
         SetInspectorPreference(inspector, "ShowUserAgentShadow", true);
         SetInspectorPreference(inspector, "WrapDOMLines", true);

@@ -110,7 +110,9 @@ internal static partial class SmokeTest
 
         var prefs = app.Prefs;
         var saved = (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored,
-            prefs.DeveloperJavaScriptSourceMaps, prefs.DeveloperCSSSourceMaps);
+            prefs.DeveloperJavaScriptSourceMaps, prefs.DeveloperCSSSourceMaps, prefs.InspectorAutoRevealSources,
+            prefs.InspectorSourceScrollPastEnd);
+        prefs.InspectorAutoRevealSources = prefs.InspectorSourceScrollPastEnd = true;
         prefs.DeveloperJavaScriptSourceMaps = prefs.DeveloperCSSSourceMaps = true;
         prefs.GroupSourcesByAuthored = false;
         prefs.InspectorWatches = [];
@@ -301,10 +303,51 @@ internal static partial class SmokeTest
             EditorKey(Key.Enter);
             await Until(() => source.Text == minified && source.SelectionStart == 9, "The file did not open on the requested column.");
             Check(tabs.Children.Count == tabCount + 1, "Opening a file adds a source tab.");
+            Check(Items(tree, "deep/nested").Single().IsExpanded &&
+                tree.SelectedItem == Items(tree, "mini.js").Single(),
+                "Quick open reveals the nested file in the Sources navigator by default.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Open DevTools preferences from Sources.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "AutoRevealSources", false);
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to Sources.");
+            EditorKey(Key.PageUp, ModifierKeys.Control);
+            await Until(() => source.Text.Contains("function compute", StringComparison.Ordinal),
+                "The neighboring source did not open with automatic reveal disabled.");
+            Items(tree, "deep/nested").Single().IsExpanded = false;
+            EditorKey(Key.PageDown, ModifierKeys.Control);
+            await Until(() => source.Text == minified, "Disabling automatic reveal prevented the source from opening.");
+            Check(!Items(tree, "deep/nested").Single().IsExpanded && !Items(tree, "mini.js").Single().IsSelected,
+                "Switching source tabs leaves the closed navigator folder alone when automatic reveal is off.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Reopen DevTools preferences from Sources.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "AutoRevealSources", true);
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to the active source.");
+            Check(Items(tree, "deep/nested").Single().IsExpanded &&
+                tree.SelectedItem == Items(tree, "mini.js").Single(),
+                "Re-enabling automatic reveal locates the active file.");
             var format = Find<Button>(inspector, "WebInspectorSourceFormat");
             format.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => source.LineCount == 4 && source.Text.Contains("    window.mini = value;", StringComparison.Ordinal),
                 "The script was not pretty-printed in the editor.");
+            var prettyText = source.Text;
+            var lastLineStart = source.GetCharacterIndexFromLineIndex(source.LineCount - 1);
+            source.ScrollToEnd();
+            await Until(() => source.VerticalOffset > 0, "Allow scrolling past end extends the visible Sources viewport.");
+            var end = source.GetRectFromCharacterIndex(lastLineStart);
+            Check(!end.IsEmpty && end.Top < source.ViewportHeight / 3 && source.Text == prettyText,
+                "The last line can scroll near the top without adding empty lines to the source.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Open the scroll preference.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "SourceScrollPastEnd", false);
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to the editor after disabling past-end scrolling.");
+            source.ScrollToEnd();
+            await Until(() => source.VerticalOffset == 0, "Disabling past-end scrolling removes the extra space for a short file.");
+            Check(source.Text == prettyText && source.LineCount == 4, "Switching scroll modes preserves the editor text and line numbers.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Reopen the scroll preference.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "SourceScrollPastEnd", true);
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to the editor with past-end scrolling restored.");
+            source.ScrollToHome();
             EditorKey(Key.O, ModifierKeys.Control | ModifierKeys.Shift);
             quick.Text = "@cpt";
             Check(choices.SelectedItem?.ToString() == "compact(x)", "Quick open displays function parameters.");
@@ -1134,7 +1177,8 @@ internal static partial class SmokeTest
         {
             if (!window.IsClosed) window.Close();
             (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored,
-                prefs.DeveloperJavaScriptSourceMaps, prefs.DeveloperCSSSourceMaps) = saved;
+                prefs.DeveloperJavaScriptSourceMaps, prefs.DeveloperCSSSourceMaps, prefs.InspectorAutoRevealSources,
+                prefs.InspectorSourceScrollPastEnd) = saved;
         }
 
         Uri Fixture(string path) => new(Path.Combine(fixture.FullName, path));

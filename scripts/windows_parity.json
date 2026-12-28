@@ -3406,7 +3406,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSettingsView.swift": [
       "Partial",
-      "DeveloperShortcutBindings.Windows.cs supports shortcut capture, presets, conflict handling and reset. DeveloperPreferences.Windows.cs shares Appearance, Global, Elements, Console, Sources, Network and Performance settings with their live panels. DevTools smoke tests cover theme, docking, zoom, comment visibility, browser shadow DOM, word wrap, independent JavaScript and CSS source maps, inline values, indentation, logging, caching and flame-chart navigation. Several release controls and separate workspace, ignore-list and throttling sections remain."
+      "DeveloperShortcutBindings.Windows.cs supports shortcut capture, presets, conflict handling and reset. DeveloperPreferences.Windows.cs shares Appearance, Global, Elements, Console, Sources, Network and Performance settings with their live panels. DevTools smoke tests cover theme, docking, zoom, comment visibility, browser shadow DOM, word wrap, hover highlight settings, independent JavaScript and CSS source maps, automatic file reveal, past-end scrolling, inline values, indentation, logging, caching and flame-chart navigation. Several release controls and separate workspace, ignore-list and throttling sections remain."
     ],
     "Sources/DevToolsFull/DeveloperControls.swift": [
       "Partial",
@@ -3506,7 +3506,7 @@
     ],
     "Sources/DevToolsFull/DeveloperElementsSettings.swift": [
       "Partial",
-      "DeveloperElements.Windows.cs saves comment visibility, user-agent shadow visibility and word wrap. InspectorElements.WindowsTests.cs checks the shared controls, browser shadow roots on a real WebView2 range input, retained author roots and multiline markup in a narrow pane. Hover rulers and the detailed inspect tooltip remain."
+      "DeveloperElements.Windows.cs saves comment visibility, user-agent shadow visibility, word wrap, hover rulers and the detailed tooltip. InspectorElements.WindowsTests.cs checks browser shadow roots on a real WebView2 range input, retained author roots, multiline markup in a narrow pane and the Chromium highlight configuration sent from a DOM row with the hover preferences on and off. Visual comparison of rendered rulers and labels remains."
     ],
     "Sources/DevToolsFull/DeveloperFontEditor.swift": [
       "Partial",
@@ -3598,7 +3598,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourcesPreferences.swift": [
       "Partial",
-      "DeveloperPreferences.Windows.cs shares indentation detection and defaults, Tab focus, inline values and Quick source folding with Sources. DeveloperSources.WindowsTests.cs checks the live editor and inline-values menu. DeveloperShortcutBindingsTests.cs verifies persisted choices. Auto-reveal, anonymous-script search, scrolling past the end and folding in the full editor remain."
+      "DeveloperPreferences.Windows.cs shares indentation, Tab focus, inline values, automatic file reveal, past-end scrolling and Quick source folding with Sources. DeveloperSources.WindowsTests.cs opens a file without unfolding its navigator branch while auto-reveal is off, then locates it when the preference is restored. The live editor scrolls the last line to the top without changing its text or line count. DeveloperShortcutBindingsTests.cs verifies persisted choices. Anonymous and content-script search and folding in the full editor remain."
     ],
     "Sources/DevToolsFull/SourceCarets.swift": [
       "Partial",

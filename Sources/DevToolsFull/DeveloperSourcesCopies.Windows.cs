@@ -417,7 +417,7 @@ internal sealed partial class InspectorView
 
     private readonly List<SourceCopy> sourceCopies = [];
     private readonly DockPanel copyPane = new() { Visibility = Visibility.Collapsed };
-    private readonly TextBox copyEditor = new()
+    private readonly SourceCodeTextBox copyEditor = new()
     {
         AcceptsReturn = true, AcceptsTab = true, MaxLength = SourceTextLimit * 2,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto

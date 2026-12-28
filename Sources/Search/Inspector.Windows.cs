@@ -650,6 +650,7 @@ internal sealed partial class InspectorView : Border
             if (Target.OpenDeveloperLite() is { } lite) auditPane.Child = lite.OpenAudit();
             else value = InspectorTool.Elements;
         }
+        if (tool == InspectorTool.Elements && value != InspectorTool.Elements) ClearDOMHover();
         tool = value;
         var isElements = value == InspectorTool.Elements;
         var isNetwork = value == InspectorTool.Network;

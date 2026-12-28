@@ -367,6 +367,7 @@ internal sealed partial class InspectorView
 
     internal void CloseProtocol()
     {
+        ClearDOMHover();
         StopOverrides();
         CloseDiagnostics();
         ClosePerformance();
@@ -393,6 +394,7 @@ internal sealed partial class InspectorView
 
     internal void ResetDocument()
     {
+        ClearDOMHover();
         CancelPick();
         ClearIssues();
         workerStarts.Clear();
@@ -417,6 +419,7 @@ internal sealed partial class InspectorView
             var result = await InspectorProtocol.Call(core, "DOM.getDocument", new { depth = 1, pierce = showUserAgentShadow });
             if (!CurrentDocument(document) || revision != elementsRevision) return;
             var root = InspectorNode.Read(result.GetProperty("root"), showUserAgentShadow);
+            ClearDOMHover();
             if (revealed is not null) elements.Items.Remove(revealed);
             var selected = revealed;
             detailsRevision++;
@@ -536,6 +539,7 @@ internal sealed partial class InspectorView
         }
         if (dead || !Target.CanUseInspector || inspectedCore is not { } core) return Task.CompletedTask;
         Target.FocusPage();
+        ClearDOMHover();
         SetPicker(true);
         return pickerOperation ??= SyncPicker(core);
     }
@@ -569,6 +573,7 @@ internal sealed partial class InspectorView
                 {
                     await InspectorProtocol.Call(core, "DOM.enable");
                     await InspectorProtocol.Call(core, "Overlay.enable");
+                    hoverOverlayEnabledCore = core;
                     if (!wantsPicker || !Target.CanUseInspector)
                     {
                         SetPicker(false);
@@ -579,14 +584,19 @@ internal sealed partial class InspectorView
                         mode = "searchForNode",
                         highlightConfig = new
                         {
-                            showInfo = true,
+                            showInfo = detailedInspectTooltip,
+                            showRulers = showRulersOnHover,
                             contentColor = new { r = 66, g = 133, b = 244, a = .28 },
                             paddingColor = new { r = 52, g = 168, b = 83, a = .24 },
                             borderColor = new { r = 251, g = 188, b = 5, a = .52 }
                         }
                     });
                 }
-                else await InspectorProtocol.Call(core, "Overlay.disable");
+                else
+                {
+                    await InspectorProtocol.Call(core, "Overlay.disable");
+                    hoverOverlayEnabledCore = null;
+                }
                 overlayPicking = enable;
             }
         }
@@ -595,6 +605,7 @@ internal sealed partial class InspectorView
             var starting = wantsPicker;
             SetPicker(false);
             overlayPicking = false;
+            hoverOverlayEnabledCore = null;
             if (starting && !dead && Target.CanUseInspector) details.Text = "Element picking is unavailable for this page.";
         }
         finally { pickerOperation = null; }

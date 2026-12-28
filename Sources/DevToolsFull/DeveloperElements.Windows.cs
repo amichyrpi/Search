@@ -277,6 +277,13 @@ internal sealed partial class InspectorView
     private bool showUserAgentShadow;
     private bool wrapDOMLines;
     private bool showComments = true;
+    private bool showRulersOnHover = true;
+    private bool detailedInspectTooltip = true;
+    private CancellationTokenSource? domHover;
+    private int? hoveredDOMNode;
+    private CoreWebView2? hoverOverlayEnabledCore;
+    private bool domHighlightRequested;
+    internal (int NodeId, bool Rulers, bool Tooltip)? DOMHighlight { get; private set; }
     private readonly CheckBox wrapDOMLinesButton = Design.Tick("Word wrap", false);
 
     private void ChangeUserAgentShadow(bool value)
@@ -442,6 +449,9 @@ internal sealed partial class InspectorView
                 RenderElementDetails();
             }
         };
+        elements.MouseMove += (_, e) => HoverDOMRow(e.OriginalSource);
+        elements.MouseLeave += (_, _) => ClearDOMHover();
+        elements.Unloaded += (_, _) => ClearDOMHover();
         var split = new Grid();
         split.ColumnDefinitions.Add(new ColumnDefinition());
         split.ColumnDefinitions.Add(new ColumnDefinition());
@@ -475,6 +485,102 @@ internal sealed partial class InspectorView
         };
         elementPane.Children.Add(split);
         ResetElementDetails();
+    }
+
+    private void ChangeRulersOnHover(bool value)
+    {
+        showRulersOnHover = value;
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorShowRulersOnHover = value);
+        if (hoveredDOMNode is { } backendId) ScheduleDOMHover(backendId);
+    }
+
+    private void ChangeDetailedInspectTooltip(bool value)
+    {
+        detailedInspectTooltip = value;
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorDetailedInspectTooltip = value);
+        if (hoveredDOMNode is { } backendId) ScheduleDOMHover(backendId);
+    }
+
+    private void HoverDOMRow(object source)
+    {
+        if (wantsPicker || overlayPicking || tool != InspectorTool.Elements || dead || !Target.CanUseInspector) return;
+        InspectorNode? node = null;
+        for (var hit = source as Visual; hit is not null && hit != elements; hit = VisualTreeHelper.GetParent(hit) as Visual)
+        {
+            if (hit is not TreeViewItem row) continue;
+            node = row.Tag as InspectorNode;
+            break;
+        }
+        var backendId = node is not null && node.Title.StartsWith('<') ? node.BackendId : (int?)null;
+        if (hoveredDOMNode == backendId) return;
+        if (backendId is not { } target) { ClearDOMHover(); return; }
+        hoveredDOMNode = target;
+        ScheduleDOMHover(target);
+    }
+
+    private void ScheduleDOMHover(int backendId)
+    {
+        domHover?.Cancel();
+        domHover?.Dispose();
+        var cancellation = domHover = new CancellationTokenSource();
+        var core = inspectedCore;
+        var document = Target.InspectorDocument;
+        _ = DispatchDOMHover(backendId, cancellation.Token, core, document);
+    }
+
+    private async Task DispatchDOMHover(int backendId, CancellationToken cancellation, CoreWebView2? core, long document)
+    {
+        try { await Task.Delay(55, cancellation); }
+        catch (OperationCanceledException) { return; }
+        bool Current() => !cancellation.IsCancellationRequested && !dead && !wantsPicker && !overlayPicking &&
+            tool == InspectorTool.Elements && hoveredDOMNode == backendId && core != null &&
+            core == inspectedCore && CurrentDocument(document);
+        if (core == null || !Current()) return;
+        var config = new
+        {
+            showInfo = detailedInspectTooltip,
+            showRulers = showRulersOnHover,
+            contentColor = new { r = 111, g = 168, b = 220, a = .66 },
+            paddingColor = new { r = 147, g = 196, b = 125, a = .55 },
+            borderColor = new { r = 255, g = 229, b = 153, a = .66 },
+            marginColor = new { r = 246, g = 178, b = 107, a = .66 }
+        };
+        try
+        {
+            // These domains stay enabled across tree hovers. The picker may
+            // disable Overlay when it ends, in which case enable it once on
+            // the next settled hover.
+            if (hoverOverlayEnabledCore != core)
+            {
+                await InspectorProtocol.Call(core, "DOM.enable");
+                if (!Current()) return;
+                await InspectorProtocol.Call(core, "Overlay.enable");
+                hoverOverlayEnabledCore = core;
+            }
+            if (!Current()) return;
+            domHighlightRequested = true;
+            await InspectorProtocol.Call(core, "Overlay.highlightNode", new { backendNodeId = backendId, highlightConfig = config });
+            if (Current()) DOMHighlight = (backendId, config.showRulers, config.showInfo);
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+    }
+
+    private void ClearDOMHover()
+    {
+        domHover?.Cancel();
+        domHover?.Dispose();
+        domHover = null;
+        hoveredDOMNode = null;
+        DOMHighlight = null;
+        if (!domHighlightRequested) return;
+        domHighlightRequested = false;
+        if (inspectedCore is { } core) _ = HideDOMHighlight(core);
+    }
+
+    private static async Task HideDOMHighlight(CoreWebView2 core)
+    {
+        try { await InspectorProtocol.Call(core, "Overlay.hideHighlight"); }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
     }
 
     private void ResetElementDetails(string markup = "")

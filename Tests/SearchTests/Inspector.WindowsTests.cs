@@ -134,11 +134,18 @@ internal static partial class SmokeTest
             core.ContextMenuRequested += Menu;
             try
             {
-                await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
-                    new { type = "mousePressed", x = 25, y = 25, button = "right", clickCount = 1 });
-                await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
-                    new { type = "mouseReleased", x = 25, y = 25, button = "right", clickCount = 1 });
-                return await shown.Task.WaitAsync(TimeSpan.FromSeconds(4), token);
+                for (var attempt = 0; attempt < 3 && !shown.Task.IsCompleted; attempt++)
+                {
+                    await Idle(window, token);
+                    await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
+                        new { type = "mousePressed", x = 25, y = 25, button = "right", clickCount = 1 });
+                    await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
+                        new { type = "mouseReleased", x = 25, y = 25, button = "right", clickCount = 1 });
+                    await Task.WhenAny(shown.Task, Task.Delay(1500, token));
+                    token.ThrowIfCancellationRequested();
+                }
+                if (!shown.Task.IsCompleted) throw new TimeoutException("WebView2 did not deliver the fixture context menu.");
+                return await shown.Task;
             }
             finally { core.ContextMenuRequested -= Menu; }
         }

@@ -63,6 +63,9 @@ internal sealed partial class InspectorView
         Toggle(dom, "ShowUserAgentShadow", "Show user agent shadow DOM", () => showUserAgentShadow, ChangeUserAgentShadow);
         Toggle(dom, "ShowComments", "Show HTML comments", () => showComments, ChangeShowComments);
         Toggle(dom, "WrapDOMLines", "Word wrap", () => wrapDOMLines, ChangeWrapDOMLines);
+        Toggle(dom, "ShowRulersOnHover", "Show rulers on hover", () => showRulersOnHover, ChangeRulersOnHover);
+        Toggle(dom, "DetailedInspectTooltip", "Show detailed inspect tooltip", () => detailedInspectTooltip,
+            ChangeDetailedInspectTooltip);
         var consoleSettings = PreferenceGroup("Console");
         Toggle(consoleSettings, "PreserveConsole", "Preserve log upon navigation", () => preserveConsole,
             value => preserveConsole = value);
@@ -71,6 +74,10 @@ internal sealed partial class InspectorView
         var sources = PreferenceGroup("Sources");
         SourceMapToggle("JavaScriptSourceMaps", "Enable JavaScript source maps", javascript: true);
         SourceMapToggle("CSSSourceMaps", "Enable CSS source maps", javascript: false);
+        Toggle(sources, "AutoRevealSources", "Automatically reveal files in sidebar",
+            () => autoRevealSources, ChangeSourceAutoReveal);
+        Toggle(sources, "SourceScrollPastEnd", "Allow scrolling past end of file",
+            () => sourceText.ScrollPastEnd, ChangeSourceScrollPastEnd);
         Toggle(sources, "TabMovesFocus", "Tab moves focus", () => !copyEditor.AcceptsTab, SetSourceTabFocus);
         Toggle(sources, "DetectIndentation", "Detect indentation", () => detectSourceIndentation, SetDetectSourceIndentation);
         Toggle(sources, "InlineValues", "Display variable values inline while debugging",
@@ -181,6 +188,17 @@ internal sealed partial class InspectorView
         };
     }
 
+    private void ChangeSourceScrollPastEnd(bool value)
+    {
+        ApplySourceScrollPastEnd(value);
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorSourceScrollPastEnd = value);
+    }
+
+    private void ApplySourceScrollPastEnd(bool value)
+    {
+        sourceText.ScrollPastEnd = copyEditor.ScrollPastEnd = value;
+    }
+
     private void RefreshInspectorPresentation(Preferences prefs)
     {
         if (Target.Tab.Private && painted) return;
@@ -188,8 +206,12 @@ internal sealed partial class InspectorView
         ApplyShowComments(prefs.InspectorShowComments);
         ApplyUserAgentShadow(prefs.InspectorShowUserAgentShadow);
         ApplyWrapDOMLines(prefs.InspectorWrapDOMLines);
+        showRulersOnHover = prefs.InspectorShowRulersOnHover;
+        detailedInspectTooltip = prefs.InspectorDetailedInspectTooltip;
         ApplyInlineValues(prefs.InspectorInlineValues);
         ApplySourceEditingPreferences(prefs);
+        ApplySourceAutoReveal(prefs.InspectorAutoRevealSources);
+        ApplySourceScrollPastEnd(prefs.InspectorSourceScrollPastEnd);
         foldPreview.IsChecked = prefs.InspectorFoldQuickSource;
         ApplyNetworkTypeColors(prefs.InspectorNetworkTypeColors);
         if (inspectedCore != null && customFormatters.IsEnabled && customFormatters.IsChecked != prefs.InspectorCustomFormatters)
