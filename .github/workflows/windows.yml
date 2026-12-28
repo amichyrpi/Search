@@ -2,68 +2,33 @@ name: Windows
 
 on:
   push:
-    paths:
-      - '**.cs'
-      - '**.csproj'
-      - 'Search.Windows.sln'
-      - 'Directory.Build.props'
-      - 'Sources/Search/Reader.js'
-      - 'Sources/Search/Player.js'
-      - 'Sources/Search/Shield.json'
-      - 'Sources/Search/public_suffix_list.dat'
-      - 'Sources/Search/app.manifest'
-      - 'Icon/Search.ico'
-      - 'README.md'
-      - 'README.Mac.md'
-      - 'build-windows.ps1'
-      - '.github/screenshot.png'
-      - 'WINDOWS-PARITY.md'
-      - 'scripts/windows_parity*'
-      - 'scripts/windows_*.py'
-      - 'scripts/*swift*.py'
-      - 'scripts/swift_transpile_requirements.txt'
-      - 'Tests/test-windows.ps1'
-      - 'Tests/test-webview-recovery.ps1'
-      - '.github/workflows/windows.yml'
+    branches: ['**']
   pull_request:
-    paths:
-      - '**.cs'
-      - '**.csproj'
-      - 'Search.Windows.sln'
-      - 'Directory.Build.props'
-      - 'Sources/Search/Reader.js'
-      - 'Sources/Search/Player.js'
-      - 'Sources/Search/Shield.json'
-      - 'Sources/Search/public_suffix_list.dat'
-      - 'Sources/Search/app.manifest'
-      - 'Icon/Search.ico'
-      - 'README.md'
-      - 'README.Mac.md'
-      - 'build-windows.ps1'
-      - '.github/screenshot.png'
-      - 'WINDOWS-PARITY.md'
-      - 'scripts/windows_parity*'
-      - 'scripts/windows_*.py'
-      - 'scripts/*swift*.py'
-      - 'scripts/swift_transpile_requirements.txt'
-      - 'Tests/test-windows.ps1'
-      - 'Tests/test-webview-recovery.ps1'
-      - '.github/workflows/windows.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Serialize main builds so the next run sees the previous prerelease tag.
+concurrency:
+  group: windows-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'beta' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+      title: ${{ steps.package.outputs.title }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/setup-dotnet@v4
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 8.0.x
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Check release translations and evidence
@@ -76,34 +41,74 @@ jobs:
           python scripts/windows_tables.py --check
           python scripts/windows_curtain.py --check
           python scripts/windows_parity.py --check
-      - shell: pwsh
+      - name: Build and test Search
         run: ./Tests/test-windows.ps1
-      - name: Check Windows packages
-        shell: pwsh
+      - name: Build the universal Windows installer
+        id: package
         run: |
-          foreach ($runtime in 'win-x64', 'win-arm64') {
-            ./build-windows.ps1 -Runtime $runtime
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $zip = Get-Item "build/windows/Search-*-$runtime.zip"
-            if ($zip.Length -gt 9500000) { throw "$runtime ZIP exceeds 9.5 MB" }
+          $beta = 0
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/main') {
+            $version = (Get-Content VERSION -Raw).Trim()
+            $beta = ./Installer/next-beta.ps1 -Version $version
+            "tag=v$version-beta$beta" >> $env:GITHUB_OUTPUT
+            "title=v$version beta$beta" >> $env:GITHUB_OUTPUT
           }
-      - name: Verify packaged architectures and embedded suffix list
-        shell: python
+          ./build-windows.ps1 -Beta $beta
+      - name: Check both architectures and test installation
         run: |
-          from pathlib import Path
-          from zipfile import ZipFile
+          $payload = Get-Item build/windows/installer/*
+          python Tests/check-installer.py $payload.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./Tests/test-installer.ps1 -Payload $payload.FullName
+      - uses: actions/upload-artifact@v4
+        if: steps.package.outputs.tag
+        with:
+          name: SearchInstall
+          path: build/windows/SearchInstall.exe
+          if-no-files-found: error
+          retention-days: 3
 
-          suffixes = Path("Sources/Search/public_suffix_list.dat").read_bytes()
-          for rid, machine in [("win-x64", 0x8664), ("win-arm64", 0xAA64)]:
-              with ZipFile(next(Path("build/windows").glob(f"Search-*-{rid}.zip"))) as archive:
-                  assert archive.testzip() is None, rid
-                  assert not any(name.lower().endswith(".html") for name in archive.namelist()), rid
-                  app = archive.read("Search.dll")
-                  for marker in (b"SmokeTest", b"FrameBench", b"Search.Windows.FieldFixtures."):
-                      assert marker not in app, (rid, marker)
-                  assert suffixes and suffixes in archive.read("Search.Core.dll"), rid
-                  for name in ("Search.exe", "WebView2Loader.dll"):
-                      image = archive.read(name)
-                      pe = int.from_bytes(image[60:64], "little")
-                      assert image[pe:pe+4] == b"PE\0\0", (rid, name)
-                      assert int.from_bytes(image[pe+4:pe+6], "little") == machine, (rid, name)
+  prerelease:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.outputs.tag
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: SearchInstall
+      - uses: actions/github-script@v8
+        env:
+          TAG: ${{ needs.test.outputs.tag }}
+          TITLE: ${{ needs.test.outputs.title }}
+        with:
+          script: |
+            const { TAG: tag, TITLE: name } = process.env
+            const api = github.rest.repos
+            const repo = context.repo
+            const data = require('node:fs').readFileSync('SearchInstall.exe')
+            let release
+            for await (const page of github.paginate.iterator(api.listReleases, {...repo, per_page: 100})) {
+              release = page.data.find(r => r.tag_name === tag)
+              if (release) break
+            }
+            if (release) {
+              if (release.target_commitish !== context.sha || !release.prerelease) {
+                throw Error('Refusing to overwrite an unrelated release')
+              }
+              if (!release.draft) return core.info(name + ' is already published')
+            } else {
+              release = (await api.createRelease({
+                ...repo, tag_name: tag, name, target_commitish: context.sha,
+                prerelease: true, draft: true,
+                body: 'Run SearchInstall.exe for Windows x64 or ARM64. Requires the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) and [WebView2 Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/).'
+              })).data
+            }
+            const asset = release.assets.find(a => a.name === 'SearchInstall.exe')
+            if (asset) await api.deleteReleaseAsset({...repo, asset_id: asset.id})
+            await api.uploadReleaseAsset({
+              ...repo, release_id: release.id, name: 'SearchInstall.exe', data,
+              headers: {'content-type': 'application/octet-stream', 'content-length': data.length}
+            })
+            await api.updateRelease({...repo, release_id: release.id, draft: false, prerelease: true})

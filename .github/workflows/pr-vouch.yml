@@ -1,0 +1,70 @@
+name: PR Vouch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/VOUCHED.td, .github/workflows/pr-vouch.yml, .github/pr-labels.cjs]
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, '/recheck-vouch'))
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    outputs:
+      targets: ${{ steps.collect.outputs.result }}
+    steps:
+      - id: collect
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const pr = context.payload.pull_request || context.payload.issue
+            const pulls = pr ? [pr] : await github.paginate(github.rest.pulls.list, {
+              ...context.repo, state: 'open', per_page: 100
+            })
+            return pulls.map(({number, user}) => ({number, login: user.login}))
+
+  label:
+    needs: collect
+    if: needs.collect.outputs.targets != '[]'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    concurrency:
+      group: pr-vouch-${{ matrix.target.number }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.collect.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: vouch
+        uses: mitchellh/vouch/action/check-user@d66fa29a64600490892131ad87597c30c91fcac4 # v1
+        with:
+          user: ${{ matrix.target.login }}
+          allow-fail: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/github-script@v8
+        env:
+          PR_NUMBER: ${{ matrix.target.number }}
+          STATUS: ${{ steps.vouch.outputs.status }}
+        with:
+          script: |
+            await require('./.github/pr-labels.cjs').labelVouch(
+              {github, context}, Number(process.env.PR_NUMBER), process.env.STATUS
+            )

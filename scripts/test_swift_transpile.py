@@ -151,7 +151,8 @@ final class SidePanelToolbarTests: XCTestCase {
             table('let items = ["one"]\nlet items = ["two"]')
 
     def test_candidate_placement_preserves_native_and_reviewed_code(self):
-        with TemporaryDirectory() as temp:
+        # Exercise the checkout policy on the same drive as the real source.
+        with TemporaryDirectory(dir=Path(__file__).resolve().parent) as temp:
             root = Path(temp).resolve()
             generated = (root / "out" / "csharp")
             generated.mkdir(parents=True)

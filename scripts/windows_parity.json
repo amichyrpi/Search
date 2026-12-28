@@ -4078,7 +4078,7 @@
     ],
     "Installer/background.swift": [
       "Partial",
-      "The portable ZIP includes README.md with extraction and launch instructions and links to both Windows runtimes. Windows uses Explorer for extraction and has no installer window or disk image."
+      "Installer/Search.iss provides a per-user Windows installer with automatic architecture selection, Start menu integration and uninstall. README.md links both runtime prerequisites. Windows uses a setup wizard in place of the Mac disk image."
     ]
   },
   "settings": {

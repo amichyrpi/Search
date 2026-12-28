@@ -83,7 +83,10 @@ internal sealed class WindowsUpdater(Func<Preferences> preferences, WindowsUpdat
     private (string? Version, DateTimeOffset At)? failure;
     private bool noticeDismissed;
 
-    internal static string RunningVersion { get; } = typeof(App).Assembly.GetName().Version!.ToString(3);
+    internal static string RunningVersion { get; } = System.Reflection.CustomAttributeExtensions
+        .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(App).Assembly)?
+        .InformationalVersion.Split('+')[0].Replace("-beta", " beta", StringComparison.Ordinal)
+        ?? typeof(App).Assembly.GetName().Version!.ToString(3);
     internal bool HasProvider => provider is not null;
     internal bool SupportsAutomaticInstall => provider?.SupportsInstall == true;
     internal UpdateState State { get; private set; } = provider is null

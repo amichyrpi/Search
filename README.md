@@ -2,11 +2,11 @@
 
 A small, fast, quiet web browser for Windows. This fork brings [Office Commun](https://officecommun.com)’s Search 1.0.30 to Windows with C# and WebView2.
 
-![Search with its tabs down the left in the original Mac version](.github/screenshot.png)
+![Search for Windows with a left sidebar and the original Office Commun homepage](.github/screenshot-windows.png)
 
-**[Build for Windows →](#building-it)** · Windows 10 version 2004 or later and Windows 11 · x64 and ARM64
+**[Download the Windows beta](https://github.com/amichyrpi/Search/releases)** · [Build for Windows](#building-it) · Windows 10 version 2004 or later and Windows 11 · x64 and ARM64
 
-Already have the ZIP? Extract the whole folder and open `Search.exe`. Search uses the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) and [WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) installed on your PC. If either is missing, install the version for your processor.
+Run `SearchInstall.exe` from the latest Windows prerelease. It selects x64 or ARM64 and installs Search for your account. Search uses the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) and [WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) installed on your PC. If either is missing, install the version for your processor.
 
 ---
 
@@ -47,7 +47,7 @@ Press `Alt+F` for the Search menu or `Ctrl+,` for Settings. The tray menu also o
 ## What it doesn't do
 
 - You don’t need a Search account. Optional folder sync uses a folder you choose and manage.
-- The portable ZIP doesn’t update itself. To update, exit Search from the tray, extract the new package into its own folder and start the new `Search.exe`. Your browser data lives separately.
+- To update, exit Search from the tray and run the newer `SearchInstall.exe`. Your browser data lives separately.
 - Some features are still in progress. The [Windows parity report](WINDOWS-PARITY.md) lists what works, what has been tested and what remains partial.
 
 ## Privacy, concretely
@@ -126,7 +126,9 @@ dotnet run --project Sources/Search/Search.Windows.csproj -- --data-dir "$PWD\bu
 
 The second command opens a separate development profile. Omit the `--data-dir` argument to use the usual Search data folder.
 
-To make a portable ZIP, choose the command for your processor.
+Run `.\build-windows.ps1` to create `build\windows\SearchInstall.exe` for both processors. The build downloads a pinned Inno Setup compiler from NuGet. Successful pushes to `main` publish numbered beta prereleases. Other branches only build and test.
+
+For a local portable ZIP, choose the command for your processor.
 
 ```powershell
 .\build-windows.ps1 -Runtime win-x64
@@ -145,7 +147,7 @@ The archives are in `build\windows\`. Both ZIPs use the installed runtimes. They
 
 ### Testing it without closing it
 
-Run the unit tests from PowerShell. Add `-Smoke` for the desktop tests, which open the browser with a separate data folder and serve test pages over loopback. The desktop tests require an interactive Windows session. Debug builds include the test harness. For a Release test build, use `dotnet build Sources/Search/Search.Windows.csproj -c Release -p:IncludeSmokeTests=true`. Portable ZIPs omit the harness and test pages.
+Run the unit tests from PowerShell. Add `-Smoke` for the desktop tests, which open the browser with a separate data folder and serve test pages over loopback. The desktop tests require an interactive Windows session. Debug builds include the test harness. For a Release test build, use `dotnet build Sources/Search/Search.Windows.csproj -c Release -p:IncludeSmokeTests=true`. The installer and portable ZIPs omit the harness and test pages.
 
 ```powershell
 .\Tests\test-windows.ps1
