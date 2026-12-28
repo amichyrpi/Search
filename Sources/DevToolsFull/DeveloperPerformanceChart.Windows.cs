@@ -14,6 +14,9 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
     private readonly List<(Rect Bounds, int Index)> regions = [];
     private readonly Pen selectedPen = new(Brushes.DeepSkyBlue, 2);
     private readonly Pen matchPen = new(Brushes.OrangeRed, 1.5);
+    private readonly Pen insightPen = new(Brushes.MediumTurquoise, 1.5);
+    private static readonly IReadOnlySet<int> NoInsightEvents = new HashSet<int>();
+    private IReadOnlySet<int> insightEvents = NoInsightEvents;
     private readonly Brush selection = new SolidColorBrush(Color.FromArgb(64, 87, 160, 255));
     private double? down;
     private double dragX;
@@ -46,15 +49,23 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
     protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
 
     internal void Update(DeveloperPerformanceEvent[] data, PerformanceRange window, HashSet<int> found, int focus,
-        IReadOnlyList<DeveloperPerformanceAnnotation>? notes = null, DeveloperPerformanceAnnotation? current = null)
+        IReadOnlyList<DeveloperPerformanceAnnotation>? notes = null, DeveloperPerformanceAnnotation? current = null,
+        IReadOnlySet<int>? insight = null)
     {
         annotations = notes ?? [];
         currentNote = current;
+        insightEvents = insight ?? NoInsightEvents;
         events = data;
         range = window;
         selected = focus;
         matches = found;
-        AutomationProperties.SetHelpText(this, $"{window.Start:N1} ms to {window.End:N1} ms. {data.Length:N0} events.");
+        var highlight = insightEvents.Count switch
+        {
+            0 => "",
+            1 => " Insight highlights 1 event.",
+            _ => $" Insight highlights {insightEvents.Count:N0} events."
+        };
+        AutomationProperties.SetHelpText(this, $"{window.Start:N1} ms to {window.End:N1} ms. {data.Length:N0} events.{highlight}");
         InvalidateVisual();
     }
 
@@ -91,12 +102,13 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
                 { Category: "Timings" or "Painting" } => 0,
                 _ => 2 + Math.Min(item.Depth, lanes - 3)
             };
-            var left = Math.Clamp((item.Start - range.Start) / range.Span, 0, 1) * width;
+            // Keep a point event at the end of the range visible and selectable.
+            var left = Math.Min(Math.Max(0, width - 1.5), Math.Clamp((item.Start - range.Start) / range.Span, 0, 1) * width);
             var right = Math.Clamp((item.End - range.Start) / range.Span, 0, 1) * width;
-            var rect = new Rect(left, 15 + lane * laneHeight, Math.Max(1.5, right - left - 0.5), laneHeight - 1);
+            var rect = new Rect(left, 15 + lane * laneHeight, Math.Min(width - left, Math.Max(1.5, right - left - 0.5)), laneHeight - 1);
             regions.Add((rect, i));
             var color = SystemParameters.HighContrast ? SystemColors.HighlightBrush : ColorsByType[item.Category];
-            var dim = !SystemParameters.HighContrast && dimmed.Contains(i) && i != selected && !matches.Contains(i);
+            var dim = !SystemParameters.HighContrast && dimmed.Contains(i) && i != selected && !matches.Contains(i) && !insightEvents.Contains(i);
             if (dim) dc.PushOpacity(.35);
             dc.DrawRectangle(color, null, rect);
             if (rect.Width >= 38 && laneHeight >= 11) Label(item.Title, left + 3, rect.Y - 1,
@@ -120,8 +132,10 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
             if (heapHeight > 14) Label($"JS heap · {lower / 1048576:N1}–{upper / 1048576:N1} MiB", 3, ActualHeight - heapHeight, ink, width - 6);
         }
         foreach (var hit in regions)
-            if (matches.Contains(hit.Index) || hit.Index == selected)
-                dc.DrawRectangle(null, hit.Index == selected ? selectedPen : matchPen, hit.Bounds);
+            if (hit.Index == selected) dc.DrawRectangle(null, selectedPen, hit.Bounds);
+            else if (matches.Contains(hit.Index)) dc.DrawRectangle(null, matchPen, hit.Bounds);
+            else if (insightEvents.Contains(hit.Index))
+                dc.DrawRectangle(null, SystemParameters.HighContrast ? guide : insightPen, hit.Bounds);
         double X(double time) => Math.Clamp((time - range.Start) / range.Span, 0, 1) * width;
         foreach (var note in annotations)
         {

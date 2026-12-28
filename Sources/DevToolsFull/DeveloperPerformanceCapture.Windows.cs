@@ -209,6 +209,20 @@ internal sealed class DeveloperPerformanceCapture(CoreWebView2 core, bool sample
                             if (nav.loadEventStart > 0) add("PageTiming", "Load", nav.loadEventStart);
                             if (nav.responseStart > 0) add("PageTiming", "First byte", nav.responseStart);
                         }
+                        const hasLongTasks = globalThis.PerformanceObserver?.supportedEntryTypes?.includes("longtask") ?? false;
+                        if (hasLongTasks) {
+                            const observer = new PerformanceObserver(() => {});
+                            try {
+                                observer.observe({type: "longtask", buffered: true});
+                                for (const task of observer.takeRecords())
+                                    add("LongTask", "Main-thread task", task.startTime, task.duration);
+                            } finally {
+                                observer.disconnect();
+                            }
+                        }
+                        const viewport = document.querySelector('meta[name="viewport" i]')?.content;
+                        add("PageInfo", "Viewport", performance.now(), 0,
+                            !viewport ? "Missing" : /(?:^|[,;\s])width\s*=\s*device-width(?=$|[,;\s])/i.test(viewport) ? "Device width" : "Check width");
                         for (const [kind, type] of [["paint","Paint"], ["mark","Mark"], ["measure","Measure"], ["resource","Resource"]]) {
                             for (const row of performance.getEntriesByType(kind).slice(-2000)) {
                                 const extra = row.detail?.devtools;
@@ -219,17 +233,16 @@ internal sealed class DeveloperPerformanceCapture(CoreWebView2 core, bool sample
                                     track ? "Track: " + track : marker ? "Marker" : "");
                             }
                         }
-                        const viewport = document.querySelector('meta[name="viewport" i]')?.content;
-                        add("PageInfo", "Viewport", performance.now(), 0,
-                            !viewport ? "Missing" : /width\s*=\s*device-width/i.test(viewport) ? "Device width" : "Check width");
-                        return entries;
+                        return { entries, hasLongTasks };
                     })()
                     """;
                 var answer = await InspectorProtocol.Call(core, "Runtime.evaluate", new
                 {
                     expression, silent = true, returnByValue = true, userGesture = false, timeout = 1000
                 }).WaitAsync(TimeSpan.FromSeconds(2));
-                foreach (var entry in answer.GetProperty("result").GetProperty("value").EnumerateArray().Take(2000))
+                var captured = answer.GetProperty("result").GetProperty("value");
+                if (captured.GetProperty("hasLongTasks").GetBoolean()) metrics["SearchLongTaskTiming"] = 1;
+                foreach (var entry in captured.GetProperty("entries").EnumerateArray().Take(2000))
                 {
                     var start = entry.GetProperty("at").GetDouble();
                     var type = entry.GetProperty("type").GetString() ?? "";
@@ -242,7 +255,7 @@ internal sealed class DeveloperPerformanceCapture(CoreWebView2 core, bool sample
                         var url = DeveloperPerformanceProfile.Url(name);
                         if (!recordedUrls.Contains(url)) rows.Add(new(type, "Resource", start, duration, url));
                     }
-                    else if (type is "Mark" or "Measure" or "Paint" or "Navigation" or "PageTiming" or "PageInfo")
+                    else if (type is "Mark" or "Measure" or "Paint" or "Navigation" or "PageTiming" or "PageInfo" or "LongTask")
                         rows.Add(new(type, name, start, duration,
                             DeveloperPerformanceProfile.Short(entry.GetProperty("detail").GetString() ?? "")));
                 }

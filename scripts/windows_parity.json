@@ -3994,7 +3994,7 @@
     ],
     "Sources/DevToolsFull/DeveloperPerformanceInsights.swift": [
       "Partial",
-      "Insights lists viewport and page milestones, longest requests, scripting frames over 50 ms and estimated Speed Index when paint and screenshots exist. No complete Lighthouse scorecard."
+      "The Windows Performance panel shows viewport and page milestones, longest requests, observed long main-thread tasks and estimated Speed Index when paint and screenshots exist. DeveloperSources.WindowsTests.cs records a live long task and verifies it in the sidebar. Several upstream diagnostic checks remain."
     ],
     "Sources/DevToolsFull/DeveloperPerformanceInsightsDelivery.swift": [
       "Partial",
@@ -4009,8 +4009,8 @@
       "DeveloperPerformanceCapture.Windows.cs reads navigation, paint, marks, measures, resources, custom timing markers and viewport metadata via Runtime.evaluate scoped to the current WebView2 target."
     ],
     "Sources/DevToolsFull/DeveloperPerformanceSidebar.swift": [
-      "Partial",
-      "The docked Performance view selector exposes Insights and Annotations, with timeline selection on event rows and editable notes. No separate card sidebar."
+      "Verified",
+      "DeveloperPerformanceSidebar.Windows.cs provides the collapsible Insights and Annotations sidebar with verdict groups, one expanded card, timeline hover highlights, event and range selection, annotation counts, links and removal. DeveloperSources.WindowsTests.cs exercises these interactions on a captured WebView2 trace and after trace import. Insight collection has separate entries."
     ],
     "Sources/DevToolsFull/DeveloperScriptProfile.swift": [
       "Partial",
@@ -5390,7 +5390,7 @@
     ],
     "Developer Tools Lite, Full and their tests": [
       "Partial",
-      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, timeline search, trace exchange and history. Inspector.WindowsTests.cs covers undocking and redocking, Application storage, memory snapshots and JS and CSS coverage."
+      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, timeline search, trace exchange and history. Inspector.WindowsTests.cs covers undocking and redocking, Application storage, memory snapshots and JS and CSS coverage. DeveloperSources.WindowsTests.cs verifies the Performance sidebar, long-task capture and annotation navigation and removal."
     ],
     "Settings and spaces file transfer": [
       "Verified",

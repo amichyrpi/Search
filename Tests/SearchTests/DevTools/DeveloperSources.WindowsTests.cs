@@ -780,17 +780,23 @@ internal static partial class SmokeTest
                     "Ctrl+E did not start performance recording.");
                 await other.Execute("performance.mark('fixture-private'); void 0;");
                 await page.Execute("""
-                    performance.mark('fixture-begin');
-                    performance.mark('custom-marker', {detail:{devtools:{dataType:'marker'}}});
-                    performance.measure('custom-bar', {start:'fixture-begin', detail:{devtools:{dataType:'track-entry',track:'local'}}});
-                    function fixtureWork() {
-                        const until = performance.now() + 90;
-                        while (performance.now() < until) { }
-                    }
-                    fixtureWork();
-                    performance.measure('fixture-measure', 'fixture-begin');
+                    setTimeout(() => {
+                        performance.mark('fixture-begin');
+                        performance.mark('custom-marker', {detail:{devtools:{dataType:'marker'}}});
+                        performance.measure('custom-bar', {start:'fixture-begin', detail:{devtools:{dataType:'track-entry',track:'local'}}});
+                        function fixtureWork() {
+                            const until = performance.now() + 90;
+                            while (performance.now() < until) { }
+                        }
+                        fixtureWork();
+                        performance.measure('fixture-measure', 'fixture-begin');
+                    }, 0);
                     void 0;
                     """);
+                const string measured = "performance.getEntriesByName('fixture-measure').length > 0";
+                for (var attempt = 0; attempt < 100 && await page.Execute(measured) != "true"; attempt++)
+                    await Task.Delay(35, token);
+                Check(await page.Execute(measured) == "true", "The page timer completed during the recording.");
                 DockKey(Key.E, ModifierKeys.Control);
                 await Until(() => button.IsEnabled, "Ctrl+E did not stop performance recording.");
                 var entries = log.Items.OfType<DeveloperPerformanceEvent>().ToArray();
@@ -805,6 +811,49 @@ internal static partial class SmokeTest
                 mode.SelectedIndex = 6;
                 Check(log.Items.OfType<DeveloperPerformanceEvent>().Any(row => row.Type == "PageInfo" && row.Title == "Viewport"),
                     "Insights should describe the recorded page viewport.");
+                var sidebar = Find<DockPanel>(inspector, "WebInspectorPerformanceSidebar");
+                var toggle = Find<Button>(inspector, "WebInspectorPerformanceSidebarToggle");
+                await Idle(window, token);
+                Check(sidebar.IsVisible && sidebar.ActualWidth > 100 && chart.ActualWidth > 100,
+                    "The Insight cards and the timeline share the dock.");
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(window, token);
+                Check(!sidebar.IsVisible && !prefs.InspectorPerformanceSidebar, "The sidebar can be hidden and remembers that choice.");
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(window, token);
+                var card = Find<Button>(inspector, "WebInspectorPerformanceInsightViewport");
+                var cardFrame = VisualChildren(sidebar).OfType<Border>().Single(border => Equals(border.Tag, "Viewport"));
+                log.SelectedIndex = -1;
+                cardFrame.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
+                await Idle(window, token);
+                if (!SystemParameters.HighContrast)
+                    Check(VisualTreeHelper.GetDrawing(chart)?.Children.OfType<GeometryDrawing>().Any(drawing =>
+                        drawing.Pen?.Brush is SolidColorBrush fill && fill.Color == Colors.MediumTurquoise &&
+                        drawing.Geometry.Bounds.Right > 0 && drawing.Geometry.Bounds.Left < chart.ActualWidth) == true,
+                        "The timeline draws the hovered point highlight inside the chart.");
+                Check(AutomationProperties.GetHelpText(chart).Contains("Insight highlights 1 event."),
+                    "Hovering over the viewport insight highlights its event without selecting it.");
+                cardFrame.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+                Check(!AutomationProperties.GetHelpText(chart).Contains("Insight highlights"),
+                    "Leaving a collapsed card clears its temporary highlight.");
+                if (((DeveloperPerformanceProfile)history.SelectedItem).Metrics.ContainsKey("SearchLongTaskTiming"))
+                    Check(entries.Any(entry => entry.Type == "LongTask" && entry.Duration >= 80) &&
+                        Find<Button>(inspector, "WebInspectorPerformanceInsightLongTasks").IsVisible,
+                        "Buffered long-task timings from the live page appear in an insight card. " +
+                        string.Join(", ", entries.Where(entry => entry.Type == "LongTask").Select(entry => entry.Duration)));
+                card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(window, token);
+                Check(AutomationProperties.GetItemStatus(card) == "Expanded", "The viewport insight expands.");
+                var viewportEvent = VisualChildren(sidebar).OfType<Button>().Single(row =>
+                    AutomationProperties.GetAutomationId(row) == "WebInspectorPerformanceInsightEvent" &&
+                    AutomationProperties.GetName(row) == "Viewport");
+                viewportEvent.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(log.SelectedItem is DeveloperPerformanceEvent { Type: "PageInfo", Title: "Viewport" },
+                    "Choosing an insight event reveals and selects it on the timeline.");
+                card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var fullRange = VisualChildren(inspector).OfType<Button>().Single(row =>
+                    AutomationProperties.GetName(row).StartsWith("Full range (", StringComparison.Ordinal));
+                fullRange.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 mode.SelectedIndex = 8;
                 Check(log.Items.OfType<string>().Any(row => row.StartsWith("Scripting")), "Group by category includes scripts.");
                 mode.SelectedIndex = 9;
@@ -852,8 +901,19 @@ internal static partial class SmokeTest
                     "A saved trace must restore the events in a separate history entry.");
                 mode.SelectedIndex = 3;
                 Check(log.Items.Count == 2, "Both annotations survive export and import.");
-                ProfileCommand("DeleteNote");
-                Check(log.Items.Count == 1, "Remove deletes the selected annotation.");
+                await Idle(window, token);
+                var notes = VisualChildren(sidebar).OfType<Button>().Where(row =>
+                    AutomationProperties.GetAutomationId(row) == "WebInspectorPerformanceSidebarNote").ToArray();
+                Check(notes.Length == 2, "Both imported annotations appear in the sidebar.");
+                var link = notes.Single(row => AutomationProperties.GetName(row).StartsWith("↗", StringComparison.Ordinal));
+                link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(log.SelectedItem is DeveloperPerformanceAnnotation { From.Name: "fixture-begin", To.Name: "fixture-measure" },
+                    "Selecting a sidebar annotation reveals and selects its link.");
+                ((MenuItem)link.ContextMenu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await Idle(window, token);
+                Check(log.Items.Count == 1 && VisualChildren(sidebar).OfType<Button>().Count(row =>
+                    AutomationProperties.GetAutomationId(row) == "WebInspectorPerformanceSidebarNote") == 1,
+                    "Removing an annotation in the sidebar also removes it from the timeline.");
                 disable.IsChecked = true;
                 DockKey(Key.E, ModifierKeys.Control | ModifierKeys.Shift);
                 await Until(() => history.Items.Count == 3 && button.IsEnabled, "Reload profiling did not stop at load.");

@@ -13,6 +13,8 @@ public sealed partial class Preferences
 
     [System.Text.Json.Serialization.JsonPropertyName("developerTools.performance.dimThirdParties")]
     public bool InspectorDimThirdParties { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.performance.sidebar")]
+    public bool InspectorPerformanceSidebar { get; set; } = true;
 }
 
 public sealed record DeveloperPerformanceEvent(string Type, string Title, double Start, double Duration,

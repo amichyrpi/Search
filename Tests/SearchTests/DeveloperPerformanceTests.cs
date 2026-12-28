@@ -255,11 +255,14 @@ public sealed class DeveloperPerformanceTests
         Assert.Equal("recording 1",history.Entries[^1].Label);
         history.Clear();
         Assert.Empty(history.Entries);
-        var prefs = new Preferences { InspectorPerformanceMemory = true, InspectorDisableJavaScriptSamples = true, InspectorDimThirdParties = true };
+        var prefs = new Preferences { InspectorPerformanceMemory = true, InspectorDisableJavaScriptSamples = true,
+            InspectorDimThirdParties = true, InspectorPerformanceSidebar = false };
         var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(prefs));
         Assert.True(restored!.InspectorPerformanceMemory);
         Assert.True(restored.InspectorDisableJavaScriptSamples);
         Assert.True(restored.InspectorDimThirdParties);
+        Assert.False(restored.InspectorPerformanceSidebar);
+        Assert.True(JsonSerializer.Deserialize<Preferences>("{}")!.InspectorPerformanceSidebar);
     }
 
     [Theory]

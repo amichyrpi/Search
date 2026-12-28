@@ -6,6 +6,13 @@ namespace Search.Windows;
 
 internal sealed partial class TabPage
 {
+    internal void RememberPerformanceSidebar(bool shown)
+    {
+        if (Tab.Private) return;
+        app.Prefs.InspectorPerformanceSidebar = shown;
+        app.Dirty();
+    }
+
     internal void RememberPerformanceOptions(bool memory, bool disableSamples, bool dimThirdParties)
     {
         if (Tab.Private) return;
@@ -207,7 +214,20 @@ internal sealed partial class InspectorView
             DeleteAnnotation();
         };
         timeline.Children.Add(performanceList);
-        performancePane.Children.Add(timeline);
+        var split = new Grid();
+        performanceSidebarColumn = new ColumnDefinition();
+        split.ColumnDefinitions.Add(performanceSidebarColumn);
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        sidebarButton = Command("SidebarToggle", "Sidebar", "Toggle performance sidebar", () =>
+        {
+            var show = performanceSidebar.Visibility != Visibility.Visible;
+            Target.RememberPerformanceSidebar(show);
+            SetPerformanceSidebar(show, split.ActualWidth);
+        });
+        split.Children.Add(BuildPerformanceSidebar(split, prefs));
+        Grid.SetColumn(timeline, 1);
+        split.Children.Add(timeline);
+        performancePane.Children.Add(split);
         performanceTimer.Tick += (_, _) =>
         {
             if (performanceCapture is not { } recording) return;
@@ -304,6 +324,7 @@ internal sealed partial class InspectorView
     {
         if (performanceProfile is not { Annotations.Count: < 256 } profile || performanceBusy || RecordingPerformance) return;
         profile.Annotations.Add(annotation);
+        ShowPerformanceCards(annotations: true);
         CancelAnnotation();
         performanceMode.SelectedIndex = 3;
         RenderPerformanceList();
@@ -328,8 +349,13 @@ internal sealed partial class InspectorView
 
     private void DeleteAnnotation()
     {
-        if (performanceProfile == null || performanceList.SelectedItem is not DeveloperPerformanceAnnotation note || performanceBusy) return;
-        performanceProfile.Annotations.Remove(note);
+        if (performanceList.SelectedItem is DeveloperPerformanceAnnotation note) RemovePerformanceAnnotation(note);
+    }
+
+    private void RemovePerformanceAnnotation(DeveloperPerformanceAnnotation note)
+    {
+        if (performanceProfile == null || performanceBusy || RecordingPerformance || !performanceProfile.Annotations.Remove(note)) return;
+        RefreshPerformanceCards();
         RenderPerformanceList();
         UpdateAnnotationControls();
         RedrawPerformance();
@@ -349,6 +375,8 @@ internal sealed partial class InspectorView
     {
         performanceChart.Hidden.Clear();
         performanceProfile = null;
+        openPerformanceInsight = hoveredPerformanceInsight = null;
+        RefreshPerformanceCards();
         ResetPerformanceFilmstrip();
         CancelAnnotation();
         performanceList.ItemsSource = null;
@@ -447,6 +475,9 @@ internal sealed partial class InspectorView
         CancelAnnotation();
         ResetPerformanceFilmstrip();
         performanceProfile = profile;
+        openPerformanceInsight = hoveredPerformanceInsight = null;
+        RefreshPerformanceCards();
+        performanceCardsScroll.ScrollToTop();
         UpdateThirdPartyDimming();
         performanceWindow.Reset(profile.Duration);
         performanceChart.Visibility = Visibility.Visible;
@@ -597,7 +628,9 @@ internal sealed partial class InspectorView
         if (performanceProfile is not { } profile) return;
         var index = performanceList.SelectedItem is DeveloperPerformanceEvent entry ? Array.IndexOf(profile.Events, entry) : -1;
         performanceChart.Update(profile.Events, performanceWindow.Current, performanceHighlights, index,
-            profile.Annotations, performanceList.SelectedItem as DeveloperPerformanceAnnotation);
+            profile.Annotations, performanceList.SelectedItem as DeveloperPerformanceAnnotation,
+            performanceSidebar.Visibility == Visibility.Visible && !performanceAnnotationsShown
+                ? (hoveredPerformanceInsight ?? openPerformanceInsight)?.Events : null);
     }
 
     private void SearchPerformance()
