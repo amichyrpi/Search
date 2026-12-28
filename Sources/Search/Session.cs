@@ -63,6 +63,16 @@ public sealed partial class Tab
     private bool playingAudio;
     [JsonIgnore] public string Label => TidyTitles.Label(this);
 
+    internal Tab SeenAtSave(DateTimeOffset now)
+    {
+        // Saving a visible split must not change the live tab switcher's order.
+        var saved = (Tab)MemberwiseClone();
+        saved.LastUsed = now;
+        saved.CaptureChanged = saved.SoundChanged = null;
+        saved.PullRequestStatusChanged = saved.PullRequestAddressChanged = null;
+        return saved;
+    }
+
     public void SetPin(bool pinned, bool row = false, Guid? group = null)
     {
         PinTitle = pinned ? PinTitle ?? Title : null;
@@ -127,14 +137,22 @@ public sealed partial class Workspace
     [JsonIgnore] public IReadOnlyList<Guid> Panes =>
         ActiveId is Guid id ? Splits.Find(split => split.Contains(id)) ?? [id] : [];
 
-    public Workspace Snapshot()
+    public Workspace Snapshot() => Snapshot(null, null);
+
+    internal Workspace Snapshot(DateTimeOffset? visibleAt, Func<Guid, bool>? paneVisible)
     {
         var visible = Tabs.Where(CanSave).ToList();
         var ids = visible.Select(tab => tab.Id).ToHashSet();
+        if (visibleAt is { } now && paneVisible != null)
+            foreach (var pane in Panes.Where(paneVisible))
+            {
+                var index = visible.FindIndex(tab => tab.Id == pane);
+                if (index >= 0) visible[index] = visible[index].SeenAtSave(now);
+            }
         return new Workspace
         {
             Id = Id, Name = Name, Profile = Profile, IsProfileHome = IsProfileHome, Color = Color, Icon = Icon, Gradient = Gradient, Strength = Strength,
-            LandHere = LandHere, Tabs = visible, Groups = Groups,
+            LandHere = LandHere, Tabs = visible, Groups = SavedGroups(visible),
             DefaultTwinSpace = DefaultTwinSpace, SeparateSignIns = SeparateSignIns,
             ActiveId = ActiveId is Guid selected && ids.Contains(selected) ? selected : visible.FirstOrDefault()?.Id,
             SplitWidths = SavedSplitWidths(ids),
@@ -186,6 +204,31 @@ public sealed partial class Workspace
     internal bool KeepAtStartup(Tab tab) => CanSave(tab) &&
         (tab.IsPin || tab.Name != null || tab.GroupId is Guid id && Groups.Any(group => group.Id == id));
 
+    private List<TabGroup> SavedGroups(List<Tab> saved)
+    {
+        if (Groups.Count == 0 || saved.Count == Tabs.Count) return [.. Groups];
+        // An empty folder or group was created deliberately. A group left empty
+        // only by omitting private pages must not disclose its name on disk.
+        var occupied = Tabs.Where(tab => tab.GroupId.HasValue).Select(tab => tab.GroupId!.Value).ToHashSet();
+        occupied.UnionWith(Groups.Where(group => group.ParentId.HasValue).Select(group => group.ParentId!.Value));
+        var retained = saved.Where(tab => tab.GroupId.HasValue).Select(tab => tab.GroupId!.Value).ToHashSet();
+        foreach (var group in Groups.Where(group => group.IsLive || !occupied.Contains(group.Id))) retained.Add(group.Id);
+        KeepGroupAncestors(retained);
+        return Groups.Where(group => retained.Contains(group.Id)).ToList();
+    }
+
+    private void KeepGroupAncestors(HashSet<Guid> retained)
+    {
+        if (!Groups.Any(group => group.ParentId.HasValue)) return;
+        var parents = new Dictionary<Guid, Guid>();
+        foreach (var group in Groups)
+            if (group.ParentId is Guid id) parents.TryAdd(group.Id, id);
+        var pending = new Queue<Guid>(retained);
+        while (pending.TryDequeue(out var id))
+            if (parents.TryGetValue(id, out var parent) && retained.Add(parent))
+                pending.Enqueue(parent);
+    }
+
     internal bool StartFresh(NewTabPlacement placement)
     {
         Tabs = Tabs.Where(KeepAtStartup).ToList();
@@ -197,10 +240,7 @@ public sealed partial class Workspace
         var retained = Tabs.Where(tab => tab.GroupId != null).Select(tab => tab.GroupId!.Value).ToHashSet();
         foreach (var group in Groups.Where(group => group.IsLive)) retained.Add(group.Id);
         // Keep the entire folder path for a nested pin, including an otherwise empty parent.
-        var pending = new Queue<Guid>(retained);
-        while (pending.TryDequeue(out var id))
-            if (Groups.Find(group => group.Id == id)?.ParentId is Guid parent && retained.Add(parent))
-                pending.Enqueue(parent);
+        KeepGroupAncestors(retained);
         Groups.RemoveAll(group => !retained.Contains(group.Id));
         var hasKeptPages = Tabs.Count != 0 || Groups.Count != 0;
         var blank = new Tab();
@@ -269,10 +309,13 @@ public sealed partial class WindowSession
             if (keep || window.MergeId is Guid group && groups.Contains(group)) yield return window;
     }
 
-    public WindowSession Snapshot() => new()
+    public WindowSession Snapshot() => Snapshot(null, null);
+
+    internal WindowSession Snapshot(DateTimeOffset? visibleAt, Func<Guid, bool>? paneVisible) => new()
     {
         WindowId = WindowId,
-        Spaces = Spaces.Select(space => space.Snapshot()).ToList(),
+        Spaces = Spaces.Select(space => space.Snapshot(
+            !Tucked && !PrivateWindow && space.Id == SpaceId ? visibleAt : null, paneVisible)).ToList(),
         MergeId = MergeId, Tucked = Tucked, Left = Left, Top = Top, Pinless = Pinless,
         MergedWindows = MergedWindows.Where(item => !item.PrivateWindow).Select(item => item.Snapshot()).ToList(),
         SharedPinOwners = SharedPinOwners is { Count: > 0 } owners ? new(owners) : null,

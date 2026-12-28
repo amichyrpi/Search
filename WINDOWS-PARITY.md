@@ -11,8 +11,8 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
 | Swift application, build, and plugin files | 96 | 247 | 131 | 13 | 72.4% | 20.3% |
-| Swift regression and test support files | 321 | 141 | 63 | 8 | 88.0% | 61.1% |
-| All v1.0.30 Swift files | 417 | 388 | 194 | 21 | 80.6% | 41.7% |
+| Swift regression and test support files | 322 | 144 | 59 | 8 | 88.8% | 61.3% |
+| All v1.0.30 Swift files | 418 | 391 | 190 | 21 | 81.0% | 41.8% |
 | v1.0.30 Settings index | 259 | 23 | 0 | 9 | 100.0% | 91.8% |
 | User-facing features | 23 | 26 | 0 | 1 | 100.0% | 46.9% |
 
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 318 | 138 | 57 | 8 | 88.9% | 62.0% |
+| Tests/SearchTests | 319 | 141 | 53 | 8 | 89.7% | 62.2% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -1182,7 +1182,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/NewTabAndEscapeTests.swift](Tests/SearchTests/NewTabAndEscapeTests.swift) | Verified | 100% | `NewTabAndEscapeTests.cs` covers both defaults, repeated launch and drafts. `WindowsTabsSmoke.cs` stops a real in-progress navigation. |
 | [Tests/SearchTests/NewTabFieldFocusTests.swift](Tests/SearchTests/NewTabFieldFocusTests.swift) | Verified | 100% | HomeFocus.WindowsTests.cs exercises all 14 cases including the 150 ms Home fade, interrupted and reversed same-profile swipes, editor focus and instant motion. Windows wheel gestures settle on the WheelSteps interval. |
 | [Tests/SearchTests/NewTabsPrivateTests.swift](Tests/SearchTests/NewTabsPrivateTests.swift) | Verified | 100% | `NewTabsPrivateTests.cs` covers the default, regular blank replacement, retained drafts, grouped and split tabs, and closing the last page. `PrivateWindowTests.cs` moves typed text from Ctrl+L to private Ctrl+T. |
-| [Tests/SearchTests/NoWindowsTests.swift](Tests/SearchTests/NoWindowsTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/NoWindowsTests.swift](Tests/SearchTests/NoWindowsTests.swift) | Partial | 0% | NoWindows.WindowsTests.cs verifies compositor cloaking of browser, tool and owned frameless windows at full opacity. A native popup remains untested. |
 | [Tests/SearchTests/NoisyRehomeTests.swift](Tests/SearchTests/NoisyRehomeTests.swift) | Verified | 100% | NoisyRehome.WindowsTests.cs checks the playing state of moved, unloaded and retained WebView2 tabs across profile and pin changes. |
 | [Tests/SearchTests/NotificationTabTests.swift](Tests/SearchTests/NotificationTabTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/OmniboxTransitionTests.swift](Tests/SearchTests/OmniboxTransitionTests.swift) | Verified | 100% | OmniboxTransition.WindowsTests.cs checks two launch and dismissal cycles with split support on and off, keyboard focus, first input, both sidebar sides, page and window centering and the right pane of a live split. |
@@ -1267,7 +1267,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/ReaderTwinTests.swift](Tests/SearchTests/ReaderTwinTests.swift) | Verified | 100% | ReaderTwinTests.cs and ReaderGuessTests.cs exercise Markdown metadata, guesses, MIME and status guards, local rendering, fallback and reuse of a preview without a second request. |
 | [Tests/SearchTests/RedirectGroupsTests.swift](Tests/SearchTests/RedirectGroupsTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/ReduceAnimationsTests.swift](Tests/SearchTests/ReduceAnimationsTests.swift) | Partial | 0% | MotionSettings.WindowsTests.cs checks the motion preference, energy saving and live animation changes. Platform-specific transition effects remain. |
-| [Tests/SearchTests/RelaunchTests.swift](Tests/SearchTests/RelaunchTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/RelaunchTests.swift](Tests/SearchTests/RelaunchTests.swift) | Partial | 0% | Relaunch.WindowsTests.cs exercises isolated launch inputs and five bounded attempts with a stand-in launcher. A real package transition remains untested. |
 | [Tests/SearchTests/ReloadSelectedTests.swift](Tests/SearchTests/ReloadSelectedTests.swift) | Verified | 100% | NavigationReload.WindowsTests.cs checks the focused page, selected ranges and selection without the active page, including stale pages and reload from origin. |
 | [Tests/SearchTests/ReopenHistoryTests.swift](Tests/SearchTests/ReopenHistoryTests.swift) | Verified | 100% | TabCommandsTests.cs sends Ctrl+Shift+T to restore a closed tab and checks that repeating with no entries keeps the tab order and leaves the menu command enabled. |
 | [Tests/SearchTests/ResizeEdgeLetGoTests.swift](Tests/SearchTests/ResizeEdgeLetGoTests.swift) | Verified | 100% | ColumnDrag.WindowsTests.cs checks first entry, duplicate motion, a held pull and release away, hiding and removing the active grip, and preserving an unrelated text cursor. SideBar.WindowsTests.cs exercises the pill geometry for both sides in card and edge layouts. |
@@ -1291,7 +1291,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/SelectedAddressTests.swift](Tests/SearchTests/SelectedAddressTests.swift) | Verified | 100% | GoToSelection.cs and SelectedAddressTests.cs cover address selection, punctuation, multiple links and ambiguity. BookmarkNativeMenu.WindowsTests.cs dispatches a real page selection. |
 | [Tests/SearchTests/SessionCookiesTests.swift](Tests/SearchTests/SessionCookiesTests.swift) | Verified | 100% | SessionCookiesTests.cs and SiteDataReload.WindowsTests.cs cover age, path and domain overlaps, partitioned and private cookie exclusion, unchanged files, shared restore deadlines, polling, clock jumps, archive write failure, per-site clearing and restart. Tests/test-webview-recovery.ps1 stopped the isolated WebView2 process and verified the first HTTP request carried the restored cookie. Background tabs stayed dormant until selected. |
 | [Tests/SearchTests/SessionImportTests.swift](Tests/SearchTests/SessionImportTests.swift) | Verified | 100% | BrowserImport.WindowsTests.cs exercises Chromium window order, selection, pins, short group records, pruning, torn frames, legacy and latest files, redirected paths, caps and importing sleeping tabs once. |
-| [Tests/SearchTests/SessionSnapshotTests.swift](Tests/SearchTests/SessionSnapshotTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/SessionSnapshotTests.swift](Tests/SearchTests/SessionSnapshotTests.swift) | Verified | 100% | SessionSnapshotTests.cs checks group order and pruning for mixed, empty and nested sessions and timestamps only visible panes in the current window. |
 | [Tests/SearchTests/SettingsFindTimingTests.swift](Tests/SearchTests/SettingsFindTimingTests.swift) | Verified | 100% | SettingsFindTimingTests.WindowsTests.cs compares ordered results with naive matching, checks word initials and times five passes over typing prefixes against the 1 ms average lookup budget. SettingsParity.WindowsTests.cs exercises visible results. |
 | [Tests/SearchTests/SettingsIndexTests.swift](Tests/SearchTests/SettingsIndexTests.swift) | Partial | 0% | SettingsFindTimingTests.WindowsTests.cs checks 91 release search phrases for 52 settings, renders all 282 Windows entries by label and key, and tests full-screen dependencies. SettingsParity.WindowsTests.cs exercises find-only notes, live prerequisite text, group order, gated controls, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain. |
 | [Tests/SearchTests/SettingsScrollKeptTests.swift](Tests/SearchTests/SettingsScrollKeptTests.swift) | Verified | 100% | SettingsScrollKeptTests.cs exercises the Windows settings control after category changes, searches, leaving the tab and returning. |
@@ -1303,7 +1303,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/ShieldTests.swift](Tests/SearchTests/ShieldTests.swift) | Partial | 0% | `Tests/HistoryRegression/LibraryTests.cs` ports selected clean-link and blocker cases. |
 | [Tests/SearchTests/ShortcutHuntTests.swift](Tests/SearchTests/ShortcutHuntTests.swift) | Verified | 100% | SettingsParity.WindowsTests.cs checks the rendered shortcut search by menu name, abbreviated menu name, command title and key. It checks a non-match and clearing the search. |
 | [Tests/SearchTests/ShortcutTests.swift](Tests/SearchTests/ShortcutTests.swift) | Partial | 0% | Shortcut.WindowsTests.cs checks assignment, persistence, dispatch, reset, and rebound arrows preserving WPF and WebView2 editing. Shortcut editing, single-key, paste and layout combinations still need end-to-end coverage. |
-| [Tests/SearchTests/ShutHushTests.swift](Tests/SearchTests/ShutHushTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/ShutHushTests.swift](Tests/SearchTests/ShutHushTests.swift) | Partial | 0% | ShutHush.WindowsTests.cs checks real WebView2 media pausing on last hide and handoff to a visible sibling. A detached native video window during hide remains untested. |
 | [Tests/SearchTests/SideBookmarksTests.swift](Tests/SearchTests/SideBookmarksTests.swift) | Verified | 100% | The sidebar fixture exercises folders, available width, exact fits and spacing. |
 | [Tests/SearchTests/SideDividerTests.swift](Tests/SearchTests/SideDividerTests.swift) | Verified | 100% | SideDivider.WindowsTests.cs measures rendered dividers across all eleven combinations of bookmarks, squares, listed pins, groups and folders. |
 | [Tests/SearchTests/SidePanelKeysTests.swift](Tests/SearchTests/SidePanelKeysTests.swift) | Verified | 100% | SidePanelKeys.WindowsTests.cs verifies that a WebView2 panel with an autofocused textarea leaves keystrokes with the active editor while loading and receives them after deliberate focus transfer. |

@@ -234,7 +234,8 @@ internal sealed partial class BrowserWindow : Window
 
     internal WindowSession Capture(bool includeLifted = true)
     {
-        var session = browser.Session.Snapshot();
+        var session = browser.Session.Snapshot(
+            IsVisible && WindowState != WindowState.Minimized ? DateTimeOffset.UtcNow : null, SplitPaneIsVisible);
         if (includeLifted) app.CaptureLiftedLittleTabs(this, session);
         var bounds = RestoreBounds;
         if (bounds.Width > 0) session.Width = bounds.Width;

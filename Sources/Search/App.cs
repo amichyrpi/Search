@@ -111,22 +111,42 @@ internal sealed partial class App : Application
             var app = new App(store, target, test);
             _ = app.ListenAsync(pipe);
             var exitCode = app.Run();
-            if (app.restartTarget != null && exitCode == 0)
-            {
-                // Release the single-instance lock before activating the updated package.
-                instance.Dispose();
-                try { Process.Start(new ProcessStartInfo(app.restartTarget) { UseShellExecute = true }); }
-                catch (System.ComponentModel.Win32Exception)
-                {
-                    MessageBox.Show("The update is ready. Open Search again from Start.", "Search");
-                }
-            }
+            if (app.restartTarget != null && exitCode == 0 && !RestartPackage(app.restartTarget,
+                instance.Dispose, info => Process.Start(info)?.Dispose(), Thread.Sleep))
+                MessageBox.Show("The update is ready. Open Search again from Start.", "Search");
             return exitCode;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or TimeoutException)
         {
             MessageBox.Show(error.Message, "Search", MessageBoxButton.OK, MessageBoxImage.Error);
             return 1;
+        }
+    }
+
+    internal static bool RestartPackage(string target, Action releaseInstance, Action<ProcessStartInfo> activate,
+        Action<TimeSpan> wait)
+    {
+        const string prefix = @"shell:AppsFolder\";
+        if (!target.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        var id = target[prefix.Length..].Split('!');
+        if (id.Length != 2 || id.Any(part => part.Length == 0 || !char.IsAsciiLetterOrDigit(part[0]) ||
+            part.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-')))) return false;
+
+        // A newly registered package can briefly be missing or busy while Windows
+        // finishes the swap. Release the old instance before the first activation.
+        releaseInstance();
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                activate(new ProcessStartInfo(target) { UseShellExecute = true });
+                return true;
+            }
+            catch (System.ComponentModel.Win32Exception error)
+            {
+                if (attempt >= 5 || error.NativeErrorCode is not (2 or 3 or 32 or 33 or 170 or 1155)) return false;
+                wait(TimeSpan.FromMilliseconds(500));
+            }
         }
     }
 

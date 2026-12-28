@@ -446,6 +446,9 @@ internal sealed partial class App
     internal bool LastRegularWindowHidden(BrowserWindow owner) =>
         !windows.Any(window => window != owner && window.IsVisible && !window.IsClosed &&
             !window.PrivateWindow && !window.Transient && !window.IsTucked);
+
+    internal BrowserWindow[] HiddenRegularWindows() => windows.Where(window =>
+        !window.IsVisible && !window.IsClosed && !window.PrivateWindow && !window.Transient && !window.IsTucked).ToArray();
 }
 
 internal sealed partial class BrowserWindow
@@ -480,12 +483,20 @@ internal sealed partial class BrowserWindow
         };
     }
 
+    private Task<bool>[] HushHiddenTabs(Func<bool> lastWindow)
+    {
+        var version = visibilityVersion;
+        bool StillHidden() => version == visibilityVersion && !closed && !IsVisible && !IsTucked && lastWindow();
+        return web.Values.Select(page => page.HushHiddenPage(StillHidden)).ToArray();
+    }
+
     private async Task SleepHidden(int version)
     {
         bool StillHidden() => !closed && !app.IsExiting && !IsVisible && !IsTucked && visibilityVersion == version;
         bool LastWindow() => StillHidden() && app.LastRegularWindowHidden(this);
-        var hushed = LastWindow() &&
-            (await Task.WhenAll(web.Values.Select(page => page.HushHiddenPage(LastWindow)).ToArray())).Any(result => result);
+        // An earlier window may still be playing because a sibling remained visible.
+        var hushed = LastWindow() && (await Task.WhenAll(app.HiddenRegularWindows()
+            .SelectMany(window => window.HushHiddenTabs(LastWindow)))).Any(result => result);
         if (!StillHidden() || !Prefs.SleepTabs) return;
         await CheckWhenHidden();
         if (hushed && StillHidden())

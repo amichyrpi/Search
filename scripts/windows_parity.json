@@ -3303,6 +3303,22 @@
     "Tests/SearchTests/PeekBeyondTests.swift": [
       "Partial",
       "PeekBeyond.WindowsTests.cs verifies no speculative WebView2 controllers or tab rows during reversible adjacent-profile gestures. The release disables drawing beyond the edge. Windows has no equivalent drawing-only store for the two model tests."
+    ],
+    "Tests/SearchTests/SessionSnapshotTests.swift": [
+      "Verified",
+      "SessionSnapshotTests.cs checks group order and pruning for mixed, empty and nested sessions and timestamps only visible panes in the current window."
+    ],
+    "Tests/SearchTests/ShutHushTests.swift": [
+      "Partial",
+      "ShutHush.WindowsTests.cs checks real WebView2 media pausing on last hide and handoff to a visible sibling. A detached native video window during hide remains untested."
+    ],
+    "Tests/SearchTests/NoWindowsTests.swift": [
+      "Partial",
+      "NoWindows.WindowsTests.cs verifies compositor cloaking of browser, tool and owned frameless windows at full opacity. A native popup remains untested."
+    ],
+    "Tests/SearchTests/RelaunchTests.swift": [
+      "Partial",
+      "Relaunch.WindowsTests.cs exercises isolated launch inputs and five bounded attempts with a stand-in launcher. A real package transition remains untested."
     ]
   },
   "settings": {
