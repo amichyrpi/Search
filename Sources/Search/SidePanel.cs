@@ -12,6 +12,8 @@ namespace Search.Windows;
 internal sealed partial class BrowserWindow
 {
     private ExtensionView? extensionPopup;
+    internal ExtensionView? ExtensionWindow { get; private set; }
+    private bool openingExtensionWindow;
     private ExtensionView? extensionPanel;
     private double? extensionPanelDragWidth;
     internal ExtensionView? OpenExtensionPopup => extensionPopup;
@@ -40,6 +42,7 @@ internal sealed partial class BrowserWindow
 
     private void UpdateExtensionPanel()
     {
+        if (ExtensionWindow is { StillEnabled: false } window) window.Host?.Close();
         if (extensionPanel == null) return;
         if (!extensionPanel.StillEnabled) { CloseExtensionPanel(); return; }
         // A private tab has no access to the regular profile's extension UI.
@@ -105,6 +108,84 @@ internal sealed partial class BrowserWindow
             if (Prefs.SidePanelWidth == width) return;
             Prefs.SidePanelWidth = width;
             app.Dirty();
+        }
+    }
+
+    // A native extension window is owned by this browser, never registered
+    // as a browser window or added to the tab, pin, or restoration models.
+    internal async Task ShowExtensionWindow(string id, ExtensionEntry entry, Uri address, ExtensionView? opener = null,
+        CoreWebView2NewWindowRequestedEventArgs? request = null)
+    {
+        if (openingExtensionWindow || !ExtensionButtonsVisible || !ExtensionEntry.Owns(id, address) ||
+            !ExtensionEntry.IsPageAddress(address) || !entry.Enabled ||
+            !ReferenceEquals(CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry)) return;
+        if (ExtensionWindow is { Host: { } existing } active)
+        {
+            if (request != null) return;
+            if (active.StillEnabled && active.Address == address) { if (!app.IsTest) existing.Activate(); return; }
+            existing.Close();
+        }
+        var tab = Active;
+        var store = CurrentSignInStore;
+        var target = ActionTarget;
+        var library = CurrentExtensions;
+        var origin = opener?.Control.CoreWebView2?.Source;
+        bool Current() => ExtensionButtonsVisible && Active == tab && ActionTarget == target && CurrentSignInStore == store &&
+            CurrentExtensions == library && entry.Enabled && ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry) &&
+            (opener == null ? ActionFor(entry).Enabled && ExtensionEntry.Page(id, ActionFor(entry).Popup) == address :
+                opener.StillEnabled && opener.AppliesHere && opener.Control.CoreWebView2?.Source == origin);
+        CoreWebView2Deferral? hold = null;
+        Window? host = null;
+        openingExtensionWindow = true;
+        try
+        {
+            hold = request?.GetDeferral();
+            if (await BrowserProfile() is not { IsInPrivateModeEnabled: false } runtime || !Current() ||
+                !(await runtime.GetBrowserExtensionsAsync()).Any(item => item.Id == id && item.IsEnabled) || !Current()) return;
+
+            var screen = System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+            var pixels = screen.WorkingArea;
+            var scale = VisualTreeHelper.GetDpi(this);
+            var area = new Rect(pixels.Left / scale.DpiScaleX, pixels.Top / scale.DpiScaleY,
+                pixels.Width / scale.DpiScaleX, pixels.Height / scale.DpiScaleY);
+            var desired = request?.WindowFeatures is { HasSize: true } features
+                ? PopupSize.WindowSize(features.Width, features.Height, area.Width, area.Height) : null;
+            var size = desired ?? PopupSize.WindowSize(entry.Size?.Width ?? 0, entry.Size?.Height ?? 0, area.Width, area.Height)
+                ?? PopupSize.WindowSize(480, 600, area.Width, area.Height)!;
+            var view = new ExtensionView(this, store, id, entry, address, false, tab, false);
+            host = new Window
+            {
+                Owner = this, ShowInTaskbar = false, ShowActivated = false,
+                Title = entry.Name + " · Extension", Content = view.Control,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Width = size.Width, Height = size.Height,
+                Left = area.Left + (area.Width - size.Width) / 2, Top = area.Top + (area.Height - size.Height) / 2
+            };
+            view.Host = host;
+            ExtensionWindow = view;
+            host.Closed += (_, _) =>
+            {
+                if (ExtensionWindow == view) ExtensionWindow = null;
+                view.Host = null;
+                view.Dispose();
+            };
+            host.Show();
+            await view.Start(app.Runtime, navigate: request == null);
+            if (ExtensionWindow != view) return;
+            if (!Current() || !view.StillEnabled || view.Control.CoreWebView2 is not { } core) { host.Close(); return; }
+            if (request != null) request.NewWindow = core;
+            if (!app.IsTest) host.Activate();
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or COMException or NotImplementedException)
+        {
+            if (host?.IsVisible == true) host.Close();
+            if (!closed) Status("Could not open this extension window.");
+        }
+        finally
+        {
+            openingExtensionWindow = false;
+            try { hold?.Complete(); }
+            catch (Exception error) when (error is InvalidOperationException or COMException) { }
         }
     }
 
@@ -214,6 +295,7 @@ internal sealed partial class BrowserWindow
         private bool disposed;
         private bool measuring;
         internal string Id => id;
+        internal Window? Host { get; set; }
         internal Uri Address => address;
         internal bool AppliesHere => !tabOnly || owner.Active == tab;
         internal WebView2CompositionControl Control { get; } = new() { AllowExternalDrop = false };
@@ -222,7 +304,7 @@ internal sealed partial class BrowserWindow
             (!tabOnly || tab != null && owner.HasLivePage(tab)) &&
             (side || owner.ExtensionButtonsVisible && owner.Active == tab) && entry.Enabled && ReferenceEquals(owner.CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry);
 
-        internal async Task Start(CoreWebView2Environment environment)
+        internal async Task Start(CoreWebView2Environment environment, bool navigate = true)
         {
             var options = environment.CreateCoreWebView2ControllerOptions();
             options.ProfileName = profile;
@@ -246,7 +328,17 @@ internal sealed partial class BrowserWindow
             core.NewWindowRequested += (_, args) =>
             {
                 args.Handled = true;
-                if (args.IsUserInitiated && Uri.TryCreate(args.Uri, UriKind.Absolute, out var url)) Follow(url);
+                if (!args.IsUserInitiated || !Uri.TryCreate(args.Uri, UriKind.Absolute, out var url)) return;
+                if (!ExtensionEntry.Owns(id, url)) { Follow(url); return; }
+                if (Host != null || !StillEnabled || !AppliesHere || !ExtensionEntry.IsPageAddress(url)) return;
+                try
+                {
+                    if (!Uri.TryCreate(core.Source, UriKind.Absolute, out var current) || !ExtensionEntry.Owns(id, current) ||
+                        !Uri.TryCreate(args.OriginalSourceFrameInfo?.Source, UriKind.Absolute, out var sender) ||
+                        !ExtensionEntry.Owns(id, sender)) return;
+                    _ = owner.ShowExtensionWindow(id, entry, url, this, args);
+                }
+                catch (Exception error) when (error is InvalidOperationException or COMException or NotImplementedException) { }
             };
             core.WindowCloseRequested += (_, _) => owner.Dispatcher.BeginInvoke(Close);
             core.NavigationCompleted += (_, args) =>
@@ -272,9 +364,86 @@ internal sealed partial class BrowserWindow
             core.DOMContentLoaded += async (_, _) =>
             {
                 if (!StillEnabled) return;
+                _ = WakeWorker(core);
                 await RefreshAction();
             };
-            core.Navigate(address.AbsoluteUri);
+            if (navigate) core.Navigate(address.AbsoluteUri);
+        }
+
+        // Chromium owns worker shutdown and normal idle eviction. A user
+        // opening an extension surface can wake its declared worker. Never
+        // toggle the profile registration, reinstall, or read other workers.
+        private readonly CancellationTokenSource workerLifetime = new();
+        private bool startingWorker;
+        internal bool WorkerReady { get; private set; }
+
+        private async Task WakeWorker(CoreWebView2 core)
+        {
+            if (startingWorker || ExtensionEntry.Page(id, entry.BackgroundWorker) == null ||
+                !StillEnabled || !AppliesHere || !owner.ExtensionButtonsVisible || core.Source != Address.AbsoluteUri) return;
+            startingWorker = true;
+            var token = workerLifetime.Token;
+            var state = workerRestarts.GetOrCreateValue(entry);
+            bool Current() => !token.IsCancellationRequested && StillEnabled && AppliesHere && owner.ExtensionButtonsVisible &&
+                core.Source == Address.AbsoluteUri && ExtensionEntry.Owns(id, Address);
+            var scopeURL = "chrome-extension://" + id + "/";
+            var args = JsonSerializer.Serialize(new { scopeURL });
+            var timeout = TimeSpan.FromSeconds(4);
+            async Task<bool> Start()
+            {
+                try
+                {
+                    if (!Current()) return false;
+                    await core.CallDevToolsProtocolMethodAsync("ServiceWorker.enable", "{}").WaitAsync(timeout, token);
+                    if (!Current()) return false;
+                    await core.CallDevToolsProtocolMethodAsync("ServiceWorker.startWorker", args).WaitAsync(timeout, token);
+                    if (!Current()) return false;
+                    state.Started(DateTimeOffset.UtcNow);
+                    WorkerReady = true;
+                    return true;
+                }
+                catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or TimeoutException)
+                { return false; }
+                finally
+                {
+                    if (!token.IsCancellationRequested)
+                    {
+                        try { await core.CallDevToolsProtocolMethodAsync("ServiceWorker.disable", "{}").WaitAsync(timeout, token); }
+                        catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or TimeoutException) { }
+                    }
+                }
+            }
+
+            try
+            {
+                // A normal successful wake consumes no recovery attempts.
+                if (state.CanWake && await Start()) return;
+                while (Current())
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    switch (state.Ask(now))
+                    {
+                        case ExtensionWorkerRestarts.Decision.Now:
+                            if (await Start()) return;
+                            break;
+                        case ExtensionWorkerRestarts.Decision.Later:
+                            var due = state.Pending!.Value;
+                            try
+                            {
+                                await Task.Delay(due - now, token);
+                                if (state.Pending != due) return;
+                            }
+                            finally { state.CancelPending(due); }
+                            break;
+                        case ExtensionWorkerRestarts.Decision.GiveUp:
+                            owner.Status("Could not start the background worker for " + entry.Name + ". Reload the extension to try again.");
+                            return;
+                        default: return;
+                    }
+                }
+            }
+            catch (Exception error) when (error is OperationCanceledException or NotImplementedException or
+                InvalidOperationException or COMException) { }
         }
 
         private bool readingAction;
@@ -493,6 +662,7 @@ internal sealed partial class BrowserWindow
 
         private void Close()
         {
+            if (Host is { } host) { host.Close(); return; }
             if (owner.extensionPanel == this) owner.CloseExtensionPanel();
             if (owner.extensionPopup == this) owner.DismissOverlay();
         }
@@ -501,6 +671,8 @@ internal sealed partial class BrowserWindow
         {
             if (disposed) return;
             disposed = true;
+            workerLifetime.Cancel();
+            workerLifetime.Dispose();
             measure.Stop();
             action.Stop();
             OnSize = null;

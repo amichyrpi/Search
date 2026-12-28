@@ -212,6 +212,7 @@ internal static partial class SmokeTest
             if (Environment.GetEnvironmentVariable("SEARCH_CHECK_POPUP_MONITORS") == "1")
                 await CheckPopupMonitors();
             await CheckExtensionPorts(core, token);
+            await ExerciseExtensionPopupWindow(window, id, core, token);
 
             async Task CheckPopupMonitors()
             {
@@ -433,13 +434,19 @@ internal static partial class SmokeTest
             try
             {
                 await panelCore.ExecuteScriptAsync("window.panelState = 312");
+                var popupEntry = window.CurrentExtensions.ExtensionPages[id];
+                await window.ShowExtensionWindow(id, popupEntry, ExtensionEntry.Page(id, "popup.html")!);
+                Check(window.ExtensionWindow is { Host.IsVisible: true }, "A regular tab can host an extension window.");
                 var shy = window.OpenTab(new Uri(new Uri(normalTab.Url), "/extensions-private").AbsoluteUri,
                     isPrivate: true, focus: false);
                 await WaitFor(window.GetPage(shy), "/extensions-private", token);
                 await Idle(window, token);
-                Check(window.Active == shy && window.OpenExtensionPanel?.Control is { IsVisible: false } held &&
+                Check(window.Active == shy && window.ExtensionWindow == null &&
+                    window.OpenExtensionPanel?.Control is { IsVisible: false } held &&
                     held.CoreWebView2 == panelCore && Find("Close extension panel") == null && !window.ExtensionsAvailable,
                     "A private tab holds back the regular extension panel without destroying it.");
+                await window.ShowExtensionWindow(id, popupEntry, ExtensionEntry.Page(id, "popup.html")!);
+                Check(window.ExtensionWindow == null, "A private tab cannot open the regular extension window.");
                 window.ExecuteCommand("closeTab");
                 await Idle(window, token);
                 Check(window.Active == normalTab && window.OpenExtensionPanel?.Control is { IsVisible: true } restored &&
@@ -634,6 +641,7 @@ internal static partial class SmokeTest
         }
         Check(window.OpenExtensionPanel == null && !library.ExtensionPages.ContainsKey(id) &&
             !library.ExtensionPinOrder.Contains(id), "Removal closes the panel and forgets the saved size and pin.");
+        await ExerciseExtensionWorkers(app, window, profile, token);
     }
 
     private static async Task ExerciseExtensionAnchors(App app, BrowserWindow window, string id, string name,

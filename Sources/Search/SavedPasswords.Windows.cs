@@ -12,6 +12,12 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
+    internal void RecordPasswordImport(int added)
+    {
+        Library.NoteImport("Passwords CSV", passwords: added);
+        app.Dirty();
+    }
+
     private readonly ConditionalWeakTable<Tab, SavedPasswordsView> passwordViews = new();
     internal SavedPasswordsAccess? PasswordsForSmoke { get; set; }
 
@@ -458,6 +464,7 @@ internal sealed class SavedPasswordsView : Grid
         {
             if (added > 0)
             {
+                owner.RecordPasswordImport(added);
                 access.Proof.Invalidate();
                 Refresh();
             }

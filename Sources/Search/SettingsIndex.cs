@@ -446,7 +446,7 @@ internal sealed partial class WpfSettings
         }
     }
 
-    private static Border SettingsCard(FrameworkElement child)
+    internal static Border SettingsCard(FrameworkElement child)
     {
         var card = new Border
         {

@@ -40,6 +40,8 @@ public sealed partial record ExtensionEntry(string Name, string? Popup, string? 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? UnpackedSource { get; set; }
     public string? ActionTitle { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BackgroundWorker { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool HasAction { get; init; }
     // Both the title and popup can change during a worker's lifetime. Keep
@@ -70,6 +72,7 @@ public sealed partial record ExtensionEntry(string Name, string? Popup, string? 
         {
             Version = Value("version") is { } version ? Address.Clean(version) : null,
             ActionTitle = actionTitle != null ? Address.Clean(actionTitle) : null,
+            BackgroundWorker = Value("background", "service_worker"),
             HasAction = root.ValueKind == JsonValueKind.Object && new[] { "action", "browser_action", "page_action" }
                 .Any(key => root.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.Object),
             SiteAccess = ExtensionSiteAccess.Read(root)
@@ -144,8 +147,68 @@ public sealed partial class Tab
             IsPin && (SharedPinUrl ?? PinHome) == address.AbsoluteUri);
 }
 
+// A failed worker start may be retried once its turn arrives. Each installed
+// extension owns a separate instance. Reloading replaces that instance.
+internal sealed class ExtensionWorkerRestarts
+{
+    internal enum Decision { Now, Later, Waiting, GiveUp, Stopped }
+    internal const int Limit = 5;
+    internal static readonly TimeSpan Longest = TimeSpan.FromMinutes(8);
+    internal static readonly TimeSpan Healthy = TimeSpan.FromMinutes(10);
+    internal int Attempts { get; private set; }
+    internal DateTimeOffset? Last { get; private set; }
+    internal DateTimeOffset? Pending { get; private set; }
+    internal bool GaveUp { get; private set; }
+    internal bool CanWake { get; private set; } = true;
+    internal static TimeSpan WaitAfter(int attempts) =>
+        attempts <= 0 ? TimeSpan.Zero : TimeSpan.FromMinutes(1 << Math.Min(attempts - 1, 3));
+
+    internal Decision Ask(DateTimeOffset now)
+    {
+        CanWake = false;
+        if (GaveUp) return Decision.Stopped;
+        if (Attempts >= Limit)
+        {
+            Pending = null;
+            GaveUp = true;
+            return Decision.GiveUp;
+        }
+        var due = Last + WaitAfter(Math.Max(Attempts, 1));
+        if (now < due)
+        {
+            if (Pending != null) return Decision.Waiting;
+            Pending = due;
+            return Decision.Later;
+        }
+        Attempts++;
+        Last = now;
+        Pending = null;
+        return Decision.Now;
+    }
+
+    internal void Started(DateTimeOffset now)
+    {
+        Pending = null;
+        CanWake = !GaveUp;
+        if (!GaveUp && (Last == null || now - Last.Value >= Healthy)) Attempts = 0;
+    }
+
+    internal void CancelPending(DateTimeOffset due)
+    {
+        if (Pending == due) Pending = null;
+    }
+}
+
 public sealed record PopupSize(double Width, double Height)
 {
+    public static PopupSize? WindowSize(double width, double height, double availableWidth, double availableHeight)
+    {
+        if (!double.IsFinite(width) || !double.IsFinite(height) || width < 200 || height < 150 ||
+            !double.IsFinite(availableWidth) || !double.IsFinite(availableHeight) ||
+            availableWidth <= 0 || availableHeight <= 0) return null;
+        return new(Math.Min(width, availableWidth), Math.Min(height, availableHeight));
+    }
+
     public static PopupSize? Bounded(double width, double height) =>
         !double.IsFinite(width) || !double.IsFinite(height) ? null :
             new PopupSize(Math.Clamp(Math.Ceiling(width), 25, 800), Math.Clamp(Math.Ceiling(height), 25, 600));

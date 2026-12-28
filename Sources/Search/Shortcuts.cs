@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
@@ -160,6 +161,61 @@ internal sealed partial class BrowserWindow
     internal Shortcut? ShortcutOwner(Key key, ModifierKeys mods, string except) => Shortcuts.FirstOrDefault(
         shortcut => shortcut.Id != except && MatchesShortcut(shortcut, key, mods));
 
+    // Keep an ordinary menu invocation distinct from repeated presses of the
+    // Switch tab shortcut while the same Ctrl key is still held.
+    private TextBox? heldSwitcher;
+    private bool walkedSwitcher;
+    private bool waitingForSwitch;
+
+    private void SwitchByShortcut(bool control)
+    {
+        if (control && switchMode && heldSwitcher != null && address == heldSwitcher &&
+            addressOffers is { Items.Count: > 0 })
+        {
+            walkedSwitcher = true;
+            MoveOffer(1);
+            return;
+        }
+        ReleaseSwitch();
+        if (control && !switchMode)
+        {
+            waitingForSwitch = true;
+            PreviewKeyUp += SwitchKeyReleased;
+            Deactivated += EndSwitchHold;
+        }
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (closed) return;
+            OpenSwitcher();
+            if (waitingForSwitch && switchMode) heldSwitcher = address;
+        });
+    }
+
+    private void SwitchKeyReleased(object sender, KeyEventArgs args)
+    {
+        var key = args.Key == Key.System ? args.SystemKey : args.Key;
+        if (key is not (Key.LeftCtrl or Key.RightCtrl)) return;
+        var choice = walkedSwitcher && switchMode && heldSwitcher == address &&
+            addressOffers?.SelectedItem is ListBoxItem { Tag: Offer item } ? item : null;
+        ReleaseSwitch();
+        choice?.Choose();
+    }
+
+    private void EndSwitchHold(object? sender, EventArgs args) => ReleaseSwitch();
+
+    private void ReleaseSwitch()
+    {
+        PreviewKeyUp -= SwitchKeyReleased;
+        Deactivated -= EndSwitchHold;
+        waitingForSwitch = walkedSwitcher = false;
+        heldSwitcher = null;
+    }
+
+    private bool EditorKeepsShortcut(Key key, ModifierKeys mods) =>
+        mods is Ctrl or (Ctrl | Shift) &&
+        key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.V or Key.Y &&
+        (Keyboard.FocusedElement is TextBoxBase or PasswordBox || (peek ?? ActivePage)?.PageEditorFocused == true);
+
     internal bool RunShortcut(Key key, ModifierKeys mods)
     {
         if (Welcoming) return false;
@@ -177,6 +233,7 @@ internal sealed partial class BrowserWindow
             browser.ForgetCloseUndo();
         if (app.HasAgent && App.IsStopAgentKey(key, mods)) { app.StopAgent(); return true; }
         if (key == Key.F && mods == ModifierKeys.Alt) { ShowMainMenu(chrome); return true; }
+        if (EditorKeepsShortcut(key, mods)) return false;
         if (overlay.Visibility != Visibility.Visible && (spreadSettings ?? settings)?.KeepsKey(key, mods) == true) return false;
         if (TakePeekKey(key, mods)) return true;
         if (TakeHistoryPickKey(key, mods)) return true;
@@ -292,6 +349,11 @@ internal sealed partial class BrowserWindow
             }
             if (address?.IsKeyboardFocusWithin == true && shortcut.Id is "back" or "forward" or "zoomIn" or "zoomOut" or "zoomReset")
                 return false;
+            if (shortcut.Id == "switch")
+            {
+                SwitchByShortcut(mods.HasFlag(Ctrl));
+                return true;
+            }
             // WebView2 can forward PreviewKeyDown from its accelerator callback.
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () => ExecuteCommand(shortcut.Id));
             return true;

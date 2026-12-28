@@ -67,8 +67,11 @@ internal static partial class SmokeTest
             await Until(() => Summary() == "1 space, 2 pinned", "Arc preview returns to the selected team's counts.");
             Click(Control<Button>(Dialog()!, "Turn on pinned rows"));
             Click(Control<Button>(Dialog()!, "Turn on folders"));
+            var importingLibrary = window.Library;
             Click(Control<Button>(Dialog()!, "Bring them in"));
             await Until(() => Summary() == "Imported 1 new space, 2 pins and 0 pinned tabs.", "Arc keeps the import result in the dialog.");
+            Check(importingLibrary.LastImport("Arc") is { Spaces: 1, Pins: 2 },
+                "The profile that requested the Arc import retains the totals after the active space changes.");
             var office = window.SpaceRows.Single(space => space.Name == "Office");
             Check(window.SpaceRows.All(space => space.Name != "Home") && office.Profile != "Default" &&
                 app.Library(office.Profile).ProfileLabel == "Team", "Confirmation imports only the selected source profile into its namesake Search profile.");

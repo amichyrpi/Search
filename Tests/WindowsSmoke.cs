@@ -329,6 +329,19 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SHORTCUT_NAVIGATION") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                app.Prefs.Welcomed = true;
+                await ExerciseShortcutNavigation(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS shortcut navigation.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_PANEL_LIFECYCLE") == "1")
         {
             try

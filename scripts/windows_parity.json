@@ -206,7 +206,7 @@
     ],
     "Sources/Search/KeyLayout.swift": [
       "Partial",
-      "Configurable WPF shortcuts and an opt-in Win32 launcher. The full command and binding set remains open."
+      "KeyLayout.WindowsTests.cs checks Win32 virtual key and physical digit mapping without changing installed layouts. Dvorak, French, Greek and Cyrillic hardware and contrasting command layouts are unverified."
     ],
     "Sources/Search/Bookmarks.swift": [
       "Partial",
@@ -342,7 +342,7 @@
     ],
     "Sources/Search/ImportPanel.swift": [
       "Partial",
-      "ArcImport.WindowsTests.cs and ZenImport.WindowsTests.cs exercise the Windows preview and profile-selection flow. ImportSidebarsTests.cs exercises Arc, Ardia and Yab folders, spaces, and local Dia exports. Protected Dia data and Mac-only source integrations remain. BrowserImport.WindowsTests.cs and ExtensionUpdate.WindowsTests.cs cover browser history and per-extension review through General."
+      "ArcImport.WindowsTests.cs and ZenImport.WindowsTests.cs exercise the Windows preview and profile-selection flow. ImportSidebarsTests.cs exercises Arc, Ardia and Yab folders, spaces, and local Dia exports. Protected Dia data and Mac-only source integrations remain. BrowserImport.WindowsTests.cs and ExtensionUpdate.WindowsTests.cs cover browser history and per-extension review through General. The Windows import card shows dated prior counts, source-dependent rows and a fixed action footer."
     ],
     "Sources/Search/ImportSidebars.swift": [
       "Partial",
@@ -2185,8 +2185,8 @@
       "CaptureChoicesTests.WindowsTests.cs checks independent camera and microphone decisions, default port equivalence, non-default port isolation, location, notifications and private tabs. WebView2 has no separate legacy combined grant."
     ],
     "Sources/Search/ImportRecord.swift": [
-      "Partial",
-      "Imported bookmark ownership follows the destination profile. Full import reversal evidence is pending."
+      "Verified",
+      "ImportRecordTests.cs exercises accumulating dated counts, persistence by destination library, bounded totals, replacement and source isolation. BrowserImport.WindowsTests.cs checks Brought before, profile-specific withdrawal and switching sources. SavedPasswords, ZenImport and ArcImport Windows tests cover CSV, spaces and pins. Bookmark ownership stays on imported nodes."
     ],
     "Tests/SearchTests/BrowserImportBoundaryTests.swift": [
       "Partial",
@@ -3243,6 +3243,50 @@
     "Tests/SearchTests/ScriptLittleWindowTests.swift": [
       "Partial",
       "ScriptLittleWindow.WindowsTests.cs checks regular and private Little windows, denies local plans for individual private tabs and excludes their spaces from the profile picker. Windows has no equivalent live tab scripting enumeration yet."
+    ],
+    "Sources/Search/ExtensionWorkerRestarts.swift": [
+      "Verified",
+      "ExtensionWorkerRestartsTests.cs checks immediate starts, a single delayed attempt, 60/120/240/480 second spacing, one give-up at five attempts, short starts, a ten-minute healthy reset and reload. WebView2 owns worker lifetime."
+    ],
+    "Tests/SearchTests/ExtensionWorkerRestartsTests.swift": [
+      "Verified",
+      "ExtensionWorkerRestartsTests.cs checks immediate starts, a single delayed attempt, 60/120/240/480 second spacing, one give-up at five attempts, short starts, a ten-minute healthy reset and reload. WebView2 owns worker lifetime."
+    ],
+    "Sources/Search/ExtensionWorkerRecovery.swift": [
+      "Partial",
+      "ExtensionWorkerLink.WindowsTests.cs exercises native worker wake from an extension surface. Failed starts retry within bounds and pending work ends on close. Chromium owns automatic idle shutdown and worker death detection."
+    ],
+    "Tests/SearchTests/ExtensionPopupWindowTests.swift": [
+      "Verified",
+      "ExtensionPopupWindowTests.cs checks work-area size bounds and invalid dimensions. ExtensionPopupWindow.WindowsTests.cs exercises live chrome.windows.create, centering, reported popup type, isolation from saved tabs and pins, and teardown."
+    ],
+    "Tests/SearchTests/ExtensionPinnedTabTests.swift": [
+      "Partial",
+      "ExtensionPopupWindow.WindowsTests.cs checks temporary native pins and unpinning, and that session and shared pins never change. Native tabs.create drops the creation-time pin and needs tabs.update. Main tab row ordering remains open."
+    ],
+    "Tests/SearchTests/ExtensionWorkerLinkTests.swift": [
+      "Partial",
+      "ExtensionWorkerLink.WindowsTests.cs loads classic and module workers through an internal directory link, avoids external files and exercises IndexedDB non-exportable key storage. Chromium selects its own execution context. Other context choices are unverified."
+    ],
+    "Tests/SearchTests/KeyLayoutTests.swift": [
+      "Partial",
+      "KeyLayout.WindowsTests.cs checks Win32 virtual key and physical digit mapping without changing installed layouts. Dvorak, French, Greek and Cyrillic hardware and contrasting command layouts are unverified."
+    ],
+    "Tests/SearchTests/ShortcutTests.swift": [
+      "Partial",
+      "Shortcut.WindowsTests.cs checks assignment, persistence, dispatch, reset, and rebound arrows preserving WPF and WebView2 editing. Shortcut editing, single-key, paste and layout combinations still need end-to-end coverage."
+    ],
+    "Tests/SearchTests/SummonHeldTests.swift": [
+      "Verified",
+      "SummonHeld.WindowsTests.cs exercises menu dismissal, a fresh Ctrl+K, walking the results with Ctrl held, release to commit and Escape cancellation."
+    ],
+    "Tests/SearchTests/SecureInputReleaseTests.swift": [
+      "Partial",
+      "SecureInputRelease.WindowsTests.cs checks focus release on hiding a WebView2 password field and preserving a sibling editor. Windows manages secure input. Inactive-window and native credential transitions remain unverified."
+    ],
+    "Sources/Search/SecureInput.swift": [
+      "Partial",
+      "SecureInputRelease.WindowsTests.cs checks focus release on hiding a WebView2 password field and preserving a sibling editor. Windows manages secure input. Inactive-window and native credential transitions remain unverified."
     ]
   },
   "settings": {

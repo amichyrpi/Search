@@ -15,6 +15,8 @@ internal sealed partial class TabPage
 {
     private readonly string inputChannel = Guid.NewGuid().ToString("N");
     private int inputRevision;
+    private ulong? editingDocument;
+    internal bool PageEditorFocused => visible && !disposed && editingDocument == currentNavigationId;
 
     // Keep the release's page-handler and focus checks. The revision and key set live inside
     // this closure, and the only page-to-host message is a key from the fixed binding table.
@@ -54,12 +56,28 @@ internal sealed partial class TabPage
           if (window !== window.top || !/^(?:https?|file):$/.test(location.protocol)) return;
           const send = chrome.webview.postMessage.bind(chrome.webview);
           const listen = window.addEventListener.bind(window);
-          let input, stopMiddle;
+          let input, stopMiddle, editing = false;
+          // Tell the host only whether an editor owns the caret. Never send
+          // field contents, selection, names or URLs to shortcut handling.
+          function reportEditor() {
+            let el = document.activeElement;
+            for (let depth = 0; depth < 32 && el?.shadowRoot?.activeElement; ++depth)
+              el = el.shadowRoot.activeElement;
+            const active = document.designMode === 'on' || !!el?.isContentEditable ||
+              /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(el?.tagName ?? '') || el?.getAttribute?.('role') === 'textbox';
+            if (active === editing) return;
+            editing = active;
+            send('{{inputChannel}}:' + input.revision + (active ? ':editor' : ':page'));
+          }
           function configure(settings) {
             input = {...settings, keys:new Set(settings.keys)};
             if (!input.autoScroll) stopMiddle?.();
+            editing = editing ? undefined : false;
+            reportEditor();
           }
           configure({{InputSettings(0)}});
+          listen('focusin', reportEditor, true);
+          listen('focusout', () => queueMicrotask(reportEditor), true);
           chrome.webview.addEventListener('message', e => {
             if (e.data?.type === 'searchInputSettings' && Array.isArray(e.data.keys)) configure(e.data);
           });
@@ -107,7 +125,7 @@ internal sealed partial class TabPage
 
     private void InputMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (disposed || IsPeek || popup || !visible) return;
+        if (disposed) return;
         var raw = args.WebMessageAsJson;
         if (raw.Length is < 36 or > 96 || raw[0] != '"' || !raw.AsSpan(1).StartsWith(inputChannel, StringComparison.Ordinal) ||
             !Uri.TryCreate(args.Source, UriKind.Absolute, out var from) ||
@@ -115,6 +133,12 @@ internal sealed partial class TabPage
         var fields = args.TryGetWebMessageAsString().Split(':', 3);
         if (fields.Length != 3 || fields[0] != inputChannel || !int.TryParse(fields[1], out var revision) ||
             revision != inputRevision) return;
+        if (fields[2] is "editor" or "page")
+        {
+            editingDocument = fields[2] == "editor" ? currentNavigationId : null;
+            return;
+        }
+        if (IsPeek || popup || !visible) return;
 
         _ = owner.Dispatcher.BeginInvoke(() =>
         {

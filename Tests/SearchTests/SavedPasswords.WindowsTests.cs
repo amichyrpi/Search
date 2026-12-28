@@ -234,7 +234,8 @@ internal static partial class SmokeTest
                 while (!csvButton.IsEnabled) await Task.Delay(20, timeout.Token);
                 csvButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 while (store.List(imported).Count == 0) await Task.Delay(20, timeout.Token);
-                Check(window.Active?.Url == Address.Passwords && store.List(other).Count == 1 &&
+                Check(window.Library.LastImport("Passwords CSV") is { Passwords: > 0 } &&
+                    window.Active?.Url == Address.Passwords && store.List(other).Count == 1 &&
                     store.Read(store.List(imported).Single())?.UserName == "example,name",
                     "General sends a selected passwords CSV to this profile's password manager.");
             }

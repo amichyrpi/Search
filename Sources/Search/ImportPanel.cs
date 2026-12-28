@@ -117,12 +117,16 @@ internal sealed partial class BrowserWindow
             if (closed || destinationProfile != CurrentProfile || destinationSpace != browser.Space)
                 throw new InvalidDataException("The selected space changed during import. Open the Arc import again.");
             var bySpace = icons.ToLookup(icon => icon.Space);
-            return LandBrowserSidebar(sidebar, (source, target) =>
+            var library = Library;
+            var result = LandBrowserSidebar(sidebar, (source, target) =>
             {
                 var profile = App.ProfileName(target.Profile);
                 foreach (var icon in bySpace[source])
                     app.TileIcons.Adopt(profile, icon.Page, app.Library(profile), icon.Bitmap);
             });
+            library.NoteImport("Arc", spaces: result.Spaces, pins: result.Pins + result.Tabs);
+            app.Dirty();
+            return result;
         });
         dialog.ShowDialog();
     }

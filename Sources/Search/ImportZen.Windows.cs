@@ -18,8 +18,11 @@ internal sealed partial class BrowserWindow
             Status("The selected space changed during import. Open the Zen import again.");
             return;
         }
+        var library = Library;
         var result = LandImport(() => ImportZen.Bring(preview, dialog.BringSpaces, dialog.BringTabs, browser.Session,
             app.OtherSpaces(this), app.Library, Prefs));
+        library.NoteImport("Zen", spaces: result.Spaces, pins: result.Pins, tabs: result.Tabs);
+        app.Dirty();
         static string Count(int n, string noun) => n == 1 ? $"1 {noun}" : $"{n:N0} {noun}s";
         Status(result.Spaces + result.Pins + result.Tabs == 0 ? "Zen's spaces and tabs were already here." :
             $"Imported {Count(result.Spaces, "new space")}, {Count(result.Pins, "pin")} and {Count(result.Tabs, "tab")}.");

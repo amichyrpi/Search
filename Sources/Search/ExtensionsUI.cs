@@ -55,6 +55,7 @@ internal sealed partial class BrowserWindow
     private static readonly ConditionalWeakTable<ExtensionEntry, Dictionary<(bool Action, int Pixels), BitmapSource?>> extensionArtwork = new();
     private static readonly ConditionalWeakTable<ExtensionEntry, LiveArtwork> liveArtwork = new();
     private static readonly ConditionalWeakTable<CoreWebView2, TabActions> tabActions = new();
+    private static readonly ConditionalWeakTable<ExtensionEntry, ExtensionWorkerRestarts> workerRestarts = new();
     private sealed class LiveArtwork
     {
         internal BitmapSource? Icon;
@@ -78,6 +79,7 @@ internal sealed partial class BrowserWindow
     internal static void ClearExtensionActions(ExtensionEntry entry)
     {
         entry.LiveAction = null;
+        workerRestarts.Remove(entry);
         liveArtwork.Remove(entry);
     }
 
@@ -430,6 +432,15 @@ internal sealed partial class BrowserWindow
         {
             ((entry.Pinned ? "Unpin " : "Pin ") + entry.Name, () => PinExtension(id, entry, !entry.Pinned))
         };
+        if (ActionFor(entry) is { Enabled: true } action && ExtensionEntry.Page(id, action.Popup) is { } address)
+            actions.Add(("Open popup in window", () =>
+            {
+                if (!ExtensionButtonsVisible || CurrentExtensions != library ||
+                    !ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry) ||
+                    ActionFor(entry) != action) return;
+                DismissOverlay();
+                _ = ShowExtensionWindow(id, entry, address);
+            }));
         if (ExtensionEntry.Page(id, entry.Options) != null)
         {
             actions.Add(("Options", () =>

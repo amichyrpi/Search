@@ -326,6 +326,10 @@ internal static partial class SmokeTest
                 window.Active?.Url == Address.Settings,
                 "The General entry point imports only the selected profile's bookmarks and asleep tab into the active space.");
 
+            var previous = VisualChildren(dialog).OfType<TextBlock>().Single(item =>
+                AutomationProperties.GetAutomationId(item) == "PreviousBrowserImport");
+            Check(previous.IsVisible && previous.Text.Contains("1 bookmark, 1 place and 1 open tab, "),
+                "The importer shows dated totals for the source that just finished. " + previous.Text);
             tabs.IsChecked = false;
             replace.IsChecked = true;
             profiles.SelectedIndex = 1;
@@ -347,9 +351,11 @@ internal static partial class SmokeTest
             Check(window.Library.Bookmarks.Select(item => item.Url).SequenceEqual(["https://second-profile.example/", "https://manual.example/"]) &&
                 !replace.IsEnabled, "Replacing a readable empty profile preserves unrelated and manual bookmarks.");
 
+            Check(previous.Text.Contains("1 bookmark, 1 place and 1 open tab, "),
+                "Withdrawing one profile's bookmarks leaves other counts and history intact. " + previous.Text);
             var browsers = VisualChildren(dialog).OfType<ComboBox>().Single(item => AutomationProperties.GetName(item) == "Source browser");
             browsers.SelectedIndex = 1;
-            Check(browsers.SelectedItem is ImportBrowsers.Source { Name: "Safari" } &&
+            Check(!previous.IsVisible && browsers.SelectedItem is ImportBrowsers.Source { Name: "Safari" } &&
                 profiles.Items.Count == 1 && !tabs.IsEnabled && !replace.IsEnabled && import.IsEnabled,
                 "A copied Safari profile offers only its own data and cannot replace another browser's bookmarks.");
             await BringAndWait("1 bookmark added");

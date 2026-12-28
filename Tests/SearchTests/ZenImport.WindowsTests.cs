@@ -58,10 +58,13 @@ internal static partial class SmokeTest
             await Until(() => Summary() == "2 spaces, 1 pinned, 2 open tabs", "Zen counts the current and recovery profiles together.");
             Select("Most recent: Daily Zen");
             await Until(() => Summary() == "1 space, 1 pinned, 1 open tab", "Zen returns to the selected current profile.");
+            var importingLibrary = window.Library;
             openTabs.IsChecked = true;
             Click(Control<Button>(dialog, "Bring them in"));
             await Idle(window, token);
 
+            Check(importingLibrary.LastImport("Zen") is { Spaces: 1, Pins: 1, Tabs: 1 },
+                "Zen records the chosen profile's imported space, pin and open tab.");
             var imported = window.SpaceRows.Single(space => space.Name == "Zen Study");
             var open = imported.Tabs.Single(tab => tab.Url == "https://zen-open.example/");
             Check(window.SpaceRows.All(space => space.Name != "Zen Recovery") && imported.Tabs.Any(tab =>
