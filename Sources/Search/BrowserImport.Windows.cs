@@ -11,6 +11,16 @@ internal sealed partial class BrowserWindow
 {
     internal Func<IReadOnlyList<ImportBrowsers.Source>>? TestBrowserImportSources { get; set; }
 
+    internal static ImportBrowsers.FolderDiscovery BrowserFolder(string path)
+    {
+        if (ImportWebKit.InFolder(path) is { } webkit) return new(webkit, null);
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        var chromium = ImportBrowsers.DiscoverFolder(name, path);
+        if (chromium.Source != null) return chromium;
+        var gecko = ImportBrowsers.DiscoverFolder(name, path, gecko: true);
+        return gecko.Source != null || chromium.Error == null ? gecko : chromium;
+    }
+
     internal void BringThingsOver() => BringThingsOver(extensionsOnly: false);
 
     internal void BringThingsOver(bool extensionsOnly)
@@ -367,12 +377,10 @@ internal sealed partial class BrowserWindow
             SetBusy(true);
             try
             {
-                var source = await Task.Run(() => ImportWebKit.InFolder(path) ??
-                    ImportBrowsers.InFolder(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), path) ??
-                    ImportBrowsers.InFolder(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), path, gecko: true));
+                var result = await Task.Run(() => BrowserFolder(path));
                 if (dismissed) return;
-                if (source == null) status.Text = "This folder contains no readable browser profiles.";
-                else ShowSources([source], source);
+                if (result.Source is { } source) ShowSources([source], source);
+                if (result.Message is { } message) status.Text = message;
             }
             catch (Exception error) when (WelcomeImport.Unreadable(error)) { if (!dismissed) status.Text = error.Message; }
             finally { if (!dismissed) SetBusy(false); }

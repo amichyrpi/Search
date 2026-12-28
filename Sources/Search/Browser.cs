@@ -934,8 +934,9 @@ internal sealed partial class BrowserWindow : Window
         foreach (var pane in paneBorders)
             if (pane.Tag is Guid previous && !browser.Space.Panes.Contains(previous))
             {
-                web.GetValueOrDefault(previous)?.RememberPreview();
-                RememberSwitcherDeparture(previous);
+                // Reuse a fresh hover preview instead of rendering the same surface twice.
+                var picture = web.GetValueOrDefault(previous)?.RememberPreview();
+                RememberSwitcherDeparture(previous, picture);
             }
         DrawChrome();
         RenderPanes();

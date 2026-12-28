@@ -451,6 +451,8 @@ internal static partial class SmokeTest
             window.ShowWebConsole();
             Submit("document.querySelector('main').textContent.toUpperCase()");
             await Until(() => ConsoleHas("SECOND INSPECTOR MARKER"), "The second page did not get its own console.");
+            // The console result may arrive before the first WPF arrange pass.
+            await Idle(window, token);
             Check(secondPage.Inspector is { Placement: InspectorDock.Bottom } secondInspector &&
                 Math.Abs(secondInspector.ActualHeight - prefs.DeveloperDockHeight) <= 1,
                 "A newly created inspector restores the last selected edge and height.");

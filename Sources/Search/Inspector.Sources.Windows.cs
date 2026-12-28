@@ -49,6 +49,7 @@ internal sealed partial class InspectorView
     };
     private readonly Dictionary<SourceFile, (SourceFile Parent, string? Text)> authored = [];
     private readonly HashSet<SourceFile> scannedScripts = [];
+    private DeveloperSourcesGrouping.ScriptReads scriptReads = new();
     private readonly Dictionary<SourceFile, DeveloperSourceLinks> sourceLinks = [];
     private CancellationTokenSource? sourceMapScan;
     private readonly Dictionary<string, Task<Memory<byte>>> largeScripts = new(StringComparer.Ordinal);
@@ -298,6 +299,7 @@ internal sealed partial class InspectorView
         SourceMapTransport = null;
         largeScripts.Clear();
         scannedScripts.Clear();
+        scriptReads = new();
         sourceLinks.Clear();
         authoredShown = AuthoredPage;
         authoredCharacters = 0;
@@ -660,18 +662,25 @@ internal sealed partial class InspectorView
     // the protocol's single COM string off the UI thread after delivery.
     // Extract the content as UTF-8 rather than cloning a large JSON document
     // and materializing the script and its data URL as additional strings.
-    private static async Task<Memory<byte>> ScriptBytes(CoreWebView2 core, SourceFile file, CancellationToken token)
+    private static async Task<Memory<byte>?> ScriptBytes(CoreWebView2 core, SourceFile file, CancellationToken token)
     {
-        var raw = await core.CallDevToolsProtocolMethodAsync("Page.getResourceContent",
-            JsonSerializer.Serialize(new { frameId = file.FrameId, url = file.Url }));
-        if (raw.Length > DeveloperSourcesGrouping.MapByteLimit * 2) return default;
+        string raw;
+        try
+        {
+            raw = await core.CallDevToolsProtocolMethodAsync("Page.getResourceContent",
+                JsonSerializer.Serialize(new { frameId = file.FrameId, url = file.Url }));
+        }
+        catch (Exception error) when (error is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        { return null; }
+        if (raw.Length > DeveloperSourcesGrouping.MapByteLimit * 2) return Memory<byte>.Empty;
         return await Task.Run(() => Unpack(raw), token);
 
-        static Memory<byte> Unpack(string json)
+        static Memory<byte>? Unpack(string json)
         {
             var data = Encoding.UTF8.GetBytes(json);
             var reader = new Utf8JsonReader(data);
             Memory<byte> content = default;
+            var received = false;
             var encoded = false;
             while (reader.Read())
             {
@@ -679,6 +688,7 @@ internal sealed partial class InspectorView
                 if (reader.ValueTextEquals("base64Encoded"u8) && reader.Read()) encoded = reader.GetBoolean();
                 else if (reader.ValueTextEquals("content"u8) && reader.Read() && reader.TokenType == JsonTokenType.String)
                 {
+                    received = true;
                     if (reader.ValueIsEscaped)
                     {
                         var decoded = new byte[reader.ValueSpan.Length];
@@ -687,9 +697,10 @@ internal sealed partial class InspectorView
                     else content = data.AsMemory((int)reader.TokenStartIndex + 1, reader.ValueSpan.Length);
                 }
             }
+            if (!received) return null;
             if (!encoded) return content;
             return System.Buffers.Text.Base64.DecodeFromUtf8InPlace(content.Span, out var size) == System.Buffers.OperationStatus.Done
-                ? content[..size] : default;
+                ? content[..size] : Memory<byte>.Empty;
         }
     }
 
@@ -716,10 +727,19 @@ internal sealed partial class InspectorView
                 if (!sourceFiles.Contains(file) || !scannedScripts.Add(file)) continue;
                 try
                 {
-                    var script = largeScripts.Remove(file.Url, out var pending) ? await pending : default;
-                    if (token.IsCancellationRequested) continue;
-                    var transport = script.IsEmpty ? "CDP bytes" : "WebView response";
-                    if (script.IsEmpty) script = await ScriptBytes(core, file, token);
+                    var transport = "CDP bytes";
+                    var script = await scriptReads.Read(async () =>
+                    {
+                        if (!CurrentDocument(document) || !sourceFiles.Contains(file) || !Target.CanUseInspector)
+                            return Memory<byte>.Empty;
+                        if (largeScripts.Remove(file.Url, out var pending))
+                        {
+                            var buffered = await pending;
+                            if (!buffered.IsEmpty) { transport = "WebView response"; return buffered; }
+                        }
+                        token.ThrowIfCancellationRequested();
+                        return await ScriptBytes(core, file, token);
+                    }, token);
                     if (token.IsCancellationRequested || script.IsEmpty) continue;
                     var links = new DeveloperSourceLinks(Math.Min(100_000, 200_000 - sourceLinks.Values.Sum(map => map.Count)));
                     var originals = await Task.Run(async () =>

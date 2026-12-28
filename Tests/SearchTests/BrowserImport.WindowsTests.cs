@@ -243,6 +243,13 @@ internal static partial class SmokeTest
         limit.CancelAfter(TimeSpan.FromSeconds(25));
         token = limit.Token;
         using var scratch = new BrowserImportFixtures();
+        var emptyFolder = Directory.CreateDirectory(Path.Combine(scratch.Root, "empty-folder")).FullName;
+        var empty = BrowserWindow.BrowserFolder(emptyFolder);
+        var missing = BrowserWindow.BrowserFolder(Path.Combine(emptyFolder, "missing"));
+        Check(empty is { Source: null, Error: null, Message: not null } &&
+            missing is { Source: null, Error: DirectoryNotFoundException or FileNotFoundException, Message: not null } &&
+            empty.Message != missing.Message && BrowserWindow.BrowserFolder(scratch.Browser).Source != null,
+            "The Settings folder chooser distinguishes missing, empty and readable browser data.");
         var home = new Workspace();
         var window = app.OpenWindow(new WindowSession { Spaces = [home] }, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;

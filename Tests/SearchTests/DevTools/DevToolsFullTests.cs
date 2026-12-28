@@ -7,6 +7,41 @@ namespace Search.Tests;
 public sealed class DevToolsFullTests
 {
     [Fact]
+    public async Task ScriptReadsRetryMissingBytesButNeverAnEmptyOrCompletedScript()
+    {
+        var reads = new DeveloperSourcesGrouping.ScriptReads();
+        int calls = 0;
+        var bytes = await reads.Read(() => Task.FromResult<Memory<byte>?>(++calls < 2 ? (Memory<byte>?)null :
+            new Memory<byte>(new byte[] { 12 })), CancellationToken.None);
+        Assert.Equal(2, calls);
+        Assert.Equal(new byte[] { 12 }, bytes.ToArray());
+
+        calls = 0;
+        var empty = await reads.Read(() =>
+        {
+            calls++;
+            return Task.FromResult<Memory<byte>?>(Memory<byte>.Empty);
+        }, CancellationToken.None);
+        Assert.True(empty.IsEmpty);
+        Assert.Equal(1, calls);
+
+        calls = 0;
+        var missing = await reads.Read(() => { calls++; return Task.FromResult<Memory<byte>?>(null); }, CancellationToken.None);
+        Assert.True(missing.IsEmpty);
+        Assert.Equal(3, calls);
+
+        using var stop = new CancellationTokenSource();
+        calls = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reads.Read(() =>
+        {
+            calls++;
+            stop.Cancel();
+            return Task.FromResult<Memory<byte>?>(null);
+        }, stop.Token));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public void OverridesAreBoundToOneSuccessfulTopFrameScriptAndItsExactQuery()
     {
         const string page = "https://example.test/page";

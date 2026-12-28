@@ -640,6 +640,7 @@ internal sealed partial class TabPage : IDisposable
         CancelPermission();
         CancelPageDialog();
         ReleaseSleepingPreview();
+        owner.ForgetSwitcherPreview(this);
         lastPreview = null;
         browserCapture = null;
         navigationSite = url;
@@ -1092,9 +1093,9 @@ internal sealed partial class TabPage : IDisposable
 
     // A hidden or suspended composition controller may wait indefinitely for its next frame.
     // Copy the current composition surface while it is still attached to the visible pane.
-    internal void RememberPreview(bool overview = false)
+    internal BitmapSource? RememberPreview(bool overview = false)
     {
-        if (!overview && !app.Prefs.Previews(Tab, fromFolder: Tab.GroupId.HasValue)) return;
+        if (!overview && !app.Prefs.Previews(Tab, fromFolder: Tab.GroupId.HasValue)) return null;
         var preview = CaptureVisiblePreview(520);
         if (preview != null && (IsPeek || HasPagePixels(preview)))
         {
@@ -1102,11 +1103,12 @@ internal sealed partial class TabPage : IDisposable
             // A capture started for the older frame can no longer publish
             // (Capture checks previous). A new request must not join it.
             browserCapture = null;
-            return;
+            return preview;
         }
         // A composition surface can briefly be blank during a tab change. Keep the
         // last frame for this document until the browser has a replacement.
         if (!IsPeek) _ = CaptureBrowserPreview();
+        return null;
     }
 
     private static bool HasPagePixels(BitmapSource frame)
@@ -1244,6 +1246,7 @@ internal sealed partial class TabPage : IDisposable
         CancelPageDialog();
         DismissLoginOffer();
         owner.ForgetFullScreen(this);
+        owner.ForgetSwitcherPreview(this);
         ResetReader();
         DiscardTranslation();
         ReleaseWebInspector();
@@ -1272,6 +1275,7 @@ internal sealed partial class TabPage : IDisposable
         captureSources.Clear();
         Tab.Capture = CaptureDevices.None;
         ReleaseSleepingPreview();
+        owner.ForgetSwitcherPreview(this);
         lastPreview = null;
         if (!retainController) control.Dispose();
     }

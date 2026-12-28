@@ -242,6 +242,27 @@ public sealed class DeveloperSourceOverride
 
 public static class DeveloperSourcesGrouping
 {
+    // The resource tree can list a script before WebView2 can read it.
+    // A null result means bytes were unavailable. An empty buffer is a
+    // completed read, including for intentionally empty scripts. Limit
+    // waiting across the entire document as well as for each resource.
+    public sealed class ScriptReads
+    {
+        private int retries = 12;
+
+        public async Task<Memory<byte>> Read(Func<Task<Memory<byte>?>> read, CancellationToken token)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (await read() is { } bytes) return bytes;
+                if (attempt >= 2 || retries == 0) return default;
+                retries--;
+                await Task.Delay(attempt == 0 ? 150 : 450, token);
+            }
+        }
+    }
+
     public const int MapByteLimit = 64 << 20;
     public const int OriginalLimit = 10_000;
     private const int SegmentLimit = 4_000_000;

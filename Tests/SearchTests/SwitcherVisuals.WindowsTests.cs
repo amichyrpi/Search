@@ -34,7 +34,10 @@ internal static partial class SmokeTest
             host.Select(pair[1], focus: false);
             await Task.WhenAll(WaitFor(host.GetPage(pair[0]), "/switcher-left", token),
                 WaitFor(host.GetPage(pair[1]), "/switcher-right", token));
+            await host.GetPage(pair[0]).Execute("document.body.innerHTML=''; document.body.style.background='rgb(225,35,35)'");
+            await host.GetPage(pair[1]).Execute("document.body.innerHTML=''; document.body.style.background='rgb(35,35,225)'");
             await Idle(host, token);
+            await Task.Delay(350, token);
             host.Select(row[0], focus: false);
             await Idle(host, token);
             var oldFocus = Keyboard.FocusedElement;
@@ -54,6 +57,15 @@ internal static partial class SmokeTest
                 Near(pictures[0].ActualWidth, pictures[1].ActualWidth) &&
                 AutomationProperties.GetName(picked).Contains(pair[1].Label),
                 "The split has two clipped previews and a combined caption even when hover previews are disabled.");
+            static int Tint(Border picture)
+            {
+                var image = (System.Windows.Media.Imaging.BitmapSource)((Image)picture.Child).Source;
+                var pixel = new byte[4];
+                image.CopyPixels(new Int32Rect(image.PixelWidth / 2, image.PixelHeight / 2, 1, 1), pixel, 4, 0);
+                return pixel[2] - pixel[0];
+            }
+            Check(Tint(pictures[0]) > 120 && Tint(pictures[1]) < -120,
+                $"Live switcher frames preserve left red and right blue page pixels ({Tint(pictures[0])}, {Tint(pictures[1])}).");
             Check(ReferenceEquals(Keyboard.FocusedElement, oldFocus) && !picked.Focusable &&
                 Parts<Button>(grid, "TabSwitcherClose").Single().Width == 16 &&
                 VisualChildren(Part<WrapPanel>(grid, "TabSwitcherKeys")).OfType<TextBlock>()
@@ -108,6 +120,7 @@ internal static partial class SmokeTest
             Check(pair.All(tab => !host.CurrentTabs.Contains(tab)) && host.SwitcherShown,
                 "The close button works with action keys off and leaves the remaining cards on screen.");
             host.RunShortcut(Key.Escape, ModifierKeys.None);
+            Check(pair.All(tab => !host.HasSwitcherPicture(tab.Id)), "Closing background pages discards their pictures immediately.");
 
             prefs.SwitcherKeys = true;
             for (var n = 0; n < 4; n++)
@@ -218,4 +231,9 @@ internal static partial class SmokeTest
         static T[] Parts<T>(DependencyObject root, string id) where T : FrameworkElement => VisualChildren(root).OfType<T>()
             .Where(item => item.IsVisible && AutomationProperties.GetAutomationId(item) == id).ToArray();
     }
+}
+
+internal sealed partial class BrowserWindow
+{
+    internal bool HasSwitcherPicture(Guid id) => switcherPreviews.ContainsKey(id);
 }

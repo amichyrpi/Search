@@ -46,7 +46,7 @@ internal sealed partial class BrowserWindow
     private sealed record CardView(Border Frame, Button Pick, Button Close, Border Selection,
         TextBlock Muted, TextBlock Recording);
 
-    private sealed record SwitcherPicture(TabPage Page, string Address, ulong Navigation, BitmapSource Image, long Time);
+    private sealed record SwitcherPicture(WeakReference<TabPage> Page, string Address, ulong Navigation, BitmapSource Image, long Time);
 
     private readonly List<Card> cards = [];
     private readonly Dictionary<Card, CardView> switcherViews = [];
@@ -654,21 +654,29 @@ internal sealed partial class BrowserWindow
         return mark;
     }
 
-    internal void RememberSwitcherDeparture(Guid id)
+    internal void RememberSwitcherDeparture(Guid id, BitmapSource? captured = null)
     {
-        if (web.GetValueOrDefault(id) is not { } page || !browser.Space.Tabs.Contains(page.Tab)) return;
-        if (page.SwitcherCapture() is not { } image) return;
-        switcherPreviews[id] = new(page, page.Tab.Url, page.SleepDocument, image, System.Diagnostics.Stopwatch.GetTimestamp());
+        if (PrivateWindow || web.GetValueOrDefault(id) is not { } page || page.Tab.Private ||
+            !browser.Space.Tabs.Contains(page.Tab)) return;
+        if ((captured ?? page.SwitcherCapture()) is not { } image) return;
+        switcherPreviews[id] = new(new(page), page.Tab.Url, page.SleepDocument, image, System.Diagnostics.Stopwatch.GetTimestamp());
         if (switcherPreviews.Count > TabSwitcher.Limit)
             switcherPreviews.Remove(switcherPreviews.MinBy(item => item.Value.Time).Key);
     }
 
     internal void ForgetSwitcherPreview(Guid id) => switcherPreviews.Remove(id);
 
+    internal void ForgetSwitcherPreview(TabPage page)
+    {
+        if (switcherPreviews.TryGetValue(page.Tab.Id, out var picture) &&
+            (!picture.Page.TryGetTarget(out var previous) || previous == page))
+            ForgetSwitcherPreview(page.Tab.Id);
+    }
+
     private BitmapSource? SwitcherPreview(Tab tab)
     {
         if (tab.Private || PrivateWindow || tab.PutDown || web.GetValueOrDefault(tab.Id) is not { } page) return null;
-        return switcherPreviews.TryGetValue(tab.Id, out var picture) && picture.Page == page &&
+        return switcherPreviews.TryGetValue(tab.Id, out var picture) && picture.Page.TryGetTarget(out var target) && target == page &&
             picture.Address == tab.Url && picture.Navigation == page.SleepDocument ? picture.Image : page.PreviewImage;
     }
 
