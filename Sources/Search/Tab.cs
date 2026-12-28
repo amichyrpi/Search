@@ -28,6 +28,7 @@ internal sealed partial class TabPage : IDisposable
     private string? currentScript;
     private readonly SemaphoreSlim documentScriptUpdate = new(1, 1);
     private Uri? pending;
+    private string? requestedOptions;
     private TypedAddressNavigation.Submission? pendingTypedAddress;
     private readonly TypedAddressNavigation typedNavigation = new();
     private long issuedNavigation;
@@ -534,11 +535,31 @@ internal sealed partial class TabPage : IDisposable
         else if (Core is not null && initialization?.IsCompletedSuccessfully == true) Go(url, pendingTypedAddress);
     }
 
+    private bool RegisteredOptions(Uri url) => !IsPeek && !popup && !owner.PrivateWindow &&
+        Tab.IsExtensionOptions(url) && ExtensionEntry.OptionsFor(app.ExtensionLibrary(Profile, RuntimeProfile), url) != null;
+
     private async void Go(Uri url, TypedAddressNavigation.Submission? typedAddress)
     {
         pendingTypedAddress = null;
         if (Core is not { } core) return;
         var navigation = ++issuedNavigation;
+        if (url.Scheme == "chrome-extension")
+        {
+            var available = false;
+            try
+            {
+                if (RegisteredOptions(url) && !core.Profile.IsInPrivateModeEnabled)
+                    available = (await core.Profile.GetBrowserExtensionsAsync()).Any(item => item.Id == url.Host && item.IsEnabled);
+            }
+            catch (Exception error) when (error is InvalidOperationException or COMException) { }
+            if (Core != core || navigation != issuedNavigation) return;
+            if (!available || !RegisteredOptions(url))
+            {
+                pending = null;
+                Fail("This extension’s options are unavailable in this profile.");
+                return;
+            }
+        }
         await privacySignal.Update(core, SendsPrivacySignal, preparingNavigation: true);
         if (Core != core || navigation != issuedNavigation) return;
         notice.Clear();
@@ -549,12 +570,15 @@ internal sealed partial class TabPage : IDisposable
             if (Core != core || navigation != issuedNavigation || pending == null) return;
         }
         typedNavigation.Issue(pending, typedAddress);
+        requestedOptions = pending.Scheme == "chrome-extension" ? pending.AbsoluteUri : null;
         core.Navigate(Address.ForCopy(pending));
     }
 
     private void NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
     {
         ClearLinkDestination();
+        var options = requestedOptions;
+        requestedOptions = null;
         Uri.TryCreate(args.Uri, UriKind.Absolute, out var url);
         typedNavigation.Starting(url, args.NavigationId, args.IsRedirected,
             args.IsUserInitiated && args.NavigationKind == CoreWebView2NavigationKind.NewDocument);
@@ -564,7 +588,11 @@ internal sealed partial class TabPage : IDisposable
             FollowEmailLink(args.Uri, args.IsUserInitiated);
             return;
         }
-        if (url == null || !Address.IsWebContent(url))
+        // A web page cannot initiate or redirect to an extension page. Allow
+        // only the explicit options command, its pin, or a reload of that page.
+        if (url == null || !Address.IsWebContent(url) &&
+            !(RegisteredOptions(url) && !args.IsRedirected && (options == url.AbsoluteUri ||
+                args.NavigationKind == CoreWebView2NavigationKind.Reload && Source?.AbsoluteUri == url.AbsoluteUri)))
         {
             // LaunchingExternalUriScheme makes the decision with WebView2's initiating origin.
             if (url?.Scheme == "blob" || AppSites.Target(args.Uri) != null) return;
@@ -713,7 +741,7 @@ internal sealed partial class TabPage : IDisposable
 
     private void SyncAddress()
     {
-        if (Source is { } url && Address.IsWebContent(url))
+        if (Source is { } url && (Address.IsWebContent(url) || RegisteredOptions(url)))
         {
             if (liveIconPage != null && liveIconPage != IconPage)
             {

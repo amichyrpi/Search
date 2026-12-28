@@ -54,6 +54,35 @@ internal static partial class SmokeTest
         return found;
     }
 
+    private static async Task CheckInspectorScreenshots(BrowserWindow window, InspectorView inspector, CancellationToken token)
+    {
+        Check(InspectorView.ScreenshotName("www.example.com:8443", new DateTime(2026, 12, 1, 13, 4, 8)) ==
+            "Screenshot example.com_8443 2026-12-01 at 13.04.08.png", "Developer screenshot names omit www and replace reserved characters.");
+        var tab = inspector.Target;
+        var viewport = await inspector.InspectorScreenshot(CaptureKind.Visible).WaitAsync(token);
+        var page = await inspector.InspectorScreenshot(CaptureKind.Page).WaitAsync(token);
+        Check(viewport is { Width: > 100, Height: > 100 } && page != null && page.Height >= viewport.Height - 1 &&
+            viewport.Png.AsSpan(0, 4).SequenceEqual(new byte[] { 137, 80, 78, 71 }), "The dock captures a viewport and the full page as PNG.");
+        await tab.Execute("document.getElementById('inspector-target').style.cssText='position:fixed;left:8px;top:8px;width:80px;height:40px'");
+        var node = await inspector.InspectorScreenshot(CaptureKind.Element).WaitAsync(token);
+        var scale = tab.CaptureZoom * tab.CaptureBacking;
+        Check(node != null && Math.Abs(node.Width - 80 * scale) <= 2 && Math.Abs(node.Height - 40 * scale) <= 2,
+            $"Node screenshot must follow the selected border box, got {node?.Width} by {node?.Height} at {scale}.");
+        await tab.Execute("document.getElementById('inspector-target').style.cssText='position:fixed;inset:0'");
+        var pending = inspector.InspectorScreenshot(CaptureKind.Area);
+        var selection = window.PageSelection!;
+        selection.Press(new Point(18, 22));
+        await selection.Release(new Point(68, 52));
+        var selected = await pending.WaitAsync(token);
+        Check(selected != null && Math.Abs(selected.Width - 50 * tab.CaptureBacking) <= 2 && window.PageSelection == null,
+            "Area capture uses the rectangle and leaves the page interactive.");
+        var cancelled = inspector.InspectorScreenshot(CaptureKind.Area);
+        var click = window.PageSelection!;
+        click.Press(new Point(24, 24));
+        await click.Release(new Point(24, 24));
+        Check(await cancelled.WaitAsync(token) == null && window.PageSelection == null, "Clicking without a drag cancels.");
+    }
+
     private static async Task ExerciseWebInspector(App app, string origin, CancellationToken token)
     {
         if (!app.IsTest || !new Uri(origin).IsLoopback)
@@ -153,6 +182,7 @@ internal static partial class SmokeTest
             window.InspectWebElement(firstPage, firstPage.InspectorDocument, 25, 25);
             await Until(() => Element<TextBox>("WebInspectorNode")?.Text.Contains("inspector-target") == true,
                 "Inspect Element did not reveal the DOM node at the page location.");
+            await CheckInspectorScreenshots(window, inspector, token);
 
             ClickInspectorTab(inspector, "CSS overview");
             async Task CaptureOverview()

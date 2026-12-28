@@ -146,13 +146,15 @@ public sealed partial class Workspace
 
     public void Validate(bool resetPins = true)
     {
-        Tabs = Tabs.Where(tab => Uri.TryCreate(tab.Url, UriKind.Absolute, out var uri) && Address.IsPage(uri))
+        Tabs = Tabs.Where(tab => Uri.TryCreate(tab.Url, UriKind.Absolute, out var uri) &&
+                (Address.IsPage(uri) || tab.IsExtensionOptions(uri)))
             .DistinctBy(tab => tab.Id).ToList();
         foreach (var tab in Tabs.Where(tab => tab.IsPin))
         {
             if (tab.Pinned) tab.PinHome ??= tab.Url;
             if (resetPins && Uri.TryCreate(tab.SharedPinUrl ?? tab.PinHome, UriKind.Absolute, out var home) &&
-                (tab.Pinned || tab.SharedPinId != null ? Address.IsPage(home) : Address.IsWebContent(home)))
+                (tab.IsExtensionOptions(home) ||
+                    (tab.Pinned || tab.SharedPinId != null ? Address.IsPage(home) : Address.IsWebContent(home))))
             {
                 if (PinIconHome.Away(tab)) tab.Title = tab.PinTitle;
                 tab.Url = home.AbsoluteUri;

@@ -98,7 +98,8 @@ public sealed partial class Browser
         tab.SharedPinUrl is null && tab.Pinned != pinned;
 
     private static bool IsPinWebPage(Tab tab) => tab.Url != Address.Blank &&
-        Uri.TryCreate(tab.Url, UriKind.Absolute, out var address) && Address.IsWebContent(address);
+        Uri.TryCreate(tab.Url, UriKind.Absolute, out var address) &&
+        (Address.IsWebContent(address) || tab.IsExtensionOptions(address));
 
     private Tab[]? PinnableSplit(Tab tab)
     {

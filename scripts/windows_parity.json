@@ -3171,6 +3171,26 @@
     "Tests/SearchTests/YouTubeAmbientTests.swift": [
       "Verified",
       "YouTubeAmbientTests.cs and YouTubeAmbient.WindowsTests.cs check explicit watch choices, existing Shorts choices, unrelated fields, cookie visibility, attributes and navigation using a disposable cookie store."
+    ],
+    "Tests/SearchTests/PinCrossTests.swift": [
+      "Verified",
+      "PinCrossTests.cs and PinCrossTests.WindowsTests.cs verify enabled options tabs, sign-in redirects and retained local/shared pin identity. PinToSiteTests.WindowsTests.cs verifies native Chromium DNR substitution, groups, parent-domain matching, long hosts and boundaries."
+    ],
+    "Tests/SearchTests/PinToSiteTests.swift": [
+      "Verified",
+      "PinCrossTests.cs and PinCrossTests.WindowsTests.cs verify enabled options tabs, sign-in redirects and retained local/shared pin identity. PinToSiteTests.WindowsTests.cs verifies native Chromium DNR substitution, groups, parent-domain matching, long hosts and boundaries."
+    ],
+    "Tests/DevToolsFullUnitTests/SourceMapHostileTests.swift": [
+      "Verified",
+      "DevToolsFullTests.cs verifies ordinary source maps, cumulative VLQ column/line overflow and invalid section offsets."
+    ],
+    "Tests/SearchTests/DevTools/SourceMapStallTests.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs indexes 5,000 originals in 15 MB inline and same-origin fetched maps and measures dispatcher gaps. Both exercised UTF-8 CDP fallback. Direct response stream needs validation and stalls remain."
+    ],
+    "Sources/DevToolsFull/DeveloperScreenshots.swift": [
+      "Partial",
+      "Inspector.WindowsTests.cs verifies viewport and full PNGs, a selected DOM node's border box, dragged rectangle, click cancellation, and host filenames. The Windows save picker remains unverified."
     ]
   },
   "settings": {
@@ -3208,11 +3228,11 @@
     ],
     "tabs.liquid": [
       "Verified",
-      "GlassSettings.WindowsTests.cs checks defaults, search and transfer. Glass.WindowsTests.cs, SideIcons.WindowsTests.cs and TabBar.WindowsTests.cs exercise pins, side and top tabs, icon-only selection, pixel refraction, reduced motion, retargeting and reattachment. The visual material is implemented in WPF."
+      "GlassSettings.WindowsTests.cs checks defaults, search and transfer. Glass.WindowsTests.cs, SideIcons.WindowsTests.cs and TabBar.WindowsTests.cs exercise pins, side and top tabs, icon-only selection, pixel refraction, reduced motion, retargeting and reattachment. The visual material is implemented in WPF. GlassSettings.WindowsTests.cs switches the lens and pinned option in icon-only layout and checks restoration."
     ],
     "tabs.liquid.pins": [
       "Verified",
-      "GlassSettings.WindowsTests.cs checks the nested switch, search and transfer. Glass.WindowsTests.cs checks visible active pin styling with the switch on and off, coloured pins and the icons-only rail."
+      "GlassSettings.WindowsTests.cs checks the nested switch, search and transfer. Glass.WindowsTests.cs checks visible active pin styling with the switch on and off, coloured pins and the icons-only rail. GlassSettings.WindowsTests.cs switches the lens and pinned option in icon-only layout and checks restoration."
     ],
     "passwords.apple": [
       "macOS only",

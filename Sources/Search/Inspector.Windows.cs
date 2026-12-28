@@ -207,6 +207,7 @@ internal sealed partial class InspectorView : Border
 
     internal InspectorView(BrowserWindow owner, TabPage target, Preferences prefs)
     {
+        inspectorOwner = owner;
         Target = target;
         history = target.Tab.Private ? new DeveloperConsoleHistory() : owner.ConsoleHistory;
         AutomationProperties.SetAutomationId(this, "WebInspector");

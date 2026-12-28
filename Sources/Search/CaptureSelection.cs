@@ -33,8 +33,12 @@ internal sealed class CaptureSelection
     internal bool IsVisible => surface.IsVisible;
     internal string? OutlineText => tag.Visibility == Visibility.Visible ? label.Text : null;
 
-    internal CaptureSelection(BrowserWindow owner, TabPage page)
+    private readonly bool areaOnly;
+    private bool CurrentTarget => areaOnly ? owner.CanInspectPage(page) && page.View.IsVisible : owner.IsCaptureTarget(page);
+
+    internal CaptureSelection(BrowserWindow owner, TabPage page, bool areaOnly = false)
     {
+        this.areaOnly = areaOnly;
         this.owner = owner;
         this.page = page;
         core = page.Core!;
@@ -89,7 +93,7 @@ internal sealed class CaptureSelection
             Margin = new Thickness(8, 12, 8, 0), Background = new SolidColorBrush(Color.FromArgb(235, 23, 23, 23)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)), BorderThickness = new Thickness(1)
         };
-        surface.Children.Add(bar);
+        if (!areaOnly) surface.Children.Add(bar);
         hit.MouseLeftButtonDown += (_, args) =>
         {
             Press(args.GetPosition(hit));
@@ -197,6 +201,7 @@ internal sealed class CaptureSelection
             Outline(CaptureRect.Between(origin.X, origin.Y, point.X, point.Y), null);
             return Task.CompletedTask;
         }
+        if (areaOnly) return Task.CompletedTask;
         queuedPoint = point;
         // A second move may arrive while WebView2 is still resolving the first.
         // Share the pending task so awaiting either move observes the latest hit.
@@ -225,9 +230,10 @@ internal sealed class CaptureSelection
         if (dragging || (point - origin).LengthSquared >= 16)
         {
             dragging = false;
-            if (area.Width < 4 || area.Height < 4) { HideOutline(); return; }
+            if (area.Width < 4 || area.Height < 4) { if (areaOnly) Cancel(); else HideOutline(); return; }
             await Take(CaptureKind.Area, area);
         }
+        else if (areaOnly) Cancel();
         else if (await page.ElementAt(point) is { } element) await Take(CaptureKind.Element, element.View);
     }
 
@@ -239,11 +245,11 @@ internal sealed class CaptureSelection
         CaptureResult? result = null;
         try
         {
-            if (!owner.IsCaptureTarget(page)) return;
+            if (!CurrentTarget) return;
             var image = await page.CapturePage(kind, area, stop.Token);
-            if (finished.Task.IsCompleted || !owner.IsCaptureTarget(page)) return;
+            if (finished.Task.IsCompleted || !CurrentTarget) return;
             if (image == null) { owner.Status("Nothing there to capture."); return; }
-            result = await owner.PublishCapture(image, page.Tab.Private);
+            result = areaOnly ? new CaptureResult(image, false, null) : await owner.PublishCapture(image, page.Tab.Private);
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or IOException or

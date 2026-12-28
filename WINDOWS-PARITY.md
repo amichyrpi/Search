@@ -10,9 +10,9 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
-| Swift application, build, and plugin files | 94 | 241 | 139 | 13 | 70.7% | 19.8% |
-| Swift regression and test support files | 304 | 133 | 88 | 8 | 83.2% | 57.9% |
-| All v1.0.30 Swift files | 398 | 374 | 227 | 21 | 77.3% | 39.8% |
+| Swift application, build, and plugin files | 94 | 242 | 138 | 13 | 70.9% | 19.8% |
+| Swift regression and test support files | 307 | 134 | 84 | 8 | 84.0% | 58.5% |
+| All v1.0.30 Swift files | 401 | 376 | 222 | 21 | 77.8% | 40.1% |
 | v1.0.30 Settings index | 257 | 25 | 0 | 9 | 100.0% | 91.1% |
 | User-facing features | 23 | 26 | 0 | 1 | 100.0% | 46.9% |
 
@@ -24,20 +24,20 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Installer | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Package manifest | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Prototype | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Sources/DevToolsFull | 15 | 47 | 96 | 0 | 39.2% | 9.5% |
+| Sources/DevToolsFull | 15 | 48 | 95 | 0 | 39.9% | 9.5% |
 | Sources/DevToolsLite | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Sources/DevToolsShared | 0 | 5 | 4 | 0 | 55.6% | 0.0% |
 | Sources/Search | 79 | 186 | 35 | 13 | 88.3% | 26.3% |
 | Sources/SearchPluginAPI | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests | 0 | 2 | 2 | 0 | 50.0% | 0.0% |
 | Tests/AddressRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
-| Tests/DevToolsFullUnitTests | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
+| Tests/DevToolsFullUnitTests | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/HistoryRegression | 0 | 1 | 1 | 0 | 50.0% | 0.0% |
 | Tests/NavPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 302 | 130 | 81 | 8 | 84.2% | 58.9% |
+| Tests/SearchTests | 304 | 131 | 78 | 8 | 84.8% | 59.3% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -180,8 +180,8 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Glass style | appearance | `window.glass.style` | Partial | 0% | Frosted and Liquid use separate acrylic tints and edge lighting with DWM desktop acrylic as fallback. Glass.WindowsTests.cs probes live desktop colours, sidebar and page pixels before and after maximizing. GlassSettings.WindowsTests.cs covers both choices and persistence. Windows composition differs from Apple refraction. Glass.WindowsTests.cs also measures Frosted and Liquid panel transmission, refraction and changing source colours. PanelGround.Windows.cs keeps text separate from the filtered backdrop on fields, switchers and login offers. |
 | Transparency | appearance | `window.glass.clear` | Verified | 100% | GlassSettings.WindowsTests.cs checks conditional placement, persistence and updates in the space picker. Glass.WindowsTests.cs measures both endpoints of the release tint range. |
 | Grain | appearance | `window.glass.grain` | Verified | 100% | GlassSettings.WindowsTests.cs exercises Advanced and the space picker. Glass.WindowsTests.cs checks the 64-point grain tile and its independent opacity. |
-| Liquid Glass tab | appearance | `tabs.liquid` | Verified | 100% | GlassSettings.WindowsTests.cs checks defaults, search and transfer. Glass.WindowsTests.cs, SideIcons.WindowsTests.cs and TabBar.WindowsTests.cs exercise pins, side and top tabs, icon-only selection, pixel refraction, reduced motion, retargeting and reattachment. The visual material is implemented in WPF. |
-| Glass on pinned squares | appearance | `tabs.liquid.pins` | Verified | 100% | GlassSettings.WindowsTests.cs checks the nested switch, search and transfer. Glass.WindowsTests.cs checks visible active pin styling with the switch on and off, coloured pins and the icons-only rail. |
+| Liquid Glass tab | appearance | `tabs.liquid` | Verified | 100% | GlassSettings.WindowsTests.cs checks defaults, search and transfer. Glass.WindowsTests.cs, SideIcons.WindowsTests.cs and TabBar.WindowsTests.cs exercise pins, side and top tabs, icon-only selection, pixel refraction, reduced motion, retargeting and reattachment. The visual material is implemented in WPF. GlassSettings.WindowsTests.cs switches the lens and pinned option in icon-only layout and checks restoration. |
+| Glass on pinned squares | appearance | `tabs.liquid.pins` | Verified | 100% | GlassSettings.WindowsTests.cs checks the nested switch, search and transfer. Glass.WindowsTests.cs checks visible active pin styling with the switch on and off, coloured pins and the icons-only rail. GlassSettings.WindowsTests.cs switches the lens and pinned option in icon-only layout and checks restoration. |
 | Roomier tabs | appearance | `sidebar.roomy` | Verified | 100% | SideBar.WindowsTests.cs and TabBar.WindowsTests.cs check the 28- and 36-point heights, compact and roomy mark sizes, balanced pin columns and the independent horizontal strip. |
 | Bigger pinned squares | appearance | `sidebar.roomy.squares` | Verified | 100% | PinLookTests.cs checks compact, roomy and Arc heights. SettingsParity.WindowsTests.cs finds both switches with “bigger pinned” and checks the disabled choice explains its dependency. |
 | Pinned square corners | appearance | `pins.corner` | Verified | 100% | PinLookTests.cs checks all radius ratios. WindowsPinsSmoke.cs selects each of the four segments and checks visibility, disabled search results and the rounded tile. |
@@ -526,7 +526,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/DevToolsFull/DeveloperQuickSource.swift](Sources/DevToolsFull/DeveloperQuickSource.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperResources.swift](Sources/DevToolsFull/DeveloperResources.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperResourcesView.swift](Sources/DevToolsFull/DeveloperResourcesView.swift) | Open | 0% | — |
-| [Sources/DevToolsFull/DeveloperScreenshots.swift](Sources/DevToolsFull/DeveloperScreenshots.swift) | Open | 0% | — |
+| [Sources/DevToolsFull/DeveloperScreenshots.swift](Sources/DevToolsFull/DeveloperScreenshots.swift) | Partial | 0% | Inspector.WindowsTests.cs verifies viewport and full PNGs, a selected DOM node's border box, dragged rectangle, click cancellation, and host filenames. The Windows save picker remains unverified. |
 | [Sources/DevToolsFull/DeveloperScriptProfile.swift](Sources/DevToolsFull/DeveloperScriptProfile.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperServiceWorkers.swift](Sources/DevToolsFull/DeveloperServiceWorkers.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperServiceWorkersView.swift](Sources/DevToolsFull/DeveloperServiceWorkersView.swift) | Open | 0% | — |
@@ -898,7 +898,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/YouTubePiPSkip.swift](Sources/Search/YouTubePiPSkip.swift) | Verified | 100% | NativePiP.cs and YouTubePiPSkip.WindowsTests.cs exercise the floated player only, disabled controls, trusted activation, temporary access keys, conflicts and expiry in WebView2. |
 | [Sources/SearchPluginAPI/PluginAPI.swift](Sources/SearchPluginAPI/PluginAPI.swift) | Open | 0% | — |
 | [Tests/AddressRegression/main.swift](Tests/AddressRegression/main.swift) | Verified | 100% | Tests/AddressRegression/AddressTests.cs checks local and public host schemes, invalid inputs, nine international roots, restricted and malformed names, port, escaped Unicode path, query and fragment after removing credentials. |
-| [Tests/DevToolsFullUnitTests/SourceMapHostileTests.swift](Tests/DevToolsFullUnitTests/SourceMapHostileTests.swift) | Open | 0% | — |
+| [Tests/DevToolsFullUnitTests/SourceMapHostileTests.swift](Tests/DevToolsFullUnitTests/SourceMapHostileTests.swift) | Verified | 100% | DevToolsFullTests.cs verifies ordinary source maps, cumulative VLQ column/line overflow and invalid section offsets. |
 | [Tests/DuskHarness.swift](Tests/DuskHarness.swift) | Open | 0% | — |
 | [Tests/ExtensionFilesTests.swift](Tests/ExtensionFilesTests.swift) | Partial | 0% | ExtensionUpdate.WindowsTests.cs covers signed install, replacement, locked files, missing staging, changed manifests, retries and cleanup. Windows retains old versions for dormant profiles and recovery. |
 | [Tests/HistoryRegression/Stubs.swift](Tests/HistoryRegression/Stubs.swift) | Open | 0% | — |
@@ -994,7 +994,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/DevTools/DevToolsFullPerformanceTests.swift](Tests/SearchTests/DevTools/DevToolsFullPerformanceTests.swift) | Partial | 0% | DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain. |
 | [Tests/SearchTests/DevTools/DevToolsFullTests.swift](Tests/SearchTests/DevTools/DevToolsFullTests.swift) | Partial | 0% | DevToolsFullTests.cs checks console objects and history, network events, redirects, header merging, request timing, frame groups, filtering, sorting, HAR and response formats. Other developer panels remain. |
 | [Tests/SearchTests/DevTools/DevToolsTests.swift](Tests/SearchTests/DevTools/DevToolsTests.swift) | Open | 0% | — |
-| [Tests/SearchTests/DevTools/SourceMapStallTests.swift](Tests/SearchTests/DevTools/SourceMapStallTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/DevTools/SourceMapStallTests.swift](Tests/SearchTests/DevTools/SourceMapStallTests.swift) | Partial | 0% | DeveloperSources.WindowsTests.cs indexes 5,000 originals in 15 MB inline and same-origin fetched maps and measures dispatcher gaps. Both exercised UTF-8 CDP fallback. Direct response stream needs validation and stalls remain. |
 | [Tests/SearchTests/DevToolsStageFocusTests.swift](Tests/SearchTests/DevToolsStageFocusTests.swift) | Verified | 100% | Inspector.WindowsTests.cs opens and closes the dock on a loopback page and repeats the New Tab and location shortcuts after layout. |
 | [Tests/SearchTests/DockMenuTests.swift](Tests/SearchTests/DockMenuTests.swift) | Verified | 100% | DockMenuTests.WindowsTests.cs invokes the Windows tray commands for a new window and private tabs, checking separate and inline destinations and the original selection. |
 | [Tests/SearchTests/DownloadDragOutTests.swift](Tests/SearchTests/DownloadDragOutTests.swift) | Verified | 100% | DownloadParity.WindowsTests.cs verifies original bytes and paths in a separate WPF drop target, a WebView2 drop zone and a file input, plus the missing-file case. |
@@ -1226,7 +1226,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/PinAwakeRingTests.swift](Tests/SearchTests/PinAwakeRingTests.swift) | Verified | 100% | PinSleepAppearance.WindowsTests.cs checks coloured perimeter pixels and clear centres, ordinary and Arc pins, shared and loose rows, toggles, active pages, sleeping pages and opened icon layouts. |
 | [Tests/SearchTests/PinCarriedTests.swift](Tests/SearchTests/PinCarriedTests.swift) | Partial | 0% | PinCarriedTests.generated.cs runs the two pure layout cases. The pointer-hold case remains. |
 | [Tests/SearchTests/PinCommandClickTests.swift](Tests/SearchTests/PinCommandClickTests.swift) | Verified | 100% | `PinCommandClickTests.cs` covers active and background pins, names, folders and selection. `WindowsPinsSmoke.cs` checks the detached WebView2 retains JavaScript state. |
-| [Tests/SearchTests/PinCrossTests.swift](Tests/SearchTests/PinCrossTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/PinCrossTests.swift](Tests/SearchTests/PinCrossTests.swift) | Verified | 100% | PinCrossTests.cs and PinCrossTests.WindowsTests.cs verify enabled options tabs, sign-in redirects and retained local/shared pin identity. PinToSiteTests.WindowsTests.cs verifies native Chromium DNR substitution, groups, parent-domain matching, long hosts and boundaries. |
 | [Tests/SearchTests/PinDoubleTests.swift](Tests/SearchTests/PinDoubleTests.swift) | Partial | 0% | `PinDoubleTests.cs` exercises second-press decisions. Driving an actual WPF double-click is pending. |
 | [Tests/SearchTests/PinDragTests.swift](Tests/SearchTests/PinDragTests.swift) | Partial | 0% | Zones, row and grid slots, shared order, reordering and split pairs pass in `PinDragTests.cs`. Real pointer drags remain. |
 | [Tests/SearchTests/PinFolderColumnTests.swift](Tests/SearchTests/PinFolderColumnTests.swift) | Verified | 100% | PinFolderColumnTests.cs and PinFolderColumn.WindowsTests.cs exercise folder order, tint bands, live rows, fold state, density, heading drag, flat mode, peek, open pins, persisted state and subtree undo. |
@@ -1245,7 +1245,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/PinSpeakerTests.swift](Tests/SearchTests/PinSpeakerTests.swift) | Partial | 0% | `PinSpeakerTests.cs` checks playing, muted and quiet state. Native clicks are covered separately. Screenshot comparisons across themes remain. |
 | [Tests/SearchTests/PinSplitTests.swift](Tests/SearchTests/PinSplitTests.swift) | Verified | 100% | PinSplitTests.cs and PinSplit.WindowsTests.cs exercise pinning from either pane, changing a whole split between tiles and rows, retaining sleeping replacements, links, new windows and session restoration. PinlessWindowTests.cs covers tear-off. |
 | [Tests/SearchTests/PinStuckTests.swift](Tests/SearchTests/PinStuckTests.swift) | Verified | 100% | PinStuck.WindowsTests.cs exercises lost drag completion, a second press and Escape for a pin over the grid and the rows. |
-| [Tests/SearchTests/PinToSiteTests.swift](Tests/SearchTests/PinToSiteTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/PinToSiteTests.swift](Tests/SearchTests/PinToSiteTests.swift) | Verified | 100% | PinCrossTests.cs and PinCrossTests.WindowsTests.cs verify enabled options tabs, sign-in redirects and retained local/shared pin identity. PinToSiteTests.WindowsTests.cs verifies native Chromium DNR substitution, groups, parent-domain matching, long hosts and boundaries. |
 | [Tests/SearchTests/PinlessWindowTests.swift](Tests/SearchTests/PinlessWindowTests.swift) | Verified | 100% | PinlessWindowTests.cs ports all four release cases. PinlessWindow.WindowsTests.cs checks both layouts, shared pins, active page handoff and preserved DOM state. |
 | [Tests/SearchTests/PlayerTests.swift](Tests/SearchTests/PlayerTests.swift) | Verified | 100% | PlayerTests.cs, PlayerRowTests.cs and OneWindow.WindowsTests.cs exercise out-of-sight players, simultaneous float requests, paused rows, audio, multiple tabs and tucked profile windows. |
 | [Tests/SearchTests/PointerLockTests.swift](Tests/SearchTests/PointerLockTests.swift) | Verified | 100% | PointerLockTests.generated.cs runs both release tests against the translated refusal method and the recent-input window. |

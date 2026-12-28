@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -46,7 +47,16 @@ internal sealed partial class InspectorView
         TextWrapping = TextWrapping.NoWrap, AcceptsReturn = true,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
     };
-    private readonly Dictionary<SourceFile, (SourceFile Parent, string Text)> authored = [];
+    private readonly Dictionary<SourceFile, (SourceFile Parent, string? Text)> authored = [];
+    private readonly HashSet<SourceFile> scannedScripts = [];
+    private CancellationTokenSource? sourceMapScan;
+    private readonly Dictionary<string, Task<Memory<byte>>> largeScripts = new(StringComparer.Ordinal);
+    private CoreWebView2? sourceResponseCore;
+    private const int AuthoredPage = 200;
+    private int authoredShown = AuthoredPage;
+    private int authoredCharacters;
+    internal int AuthoredSourceCount => authored.Count;
+    internal string? SourceMapTransport { get; private set; }
     private IEnumerable<SourceFile> AllSources => sourceFiles.Concat(authored.Keys);
     private bool groupSources;
     private readonly TextBlock sourceStatus = new() { Text = "Select a file to view its source." };
@@ -188,7 +198,12 @@ internal sealed partial class InspectorView
         split.Children.Add(viewer);
         BuildWatchPane(split);
         sourcesPane.Children.Add(WithSnippets(split));
-        sourcesPane.IsVisibleChanged += (_, _) => ScheduleSourceRefresh();
+        sourcesPane.IsVisibleChanged += (_, _) =>
+        {
+            MonitorSourceResponses();
+            if (!sourcesPane.IsVisible && !SearchingDrawer) sourceMapScan?.Cancel();
+            ScheduleSourceRefresh();
+        };
         sourceRefresh.Tick += (_, _) =>
         {
             sourceRefresh.Stop();
@@ -199,8 +214,68 @@ internal sealed partial class InspectorView
     private void StartSources()
     {
         StartDebugger();
+        MonitorSourceResponses();
         foreach (var name in new[] { "Page.frameNavigated", "Page.frameDetached", "Page.loadEventFired", "Network.loadingFinished" })
             Subscribe(name, _ => ScheduleSourceRefresh());
+    }
+
+    private void MonitorSourceResponses()
+    {
+        var next = sourcesPane.IsVisible && !dead ? inspectedCore : null;
+        if (sourceResponseCore == next) return;
+        try
+        {
+            if (sourceResponseCore != null) sourceResponseCore.WebResourceResponseReceived -= OnSourceResponse;
+            sourceResponseCore = next;
+            if (next != null) next.WebResourceResponseReceived += OnSourceResponse;
+            else largeScripts.Clear();
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+    }
+
+    private void OnSourceResponse(object? sender, CoreWebView2WebResourceResponseReceivedEventArgs args)
+    {
+        if (dead || !Target.CanUseInspector || largeScripts.Count >= 2) return;
+        try
+        {
+            var response = args.Response;
+            if (response.StatusCode != 200) return;
+            var headers = response.Headers;
+            if (!headers.Contains("Content-Length") || !long.TryParse(headers.GetHeader("Content-Length"), out var length) ||
+                length is <= SourceTextLimit or > DeveloperSourcesGrouping.MapByteLimit || !headers.Contains("Content-Type")) return;
+            var type = headers.GetHeader("Content-Type");
+            if (!type.Contains("javascript", StringComparison.OrdinalIgnoreCase) && !type.StartsWith("text/css", StringComparison.OrdinalIgnoreCase)) return;
+            var address = args.Request.Uri;
+            if (address.Length > 8192 || largeScripts.ContainsKey(address)) return;
+            largeScripts.Add(address, BufferScript(response));
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+    }
+
+    private static async Task<Memory<byte>> BufferScript(CoreWebView2WebResourceResponseView response)
+    {
+        try
+        {
+            var stream = await response.GetContentAsync();
+            if (stream == null) return default;
+            return await Task.Run(() =>
+            {
+                using (stream)
+                using (var buffer = new MemoryStream())
+                {
+                    var block = new byte[65536];
+                    int count;
+                    while ((count = stream.Read(block)) > 0)
+                    {
+                        if (buffer.Length + count > DeveloperSourcesGrouping.MapByteLimit) return default(Memory<byte>);
+                        buffer.Write(block, 0, count);
+                    }
+                    return buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
+                }
+            });
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error) ||
+            error is IOException or NotSupportedException or OperationCanceledException) { return default; }
     }
 
     private void ScheduleSourceRefresh()
@@ -217,6 +292,13 @@ internal sealed partial class InspectorView
 
     private void ResetSources()
     {
+        sourceMapScan?.Cancel();
+        requestedMap = null;
+        SourceMapTransport = null;
+        largeScripts.Clear();
+        scannedScripts.Clear();
+        authoredShown = AuthoredPage;
+        authoredCharacters = 0;
         CloseConditionEditor();
         ResetSourceTabs();
         debugger.ResetDocument();
@@ -249,13 +331,18 @@ internal sealed partial class InspectorView
             var frames = new List<SourceFrame>();
             var files = new List<SourceFile>();
             ReadSourceFrame(result.GetProperty("frameTree"), null, frames, files);
-            if (sourceFrames.SequenceEqual(frames) && sourceFiles.SequenceEqual(files)) return;
+            if (sourceFrames.SequenceEqual(frames) && sourceFiles.SequenceEqual(files))
+            {
+                ScanSourceMaps();
+                return;
+            }
             sourceFrames = frames.ToArray();
             sourceFiles = files.ToArray();
             var deployed = sourceFiles.ToHashSet();
             foreach (var pair in authored.ToArray())
                 if (!deployed.Contains(pair.Value.Parent)) authored.Remove(pair.Key);
             RenderSourceTree();
+            ScanSourceMaps();
             if (debugger.PauseReason is not null && selectedSource is null) RevealDebuggerFrame();
             if (sourceToRestore is { } restore)
             {
@@ -307,13 +394,18 @@ internal sealed partial class InspectorView
             .ToDictionary(item => (SourceBranch)item.Tag, item => item.IsExpanded);
         var byParent = sourceFrames.ToLookup(frame => frame.Parent);
         var byFrame = sourceFiles.ToLookup(file => file.FrameId);
+        // The entire map is searchable. Instantiate only one page of WPF
+        // tree controls at a time, keeping an open original selectable.
+        var visibleOriginals = authored.Keys.Take(authoredShown).Concat(openFiles.Select(tab => tab.File)
+            .Where(authored.ContainsKey)).Distinct().ToArray();
         sourceTree.Items.Clear();
         sourceItems.Clear();
         ItemsControl deployed = sourceTree;
         if (groupSources && authored.Count > 0)
         {
             var originals = Branch("Authored", new SourceBranch("authored", "", ""), true);
-            AddOrigins(originals, authored.Keys, "authored");
+            AddOrigins(originals, visibleOriginals, "authored");
+            MoreOriginals(originals);
             sourceTree.Items.Add(originals);
         }
         if (groupSources && byParent[null].Any())
@@ -341,10 +433,22 @@ internal sealed partial class InspectorView
         {
             var item = Branch(frame.Name, new SourceBranch(frame.Id, "", ""), expanded: true);
             var files = byFrame[frame.Id];
-            if (!groupSources && frame.Parent == null) files = files.Concat(authored.Keys);
+            if (!groupSources && frame.Parent == null) files = files.Concat(visibleOriginals);
             AddOrigins(item, files, frame.Id);
+            if (!groupSources && frame.Parent == null) MoreOriginals(item);
             foreach (var child in byParent[frame.Id]) item.Items.Add(FrameItem(child));
             return item;
+        }
+
+        void MoreOriginals(TreeViewItem parent)
+        {
+            if (visibleOriginals.Length >= authored.Count) return;
+            var caption = $"Show more authored files ({authored.Count - visibleOriginals.Length:N0} remaining)";
+            parent.Items.Add(new TreeViewItem { Header = Design.Button(caption, caption, () =>
+            {
+                authoredShown += AuthoredPage;
+                RenderSourceTree();
+            }) });
         }
 
         void AddOrigins(TreeViewItem item, IEnumerable<SourceFile> files, string frameId)
@@ -409,6 +513,11 @@ internal sealed partial class InspectorView
 
     private void SelectSourceItem(SourceFile file)
     {
+        if (!sourceItems.ContainsKey(file) && authored.ContainsKey(file))
+        {
+            if (!openFiles.Any(tab => tab.File == file)) openFiles.Add(new OpenFile(file));
+            RenderSourceTree();
+        }
         if (!sourceItems.TryGetValue(file, out var item)) return;
         for (var parent = ItemsControl.ItemsControlFromItemContainer(item); parent is TreeViewItem ancestor;
             parent = ItemsControl.ItemsControlFromItemContainer(ancestor)) ancestor.IsExpanded = true;
@@ -433,24 +542,11 @@ internal sealed partial class InspectorView
         if (!CurrentDocument(document) || revision != sourceTextRevision) return;
         if (content is not { } loaded)
         {
-            sourceStatus.Text = "Source text is unavailable.";
+            sourceStatus.Text = authored.ContainsKey(file) ? "This source map does not include the original text." :
+                "Source text is unavailable.";
             return;
         }
-        if (!loaded.Truncated && file.Language is "js" or "css" && !authored.ContainsKey(file) &&
-            loaded.Text.Contains("sourceMappingURL=data:", StringComparison.OrdinalIgnoreCase))
-        {
-            var originals = await Task.Run(() => DeveloperSourcesGrouping.InlineSources(loaded.Text, file.Url));
-            if (!CurrentDocument(document) || revision != sourceTextRevision) return;
-            var urls = AllSources.Select(source => source.Url).ToHashSet(StringComparer.Ordinal);
-            var oldCount = authored.Count;
-            foreach (var original in originals)
-            {
-                if (authored.Count >= 500 || !urls.Add(original.Url)) continue;
-                var language = original.Url.EndsWith(".css", StringComparison.OrdinalIgnoreCase) ? "css" : "authored";
-                authored.Add(new SourceFile(file.FrameId, file.Loader, original.Url, language), (file, original.Content));
-            }
-            if (authored.Count > oldCount) RenderSourceTree();
-        }
+        if (file.Language is "js" or "css" && !authored.ContainsKey(file)) ScanSourceMaps(file);
         if (tab.Pretty)
         {
             try
@@ -494,12 +590,45 @@ internal sealed partial class InspectorView
         }
     }
 
-    private async Task<(string Text, bool Truncated)?> ReadSource(CoreWebView2 core, SourceFile file)
+    private static readonly HttpClient SourceMaps = new(new HttpClientHandler
     {
-        if (authored.TryGetValue(file, out var original)) return (original.Text, false);
-        try
+        AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false,
+        AutomaticDecompression = System.Net.DecompressionMethods.All
+    }) { Timeout = TimeSpan.FromSeconds(30) };
+
+    private static async Task<byte[]> FetchSourceMap(Uri address, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(30));
+        using var response = await SourceMaps.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, limit.Token)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength > DeveloperSourcesGrouping.MapByteLimit)
+            throw new InvalidDataException("Source map too large.");
+        await using var stream = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
+        using var data = new MemoryStream();
+        var buffer = new byte[65536];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, limit.Token).ConfigureAwait(false)) > 0)
         {
-            var result = await InspectorProtocol.Call(core, "Page.getResourceContent", new { frameId = file.FrameId, url = file.Url });
+            if (data.Length + read > DeveloperSourcesGrouping.MapByteLimit) throw new InvalidDataException("Source map too large.");
+            data.Write(buffer, 0, read);
+        }
+        return data.ToArray();
+    }
+
+    private static async Task<string?> ResourceText(CoreWebView2 core, SourceFile file, CancellationToken token)
+    {
+        // Only the protocol call needs the WebView dispatcher. Decode and
+        // normalize large protocol replies on a worker, before truncating
+        // anything for the editor.
+        var raw = await core.CallDevToolsProtocolMethodAsync("Page.getResourceContent",
+            JsonSerializer.Serialize(new { frameId = file.FrameId, url = file.Url }));
+        if (raw.Length > DeveloperSourcesGrouping.MapByteLimit * 2) return null;
+        return await Task.Run(() =>
+        {
+            using var data = JsonDocument.Parse(raw);
+            var result = data.RootElement;
             var text = result.GetProperty("content").GetString()!;
             if (result.GetProperty("base64Encoded").GetBoolean())
             {
@@ -508,7 +637,133 @@ internal sealed partial class InspectorView
                 text = reader.ReadToEnd();
                 if (text.Contains('\0')) return null;
             }
-            text = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+            return text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        }, token);
+    }
+
+    private SourceFile? requestedMap;
+
+    // CDP is the fallback for scripts loaded before the dock opened. Keep
+    // the protocol's single COM string off the UI thread after delivery.
+    // Extract the content as UTF-8 rather than cloning a large JSON document
+    // and materializing the script and its data URL as additional strings.
+    private static async Task<Memory<byte>> ScriptBytes(CoreWebView2 core, SourceFile file, CancellationToken token)
+    {
+        var raw = await core.CallDevToolsProtocolMethodAsync("Page.getResourceContent",
+            JsonSerializer.Serialize(new { frameId = file.FrameId, url = file.Url }));
+        if (raw.Length > DeveloperSourcesGrouping.MapByteLimit * 2) return default;
+        return await Task.Run(() => Unpack(raw), token);
+
+        static Memory<byte> Unpack(string json)
+        {
+            var data = Encoding.UTF8.GetBytes(json);
+            var reader = new Utf8JsonReader(data);
+            Memory<byte> content = default;
+            var encoded = false;
+            while (reader.Read())
+            {
+                if (reader.TokenType != JsonTokenType.PropertyName) continue;
+                if (reader.ValueTextEquals("base64Encoded"u8) && reader.Read()) encoded = reader.GetBoolean();
+                else if (reader.ValueTextEquals("content"u8) && reader.Read() && reader.TokenType == JsonTokenType.String)
+                {
+                    if (reader.ValueIsEscaped)
+                    {
+                        var decoded = new byte[reader.ValueSpan.Length];
+                        content = decoded.AsMemory(0, reader.CopyString(decoded));
+                    }
+                    else content = data.AsMemory((int)reader.TokenStartIndex + 1, reader.ValueSpan.Length);
+                }
+            }
+            if (!encoded) return content;
+            return System.Buffers.Text.Base64.DecodeFromUtf8InPlace(content.Span, out var size) == System.Buffers.OperationStatus.Done
+                ? content[..size] : default;
+        }
+    }
+
+    private async void ScanSourceMaps(SourceFile? requested = null)
+    {
+        if (requested != null && !scannedScripts.Contains(requested)) requestedMap = requested;
+        if (dead || sourceMapScan != null || inspectedCore is not { } core ||
+            !(sourcesPane.IsVisible || SearchingDrawer) || sourceFrames.FirstOrDefault() is not { } root) return;
+        var document = Target.InspectorDocument;
+        using var scan = new CancellationTokenSource();
+        sourceMapScan = scan;
+        var token = scan.Token;
+        try
+        {
+            while (CurrentDocument(document) && !token.IsCancellationRequested && Target.CanUseInspector &&
+                authored.Count < DeveloperSourcesGrouping.OriginalLimit && scannedScripts.Count < 300)
+            {
+                var file = requestedMap ?? sourceFiles.FirstOrDefault(item =>
+                    item.Language is "js" or "css" && !scannedScripts.Contains(item) &&
+                    (item.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                        item.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)));
+                requestedMap = null;
+                if (file == null) break;
+                if (!sourceFiles.Contains(file) || !scannedScripts.Add(file)) continue;
+                try
+                {
+                    var script = largeScripts.Remove(file.Url, out var pending) ? await pending : default;
+                    if (token.IsCancellationRequested) continue;
+                    var transport = script.IsEmpty ? "CDP bytes" : "WebView response";
+                    if (script.IsEmpty) script = await ScriptBytes(core, file, token);
+                    if (token.IsCancellationRequested || script.IsEmpty) continue;
+                    var originals = await Task.Run(async () =>
+                    {
+                        if (!script.IsEmpty && DeveloperSourcesGrouping.InlineMapBytes(script) is { IsEmpty: false } decoded)
+                            return DeveloperSourcesGrouping.ReadMap(decoded, file.Url, token: token);
+                        if (script.Span.IndexOf("sourceMappingURL="u8) < 0) return null;
+                        var source = Encoding.UTF8.GetString(script.Span);
+                        if (DeveloperSourcesGrouping.Reference(source) is not { } reference) return null;
+                        if (reference.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                            return DeveloperSourcesGrouping.ReadMap(DeveloperSourcesGrouping.Decode(reference), file.Url, token: token);
+                        if (DeveloperSourcesGrouping.ExternalMap(root.Url, file.Url, reference) is not { } address) return null;
+                        var bytes = await FetchSourceMap(address, token);
+                        return DeveloperSourcesGrouping.ReadMap(bytes, address.AbsoluteUri, token: token);
+                    }, token);
+                    if (originals is not { Count: > 0 } || !CurrentDocument(document) || token.IsCancellationRequested ||
+                        !sourceFiles.Contains(file)) continue;
+                    SourceMapTransport = transport;
+                    var urls = AllSources.Select(source => source.Url).ToHashSet(StringComparer.Ordinal);
+                    var previous = authored.Count;
+                    foreach (var original in originals)
+                    {
+                        if (authored.Count >= DeveloperSourcesGrouping.OriginalLimit) break;
+                        if (!urls.Add(original.Url)) continue;
+                        var language = original.Url.EndsWith(".css", StringComparison.OrdinalIgnoreCase) ? "css" : "authored";
+                        var content = original.Content;
+                        if (content != null && content.Length > 16 * 1024 * 1024 - authoredCharacters) content = null;
+                        authoredCharacters += content?.Length ?? 0;
+                        authored.Add(new SourceFile(file.FrameId, file.Loader, original.Url, language), (file, content));
+                    }
+                    if (authored.Count != previous) RenderSourceTree();
+                }
+                catch (Exception error) when (InspectorProtocol.Unavailable(error) ||
+                    error is HttpRequestException or IOException or FormatException or InvalidDataException or OperationCanceledException)
+                {
+                    if (CurrentDocument(document) && !token.IsCancellationRequested && selectedSource == file)
+                        sourceStatus.Text = "Source map unavailable or invalid.";
+                }
+                finally
+                {
+                    if (token.IsCancellationRequested && CurrentDocument(document)) scannedScripts.Remove(file);
+                }
+            }
+        }
+        finally
+        {
+            sourceMapScan = null;
+            if (token.IsCancellationRequested && !dead && sourcesPane.IsVisible) ScheduleSourceRefresh();
+        }
+    }
+
+    private async Task<(string Text, bool Truncated)?> ReadSource(CoreWebView2 core, SourceFile file)
+    {
+        try
+        {
+            var text = authored.TryGetValue(file, out var original) ? original.Text :
+                await ResourceText(core, file, CancellationToken.None);
+            if (text == null) return null;
             if (text.Length <= SourceTextLimit) return (text, false);
             var length = char.IsHighSurrogate(text[SourceTextLimit - 1]) ? SourceTextLimit - 1 : SourceTextLimit;
             return (text[..length], true);

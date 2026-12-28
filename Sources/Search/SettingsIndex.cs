@@ -943,14 +943,13 @@ internal sealed partial class WpfSettings
         const string title = "Liquid Glass tab";
         const string detail = "The tab you're on sits under a pane of glass that slides to the next tab";
         const string more = "Split pages and pinned squares in colour keep their own look. With reduced motion the glass goes straight to the tab you pick.";
-        var needs = Prefs.IconColumn ? "Only with titles in the column, or the tabs across the top" : null;
         var tab = new TabSettingLine("tabs.liquid", title, Prefs.LiquidTabs,
-            value => { Prefs.LiquidTabs = value; Render(); }, "active tab selected tab animation wobble", needs, more);
+            value => { Prefs.LiquidTabs = value; Render(); }, "active tab selected tab animation wobble", null, more);
         var pin = new TabSettingLine("tabs.liquid.pins", "Glass on pinned squares", Prefs.LiquidPins,
-            value => Prefs.LiquidPins = value, "liquid glass pin square", needs ?? (Prefs.LiquidTabs ? null : "Only with Liquid Glass tab on"));
+            value => Prefs.LiquidPins = value, "liquid glass pin square", Prefs.LiquidTabs ? null : "Only with Liquid Glass tab on");
         var show = found($"{title} {detail} {tab.Key} {tab.Words}");
         if (show)
-            Row(title, TabLineToggle(tab), presentation: ("drop.halffull", needs ?? detail), help: more,
+            Row(title, TabLineToggle(tab), presentation: ("drop.halffull", detail), help: more,
                 below: Prefs.LiquidTabs ? TabLine(pin) : null);
         if (query.Length != 0 && (!show || !Prefs.LiquidTabs) && found($"{pin.Title} {pin.Key} {pin.Words}"))
             Row(pin.Title, TabLineToggle(pin), presentation: ("pin", pin.Needs ?? "The pinned square you're on sits under the glass too"));

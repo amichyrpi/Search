@@ -6,6 +6,75 @@ namespace Search.Tests;
 
 public sealed class DevToolsFullTests
 {
+    private static string Vlq(long value)
+    {
+        const string digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        var bits = value < 0 ? ((-value) << 1) | 1 : value << 1;
+        var text = "";
+        do
+        {
+            var digit = (int)(bits & 31);
+            bits >>= 5;
+            text += digits[bits == 0 ? digit : digit | 32];
+        } while (bits > 0);
+        return text;
+    }
+
+    [Fact]
+    public void SourceMapHostileOffsetsAndCumulativeFieldsAreRejected()
+    {
+        const string address = "https://fixture.test/script.map";
+        static byte[] Map(string mappings, long line = 0, long column = 0) =>
+            JsonSerializer.SerializeToUtf8Bytes(new { version = 3, sections = new[] {
+                new { offset = new { line, column }, map = new { version = 3, sources = new[] { "a.js" }, mappings } } } });
+        var huge = Vlq(1L << 58);
+        foreach (var mappings in new[] { string.Join(",", Enumerable.Repeat(huge, 64)),
+            string.Join(",", Enumerable.Repeat("AA" + huge + "A", 64)), Vlq(int.MaxValue) + ",C",
+            "AA" + Vlq(int.MaxValue) + "A,AACA", "g", "!", "AAAAAA" })
+            Assert.Throws<InvalidDataException>(() => DeveloperSourcesGrouping.ReadMap(Map(mappings), address));
+        foreach (var invalid in new[] { long.MaxValue, -1 })
+        {
+            Assert.Throws<InvalidDataException>(() => DeveloperSourcesGrouping.ReadMap(Map("AAAA", invalid), address));
+            Assert.Throws<InvalidDataException>(() => DeveloperSourcesGrouping.ReadMap(Map("AAAA", 0, invalid), address));
+        }
+        Assert.Throws<InvalidDataException>(() => DeveloperSourcesGrouping.ReadMap(Map("AAAA;AAAA", int.MaxValue), address));
+        Assert.Throws<InvalidDataException>(() => DeveloperSourcesGrouping.ReadMap(Map("CAAA", 0, int.MaxValue), address));
+        var positions = new List<DeveloperSourcesGrouping.Position>();
+        var files = DeveloperSourcesGrouping.ReadMap(Map("AAAA,CAAC;AACA", 3), address, positions.Add);
+        Assert.Equal("https://fixture.test/a.js", Assert.Single(files).Url);
+        Assert.Equal([3,3,4], positions.Select(item => item.Line));
+        Assert.Equal([0,1,0], positions.Select(item => item.Column));
+        Assert.Equal([0,0,1], positions.Select(item => item.OriginalLine));
+    }
+
+    [Fact]
+    public void LargeInlineMapsDecodeInTheOriginalResponseAndIgnoreScriptLiterals()
+    {
+        var map = JsonSerializer.SerializeToUtf8Bytes(new { version = 3, sources = new[] { "module0.js" },
+            mappings = "AAAA" + string.Concat(Enumerable.Repeat(",CAAC", 150000)) });
+        var body = "sourceMappingURL=data:application/json;base64," + Convert.ToBase64String(map);
+        var bytes = System.Text.Encoding.UTF8.GetBytes("/*# " + body + "*/\r\n");
+        var decoded = DeveloperSourcesGrouping.InlineMapBytes(bytes);
+        Assert.True(decoded.Span.SequenceEqual(map));
+        Assert.Single(DeveloperSourcesGrouping.ReadMap(decoded, "https://fixture.test/script.js"));
+        Assert.True(DeveloperSourcesGrouping.InlineMapBytes(System.Text.Encoding.UTF8.GetBytes("let a='" + body + "';")).IsEmpty);
+    }
+
+    [Fact]
+    public void SourceMapReferencesAreCommentOnlyAndRestrictedToTheInspectedOrigin()
+    {
+        const string page = "https://fixture.test/app";
+        const string source = "https://fixture.test/js/app.js";
+        Assert.Null(DeveloperSourcesGrouping.Reference("let s = 'sourceMappingURL=a.map';"));
+        Assert.Equal("a.map", DeveloperSourcesGrouping.Reference("/*# sourceMappingURL=a.map */"));
+        Assert.Equal("b.map", DeveloperSourcesGrouping.Reference("//# sourceMappingURL=a.map\n//@ sourceMappingURL=b.map\n"));
+        Assert.Equal("https://fixture.test/js/app.js.map", DeveloperSourcesGrouping.ExternalMap(page,source,"app.js.map")!.AbsoluteUri);
+        foreach (var invalid in new[] { "file:///test.map", "https://other.test/script.map", "https://u:p@fixture.test/script.map",
+            "http://fixture.test/script.map", "//localhost:9000/private.map", "/account" })
+            Assert.Null(DeveloperSourcesGrouping.ExternalMap(page, source, invalid));
+        Assert.Null(DeveloperSourcesGrouping.ExternalMap("https://other.test/",source,"app.map"));
+    }
+
     [Fact]
     public void EmbeddedSourceMapsResolveOriginalsAndSkipMissingOrDuplicateContent()
     {

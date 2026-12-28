@@ -330,6 +330,8 @@ internal sealed partial class InspectorView
         CancelPick();
         CloseDebugger();
         dead = true;
+        areaCapture?.Cancel();
+        screenshotStop.Cancel();
         ClearCSSOverview();
         sourceRefresh.Stop();
         Recorder.Close();

@@ -1,5 +1,10 @@
 using System.Windows.Automation;
 using System.Windows.Media.Imaging;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
 using System.Windows.Threading;
 
 namespace Search.Windows;
@@ -389,6 +394,82 @@ internal static partial class SmokeTest
             Check(window.CloseWebInspector(), "The paused inspector did not close.");
             Check(await page.Execute("window.afterDetach").WaitAsync(TimeSpan.FromSeconds(5), token) == "true",
                 "Closing a paused debugger resumes the inspected document.");
+            await ExerciseSourceMapStall();
+
+            async Task ExerciseSourceMapStall()
+            {
+                lifetime.CancelAfter(TimeSpan.FromSeconds(120));
+                using var serverLifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+                var serverToken = serverLifetime.Token;
+                using var listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+                var responses = await Task.Run(BuildMapFixtures, token);
+                var serving = Task.Run(() => ServeMapFixtures(listener, responses, serverToken), serverToken);
+                var measurements = new List<string>();
+                try
+                {
+                    var target = window.GetPage(window.OpenTab(origin + "/blank"));
+                    await WaitFor(target, "/blank", token);
+                    window.ShowWebInspector(target);
+                    var dock = target.Inspector!;
+                    dock.ShowTool(InspectorTool.Sources);
+                    var navigator = Find<TreeView>(dock, "WebInspectorSourcesTree");
+                    foreach (var route in new[] { "nomap", "hostile", "fetched", "inline" })
+                    {
+                        var clock = Stopwatch.StartNew();
+                        var last = TimeSpan.Zero;
+                        var longest = TimeSpan.Zero;
+                        var ticker = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(2) };
+                        ticker.Tick += Tick;
+                        ticker.Start();
+                        try
+                        {
+                            target.Navigate(new Uri(origin + "/" + route));
+                            await WaitFor(target, "/" + route, token);
+                            await Until(() => Items(navigator, route + ".js").Any(), "The source map fixture did not load " + route);
+                            if (route is "fetched" or "inline")
+                            {
+                                while (clock.Elapsed.TotalSeconds < 50 && dock.AuthoredSourceCount != 5000)
+                                    await Task.Delay(50, token);
+                                Check(dock.AuthoredSourceCount == 5000 && Items(navigator, "module0.js").Any(item =>
+                                    item.ToolTip?.ToString() == origin + "/src/" + route + "/module0.js"),
+                                    $"The {route} map did not index its 5,000 sources. Found {dock.AuthoredSourceCount}.");
+                                Check(dock.TryInspectorKey(Key.P, ModifierKeys.Control), "Open the full authored file list.");
+                                Find<TextBox>(dock, "WebInspectorQuickInput").Text = "module4999.js";
+                                var lastChoice = Find<ListBox>(dock, "WebInspectorQuickResults").SelectedItem?.ToString();
+                                Check(lastChoice?.Contains("/src/" + route + "/module4999.js") == true,
+                                    "Quick open must index originals beyond the first navigator page.");
+                                dock.TryInspectorKey(Key.Enter, ModifierKeys.None);
+                                await Until(() => Items(navigator, "module4999.js").Any(), "The selected original was not revealed.");
+                            }
+                            else
+                            {
+                                await Task.Delay(300, token);
+                                Check(dock.AuthoredSourceCount == 0, "A missing or invalid map must not publish files.");
+                            }
+                            await Idle(window, token);
+                            Tick(null, EventArgs.Empty);
+                            measurements.Add($"{route}: loaded in {clock.Elapsed.TotalMilliseconds:N0} ms, longest dispatcher gap {longest.TotalMilliseconds:N1} ms, {dock.SourceMapTransport}");
+                        }
+                        finally { ticker.Stop(); ticker.Tick -= Tick; }
+
+                        void Tick(object? sender, EventArgs args)
+                        {
+                            var now = clock.Elapsed;
+                            if (now - last > longest) longest = now - last;
+                            last = now;
+                        }
+                    }
+                    await File.WriteAllLinesAsync(Path.Combine(app.DataPath, "source-map-stalls.txt"), measurements, token);
+                    window.CloseWebInspector();
+                }
+                finally
+                {
+                    serverLifetime.Cancel();
+                    await serving;
+                }
+            }
 
             async Task ExerciseLocalCopies()
             {
@@ -610,6 +691,65 @@ internal static partial class SmokeTest
             {
                 if (Equals(item.Header, name)) yield return item;
                 foreach (var child in Items(item, name)) yield return child;
+            }
+        }
+    }
+
+    private static Dictionary<string, byte[]> BuildMapFixtures()
+    {
+        var rest = string.Concat(Enumerable.Repeat(",CAAC", 599));
+        var mappings = string.Join(";", Enumerable.Range(0, 5000).Select(i => (i == 0 ? "AAAA" : "ACAA") + rest));
+        byte[] Map(string folder) => JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            version = 3, sources = Enumerable.Range(0, 5000).Select(i => $"src/{folder}/module{i}.js"),
+            mappings, ignoreList = Enumerable.Range(0, 50)
+        });
+        const string script = "window.ready=true;\n";
+        var files = new Dictionary<string, byte[]>
+        {
+            ["/nomap.js"] = Encoding.UTF8.GetBytes(script),
+            ["/hostile.js"] = Encoding.UTF8.GetBytes(script + "//# sourceMappingURL=hostile.js.map"),
+            ["/hostile.js.map"] = Encoding.UTF8.GetBytes("""{"version":3,"sources":["bad.js"],"mappings":"gggggggA"}"""),
+            ["/fetched.js"] = Encoding.UTF8.GetBytes(script + "//# sourceMappingURL=fetched.js.map"),
+            ["/fetched.js.map"] = Map("fetched"),
+            ["/inline.js"] = Encoding.UTF8.GetBytes(script + "//# sourceMappingURL=data:application/json;base64," +
+                Convert.ToBase64String(Map("inline"))),
+            ["/blank"] = "<!doctype html><title>blank</title>"u8.ToArray()
+        };
+        foreach (var name in new[] { "nomap", "hostile", "fetched", "inline" })
+            files["/" + name] = Encoding.UTF8.GetBytes($"<!doctype html><title>maps</title><script src='/{name}.js'></script>");
+        return files;
+    }
+
+    private static async Task ServeMapFixtures(TcpListener listener, Dictionary<string, byte[]> files, CancellationToken token)
+    {
+        var pending = new List<Task>();
+        try
+        {
+            while (!token.IsCancellationRequested)
+                pending.Add(Reply(await listener.AcceptTcpClientAsync(token)));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { await Task.WhenAll(pending); }
+
+        async Task Reply(TcpClient client)
+        {
+            using (client)
+            using (var stream = client.GetStream())
+            using (var reader = new StreamReader(stream, Encoding.ASCII))
+            {
+                try
+                {
+                    var line = await reader.ReadLineAsync(token);
+                    if (line?.Split(' ') is not ["GET", var path, _]) return;
+                    while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
+                    var content = files.GetValueOrDefault(path) ?? [];
+                    var type = path.EndsWith(".js") ? "text/javascript" : path.EndsWith(".map") ? "application/json" : "text/html";
+                    var header = $"HTTP/1.1 200 OK\r\nContent-Type: {type}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n";
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(header), token);
+                    await stream.WriteAsync(content, token);
+                }
+                catch (Exception error) when (error is IOException or OperationCanceledException or SocketException) { }
             }
         }
     }

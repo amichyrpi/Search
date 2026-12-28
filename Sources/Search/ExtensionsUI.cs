@@ -411,6 +411,19 @@ internal sealed partial class BrowserWindow
         app.ExtensionsChanged(library);
     }
 
+    internal Tab? OpenExtensionOptions(ExtensionCatalog library, string id, ExtensionEntry entry, bool foreground = true)
+    {
+        if (!ExtensionButtonsVisible || CurrentExtensions != library || !entry.Enabled ||
+            !ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry) ||
+            ExtensionEntry.Page(id, entry.Options) is not { } address) return null;
+        if (foreground) DismissOverlay();
+        var tab = browser.Open(address.AbsoluteUri, select: foreground);
+        tab.OpenedExtensionOptions = address;
+        Draw();
+        app.Dirty();
+        return tab;
+    }
+
     private ContextMenu ExtensionActions(ExtensionCatalog library, string id, ExtensionEntry entry, FrameworkElement anchor)
     {
         var actions = new List<(string, Action?)>
@@ -418,11 +431,14 @@ internal sealed partial class BrowserWindow
             ((entry.Pinned ? "Unpin " : "Pin ") + entry.Name, () => PinExtension(id, entry, !entry.Pinned))
         };
         if (ExtensionEntry.Page(id, entry.Options) != null)
+        {
             actions.Add(("Options", () =>
             {
                 if (CurrentExtensions == library && ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry))
                     _ = ShowExtension(id, true, options: true);
             }));
+            actions.Add(("Open options in a new tab", () => OpenExtensionOptions(library, id, entry)));
+        }
         if (CanReloadExtension(library, id, entry)) actions.Add(("Reload", Reload));
         actions.Add((ExtensionSiteAccessView.Title, () => ShowExtensionSiteAccess(id, anchor)));
         actions.Add(("Manage extensions", ManageExtensions));

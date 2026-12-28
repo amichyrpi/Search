@@ -123,6 +123,25 @@ public sealed partial record ExtensionEntry(string Name, string? Popup, string? 
 
     public static bool Owns(string id, Uri page) => page is
         { IsAbsoluteUri: true, Scheme: "chrome-extension", UserInfo.Length: 0, IsDefaultPort: true } && page.Host == id;
+
+    public static bool IsPageAddress(Uri page) => page is { IsAbsoluteUri: true, Scheme: "chrome-extension" } &&
+        Page(page.Host, page.PathAndQuery + page.Fragment)?.AbsoluteUri == page.AbsoluteUri;
+
+    public static ExtensionEntry? OptionsFor(ExtensionCatalog catalog, Uri address) =>
+        address is { IsAbsoluteUri: true, Scheme: "chrome-extension" } &&
+        catalog.ExtensionPages.GetValueOrDefault(address.Host) is { Enabled: true } entry &&
+        Page(address.Host, entry.Options)?.AbsoluteUri == address.AbsoluteUri ? entry : null;
+}
+
+public sealed partial class Tab
+{
+    // The menu grants access to one manifest page. Only a pin can remember
+    // that destination across sessions. The runtime checks the manifest again.
+    [JsonIgnore] public Uri? OpenedExtensionOptions { get; set; }
+
+    public bool IsExtensionOptions(Uri address) => !Private && ExtensionEntry.IsPageAddress(address) &&
+        (OpenedExtensionOptions?.AbsoluteUri == address.AbsoluteUri ||
+            IsPin && (SharedPinUrl ?? PinHome) == address.AbsoluteUri);
 }
 
 public sealed record PopupSize(double Width, double Height)

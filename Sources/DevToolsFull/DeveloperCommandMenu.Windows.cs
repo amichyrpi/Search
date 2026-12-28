@@ -211,6 +211,10 @@ internal sealed partial class InspectorView
             SelectTool(InspectorTool.Elements);
             _ = TogglePick();
         });
+        yield return Row("Capture screenshot", "Screenshot", () => _ = SaveScreenshot(CaptureKind.Visible));
+        yield return Row("Capture full size screenshot", "Screenshot", () => _ = SaveScreenshot(CaptureKind.Page));
+        yield return Row("Capture area screenshot", "Screenshot", () => _ = SaveScreenshot(CaptureKind.Area));
+        yield return Row("Capture node screenshot", "Screenshot", () => _ = SaveScreenshot(CaptureKind.Element));
         yield return Row("Create new snippet", "Sources", () => EditSnippet(snippets.Create()));
         yield return Row("Search in all files", "Sources", () => ShowDrawer(true), Shortcut(DeveloperShortcutAction.SearchAllFiles));
         if (sourceMatches.Count > 0)

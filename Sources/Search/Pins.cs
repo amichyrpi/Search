@@ -66,6 +66,14 @@ internal sealed partial class BrowserWindow
         await page.SleepDisplacedPin();
     }
 
+    private Uri? ShareableHome(Tab tab)
+    {
+        var home = tab.PinHome ?? tab.Url;
+        if (ImportArc.Page(home) is { } web) return web;
+        return Uri.TryCreate(home, UriKind.Absolute, out var address) && tab.IsExtensionOptions(address) &&
+            ExtensionEntry.OptionsFor(CurrentExtensions, address) != null ? address : null;
+    }
+
     internal void SharePin(Tab tab)
     {
         if (browser.SharePinnedSplit(tab))
@@ -75,9 +83,9 @@ internal sealed partial class BrowserWindow
         }
         if (tab.Private || !browser.Space.Tabs.Contains(tab) ||
             browser.PinUnit(tab).Count > 1 ||
-            ImportArc.Page(tab.PinHome ?? tab.Url) is not { } address)
+            ShareableHome(tab) is not { } address)
         {
-            Status("Only regular web pages can be pinned in every space.");
+            Status("Only regular web pages and installed extension options can be pinned in every space.");
             return;
         }
         var home = address.AbsoluteUri;
@@ -145,7 +153,8 @@ internal sealed partial class BrowserWindow
 
     internal Tab OpenSharedPin(SpacesExport.Pin pin, bool focusPane = false)
     {
-        if (!Library.SharedPins.Contains(pin) || Browser.SharedPinAddress(pin.Url, splitMember: pin.Id != null) is null)
+        if (!Library.SharedPins.Contains(pin) || Browser.SharedPinAddress(pin.Url, splitMember: pin.Id != null) is null &&
+            !(pin.Id == null && Uri.TryCreate(pin.Url, UriKind.Absolute, out var address) && ExtensionEntry.IsPageAddress(address)))
             throw new ArgumentException("This pin is not in the current profile.", nameof(pin));
         if (SharedPage(pin) is { } existing)
         {
@@ -168,6 +177,19 @@ internal sealed partial class BrowserWindow
         tab.SharedPinId = pin.Id;
         tab.PinLetter = string.IsNullOrEmpty(pin.Letter) ? null : pin.Letter;
         return tab;
+    }
+
+    private void OpenSharedCopy(SpacesExport.Pin pin, bool foreground = true)
+    {
+        if (!Library.SharedPins.Contains(pin)) return;
+        if (Uri.TryCreate(pin.Url, UriKind.Absolute, out var address) && ExtensionEntry.IsPageAddress(address))
+        {
+            if (ExtensionEntry.OptionsFor(CurrentExtensions, address) is { } entry)
+                OpenExtensionOptions(CurrentExtensions, address.Host, entry, foreground);
+            else Status("This extension’s options are unavailable in this profile.");
+            return;
+        }
+        OpenTab(pin.Url, foreground: foreground);
     }
 
     private Button SharedPinButton(SpacesExport.Pin pin)
@@ -199,7 +221,7 @@ internal sealed partial class BrowserWindow
             if (Prefs.PinControlNewTab && modifiers.HasFlag(Ctrl))
             {
                 if (live is not null) ControlClickPin(live);
-                else OpenTab(pin.Url, foreground: false);
+                else OpenSharedCopy(pin, foreground: false);
             }
             else if (modifiers == Alt) PickSplitTab(live ?? MakeSharedPinTab(pin, select: false));
             else OpenSharedPin(pin);
@@ -231,7 +253,7 @@ internal sealed partial class BrowserWindow
             if (live is not null && !OnTileControl(args.OriginalSource)) PinPress(live, args);
         };
         button.ContextMenu = live is { SharedPinId: not null } ? new ContextMenu { Tag = (Func<ContextMenu>)(() => TabMenu(live)) } : Design.Menu([
-            ("Open in new tab", () => OpenTab(pin.Url)),
+            ("Open in new tab", () => OpenSharedCopy(pin)),
             ("Site Information…", Address.IsBookmark(pin.Url) ? () =>
             {
                 if (Library.SharedPins.Contains(pin)) ShowSiteInformation(OpenSharedPin(pin, focusPane: true));
@@ -291,10 +313,15 @@ internal sealed partial class BrowserWindow
         else EditPinLetter(tab);
     }
 
-    private void GoToPinHome(Tab tab)
+    internal void GoToPinHome(Tab tab)
     {
         if ((tab.SharedPinUrl ?? tab.PinHome) is not { } home) return;
         Select(tab);
+        if (Active == tab && Uri.TryCreate(home, UriKind.Absolute, out var address) && tab.IsExtensionOptions(address))
+        {
+            ActivePage?.Navigate(address);
+            return;
+        }
         Navigate(home);
     }
 
@@ -311,7 +338,9 @@ internal sealed partial class BrowserWindow
     internal void ControlClickPin(Tab tab)
     {
         browser.Selection.Clear();
-        if (browser.ControlClickPin(tab) is null) return;
+        if (browser.ControlClickPin(tab) is not { } copy) return;
+        if (Uri.TryCreate(copy.Url, UriKind.Absolute, out var home) && tab.IsExtensionOptions(home))
+            copy.OpenedExtensionOptions = home;
         Draw();
         app.Dirty();
     }

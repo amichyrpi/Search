@@ -183,6 +183,7 @@ internal static partial class SmokeTest
                 !(await profile.GetBrowserExtensionsAsync()).Any(item => item.Id == id),
                 "A late load cannot restore a removed extension.");
             await ExerciseUnpackedExtension(app, window, token);
+            await ExerciseExtensionRulesAndPins(app, window, space, token);
 
             async Task InstallSignedPackage()
             {
