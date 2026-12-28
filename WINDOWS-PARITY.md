@@ -11,8 +11,8 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
 | Swift application, build, and plugin files | 101 | 372 | 0 | 14 | 100.0% | 21.4% |
-| Swift regression and test support files | 330 | 195 | 0 | 8 | 100.0% | 62.9% |
-| All v1.0.30 Swift files | 431 | 567 | 0 | 22 | 100.0% | 43.2% |
+| Swift regression and test support files | 331 | 194 | 0 | 8 | 100.0% | 63.0% |
+| All v1.0.30 Swift files | 432 | 566 | 0 | 22 | 100.0% | 43.3% |
 | v1.0.30 Settings index | 258 | 22 | 0 | 11 | 100.0% | 92.1% |
 | User-facing features | 23 | 26 | 0 | 1 | 100.0% | 46.9% |
 
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
-| Tests/SearchTests | 325 | 188 | 0 | 8 | 100.0% | 63.4% |
+| Tests/SearchTests | 326 | 187 | 0 | 8 | 100.0% | 63.5% |
 | scripts | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 
 ## User-facing features
@@ -613,7 +613,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/BenchSeams.swift](Sources/Search/BenchSeams.swift) | Partial | 0% | LocalAutomationTests.cs and LocalAutomation.WindowsTests.cs exercise bounded ranking, typing, row ordering and finding scenarios with local fixtures. Native frame sampling and full release benchmark coverage remain. |
 | [Sources/Search/BlockedPopups.swift](Sources/Search/BlockedPopups.swift) | Partial | 0% | BlockedPopups.cs and BlockedPopups.Views.cs keep five distinct requests per tab, show the blocked list, reopen web links and manage persistent or private exceptions. Keyboard and compact sign behavior still need full comparison. |
 | [Sources/Search/Bookmarks.swift](Sources/Search/Bookmarks.swift) | Partial | 0% | Bookmarks.cs preserves ordered per-profile folders, duplicate names, expansion state, manual addresses, all-tab snapshots and recovery. BookmarkOutline.WindowsTests.cs and the isolated bookmark suite check edit, cancel, save, invalid addresses, folder rename, bookmark icons and routed drag. The remaining cross-browser and visual comparisons are open. |
-| [Sources/Search/BookmarksBar.swift](Sources/Search/BookmarksBar.swift) | Partial | 0% | BookmarksVisuals.WindowsTests.cs checks wrapped tiles, overflow focus, subfolders, icons, new tabs and context actions. Other-browser integration remains. |
+| [Sources/Search/BookmarksBar.swift](Sources/Search/BookmarksBar.swift) | Partial | 0% | BookmarksVisuals.WindowsTests.cs and SideBookmarks.WindowsTests.cs check wrapped tiles, overflow focus, subfolders, inline open and close animation, icons, new tabs and context actions. Other-browser integration remains. |
 | [Sources/Search/BookmarksExport.swift](Sources/Search/BookmarksExport.swift) | Verified | 100% | BookmarksExportTests.cs verifies atomic export, localized ZIP and directory import, UTF-8 escaping, Chromium and Firefox round trips, replacement and Undo, five backup copies, and a 5,000-entry tree. |
 | [Sources/Search/BookmarksFile.swift](Sources/Search/BookmarksFile.swift) | Verified | 100% | Bookmarks.cs and BookmarksExport.cs implement HTML parsing and writing. BookmarksTests.cs and BookmarksExportTests.cs cover nested and same-name folders, escaped text, invalid entries, empty exports and round trips. BookmarkTransfer.WindowsTests.cs exercises native dialogs and backup recovery. |
 | [Sources/Search/Browser.swift](Sources/Search/Browser.swift) | Partial | 0% | Native WPF windows and tray in `App.cs`, `Browser.cs`, and `Lights.cs`. Window policy and restoration variants remain. |
@@ -1117,7 +1117,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/HistoryMenuKeysTests.swift](Tests/SearchTests/HistoryMenuKeysTests.swift) | Verified | 100% | Shortcuts.cs leaves both history menus unassigned. AddressCommandTests.cs and TabHistory.WindowsTests.cs check command availability, Ctrl+Alt+F10, button anchoring and page fallback. |
 | [Tests/SearchTests/HistoryMultiSelectTests.swift](Tests/SearchTests/HistoryMultiSelectTests.swift) | Verified | 100% | HistoryPickTests.cs covers ordered selections, Ctrl toggles, Shift ranges, keyboard movement and surviving results. |
 | [Tests/SearchTests/HistoryQuitTests.swift](Tests/SearchTests/HistoryQuitTests.swift) | Partial | 0% | App.ExitSearch calls Save. HistoryQuitTests.cs verifies immediate Store.Write and reload. WPF quit timing remains untested. |
-| [Tests/SearchTests/HistoryRemovalSuggestionTests.swift](Tests/SearchTests/HistoryRemovalSuggestionTests.swift) | Partial | 0% | HistoryLoadingTests.cs and HistoryBatchRemovalTests.cs verify deletion of implicit home suggestions, retention of icons, explicit home visits and other origins across reload. There is no asynchronous read race on Windows. |
+| [Tests/SearchTests/HistoryRemovalSuggestionTests.swift](Tests/SearchTests/HistoryRemovalSuggestionTests.swift) | Verified | 100% | HistoryLoadingTests.cs and HistoryBatchRemovalTests.cs cover all five outcomes: hidden home removal from completion and disk, keeping other pages and explicit homes after selection deletion, keeping a saved explicit home after the first edit, origin isolation and imported icon retention. Windows loads before edits, so the two early-edit cases run immediately after synchronous load. |
 | [Tests/SearchTests/HomeBackgroundSidebarTests.swift](Tests/SearchTests/HomeBackgroundSidebarTests.swift) | Verified | 100% | The HomeGrid, HomeTiles, HomeBackgroundSidebar and HomeFieldTuning xUnit fixtures cover layout, data limits and isolation. HomeTiles.WindowsTests.cs exercises the live WPF controls and page transitions. |
 | [Tests/SearchTests/HomeFieldTuningTests.swift](Tests/SearchTests/HomeFieldTuningTests.swift) | Verified | 100% | The HomeGrid, HomeTiles, HomeBackgroundSidebar and HomeFieldTuning xUnit fixtures cover layout, data limits and isolation. HomeTiles.WindowsTests.cs exercises the live WPF controls and page transitions. |
 | [Tests/SearchTests/HomeGridTests.swift](Tests/SearchTests/HomeGridTests.swift) | Verified | 100% | The HomeGrid, HomeTiles, HomeBackgroundSidebar and HomeFieldTuning xUnit fixtures cover layout, data limits and isolation. HomeTiles.WindowsTests.cs exercises the live WPF controls and page transitions. |
@@ -1304,7 +1304,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/ShortcutHuntTests.swift](Tests/SearchTests/ShortcutHuntTests.swift) | Verified | 100% | SettingsParity.WindowsTests.cs checks the rendered shortcut search by menu name, abbreviated menu name, command title and key. It checks a non-match and clearing the search. |
 | [Tests/SearchTests/ShortcutTests.swift](Tests/SearchTests/ShortcutTests.swift) | Partial | 0% | Shortcut.WindowsTests.cs checks assignment, persistence, dispatch, reset, and rebound arrows preserving WPF and WebView2 editing. Shortcut editing, single-key, paste and layout combinations still need end-to-end coverage. |
 | [Tests/SearchTests/ShutHushTests.swift](Tests/SearchTests/ShutHushTests.swift) | Partial | 0% | ShutHush.WindowsTests.cs checks real WebView2 media pausing on last hide and handoff to a visible sibling. A detached native video window during hide remains untested. |
-| [Tests/SearchTests/SideBookmarksTests.swift](Tests/SearchTests/SideBookmarksTests.swift) | Verified | 100% | The sidebar fixture exercises folders, available width, exact fits and spacing. |
+| [Tests/SearchTests/SideBookmarksTests.swift](Tests/SearchTests/SideBookmarksTests.swift) | Verified | 100% | SideBookmarks.WindowsTests.cs checks exact fits and spacing, clipped inline opening and closing, reduced motion and a narrow folder menu that preserves the full-width open state. |
 | [Tests/SearchTests/SideDividerTests.swift](Tests/SearchTests/SideDividerTests.swift) | Verified | 100% | SideDivider.WindowsTests.cs measures rendered dividers across all eleven combinations of bookmarks, squares, listed pins, groups and folders. |
 | [Tests/SearchTests/SidePanelKeysTests.swift](Tests/SearchTests/SidePanelKeysTests.swift) | Verified | 100% | SidePanelKeys.WindowsTests.cs verifies that a WebView2 panel with an autofocused textarea leaves keystrokes with the active editor while loading and receives them after deliberate focus transfer. |
 | [Tests/SearchTests/SidePanelPrivacyTests.swift](Tests/SearchTests/SidePanelPrivacyTests.swift) | Partial | 0% | ExtensionPopupSizingTests.cs exercises a real WebView2 extension panel held behind a private tab and restored with its live state when the tab closes. Windows keeps extensions out of private tabs. Per-extension private exceptions remain unavailable. |

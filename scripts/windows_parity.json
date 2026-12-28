@@ -214,7 +214,7 @@
     ],
     "Sources/Search/BookmarksBar.swift": [
       "Partial",
-      "BookmarksVisuals.WindowsTests.cs checks wrapped tiles, overflow focus, subfolders, icons, new tabs and context actions. Other-browser integration remains."
+      "BookmarksVisuals.WindowsTests.cs and SideBookmarks.WindowsTests.cs check wrapped tiles, overflow focus, subfolders, inline open and close animation, icons, new tabs and context actions. Other-browser integration remains."
     ],
     "Sources/Search/BookmarksFile.swift": [
       "Verified",
@@ -1009,8 +1009,8 @@
       "HistoryBatchRemovalTests.cs checks removing many selected keys and keeping unrelated visits with the synchronous loader."
     ],
     "Tests/SearchTests/HistoryRemovalSuggestionTests.swift": [
-      "Partial",
-      "HistoryLoadingTests.cs and HistoryBatchRemovalTests.cs verify deletion of implicit home suggestions, retention of icons, explicit home visits and other origins across reload. There is no asynchronous read race on Windows."
+      "Verified",
+      "HistoryLoadingTests.cs and HistoryBatchRemovalTests.cs cover all five outcomes: hidden home removal from completion and disk, keeping other pages and explicit homes after selection deletion, keeping a saved explicit home after the first edit, origin isolation and imported icon retention. Windows loads before edits, so the two early-edit cases run immediately after synchronous load."
     ],
     "Tests/SearchTests/ClearHistorySpanTests.swift": [
       "Verified",
@@ -1098,7 +1098,7 @@
     ],
     "Tests/SearchTests/SideBookmarksTests.swift": [
       "Verified",
-      "The sidebar fixture exercises folders, available width, exact fits and spacing."
+      "SideBookmarks.WindowsTests.cs checks exact fits and spacing, clipped inline opening and closing, reduced motion and a narrow folder menu that preserves the full-width open state."
     ],
     "Tests/SearchTests/BookmarksBarMenuTests.swift": [
       "Verified",

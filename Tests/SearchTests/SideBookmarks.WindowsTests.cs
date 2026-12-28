@@ -14,7 +14,8 @@ internal static partial class SmokeTest
         prefs.Layout = TabLayout.Sidebar;
         prefs.Sidebar = SidebarState.Full;
         prefs.SidebarWidth = 250;
-        prefs.ShowBookmarksBar = prefs.BookmarksInSidebar = prefs.BookmarksIconsOnly = prefs.InstantMotion = true;
+        prefs.ShowBookmarksBar = prefs.BookmarksInSidebar = prefs.BookmarksIconsOnly = true;
+        prefs.InstantMotion = true;
         prefs.BookmarksNewTabOnly = prefs.HideSidebarUntilHover = prefs.RoomyTabs = prefs.Narrowed = false;
         var profile = "Profile-" + Guid.NewGuid().ToString("N");
         var library = app.Library(profile);
@@ -52,6 +53,7 @@ internal static partial class SmokeTest
                 divider.ActualHeight == 1 && divider.Margin.Bottom == 6,
                 "Sidebar height includes only the drawn rows and gaps, followed by a 13 DIP divider band.");
         }
+        bool SideDisclosure(string path) => Sidebar().Children.OfType<Decorator>().Any(row => Equals(row.Tag, path));
 
         try
         {
@@ -93,7 +95,18 @@ internal static partial class SmokeTest
                 CheckLines([["Site 0"], ["Site 1"], ["Site 2"], ["Site 3"], ["Site 4"], ["Work"], ["Site 5"], ["Site 6"]], row);
             }
 
-            prefs.RoomyTabs = prefs.BookmarksIconsOnly = false;
+            prefs.RoomyTabs = prefs.BookmarksIconsOnly = prefs.InstantMotion = false;
+            await Layout(refresh: true);
+            if (Design.MotionAllowed)
+            {
+                Click(Mark("Work"));
+                Check(SideDisclosure("Work"), "Opening an inline bookmark folder uses a clipped disclosure while its child rows arrive.");
+                await WaitForBookmarks(() => !SideDisclosure("Work") && Named<Button>("First child").Any(), token);
+                Click(Mark("Work"));
+                Check(SideDisclosure("Work"), "Closing an inline bookmark folder clips its outgoing child rows.");
+                await WaitForBookmarks(() => !SideDisclosure("Work") && !Named<Button>("First child").Any(), token);
+            }
+            prefs.InstantMotion = true;
             await Layout(refresh: true);
             Click(Mark("Work"));
             await Layout();

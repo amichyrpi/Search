@@ -95,6 +95,48 @@ public sealed class HistoryLoadingTests : IDisposable
     }
 
     [Fact]
+    public void DeletingTheFirstNewPageKeepsTheExplicitSavedHome()
+    {
+        const string home = "https://glacier-notes.example/";
+        const string page = home + "trip";
+        var store = new Store(directory);
+        var saved = new Library();
+        saved.Record(new Tab { Url = home, Title = "Glacier Notes" });
+        store.Write(Profile, saved);
+
+        var library = Open(store);
+        library.Record(new Tab { Url = page, Title = "Trip" });
+        Assert.Equal(1, library.ForgetHistory([History.Identity(page)]));
+        Assert.Equal(home, Assert.Single(History.Everything(library.History)).Url);
+        Assert.Equal(home, Assert.Single(library.Offers("glacier-not")).Url);
+        store.Write(Profile, library, keepBackup: false);
+
+        var restored = Open(new Store(directory));
+        Assert.Equal(home, Assert.Single(History.Everything(restored.History)).Url);
+        Assert.Equal(home, Assert.Single(restored.Offers("glacier-not")).Url);
+    }
+
+    [Fact]
+    public void DeletingSelectedPagesKeepsOtherPagesAndExplicitHomesInSuggestions()
+    {
+        const string first = "https://glacier-notes.example/one";
+        const string second = "https://glacier-notes.example/two";
+        const string explicitHome = "https://coastal-walk.example/";
+        const string trip = explicitHome + "trip";
+        var library = new Library();
+        foreach (var address in new[] { first, second, explicitHome, trip })
+            library.Record(new Tab { Url = address, Title = "Walk" });
+
+        library.ForgetHistory([History.Identity(first)]);
+        Assert.Equal(new[] { "https://glacier-notes.example/", second }.Order(),
+            library.Offers("glacier-not").Select(item => item.Url).Order());
+
+        library.ForgetHistory([History.Identity(second), History.Identity(trip)]);
+        Assert.Empty(library.Offers("glacier-not"));
+        Assert.Equal(explicitHome, Assert.Single(library.Offers("coastal-walk")).Url);
+    }
+
+    [Fact]
     public void FirstSaveAfterCorruptionPreservesUnreadableBytesWhenThereIsNoBackup()
     {
         File.WriteAllText(FileName, "not json");
