@@ -397,7 +397,7 @@ internal sealed partial class BrowserWindow
             edgeColumn.CornerRadius = new CornerRadius(card ? Design.CardRadius : 0);
             // This surface overlays the page, so its opaque inner edge needs a
             // separator even when the underlying window uses desktop glass.
-            var seam = !top && ShowColumnSeam(Prefs.PageCard, glassSlide, false, true);
+            var seam = !top && ShowColumnSeam(Prefs.PageCard, glassSlide, false);
             edgeColumn.BorderThickness = card ? new Thickness(1) : !seam ? new Thickness(0) :
                 Prefs.SidebarOnRight ? new Thickness(1, 0, 0, 0) : new Thickness(0, 0, 1, 0);
             edgeColumn.Effect = card ? new DropShadowEffect { BlurRadius = 16, ShadowDepth = 3, Opacity = .16 } : null;

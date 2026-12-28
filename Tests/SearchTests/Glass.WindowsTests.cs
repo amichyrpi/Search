@@ -85,9 +85,9 @@ internal static partial class SmokeTest
     private static async Task ExerciseGlass(App app, string origin, CancellationToken token)
     {
         await CheckGlassRefraction();
-        Check(!BrowserWindow.ShowColumnSeam(false, true, false, false) &&
-            !BrowserWindow.ShowColumnSeam(true, true, false, false) &&
-            BrowserWindow.ShowColumnSeam(false, false, false, true), "Glass merges with the page but a folded overlay keeps its seam.");
+        Check(!BrowserWindow.ShowColumnSeam(false, true, false) &&
+            !BrowserWindow.ShowColumnSeam(true, true, false) &&
+            BrowserWindow.ShowColumnSeam(false, false, false), "Glass merges with the page but a folded overlay keeps its seam.");
         var checkPixels = Environment.GetEnvironmentVariable("SEARCH_CHECK_GLASS_PIXELS") == "1";
         var p = app.Prefs;
         var before = (p.LiquidTabs, p.LiquidPins, p.PinColours, p.Look, p.Glass, p.GlassPages, p.GlassDark, p.GlassClear, p.GlassGrain, p.GlassStyle, p.Layout, p.Sidebar,

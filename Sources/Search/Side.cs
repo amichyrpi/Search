@@ -22,8 +22,8 @@ internal sealed partial class BrowserWindow
     private bool renderTopBar;
     private bool WatchFoldEdge => FoldGesture.EdgeWatched(!top, Prefs.HideSidebarUntilHover, Prefs.FoldStaysPut, hiddenRevealed);
 
-    internal static bool ShowColumnSeam(bool onFrame, bool onGlass, bool homeBehind, bool folded) =>
-        !onFrame && !onGlass || homeBehind && !folded;
+    internal static bool ShowColumnSeam(bool onFrame, bool onGlass, bool homeBehind) =>
+        !onFrame && !onGlass && !homeBehind;
 
     private void DrawChrome(bool pointerFold = false)
     {
@@ -188,7 +188,7 @@ internal sealed partial class BrowserWindow
         PresentFold(wasVisible, pointerFold);
         RefreshEdgeTracking();
         if (homeWall != null) PaintHomeChrome(homeWall, headerStrip != null);
-        if (!top && !barHidden && !OverPage && ShowColumnSeam(card, GlassActive, homeWall != null, false))
+        if (!top && !barHidden && !OverPage && ShowColumnSeam(card, GlassActive, homeWall != null))
         {
             // The one-point seam lives on the column's side of the resize target.
             var seam = new Border

@@ -81,9 +81,10 @@ internal sealed partial class WpfSettings
                     ? $" Last checked {last.LocalDateTime:g}. Checks hourly." : " Checks hourly.";
             actions.Children.Clear();
             if (!updates.HasProvider || state.IsBusy) return;
-            if (state.CanInstall) ActionButton("Install update", () => _ = updates.InstallAsync());
-            else if (state.Stage == UpdateStage.Ready) ActionButton("Restart", app.ActOnUpdate);
+            if (state.CanInstall) ActionButton(updates.InstallAction, () => _ = updates.InstallAsync());
+            else if (state.Stage == UpdateStage.Ready) ActionButton(updates.ReadyAction, app.ActOnUpdate);
             else ActionButton("Check for updates", () => _ = updates.CheckAsync());
+            if (updates.UsesGitHub) ActionButton("Release notes", () => App.OpenSystem(GitHubUpdates.Releases));
             if (updates.ShouldShowNotice) ActionButton("Dismiss notice", app.DismissUpdateNotice);
         }
         void ActionButton(string name, Action action)
@@ -1834,7 +1835,6 @@ internal sealed partial class WpfSettings
         "Clear browsing history" => ("clock.arrow.circlepath", "Remove visited pages from this profile"),
         "Cookies and sign-ins" => ("person.crop.circle.badge.xmark", "Sign out of sites in this profile"),
         "Let sites ask to send notifications" => ("bell.badge", "Choose whether a site can send notifications when it asks"),
-        "Found something wrong?" => ("\uE939", "Open a draft in your email app"),
         "Browser data" => ("\uE8B7", null),
         _ => ("", null)
     };

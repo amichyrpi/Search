@@ -977,7 +977,7 @@ internal sealed partial class BrowserWindow
             .. (CanUseDeveloperLite ? new (string, Action?)[] {
                 ("Device Toolbar", ToggleDeviceToolbar), ("Lighthouse", ShowLighthouse), ("Recorder", ShowRecorder) } : []),
             .. (app.Updates.State.Stage == UpdateStage.Ready || app.Updates.State.CanInstall ? new (string, Action?)[] {
-                (app.Updates.State.CanInstall ? "Install update" : "Restart to update", app.ActOnUpdate) } : []),
+                (app.Updates.State.CanInstall ? app.Updates.InstallAction : app.Updates.ReadyAction, app.ActOnUpdate) } : []),
             ("Settings", OpenSettings),
             ("What's New…", OpenWhatsNew),
             ("Welcome…", ShowWelcome),

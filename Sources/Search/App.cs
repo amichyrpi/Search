@@ -513,7 +513,7 @@ internal sealed partial class App : Application
 
     internal void ExitSearch() => ExitSearch(null);
 
-    private async void ExitSearch(string? restart)
+    private async void ExitSearch(string? restart, byte[]? installer = null)
     {
         if (exiting || quitting) return;
         if (!ShouldQuit(Fetches.ActiveCount, front is { IsVisible: true } ? front : null)) return;
@@ -522,12 +522,22 @@ internal sealed partial class App : Application
         await SaveSessionSignIns(all: true);
         foreach (var window in LittleWindows()) window.RememberLittleFrame();
         Save();
-        if (restart != null && (dataFailure != null || Fetches.ActiveCount > 0 ||
+        if ((restart != null || installer != null) && (dataFailure != null || Fetches.ActiveCount > 0 ||
             windows.Any(window => window.HasUnsavedUpdateDocuments)))
         {
             quitting = false;
             front?.Status("Finish downloads and save your work before restarting Search.");
             return;
+        }
+        if (installer != null)
+        {
+            try { LaunchSetup(installer); }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception || WindowsUpdateSources.IsProviderError(error))
+            {
+                quitting = false;
+                MessageBox.Show("Setup could not start. Search will stay open. You can try again or download SearchInstall.exe from GitHub.", "Update Search");
+                return;
+            }
         }
         restartTarget = restart;
         exiting = true;

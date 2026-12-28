@@ -90,7 +90,7 @@ internal static partial class SmokeTest
         var entries = WpfSettings.SearchEntries;
         var pages = WpfSettings.PageNames.ToList();
         var ranks = entries.Select(entry => pages.IndexOf(entry.Page)).ToArray();
-        Check(entries.Count == 282 && entries.Select(entry => entry.Id).Distinct().Count() == entries.Count &&
+        Check(entries.Count == 280 && entries.Select(entry => entry.Id).Distinct().Count() == entries.Count &&
             ranks.All(rank => rank >= 0) && ranks.SequenceEqual(ranks.Order()),
             "Search indexes all portable settings once, in rail order.");
         string[] phrases = ["dark", "tabs", "space", "video", "password", "sidebar", "download", "new tab",

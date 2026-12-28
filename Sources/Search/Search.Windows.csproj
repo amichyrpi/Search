@@ -73,7 +73,7 @@
     <Compile Include="CardEdge.Windows.cs;Symbols.Windows.cs;Symbols.SettingsAL.cs;Symbols.SettingsMZ.cs" />
     <Compile Include="MenuBarOverPage.Windows.cs;Typing.Windows.cs;StrongPasswords.Windows.cs;Updater.Windows.cs;UpdateNotice.cs;LocalAutomation.Windows.cs" />
     <Compile Include="WebMIDI.Windows.cs;WebMIDIScript.cs;WebMIDI.Input.Windows.cs" />
-    <Compile Include="WindowTitle.cs;Links.cs;OptIn.Windows.cs;Welcome.cs;Welcome.Import.cs;WhatsNew.Windows.cs" />
+    <Compile Include="WindowTitle.cs;Links.cs;Welcome.cs;Welcome.Import.cs;WhatsNew.Windows.cs" />
     <Compile Include="ImportZen.Windows.cs" />
     <Compile Include="TabSwitcher.Windows.cs" />
     <Compile Include="SplitControls.cs;SplitTabItem.cs;SiteStyles.Windows.cs;UserScripts.Windows.cs" />

@@ -51,7 +51,7 @@ jobs:
             $version = (Get-Content VERSION -Raw).Trim()
             $beta = ./Installer/next-beta.ps1 -Version $version
             "tag=v$version-beta$beta" >> $env:GITHUB_OUTPUT
-            "title=v$version beta$beta" >> $env:GITHUB_OUTPUT
+            "title=Search $version beta$beta" >> $env:GITHUB_OUTPUT
           }
           ./build-windows.ps1 -Beta $beta
       - name: Check both architectures and test installation
@@ -60,11 +60,22 @@ jobs:
           python Tests/check-installer.py $payload.FullName
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./Tests/test-installer.ps1 -Payload $payload.FullName
+      - name: Prepare Windows release notes
+        env:
+          TAG: ${{ steps.package.outputs.tag }}
+        run: |
+          $tag = $env:TAG
+          if (!$tag) { $tag = "v$((Get-Content VERSION -Raw).Trim())-beta1" }
+          node Installer/release-notes.cjs $tag build/windows/notes.md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Content build/windows/notes.md >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         if: steps.package.outputs.tag
         with:
           name: SearchInstall
-          path: build/windows/SearchInstall.exe
+          path: |
+            build/windows/SearchInstall.exe
+            build/windows/notes.md
           if-no-files-found: error
           retention-days: 3
 
@@ -87,7 +98,9 @@ jobs:
             const { TAG: tag, TITLE: name } = process.env
             const api = github.rest.repos
             const repo = context.repo
-            const data = require('node:fs').readFileSync('SearchInstall.exe')
+            const fs = require('node:fs')
+            const data = fs.readFileSync('SearchInstall.exe')
+            const body = fs.readFileSync('notes.md', 'utf8')
             let release
             for await (const page of github.paginate.iterator(api.listReleases, {...repo, per_page: 100})) {
               release = page.data.find(r => r.tag_name === tag)
@@ -101,8 +114,7 @@ jobs:
             } else {
               release = (await api.createRelease({
                 ...repo, tag_name: tag, name, target_commitish: context.sha,
-                prerelease: true, draft: true,
-                body: 'Run SearchInstall.exe for Windows x64 or ARM64. Requires the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) and [WebView2 Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/).'
+                prerelease: true, draft: true, body
               })).data
             }
             const asset = release.assets.find(a => a.name === 'SearchInstall.exe')
@@ -111,4 +123,4 @@ jobs:
               ...repo, release_id: release.id, name: 'SearchInstall.exe', data,
               headers: {'content-type': 'application/octet-stream', 'content-length': data.length}
             })
-            await api.updateRelease({...repo, release_id: release.id, draft: false, prerelease: true})
+            await api.updateRelease({...repo, release_id: release.id, name, body, draft: false, prerelease: true})

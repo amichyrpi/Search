@@ -1147,14 +1147,11 @@ internal sealed partial class WpfSettings : UserControl
                 Button("Search Website", "Open Search Website", browser.OpenSearchWebsite);
                 Button("Search for Windows", "Open project", () => App.OpenSystem("https://github.com/amichyrpi/Search"));
                 RenderWhatsNewAbout(query);
-                if (MatchRow("Found something wrong?", "Send Feedback bug report"))
-                    Row("Found something wrong?", Design.Button("Send Feedback", "Send Feedback", browser.WriteFeedback, "Tile"));
-                AddOptInSettings(Found);
                 Section("Updates", "arrow.triangle.2.circlepath");
-                if (Found("Windows updates update distribution available version check auto install updates.version updates.auto updates.notice"))
+                if (Found("Windows updates GitHub release notes update distribution available version check auto install updates.version updates.auto updates.notice"))
                     AddUpdateSettings();
-                Toggle("Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,
-                    "updates.auto automatic", app.Updates.SupportsAutomaticInstall,
+                Toggle(app.Updates.UsesGitHub ? "Download updates automatically" : "Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,
+                    "updates.auto automatic install updates on its own update.install GitHub", app.Updates.SupportsAutomaticInstall,
                     requirement: "Automatic installation is unavailable in this build");
                 Section("Developer", "hammer");
                 Toggle("Enable developer tools", Prefs.EnableDeveloperTools, value => Prefs.EnableDeveloperTools = value,

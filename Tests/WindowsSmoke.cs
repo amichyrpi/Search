@@ -240,7 +240,11 @@ internal static partial class SmokeTest
                     await ExerciseSettingsIndex(app, timeout.Token);
                     await ExerciseSettingsParity(app, timeout.Token);
                     await ExerciseThemesPage(app, timeout.Token);
-                    checks.Add("settings search, layout, controls and themes");
+                    await ExerciseHomeTiles(app, baseUrl, timeout.Token);
+                    await ExerciseUpdater();
+                    await ExerciseUpdateNotice(app, timeout.Token);
+                    await ExerciseWhatsNew(app, baseUrl, timeout.Token);
+                    checks.Add("settings search, layout, controls, themes, Home, updates and About");
                 }
                 if (checkLocalPlan)
                 {
@@ -982,7 +986,6 @@ internal static partial class SmokeTest
             await ExerciseDataFiles(app, timeout.Token);
             await ExercisePrinting(app, baseUrl, timeout.Token);
             await ExerciseWebMIDI(app, baseUrl, timeout.Token);
-            await CheckOptInSettings(timeout.Token);
             await ExerciseWhatsNew(app, baseUrl, timeout.Token);
             await ExerciseSiteStyles(app, baseUrl, timeout.Token);
             await ExerciseSitePanelStyles(app, baseUrl, timeout.Token);

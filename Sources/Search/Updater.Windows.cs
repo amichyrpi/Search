@@ -10,12 +10,50 @@ internal sealed partial class App
 {
     private WindowsUpdater? updates;
     private string? restartTarget;
+    private byte[]? pendingInstaller;
+
+    private async Task<WindowsUpdateCheck> CheckGitHub(CancellationToken token)
+    {
+        var release = await GitHubUpdates.CheckAsync(WindowsUpdater.RunningVersion, token);
+        if (release == null) return new(UpdateStage.UpToDate, "No newer Windows beta on GitHub.");
+        return new(UpdateStage.Available, $"Search {release.Name} is available on GitHub.", release.Name,
+            async (_, _, cancellation) =>
+            {
+                pendingInstaller = await GitHubUpdates.DownloadAsync(release, cancellation);
+                return WindowsUpdateInstall.Completed;
+            });
+    }
+
+    private static void LaunchSetup(byte[] installer)
+    {
+        // Keep the verified bytes in memory until the user approves setup. Let
+        // Windows show its normal security prompts for an Internet download.
+        var folder = Directory.CreateTempSubdirectory("SearchUpdate-");
+        var path = Path.Combine(folder.FullName, "SearchInstall.exe");
+        using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            file.Write(installer);
+        File.WriteAllText(path + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+        using var locked = File.OpenRead(path);
+        if (!System.Security.Cryptography.SHA256.HashData(locked).AsSpan().SequenceEqual(System.Security.Cryptography.SHA256.HashData(installer)))
+            throw new InvalidDataException("Setup changed before launch.");
+        using var setup = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path)
+        {
+            UseShellExecute = true, WorkingDirectory = folder.FullName
+        }) ?? throw new InvalidOperationException("Setup failed to launch.");
+    }
 
     internal void ActOnUpdate()
     {
         if (Updates.State.CanInstall) { _ = Updates.InstallAsync(); return; }
         if (Updates.State.Stage != UpdateStage.Ready || IsTest) return;
         if (PrepareUpdate() is { } problem) { front?.Status(problem); return; }
+        if (pendingInstaller is { } installer)
+        {
+            if (MessageBox.Show($"Close Search and run the installer for Search {Updates.State.Version} from GitHub? Save any open forms first.",
+                "Update Search", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                ExitSearch(null, installer);
+            return;
+        }
         // The old package path may disappear at shutdown. Activate the registered
         // application identity, never an executable or a URL supplied by an update.
         try { ExitSearch(@"shell:AppsFolder\" + AppInfo.Current.AppUserModelId); }
@@ -28,7 +66,7 @@ internal sealed partial class App
     private DispatcherTimer? updateTimer;
 
     internal WindowsUpdater Updates => updates ??= new WindowsUpdater(() => Prefs,
-        IsTest ? null : WindowsUpdateSources.ForCurrentInstallation(), PrepareUpdate,
+        IsTest ? null : WindowsUpdateSources.ForCurrentInstallation(CheckGitHub), PrepareUpdate,
         () => front is { IsVisible: true } owner ? new WindowInteropHelper(owner).Handle : IntPtr.Zero);
 
     private void StartUpdates()
@@ -67,7 +105,7 @@ internal sealed partial class BrowserWindow
 }
 
 internal sealed record WindowsUpdateProvider(string Description, bool SupportsInstall,
-    Func<CancellationToken, Task<WindowsUpdateCheck>> Check);
+    Func<CancellationToken, Task<WindowsUpdateCheck>> Check, bool GitHub = false);
 
 internal sealed record WindowsUpdateCheck(UpdateStage Stage, string Message, string? Version = null,
     Func<bool, IntPtr, CancellationToken, Task<WindowsUpdateInstall>>? Install = null);
@@ -87,6 +125,9 @@ internal sealed class WindowsUpdater(Func<Preferences> preferences, WindowsUpdat
         .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(App).Assembly)?
         .InformationalVersion.Split('+')[0].Replace("-beta", " beta", StringComparison.Ordinal)
         ?? typeof(App).Assembly.GetName().Version!.ToString(3);
+    internal bool UsesGitHub => provider?.GitHub == true;
+    internal string InstallAction => UsesGitHub ? "Download update" : "Install update";
+    internal string ReadyAction => UsesGitHub ? "Run installer" : "Restart";
     internal bool HasProvider => provider is not null;
     internal bool SupportsAutomaticInstall => provider?.SupportsInstall == true;
     internal UpdateState State { get; private set; } = provider is null
@@ -135,12 +176,12 @@ internal sealed class WindowsUpdater(Func<Preferences> preferences, WindowsUpdat
     {
         if (stop.IsCancellationRequested || State.IsBusy || offer?.Install is not { } install) return;
         var available = State;
-        if (prepareInstall?.Invoke() is { } reason)
+        if (!UsesGitHub && prepareInstall?.Invoke() is { } reason)
         {
             if (!silent) Set(available with { Message = reason });
             return;
         }
-        Set(available with { Stage = UpdateStage.Installing, Message = "Windows is installing the update…", CanInstall = false });
+        Set(available with { Stage = UpdateStage.Installing, Message = UsesGitHub ? "Downloading from GitHub…" : "Windows is installing the update…", CanInstall = false });
         WindowsUpdateInstall result;
         try { result = await install(silent, silent ? IntPtr.Zero : ownerHandle?.Invoke() ?? IntPtr.Zero, stop.Token); }
         catch (Exception error) when (WindowsUpdateSources.IsProviderError(error)) { result = WindowsUpdateInstall.Failed; }
@@ -149,7 +190,7 @@ internal sealed class WindowsUpdater(Func<Preferences> preferences, WindowsUpdat
         {
             offer = null;
             failure = null;
-            Set(available with { Stage = UpdateStage.Ready, Message = "Update ready. Reopen Search to use it.", CanInstall = false });
+            Set(available with { Stage = UpdateStage.Ready, Message = UsesGitHub ? $"Search {available.Version} is ready to install." : "Update ready. Reopen Search to use it.", CanInstall = false });
             return;
         }
 
@@ -159,6 +200,7 @@ internal sealed class WindowsUpdater(Func<Preferences> preferences, WindowsUpdat
             Message = result switch
             {
                 WindowsUpdateInstall.Canceled => "Installation was canceled. The update is still available.",
+                WindowsUpdateInstall.Failed when UsesGitHub => "Couldn’t download or verify the installer. Try again later.",
                 WindowsUpdateInstall.Failed => "Windows couldn't install the update. Try Install Update again later.",
                 _ => "An update is available. Choose Install Update to continue in Microsoft Store."
             }
@@ -177,11 +219,14 @@ internal sealed class WindowsUpdater(Func<Preferences> preferences, WindowsUpdat
 
 internal static class WindowsUpdateSources
 {
-    internal static WindowsUpdateProvider? ForCurrentInstallation()
+    internal static WindowsUpdateProvider? ForCurrentInstallation(Func<CancellationToken, Task<WindowsUpdateCheck>> checkGitHub)
     {
         const int insufficientBuffer = 122;
         uint length = 0;
-        if (GetCurrentPackageFullName(ref length, IntPtr.Zero) != insufficientBuffer) return null;
+        const int noPackage = 15700; // APPMODEL_ERROR_NO_PACKAGE
+        var status = GetCurrentPackageFullName(ref length, IntPtr.Zero);
+        if (status == noPackage) return new("Windows betas from GitHub.", true, checkGitHub, GitHub: true);
+        if (status != insufficientBuffer) return null;
 
         try
         {
@@ -203,7 +248,8 @@ internal static class WindowsUpdateSources
         !string.IsNullOrEmpty(family) && string.Equals(family, candidateFamily, StringComparison.OrdinalIgnoreCase) && candidate >= current;
 
     internal static bool IsProviderError(Exception error) => error is ExternalException or InvalidOperationException or
-        UnauthorizedAccessException or NotSupportedException or IOException or ArgumentException or OperationCanceledException;
+        UnauthorizedAccessException or NotSupportedException or IOException or ArgumentException or OperationCanceledException or
+        System.Net.Http.HttpRequestException or System.Text.Json.JsonException or InvalidDataException;
 
     private static async Task<WindowsUpdateCheck> CheckStore(PackageId current, CancellationToken token)
     {

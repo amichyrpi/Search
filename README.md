@@ -44,10 +44,13 @@ Press `Alt+F` for the Search menu or `Ctrl+,` for Settings. The tray menu also o
 - **Extensions.** In **Settings › Extensions**, choose **Open the Store** and select **Add to Search** on a listing. You can also paste a Chrome Web Store link or extension ID and choose **Add**, or choose **Load unpacked** for a local folder. Press `Ctrl+Alt+E` to open the extensions menu. Compatibility depends on which Chromium APIs WebView2 supports.
 - **Docked Web Inspector.** Turn on **Enable developer tools** in **Settings › About**. Press `F12` to open the inspector below the page. Use its menu to dock it on either side. Drag the divider to resize it. Search remembers the bottom height and side width separately. Use **Sources** to search the current file or all loaded resources. With **Developer Tools Lite** enabled, press `Ctrl+Shift+M` to try a device size.
 
+## Updating Search
+
+Open **Settings › About › Windows updates** to check for a new beta or read the release notes. Search checks GitHub at startup and hourly. Turn off **Download updates automatically** to choose when to download. Search checks the installer against GitHub’s SHA-256 digest. Choose **Run installer** when you’re ready to close Search and start setup.
+
 ## What it doesn't do
 
 - You don’t need a Search account. Optional folder sync uses a folder you choose and manage.
-- To update, exit Search from the tray and run the newer `SearchInstall.exe`. Your browser data lives separately.
 - Some features are still in progress. The [Windows parity report](WINDOWS-PARITY.md) lists what works, what has been tested and what remains partial.
 
 ## Privacy, concretely
@@ -63,7 +66,7 @@ By default, Search keeps its data under `%LOCALAPPDATA%\Search`. To start with a
 | Folder sync | The folder you select under **General › Sync devices through a folder** | People and devices with access to that folder can read and change synced settings, bookmarks, pins and spaces. Choose a trusted folder. |
 | Search suggestions | Off by default. When enabled, eligible partial queries leave Search as you type in regular tabs. | Your chosen engine’s suggestions service. |
 | Verification codes | The Windows clipboard | Search reads the copied code when you choose the paste command. It doesn’t read your conversations. |
-| News by email | Search sends your email address, signup screen and processor architecture to Search’s mailing service when you join. It includes your beta request if you select that option. | Office Commun receives the signup. Search saves the signup status locally. |
+| Windows updates | The desktop app requests public release information and, when enabled, downloads the latest Windows installer. | GitHub receives your IP address and the Search updater user agent. |
 
 A **private tab** (`Ctrl+Shift+N`) uses WebView2 InPrivate browsing. Search leaves private tabs out of saved sessions and browsing history. Files you download stay on disk. Under **Tabs**, you can choose to open private tabs in a separate window.
 
@@ -126,7 +129,7 @@ dotnet run --project Sources/Search/Search.Windows.csproj -- --data-dir "$PWD\bu
 
 The second command opens a separate development profile. Omit the `--data-dir` argument to use the usual Search data folder.
 
-Run `.\build-windows.ps1` to create `build\windows\SearchInstall.exe` for both processors. The build downloads a pinned Inno Setup compiler from NuGet. Successful pushes to `main` publish numbered beta prereleases. Other branches only build and test.
+Run `.\build-windows.ps1` to create `build\windows\SearchInstall.exe` for both processors. The build downloads a pinned Inno Setup compiler from NuGet. Successful pushes to `main` publish numbered beta prereleases. Other branches only build and test. To customize a beta’s release notes, add `Installer/v1.0.30-betaN.md` with a bold summary and sections for changes. Otherwise the workflow groups commit titles since the previous beta.
 
 For a local portable ZIP, choose the command for your processor.
 

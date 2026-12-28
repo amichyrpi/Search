@@ -186,7 +186,7 @@
     ],
     "Sources/Search/SettingsIndex.swift": [
       "Partial",
-      "SettingsIndex.generated.cs caches 282 portable settings with aliases, explanations and preference keys. SettingsFindTimingTests.WindowsTests.cs covers order, initials and speed. Windows-specific controls and descriptions differ."
+      "SettingsIndex.generated.cs caches 280 portable settings with aliases, explanations and preference keys. SettingsFindTimingTests.WindowsTests.cs covers order, initials and speed. Windows-specific controls and descriptions differ."
     ],
     "Sources/Search/Prefs.swift": [
       "Partial",
@@ -1557,8 +1557,8 @@
       "The release label function and Browser.PageChanged name the separate playback window. InWindowFullScreenTests.cs reads the Win32 title while the page and a sibling tab change titles."
     ],
     "Sources/Search/OptIn.swift": [
-      "Partial",
-      "About includes email news with explicit consent and persisted status. No live subscription was submitted."
+      "Excluded on Windows",
+      "Windows omits newsletter signup and iPhone enrollment."
     ],
     "Sources/Search/WebMIDI.swift": [
       "Partial",
@@ -1754,7 +1754,7 @@
     ],
     "Sources/Search/Updater.swift": [
       "Partial",
-      "Updater.cs uses installed Windows package providers. Tests cover simulated updates and the unsupported portable install. No live signed update has been validated."
+      "GitHubUpdates.cs checks Windows beta releases and verifies installer hashes. Packaged apps retain their Windows providers. A live beta upgrade still needs a published release."
     ],
     "Sources/Search/Bench.swift": [
       "Partial",
@@ -4524,7 +4524,7 @@
     ],
     "updates.version": [
       "Verified",
-      "Updater.WindowsTests.cs checks provider availability, single-flight checks, timestamps and the portable build. UpdateNotice.WindowsTests.cs exercises the check and available version using a test provider."
+      "GitHubUpdatesTests.cs checks numeric ordering, exact release URLs, size and digest. Updater.WindowsTests.cs covers staging, availability and single-flight checks."
     ],
     "about.notes": [
       "Verified",
@@ -5151,12 +5151,12 @@
       "Off by default. WebMIDI.WindowsTests.cs checks user activation, denial, private tabs, gesture-approved input, SysEx refusal and revocation with a simulated device."
     ],
     "about.feedback": [
-      "Verified",
-      "WebmailRoutingTests.cs checks the feedback draft from Ctrl+Shift+F. The email handler leaves sending to the user."
+      "Excluded on Windows",
+      "Windows omits the About feedback row. The separate feedback shortcut remains available."
     ],
     "news.updates": [
-      "Verified",
-      "OptIn.WindowsTests.cs and OptInTests.cs cover newsletter consent, requests, validation, retry and saved status with a fake endpoint."
+      "Excluded on Windows",
+      "Windows omits mailing-list enrollment from Settings and search."
     ],
     "news.iphone": [
       "Excluded on Windows",
@@ -5208,7 +5208,7 @@
     ],
     "updates.auto": [
       "Verified",
-      "UpdaterTests.cs and UpdateNotice.WindowsTests.cs check the default, persistence and enabling installation from Settings. The test provider records automatic and manual install requests."
+      "UpdaterTests.cs and UpdateNotice.WindowsTests.cs check preferences and automatic and manual requests. GitHub builds download automatically and require approval to run setup."
     ],
     "updates.notice": [
       "Verified",
@@ -5274,7 +5274,7 @@
     ],
     "Search settings and shortcut editing": [
       "Partial",
-      "SettingsFindTimingTests.WindowsTests.cs verifies rendered results for all 282 portable settings by label and key. SettingsParity.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gating, Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps."
+      "SettingsFindTimingTests.WindowsTests.cs verifies rendered results for all 280 portable settings by label and key. SettingsParity.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gating, Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps."
     ],
     "Visual layout and layout preferences": [
       "Partial",
