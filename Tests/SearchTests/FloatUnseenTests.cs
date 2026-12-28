@@ -196,7 +196,8 @@ internal static partial class SmokeTest
             await AssertPage("document.documentElement.className==='theme-dark app-blurred'",
                 "Landing the video preserves the page's new classes.");
 
-            library.Site(new Uri(origin)).NoFloat = true;
+            await ExerciseGroundedMenu(app, origin, window, page, first, second, token);
+            Check(library.Site(new Uri(origin)).NoFloat, "The last site command left this video grounded.");
             window.Select(other, focus: false);
             await Stays("The per-site switch keeps the video on its page.");
             window.Select(video, focus: false);

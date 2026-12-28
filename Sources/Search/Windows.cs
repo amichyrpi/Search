@@ -58,9 +58,12 @@ internal sealed partial class App
         RegularWindow(profile);
     }
 
+    private readonly List<WindowSession> restoringWindows = [];
+
     internal List<WindowSession> SavedWindows()
     {
         var regular = windows.Where(window => !window.PrivateWindow && !window.Transient).Select(window => window.Capture()).ToList();
+        if (restoringWindows.Count != 0) return OneWindow.Carry(regular, restoringWindows);
         return regular.Count > 0 ? regular : closedWindows;
     }
 

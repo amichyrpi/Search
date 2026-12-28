@@ -29,6 +29,7 @@ internal static partial class SmokeTest
         {
             Check(left.IsVisible && right.IsVisible && !app.TryJoinProfile(left, work.Profile),
                 "With the preference off, the two profiles have independent windows.");
+            await ExerciseProfileFrame(Open([new Workspace()]), token);
             var first = left.GetPage(left.Active!);
             var second = right.GetPage(right.Active!);
             await WaitFor(first, "/one-window-personal", token);
@@ -185,6 +186,40 @@ internal static partial class SmokeTest
                 ActiveId = tab.Id, Tabs = [tab]
             };
         }
+    }
+
+    private static async Task ExerciseProfileFrame(BrowserWindow window, CancellationToken token)
+    {
+        try
+        {
+            await Idle(window, token);
+            var before = new Rect(window.Left, window.Top, window.Width, window.Height);
+            window.HoldProfileFrame(50);
+            window.HoldProfileFrame(3000);
+            window.Left += 60;
+            window.Top += 40;
+            window.Width -= 80;
+            window.Height -= 60;
+            await Task.Delay(150, token);
+            await Idle(window, token);
+            Check(window.ProfileFrameHeld && new Rect(window.Left, window.Top, window.Width, window.Height) == before,
+                "A renewed profile frame rejects a stale resize and survives the earlier deadline.");
+            window.HoldProfileFrame(80);
+            await Poll(() => window.ProfileFrameHeld ? null : window, token, "A profile frame should expire.");
+            window.Width -= 80;
+            await Idle(window, token);
+            Check(window.Width == before.Width - 80, "Resizing after the profile reveal is unrestricted.");
+            window.HoldProfileFrame();
+            var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            SendMessage(handle, 0x0231, 0, 0);
+            window.Height -= 40;
+            SendMessage(handle, 0x0232, 0, 0);
+            Check(!window.ProfileFrameHeld && window.Height == before.Height - 40,
+                "Entering a native size/move loop always hands the window back to the user.");
+            window.HoldProfileFrame();
+        }
+        finally { window.CloseRequested(); }
+        Check(!window.ProfileFrameHeld, "Closing a profile removes the pending frame observer.");
     }
 
     private static async Task ExerciseProfileGlide(BrowserWindow work, BrowserWindow personal,

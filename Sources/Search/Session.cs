@@ -211,6 +211,9 @@ public sealed partial class Workspace
 
 public sealed partial class WindowSession
 {
+    // Older session files have no per-window identity. Give each record an
+    // independent ID, even when two windows mirror the same spaces.
+    public Guid WindowId { get; set; } = Guid.NewGuid();
     [JsonIgnore] public bool FreshOnReopen { get; set; }
     [JsonIgnore] public bool PrivateWindow { get; set; }
     [JsonIgnore] public bool MovingTab { get; set; }
@@ -249,7 +252,7 @@ public sealed partial class WindowSession
         if (!prefs.RestoreSession) yield break;
         var candidates = new List<(WindowSession Session, bool Keep)>();
         var groups = new HashSet<Guid>();
-        foreach (var source in saved.Where(window => !window.PrivateWindow))
+        foreach (var source in saved.Where(window => !window.PrivateWindow).DistinctBy(window => window.WindowId))
         {
             if (!prefs.StartsFresh) { yield return source; continue; }
             // Windows owns each window's spaces separately, including its local pins.
@@ -266,6 +269,7 @@ public sealed partial class WindowSession
 
     public WindowSession Snapshot() => new()
     {
+        WindowId = WindowId,
         Spaces = Spaces.Select(space => space.Snapshot()).ToList(),
         MergeId = MergeId, Tucked = Tucked, Left = Left, Top = Top, Pinless = Pinless,
         MergedWindows = MergedWindows.Where(item => !item.PrivateWindow).Select(item => item.Snapshot()).ToList(),

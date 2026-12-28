@@ -20,7 +20,7 @@ public static class DeveloperPerformanceTrace
                 args = new { data = new { frameTreeNodeId = 1, persistentIds = true,
                     frames = new[] { new { frame = "search-main-frame", url = "", name = "", processId = 1 } } } } });
             JsonSerializer.Serialize(json, new { name = "SearchRecording", ph = "M", cat = "__metadata", pid = 1, tid = 1, ts = 0,
-                args = new { duration = profile.Duration, metrics = profile.Metrics } });
+                args = new { duration = profile.Duration, metrics = profile.Metrics, site = profile.PageSite } });
             foreach (var item in profile.Events)
             {
                 JsonSerializer.Serialize(json, new
@@ -32,6 +32,14 @@ public static class DeveloperPerformanceTrace
                         search = new { type = item.Type, depth = item.Depth, heap = item.HeapBytes } }
                 });
                 if (json.BytesCommitted + json.BytesPending > ByteLimit) throw new InvalidDataException("Profile exceeds 32 MiB.");
+            }
+            foreach (var shot in profile.Screenshots.Frames)
+            {
+                JsonSerializer.Serialize(json, new
+                {
+                    name = "Screenshot", cat = "disabled-by-default-devtools.screenshot", ph = "O", id = "0x1",
+                    pid = 1, tid = 1, ts = shot.Time * 1000, args = new { snapshot = shot.Data }
+                });
             }
             foreach (var note in profile.Annotations.Take(256))
             {
@@ -81,13 +89,28 @@ public static class DeveloperPerformanceTrace
         var stacks = new Dictionary<(double, double), Stack<DeveloperPerformanceEvent>>();
         var started = 0;
         var notes = new List<DeveloperPerformanceAnnotation>();
+        var frames = new DeveloperPerformanceScreenshots();
         var duration = 0d;
+        string? pageAddress = null;
         var own = false;
         foreach (var item in root.EnumerateArray())
         {
             if (spans.Count >= Limit) break;
             if (item.ValueKind != JsonValueKind.Object) continue;
             if (item.TryGetProperty("startTime", out _)) { ReadWebKit(item, 0); continue; }
+            if (Text(item, "name") == "TracingStartedInBrowser" &&
+                Child(Child(Child(item, "args"), "data"), "frames") is { ValueKind: JsonValueKind.Array } initialFrames)
+            {
+                var top = initialFrames.EnumerateArray().FirstOrDefault(frame => Text(frame, "parent").Length == 0);
+                pageAddress = Text(top, "url");
+                continue;
+            }
+            // Chrome's filmstrip can be on the compositor thread.
+            if (Text(item, "name") == "Screenshot")
+            {
+                AddScreenshot(Number(item, "ts", -1) / 1000, Child(Child(item, "args"), "snapshot"));
+                continue;
+            }
             var thread = ThreadId(item);
             if (renderer.Count != 0 && thread != main) continue;
             var phase = Text(item, "ph");
@@ -97,6 +120,7 @@ public static class DeveloperPerformanceTrace
             {
                 own = true;
                 duration = Number(args, "duration");
+                if (Text(args, "site") is { Length: > 0 } site) pageAddress = "https://" + site;
                 var samples = Child(args, "metrics");
                 if (samples.ValueKind == JsonValueKind.Object)
                     foreach (var metric in samples.EnumerateObject().Take(32))
@@ -140,7 +164,8 @@ public static class DeveloperPerformanceTrace
             var title = Text(data, "name") is { Length: > 0 } text ? text :
                 Text(data, "functionName") is { Length: > 0 } function ? function : name;
             var detail = Text(data, "detail") is { Length: > 0 } note ? note :
-                Text(data, "url") is { Length: > 0 } url ? Url(url) : Text(data, "message");
+                Text(data, "url") is { Length: > 0 } url ? Url(url) :
+                Text(data, "scriptName") is { Length: > 0 } script ? Url(script) : Text(data, "message");
             if (search.ValueKind != JsonValueKind.Object)
             {
                 var marker = name switch
@@ -166,14 +191,25 @@ public static class DeveloperPerformanceTrace
             }
             else spans.Add(entry);
         }
-        var origin = !own && spans.Count != 0 ? spans.Min(span => span.Start) : 0;
-        var profile = new DeveloperPerformanceProfile(spans.Select(span => span with { Start = span.Start - origin }), duration, label, metrics);
+        var origin = !own ? Math.Min(spans.Count == 0 ? double.MaxValue : spans.Min(span => span.Start),
+            frames.Frames.FirstOrDefault()?.Time ?? double.MaxValue) : 0;
+        var screenshots = new DeveloperPerformanceScreenshots();
+        foreach (var frame in frames.Frames)
+            if (frame.Time - origin <= 86_400_000) screenshots.Add(frame.Time - origin, frame.Data);
+        var profile = new DeveloperPerformanceProfile(spans.Select(span => span with { Start = span.Start - origin }),
+            duration, label, metrics, screenshots, pageAddress);
         foreach (var note in notes)
         {
             var start = Math.Clamp(note.Range.Start - origin, 0, profile.Duration);
             profile.Annotations.Add(note with { Range = new(start, Math.Clamp(note.Range.End - origin, start, profile.Duration)) });
         }
         return profile;
+
+        void AddScreenshot(double time, JsonElement snapshot)
+        {
+            if (frames.Full || time < 0 || snapshot.ValueKind != JsonValueKind.String) return;
+            if (DeveloperPerformanceScreenshots.Decode(snapshot.GetString()!) is { } data) frames.Add(time, data);
+        }
 
         static DeveloperPerformanceAnnotation.Anchor? Anchor(JsonElement item)
         {
@@ -190,9 +226,15 @@ public static class DeveloperPerformanceTrace
             var start = Number(entry, "startTime", -1);
             if (name.Length == 0 || start < 0) return;
             var data = Child(entry, "data");
+            if (name == "Screenshot")
+            {
+                AddScreenshot(start * 1000, Child(data, "imageData"));
+                return;
+            }
             var title = Text(data, "name") is { Length: > 0 } text ? text : name;
+            var address = Text(data, "url") is { Length: > 0 } url ? url : Text(data, "scriptName");
             spans.Add(new(name, title, start * 1000, Math.Max(0, Number(entry, "endTime", start) - start) * 1000,
-                Url(Text(data, "url")), depth));
+                Url(address), depth));
             if (Child(entry, "children") is { ValueKind: JsonValueKind.Array } nested)
                 foreach (var child in nested.EnumerateArray()) ReadWebKit(child, depth + 1);
         }

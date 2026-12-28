@@ -60,10 +60,10 @@ internal static partial class SmokeTest
                 !(await profile.GetBrowserExtensionsAsync()).Any(item => item.Id == id),
                 "The isolated extension update profile must not already have this fixture.");
             var root = Path.Combine(app.DataPath, "Extensions");
-            var folder = ChromeExtensionPackage.Verify(Bundle("1"), id).Unpack(root);
-            var original = await profile.AddBrowserExtensionAsync(folder).WaitAsync(token);
             var catalog = window.CurrentExtensions;
-            app.RegisterExtension(catalog, original, folder);
+            await InstallSignedPackage();
+            var folder = catalog.ExtensionFolders[id];
+            var original = (await profile.GetBrowserExtensionsAsync()).Single(item => item.Id == id);
             var entry = catalog.ExtensionPages[id];
             catalog.PinExtension(id, true);
             await CheckPopup("1");
@@ -93,6 +93,7 @@ internal static partial class SmokeTest
 
             var prompts = 0;
             var approve = false;
+            Action? duringReview = null;
             app.ReviewExtensionForTest = dialog =>
             {
                 prompts++;
@@ -102,6 +103,7 @@ internal static partial class SmokeTest
                 Check(cancel.IsDefault && cancel.IsCancel && !confirm.IsDefault &&
                     VisualChildren(dialog).OfType<TextBlock>().Any(label => label.Text.Contains("history")),
                     "The review shows added API access and Return defaults to Cancel.");
+                duringReview?.Invoke();
                 var choice = approve ? confirm : cancel;
                 choice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, choice));
             };
@@ -125,24 +127,99 @@ internal static partial class SmokeTest
                 "Cancelling review keeps both the original and the pending update.");
             Check(Directory.EnumerateDirectories(root, id + "-*").Single() == folder,
                 "A refused or mismatched update leaves no unregistered staging folders.");
+            approve = true;
+            var oldManifest = ExtensionStore.ReadManifest(folder);
+            var oldScript = File.ReadAllText(Path.Combine(folder, "popup.js"));
+            foreach (var failure in new[] { "missing", "missing", "locked target", "locked staging", "changed staging" })
+            {
+                FileStream? held = null;
+                string? staged = null;
+                duringReview = () =>
+                {
+                    staged = Directory.EnumerateDirectories(root, id + "-*").Single(path => path != folder);
+                    var manifest = Path.Combine(staged, "manifest.json");
+                    if (failure == "missing") Directory.Delete(staged, recursive: true);
+                    else if (failure == "changed staging") File.AppendAllText(manifest, " ");
+                    else
+                    {
+                        // Block reads during the final check, allowing cleanup of the rejected version.
+                        var path = failure == "locked target" ? Path.Combine(folder, "manifest.json") : manifest;
+                        held = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Delete);
+                    }
+                };
+                try { await Review(); }
+                finally { held?.Dispose(); duringReview = null; }
+                Check(staged != null && !Directory.Exists(staged) && catalog.ExtensionFolders[id] == folder &&
+                    ReferenceEquals(catalog.ExtensionPages[id], entry) && entry.Update.Available == "2" &&
+                    ExtensionStore.ReadManifest(folder) == oldManifest && File.ReadAllText(Path.Combine(folder, "popup.js")) == oldScript &&
+                    (await profile.GetBrowserExtensionsAsync()).Single(item => item.Id == id).IsEnabled,
+                    $"A {failure} update must preserve the active package and allow retry.");
+            }
+            await CheckPopup("1");
+            entry.Size = new PopupSize(321, 187);
+            var beforeReview = (fixture.Downloads, Prompts: prompts);
             window.ShowSettingsCategory("Extensions");
             var review = await Poll(() => VisualChildren(window).OfType<Button>().FirstOrDefault(button =>
                 AutomationProperties.GetAutomationId(button) == "ReviewExtensionUpdate-" + id), token, "Missing Review Update.");
-            approve = true;
             review.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, review));
-            await Poll(() => fixture.Downloads == 4 && !app.ExtensionInstalls.Contains((space.Profile, id)) ? window : null,
+            await Poll(() => fixture.Downloads == beforeReview.Downloads + 1 && !app.ExtensionInstalls.Contains((space.Profile, id)) ? window : null,
                 token, "Review Update did not finish.");
             var current = catalog.ExtensionPages[id];
-            Check(prompts == 2 && current is { Version: "2", Enabled: true, Pinned: true, Update: { Automatic: true, Available: null } } &&
+            Check(prompts == beforeReview.Prompts + 1 && current is { Version: "2", Enabled: true, Pinned: true, Update: { Automatic: true, Available: null } } &&
                 current.Size == entry.Size && catalog.PinnedExtensionIds().Single() == id && catalog.ExtensionFolders[id] != folder &&
                 (await profile.GetBrowserExtensionsAsync()).Single(item => item.Id == id).IsEnabled,
                 "The reviewed update keeps identity, pin order, popup dimensions and automatic check preferences.");
+            Check(ExtensionStore.ReadManifest(folder) == oldManifest && File.ReadAllText(Path.Combine(folder, "popup.js")) == oldScript,
+                "A successful update leaves the original files intact for dormant profiles and backups.");
             window.CloseSettings();
             await CheckPopup("2");
             await (await profile.GetBrowserExtensionsAsync()).Single(item => item.Id == id).RemoveAsync();
             catalog.ForgetExtension(id);
+            var removedFolder = catalog.ExtensionFolders[id];
             catalog.ExtensionFolders.Remove(id);
+            var late = await profile.AddBrowserExtensionAsync(removedFolder).WaitAsync(token);
+            Check(!await app.RegisterReplacement(catalog, id, current, late, removedFolder).WaitAsync(token) &&
+                !catalog.ExtensionPages.ContainsKey(id) && !catalog.ExtensionFolders.ContainsKey(id) &&
+                !(await profile.GetBrowserExtensionsAsync()).Any(item => item.Id == id),
+                "A late load cannot restore a removed extension.");
             await ExerciseUnpackedExtension(app, window, token);
+
+            async Task InstallSignedPackage()
+            {
+                var package = Bundle("1");
+                using var store = new HttpClient(new UpdateStoreFixture(id) { Package = package });
+                var personal = app.Library("Default");
+                var source = ChromeExtensionPackage.Verify(package, id).Unpack(root);
+                personal.ExtensionFolders[id] = source;
+                personal.ExtensionPages[id] = ExtensionEntry.Read("Search update fixture", ExtensionStore.ReadManifest(source));
+                app.ExtensionUpdateFixture = store;
+                try
+                {
+                    var item = window.PersonalExtensions().Single(value => value.Id == id);
+                    var status = "";
+                    Task<bool> Install(Func<string, bool> approve) =>
+                        window.InstallFromPersonal(item, () => true, approve, message => status = message).WaitAsync(token);
+                    Check(!await Install(_ =>
+                    {
+                        var staged = Directory.EnumerateDirectories(root, id + "-*").Single(path => path != source);
+                        File.AppendAllText(Path.Combine(staged, "manifest.json"), " ");
+                        return true;
+                    }) && status.Contains("changed during review") && !catalog.ExtensionPages.ContainsKey(id) &&
+                        Directory.EnumerateDirectories(root, id + "-*").Single() == source &&
+                        !(await profile.GetBrowserExtensionsAsync()).Any(extension => extension.Id == id),
+                        "A changed signed manifest invalidates approval and leaves only the source copy. " + status);
+                    Check(await Install(question => question.Contains("Search update fixture")) &&
+                        catalog.ExtensionPages[id].Version == "1" && catalog.ExtensionFolders[id] != source,
+                        "A fresh review installs an independent signed copy. " + status);
+                }
+                finally
+                {
+                    app.ExtensionUpdateFixture = transport;
+                    personal.ForgetExtension(id);
+                    personal.ExtensionFolders.Remove(id);
+                    ChromeExtensionPackage.RemoveInstall(root, source);
+                }
+            }
 
             async Task CheckPopup(string version)
             {

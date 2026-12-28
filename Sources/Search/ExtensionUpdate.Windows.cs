@@ -120,6 +120,24 @@ internal sealed partial class App
     internal static bool UpdateProblem(Exception error) => error is IOException or InvalidDataException or
         UnauthorizedAccessException or HttpRequestException or JsonException or XmlException or ArgumentException or
         InvalidOperationException or OperationCanceledException or COMException or NotSupportedException or NotImplementedException;
+
+    internal async Task<bool> RegisterReplacement(ExtensionCatalog library, string id, ExtensionEntry previous,
+        CoreWebView2BrowserExtension replacement, string folder)
+    {
+        if (replacement.Id != id) throw new InvalidDataException("WebView2 returned an unexpected extension ID.");
+        // Adding a version implicitly enables it. Another window may have
+        // disabled or removed the old registration while the add was pending.
+        if (ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), previous) && !previous.Enabled && replacement.IsEnabled)
+            await replacement.EnableAsync(false);
+        if (!library.ExtensionPages.TryGetValue(id, out var current))
+        {
+            await replacement.RemoveAsync();
+            return false;
+        }
+        if (!ReferenceEquals(current, previous)) return false;
+        RegisterExtension(library, replacement, folder);
+        return true;
+    }
 }
 
 internal sealed partial class BrowserWindow
@@ -165,9 +183,8 @@ internal sealed partial class BrowserWindow
 
             // WebView2 reinstalls from the same directory. Removing first
             // would clear storage and could lose a working registration.
-            var refreshed = await profile.AddBrowserExtensionAsync(folder);
-            if (refreshed.Id != id) throw new InvalidDataException("WebView2 returned an unexpected extension ID.");
-            app.RegisterExtension(library, refreshed, folder);
+            var refreshed = await ExtensionStore.Load(profile, folder);
+            if (!await app.RegisterReplacement(library, id, entry, refreshed, folder)) return "Reload cancelled.";
             return $"{name} reloaded.";
         }
         catch (Exception error) when (App.UpdateProblem(error)) { return "Couldn't reload the extension. " + error.Message; }
@@ -217,7 +234,7 @@ internal sealed partial class BrowserWindow
                 ExtensionStore.ManifestKey(manifest, version) != expectedKey)
                 return "The signed package version changed. Check for updates again.";
             if (!Current() || !ConfirmExtensionUpdate(entry, candidate) || !Current()) return "Update cancelled.";
-            if (!await Enabled() || !ExtensionStore.Managed(directory, id, old) ||
+            if (!await Enabled() || !ExtensionStore.Managed(directory, id, old) || !ExtensionStore.Managed(directory, id, staged) ||
                 ExtensionStore.ReadManifest(old!) != before || ExtensionStore.ReadManifest(staged) != manifest)
                 return "The extension changed. Check for updates again.";
 
@@ -225,11 +242,15 @@ internal sealed partial class BrowserWindow
             // Never remove the old registration or modify its live folder before
             // WebView2 accepts the new one. Removal also clears extension storage.
             // A dormant profile or its library backup can still use the old path.
-            var replacement = await profile.AddBrowserExtensionAsync(staged);
+            var replacement = await ExtensionStore.Load(profile, staged);
             var installedFolder = staged;
             staged = null;
-            if (replacement.Id != id) throw new InvalidDataException("WebView2 returned an unexpected extension ID.");
-            app.RegisterExtension(library, replacement, installedFolder);
+            if (!await app.RegisterReplacement(library, id, entry, replacement, installedFolder))
+            {
+                // A concurrent removal also released the newly loaded folder.
+                if (!library.ExtensionPages.ContainsKey(id)) staged = installedFolder;
+                return "Update cancelled.";
+            }
             var update = new ExtensionUpdate { Automatic = entry.Update?.Automatic == true };
             update.Succeeded(DateTimeOffset.UtcNow, null);
             library.ExtensionPages[id].Update = update;

@@ -1,4 +1,5 @@
 using System.Windows.Automation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace Search.Windows;
@@ -435,10 +436,27 @@ internal static partial class SmokeTest
                 var mode = Find<ComboBox>(inspector, "WebInspectorPerformanceMode");
                 var memory = Find<CheckBox>(inspector, "WebInspectorPerformanceMemory");
                 var disable = Find<CheckBox>(inspector, "WebInspectorPerformanceDisableSamples");
+                var screenshots = Find<CheckBox>(inspector, "WebInspectorPerformanceScreenshots");
+                var strip = Find<Canvas>(inspector, "WebInspectorPerformanceFilmstrip");
+                var dim = Find<CheckBox>(inspector, "WebInspectorPerformanceDimThirdParties");
                 var report = Find<TextBlock>(inspector, "WebInspectorPerformanceStatus");
                 var search = Find<TextBox>(inspector, "WebInspectorPerformanceQuery");
                 var count = Find<TextBlock>(inspector, "WebInspectorPerformanceCount");
                 Check(button.IsVisible && log.IsVisible, "Show Performance opens the embedded panel.");
+                Check(screenshots.IsChecked == false && !strip.IsVisible, "Screenshots require opt-in in each inspector.");
+                var savedOptions = (prefs.InspectorPerformanceMemory, prefs.InspectorDisableJavaScriptSamples,
+                    prefs.InspectorDimThirdParties);
+                try
+                {
+                    dim.IsChecked = !prefs.InspectorDimThirdParties;
+                    dim.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                    Check(prefs.InspectorDimThirdParties == dim.IsChecked, "Third-party dimming persists as a display preference.");
+                }
+                finally
+                {
+                    (prefs.InspectorPerformanceMemory, prefs.InspectorDisableJavaScriptSamples, prefs.InspectorDimThirdParties) = savedOptions;
+                    dim.IsChecked = prefs.InspectorDimThirdParties;
+                }
                 memory.IsChecked = true;
                 disable.IsChecked = false;
                 DockKey(Key.E, ModifierKeys.Control);
@@ -463,6 +481,8 @@ internal static partial class SmokeTest
                     "Performance timings and heap metrics must describe only the current tab. " + report.Text);
                 Check(entries.Any(entry => entry.Type == "JavaScriptFrame" && entry.Title == "fixtureWork" && entry.Duration > 0),
                     "The recording must contain sampled JavaScript from the inspected controller.");
+                Check(history.SelectedItem is DeveloperPerformanceProfile { Screenshots.Frames.Count: 0 } && !strip.IsVisible,
+                    "A recording with screenshots disabled retains no images.");
                 var chart = Find<DeveloperPerformanceChart>(inspector, "WebInspectorPerformanceChart");
                 await Until(() => chart.ActualHeight >= 32 && log.ActualHeight >= 28 && VisualTreeHelper.GetDrawing(chart)?.Children.Count > 0,
                     "The chart and events list must share the dock at the default size.");
@@ -517,9 +537,50 @@ internal static partial class SmokeTest
                     "Choosing an earlier recording restores it.");
                 mode.SelectedIndex = 3;
                 Check(log.Items.Count == 2, "Editing a loaded trace leaves earlier annotations intact.");
+                await other.Execute("document.body.style.background = 'red'; void 0;");
+                await page.Execute("document.documentElement.style.background = document.body.style.background = 'rgb(15,210,40)'; void 0;");
+                await Task.Delay(150, token);
+                screenshots.IsChecked = true;
+                Check(Find<CheckBox>(other.Inspector!, "WebInspectorPerformanceScreenshots").IsChecked == false,
+                    "The other tab must not inherit screenshot opt-in.");
+                DockKey(Key.E, ModifierKeys.Control);
+                await Until(() => button.IsEnabled && AutomationProperties.GetName(button) == "Stop recording",
+                    "Screenshot capture did not start.");
+                Check(!screenshots.IsEnabled, "Screenshot preferences stay fixed during recording.");
+                await Until(() => report.Text.Contains(" screenshot") && !report.Text.Contains("· 0 screenshots"),
+                    "The recorder did not capture a WebView2 viewport.");
+                await page.Execute("document.documentElement.style.background = document.body.style.background = 'rgb(10,30,200)'; void 0;");
+                await Task.Delay(250, token);
+                DockKey(Key.E, ModifierKeys.Control);
+                await Until(() => button.IsEnabled && strip.IsVisible && strip.Children.Count > 0,
+                    "The finished recording did not show a screenshot filmstrip.");
+                var captured = (DeveloperPerformanceProfile)history.SelectedItem;
+                Check(captured.Screenshots.Frames.Count >= 2 && ColorMatches(captured.Screenshots.Frames[0], 1) &&
+                    ColorMatches(captured.Screenshots.Frames[^1], 0), "The filmstrip must follow green and blue on this page only.");
+                var shotPath = Path.Combine(fixture.FullName, "screenshots.json");
+                Check(await inspector.TransferPerformance(false, shotPath) && await inspector.TransferPerformance(true, shotPath) &&
+                    history.SelectedItem is DeveloperPerformanceProfile imported &&
+                    imported.Screenshots.Frames.Count == captured.Screenshots.Frames.Count &&
+                    imported.Screenshots.Frames[0].Data.SequenceEqual(captured.Screenshots.Frames[0].Data),
+                    "The trace must preserve the viewport frames.");
+                await Until(() => strip.Children.Count > 0, "Imported screenshot thumbnails were not displayed.");
+                ((Button)strip.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(Find<TextBlock>(inspector, "WebInspectorPerformanceDetail").Text.StartsWith("Screenshot at "),
+                    "Choosing a thumbnail must reveal its recording time.");
+                history.SelectedIndex = 4;
+                Check(!strip.IsVisible && strip.Children.Count == 0, "A different recording must never inherit the previous filmstrip.");
                 Find<Button>(inspector, "WebInspectorPerformanceClear").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(history.Items.Count == 0 && log.Items.Count == 0, "Clear removes the dock recording history.");
                 inspector.ShowTool(InspectorTool.Sources);
+
+                static bool ColorMatches(DeveloperPerformanceScreenshot shot, int channel)
+                {
+                    if (DeveloperPerformanceCapture.Preview(shot.Data) is not { } image) return false;
+                    var pixels = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
+                    var value = new byte[4];
+                    pixels.CopyPixels(new Int32Rect(pixels.PixelWidth / 2, pixels.PixelHeight / 2, 1, 1), value, 4, 0);
+                    return value[channel] > 150 && value[2] < 60 && value[1 - channel] < 100;
+                }
             }
         }
         finally

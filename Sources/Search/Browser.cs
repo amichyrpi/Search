@@ -507,7 +507,17 @@ internal sealed partial class BrowserWindow : Window
     // controller, including popups born in a background tab.
     internal void AttachForStartup(FrameworkElement view)
     {
-        if (!closed && view.Parent == null) startingPages.Children.Add(view);
+        if (closed || view.Parent != null) return;
+        // A PDF can choose its initial fit while the tab is still hidden. Size the
+        // startup host to this window's page, excluding the sidebar and toolbar.
+        // Keep the last usable size across a brief detach during a pane change.
+        var size = ActivePage?.View is { IsVisible: true } shown ? shown.RenderSize : stageSurface.RenderSize;
+        if (size.Width > 0 && size.Height > 0)
+        {
+            startingPages.MaxWidth = size.Width;
+            startingPages.MaxHeight = size.Height;
+        }
+        startingPages.Children.Add(view);
     }
 
     internal void FinishStartup(FrameworkElement view)

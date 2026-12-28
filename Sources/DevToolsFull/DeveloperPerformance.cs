@@ -10,6 +10,9 @@ public sealed partial class Preferences
 
     [System.Text.Json.Serialization.JsonPropertyName("developerTools.performance.disableJavaScriptSamples")]
     public bool InspectorDisableJavaScriptSamples { get; set; }
+
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.performance.dimThirdParties")]
+    public bool InspectorDimThirdParties { get; set; }
 }
 
 public sealed record DeveloperPerformanceEvent(string Type, string Title, double Start, double Duration,
@@ -59,9 +62,97 @@ public static class DeveloperPerformanceFind
     public static string Status(int current, int count) => count == 0 ? "No matches" : $"{current + 1:N0} of {count:N0}";
 }
 
+public static class DeveloperPerformanceThirdParties
+{
+    // Same display heuristic as the Performance insights panel. This grouping
+    // is used only for chart styling and attribution, never for permissions.
+    public static string? Site(string? url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var address) ||
+            address.Scheme is not ("http" or "https") || address.Host.Length == 0) return null;
+        var host = address.Host.TrimEnd('.').ToLowerInvariant();
+        if (address.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6) return host;
+        var labels = host.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        if (labels.Length <= 2 || labels.All(label => int.TryParse(label, out _))) return host;
+        return string.Join(".", labels.TakeLast(labels[^1].Length == 2 && labels[^2].Length <= 3 ? 3 : 2));
+    }
+
+    public static HashSet<int> Dimmed(DeveloperPerformanceProfile profile)
+    {
+        var result = new HashSet<int>();
+        if (profile.PageSite is not { } page) return result;
+        var parents = new Stack<(int Depth, double End, bool ThirdParty)>();
+        for (var index = 0; index < profile.Events.Length; index++)
+        {
+            var entry = profile.Events[index];
+            if (entry.Type is "NetworkRequest" or "Resource" or "Navigation" or "PageTiming" or "Memory" or "Mark" or "Measure") continue;
+            while (parents.TryPeek(out var top) && (top.Depth >= entry.Depth || top.End + .001 < entry.End))
+                parents.Pop();
+            var third = Site(entry.Detail) is { } site ? site != page : parents.TryPeek(out var parent) && parent.ThirdParty;
+            if (third) result.Add(index);
+            parents.Push((entry.Depth, entry.End, third));
+        }
+        return result;
+    }
+}
+
 public readonly record struct PerformanceRange(double Start, double End)
 {
     public double Span => End - Start;
+}
+
+public sealed record DeveloperPerformanceScreenshot(double Time, byte[] Data);
+
+public sealed class DeveloperPerformanceScreenshots
+{
+    public const int Limit = 256, FrameBytes = 256 * 1024, TotalBytes = 8 * 1024 * 1024;
+    private readonly List<DeveloperPerformanceScreenshot> frames = [];
+    private int bytes;
+    public IReadOnlyList<DeveloperPerformanceScreenshot> Frames => frames;
+    public bool Full => frames.Count >= Limit || bytes >= TotalBytes;
+
+    public static byte[]? Decode(string text)
+    {
+        if (text.Length > FrameBytes * 2) return null;
+        var marker = text.IndexOf("base64,", StringComparison.OrdinalIgnoreCase);
+        if (marker >= 0) text = text[(marker + 7)..];
+        try
+        {
+            var data = Convert.FromBase64String(text);
+            return data.Length <= FrameBytes && Supported(data) ? data : null;
+        }
+        catch (FormatException) { return null; }
+    }
+
+    private static bool Supported(ReadOnlySpan<byte> data) =>
+        data is [0xff, 0xd8, 0xff, ..] or [137, 80, 78, 71, 13, 10, 26, 10, ..];
+
+    public bool Add(double time, byte[] data)
+    {
+        if (Full || !double.IsFinite(time) || time < 0 || data.Length > FrameBytes ||
+            data.Length > TotalBytes - bytes || !Supported(data)) return false;
+        var index = frames.FindLastIndex(item => item.Time <= time);
+        frames.Insert(index + 1, new(time, data));
+        bytes += data.Length;
+        return true;
+    }
+
+    public DeveloperPerformanceScreenshot? At(double time) => frames.FindLast(frame => frame.Time <= time)
+        ?? (frames.Count > 0 && frames[0].Time - time < 1 ? frames[0] : null);
+
+    // Each screen slot shows the most recent image at its right edge.
+    public IEnumerable<(double X, DeveloperPerformanceScreenshot Shot)> Strip(double duration, double width, double slot)
+    {
+        if (frames.Count == 0 || duration <= 0 || width <= 0 || slot <= 0 ||
+            !double.IsFinite(duration + width + slot)) yield break;
+        var index = 0;
+        for (var i = 0; i < 4096 && i * slot < width; i++)
+        {
+            var time = ((i + 1) * slot) / width * duration;
+            while (index + 1 < frames.Count && frames[index + 1].Time <= time) index++;
+            if (frames[index].Time <= time) yield return (i * slot, frames[index]);
+        }
+    }
 }
 
 public static class DeveloperPerformanceRuler
@@ -212,18 +303,26 @@ public sealed class DeveloperPerformanceProfile
     public Dictionary<string, double> Metrics { get; }
     public double Duration { get; }
     public string Label { get; }
+    public string? PageSite { get; }
+    public DeveloperPerformanceScreenshots Screenshots { get; }
     public List<DeveloperPerformanceAnnotation> Annotations { get; } = [];
     public override string ToString() => $"{Label} · {Duration:N0} ms";
 
     public DeveloperPerformanceProfile(IEnumerable<DeveloperPerformanceEvent> events, double duration, string label,
-        Dictionary<string, double>? metrics = null)
+        Dictionary<string, double>? metrics = null, DeveloperPerformanceScreenshots? screenshots = null,
+        string? pageAddress = null)
     {
+        Screenshots = screenshots ?? new();
         Events = events.Where(item => item.Start is >= 0 and <= MaxTime && item.Duration >= 0 && item.End <= MaxTime)
             .Take(Limit).OrderBy(item => item.Start).ThenBy(item => item.Depth).ToArray();
-        if (Events.Length == 0) throw new InvalidDataException("The profile has no events to show.");
-        Duration = Math.Max(Events.Max(item => item.End), duration is > 0 and <= MaxTime ? duration : 0);
+        if (Events.Length == 0 && Screenshots.Frames.Count == 0) throw new InvalidDataException("The profile has no events to show.");
+        Duration = Math.Max(Events.Length == 0 ? 0 : Events.Max(item => item.End), duration is > 0 and <= MaxTime ? duration : 0);
+        Duration = Math.Max(Duration, Screenshots.Frames.LastOrDefault()?.Time ?? 0);
         Duration = Math.Max(Duration, .001);
         Label = label;
+        PageSite = DeveloperPerformanceThirdParties.Site(pageAddress) ??
+            DeveloperPerformanceThirdParties.Site(Events.FirstOrDefault(entry => entry.Type == "NetworkRequest" &&
+                entry.Title.StartsWith("Document", StringComparison.Ordinal))?.Detail);
         Metrics = metrics ?? [];
     }
 

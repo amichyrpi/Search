@@ -181,6 +181,18 @@ internal static partial class ExtensionStore
 
     internal static string ReadManifest(string directory) => ChromeExtensionPackage.ReadManifest(directory);
 
+    internal static async Task<CoreWebView2BrowserExtension> Load(CoreWebView2Profile profile, string folder)
+    {
+        try { return await profile.AddBrowserExtensionAsync(folder); }
+        catch (Exception error) when (error is COMException or ArgumentException or InvalidOperationException or
+            IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // WebView2 reports load failures as HRESULTs, sometimes with only a generic message.
+            throw new InvalidDataException(
+                $"WebView2 couldn't load the extension (0x{error.HResult:X8}). {error.Message}", error);
+        }
+    }
+
     internal static (string Name, string Access) Manifest(string directory, string manifest)
     {
         using var json = JsonDocument.Parse(manifest, new JsonDocumentOptions
@@ -405,10 +417,12 @@ internal sealed partial class BrowserWindow
 
             status(ExtensionStore.Downloading);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            var package = await ExtensionStore.Fetch(id, app.Runtime.BrowserVersionString, timeout.Token);
+            var package = await ExtensionStore.Fetch(id, app.Runtime.BrowserVersionString, timeout.Token,
+                app.IsTest ? app.ExtensionUpdateFixture : null);
             if (!stillHere()) return false;
             install = await Task.Run(() => package.Unpack(directory), timeout.Token);
-            var (name, access) = ExtensionStore.Manifest(install, ExtensionStore.ReadManifest(install));
+            var manifest = ExtensionStore.ReadManifest(install);
+            var (name, access) = ExtensionStore.Manifest(install, manifest);
             if (!canConfirm() || !stillHere() || !(approve?.Invoke(name, access) ?? ConfirmStoreInstall()) || !stillHere())
                 return false;
 
@@ -417,6 +431,8 @@ internal sealed partial class BrowserWindow
 
             installed = await profile.GetBrowserExtensionsAsync();
             if (!stillHere() || AlreadyInstalled(installed, id, status)) return false;
+            if (!ExtensionStore.Managed(directory, id, install) || ExtensionStore.ReadManifest(install) != manifest)
+                throw new InvalidDataException("The extension changed during review. Review it again before installing.");
             var installedName = await InstallExtensionPackage(profile, library, id, install);
             install = null;
             if (stillHere()) status(installedName + " installed.");
@@ -438,7 +454,7 @@ internal sealed partial class BrowserWindow
     private async Task<string> InstallExtensionPackage(CoreWebView2Profile profile, ExtensionCatalog library, string id,
         string folder, string? unpackedSource = null)
     {
-        var extension = await profile.AddBrowserExtensionAsync(folder);
+        var extension = await ExtensionStore.Load(profile, folder);
         if (extension.Id != id)
         {
             await extension.RemoveAsync();

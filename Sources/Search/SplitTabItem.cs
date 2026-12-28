@@ -432,7 +432,7 @@ internal sealed partial class BrowserWindow
                 Clear();
                 return;
             }
-            var below = point.Y > button.ActualHeight / 2;
+            var below = TabRowPlacement(target, button, point).After;
             if (pending != moved || side.HasValue != position.HasValue ||
                 position == null && below != after || (point - anchor).Length >= 6 && (!shown || position == null))
             {
@@ -462,7 +462,7 @@ internal sealed partial class BrowserWindow
             var point = args.GetPosition(button);
             var where = SplitLayout.DropSide(point.X, point.Y, button.ActualWidth, button.ActualHeight);
             var moved = DraggedTab(args);
-            var below = top ? point.X > button.ActualWidth / 2 : point.Y > button.ActualHeight / 2;
+            var below = TabRowPlacement(target, button, point).After;
             var join = shown && pending == moved && side.HasValue && side == where;
             var separate = shown && pending == moved && side == null && after == below &&
                 (point - anchor).Length < 6 && Prefs.SplitsOnDrop && !top;

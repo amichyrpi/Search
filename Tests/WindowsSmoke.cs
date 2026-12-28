@@ -186,7 +186,8 @@ internal static partial class SmokeTest
         var checkQuestions = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PAGE_QUESTIONS") == "1";
         var checkLocalPlan = Environment.GetEnvironmentVariable("SEARCH_SMOKE_LOCAL_AUTOMATION") == "1";
         var checkSettings = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SETTINGS") == "1";
-        if (checkSettings || checkLocalPlan || checkQuestions || checkContact || checkRemoval || checkHomeFocus || checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
+        var checkTrouble = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TROUBLE") == "1";
+        if (checkTrouble || checkSettings || checkLocalPlan || checkQuestions || checkContact || checkRemoval || checkHomeFocus || checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
         {
             try
             {
@@ -194,6 +195,11 @@ internal static partial class SmokeTest
                 app.Prefs.Welcomed = true;
                 app.OpenWindow(show: false);
                 var checks = new List<string>();
+                if (checkTrouble)
+                {
+                    await ExerciseCutShort(app, baseUrl, timeout.Token);
+                    checks.Add("interrupted pages, refused connections, retry and back");
+                }
                 if (checkSettings)
                 {
                     timeout.CancelAfter(TimeSpan.FromMinutes(4));

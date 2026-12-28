@@ -142,6 +142,13 @@ public enum FloatReason { Command, LeaveTab, LeaveWindow }
 
 public static class FloatPolicy
 {
+    internal static string GroundTitle(bool grounded) =>
+        (grounded ? "Enable" : "Disable") + " Picture in Picture on This Site";
+
+    // A manually opened call is an interactive window the user chose to keep.
+    internal static bool LandOnGround(bool meeting, FloatReason reason) =>
+        !meeting || reason != FloatReason.Command;
+
     public static bool OffersChoice(Preferences prefs, Uri? page, bool isPrivate) =>
         !isPrivate && page is { IsAbsoluteUri: true, Scheme: "https" or "http" } &&
         (prefs.FloatsOnLeave || prefs.FloatsAway || prefs.MeetPiP && MeetPiP.Applies(page));

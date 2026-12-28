@@ -18,7 +18,7 @@ internal sealed partial class TabPage : IDisposable
     private readonly bool popup;
     private readonly Grid container = new();
     private readonly WebView2CompositionControl control = new();
-    private readonly TextBlock notice = Design.Text("");
+    private readonly Trouble notice = new();
     private readonly CrashCount rendererFailures = new();
     internal PopupGesture Gesture { get; } = new();
     private bool pointerLocked;
@@ -123,12 +123,6 @@ internal sealed partial class TabPage : IDisposable
             else if (TryGlide(args)) args.Handled = true;
         };
         container.Children.Add(control);
-        notice.TextWrapping = TextWrapping.Wrap;
-        notice.HorizontalAlignment = HorizontalAlignment.Center;
-        notice.VerticalAlignment = VerticalAlignment.Center;
-        notice.Padding = new Thickness(18);
-        notice.Visibility = Visibility.Collapsed;
-        Design.Use(notice, TextBlock.BackgroundProperty, "Ground");
         container.Children.Add(notice);
         if (!popup) control.Loaded += async (_, _) =>
         {
@@ -139,8 +133,7 @@ internal sealed partial class TabPage : IDisposable
     internal void WaitForReload()
     {
         AwaitingReload = true;
-        notice.Text = "The browser keeps stopping. Reload this page to try again.";
-        notice.Visibility = Visibility.Visible;
+        ShowTrouble("The browser keeps stopping. Reload this page to try again.");
     }
 
     internal Task StartAsync()
@@ -238,6 +231,7 @@ internal sealed partial class TabPage : IDisposable
             if (disposed) return;
             core.IsMutedChanged += (_, _) => { if (!disposed) Tab.Muted = core.IsMuted; };
             core.ContextMenuRequested += (_, args) => AddCleanLinkMenu(core, args);
+            core.ContextMenuRequested += (_, args) => owner.AddGroundPageMenu(this, core, args);
             RemoteMarkdown.Observe(this, core);
             ObserveZoom(core);
             core.NavigationStarting += NavigationStarting;
@@ -544,7 +538,7 @@ internal sealed partial class TabPage : IDisposable
         var navigation = ++issuedNavigation;
         await privacySignal.Update(core, SendsPrivacySignal, preparingNavigation: true);
         if (Core != core || navigation != issuedNavigation) return;
-        notice.Visibility = Visibility.Collapsed;
+        notice.Clear();
         pending = PrepareHTTPSNavigation(Address.Reachable(url));
         if (installedMedia != DocumentMediaSettings(pending))
         {
@@ -629,7 +623,7 @@ internal sealed partial class TabPage : IDisposable
         StartPullRequestNavigation(args.NavigationId);
         CancelPicker();
         ResetReader();
-        notice.Visibility = Visibility.Collapsed;
+        notice.Clear();
         owner.PageChanged(this);
     }
 
@@ -684,6 +678,23 @@ internal sealed partial class TabPage : IDisposable
             }
             else if (IsLookupFailure(args.WebErrorStatus) && navigationSite != null)
                 LookupFailed(navigationSite);
+            else if (navigationSite is { Scheme: "http" or "https" } && args.HttpStatusCode == 0 &&
+                (args.WebErrorStatus is CoreWebView2WebErrorStatus.CannotConnect or
+                    CoreWebView2WebErrorStatus.Timeout or CoreWebView2WebErrorStatus.Disconnected ||
+                    // Some runtimes report a refused HTTP connection as Unknown.
+                    // Keep the native security UI for ambiguous HTTPS failures.
+                    args.WebErrorStatus == CoreWebView2WebErrorStatus.Unknown && navigationSite.Scheme == "http"))
+            {
+                // Leave certificate decisions and HTTP responses to WebView2.
+                Fail(args.WebErrorStatus switch
+                {
+                    CoreWebView2WebErrorStatus.Unknown => "The page didn't load.",
+                    CoreWebView2WebErrorStatus.CannotConnect => "The site refused the connection.",
+                    CoreWebView2WebErrorStatus.Timeout => "The site took too long to answer.",
+                    _ => "No connection."
+                });
+                return;
+            }
             else if (args.WebErrorStatus == CoreWebView2WebErrorStatus.ConnectionAborted)
                 owner.Status("This page couldn't be reached.");
         }
@@ -1165,14 +1176,24 @@ internal sealed partial class TabPage : IDisposable
             NotSupportedException or FormatException or COMException) { }
     }
 
+    private void ShowTrouble(string message)
+    {
+        notice.Show(message, navigationSite ?? Source, () =>
+        {
+            if (disposed) return;
+            ResetLookup();
+            if (Core == null && initialization?.IsCompleted == true) initialization = null;
+            Reload();
+        }, Core?.CanGoBack == true ? Back : null);
+    }
+
     private void Fail(string message)
     {
         ResetPullRequestStatus();
         app.BackgroundLoads.Finish(this);
         Loading = false;
         SetDocumentLoad(null);
-        notice.Text = message;
-        notice.Visibility = Visibility.Visible;
+        ShowTrouble(message);
         owner.PageChanged(this);
     }
 

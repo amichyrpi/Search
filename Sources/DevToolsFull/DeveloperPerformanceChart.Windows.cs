@@ -20,6 +20,12 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
     private PerformanceRange range;
     private DeveloperPerformanceEvent[] events = [];
     private HashSet<int> matches = [];
+    private HashSet<int> dimmed = [];
+    internal void SetDimmed(HashSet<int> indices)
+    {
+        dimmed = indices;
+        InvalidateVisual();
+    }
     private int selected = -1;
     private IReadOnlyList<DeveloperPerformanceAnnotation> annotations = [];
     private DeveloperPerformanceAnnotation? currentNote;
@@ -88,9 +94,12 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
             var rect = new Rect(left, 15 + lane * laneHeight, Math.Max(1.5, right - left - 0.5), laneHeight - 1);
             regions.Add((rect, i));
             var color = SystemParameters.HighContrast ? SystemColors.HighlightBrush : ColorsByType[item.Category];
+            var dim = !SystemParameters.HighContrast && dimmed.Contains(i) && i != selected && !matches.Contains(i);
+            if (dim) dc.PushOpacity(.35);
             dc.DrawRectangle(color, null, rect);
             if (rect.Width >= 38 && laneHeight >= 11) Label(item.Title, left + 3, rect.Y - 1,
                 SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : Brushes.Black, rect.Width - 6);
+            if (dim) dc.Pop();
         }
         if (heapHeight > 0)
         {

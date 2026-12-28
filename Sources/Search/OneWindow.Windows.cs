@@ -1,3 +1,6 @@
+using System.Windows.Interop;
+using System.Windows.Threading;
+
 namespace Search.Windows;
 
 internal sealed partial class App
@@ -159,12 +162,14 @@ internal sealed partial class App
     internal BrowserWindow? RestoreOneWindowSessions(IEnumerable<WindowSession> sessions, bool show)
     {
         var restored = OneWindow.Restore(sessions, Prefs.ProfilesInOneWindow, ProfileName);
+        restoringWindows.AddRange(restored);
         var visible = new List<BrowserWindow>();
         foreach (var session in restored)
         {
             SelectHomeWhenSpacesAreOff(session);
             var window = OpenWindow(session, show: false);
             window.SetProfileMerge(session.MergeId, session.Tucked);
+            restoringWindows.Remove(session);
             if (!session.Tucked) visible.Add(window);
         }
         if (show)
@@ -337,6 +342,7 @@ internal sealed partial class BrowserWindow
 
     internal void PlaceOverProfileWindow(BrowserWindow old, bool immersive)
     {
+        releaseProfileFrame?.Invoke();
         EndFullScreen();
         var state = old.savedFullScreenFrame?.State ?? old.WindowState;
         WindowState = WindowState.Normal;
@@ -353,6 +359,73 @@ internal sealed partial class BrowserWindow
             EnterWindowFullScreen(screen);
         }
         if (IsLoaded) DrawChrome();
+        if (!immersive && state == WindowState.Normal) HoldProfileFrame();
+    }
+
+    private Action? releaseProfileFrame;
+    internal bool ProfileFrameHeld => releaseProfileFrame != null;
+
+    // A profile coming back on screen can receive a late layout pass for
+    // its previous size. Keep the borrowed bounds through the reveal only.
+    // Native move/resize, snap, DPI and full-screen changes always win.
+    internal void HoldProfileFrame(int milliseconds = 800)
+    {
+        releaseProfileFrame?.Invoke();
+        if (closed || fullScreen || WindowState != WindowState.Normal) return;
+        var bounds = ProfileWindowBounds();
+        var source = HwndSource.FromHwnd(new WindowInteropHelper(this).EnsureHandle());
+        var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(milliseconds) };
+        var until = Environment.TickCount64 + milliseconds;
+        var correcting = false;
+        releaseProfileFrame = Release;
+        source?.AddHook(WatchFrame);
+        LocationChanged += Correct;
+        SizeChanged += Correct;
+        StateChanged += Stop;
+        Closed += Stop;
+        IsVisibleChanged += VisibilityChanged;
+        timer.Tick += Stop;
+        timer.Start();
+
+        nint WatchFrame(nint handle, int message, nint value, nint data, ref bool handled)
+        {
+            const int enterSizeMove = 0x0231, dpiChanged = 0x02E0, systemCommand = 0x0112;
+            if (message is enterSizeMove or dpiChanged || message == systemCommand &&
+                ((int)value & 0xFFF0) is 0xF000 or 0xF010 or 0xF020 or 0xF030 or 0xF120)
+                Release();
+            return 0;
+        }
+
+        void Correct(object? sender, EventArgs args)
+        {
+            if (correcting || releaseProfileFrame != Release) return;
+            if (closed || fullScreen || IsTucked || WindowState != WindowState.Normal ||
+                Environment.TickCount64 >= until) { Release(); return; }
+            if (ProfileWindowBounds() == bounds) return;
+            correcting = true;
+            try { SetProfileWindowBounds(bounds); }
+            finally { correcting = false; }
+        }
+
+        void VisibilityChanged(object sender, DependencyPropertyChangedEventArgs args)
+        {
+            if (!IsVisible) Release();
+        }
+
+        void Stop(object? sender, EventArgs args) => Release();
+        void Release()
+        {
+            if (releaseProfileFrame != Release) return;
+            releaseProfileFrame = null;
+            timer.Stop();
+            timer.Tick -= Stop;
+            LocationChanged -= Correct;
+            SizeChanged -= Correct;
+            StateChanged -= Stop;
+            Closed -= Stop;
+            IsVisibleChanged -= VisibilityChanged;
+            if (source is { IsDisposed: false }) source.RemoveHook(WatchFrame);
+        }
     }
 
     internal void LeaveProfileFullScreen()

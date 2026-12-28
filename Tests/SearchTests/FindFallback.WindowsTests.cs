@@ -228,14 +228,19 @@ internal static partial class SmokeTest
 
     private static byte[] FindPdfFixture()
     {
-        const string text = "BT /F1 24 Tf 30 180 Td (pdfneedle Pdfneedle pdfneedle) Tj 0 -40 Td (1030 1030) Tj ET";
+        const string fill = "0 g 0 0 720 405 re f";
+        const string text = fill + " 1 g BT /F1 24 Tf 30 300 Td (pdfneedle Pdfneedle pdfneedle) Tj 0 -40 Td (1030 1030) Tj ET";
+        const string plain = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 405] /Resources << >> /Contents 8 0 R >>";
         string[] objects =
         [
             "<< /Type /Catalog /Pages 2 0 R >>",
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 240] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 6 0 R 7 0 R] /Count 3 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 405] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-            $"<< /Length {text.Length} >>\nstream\n{text}\nendstream"
+            $"<< /Length {text.Length} >>\nstream\n{text}\nendstream",
+            plain,
+            plain,
+            $"<< /Length {fill.Length} >>\nstream\n{fill}\nendstream"
         ];
         var pdf = new StringBuilder("%PDF-1.4\n");
         var offsets = new List<int>();

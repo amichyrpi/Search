@@ -3067,6 +3067,58 @@
     "Tests/SearchTests/DevTools/DevToolsFullPerformanceTests.swift": [
       "Partial",
       "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain."
+    ],
+    "Sources/Search/Trouble.swift": [
+      "Partial",
+      "Trouble.Windows.cs renders the Search recovery page with responsive artwork, local or remote host guidance and pane-specific actions. CutShortTests.WindowsTests.cs checks interrupted content, refused loopback HTTP, redaction, retry and Back. DNSRetry.WindowsTests.cs covers automatic retry. HTTPS security pages remain native. Artwork and uncommon causes differ."
+    ],
+    "Tests/SearchTests/GroundedMenuTests.swift": [
+      "Partial",
+      "GroundedMenu.WindowsTests.cs and GroundedMenuTests.cs exercise real page and video menu choices, excluding links, cross-window landing and manual overrides. Meet and native PiP races remain policy-tested."
+    ],
+    "Tests/SearchTests/WindowCarryTests.swift": [
+      "Partial",
+      "WindowCarryTests.cs checks saved identity, deduplication, open and pending windows and private filtering. The separate macOS launch recovery observer is not reproduced."
+    ],
+    "Tests/SearchTests/ProfileSwapFrameTests.swift": [
+      "Verified",
+      "OneWindow.WindowsTests.cs exercises actual window resizing, renewal, expiry, user resize and closing during the profile handoff."
+    ],
+    "Tests/SearchTests/PDFBehindFitTests.swift": [
+      "Verified",
+      "PDFBehindFit.WindowsTests.cs loads a three-page PDF behind another page, compares its first layout with the visible viewport and measures real PDF coverage after selection."
+    ],
+    "Tests/SearchTests/ExtensionLoadRaceTests.swift": [
+      "Verified",
+      "UnpackedExtension.WindowsTests.cs changes state while WebView2 loads and reloads overlap. Late completion cannot enable a disabled extension or leave duplicate active registrations."
+    ],
+    "Sources/Search/ExtensionFiles.swift": [
+      "Partial",
+      "ExtensionUpdate.WindowsTests.cs covers signed install, replacement, locked files, missing staging, changed manifests, retries and cleanup. Windows retains old versions for dormant profiles and recovery."
+    ],
+    "Tests/ExtensionFilesTests.swift": [
+      "Partial",
+      "ExtensionUpdate.WindowsTests.cs covers signed install, replacement, locked files, missing staging, changed manifests, retries and cleanup. Windows retains old versions for dormant profiles and recovery."
+    ],
+    "Tests/SearchTests/ExtensionErrorsTests.swift": [
+      "Partial",
+      "UnpackedExtension.WindowsTests.cs verifies WebView2 rejection diagnostics, HRESULT, cleanup and retry. WebKit-specific mixed error arrays have no direct counterpart."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceThirdParties.swift": [
+      "Verified",
+      "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs check first-party site grouping, nested inheritance, third-party chart dimming and persistence."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceScreenshots.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs measures live target JPEG colours, tab isolation, opt-in capture, timeline selection and trace round trips. Capture limits and WebView2 sampling differ. Pointer hover is logic-tested."
+    ],
+    "Sources/DevToolsFull/DeveloperFilmstrip.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs measures live target JPEG colours, tab isolation, opt-in capture, timeline selection and trace round trips. Capture limits and WebView2 sampling differ. Pointer hover is logic-tested."
+    ],
+    "Tests/SearchTests/RowCarryTests.swift": [
+      "Partial",
+      "SidebarSplitDragTests.WindowsTests.cs and TabDrag.WindowsTests.cs exercise both layouts, midpoint insertion across pairs, the lifted half, pin suppression, cancellation, returning to the row and tearing off. Exact drag imagery remains unverified."
     ]
   },
   "settings": {
@@ -3508,7 +3560,7 @@
     ],
     "devtools": [
       "Partial",
-      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. Workspace overrides remain open."
+      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. Workspace overrides remain open. Opt-in filmstrips and third-party dimming are tested in the Performance dock."
     ],
     "updates.version": [
       "Verified",

@@ -10,7 +10,7 @@ internal static partial class SmokeTest
     private static async Task ExerciseUnpackedExtension(App app, BrowserWindow window, CancellationToken token)
     {
         var profile = await window.BrowserProfile().WaitAsync(token) ?? throw new InvalidOperationException("No profile.");
-        var folder = Directory.CreateDirectory(Path.Combine(app.DataPath, "Unpacked fixture")).FullName;
+        var folder = Directory.CreateDirectory(Path.Combine(app.DataPath, "Unpacked café 東京")).FullName;
         var destination = Directory.CreateDirectory(Path.Combine(app.DataPath, "Extension downloads")).FullName;
         profile.DefaultDownloadFolderPath = destination;
         Check(Path.TrimEndingDirectorySeparator(profile.DefaultDownloadFolderPath) == destination,
@@ -39,6 +39,26 @@ internal static partial class SmokeTest
             Check(false, "A changed manifest cannot install under a stale review.");
         }
         catch (InvalidDataException error) when (error.Message.Contains("changed during review")) { }
+        File.WriteAllText(manifest, """
+            {"manifest_version":3,"name":"Broken fixture","version":"1","key":"AQID",
+             "permissions":["notARealPermission"],"background":{"service_worker":"missing.js"},
+             "content_scripts":[{"matches":["https://fixture.invalid/*"],"js":["missing.js"]}]}
+            """);
+        try
+        {
+            await Install(_ => true);
+            Check(false, "WebView2 must reject a missing content script.");
+        }
+        catch (InvalidDataException error) when (error.InnerException is { } native)
+        {
+            Check(error.Message.Contains("WebView2") && error.Message.Contains($"0x{native.HResult:X8}") &&
+                !string.IsNullOrWhiteSpace(native.Message), "A native load failure retains its source, code and diagnostic.");
+        }
+        Check(!app.ExtensionInstalls.Contains((profile.ProfileName, id)) &&
+            !Directory.EnumerateDirectories(Path.Combine(app.DataPath, "Unpacked"), id + "-*").Any() &&
+            !catalog.ExtensionPages.Values.Any(item => item.UnpackedSource == folder) &&
+            !(await profile.GetBrowserExtensionsAsync()).Any(item => item.Name == "Broken fixture"),
+            "A rejected copy leaves no registration, staging directory or pending load.");
         File.WriteAllText(manifest, contents);
         Check(await Install(_ => true) && catalog.ExtensionFolders.GetValueOrDefault(id) == folder,
             "An ordinary unpacked folder keeps its native path ID. " + status);
@@ -172,9 +192,26 @@ internal static partial class SmokeTest
                 Check(!active.IsEnabled && prompts == 0 && ReferenceEquals(catalog.ExtensionPages[id], original),
                     "Reload must not re-enable a disabled extension.");
                 await active.EnableAsync(true);
-                var result = await Reload();
-                Check(prompts == 0 && !ReferenceEquals(catalog.ExtensionPages[id], original),
+                // Deliver the native add after a second window has switched the extension off.
+                // The old entry carries the completed switch even when WebView2 returns an enabled add.
+                await active.EnableAsync(false);
+                original.Enabled = false;
+                var late = await profile.AddBrowserExtensionAsync(folder).WaitAsync(token);
+                Check(late.IsEnabled && await app.RegisterReplacement(catalog, id, original, late, folder).WaitAsync(token) &&
+                    !catalog.ExtensionPages[id].Enabled &&
+                    !(await profile.GetBrowserExtensionsAsync()).Single(item => item.Id == id).IsEnabled,
+                    "A late reload cannot switch a disabled extension back on.");
+                await late.EnableAsync(true);
+                var reenabled = catalog.ExtensionPages[id];
+                reenabled.Enabled = true;
+                var first = Reload();
+                var second = Reload();
+                Check((await second).Contains("already in progress"), "A second reload cannot start another native add.");
+                var result = await first;
+                Check(prompts == 0 && !ReferenceEquals(catalog.ExtensionPages[id], reenabled),
                     "An unchanged live extension reloads without a new permission prompt. " + result);
+                Check((await profile.GetBrowserExtensionsAsync()).Single(item => item.Id == id).IsEnabled &&
+                    catalog.ExtensionPages[id].Enabled, "Overlapping reloads leave exactly one enabled registration.");
                 var current = catalog.ExtensionPages[id];
                 File.WriteAllText(Path.Combine(folder, "new.html"), "<!doctype html><body>Changed</body>");
                 var changed = contents.Replace("popup.html", "new.html").Replace("\"storage\"", "\"storage\",\"history\"")

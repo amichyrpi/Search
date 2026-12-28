@@ -2,6 +2,89 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseRowCarry(App app, Func<Workspace, BrowserWindow> present, CancellationToken token)
+    {
+        var saved = app.Prefs.SplitsOnDrop;
+        app.Prefs.SplitsOnDrop = false;
+        var across = app.Prefs.Layout == TabLayout.AcrossTop;
+        try
+        {
+            foreach (var mode in new[] { "before", "after", "close", "regroup", "pin" })
+            {
+                var tabs = Enumerable.Range(1, 5).Select(i => new Tab { Name = $"Carry {i}" }).ToArray();
+                var moving = tabs[3];
+                if (mode == "pin") moving.SetPin(true);
+                var space = new Workspace { Tabs = [.. tabs], ActiveId = tabs[0].Id, Splits = [[tabs[1].Id, tabs[2].Id]] };
+                var window = present(space);
+                try
+                {
+                    await Idle(window, token);
+                    var first = TabRow(window, tabs[1]);
+                    var last = TabRow(window, tabs[2]);
+                    var page = window.DragStagePoint(.55, .5);
+                    if (mode == "before")
+                    {
+                        Drag(window, tabs[2], route =>
+                        {
+                            var start = DragPoint(last, .5, .5);
+                            void BeyondLeft(double distance)
+                            {
+                                var edge = window.PointToScreen(new Point(-distance, 0));
+                                route.Over(null, new((int)Math.Round(edge.X), start.Y));
+                            }
+                            if (!across)
+                            {
+                                BeyondLeft(1);
+                                Check(window.LiftedTab == null, "A slight overshoot still belongs to the sidebar.");
+                            }
+                            BeyondLeft(10);
+                            Check(window.LiftedTab == tabs[2], "Leaving the side of the window lifts the tab, even level with its row.");
+                            route.Over(window, page);
+                            Check(window.LiftedTab == tabs[2] && DragChip(tabs[2]) != null,
+                                "Pulling the second half of a split names that exact tab.");
+                            route.Over(window, DragPoint(last, .5, .5));
+                            Check(window.LiftedTab == null, "Returning to the row puts the floating tab back.");
+                            route.Escape();
+                        });
+                    }
+                    Drag(window, moving, route =>
+                    {
+                        route.Over(window, page);
+                        Check(window.LiftedTab == (mode == "pin" ? null : moving),
+                            "Only a loose tab lifts when dragged off its row.");
+                        if (mode is "close" or "regroup" or "pin")
+                        {
+                            if (mode == "close") space.Tabs.Remove(moving);
+                            if (mode == "regroup") space.Splits.Add([tabs[0].Id, moving.Id]);
+                            route.Feedback();
+                            Check(window.LiftedTab == null, "A removed row or new split never leaves its old picture floating.");
+                            route.Escape();
+                            return;
+                        }
+                        var at = DragPoint(first, across ? .8 : .5, across ? .5 : .8);
+                        route.Over(window, at);
+                        Check(window.LiftedTab == null && BrowserWindow.DragInsertionOn(first) == false,
+                            $"Before the pair's middle, insert before the whole pair. Layout {app.Prefs.Layout}, " +
+                            $"point {at}, lifted {window.LiftedTab?.Label}, marker {BrowserWindow.DragInsertionOn(first)}.");
+                        if (mode == "after")
+                        {
+                            route.Over(window, DragPoint(last, across ? .2 : .5, across ? .5 : .2));
+                            Check(BrowserWindow.DragInsertionOn(last) == true, "Past the pair's middle, insert after both tabs.");
+                        }
+                        route.Release();
+                    });
+                    if (mode is "before" or "after")
+                        Check(space.Tabs.SequenceEqual(mode == "before" ? [tabs[0], moving, tabs[1], tabs[2], tabs[4]] : tabs) &&
+                            space.Splits.Single().SequenceEqual([tabs[1].Id, tabs[2].Id]),
+                            "The committed order matches the marker and keeps the split together.");
+                    Check(window.LiftedTab == null && DragChip(moving) == null, "The drag picture has retired.");
+                }
+                finally { window.CloseRequested(); }
+            }
+        }
+        finally { app.Prefs.SplitsOnDrop = saved; }
+    }
+
     private static async Task ExerciseSidebarSplitDrag(App app, Func<Workspace, BrowserWindow> present, CancellationToken token)
     {
         foreach (var mode in new[] { "single", "pair", "middle", "moving", "self", "column" })

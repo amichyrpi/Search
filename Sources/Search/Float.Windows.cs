@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
 using Forms = System.Windows.Forms;
 
 namespace Search.Windows;
@@ -160,7 +161,7 @@ internal sealed partial class BrowserWindow
                 if (!Pending()) return false;
                 if (!CanLift(target, reason)) continue;
                 var found = await target.LiftMovie(automatic, Prefs.FloatStyle == FloatStyle.System,
-                    Prefs.MeetPiP && MeetPiP.Applies(target.Source), Pending);
+                    Prefs.MeetPiP && MeetPiP.Applies(target.Source), () => Pending() && CanLift(target, reason));
                 if (found == null) continue;
                 if (found.EndedNative) return true;
                 var stillHere = browser.Space.Panes.Contains(target.Tab.Id);
@@ -268,18 +269,64 @@ internal sealed partial class BrowserWindow
         var profile = browser.Session.Spaces.FirstOrDefault(space => space.Tabs.Contains(tab))?.Profile;
         if (profile == null) return;
         var was = app.Library(profile).Sites.GetValueOrDefault(uri.IdnHost)?.NoFloat == true;
-        var button = new MenuItem { Header = (was ? "Enable" : "Disable") + " Picture in Picture on This Site" };
-        button.Click += (_, _) => SetGround(profile, uri, !was);
+        var button = new MenuItem { Header = FloatPolicy.GroundTitle(was) };
+        button.Click += (_, _) =>
+        {
+            if (!closed && Uri.TryCreate(tab.Url, UriKind.Absolute, out var current) &&
+                FloatPolicy.OffersChoice(Prefs, current, tab.Private) && current.IdnHost == uri.IdnHost &&
+                browser.Session.Spaces.Any(space => space.Profile == profile && space.Tabs.Contains(tab)))
+                SetGround(profile, uri, !was);
+        };
         menu.Items.Add(button);
+    }
+
+    internal void AddGroundPageMenu(TabPage page, CoreWebView2 core, CoreWebView2ContextMenuRequestedEventArgs args)
+    {
+        var target = args.ContextMenuTarget;
+        if (target.HasLinkUri || target.IsEditable || page.IsPeek || page.Profile != CurrentProfile ||
+            page.Source is not { } uri || !FloatPolicy.OffersChoice(Prefs, uri, page.Tab.Private)) return;
+        var items = args.MenuItems;
+        var media = target.Kind is CoreWebView2ContextMenuTargetKind.Video or CoreWebView2ContextMenuTargetKind.Audio;
+        var index = items.Count;
+        if (!media)
+        {
+            if (target.Kind != CoreWebView2ContextMenuTargetKind.Page) return;
+            var reload = TabPage.PageMenuIndex(items, "reload");
+            if (reload < 0) return;
+            index = reload + 1;
+            var bookmark = BookmarkCommand(page.Tab);
+            for (var i = index; i < items.Count; i++)
+                if (items[i].Label == "Copy Clean Link" || items[i].Label == bookmark) index = i + 1;
+        }
+        var was = Site(page, uri)?.NoFloat == true;
+        var entry = core.Environment.CreateContextMenuItem(FloatPolicy.GroundTitle(was), null, CoreWebView2ContextMenuItemKind.Command);
+        entry.CustomItemSelected += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (!closed && !page.IsDisposed && page.Core == core && page.Profile == CurrentProfile &&
+                page.Source == uri && FloatPolicy.OffersChoice(Prefs, uri, page.Tab.Private))
+                SetGround(page.Profile, uri, !was);
+        });
+        if (media)
+        {
+            items.Add(core.Environment.CreateContextMenuItem("", null, CoreWebView2ContextMenuItemKind.Separator));
+            items.Add(entry);
+        }
+        else items.Insert(index, entry);
     }
 
     private void SetGround(string profile, Uri uri, bool on)
     {
         app.Library(profile).Site(uri).NoFloat = on;
+        bool Matches(TabPage page) => page.Profile == profile && !page.Tab.Private && page.Source?.IdnHost == uri.IdnHost;
         if (on)
             foreach (var window in app.Windows.OfType<BrowserWindow>().ToArray())
-                if (window.movie?.Page is { } page && page.Profile == profile && page.Source?.IdnHost == uri.IdnHost)
+            {
+                if (window.liftedFor != FloatReason.Command && window.lifting?.Any(Matches) == true)
+                    window.CancelFloatRequest();
+                if (window.movie is { } current && Matches(current.Page) &&
+                    FloatPolicy.LandOnGround(current.Meeting, window.liftedFor))
                     window.LandVideo();
+            }
         app.Dirty();
     }
 }

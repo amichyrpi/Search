@@ -7,8 +7,85 @@ namespace Search.Tests;
 
 public sealed class DeveloperPerformanceTests
 {
+    private const string Pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
     private static DeveloperPerformanceProfile Load(string input) =>
         DeveloperPerformanceTrace.Import(Encoding.UTF8.GetBytes(input), "fixture");
+
+    [Fact]
+    public void ScreenshotStripChoosesLatestFrameBySlotAndPreservesEmptyPrefix()
+    {
+        var frames = new DeveloperPerformanceScreenshots();
+        var data = DeveloperPerformanceScreenshots.Decode("data:image/png;base64," + Pixel);
+        Assert.NotNull(data);
+        Assert.Equal(data, DeveloperPerformanceScreenshots.Decode(Pixel));
+        Assert.Null(DeveloperPerformanceScreenshots.Decode("not an image"));
+        Assert.Null(DeveloperPerformanceScreenshots.Decode(Convert.ToBase64String("plain text"u8)));
+        Assert.True(frames.Add(80, data));
+        Assert.True(frames.Add(30, data));
+        Assert.True(frames.Add(50, data));
+        Assert.Null(frames.At(25));
+        Assert.Equal(30, frames.At(29.5)!.Time);
+        Assert.Equal(50, frames.At(76)!.Time);
+        Assert.Equal(80, frames.At(80)!.Time);
+        Assert.Empty(frames.Strip(100, 0, 20));
+        Assert.Empty(frames.Strip(100, 100, -1));
+        Assert.Equal([(20d, 30d), (40d, 50d), (60d, 80d), (80d, 80d)],
+            frames.Strip(100, 100, 20).Select(row => (row.X, row.Shot.Time)));
+        Assert.False(frames.Add(-1, data));
+        Assert.False(frames.Add(double.NaN, data));
+        Assert.False(frames.Add(100, new byte[DeveloperPerformanceScreenshots.FrameBytes + 1]));
+        while (frames.Frames.Count < DeveloperPerformanceScreenshots.Limit)
+            Assert.True(frames.Add(120, data));
+        Assert.False(frames.Add(120, data));
+    }
+
+    [Fact]
+    public void OffThreadChromeAndWebKitScreenshotsStayOutOfEventLogAndRoundTrip()
+    {
+        var profile = Load("""
+            [{"pid":4,"tid":3,"ph":"M","name":"thread_name","args":{"name":"CrRendererMain"}},
+             {"pid":4,"tid":3,"ph":"X","name":"Layout","ts":20000,"dur":5000},
+             {"pid":9,"tid":2,"ph":"O","name":"Screenshot","ts":23000,"args":{"snapshot":"PIXEL"}},
+             {"pid":9,"tid":2,"ph":"O","name":"Screenshot","ts":24000,"args":{"snapshot":"invalid"}}]
+            """.Replace("PIXEL", Pixel));
+        Assert.Single(profile.Events);
+        Assert.Equal(3, Assert.Single(profile.Screenshots.Frames).Time);
+        var bytes = DeveloperPerformanceTrace.Export(profile);
+        using var doc = JsonDocument.Parse(bytes);
+        var shot = doc.RootElement.EnumerateArray().Single(entry => entry.GetProperty("name").GetString() == "Screenshot");
+        Assert.Equal("O", shot.GetProperty("ph").GetString());
+        Assert.Equal(Pixel, shot.GetProperty("args").GetProperty("snapshot").GetString());
+        var copy = DeveloperPerformanceTrace.Import(bytes, "copy");
+        Assert.Equal(3, Assert.Single(copy.Screenshots.Frames).Time);
+        var safari = Load("""
+            [{"type":"Screenshot","startTime":12,"data":{"imageData":"data:image/png;base64,PIXEL"}}]
+            """.Replace("PIXEL", Pixel));
+        Assert.Empty(safari.Events);
+        Assert.Equal(0, Assert.Single(safari.Screenshots.Frames).Time);
+    }
+
+    [Fact]
+    public void DimmingInheritsScriptSiteWhileExplicitFirstPartyChildrenStayBright()
+    {
+        var profile = new DeveloperPerformanceProfile([
+            new("JavaScriptFrame", "vendor", 0, 40, "https://cdn.third.test/script.js:2"),
+            new("Layout", "nested", 1, 2, Depth: 1),
+            new("FunctionCall", "inline", 3, 5, "about:blank", 1),
+            new("FunctionCall", "ours", 9, 10, "https://app.example.co.uk/main.js", 1),
+            new("Paint", "nested", 10, 4, Depth: 2),
+            new("NetworkRequest", "Script", 12, 4, "https://cdn.third.test/asset.js"),
+            new("FunctionCall", "idle", 42, 4)
+        ], 50, "test", pageAddress: "https://shop.example.co.uk/account?private=1");
+        Assert.Equal("example.co.uk", profile.PageSite);
+        Assert.Equal("127.0.0.1", DeveloperPerformanceThirdParties.Site("http://127.0.0.1:8123"));
+        Assert.Null(DeveloperPerformanceThirdParties.Site("data:text/javascript,test"));
+        Assert.Equal([0, 1, 2], DeveloperPerformanceThirdParties.Dimmed(profile).Order());
+        var copy = DeveloperPerformanceTrace.Import(DeveloperPerformanceTrace.Export(profile), "loaded");
+        Assert.Equal(profile.PageSite, copy.PageSite);
+        Assert.Equal([0, 1, 2], DeveloperPerformanceThirdParties.Dimmed(copy).Order());
+        Assert.Empty(DeveloperPerformanceThirdParties.Dimmed(new DeveloperPerformanceProfile(profile.Events, 50, "unknown")));
+    }
 
     [Fact]
     public void CpuProfileCoalescesSamplesAndAccountsForDirectChildren()
@@ -177,10 +254,11 @@ public sealed class DeveloperPerformanceTests
         Assert.Equal("recording 1",history.Entries[^1].Label);
         history.Clear();
         Assert.Empty(history.Entries);
-        var prefs = new Preferences { InspectorPerformanceMemory = true, InspectorDisableJavaScriptSamples = true };
+        var prefs = new Preferences { InspectorPerformanceMemory = true, InspectorDisableJavaScriptSamples = true, InspectorDimThirdParties = true };
         var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(prefs));
         Assert.True(restored!.InspectorPerformanceMemory);
         Assert.True(restored.InspectorDisableJavaScriptSamples);
+        Assert.True(restored.InspectorDimThirdParties);
     }
 
     [Theory]

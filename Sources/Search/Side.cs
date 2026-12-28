@@ -1677,10 +1677,10 @@ internal sealed partial class BrowserWindow
                 item.Pinned == tab.Pinned && item.PinnedAsRow == tab.PinnedAsRow && item.GroupId == tab.GroupId &&
                 (!item.Pinned || browser.PinUnit(item)[0] == item)).ToList();
             var position = args.GetPosition(button);
-            var after = top ? position.X > button.ActualWidth / 2 : position.Y > button.ActualHeight / 2;
+            var (edge, after) = TabRowPlacement(tab, button, position);
             var openAfterMove = !top && zone == DropZone.Loose && !moved.IsPin &&
                 moved != Active && tab.GroupId == null && moved.GroupId == null && browser.Selection.Count == 0;
-            var target = tab.Pinned ? browser.PinUnit(tab)[0] : tab;
+            var target = tab.Pinned ? browser.PinUnit(tab)[0] : edge;
             if (!browser.DropTab(moved, zone, candidates.IndexOf(target) + (after ? 1 : 0), tab.GroupId,
                 afterPin: zone == DropZone.Listed && after ? target : null)) return;
             args.Handled = true;

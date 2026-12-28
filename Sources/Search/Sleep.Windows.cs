@@ -405,7 +405,7 @@ internal sealed partial class TabPage
         ReleaseSleepingPreview();
         wakeForActivity = false;
         // Showing the controller can resume it before this handler runs.
-        if (notice.Text == WakeFailure) notice.Visibility = Visibility.Collapsed;
+        if (notice.Text == WakeFailure) notice.Clear();
         if (sleepNeedsRefresh)
         {
             sleepNeedsRefresh = false;
@@ -424,8 +424,7 @@ internal sealed partial class TabPage
             if (disposed || (!visible && !wakeForActivity) || currentNavigationId != navigation || core != Core) return;
             if (!TryWake(core) && visible)
             {
-                notice.Text = WakeFailure;
-                notice.Visibility = Visibility.Visible;
+                ShowTrouble(WakeFailure);
                 owner.PageChanged(this);
             }
         }

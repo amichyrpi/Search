@@ -91,6 +91,7 @@ internal static partial class SmokeTest
                 """);
             Check(await PdfExport.Save(core, Path.Combine(app.DataPath, "ordinary.pdf")).WaitAsync(token) &&
                 await page.Execute(unchanged) == "true", "An ordinary scrolling document retains its own layout.");
+            await ExercisePdfBehindFit(app, window, page, origin, token);
         }
         finally { window.CloseRequested(); }
     }

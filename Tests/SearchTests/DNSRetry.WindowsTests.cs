@@ -31,7 +31,7 @@ internal static partial class SmokeTest
             var failures = new List<string>();
             var trace = new List<string>();
             var accepted = new List<string>();
-            bool Says(string message) => VisualChildren(page.View).OfType<TextBlock>()
+            bool Says(string message) => VisualChildren(page.View).OfType<Trouble>()
                 .Any(label => label.IsVisible && label.Text == message);
             async Task Until(Func<bool> ready, string assertion)
             {

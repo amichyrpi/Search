@@ -1,16 +1,87 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
 // Profiler and Performance are scoped to this WebView2 target. Browser-wide
 // Tracing would collect unrelated tabs and cannot supply that isolation.
-internal sealed class DeveloperPerformanceCapture(CoreWebView2 core, bool samples, bool memory) : IDisposable
+internal sealed class DeveloperPerformanceCapture(CoreWebView2 core, bool samples, bool memory, bool screenshots = false) : IDisposable
 {
     private bool disposed, profilerEnabled, metricsEnabled;
     private readonly Stopwatch clock = new();
     private readonly DeveloperPerformanceTraffic traffic = new();
+    private readonly DeveloperPerformanceScreenshots frames = new();
+    private Task? pendingFrame;
+    private double lastFrame = -500;
+    internal int FrameCount => frames.Frames.Count;
+
+    internal Task CaptureFrame(bool force = false)
+    {
+        if (!screenshots || disposed || !clock.IsRunning || frames.Full) return Task.CompletedTask;
+        if (pendingFrame is { IsCompleted: false }) return pendingFrame;
+        var time = clock.Elapsed.TotalMilliseconds;
+        if (!force && time - lastFrame < 480) return Task.CompletedTask;
+        lastFrame = time;
+        return pendingFrame = CaptureViewport(time);
+    }
+
+    private async Task CaptureViewport(double time)
+    {
+        try
+        {
+            // This API captures the inspected WebView only. Never capture the
+            // host window, the desktop or a different tab.
+            using var output = new MemoryStream();
+            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, output);
+            if (disposed || !clock.IsRunning || output.Length > 16 * 1024 * 1024) return;
+            var data = output.ToArray();
+            var thumbnail = await Task.Run(() => Thumbnail(data));
+            if (!disposed && clock.IsRunning && thumbnail != null) frames.Add(time, thumbnail);
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error) ||
+            error is IOException or NotSupportedException or FormatException or OverflowException or OperationCanceledException) { }
+    }
+
+    private static byte[]? Thumbnail(byte[] data)
+    {
+        if (Preview(data) is not { } image) return null;
+        var encoder = new JpegBitmapEncoder { QualityLevel = 72 };
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var output = new MemoryStream();
+        encoder.Save(output);
+        return output.ToArray();
+    }
+
+    internal static BitmapSource? Preview(byte[] data)
+    {
+        if (data.Length < 8) return null;
+        try
+        {
+            using var input = new MemoryStream(data, writable: false);
+            // Read dimensions before decoding any imported pixels.
+            BitmapDecoder decoder = data[0] == 137
+                ? new PngBitmapDecoder(input, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None)
+                : new JpegBitmapDecoder(input, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            var header = decoder.Frames[0];
+            var width = header.PixelWidth;
+            var height = header.PixelHeight;
+            if (width <= 0 || height <= 0 || (long)width * height > 32_000_000) return null;
+            input.Position = 0;
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            if (width > height) image.DecodePixelWidth = Math.Min(400, width);
+            else image.DecodePixelHeight = Math.Min(400, height);
+            image.StreamSource = input;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error) ||
+            error is IOException or NotSupportedException or FormatException or OverflowException) { return null; }
+    }
     private readonly List<DeveloperPerformanceEvent> heapSamples = [];
     private bool measuringHeap;
     internal void OnNetworkEvent(string name, JsonElement message)
@@ -79,7 +150,7 @@ internal sealed class DeveloperPerformanceCapture(CoreWebView2 core, bool sample
         return data;
     }
 
-    internal async Task<DeveloperPerformanceProfile> Stop(string label, bool paused)
+    internal async Task<DeveloperPerformanceProfile> Stop(string label, bool paused, string? pageAddress)
     {
         clock.Stop();
         var span = clock.Elapsed.TotalMilliseconds;
@@ -168,7 +239,7 @@ internal sealed class DeveloperPerformanceCapture(CoreWebView2 core, bool sample
             catch (Exception error) when (InspectorProtocol.Unavailable(error) || error is TimeoutException or FormatException) { }
         }
         if (rows.Count == 0 && metrics.Count > 0) rows.Add(new("RecordingBounds", "Recording interval", 0, span));
-        return new DeveloperPerformanceProfile(rows, span, label, metrics);
+        return new DeveloperPerformanceProfile(rows, span, label, metrics, frames, pageAddress);
     }
 
     public void Dispose()
