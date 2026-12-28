@@ -11,8 +11,8 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
 | Swift application, build, and plugin files | 101 | 372 | 0 | 14 | 100.0% | 21.4% |
-| Swift regression and test support files | 331 | 194 | 0 | 8 | 100.0% | 63.0% |
-| All v1.0.30 Swift files | 432 | 566 | 0 | 22 | 100.0% | 43.3% |
+| Swift regression and test support files | 332 | 193 | 0 | 8 | 100.0% | 63.2% |
+| All v1.0.30 Swift files | 433 | 565 | 0 | 22 | 100.0% | 43.4% |
 | v1.0.30 Settings index | 258 | 22 | 0 | 11 | 100.0% | 92.1% |
 | User-facing features | 23 | 26 | 0 | 1 | 100.0% | 46.9% |
 
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
-| Tests/SearchTests | 326 | 187 | 0 | 8 | 100.0% | 63.5% |
+| Tests/SearchTests | 327 | 186 | 0 | 8 | 100.0% | 63.7% |
 | scripts | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 
 ## User-facing features
@@ -337,7 +337,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Fill in sign-ins | passwords | `passwords.fill` | Verified | 100% | SignInSettings.WindowsTests.cs and PasswordProof.WindowsTests.cs verify persisted settings, real field clicks, multiple same-origin accounts in a native picker, a single fill without submission, proof denial and revocation when fields or preferences change. The keyboard tests cover account filtering, scrolling and selection without submitting. |
 | Ask for Touch ID before filling | passwords | `passwords.fill.prove` | Partial | 0% | Require Windows Hello to fill Search logins gates Search's manual fill on Windows 11. PasswordProofTests.cs and PasswordProof.WindowsTests.cs check denials, reuse and invalidation with injected proof. Live Hello validation remains. |
 | Offer codes from Messages | passwords | `passwords.messages` | Partial | 0% | Offer codes from Messages enables Paste copied verification code for eligible HTTPS fields. MessageCodeTarget.WindowsTests.cs uses a synthetic clipboard. Copying from Phone Link is manual and direct OS suggestions remain. |
-| Offer passkeys | passwords | `passkeys` | Partial | 0% | Windows and WebView2 handle passkey sign-in. SignInSettings.WindowsTests.cs checks Windows passkey management and availability. Per-browser offers and physical authenticator verification remain open. PasskeyBehavior.WindowsTests.cs exercises WebAuthn registration, assertions and frame policy with a virtual authenticator. |
+| Offer passkeys | passwords | `passkeys` | Partial | 0% | Windows and WebView2 handle passkey sign-in. SignInSettings.WindowsTests.cs checks the Windows passkey management action and its explanation. WebView2 has no supported per-browser offer switch. PasskeyBehavior.WindowsTests.cs exercises registration, assertions and frame policy with a virtual authenticator. Physical authenticator verification remains open. |
 | Passwords from Apple's Passwords app | passwords | `passwords.apple` | macOS only | — | This setting controls an Apple-specific platform exclusion. |
 | Suggest strong passwords | passwords | `passwords.generate` | Partial | 0% | StrongPasswords.WindowsTests.cs exercises inline and WebView2 edit-menu suggestions, paired signup and password changes, saving and filling gates, stale offers, private tabs and unsafe forms. The Windows generator uses WebView2 save offers. Live acceptance by the password provider remains unverified. |
 | Stay connected after Search quits | passwords | `passwords.apple.keep` | macOS only | — | This setting controls an Apple-specific platform exclusion. |
@@ -1196,7 +1196,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/OpenedBehindNoticeTests.swift](Tests/SearchTests/OpenedBehindNoticeTests.swift) | Verified | 100% | OpenedBehindNoticeTests.cs runs all five release cases with WebView2 link clicks, checks activation, the folded state, suppressing notices and selecting the announced tab. |
 | [Tests/SearchTests/OptInTests.swift](Tests/SearchTests/OptInTests.swift) | Verified | 100% | OptInTests.cs checks consent, email validation, request bodies, headers, errors and saved newsletter state. The iPhone beta is excluded. |
 | [Tests/SearchTests/OptionClickTests.swift](Tests/SearchTests/OptionClickTests.swift) | Verified | 100% | SplitResize.WindowsTests.cs checks column and strip Alt-clicks, plain selection, switching split membership, detaching, the privacy boundary, an empty pane and the active square pin. |
-| [Tests/SearchTests/OtherBrowsersTests.swift](Tests/SearchTests/OtherBrowsersTests.swift) | Partial | 0% | OtherBrowsers.cs reads registered Windows browsers. BookmarksBarMenuTests.cs and BookmarkNativeMenu.WindowsTests.cs verify offers, exclusions and intercepted handoff. Live external browser delivery remains. |
+| [Tests/SearchTests/OtherBrowsersTests.swift](Tests/SearchTests/OtherBrowsersTests.swift) | Verified | 100% | SettingsParity.WindowsTests.cs verifies the default, saved choice and three release search aliases. BookmarkNativeMenu.WindowsTests.cs covers self-only and duplicate destinations, unsafe and nonpersistent addresses, a fresh native context target per click and the full encoded URL sent to the chosen executable. Like the upstream probe, the Windows tests intercept the launch. |
 | [Tests/SearchTests/OwnPageMetricsTests.swift](Tests/SearchTests/OwnPageMetricsTests.swift) | Verified | 100% | OwnPageMetricsTests.generated.cs translates every test in this release fixture and exercises the compiled Windows implementation in xUnit. |
 | [Tests/SearchTests/OwnPageMouseButtonsTests.swift](Tests/SearchTests/OwnPageMouseButtonsTests.swift) | Verified | 100% | OwnPageMouseButtons.WindowsTests.cs routes mouse back and forward on internal pages, restores Settings details, checks branching, tab and split isolation and defers to the live web controller on sites. |
 | [Tests/SearchTests/OwnPageZoomTests.swift](Tests/SearchTests/OwnPageZoomTests.swift) | Partial | 0% | OwnPageZoomTests.cs and PageZoomTests.cs check site and default zoom controls, keyboard variants, Settings and other own pages, private isolation and live peeks. The space overview remains. |

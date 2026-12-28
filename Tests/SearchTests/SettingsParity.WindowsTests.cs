@@ -448,10 +448,18 @@ internal static partial class SmokeTest
             await Switch("Backspace goes back");
             Check(prefs.GoToSelection != menuPrefs.GoToSelection && prefs.OffersOtherBrowsers != menuPrefs.OffersOtherBrowsers &&
                 prefs.BackspaceGoesBack != menuPrefs.BackspaceGoesBack, "Context menu and Backspace controls change independently.");
-            search.Text = "Firefox";
-            await WaitForSettingsSearch(window, view, search.Text, token);
-            Check(WithId<CheckBox>("menu.otherBrowsers").IsChecked == prefs.OffersOtherBrowsers,
-                "Searching by browser name finds the live menu choice.");
+            Check(!new Preferences().OffersOtherBrowsers, "Search leaves other-browser handoff off by default.");
+            foreach (var query in new[] { "another browser", "Chrome", "Firefox" })
+            {
+                search.Text = query;
+                await WaitForSettingsSearch(window, view, query, token);
+                Check(WithId<CheckBox>("menu.otherBrowsers").IsChecked == prefs.OffersOtherBrowsers,
+                    $"Searching for {query} finds the live browser handoff switch.");
+            }
+            var restoredMenu = System.Text.Json.JsonSerializer.Deserialize<Preferences>(
+                System.Text.Json.JsonSerializer.Serialize(prefs));
+            Check(restoredMenu?.OffersOtherBrowsers == prefs.OffersOtherBrowsers,
+                "The browser handoff choice survives serialization.");
 
             search.Text = "clear cache";
             await WaitForSettingsSearch(window, view, search.Text, token);

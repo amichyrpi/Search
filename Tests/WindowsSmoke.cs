@@ -463,12 +463,13 @@ internal static partial class SmokeTest
                 await ExerciseTabCloseParity(app, baseUrl, timeout.Token);
                 await ExerciseNavigationReload(app, baseUrl, timeout.Token);
                 await ExerciseColumnMenu(app, baseUrl, timeout.Token);
+                await ExerciseBookmarkNativeMenu(app, baseUrl, timeout.Token);
                 await ExerciseOpenedBehind(app, baseUrl, timeout.Token);
                 await ExerciseTabWheel(app, timeout.Token);
                 await ExerciseHistoryRefresh(app, baseUrl, timeout.Token);
                 await ExerciseHomeTiles(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                    "PASS pin shortcuts, grouped close and undo, selected reloads, column menu and Home tiles.");
+                    "PASS pin shortcuts, grouped close and undo, selected reloads, column and native page menus, and Home tiles.");
             }
             finally { timeout.Cancel(); }
             app.Shutdown();

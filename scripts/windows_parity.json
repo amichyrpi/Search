@@ -1873,8 +1873,8 @@
       "OtherBrowsers.cs reads registered Windows browsers. BookmarksBarMenuTests.cs and BookmarkNativeMenu.WindowsTests.cs verify offers, exclusions and intercepted handoff. Live external browser delivery remains."
     ],
     "Tests/SearchTests/OtherBrowsersTests.swift": [
-      "Partial",
-      "OtherBrowsers.cs reads registered Windows browsers. BookmarksBarMenuTests.cs and BookmarkNativeMenu.WindowsTests.cs verify offers, exclusions and intercepted handoff. Live external browser delivery remains."
+      "Verified",
+      "SettingsParity.WindowsTests.cs verifies the default, saved choice and three release search aliases. BookmarkNativeMenu.WindowsTests.cs covers self-only and duplicate destinations, unsafe and nonpersistent addresses, a fresh native context target per click and the full encoded URL sent to the chosen executable. Like the upstream probe, the Windows tests intercept the launch."
     ],
     "Sources/Search/DuskColours.swift": [
       "Verified",
@@ -4472,7 +4472,7 @@
     ],
     "passkeys": [
       "Partial",
-      "Windows and WebView2 handle passkey sign-in. SignInSettings.WindowsTests.cs checks Windows passkey management and availability. Per-browser offers and physical authenticator verification remain open. PasskeyBehavior.WindowsTests.cs exercises WebAuthn registration, assertions and frame policy with a virtual authenticator."
+      "Windows and WebView2 handle passkey sign-in. SignInSettings.WindowsTests.cs checks the Windows passkey management action and its explanation. WebView2 has no supported per-browser offer switch. PasskeyBehavior.WindowsTests.cs exercises registration, assertions and frame policy with a virtual authenticator. Physical authenticator verification remains open."
     ],
     "shield": [
       "Partial",

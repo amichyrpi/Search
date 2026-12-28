@@ -1628,7 +1628,7 @@ internal sealed partial class WpfSettings
         "Address bar commands" => "Type part of a command name in the address field. Select a command to run it from the list.",
         "Shared sign-ins" => "Choose the sites whose sign-ins can follow you across spaces in the same profile.",
         "Fill in sign-ins" => "Click an empty sign-in field on a secure page to choose an account for the site, or choose Fill saved login from the browser menu. WebView2 and extensions manage their own autofill.",
-        "Offer passkeys" => "On supported sites, Windows handles the sign-in prompt. Manage passkeys saved on this device in Windows Settings. Security keys and phones keep their own passkeys.",
+        "Offer passkeys" => "WebView2 and Windows handle passkey sign-ins. Search cannot turn passkey prompts on or off. Manage passkeys saved on this device in Windows Settings. Security keys and phones keep their own passkeys.",
         "Offer codes from Messages" => "Copy a verification code, then right-click the code field on a secure page to paste it. Search doesn’t read your messages.",
         "Suggest strong passwords" => "On a sign-up form, you can use the generated password or type your own.",
         "Block ads and trackers" => "You can pause blocking for a particular site if a page stops working.",
