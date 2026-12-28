@@ -55,6 +55,11 @@ internal sealed partial class BrowserWindow
             }
             tile.Children.Add(ground);
         }
+        if (tab == Active && SystemParameters.HighContrast)
+        {
+            ground.BorderThickness = new Thickness(1);
+            ground.BorderBrush = SystemColors.WindowTextBrush;
+        }
         mark.HorizontalAlignment = HorizontalAlignment.Center;
         mark.VerticalAlignment = VerticalAlignment.Center;
         tile.Children.Add(mark);

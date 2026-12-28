@@ -990,7 +990,8 @@ internal sealed partial class BrowserWindow
     private void ActivateSpace(Workspace space, FrameworkElement anchor)
     {
         var keyboard = anchor.IsKeyboardFocused && InputManager.Current.MostRecentInputDevice is KeyboardDevice;
-        ChangeSpace(space);
+        if (keyboard) ChangeSpace(space);
+        else GoToSpace(space);
         if (!keyboard || browser.Space != space) return;
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {

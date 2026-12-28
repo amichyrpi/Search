@@ -936,6 +936,7 @@ internal sealed partial class BrowserWindow
 
     private void DismissOverlay(bool restorePageFocus)
     {
+        RemoveHomeFade();
         var returnKeys = restorePageFocus && address?.IsKeyboardFocusWithin == true;
         if (address != null) RemoveHandler(Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler(OutsideAddress));
         DismissInlineAddress();

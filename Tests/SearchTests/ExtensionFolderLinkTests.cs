@@ -114,6 +114,18 @@ public sealed class ExtensionFolderLinkTests : IDisposable
     }
 
     [Fact]
+    public void ReloadRejectsAnIdentityChangeOrAKeyAddedToALiveFolder()
+    {
+        var source = Folder("Live");
+        var id = UnpackedExtension.PathId(source);
+        Assert.Equal(Manifest, UnpackedExtension.ReadInstalledManifest(source, id));
+        var other = Folder("Other");
+        Assert.Throws<InvalidDataException>(() => UnpackedExtension.ReadInstalledManifest(other, id));
+        Folder("Live", keyed: true);
+        Assert.Throws<InvalidDataException>(() => UnpackedExtension.ReadInstalledManifest(source, id));
+    }
+
+    [Fact]
     public void AddingALinkDuringReviewCannotChangeTheApprovedDirectory()
     {
         var source = Folder("Live");
@@ -121,6 +133,7 @@ public sealed class ExtensionFolderLinkTests : IDisposable
         Assert.False(review.Copied);
         Link(Path.Combine(source, "new"), Folder("External"));
         Assert.Throws<InvalidDataException>(review.CheckReview);
+        Assert.Throws<InvalidDataException>(() => UnpackedExtension.ReadInstalledManifest(source, review.Id));
     }
 
     // Windows directory junctions exercise reparse points without requiring

@@ -104,6 +104,9 @@ internal static class ExtensionSiteAccessView
         if (script.ExcludeMatches.Count > 0) rows.Add("Excluded patterns  " + Patterns(script.ExcludeMatches));
         if (script.IncludeGlobs.Count > 0) rows.Add("Included URL filters  " + Patterns(script.IncludeGlobs));
         if (script.ExcludeGlobs.Count > 0) rows.Add("Excluded URL filters  " + Patterns(script.ExcludeGlobs));
+        if (script.AllFrames) rows.Add("Includes matching subframes.");
+        if (script.MatchAboutBlank) rows.Add("Includes blank frames opened by matching pages.");
+        if (script.MatchOriginAsFallback) rows.Add("Includes related frames based on their initiating origin.");
         return string.Join("\n", rows);
 
         static string Patterns(IEnumerable<string> values) => string.Join(", ", values.Select(Address.Clean));
@@ -190,6 +193,21 @@ internal sealed partial class WpfSettings
 
         bool Current() => row.IsVisible && enabled.IsEnabled && browser.ExtensionsAvailable && browser.CurrentExtensions == library;
 
+        async void Reload()
+        {
+            if (!Current() || entry == null) return;
+            row.IsEnabled = false;
+            try
+            {
+                message.Text = "Reloading extension…";
+                var result = await browser.ReloadExtension(library, id, entry, () => row.IsVisible);
+                if (!host.IsVisible || browser.CurrentExtensions != library) return;
+                message.Text = result;
+                await FillExtensions(host, library);
+            }
+            finally { row.IsEnabled = true; }
+        }
+
         async void RunUpdate(bool review)
         {
             if (!Current() || entry == null || !ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry)) return;
@@ -220,6 +238,7 @@ internal sealed partial class WpfSettings
                 }));
                 if (ExtensionEntry.Page(id, entry.Options) != null)
                     actions.Add(("Options", () => { if (Current()) _ = browser.ShowExtension(id, true, options: true); }));
+                if (browser.CanReloadExtension(library, id, entry)) actions.Add(("Reload", Reload));
             }
             actions.Add((ExtensionSiteAccessView.Title, () =>
             {

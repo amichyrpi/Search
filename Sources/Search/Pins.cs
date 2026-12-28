@@ -218,10 +218,11 @@ internal sealed partial class BrowserWindow
         button.Padding = new Thickness(4);
         button.Height = Prefs.RoomyTabs && !icons ? 38 : 32;
         if (!Prefs.ArcSidebar || top || icons) button.Width = icons ? 32 : Prefs.RoomyTabs ? 42 : 34;
-        MarkKeptAwake(button, mark, shown, selected, square: true);
         if (active && PinSquareColours) ColourPin(button, mark);
         if (ArcColumn)
             StyleArcPin(button, mark, active, unit.Any(tab => browser.Selection.Contains(tab.Id)), listed: false);
+        MarkKeptAwake(button, mark, shown, selected, square: true);
+        if (active && !top && SystemParameters.HighContrast) button.BorderBrush = SystemColors.WindowTextBrush;
         if (top) SizeStripPin(button);
         if (OpeningIcons) ConfigureOpenedIconRow(button, shown, icon, active, true);
         button.PreviewMouseLeftButtonDown += (_, args) =>

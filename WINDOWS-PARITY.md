@@ -10,9 +10,9 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 
 | Scope | Verified | Partial | Open | Excluded | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- | --- |
-| Swift application, build, and plugin files | 83 | 206 | 185 | 13 | 61.0% | 17.5% |
-| Swift regression and test support files | 253 | 116 | 153 | 11 | 70.7% | 48.5% |
-| All v1.0.30 Swift files | 336 | 322 | 338 | 24 | 66.1% | 33.7% |
+| Swift application, build, and plugin files | 84 | 205 | 185 | 13 | 61.0% | 17.7% |
+| Swift regression and test support files | 259 | 115 | 148 | 11 | 71.6% | 49.6% |
+| All v1.0.30 Swift files | 343 | 320 | 333 | 24 | 66.6% | 34.4% |
 | v1.0.30 Settings index | 256 | 26 | 0 | 9 | 100.0% | 90.8% |
 | User-facing features | 23 | 26 | 0 | 1 | 100.0% | 46.9% |
 
@@ -24,7 +24,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Installer | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Package manifest | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Prototype | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Sources/DevToolsFull | 7 | 28 | 123 | 0 | 22.2% | 4.4% |
+| Sources/DevToolsFull | 8 | 27 | 123 | 0 | 22.2% | 5.1% |
 | Sources/DevToolsLite | 0 | 1 | 0 | 0 | 100.0% | 0.0% |
 | Sources/DevToolsShared | 0 | 5 | 4 | 0 | 55.6% | 0.0% |
 | Sources/Search | 76 | 170 | 54 | 13 | 82.0% | 25.3% |
@@ -37,7 +37,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Tests/RegistrableRegression | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
 | Tests/RelaunchProbe | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 | Tests/ScrollPlain | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
-| Tests/SearchTests | 251 | 114 | 145 | 11 | 71.6% | 49.2% |
+| Tests/SearchTests | 257 | 113 | 140 | 11 | 72.5% | 50.4% |
 | scripts | 0 | 0 | 1 | 0 | 0.0% | 0.0% |
 
 ## User-facing features
@@ -430,7 +430,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/DevToolsFull/DeveloperCSSOverviewModel.swift](Sources/DevToolsFull/DeveloperCSSOverviewModel.swift) | Partial | 0% | DeveloperCSSOverview.js and DeveloperCSSOverview.Windows.cs capture on demand for the dock. Inspector.WindowsTests.cs checks selector counts, colors, fonts, static offsets, media, contrast, element reveal and clear. Hover highlighting, wide-gamut contrast and all unused-rule cases remain. |
 | [Sources/DevToolsFull/DeveloperCSSOverviewView.swift](Sources/DevToolsFull/DeveloperCSSOverviewView.swift) | Partial | 0% | DeveloperCSSOverview.js and DeveloperCSSOverview.Windows.cs capture on demand for the dock. Inspector.WindowsTests.cs checks selector counts, colors, fonts, static offsets, media, contrast, element reveal and clear. Hover highlighting, wide-gamut contrast and all unused-rule cases remain. |
 | [Sources/DevToolsFull/DeveloperChrome.swift](Sources/DevToolsFull/DeveloperChrome.swift) | Open | 0% | — |
-| [Sources/DevToolsFull/DeveloperColorContrast.swift](Sources/DevToolsFull/DeveloperColorContrast.swift) | Partial | 0% | DeveloperElements.Windows.cs exercises APCA for opaque colors. Color suggestions and full compositing remain. |
+| [Sources/DevToolsFull/DeveloperColorContrast.swift](Sources/DevToolsFull/DeveloperColorContrast.swift) | Partial | 0% | DeveloperColorContrast.Windows.cs and InspectorElements.WindowsTests.cs cover translucent sRGB layers, large text, AA, AAA and APCA, live suggestions, stale edits and refusing ambiguous image backgrounds. Wide gamut and picker preferences remain. |
 | [Sources/DevToolsFull/DeveloperCommandMenu.swift](Sources/DevToolsFull/DeveloperCommandMenu.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperCompactScrollers.swift](Sources/DevToolsFull/DeveloperCompactScrollers.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperConsoleFormatters.swift](Sources/DevToolsFull/DeveloperConsoleFormatters.swift) | Open | 0% | — |
@@ -554,7 +554,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/DevToolsFull/DeveloperSourcesWorkspace.swift](Sources/DevToolsFull/DeveloperSourcesWorkspace.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperStorageValuePreview.swift](Sources/DevToolsFull/DeveloperStorageValuePreview.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperStyleAngle.swift](Sources/DevToolsFull/DeveloperStyleAngle.swift) | Open | 0% | — |
-| [Sources/DevToolsFull/DeveloperStyleChains.swift](Sources/DevToolsFull/DeveloperStyleChains.swift) | Partial | 0% | DeveloperElements.Windows.cs, Inspector.Protocol.Windows.cs and InspectorElements.WindowsTests.cs exercise matched and computed styles, adopted sheets, edits, variable chains and filters in the dock. Some editor controls, math probes and automation remain. |
+| [Sources/DevToolsFull/DeveloperStyleChains.swift](Sources/DevToolsFull/DeveloperStyleChains.swift) | Verified | 100% | DeveloperStyleChains.Windows.cs and InspectorElements.WindowsTests.cs check nested variable chains, fallbacks and cycles, declaration order, nested CSS math and measured intermediate values. |
 | [Sources/DevToolsFull/DeveloperStyleEditors.swift](Sources/DevToolsFull/DeveloperStyleEditors.swift) | Partial | 0% | DeveloperElements.Windows.cs, Inspector.Protocol.Windows.cs and InspectorElements.WindowsTests.cs exercise matched and computed styles, adopted sheets, edits, variable chains and filters in the dock. Some editor controls, math probes and automation remain. |
 | [Sources/DevToolsFull/DeveloperStyleSpecificity.swift](Sources/DevToolsFull/DeveloperStyleSpecificity.swift) | Open | 0% | — |
 | [Sources/DevToolsFull/DeveloperStylesEditing.swift](Sources/DevToolsFull/DeveloperStylesEditing.swift) | Partial | 0% | DeveloperElements.Windows.cs, Inspector.Protocol.Windows.cs and InspectorElements.WindowsTests.cs exercise matched and computed styles, adopted sheets, edits, variable chains and filters in the dock. Some editor controls, math probes and automation remain. |
@@ -672,7 +672,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/ExtensionWorkerRecovery.swift](Sources/Search/ExtensionWorkerRecovery.swift) | Open | 0% | — |
 | [Sources/Search/ExtensionWorkerRestarts.swift](Sources/Search/ExtensionWorkerRestarts.swift) | Open | 0% | — |
 | [Sources/Search/Extensions.swift](Sources/Search/Extensions.swift) | Partial | 0% | Verified CRX3 installation and WebView2 extension management. `ExtensionPackageTests.cs` verifies a signed fixture, and the smoke suite loads an unpacked extension. ExtensionUpdate.WindowsTests.cs checks signed version and ID matching and replacement with preserved storage. Automatic checks are opt-in and installation requires approval. |
-| [Sources/Search/ExtensionsUI.swift](Sources/Search/ExtensionsUI.swift) | Partial | 0% | ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Live extension pages update popup routes, titles, badge text and enabled state. Per-tab overrides, closed-background changes and click-only actions remain. |
+| [Sources/Search/ExtensionsUI.swift](Sources/Search/ExtensionsUI.swift) | Partial | 0% | ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Live extension pages update popup routes, titles, badge text and enabled state. Per-tab overrides, closed-background changes and click-only actions remain. UnpackedExtension.WindowsTests.cs checks Reload for directly loaded folders with expanded access review and preserved data. |
 | [Sources/Search/Fetching.swift](Sources/Search/Fetching.swift) | Partial | 0% | Fetching.cs and DownloadLifecycleTests.cs verify interrupted ranged transfers, collisions, exact payloads, native Save dialogs, original sign-ins and Retry after closing a tab. DownloadParity.WindowsTests.cs substitutes a same-volume move for the final Recycle Bin operation. |
 | [Sources/Search/FilterResponses.swift](Sources/Search/FilterResponses.swift) | Partial | 0% | `FilterResponses.cs`, `FilterRules.cs` and `Tab.cs` return scoped local bodies to WebView2. Conflict handling and the remaining cross-frame cases still need comparison. |
 | [Sources/Search/FilterRules.swift](Sources/Search/FilterRules.swift) | Partial | 0% | `FilterRules.cs` supports domain, wildcard, regex, resource and cosmetic rules with release limits. The full WebKit matching corpus remains. |
@@ -708,7 +708,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/ICloudSync.swift](Sources/Search/ICloudSync.swift) | macOS only | — | Apple-specific appearance, account, device or Safari integration. |
 | [Sources/Search/IPhoneAsk.swift](Sources/Search/IPhoneAsk.swift) | Excluded on Windows | — | iPhone beta enrollment was removed from Welcome and About. |
 | [Sources/Search/IconBackdrop.swift](Sources/Search/IconBackdrop.swift) | Verified | 100% | IconBackdrop.Windows.cs, IconBackdropTests.cs and IconBackdrop.WindowsTests.cs check complete image decoding, changing icons, plate decisions, color fields and active rims across layouts. |
-| [Sources/Search/Icons.swift](Sources/Search/Icons.swift) | Partial | 0% | Icons.cs stores decoded images by profile, clears them with history, rejects late and oversized downloads, and restores saved Home icons. Private image caching and per-path variants remain. |
+| [Sources/Search/Icons.swift](Sources/Search/Icons.swift) | Partial | 0% | Icons.cs and Tab.cs isolate live page badges from the profile cache, support private redraw from WebView2, clear by profile and bound downloads. Full per-path site icon storage and appearance variants remain. |
 | [Sources/Search/ImageBackdrop.swift](Sources/Search/ImageBackdrop.swift) | Verified | 100% | ImageBackdrop.cs uses the v1.0.30 #1c1c1e backdrop for standalone image documents. ImageBackdrop.WindowsTests.cs checks a live WebView2 GIF and a regular HTML page containing an image. |
 | [Sources/Search/ImageMenu.swift](Sources/Search/ImageMenu.swift) | Partial | 0% | PictureMenu.WindowsTests.cs invokes WebView2 context menus on the page, a link, a linked image and an image. It checks private link opening, link precedence and a real split image pane. Chromium owns Save and Copy. Blob images and extension-contributed entries remain unverified. |
 | [Sources/Search/Import.swift](Sources/Search/Import.swift) | Partial | 0% | Arc sidebar, current Zen session, and HTML bookmark import. `ImportSidebarTests.cs` covers Arc folders and a compressed Zen fixture. |
@@ -835,7 +835,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/SpaceGradient.swift](Sources/Search/SpaceGradient.swift) | Partial | 0% | `SpaceGradient.cs` and `Spaces.cs` implement OKLab, 24 stops, 14 swatches, six presets, custom wells, strength, grain and Escape. Transition and full visual matching remain. |
 | [Sources/Search/SpaceRoutes.swift](Sources/Search/SpaceRoutes.swift) | Partial | 0% | RoutingVisuals.WindowsTests.cs and WindowsRoutingSmoke.cs check inline rules, stale choices and external fallback. The OS sender identity and physical multi-monitor chooser need review. |
 | [Sources/Search/SpaceSettings.swift](Sources/Search/SpaceSettings.swift) | Partial | 0% | C# tab, workspace and split model in `Session.cs`. Sidebar and WebView2 integration in `Browser.cs`, `Side.cs`, and `Tab.cs`. |
-| [Sources/Search/SpaceSwipe.swift](Sources/Search/SpaceSwipe.swift) | Partial | 0% | SpaceSwipe.generated.cs now includes v1.0.30 spring and offset calculations. The WPF implementation follows these curves for discrete switches. Continuous trackpad tracking remains. |
+| [Sources/Search/SpaceSwipe.swift](Sources/Search/SpaceSwipe.swift) | Partial | 0% | SpaceSwipe.cs applies release spring calculations and stages same-profile Home transitions with reversal, interruption and focus restoration. Continuous physical trackpad tracking remains. |
 | [Sources/Search/SpaceWheel.swift](Sources/Search/SpaceWheel.swift) | Partial | 0% | SpaceWheel.generated.cs compiles the release WheelSteps struct. SpaceSwipe.cs connects it to WPF and WM_MOUSEHWHEEL. Physical tablet proximity and driver identification differ on Windows. |
 | [Sources/Search/Spaces.swift](Sources/Search/Spaces.swift) | Partial | 0% | `Spaces.cs`, `Side.cs` and `Session.cs` provide icon selection, space buttons, drag movement, profile boundaries and live shared pins. Swipe and multiwindow behavior remain. |
 | [Sources/Search/SpacesExport.swift](Sources/Search/SpacesExport.swift) | Partial | 0% | SpacesExport.cs and ImportPanel.cs write sorted v1 JSON and HTML across windows, skipping private windows and resolving saved titles, mirrored tabs and shared pins. Live feed refresh and full parked-session behavior remain. |
@@ -866,7 +866,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/TabMemory.swift](Sources/Search/TabMemory.swift) | Partial | 0% | TabMemory.cs reports the current renderer working set and skips suspended pages. Shared renderer attribution differs between engines. |
 | [Sources/Search/TabOffers.swift](Sources/Search/TabOffers.swift) | Open | 0% | — |
 | [Sources/Search/TabShortcutHint.swift](Sources/Search/TabShortcutHint.swift) | Verified | 100% | TabShortcutHint.cs draws numbered WPF adorners for the current modifiers and clears them on focus loss. TabShortcutHintTests.cs and SpaceShortcutHintTests.cs check the mapped keys, pinned rows, groups, splits and the last shortcut. |
-| [Sources/Search/TabSwitcher.swift](Sources/Search/TabSwitcher.swift) | Partial | 0% | SwitcherVisuals.WindowsTests.cs covers grids, split clipping, small windows, commands, privacy and focus. SleepActivity.WindowsTests.cs verifies switcher detection of a simulated child-frame call. Live hardware remains untested. |
+| [Sources/Search/TabSwitcher.swift](Sources/Search/TabSwitcher.swift) | Partial | 0% | SwitcherVisuals.WindowsTests.cs covers grids, split clipping, small windows sized from measured page length before first reveal, commands, privacy and focus. SleepActivity.WindowsTests.cs verifies switcher detection of a simulated child-frame call. Live hardware remains untested. |
 | [Sources/Search/ThemesPage.swift](Sources/Search/ThemesPage.swift) | Verified | 100% | ThemesPage.WindowsTests.cs checks preview measurements, responsive controls, gradients, field size and transparency, keyboard slider changes, saved image replacement and removal. |
 | [Sources/Search/TidyTitles.swift](Sources/Search/TidyTitles.swift) | Partial | 0% | TidyTitles.cs uses local extractive shortening, validation, caching, raw-title matching and identity checks. Desktop tests exercise live title changes, privacy, captions and original titles. Output differs from the macOS language model. |
 | [Sources/Search/Toolbar.swift](Sources/Search/Toolbar.swift) | Partial | 0% | Toolbar.Windows.cs supplies navigation controls, tint, extension placement and folded access. Desktop tests cover placement and sampling. Detailed hit-target and layout comparisons remain. |
@@ -1058,7 +1058,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/ExtensionWorkerRestartsTests.swift](Tests/SearchTests/ExtensionWorkerRestartsTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/ExtensionsAtAddressTests.swift](Tests/SearchTests/ExtensionsAtAddressTests.swift) | Verified | 100% | ExtensionsAtAddressTests.cs covers adjacent capacity, balanced rows, empty and wrapped grids, vertical dragging and placement gates. ExtensionPopupSizingTests.cs exercises a WebView2 action. |
 | [Tests/SearchTests/ExtensionsAtTopTests.swift](Tests/SearchTests/ExtensionsAtTopTests.swift) | Verified | 100% | ExtensionsAtAddressTests.cs checks default and restored placement. SettingsParity.WindowsTests.cs, FullScreenHelm.WindowsTests.cs and ExtensionPopupSizingTests.cs cover address gating, available space, header, footer and the menu anchor. |
-| [Tests/SearchTests/FaviconMemoryTests.swift](Tests/SearchTests/FaviconMemoryTests.swift) | Partial | 0% | FaviconMemory.WindowsTests.cs checks a live icon change, clearing one profile while keeping open pages, late responses and size limits with or without a declared length. Private redraw after eviction remains. |
+| [Tests/SearchTests/FaviconMemoryTests.swift](Tests/SearchTests/FaviconMemoryTests.swift) | Verified | 100% | FaviconMemory.WindowsTests.cs checks clearing one profile with an open tab, late responses, bounded downloads with and without a declared length and private redraw after discarding its decoded image. WebView2 keeps the private source in its own session. |
 | [Tests/SearchTests/FetchEntryTests.swift](Tests/SearchTests/FetchEntryTests.swift) | Verified | 100% | DownloadLifecycleRulesTests.cs and DownloadLifecycleTests.cs exercise saved addresses, stall and speed resets, duplicate resume, cancellation during a pause and late callbacks after an entry is removed. |
 | [Tests/SearchTests/FieldFinishTests.swift](Tests/SearchTests/FieldFinishTests.swift) | Verified | 100% | FieldFinishTests.cs checks completion matches, canonical destinations and host exclusions. LauncherTests.cs checks the original www destination and Shift+Enter with and without a separate engine. |
 | [Tests/SearchTests/FileChoiceTests.swift](Tests/SearchTests/FileChoiceTests.swift) | Open | 0% | — |
@@ -1132,7 +1132,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/ImportFileTests.swift](Tests/SearchTests/ImportFileTests.swift) | Partial | 0% | ImportFileTests.cs covers HTML, ZIP, one-level directory scans, cancellation and merging while editing. Additional import types remain. |
 | [Tests/SearchTests/ImportSidebarsTests.swift](Tests/SearchTests/ImportSidebarsTests.swift) | Partial | 0% | ImportSidebarsTests.cs and ZenImportTests.cs check synthetic browser files, WAL, malformed inputs and recovery formats. Profile discovery and protected Mac databases remain. |
 | [Tests/SearchTests/InWindowFullScreenTests.swift](Tests/SearchTests/InWindowFullScreenTests.swift) | Verified | 100% | The fullscreen mode is available in WPF. FullScreenEscapeTests.cs and InWindowFullScreenTests.cs verify its preference, mutual exclusion and actual WebView2 entry and return. |
-| [Tests/SearchTests/IncreasedContrastTests.swift](Tests/SearchTests/IncreasedContrastTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/IncreasedContrastTests.swift](Tests/SearchTests/IncreasedContrastTests.swift) | Partial | 0% | The live Windows contrast event rebuilds the column, strip, pins and expanded icons with system ink on the active tab. The OS contrast transition and physical pointer over coloured edges still need verification. |
 | [Tests/SearchTests/InspectorDockTests.swift](Tests/SearchTests/InspectorDockTests.swift) | Verified | 100% | InspectorDockTests.cs, InspectorKeysTests.cs and Inspector.WindowsTests.cs cover dock constraints, focused Find keys and a live docked page. |
 | [Tests/SearchTests/InspectorKeysTests.swift](Tests/SearchTests/InspectorKeysTests.swift) | Verified | 100% | InspectorDockTests.cs, InspectorKeysTests.cs and Inspector.WindowsTests.cs cover dock constraints, focused Find keys and a live docked page. |
 | [Tests/SearchTests/InstalledListGuardTests.swift](Tests/SearchTests/InstalledListGuardTests.swift) | Verified | 100% | InstalledListGuardTests.cs covers first save, reopening, recovery when unreadable and rejection of locked replacement. The recovered bytes survive the first save in the normal rotating backup. |
@@ -1155,7 +1155,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/LittleWindowCommandsTests.swift](Tests/SearchTests/LittleWindowCommandsTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/LittleWindowFrameTests.swift](Tests/SearchTests/LittleWindowFrameTests.swift) | Partial | 0% | LittleWindowFrameTests.cs and LittleWindow.WindowsTests.cs exercise remembered size, navigation, transfer and reopen. Physical screen changes remain untested. |
 | [Tests/SearchTests/LiveFoldersTests.swift](Tests/SearchTests/LiveFoldersTests.swift) | Verified | 100% | `LiveFoldersTests.cs` covers RSS, Atom, RDF, titles, limits, identity, persistence, invalid posts and folder restrictions. `WindowsPinsSmoke.cs` checks anonymous discovery, folding, retained posts and opening links. |
-| [Tests/SearchTests/LiveIconTests.swift](Tests/SearchTests/LiveIconTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/LiveIconTests.swift](Tests/SearchTests/LiveIconTests.swift) | Verified | 100% | FaviconMemory.WindowsTests.cs checks a live badge against a regular cached favicon in a real WebView2 tab. A query or fragment keeps it. Changing paths drops it and ignores stale icon announcements. New documents reset it. |
 | [Tests/SearchTests/LocalDownloadServer.swift](Tests/SearchTests/LocalDownloadServer.swift) | Verified | 100% | DownloadLifecycleTests.cs and DownloadParity.WindowsTests.cs provide loopback origins with range requests, controlled truncation, cookie checks, concurrent streams, byte comparison and cancellation. |
 | [Tests/SearchTests/LocalMarkdownPreviewTests.swift](Tests/SearchTests/LocalMarkdownPreviewTests.swift) | Verified | 100% | LocalMarkdownPreviewTests.cs, MarkdownDocumentTests.cs and MarkdownRoutingTests.cs exercise budget guards, file revisions, draft lifetime, remote responses and explicit attachments. |
 | [Tests/SearchTests/LocalPageServer.swift](Tests/SearchTests/LocalPageServer.swift) | Open | 0% | — |
@@ -1180,7 +1180,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/NativePiPTests.swift](Tests/SearchTests/NativePiPTests.swift) | Partial | 0% | NativePiPTests.WindowsTests.cs exercises Chromium presentation, paused background playback, holds and return. FloatResizeTests.cs covers persisted preferences. Process loss during PiP and virtual desktop handling remain. |
 | [Tests/SearchTests/NewTabAfterCurrentTests.swift](Tests/SearchTests/NewTabAfterCurrentTests.swift) | Verified | 100% | `NewTabAfterCurrentTests.cs` checks all positions, blank reuse, pins, groups and splits. `WindowsTabsSmoke.cs` tests the shortcut. |
 | [Tests/SearchTests/NewTabAndEscapeTests.swift](Tests/SearchTests/NewTabAndEscapeTests.swift) | Verified | 100% | `NewTabAndEscapeTests.cs` covers both defaults, repeated launch and drafts. `WindowsTabsSmoke.cs` stops a real in-progress navigation. |
-| [Tests/SearchTests/NewTabFieldFocusTests.swift](Tests/SearchTests/NewTabFieldFocusTests.swift) | Partial | 0% | HomeFocus.WindowsTests.cs covers Home focus, handoff to editors and tiles, stale page fields, cursor edges, new-space card navigation and blank-to-blank typing. Stage fade and cancelled continuous swipes remain. |
+| [Tests/SearchTests/NewTabFieldFocusTests.swift](Tests/SearchTests/NewTabFieldFocusTests.swift) | Verified | 100% | HomeFocus.WindowsTests.cs exercises all 14 cases including the 150 ms Home fade, interrupted and reversed same-profile swipes, editor focus and instant motion. Windows wheel gestures settle on the WheelSteps interval. |
 | [Tests/SearchTests/NewTabsPrivateTests.swift](Tests/SearchTests/NewTabsPrivateTests.swift) | Verified | 100% | `NewTabsPrivateTests.cs` covers the default, regular blank replacement, retained drafts, grouped and split tabs, and closing the last page. `PrivateWindowTests.cs` moves typed text from Ctrl+L to private Ctrl+T. |
 | [Tests/SearchTests/NoWindowsTests.swift](Tests/SearchTests/NoWindowsTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/NoisyRehomeTests.swift](Tests/SearchTests/NoisyRehomeTests.swift) | Open | 0% | — |
@@ -1223,7 +1223,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/PeekSkeletonTests.swift](Tests/SearchTests/PeekSkeletonTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/PeekStackTests.swift](Tests/SearchTests/PeekStackTests.swift) | Partial | 0% | PeekStackTests.cs exercises target-blank activation, background stacks, visibility, muting, order and live promotion. Cross-window handoff and covered-page permission cases remain. |
 | [Tests/SearchTests/PictureMenuTests.swift](Tests/SearchTests/PictureMenuTests.swift) | Partial | 0% | PictureMenu.WindowsTests.cs invokes WebView2 context menus on the page, a link, a linked image and an image. It checks private link opening, link precedence and a real split image pane. Chromium owns Save and Copy. Blob images and extension-contributed entries remain unverified. |
-| [Tests/SearchTests/PinAwakeRingTests.swift](Tests/SearchTests/PinAwakeRingTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/PinAwakeRingTests.swift](Tests/SearchTests/PinAwakeRingTests.swift) | Verified | 100% | PinSleepAppearance.WindowsTests.cs checks coloured perimeter pixels and clear centres, ordinary and Arc pins, shared and loose rows, toggles, active pages, sleeping pages and opened icon layouts. |
 | [Tests/SearchTests/PinCarriedTests.swift](Tests/SearchTests/PinCarriedTests.swift) | Partial | 0% | PinCarriedTests.generated.cs runs the two pure layout cases. The pointer-hold case remains. |
 | [Tests/SearchTests/PinCommandClickTests.swift](Tests/SearchTests/PinCommandClickTests.swift) | Verified | 100% | `PinCommandClickTests.cs` covers active and background pins, names, folders and selection. `WindowsPinsSmoke.cs` checks the detached WebView2 retains JavaScript state. |
 | [Tests/SearchTests/PinCrossTests.swift](Tests/SearchTests/PinCrossTests.swift) | Open | 0% | — |
@@ -1271,7 +1271,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/ReloadSelectedTests.swift](Tests/SearchTests/ReloadSelectedTests.swift) | Verified | 100% | NavigationReload.WindowsTests.cs checks the focused page, selected ranges and selection without the active page, including stale pages and reload from origin. |
 | [Tests/SearchTests/ReopenHistoryTests.swift](Tests/SearchTests/ReopenHistoryTests.swift) | Verified | 100% | TabCommandsTests.cs sends Ctrl+Shift+T to restore a closed tab and checks that repeating with no entries keeps the tab order and leaves the menu command enabled. |
 | [Tests/SearchTests/ResizeEdgeLetGoTests.swift](Tests/SearchTests/ResizeEdgeLetGoTests.swift) | Open | 0% | — |
-| [Tests/SearchTests/RestingInkTests.swift](Tests/SearchTests/RestingInkTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/RestingInkTests.swift](Tests/SearchTests/RestingInkTests.swift) | Verified | 100% | SideBar.WindowsTests.cs samples rendered Bookmarks, Extensions, Reload and letter strokes over 21 grey grounds in each light and dark scheme, including the plain surface. |
 | [Tests/SearchTests/RestingLightsTests.swift](Tests/SearchTests/RestingLightsTests.swift) | Verified | 100% | RestingLights.WindowsTests.cs checks system glyph availability, hit roles, size, accessible labels and commands in both orientations. |
 | [Tests/SearchTests/ReturnTakesTopTests.swift](Tests/SearchTests/ReturnTakesTopTests.swift) | Verified | 100% | ReturnTakesTopTests.cs checks all six cases against the WPF list and a local WebView2 test server, including Up and Down, literal addresses and searches. |
 | [Tests/SearchTests/RoomySquaresTests.swift](Tests/SearchTests/RoomySquaresTests.swift) | Verified | 100% | PinLookTests.cs checks defaults, sizing combinations and restored preferences. SettingsFindTimingTests.cs and Settings.cs cover the nested option. |
@@ -1284,7 +1284,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/ScreenshotsTests.swift](Tests/SearchTests/ScreenshotsTests.swift) | Verified | 100% | Screenshots.WindowsTests.cs checks screenshot names and file types, alternate folders, creation, renames, filtering pre-existing files, watcher changes and original file paths. |
 | [Tests/SearchTests/ScriptLittleWindowTests.swift](Tests/SearchTests/ScriptLittleWindowTests.swift) | Open | 0% | — |
 | [Tests/SearchTests/ScriptProfilesTests.swift](Tests/SearchTests/ScriptProfilesTests.swift) | Open | 0% | — |
-| [Tests/SearchTests/ScrollRelayTests.swift](Tests/SearchTests/ScrollRelayTests.swift) | Open | 0% | — |
+| [Tests/SearchTests/ScrollRelayTests.swift](Tests/SearchTests/ScrollRelayTests.swift) | Verified | 100% | TabReading.WindowsTests.cs measures changed document height with progress off, scrolls across live disable and enable, changes layout and resets on navigation. SwitcherVisuals.WindowsTests.cs verifies little window size on first reveal. |
 | [Tests/SearchTests/ScrollbarsTests.swift](Tests/SearchTests/ScrollbarsTests.swift) | Verified | 100% | ScrollbarsTests.cs and Scrollbars.WindowsTests.cs verify default off, live updates, native and browser overlays, nested two-axis scrolling, frame updates, restoration and subsequent navigation. |
 | [Tests/SearchTests/SearchWebsiteTests.swift](Tests/SearchTests/SearchWebsiteTests.swift) | Verified | 100% | SearchWebsiteTests.WindowsTests.cs checks the HTTPS address and verifies the enabled Search Website commands in the live main menu and About settings. |
 | [Tests/SearchTests/SecureInputReleaseTests.swift](Tests/SearchTests/SecureInputReleaseTests.swift) | Open | 0% | — |

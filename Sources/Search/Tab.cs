@@ -57,11 +57,17 @@ internal sealed partial class TabPage : IDisposable
     internal CoreWebView2? Core => disposed || ProcessLost ? null : control.CoreWebView2;
     internal bool Loading { get; private set; }
     internal (ulong Navigation, double Fraction)? DocumentLoad { get; private set; }
+    internal double? PageScreens { get; private set; }
     internal double ReadingProgress { get; private set; }
     internal event Action? ReadingProgressChanged;
     internal ImageSource? Favicon { get; private set; }
     private bool siteIconsEnabled;
     private int iconRevision;
+    // In-document badge changes belong to this page, not every tab on the origin.
+    private string? liveIconPage;
+    private int? liveIconSource;
+    internal bool HasLiveIcon => liveIconPage != null;
+    private string? IconPage => Source?.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
     internal Uri? Source => Uri.TryCreate(Core?.Source, UriKind.Absolute, out var url) ? url : null;
 
     internal TabPage(BrowserWindow owner, App app, Tab tab, string profile, bool isPeek = false, bool popup = false,
@@ -226,6 +232,7 @@ internal sealed partial class TabPage : IDisposable
                     currentMedia = installedMedia;
                     committedDocument = args.IsErrorPage ? null : args.NavigationId;
                     readingNavigation = args.NavigationId;
+                    PageScreens = null;
                     SetReadingProgress(0);
                 }
                 if (!IsPeek) ForgetPlayer();
@@ -266,6 +273,8 @@ internal sealed partial class TabPage : IDisposable
                     ResetDusk();
                     iconRevision++;
                     Favicon = null;
+                    liveIconPage = null;
+                    liveIconSource = null;
                     InvalidatePullRequestDocument();
                     Gesture.Clear();
                     pointerLocked = false;
@@ -288,7 +297,24 @@ internal sealed partial class TabPage : IDisposable
                 if (Tab.Title.Length == 0) Tab.Title = null;
                 owner.PageChanged(this);
             };
-            core.FaviconChanged += async (_, _) => await UpdateIcon();
+            core.FaviconChanged += async (_, _) =>
+            {
+                // WebView2 can reannounce the previous data URL on pushState.
+                // Keep a fingerprint so this cannot move a counter between paths.
+                var source = core.FaviconUri ?? "";
+                if (source.Length == 0) return;
+                var fingerprint = source.GetHashCode(StringComparison.Ordinal);
+                if (liveIconSource == fingerprint && (liveIconPage != IconPage || Favicon != null &&
+                    source.StartsWith("data:", StringComparison.OrdinalIgnoreCase))) return;
+                if (!Loading && (Favicon != null || liveIconPage != null ||
+                    source.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+                    source.StartsWith("blob:", StringComparison.OrdinalIgnoreCase)))
+                {
+                    liveIconPage = IconPage;
+                    liveIconSource = fingerprint;
+                }
+                await UpdateIcon();
+            };
             ObservePageTint(core);
             core.NewWindowRequested += NewWindowRequested;
             core.PermissionRequested += PermissionRequested;
@@ -340,7 +366,6 @@ internal sealed partial class TabPage : IDisposable
     internal void ApplyPreferences(bool refreshScript = true)
     {
         DismissLoginOffer();
-        if (!app.Prefs.ShowsReading) SetReadingProgress(0);
         RefreshWebMIDI();
         if (!app.Prefs.SiteNotifications && notificationPrompt) CancelPermission();
         if (Core is not { } core) return;
@@ -632,6 +657,13 @@ internal sealed partial class TabPage : IDisposable
     {
         if (Source is { } url && Address.IsWebContent(url))
         {
+            if (liveIconPage != null && liveIconPage != IconPage)
+            {
+                // Invalidate pending decodes as well. A fragment or query change
+                // keeps the icon, but history.pushState can switch mail accounts.
+                iconRevision++;
+                Favicon = null;
+            }
             Tab.Url = Address.ForCopy(url);
             owner.PageChanged(this);
         }
@@ -819,6 +851,21 @@ internal sealed partial class TabPage : IDisposable
                 !data.TryGetProperty("value", out var body) || body.ValueKind != JsonValueKind.String) return;
             var eventKind = kind.GetString();
             var value = body.GetString()!;
+            if (eventKind == "pageHeight")
+            {
+                if (!IsPeek && from == Source &&
+                    int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+                        out var tenths) && tenths >= 10)
+                    PageScreens = tenths / 10d;
+                return;
+            }
+            if (eventKind == "readingRestored" && from == Source)
+            {
+                // A history entry may have missed a preference change while cached.
+                pinMode = null;
+                UpdatePinMode();
+                return;
+            }
             if (eventKind == "readingProgress")
             {
                 if (!IsPeek && app.Prefs.ShowsReading && from == Source &&
@@ -1052,7 +1099,7 @@ internal sealed partial class TabPage : IDisposable
 
     private async Task UpdateIcon()
     {
-        if (!app.Prefs.SiteIcons || Core is not { } core) return;
+        if (!app.Prefs.SiteIcons || Core is not { } core || liveIconPage != null && liveIconPage != IconPage) return;
         var revision = ++iconRevision;
         var generation = app.TileIcons.Generation(Profile);
         try

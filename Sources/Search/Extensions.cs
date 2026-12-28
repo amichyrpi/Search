@@ -283,30 +283,21 @@ internal sealed partial class BrowserWindow
             if (ChromeExtensionPackage.IsManagedInstall(Path.Combine(app.DataPath, "Extensions"), source.Folder))
                 return await AddStoreExtension(profile, library, source.Id, this, StillHere, isCurrent, status, Approve);
 
-            // Only reuse a folder while it still resolves to the same identity.
-            if (await Task.Run(() => UnpackedExtension.HasLinks(source.Folder) ||
-                UnpackedExtension.PathId(source.Folder) != source.Id))
-                throw new InvalidDataException("This extension folder changed. Review it with Load unpacked.");
-            if (!StillHere()) return false;
             var key = (profile.ProfileName, source.Id);
             if (!app.ExtensionInstalls.Add(key)) return false;
             try
             {
                 var installed = await profile.GetBrowserExtensionsAsync();
                 if (!StillHere() || AlreadyInstalled(installed, source.Id, status)) return false;
-                var manifest = ExtensionStore.ReadManifest(source.Folder);
-                using var unpacked = JsonDocument.Parse(manifest, new JsonDocumentOptions
-                    { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
-                if (unpacked.RootElement.TryGetProperty("key", out _))
-                    throw new InvalidDataException("Review this keyed extension with Load unpacked.");
+                var manifest = await Task.Run(() => UnpackedExtension.ReadInstalledManifest(source.Folder, source.Id));
+                if (!StillHere()) return false;
                 var (title, access) = ExtensionStore.Manifest(source.Folder, manifest);
                 if (!Approve(title, access + "\n\nTrust the files and future edits in this unpacked folder?\n" + source.Folder) || !StillHere())
                     return false;
 
                 installed = await profile.GetBrowserExtensionsAsync();
                 if (!StillHere() || AlreadyInstalled(installed, source.Id, status)) return false;
-                if (await Task.Run(() => UnpackedExtension.HasLinks(source.Folder) ||
-                    ExtensionStore.ReadManifest(source.Folder) != manifest))
+                if (await Task.Run(() => UnpackedExtension.ReadInstalledManifest(source.Folder, source.Id)) != manifest)
                     throw new InvalidDataException("The extension manifest changed during review. Review it again before installing.");
                 if (!StillHere()) return false;
                 var name = await InstallExtensionPackage(profile, library, source.Id, source.Folder,

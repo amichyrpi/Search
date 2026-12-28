@@ -150,7 +150,7 @@
     ],
     "Sources/Search/TabSwitcher.swift": [
       "Partial",
-      "SwitcherVisuals.WindowsTests.cs covers grids, split clipping, small windows, commands, privacy and focus. SleepActivity.WindowsTests.cs verifies switcher detection of a simulated child-frame call. Live hardware remains untested."
+      "SwitcherVisuals.WindowsTests.cs covers grids, split clipping, small windows sized from measured page length before first reveal, commands, privacy and focus. SleepActivity.WindowsTests.cs verifies switcher detection of a simulated child-frame call. Live hardware remains untested."
     ],
     "Sources/Search/Split.swift": [
       "Partial",
@@ -326,7 +326,7 @@
     ],
     "Sources/Search/ExtensionsUI.swift": [
       "Partial",
-      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Live extension pages update popup routes, titles, badge text and enabled state. Per-tab overrides, closed-background changes and click-only actions remain."
+      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Live extension pages update popup routes, titles, badge text and enabled state. Per-tab overrides, closed-background changes and click-only actions remain. UnpackedExtension.WindowsTests.cs checks Reload for directly loaded folders with expanded access review and preserved data."
     ],
     "Sources/Search/Import.swift": [
       "Partial",
@@ -858,7 +858,7 @@
     ],
     "Sources/Search/SpaceSwipe.swift": [
       "Partial",
-      "SpaceSwipe.generated.cs now includes v1.0.30 spring and offset calculations. The WPF implementation follows these curves for discrete switches. Continuous trackpad tracking remains."
+      "SpaceSwipe.cs applies release spring calculations and stages same-profile Home transitions with reversal, interruption and focus restoration. Continuous physical trackpad tracking remains."
     ],
     "Tests/SearchTests/SpaceWheelTests.swift": [
       "Partial",
@@ -1782,11 +1782,11 @@
     ],
     "Sources/Search/Icons.swift": [
       "Partial",
-      "Icons.cs stores decoded images by profile, clears them with history, rejects late and oversized downloads, and restores saved Home icons. Private image caching and per-path variants remain."
+      "Icons.cs and Tab.cs isolate live page badges from the profile cache, support private redraw from WebView2, clear by profile and bound downloads. Full per-path site icon storage and appearance variants remain."
     ],
     "Tests/SearchTests/FaviconMemoryTests.swift": [
-      "Partial",
-      "FaviconMemory.WindowsTests.cs checks a live icon change, clearing one profile while keeping open pages, late responses and size limits with or without a declared length. Private redraw after eviction remains."
+      "Verified",
+      "FaviconMemory.WindowsTests.cs checks clearing one profile with an open tab, late responses, bounded downloads with and without a declared length and private redraw after discarding its decoded image. WebView2 keeps the private source in its own session."
     ],
     "Tests/SearchTests/WindowCornersTests.swift": [
       "Verified",
@@ -2649,8 +2649,8 @@
       "HomeFocus.WindowsTests.cs checks the intended WPF field or live WebView2 document on launch, Ctrl+Tab, number shortcuts and tab-row selection."
     ],
     "Tests/SearchTests/NewTabFieldFocusTests.swift": [
-      "Partial",
-      "HomeFocus.WindowsTests.cs covers Home focus, handoff to editors and tiles, stale page fields, cursor edges, new-space card navigation and blank-to-blank typing. Stage fade and cancelled continuous swipes remain."
+      "Verified",
+      "HomeFocus.WindowsTests.cs exercises all 14 cases including the 150 ms Home fade, interrupted and reversed same-profile swipes, editor focus and instant motion. Windows wheel gestures settle on the WheelSteps interval."
     ],
     "Tests/SearchTests/DevToolsStageFocusTests.swift": [
       "Verified",
@@ -2681,8 +2681,8 @@
       "DeveloperElements.Windows.cs, Inspector.Protocol.Windows.cs and InspectorElements.WindowsTests.cs exercise matched and computed styles, adopted sheets, edits, variable chains and filters in the dock. Some editor controls, math probes and automation remain."
     ],
     "Sources/DevToolsFull/DeveloperStyleChains.swift": [
-      "Partial",
-      "DeveloperElements.Windows.cs, Inspector.Protocol.Windows.cs and InspectorElements.WindowsTests.cs exercise matched and computed styles, adopted sheets, edits, variable chains and filters in the dock. Some editor controls, math probes and automation remain."
+      "Verified",
+      "DeveloperStyleChains.Windows.cs and InspectorElements.WindowsTests.cs check nested variable chains, fallbacks and cycles, declaration order, nested CSS math and measured intermediate values."
     ],
     "Sources/DevToolsFull/DeveloperStyleEditors.swift": [
       "Partial",
@@ -2694,7 +2694,7 @@
     ],
     "Sources/DevToolsFull/DeveloperColorContrast.swift": [
       "Partial",
-      "DeveloperElements.Windows.cs exercises APCA for opaque colors. Color suggestions and full compositing remain."
+      "DeveloperColorContrast.Windows.cs and InspectorElements.WindowsTests.cs cover translucent sRGB layers, large text, AA, AAA and APCA, live suggestions, stale edits and refusing ambiguous image backgrounds. Wide gamut and picker preferences remain."
     ],
     "Sources/DevToolsFull/DeveloperCSSOverview.swift": [
       "Partial",
@@ -2727,6 +2727,26 @@
     "Tests/SearchTests/UnpackedIDTests.swift": [
       "Partial",
       "UnpackedExtension.WindowsTests.cs and ExtensionFolderLinkTests.cs verify native path IDs, aliases, redirected sources, duplicate prevention and key removal. Copied packages take WebView2’s installation-path ID. Legacy Mac IDs do not migrate."
+    ],
+    "Tests/SearchTests/PinAwakeRingTests.swift": [
+      "Verified",
+      "PinSleepAppearance.WindowsTests.cs checks coloured perimeter pixels and clear centres, ordinary and Arc pins, shared and loose rows, toggles, active pages, sleeping pages and opened icon layouts."
+    ],
+    "Tests/SearchTests/RestingInkTests.swift": [
+      "Verified",
+      "SideBar.WindowsTests.cs samples rendered Bookmarks, Extensions, Reload and letter strokes over 21 grey grounds in each light and dark scheme, including the plain surface."
+    ],
+    "Tests/SearchTests/IncreasedContrastTests.swift": [
+      "Partial",
+      "The live Windows contrast event rebuilds the column, strip, pins and expanded icons with system ink on the active tab. The OS contrast transition and physical pointer over coloured edges still need verification."
+    ],
+    "Tests/SearchTests/ScrollRelayTests.swift": [
+      "Verified",
+      "TabReading.WindowsTests.cs measures changed document height with progress off, scrolls across live disable and enable, changes layout and resets on navigation. SwitcherVisuals.WindowsTests.cs verifies little window size on first reveal."
+    ],
+    "Tests/SearchTests/LiveIconTests.swift": [
+      "Verified",
+      "FaviconMemory.WindowsTests.cs checks a live badge against a regular cached favicon in a real WebView2 tab. A query or fragment keeps it. Changing paths drops it and ignores stale icon announcements. New documents reset it."
     ]
   },
   "settings": {

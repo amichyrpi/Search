@@ -3,6 +3,14 @@ using Microsoft.Web.WebView2.Wpf;
 
 namespace Search.Windows;
 
+internal sealed partial class BrowserWindow
+{
+    internal (Workspace? Arrival, bool Held, bool Finished, bool Animated, double Milliseconds)? HomeTransition =>
+        homeFade is { } fade ? (fade.Arrival, fade.Rest.IsEnabled, fade.Finished,
+            fade.Wall.HasAnimatedProperties && !fade.Wall.IsHitTestVisible && stageSurface.Children.Contains(fade.Wall),
+            fade.Animation.Duration.TimeSpan.TotalMilliseconds) : null;
+}
+
 internal static partial class SmokeTest
 {
     // LaunchFocusTests, TabSwitchFocusTests and the Windows equivalents of
@@ -31,9 +39,9 @@ internal static partial class SmokeTest
         var home = new Workspace { Profile = profile, ActiveId = first.Id, Tabs = [first, second, empty] };
         var away = new Workspace { Name = "Away", Profile = profile, ActiveId = last.Id, Tabs = [last] };
 
-        BrowserWindow Launch(params Workspace[] spaces)
+        BrowserWindow Launch(WindowSession session)
         {
-            var host = app.OpenWindow(new WindowSession { SpaceId = spaces[0].Id, Spaces = [.. spaces] }, show: false);
+            var host = app.OpenWindow(session, show: false);
             host.FocusContentOnLoad = true;
             host.ShowInTaskbar = false;
             host.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -47,12 +55,14 @@ internal static partial class SmokeTest
         try
         {
             var blank = new Tab();
-            host = Launch(new Workspace { Profile = profile, ActiveId = blank.Id, Tabs = [new Tab(), blank] });
+            var initial = new Workspace { Profile = profile, ActiveId = blank.Id, Tabs = [new Tab(), blank] };
+            host = Launch(new WindowSession { SpaceId = initial.Id, Spaces = [initial] });
             await Idle(host, token);
             Check(host.Active == blank && AddressEditor(host).IsKeyboardFocused,
                 "Launching with a restored blank tab focuses its field, even among other tabs.");
             host.CloseRequested();
-            var window = host = Launch(home, away);
+            var session = new WindowSession { SpaceId = home.Id, Spaces = [home, away] };
+            var window = host = Launch(session);
             var page = window.GetPage(first);
             await WaitFor(page, "/focus-first", token);
             await PageKeys(first, "Restored web page at launch");
@@ -71,6 +81,13 @@ internal static partial class SmokeTest
                 window.AcceptSwitcher();
             }
 
+            async Task WaitForFade(Func<bool> done, string label)
+            {
+                var deadline = Environment.TickCount64 + 5000;
+                while (!done() && Environment.TickCount64 < deadline) await Task.Delay(10, token);
+                Check(done(), $"{label} did not settle. Last transition {window.HomeTransition}.");
+            }
+
             async Task PageKeys(Tab tab, string label)
             {
                 await Idle(window, token);
@@ -86,6 +103,7 @@ internal static partial class SmokeTest
 
             async Task<TextBox> FieldKeys(Tab tab, string label)
             {
+                await WaitForFade(() => window.HomeTransition?.Arrival == null, label);
                 await Idle(window, token);
                 Check(window.Active == tab && window.FloatingAddressVisible && AddressEditor(window).IsKeyboardFocused,
                     $"{label} should focus Home, got {Keyboard.FocusedElement}.");
@@ -222,12 +240,84 @@ internal static partial class SmokeTest
                 Check(window.ScrollTabs(list, dx, 0, false), "The sidebar accepts a horizontal stroke.");
             }
 
+            prefs.InstantMotion = false;
+            window.Select(empty);
+            Check(window.HomeTransition == null, "Selecting a blank tab directly never fades the stage.");
+            window.Select(first);
+            await PageKeys(first, "Leaving Home");
+            window.PresentSpace(away, precise: false, animations: false);
+            Check(window.HomeTransition == null && window.Active == last, "Reduced motion takes Home immediately.");
+            await FieldKeys(last, "Reduced motion");
+            window.ChangeSpace(home);
+            await PageKeys(first, "Direct space change");
+
+            async Task FirstKey(string label)
+            {
+                var input = await FieldKeys(last, label);
+                TextCompositionManager.StartComposition(new TextComposition(InputManager.Current, input, "q"));
+                await Idle(window, token);
+                Check(input.Text == "q" && last.Draft == "q", label + " accepts the first character.");
+                input.Clear();
+            }
+
+            void Preview()
+            {
+                Check(window.Active == first && !window.AddressEditorOpen &&
+                    window.HomeTransition is { Arrival: var destination, Animated: true, Milliseconds: 150 } &&
+                    destination == away, "Home fades on stage before changing tabs or creating a text field.");
+            }
+
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                Swipe(160);
+                Preview();
+                Swipe(-160);
+                await Task.Delay(200, token);
+                Check(window.HomeTransition == null, "Reversing removes the pending stage transition.");
+                await PageKeys(first, "Reversing before the fade completes");
+
+                Swipe(160);
+                Preview();
+                Swipe(24);
+                await WaitForFade(() => window.HomeTransition is { Finished: true, Held: true }, "Held Home preview");
+                Check(window.Active == first && !window.AddressEditorOpen,
+                    "An unfinished second stroke keeps a faded preview from taking the keyboard.");
+                await FirstKey("Letting a short second stroke come to rest");
+                Swipe(-160);
+                Check(window.HomeTransition is { Arrival: null, Animated: true, Milliseconds: 150 },
+                    "Returning to the page fades out Home for 150 ms.");
+                await WaitForFade(() => window.HomeTransition == null, "Fade out");
+                await PageKeys(first, "After the return fade");
+
+                Swipe(160);
+                Swipe(24);
+                await WaitForFade(() => window.HomeTransition is { Finished: true, Held: true }, "Second stroke");
+                Check(window.RunShortcut(Key.Escape, ModifierKeys.None) && window.HomeTransition == null &&
+                    window.Active == last, "Cancelling the second stroke takes the first stroke's destination.");
+                await FirstKey("Cancelled follow-up stroke");
+                window.ChangeSpace(home);
+                await PageKeys(first, "After cancelling a second stroke");
+
+                foreach (var centered in new[] { false, true })
+                foreach (var gesture in new[] { false, true })
+                {
+                    prefs.FieldOnWindow = centered;
+                    if (gesture) Swipe(160);
+                    else window.ExecuteCommand("spaces.2");
+                    Preview();
+                    await FirstKey("Landing from a " + (gesture ? "swipe" : "space command"));
+                    window.ChangeSpace(home);
+                    await PageKeys(first, "Back after typing");
+                }
+            }
+
             foreach (var instant in new[] { false, true })
             foreach (var centered in new[] { false, true })
             {
                 prefs.InstantMotion = instant;
                 prefs.FieldOnWindow = centered;
                 Swipe(160);
+                if (instant) Check(window.HomeTransition == null && window.Active == last, "Instant mode has no stage fade.");
                 var entered = await FieldKeys(last, "Swipe to a blank in the last space");
                 Swipe(24);
                 Check(await FieldKeys(last, "Short stroke at end") == entered, "A short stroke leaves the editor intact.");
@@ -257,6 +347,26 @@ internal static partial class SmokeTest
             TextCompositionManager.StartComposition(new TextComposition(InputManager.Current, nextBlank, "z"));
             await Idle(window, token);
             Check(last.Draft == "z" && empty.Draft.Length == 0, "Only the new blank receives the first key.");
+
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                nextBlank.Clear();
+                prefs.InstantMotion = false;
+                var third = new Tab();
+                session.Spaces.Add(new Workspace { Name = "Three", Profile = profile, ActiveId = third.Id, Tabs = [third] });
+                window.ChangeSpace(home);
+                window.Select(first);
+                await PageKeys(first, "Before swiping through two blank spaces");
+                Swipe(160);
+                Preview();
+                Swipe(160);
+                var final = await FieldKeys(third, "Swiping past a preview to another blank");
+                TextCompositionManager.StartComposition(new TextComposition(InputManager.Current, final, "k"));
+                await Task.Delay(200, token);
+                Check(window.Active == third && third.Draft == "k" && last.Draft.Length == 0 &&
+                    window.HomeTransition == null && final.IsKeyboardFocused,
+                    "The first fade cannot come back and steal focus from the final blank.");
+            }
         }
         finally
         {

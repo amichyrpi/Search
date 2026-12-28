@@ -227,6 +227,41 @@ internal static partial class SmokeTest
                 await Layout();
                 Check(Fill(Find(home.Label), "RowLive").A == 19 && Fill(Find(pins[0].Label), "PinRest").A == 10,
                     "An edge-to-edge page uses the release's plain column palette.");
+                foreach (var look in new[] { Look.Dark, Look.Light })
+                {
+                    prefs.Look = look;
+                    window.RefreshPreferences();
+                    await Layout();
+                    var letter = VisualChildren(Find(pins[1].Label)).OfType<TextBlock>().First(b => b.Text == "P");
+                    var marks = new Visual[] { (Visual)Find("Extensions (Ctrl+Alt+E)").Content,
+                        (Visual)Find("Bookmarks").Content, (Visual)Find("Reload (Ctrl+R)").Content, letter };
+                    foreach (var mark in marks)
+                    {
+                        // Magnify the real artwork to sample full strokes, independently of
+                        // antialiased edge coverage or the disabled button's outer opacity.
+                        const int size = 96;
+                        var bitmap = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
+                        var drawing = new DrawingVisual();
+                        using (var context = drawing.RenderOpen())
+                            context.DrawRectangle(new VisualBrush(mark), null, new Rect(0, 0, size, size));
+                        bitmap.Render(drawing);
+                        var pixels = new uint[size * size];
+                        bitmap.CopyPixels(pixels, size * 4, 0);
+                        var stroke = pixels.MaxBy(pixel => pixel >> 24);
+                        double Over(double grey) => (stroke & 255) / 255d + (1 - (stroke >> 24) / 255d) * grey;
+                        for (var step = 0; step <= 20; step++)
+                        {
+                            var grey = step / 20d;
+                            var expected = look == Look.Dark ? .5281 + .4719 * grey : .55 * grey;
+                            Check(Math.Abs(Over(grey) - expected) < .035,
+                                $"{look} sidebar mark {Array.IndexOf(marks, mark)} with stroke {stroke:X8} matches title ink over {grey}.");
+                        }
+                        var plain = look == Look.Dark ? Design.DarkGround / 255d : 1;
+                        Check(Math.Abs(Over(plain) - (look == Look.Dark ? .58 : .55)) <= 2d / 255,
+                            $"The plain {look} surface keeps its resting ink ({stroke:X8}).");
+                    }
+                }
+                prefs.Look = Look.Dark;
                 prefs.PageCard = true;
                 var current = window.ActiveProfileSpace;
                 current.Color = "#005F42";

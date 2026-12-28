@@ -19,6 +19,20 @@ public sealed record ExtensionSiteAccess
     public IReadOnlyList<string> RequiredApis { get; init; } = [];
     public IReadOnlyList<string> OptionalApis { get; init; } = [];
 
+    // A changed script may cover more pages even when its match list is
+    // unchanged, for example when it drops an exclusion. Only skip review
+    // when an earlier declaration covers the entire new declaration.
+    public bool RequiresReview(ExtensionSiteAccess? previous)
+    {
+        if (previous == null) return true;
+        return RequiredApis.Except(previous.RequiredApis).Any() ||
+            RequiredHosts.Except(previous.RequiredHosts).Any() ||
+            OptionalApis.Except(previous.OptionalApis.Concat(previous.RequiredApis)).Any() ||
+            OptionalHosts.Except(previous.OptionalHosts.Concat(previous.RequiredHosts)).Any() ||
+            ExternalSites.Except(previous.ExternalSites).Any() ||
+            ContentScripts.Any(script => !previous.ContentScripts.Any(prior => prior.Covers(script)));
+    }
+
     public string InstallSummary()
     {
         var lines = new List<string>();
@@ -72,7 +86,12 @@ public sealed record ExtensionSiteAccess
                 var matches = Values(script, "matches");
                 if (matches.Length > 0)
                     scripts.Add(new ExtensionSiteScript(matches, Values(script, "exclude_matches"),
-                        Values(script, "include_globs"), Values(script, "exclude_globs")));
+                        Values(script, "include_globs"), Values(script, "exclude_globs"))
+                    {
+                        AllFrames = Flag("all_frames"), MatchAboutBlank = Flag("match_about_blank"),
+                        MatchOriginAsFallback = Flag("match_origin_as_fallback")
+                    });
+                bool Flag(string key) => script.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.True;
             }
         }
 
@@ -118,6 +137,17 @@ public sealed record ExtensionSiteAccess
 public sealed record ExtensionSiteScript(IReadOnlyList<string> Matches, IReadOnlyList<string> ExcludeMatches,
     IReadOnlyList<string> IncludeGlobs, IReadOnlyList<string> ExcludeGlobs)
 {
+    public bool AllFrames { get; init; }
+    public bool MatchAboutBlank { get; init; }
+    public bool MatchOriginAsFallback { get; init; }
+
+    internal bool Covers(ExtensionSiteScript next) =>
+        (!next.AllFrames || AllFrames) && (!next.MatchAboutBlank || MatchAboutBlank) &&
+        (!next.MatchOriginAsFallback || MatchOriginAsFallback) &&
+        !next.Matches.Except(Matches).Any() && !ExcludeMatches.Except(next.ExcludeMatches).Any() &&
+        !ExcludeGlobs.Except(next.ExcludeGlobs).Any() &&
+        (IncludeGlobs.Count == 0 || next.IncludeGlobs.Count > 0 && !next.IncludeGlobs.Except(IncludeGlobs).Any());
+
     internal bool MatchesPage(Uri page)
     {
         if (!Matches.Any(pattern => ExtensionSitePatterns.Matches(pattern, page, usePath: true)) ||

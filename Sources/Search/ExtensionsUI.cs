@@ -227,9 +227,7 @@ internal sealed partial class BrowserWindow
             };
             button.MinHeight = 0;
             button.Padding = new Thickness(0);
-            button.ContextMenu = Design.Menu([("Unpin " + entry.Name, () => PinExtension(id, entry, false)),
-                ("Site access and compatibility", () => ShowExtensionSiteAccess(id, button)),
-                ("Manage extensions", ManageExtensions)]);
+            button.ContextMenu = ExtensionActions(library, id, entry, button);
             var drag = new ExtensionPinDrag();
             var start = new Point();
             button.PreviewMouseLeftButtonDown += (_, args) =>
@@ -344,6 +342,33 @@ internal sealed partial class BrowserWindow
         app.ExtensionsChanged(library);
     }
 
+    private ContextMenu ExtensionActions(ExtensionCatalog library, string id, ExtensionEntry entry, FrameworkElement anchor)
+    {
+        var actions = new List<(string, Action?)>
+        {
+            ((entry.Pinned ? "Unpin " : "Pin ") + entry.Name, () => PinExtension(id, entry, !entry.Pinned))
+        };
+        if (ExtensionEntry.Page(id, entry.Options) != null)
+            actions.Add(("Options", () =>
+            {
+                if (CurrentExtensions == library && ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry))
+                    _ = ShowExtension(id, true, options: true);
+            }));
+        if (CanReloadExtension(library, id, entry)) actions.Add(("Reload", Reload));
+        actions.Add((ExtensionSiteAccessView.Title, () => ShowExtensionSiteAccess(id, anchor)));
+        actions.Add(("Manage extensions", ManageExtensions));
+        return Design.Menu(actions);
+
+        async void Reload()
+        {
+            if (!anchor.IsVisible || !CanReloadExtension(library, id, entry)) return;
+            var tab = Active;
+            DismissOverlay();
+            var result = await ReloadExtension(library, id, entry, () => Active == tab);
+            if (!closed && CurrentExtensions == library && Active == tab) Status(result);
+        }
+    }
+
     private void OpenExtension(string id, ExtensionEntry entry, FrameworkElement? anchor, Func<bool>? stillHere = null)
     {
         if (!ExtensionButtonsVisible || !entry.Enabled || entry.LiveAction?.Enabled == false ||
@@ -384,7 +409,7 @@ internal sealed partial class BrowserWindow
                         library.ExtensionPages[id] = entry = new ExtensionEntry(Address.Clean(item.Name), null, null, null);
                 }
                 var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
-                row.ContextMenu = Design.Menu([("Site access and compatibility", () => ShowExtensionSiteAccess(id, row))]);
+                row.ContextMenu = ExtensionActions(library, id, entry, row);
                 var pin = Design.Button(Design.Icon(entry.Pinned ? "\uE77A" : "\uE718", "Muted", 12),
                     (entry.Pinned ? "Unpin " : "Pin ") + entry.Name, () => PinExtension(id, entry, !entry.Pinned));
                 DockPanel.SetDock(pin, Dock.Right);

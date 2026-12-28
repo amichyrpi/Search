@@ -58,47 +58,54 @@ internal static class PageScripts
         .Replace("__SEARCH_POPUP_GESTURE__", PopupGestureRelay.Script, StringComparison.Ordinal);
 
     private const string ReadingProgress = """
-        let stopReading;
-        function setReading(enabled) {
-          if (config.peekWindow || !!stopReading === enabled) return;
-          if (!enabled) { stopReading(); stopReading = null; return; }
-          let timer = null, lastReport = -Infinity, previous = -1;
-          function measureReading() {
-            timer = null;
-            const page = document.scrollingElement;
-            if (!page) return;
-            lastReport = performance.now();
-            const extent = page.scrollHeight - page.clientHeight;
-            const percent = extent > 0 ? Math.round(100 * Math.max(0, Math.min(1, page.scrollTop / extent))) : 0;
-            if (percent === previous) return;
-            previous = percent;
-            send({ channel: config.channel, kind: 'readingProgress', value: String(percent) });
+        // A little window's preview depends on page length even when the reading
+        // fill is off. Only an enabled fill needs a per-scroll listener.
+        let reading = false, readingTimer = null, lastRead = -Infinity, lastPercent = -1, lastHeight = -1;
+        function measureReading() {
+          readingTimer = null;
+          const page = document.scrollingElement;
+          if (!page || config.peekWindow) return;
+          lastRead = performance.now();
+          const height = page.scrollHeight;
+          const tenths = Math.round(10 * Math.max(1, height / Math.max(1, innerHeight)));
+          if (tenths !== lastHeight) {
+            lastHeight = tenths;
+            send({ channel: config.channel, kind: 'pageHeight', value: String(tenths) });
           }
-          function scheduleReading() {
-            if (timer !== null) return;
-            timer = setTimeout(measureReading, Math.max(0, 100 - (performance.now() - lastReport)));
-          }
-          const size = new ResizeObserver(scheduleReading);
-          const watch = () => {
-            if (document.documentElement) size.observe(document.documentElement);
-            if (document.body) size.observe(document.body);
-            scheduleReading();
-          };
-          const shown = () => { previous = -1; scheduleReading(); };
-          addEventListener('scroll', scheduleReading, { passive: true });
-          addEventListener('resize', scheduleReading);
-          addEventListener('pageshow', shown);
-          if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch, { once: true });
-          else watch();
-          stopReading = () => {
-            removeEventListener('scroll', scheduleReading);
-            removeEventListener('resize', scheduleReading);
-            removeEventListener('pageshow', shown);
-            document.removeEventListener('DOMContentLoaded', watch);
-            size.disconnect();
-            clearTimeout(timer);
-          };
+          if (!reading) return;
+          const extent = height - page.clientHeight;
+          const percent = extent > 0 ? Math.round(100 * Math.max(0, Math.min(1, page.scrollTop / extent))) : 0;
+          if (percent === lastPercent) return;
+          lastPercent = percent;
+          send({ channel: config.channel, kind: 'readingProgress', value: String(percent) });
         }
+        function scheduleReading() {
+          if (readingTimer !== null || config.peekWindow) return;
+          readingTimer = setTimeout(measureReading, Math.max(0, 100 - (performance.now() - lastRead)));
+        }
+        function setReading(enabled) {
+          enabled = enabled && !config.peekWindow;
+          if (enabled === reading) return;
+          reading = enabled;
+          if (!reading) { removeEventListener('scroll', scheduleReading); return; }
+          lastPercent = -1;
+          addEventListener('scroll', scheduleReading, { passive: true });
+          scheduleReading();
+        }
+        const readingSize = new ResizeObserver(scheduleReading);
+        function watchReadingSize() {
+          if (document.documentElement) readingSize.observe(document.documentElement);
+          if (document.body) readingSize.observe(document.body);
+          scheduleReading();
+        }
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchReadingSize, { once: true });
+        else watchReadingSize();
+        addEventListener('resize', scheduleReading);
+        addEventListener('pageshow', event => {
+          lastHeight = lastPercent = -1;
+          if (event.persisted) send({ channel: config.channel, kind: 'readingRestored', value: '' });
+          scheduleReading();
+        });
         setReading(config.reading);
         """;
 

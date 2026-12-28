@@ -388,6 +388,22 @@ internal static partial class SmokeTest
             finally { timeout.Cancel(); }
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_READING") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                var host = app.OpenWindow(new WindowSession());
+                await ExerciseFaviconMemory(app, baseUrl, timeout.Token);
+                await ExerciseTabReadingProgress(app, baseUrl, timeout.Token);
+                await ExerciseSwitcherVisuals(host, app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS live and private favicons, reading preference, document length, tab switcher and little windows.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_SLEEP") == "1")
         {
             try
@@ -397,6 +413,7 @@ internal static partial class SmokeTest
                 app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
                 await ExerciseTabSleep(app, baseUrl, timeout.Token);
                 await ExerciseSleepActivity(app, baseUrl, timeout.Token);
+                await ExercisePinSleepAppearance(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
                     "PASS WebView2 tab suspension, wake, parked pins, tray hide and inactive-tab closure.");
                 app.Shutdown();
@@ -1135,6 +1152,14 @@ internal static partial class SmokeTest
                     return;
                 }
                 if (route == "/after-process-loss") recovery?.TrySetResult(hasRecoveryCookie);
+                if (route == "/tab-icon.png")
+                {
+                    var icon = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGNQcumgKWIYtWDUglELRi0YtWDUglELRi0YtWDUglELhooFAEZFuC6b1M4GAAAAAElFTkSuQmCC");
+                    var header = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {icon.Length}\r\nConnection: close\r\n\r\n");
+                    await stream.WriteAsync(header, token).ConfigureAwait(false);
+                    await stream.WriteAsync(icon, token).ConfigureAwait(false);
+                    return;
+                }
                 if (route == "/menu-picture.svg")
                 {
                     const string svg = "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><circle cx='40' cy='40' r='30'/></svg>";

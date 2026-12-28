@@ -1435,7 +1435,6 @@ internal sealed partial class BrowserWindow
         shortcutRows[tab.Id] = button;
         if (live && !top && !openedIcon && tab == Active)
             MatchSidebarSelection(button, tab.Id, !splitMember && UseLiquidTab(pinTile));
-        MarkKeptAwake(button, icon, tab, selected, pinned);
         if (!titleActive && tab.Url != Address.Blank && !Address.IsInternal(tab.Url) && PinLooksAsleep(tab))
         {
             if (pinned)
@@ -1458,6 +1457,10 @@ internal sealed partial class BrowserWindow
             ApplyHoverInk(button, "Muted");
         if (pinned && live && PinSquareColours) ColourPin(button, icon);
         if (ArcColumn && pinned) StyleArcPin(button, icon, live, picked, listedTile);
+        // Apply after the Arc tile's hairline so an exempt pin keeps its own rim.
+        MarkKeptAwake(button, icon, tab, selected, pinned);
+        if (live && (!top || splitMember) && SystemParameters.HighContrast)
+            button.BorderBrush = SystemColors.WindowTextBrush;
         if (titleActive && !pinned && !top && !icons && !openedIcon && !SystemParameters.HighContrast &&
             (ArcColumn || BoldWash))
         {

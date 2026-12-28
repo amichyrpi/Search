@@ -120,13 +120,18 @@ internal sealed partial class BrowserWindow : Window
         app.Fetches.Changed += DownloadsChanged;
         Deactivated += (_, _) =>
         {
+            RemoveHomeFade();
             if (cyclingRecent) DismissOverlay();
             ClearHints();
             ActivePage?.ReleasePointer();
             CloseDownloadsPopup();
             HideHoverCards();
         };
-        PreviewMouseDown += (_, args) => { if (!OnTileControl(args.OriginalSource)) HideHoverCards(); };
+        PreviewMouseDown += (_, args) =>
+        {
+            LandHomePreview();
+            if (!OnTileControl(args.OriginalSource)) HideHoverCards();
+        };
         LocationChanged += (_, _) => HideHoverCards();
         AttachColumnMenu(sidebar, strip: false);
         stageSurface.Children.Add(stage);

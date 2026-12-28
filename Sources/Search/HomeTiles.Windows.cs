@@ -119,7 +119,7 @@ internal sealed partial class BrowserWindow
 
     internal void CacheHomeIcon(TabPage page)
     {
-        if (page.IsPeek || page.Tab.Private || page.Favicon is not { } icon ||
+        if (page.IsPeek || page.Tab.Private || page.HasLiveIcon || page.Favicon is not { } icon ||
             page.Source is not { Scheme: "http" or "https" } url || TileAddress.Check(url) != null) return;
         app.TileIcons.Keep(page.Profile, url, icon);
         if (Prefs.HomeTiles && app.TileIcons.Persist(page.Profile, url, app.Library(page.Profile), page.Tab.Private))

@@ -124,6 +124,56 @@ internal sealed partial class App
 
 internal sealed partial class BrowserWindow
 {
+    // Signed store packages have a separate update flow. A sanitized copy
+    // can be shared by other profiles and cannot be replaced in place.
+    internal bool CanReloadExtension(ExtensionCatalog library, string id, ExtensionEntry entry) =>
+        ExtensionButtonsVisible && CurrentExtensions == library && entry.Enabled && entry.UnpackedSource == null &&
+        ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry) &&
+        library.ExtensionFolders.TryGetValue(id, out var folder) && !string.IsNullOrEmpty(folder) &&
+        Path.IsPathFullyQualified(folder) &&
+        !ChromeExtensionPackage.IsManagedInstall(Path.Combine(app.DataPath, "Extensions"), folder) &&
+        !ChromeExtensionPackage.IsManagedInstall(Path.Combine(app.DataPath, "Unpacked"), folder);
+
+    internal async Task<string> ReloadExtension(ExtensionCatalog library, string id, ExtensionEntry entry, Func<bool> onPage)
+    {
+        var store = CurrentSignInStore;
+        var folder = library.ExtensionFolders.GetValueOrDefault(id);
+        bool Current() => !app.IsExiting && IsVisible && (IsActive || app.IsTest) &&
+            !app.IsRetiredProfileStore(store) && !app.IsRetiredProfile(CurrentProfile) && CurrentSignInStore == store &&
+            CanReloadExtension(library, id, entry) && library.ExtensionFolders.GetValueOrDefault(id) == folder && onPage();
+        if (folder == null || !Current()) return "This extension cannot be reloaded.";
+        if (!app.ExtensionInstalls.Add((store, id))) return "An extension change is already in progress.";
+        try
+        {
+            if (await BrowserProfile() is not { IsInPrivateModeEnabled: false } profile ||
+                !profile.ProfileName.Equals(store, StringComparison.OrdinalIgnoreCase))
+                return "The original extension profile is unavailable.";
+            async Task<bool> Enabled()
+            {
+                var installed = await profile.GetBrowserExtensionsAsync();
+                return Current() && installed.Any(extension => extension.Id == id && extension.IsEnabled);
+            }
+            if (!await Enabled()) return "Reload cancelled.";
+            var manifest = await Task.Run(() => UnpackedExtension.ReadInstalledManifest(folder, id));
+            if (!Current()) return "Reload cancelled.";
+            var (name, _) = ExtensionStore.Manifest(folder, manifest);
+            var candidate = ExtensionEntry.Read(name, manifest);
+            if (candidate.SiteAccess?.RequiresReview(entry.SiteAccess) != false &&
+                !ConfirmExtensionUpdate(entry, candidate, folder)) return "Reload cancelled.";
+            if (!Current() || await Task.Run(() => UnpackedExtension.ReadInstalledManifest(folder, id)) != manifest ||
+                !await Enabled()) return "The extension changed. Reload cancelled.";
+
+            // WebView2 reinstalls from the same directory. Removing first
+            // would clear storage and could lose a working registration.
+            var refreshed = await profile.AddBrowserExtensionAsync(folder);
+            if (refreshed.Id != id) throw new InvalidDataException("WebView2 returned an unexpected extension ID.");
+            app.RegisterExtension(library, refreshed, folder);
+            return $"{name} reloaded.";
+        }
+        catch (Exception error) when (App.UpdateProblem(error)) { return "Couldn't reload the extension. " + error.Message; }
+        finally { app.ExtensionInstalls.Remove((store, id)); }
+    }
+
     internal async Task<string> ReviewExtensionUpdate(ExtensionCatalog library, string id, ExtensionEntry entry,
         Func<bool> onPage)
     {
@@ -194,21 +244,29 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private bool ConfirmExtensionUpdate(ExtensionEntry installed, ExtensionEntry candidate)
+    private bool ConfirmExtensionUpdate(ExtensionEntry installed, ExtensionEntry candidate, string? reloadFolder = null)
     {
         if (app.IsTest && app.ReviewExtensionForTest == null) return false;
         var content = new StackPanel { Margin = new Thickness(18) };
         var dialog = new Window
         {
-            Owner = this, ShowInTaskbar = false, Content = content, Title = "Review Update",
+            Owner = this, ShowInTaskbar = false, Content = content, Title = reloadFolder == null ? "Review Update" : "Review Reload",
             WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.Height,
             ResizeMode = ResizeMode.NoResize, Width = 480, FontFamily = FontFamily
         };
         Design.Apply(dialog, Prefs.Look);
         Design.Use(dialog, BackgroundProperty, "Ground");
-        var heading = Design.Text($"Update {installed.Name} from {installed.Version} to {candidate.Version}?", "Ink", 16);
+        var heading = Design.Text(reloadFolder == null
+            ? $"Update {installed.Name} from {installed.Version} to {candidate.Version}?"
+            : $"Reload {installed.Name} with the permissions below?", "Ink", 16);
         heading.TextWrapping = TextWrapping.Wrap;
         content.Children.Add(heading);
+        if (reloadFolder != null)
+        {
+            var path = Design.Text(reloadFolder, "Muted", 12);
+            path.TextWrapping = TextWrapping.Wrap;
+            content.Children.Add(path);
+        }
         if (candidate.Name != installed.Name) content.Children.Add(Design.Text("New name: " + candidate.Name));
         content.Children.Add(new ScrollViewer
         {
@@ -219,7 +277,8 @@ internal sealed partial class BrowserWindow
         var cancel = Design.Button("Cancel", "Cancel", () => dialog.DialogResult = false);
         cancel.IsDefault = cancel.IsCancel = true;
         actions.Children.Add(cancel);
-        actions.Children.Add(Design.Button("Update", "Update extension", () => dialog.DialogResult = true, "Tile"));
+        var verb = reloadFolder == null ? "Update" : "Reload";
+        actions.Children.Add(Design.Button(verb, verb + " extension", () => dialog.DialogResult = true, "Tile"));
         content.Children.Add(actions);
         if (app.IsTest) dialog.ContentRendered += (_, _) => app.ReviewExtensionForTest?.Invoke(dialog);
         return dialog.ShowDialog() == true;

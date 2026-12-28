@@ -122,6 +122,8 @@ internal static partial class SmokeTest
             var moonPage = moons[0].GetPage(moons[0].Active!);
             await WaitFor(moonPage, "/switcher-moon", token);
             await moonPage.Execute("document.body.style.minHeight = (18 * innerHeight) + 'px';");
+            await Poll(() => moonPage.PageScreens >= 16 ? moonPage : null, token,
+                "The little window reports its page size before the switcher opens.");
             host.Width = host.MinWidth;
             host.Height = host.MinHeight;
             await Idle(host, token);
@@ -132,6 +134,7 @@ internal static partial class SmokeTest
             var small = Part<Border>(surface, "TabSwitcherMoons");
             grid = Part<Border>(surface, "TabSwitcherGrid");
             var smallCards = Parts<Border>(small, "TabSwitcherMoonCard");
+            Check(smallCards[^1].Width > smallCards[0].Width, "The first layout uses the long page's measured size.");
             Check(small.CornerRadius.TopLeft == 10 && smallCards.Length == 4 &&
                 smallCards.GroupBy(card => card.Parent).All(column => column.Count() == 2) &&
                 Near(small.TranslatePoint(default, surface).X - grid.TranslatePoint(default, surface).X - grid.ActualWidth, 14) &&

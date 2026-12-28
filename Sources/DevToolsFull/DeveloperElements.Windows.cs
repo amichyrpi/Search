@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows.Automation;
@@ -34,27 +35,8 @@ internal static class DeveloperStyle
         return tokens.Length > 0 && !tokens.Any(Roles.Contains);
     }
 
-    // Same coefficients as DeveloperColorContrast.swift, adapted from Chromium
-    // DevTools ColorUtils.ts. See Resources/LICENSE-Chromium-DevTools.txt.
-    internal static double Apca(Color foreground, Color background)
-    {
-        static double Luminance(Color color)
-        {
-            double Channel(byte component) => Math.Pow(component / 255d, 2.4);
-            var value = .2126729 * Channel(color.R) + .7151522 * Channel(color.G) + .072175 * Channel(color.B);
-            return value > .022 ? value : value + Math.Pow(.022 - value, 1.414);
-        }
-        var text = Luminance(foreground);
-        var ground = Luminance(background);
-        if (Math.Abs(text - ground) < .0005) return 0;
-        if (ground > text)
-        {
-            var score = (Math.Pow(ground, .56) - Math.Pow(text, .57)) * 1.14;
-            return score < .1 ? 0 : (score - .027) * 100;
-        }
-        var reverse = (Math.Pow(ground, .65) - Math.Pow(text, .62)) * 1.14;
-        return reverse > -.1 ? 0 : (reverse + .027) * 100;
-    }
+    internal static double Apca(Color foreground, Color background) =>
+        DeveloperCssColor.From(foreground).Apca(DeveloperCssColor.From(background));
 
     internal static (string? Direction, bool Dense) AutoFlow(string value)
     {
@@ -88,14 +70,9 @@ internal static class DeveloperStyle
         return result;
     }
 
-    private static Color? OpaqueColor(string? css)
-    {
-        if (css == null) return null;
-        var rgb = Regex.Match(css, @"^rgb\((\d+),\s*(\d+),\s*(\d+)\)$");
-        return rgb.Success && byte.TryParse(rgb.Groups[1].Value, out var r) &&
-            byte.TryParse(rgb.Groups[2].Value, out var g) && byte.TryParse(rgb.Groups[3].Value, out var b)
-            ? Color.FromRgb(r, g, b) : null;
-    }
+    internal sealed record MathStep(string Property, string Expression);
+    internal sealed record Snapshot(List<string> Rules, string[] Computed, List<MathStep> Steps,
+        Dictionary<string, string> Values);
 
     private static IEnumerable<(string, string)> Properties(JsonElement style, string key)
     {
@@ -108,7 +85,7 @@ internal static class DeveloperStyle
         }
     }
 
-    internal static (string[] Rules, string[] Computed) Describe(JsonElement cascade, JsonElement values)
+    internal static Snapshot Describe(JsonElement cascade, JsonElement values)
     {
         var computed = Ordered(Properties(values, "computedStyle"));
         var rules = new List<string>();
@@ -120,7 +97,9 @@ internal static class DeveloperStyle
             foreach (var (name, value) in declarations)
             {
                 if (name.StartsWith("--", StringComparison.Ordinal)) variables.TryAdd(name, value);
-                else if (!inherited && (value.Contains("var(") || value.Contains("calc("))) hints.TryAdd(name, value);
+                else if (!inherited && value.Length <= 4096 && hints.Count < 40 &&
+                    Regex.IsMatch(value, @"\b(var|calc|min|max|clamp)\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                    hints.TryAdd(name, value);
             }
             if (inherited || declarations.Count == 0) return;
             rules.Add(label + " {");
@@ -144,35 +123,58 @@ internal static class DeveloperStyle
             foreach (var parent in parents.EnumerateArray()) Cascade(parent, true);
 
         var summary = new List<string>();
+        var steps = new List<MathStep>();
         foreach (var (name, value) in hints)
         {
             if (!computed.TryGetValue(name, out var used)) continue;
             summary.Add($"{name}: {value} = {used}");
-            foreach (Match reference in Regex.Matches(value, @"var\(\s*(--[\w-]+)"))
-            {
-                var variable = reference.Groups[1].Value;
-                var seen = new HashSet<string>();
-                while (seen.Count < 20 && seen.Add(variable) && variables.TryGetValue(variable, out var expression))
-                {
-                    summary.Add($"  {variable}: {expression}");
-                    var next = Regex.Match(expression, @"var\(\s*(--[\w-]+)");
-                    if (!next.Success) break;
-                    variable = next.Groups[1].Value;
-                }
-                if (computed.TryGetValue(reference.Groups[1].Value, out var resolved)) summary.Add("  Value: " + resolved.Trim());
-            }
+            summary.AddRange(DeveloperStyleChains.VariableLines(value, variables, computed).Select(line => "  " + line));
+            foreach (var step in DeveloperStyleChains.MathSteps(value).Take(40 - steps.Count))
+                steps.Add(new(name, step));
         }
-        if (OpaqueColor(computed.GetValueOrDefault("color")) is { } foreground &&
-            OpaqueColor(computed.GetValueOrDefault("background-color")) is { } background)
-            summary.Add($"APCA contrast: Lc {Apca(foreground, background):0.0}");
         if (computed.GetValueOrDefault("display") is "grid" or "inline-grid" &&
             computed.TryGetValue("grid-auto-flow", out var flow))
         {
             var (direction, dense) = AutoFlow(flow);
             summary.Add($"Grid flow: {direction ?? "row"}{(dense ? " · dense" : "")}");
         }
-        return ([.. summary, .. rules], computed.OrderBy(pair => pair.Key, StringComparer.Ordinal)
-            .Select(pair => $"{pair.Key}: {pair.Value}").ToArray());
+        return new([.. summary, .. rules], computed.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .Select(pair => $"{pair.Key}: {pair.Value}").ToArray(), steps, computed);
+    }
+
+    internal static (string[] Lines, Dictionary<string, string> Suggestions) Contrast(
+        Dictionary<string, string> values, DeveloperCssColor ground)
+    {
+        var suggestions = new Dictionary<string, string>();
+        if (DeveloperCssColor.Parse(values.GetValueOrDefault("color")) is not { } text) return ([], suggestions);
+        double.TryParse(values.GetValueOrDefault("font-size")?.Replace("px", ""), NumberStyles.Float,
+            CultureInfo.InvariantCulture, out var size);
+        var weight = values.GetValueOrDefault("font-weight");
+        var bold = weight is "bold" or "bolder" || int.TryParse(weight, out var w) && w >= 700;
+        var large = size >= 24 || size >= 18.66 && bold;
+        var ratio = text.Ratio(ground);
+        var lc = text.Apca(ground);
+        var lines = new List<string>
+        {
+            $"Text {text.Hex} on {ground.Hex}" + (large ? " · large text" : ""),
+            FormattableString.Invariant($"Contrast ratio: {Math.Floor(ratio * 100) / 100:0.00}")
+        };
+        void Check(string level, double threshold, bool apca)
+        {
+            var passed = (apca ? Math.Abs(lc) : ratio) >= threshold;
+            var label = FormattableString.Invariant($"{level} {threshold}: ") + (passed ? "Pass" : "Fail");
+            if (!passed && text.Suggestion(ground, threshold, apca) is { } fix)
+            {
+                suggestions.Add(level, fix.Hex);
+                label += $" · try {fix.Hex}";
+            }
+            lines.Add(label);
+        }
+        Check("AA", large ? 3 : 4.5, false);
+        Check("AAA", large ? 4.5 : 7, false);
+        lines.Add(FormattableString.Invariant($"APCA contrast: Lc {lc:0.0}"));
+        Check("APCA", large ? 60 : 75, true);
+        return (lines.ToArray(), suggestions);
     }
 }
 
@@ -182,6 +184,7 @@ internal sealed partial class InspectorView
     private readonly ComboBox elementMode = new() { MinWidth = 100, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly TextBox styleQuery = new() { Margin = new Thickness(4, 0, 0, 0) };
     private readonly TextBlock sheetStatus = Design.Text("", "Muted", 11);
+    private readonly WrapPanel contrastFixes = new();
     private Button applySheet = null!;
     private AdoptedSheet? activeSheet;
     private string elementMarkup = "";
@@ -216,6 +219,8 @@ internal sealed partial class InspectorView
         sheetStatus.TextTrimming = TextTrimming.CharacterEllipsis;
         bar.Children.Add(sheetStatus);
         bar.Children.Add(styleQuery);
+        DockPanel.SetDock(contrastFixes, Dock.Bottom);
+        editor.Children.Add(contrastFixes);
         SetEntry(details, "WebInspectorNode", "Selected element markup");
         details.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         details.AcceptsReturn = true;
@@ -257,6 +262,7 @@ internal sealed partial class InspectorView
     private void ResetElementDetails(string markup = "")
     {
         activeSheet = null;
+        contrastFixes.Children.Clear();
         pendingStyles = null;
         elementMarkup = markup;
         matchedStyles = computedStyles = [];
@@ -269,6 +275,8 @@ internal sealed partial class InspectorView
         applySheet.Visibility = sheetStatus.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
         elementMode.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
         styleQuery.Visibility = !editing && elementMode.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
+        contrastFixes.Visibility = !editing && elementMode.SelectedIndex == 1 && styleQuery.Text.Length == 0 &&
+            contrastFixes.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         details.IsReadOnly = !editing;
         details.IsUndoEnabled = false;
         details.Text = activeSheet?.Text ?? (elementMode.SelectedIndex == 0 ? elementMarkup :
@@ -310,7 +318,17 @@ internal sealed partial class InspectorView
             if (!Current()) return;
             var values = await InspectorProtocol.Call(core, "CSS.getComputedStyleForNode", new { nodeId });
             if (!Current()) return;
-            (matchedStyles, computedStyles) = DeveloperStyle.Describe(rules, values);
+            var snapshot = DeveloperStyle.Describe(rules, values);
+            try
+            {
+                var context = await StyleContext(core, node.BackendId, revision, document, snapshot.Steps);
+                if (!Current()) return;
+                if (context is { } data) AddStyleHints(snapshot, data, core, node, revision, document);
+            }
+            catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+            if (!Current()) return;
+            matchedStyles = snapshot.Rules.ToArray();
+            computedStyles = snapshot.Computed;
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error))
         {
@@ -318,6 +336,124 @@ internal sealed partial class InspectorView
             matchedStyles = computedStyles = ["Styles are unavailable for this element."];
         }
         if (elementMode.SelectedIndex != 0) RenderElementDetails();
+    }
+
+    // Measure against the real containing block and inherited units. Like the
+    // release, use a temporary inert div, never a clone of the inspected node.
+    private const string StyleContextFunction = """
+        function(steps, edit) {
+            if (this.nodeType !== 1 || !this.isConnected) return null;
+            const doc = this.ownerDocument, view = doc.defaultView;
+            const computed = view.getComputedStyle(this), backgrounds = [];
+            let current = this;
+            while (current && backgrounds.length < 128) {
+                const style = view.getComputedStyle(current);
+                if (style.backgroundImage !== "none") { backgrounds.push(null); break; }
+                backgrounds.push(style.backgroundColor);
+                if (style.backgroundColor.startsWith("rgb(")) break;
+                current = current.assignedSlot || current.parentElement || current.getRootNode().host;
+            }
+            if (current && backgrounds.length === 128) backgrounds.push(null);
+            const before = JSON.stringify([computed.color, computed.fontWeight, computed.fontSize,
+                this.style.color, this.style.getPropertyPriority("color"), backgrounds]);
+            if (edit) {
+                if (before !== edit.before) return null;
+                this.style.setProperty("color", edit.color, this.style.getPropertyPriority("color"));
+                return {applied: true};
+            }
+            const results = [];
+            if (steps.length && this.parentElement && this.namespaceURI === "http://www.w3.org/1999/xhtml") {
+                const probe = doc.createElement("div");
+                const set = (key, value) => probe.style.setProperty(key, value, "important");
+                set("all", "initial");
+                set("display", "block");
+                set("visibility", "hidden");
+                set("pointer-events", "none");
+                for (const key of ["font", "font-size", "line-height", "writing-mode", "direction", "box-sizing"])
+                    set(key, computed.getPropertyValue(key));
+                for (const key of Array.from(computed).filter(k => k.startsWith("--")).slice(0, 64))
+                    probe.style.setProperty(key, computed.getPropertyValue(key));
+                const allowed = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|(?:margin|padding)-(?:top|right|bottom|left)|row-gap|column-gap|font-size|line-height|letter-spacing|word-spacing|opacity)$/;
+                try {
+                    this.after(probe);
+                    for (const {Property: key, Expression: step} of steps) {
+                        const value = "calc(" + step + ")";
+                        if (!allowed.test(key) || value.length > 4096 || !view.CSS.supports(key, value)) {
+                            results.push(null);
+                            continue;
+                        }
+                        const old = probe.style.getPropertyValue(key);
+                        set(key, value);
+                        results.push(view.getComputedStyle(probe).getPropertyValue(key).trim() || null);
+                        set(key, old);
+                    }
+                } finally { probe.remove(); }
+            }
+            return {backgrounds, results, before};
+        }
+        """;
+
+    private async Task<JsonElement?> StyleContext(CoreWebView2 core, int backendNodeId, int revision, long document,
+        List<DeveloperStyle.MathStep> steps, object? edit = null)
+    {
+        var target = await InspectorProtocol.Call(core, "DOM.resolveNode", new { backendNodeId });
+        var objectId = target.GetProperty("object").GetProperty("objectId").GetString();
+        try
+        {
+            if (!CurrentDocument(document) || revision != detailsRevision || !Target.CanUseInspector) return null;
+            var result = await InspectorProtocol.Call(core, "Runtime.callFunctionOn", new
+            {
+                objectId, functionDeclaration = StyleContextFunction, returnByValue = true, silent = true,
+                arguments = new object[] { new { value = steps }, new { value = edit } }
+            });
+            return result.GetProperty("result").TryGetProperty("value", out var value) &&
+                value.ValueKind == JsonValueKind.Object ? value : null;
+        }
+        finally
+        {
+            try { await InspectorProtocol.Call(core, "Runtime.releaseObject", new { objectId }); }
+            catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+        }
+    }
+
+    private void AddStyleHints(DeveloperStyle.Snapshot snapshot, JsonElement data, CoreWebView2 core, InspectorNode node,
+        int revision, long document)
+    {
+        var lines = new List<string>();
+        var results = data.GetProperty("results").EnumerateArray();
+        foreach (var group in snapshot.Steps.Zip(results).Where(pair => pair.Second.ValueKind == JsonValueKind.String)
+            .GroupBy(pair => pair.First.Property))
+        {
+            lines.Add(group.Key + " calculations");
+            foreach (var (step, result) in group) lines.Add($"  {step.Expression} = {result.GetString()}");
+            lines.Add("  Used value: " + snapshot.Values[group.Key]);
+        }
+        var layers = data.GetProperty("backgrounds").EnumerateArray().Select(layer => layer.GetString());
+        if (DeveloperCssColor.Background(layers) is { } ground)
+        {
+            var (contrast, suggestions) = DeveloperStyle.Contrast(snapshot.Values, ground);
+            lines.AddRange(contrast);
+            var before = data.GetProperty("before").GetString()!;
+            foreach (var (level, color) in suggestions)
+            {
+                var label = $"Apply {level} text color {color}";
+                var button = Design.Button($"{level} {color}", label, () => _ = ApplyContrast(color));
+                button.ToolTip = label + " to this element's inline style";
+                AutomationProperties.SetAutomationId(button, "WebInspectorContrast" + level);
+                contrastFixes.Children.Add(button);
+            }
+            async Task ApplyContrast(string color)
+            {
+                if (revision != detailsRevision || !CurrentDocument(document) || !Target.CanUseInspector) return;
+                try
+                {
+                    await StyleContext(core, node.BackendId, revision, document, [], new { color, before });
+                    if (revision == detailsRevision && CurrentDocument(document)) await Reveal(node.BackendId);
+                }
+                catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+            }
+        }
+        snapshot.Rules.InsertRange(0, lines);
     }
 
     // Both the replacement and the previous CSS are data arguments. Verify

@@ -449,7 +449,8 @@ internal sealed partial class BrowserWindow
                 if (column > 0) stack.Margin = new Thickness(6, 0, 0, 0);
                 foreach (var moon in moons.Skip(column * perColumn).Take(perColumn))
                 {
-                    var size = Math.Max(24, moonWidth * TabSwitcher.MoonSize(switcherScreens.GetValueOrDefault(moon)));
+                    var screens = moon.Owner.web.GetValueOrDefault(moon.Tab.Id)?.PageScreens ?? switcherScreens.GetValueOrDefault(moon);
+                    var size = Math.Max(24, moonWidth * TabSwitcher.MoonSize(screens));
                     var card = BuildSwitcherCard(moon, size, Math.Max(6, (size - 12) * .62), double.NaN);
                     card.HorizontalAlignment = HorizontalAlignment.Center;
                     if (stack.Children.Count != 0) card.Margin = new Thickness(0, 6, 0, 0);
@@ -687,7 +688,7 @@ internal sealed partial class BrowserWindow
         {
             if (switcherSurface != surface || !card.Available) return;
             var members = card.Members.Select(tab => card.Owner.web.GetValueOrDefault(tab.Id)).OfType<TabPage>().ToArray();
-            var states = await Task.WhenAll(members.Select(page => page.ReadSwitcherState(card.Moon)));
+            var states = await Task.WhenAll(members.Select(page => page.ReadSwitcherState(card.Moon && page.PageScreens == null)));
             if (switcherSurface != surface || !card.Available || !switcherViews.TryGetValue(card, out var view)) return;
             if (states.Any(state => state.Recording))
             {

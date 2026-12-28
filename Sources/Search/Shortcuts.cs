@@ -160,6 +160,7 @@ internal sealed partial class BrowserWindow
     internal bool RunShortcut(Key key, ModifierKeys mods)
     {
         if (Welcoming) return false;
+        if (TakeHomePreviewKey(key, mods)) return true;
         var spaceCardFocused = spaceCreationCard?.IsKeyboardFocusWithin == true;
         if (key == Key.Escape && mods == ModifierKeys.None && spaceCreation != null &&
             (spaceCardFocused || overlay.Visibility != Visibility.Visible))
@@ -283,7 +284,7 @@ internal sealed partial class BrowserWindow
                 int.TryParse(shortcut.Id.AsSpan(7), out var number))
             {
                 if (!Prefs.UsesSpaces || PrivateWindow || app.OneWindowSpaces(this).ElementAtOrDefault(number - 1) is not { } space) return false;
-                ChangeSpace(space);
+                GoToSpace(space);
                 return true;
             }
             if (address?.IsKeyboardFocusWithin == true && shortcut.Id is "back" or "forward" or "zoomIn" or "zoomOut" or "zoomReset")
@@ -319,7 +320,7 @@ internal sealed partial class BrowserWindow
         }
         if (id.StartsWith("spaces.", StringComparison.Ordinal) && int.TryParse(id.AsSpan(7), out var number))
         {
-            if (app.OneWindowSpaces(this).ElementAtOrDefault(number - 1) is { } numbered) ChangeSpace(numbered);
+            if (app.OneWindowSpaces(this).ElementAtOrDefault(number - 1) is { } numbered) GoToSpace(numbered);
             return;
         }
         switch (id)
@@ -331,7 +332,7 @@ internal sealed partial class BrowserWindow
             case "blankTab": OpenTab(isPrivate: Active?.Private == true, focus: true); break;
             case "newSpace": case "spaces.new": CreateSpace(false); break;
             case "spaces.next": case "spaces.previous":
-                if (Prefs.UsesSpaces && AdjacentProfileSpace(id == "spaces.next" ? 1 : -1) is { } space) ChangeSpace(space);
+                if (Prefs.UsesSpaces && AdjacentProfileSpace(id == "spaces.next" ? 1 : -1) is { } space) GoToSpace(space);
                 break;
             case "spaces.export": ExportSpaces(); break;
             case "private": OpenTab(isPrivate: true, focus: true); break;
@@ -974,7 +975,7 @@ internal sealed partial class BrowserWindow
     {
         var spaces = app.OneWindowSpaces(this);
         var choices = spaces.Select<Workspace, (string, Action?)>(space =>
-            (space.Name, () => ChangeSpace(space))).ToList();
+            (space.Name, () => GoToSpace(space))).ToList();
         choices.Add(("", null));
         choices.Add(("New space…", () => CreateSpace(false)));
         choices.Add(("New space with separate sign-ins…", () => CreateSpace(false, separateSignIns: true)));

@@ -83,6 +83,11 @@ internal sealed partial class BrowserWindow
             Height = 28, Width = 0, CornerRadius = new CornerRadius(9), HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, RenderTransform = new TranslateTransform()
         };
+        if (SystemParameters.HighContrast)
+        {
+            selection.BorderThickness = new Thickness(1);
+            selection.BorderBrush = SystemColors.WindowTextBrush;
+        }
         AutomationProperties.SetAutomationId(selection, "StripActivePill");
         var body = new Grid();
         var plate = new Canvas { IsHitTestVisible = false };

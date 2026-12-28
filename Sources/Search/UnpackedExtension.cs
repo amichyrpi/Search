@@ -167,6 +167,18 @@ internal sealed class UnpackedExtension : IDisposable
             throw new InvalidDataException("The extension changed during review. Review it again before installing.");
     }
 
+    internal static string ReadInstalledManifest(string folder, string id)
+    {
+        if (HasLinks(folder) || PathId(folder) != id)
+            throw new InvalidDataException("This extension folder changed. Review it with Load unpacked.");
+        var text = ChromeExtensionPackage.ReadManifest(folder);
+        using var manifest = JsonDocument.Parse(text, new JsonDocumentOptions
+            { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        if (manifest.RootElement.ValueKind != JsonValueKind.Object || manifest.RootElement.TryGetProperty("key", out _))
+            throw new InvalidDataException("This manifest cannot be loaded with the original folder identity.");
+        return text;
+    }
+
     internal void Keep() => keep = true;
 
     private sealed class FolderIndex

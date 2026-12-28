@@ -51,6 +51,11 @@ internal static partial class SmokeTest
             (() => {
                 document.body.innerHTML = '<h1 id="title">Test heading</h1><div style="width: 400px">' +
                     '<div id="parity-box" role="buton" style="width: calc(50% - var(--gap) * 2); color:black; background-color:white; display:grid; grid-auto-flow:column dense"></div></div>' +
+                    '<div id="parity-parent" style="width:400px;background:black">' +
+                    '<div id="parity-alpha" style="color:rgba(0,0,0,.5); background:rgba(255,255,255,.5); font-size:20px; font-weight:700;' +
+                    '--loop:var(--other); --other:var(--loop); width:clamp(20px, calc(50% - var(--loop, var(--missing, 1em))), 70%)">Alpha</div></div>' +
+                    '<div id="parity-image" style="background-image:linear-gradient(black,white)">Image</div>' +
+                    '<div id="parity-fix" style="color:#999;background:white;font-size:16px">Low contrast</div>' +
                     '<div id="parity-shadow"></div>';
                 const sheet = new CSSStyleSheet();
                 sheet.replaceSync(":root { --base: 12px; --gap: var(--base); }");
@@ -79,6 +84,8 @@ internal static partial class SmokeTest
             "The tree marks a role only when no recognized alternative is present.");
         await Until(() => details.Text.Contains("--gap: var(--base)") && details.Text.Contains("Value: 12px") &&
             details.Text.Contains("calc(50% - var(--gap) * 2) = 176px"), "The CSS variable chain or used width was missing.");
+        Check(details.Text.Contains("50% = 200px") && details.Text.Contains("var(--gap) * 2 = 24px") &&
+            details.Text.Contains("Used value: 176px"), "The dock measures intermediate percentages and inherited variable terms.");
         Check(details.Text.Contains("Grid flow: column · dense") && details.Text.Contains("APCA contrast: Lc") &&
             DeveloperStyle.Apca(Colors.Black, Colors.White) > 100 && DeveloperStyle.Apca(Colors.White, Colors.Black) < -100 &&
             DeveloperStyle.AutoFlow("column dense") == ("column", true), "Grid flow and APCA use the selected element's styles.");
@@ -87,6 +94,39 @@ internal static partial class SmokeTest
             "The final declaration wins without reordering properties.");
         mode.SelectedItem = "Computed";
         Check(details.Text.Contains("width: 176px"), "The computed view reports the final layout width.");
+        mode.SelectedItem = "Styles";
+        await Select("#parity-alpha");
+        await Until(() => details.Text.Contains("Used value: 180px") && details.Text.Contains("--loop is in a cycle") &&
+            details.Text.Contains("--missing is not defined") && details.Text.Contains("Fallback: 1em") &&
+            details.Text.Contains("70% = 280px"), "The nested clamp, cyclic reference and fallback were not resolved.");
+        Check(details.Text.Contains("Text #00000080 on #808080 · large text") &&
+            details.Text.Contains("Contrast ratio: 2.61") && details.Text.Contains("AA 3: Fail") &&
+            details.Text.Contains("AAA 4.5: Fail") && details.Text.Contains("APCA 60: Fail"),
+            "The dock composites translucent text and background over a black ancestor and uses large-text thresholds.");
+        Check(await page.Execute("document.querySelector('#parity-parent').children.length === 1 && " +
+            "getComputedStyle(document.querySelector('#parity-alpha')).width === '180px'") == "true",
+            "The temporary style probe leaves the selected element and its containing block unchanged.");
+        await Select("#parity-image");
+        await Until(() => details.Text.Contains("linear-gradient"), "The element's background image rule was missing.");
+        Check(!details.Text.Contains("Contrast ratio:") && !details.Text.Contains("APCA contrast:"),
+            "An image behind the text prevents an unsupported contrast score.");
+        await Select("#parity-fix");
+        await Until(() => details.Text.Contains("AA 4.5: Fail · try #767676"),
+            "The nearest passing foreground was not suggested.");
+        var stale = Field<Button>("WebInspectorContrastAA");
+        await page.Execute("document.querySelector('#parity-fix').style.color = '#aaa'");
+        stale.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => details.Text.Contains("Text #aaaaaa on #ffffff"), "A stale contrast suggestion changed the page.");
+        Field<Button>("WebInspectorContrastAA").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => details.Text.Contains("AA 4.5: Pass") && details.Text.Contains("Contrast ratio: 4.54"),
+            "The applied suggestion did not pass AA on reinspection.");
+        Check(await page.Execute("getComputedStyle(document.querySelector('#parity-fix')).color") == "\"rgb(118, 118, 118)\"",
+            "The chosen contrast correction updates the live text color.");
+        Check(DeveloperStyleChains.MathSteps("max(8px, min(30%, 2em))")
+            .SequenceEqual(["30%", "2em", "min(30%, 2em)", "max(8px, min(30%, 2em))"]) &&
+            DeveloperStyleChains.MathSteps("url('calc(1em + 2px)')").Length == 0 &&
+            DeveloperStyleChains.MathSteps("calc(" + new string('1', 4096) + ")").Length == 0,
+            "Math previews are bounded, innermost first, and ignore strings and URLs.");
         mode.SelectedItem = "Markup";
         var host = await Select("#parity-shadow");
         host.IsExpanded = true;

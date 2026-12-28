@@ -26,8 +26,15 @@ internal static partial class SmokeTest
             TabReadingFill Fill() => VisualChildren(window).OfType<TabReadingFill>().Single(item => item.IsVisible);
 
             Check(!VisualChildren(window).OfType<TabReadingFill>().Any(), "Reading progress starts off.");
+            await page.Execute("document.body.style.height = '4000px'");
+            await Poll(() => page.PageScreens > 1 ? page : null, token, "A loaded page reports its length with progress off.");
+            var screens = page.PageScreens;
+            await page.Execute("document.body.style.height = '8000px'; window.scrollTo(0, 500)");
+            await Poll(() => page.PageScreens > screens ? page : null, token, "Resize still updates switcher sizing.");
+            Check(page.ReadingProgress == 0, "Off ignores scrolling.");
             prefs.ShowsReading = true;
             window.RefreshPreferences();
+            await Poll(() => page.ReadingProgress > 0 ? page : null, token, "Enabling reports the existing scroll offset.");
             await Idle(window, token);
             var fill = Fill();
             await page.Execute("""
@@ -49,13 +56,22 @@ internal static partial class SmokeTest
             prefs.ShowsReading = false;
             window.RefreshPreferences();
             await Idle(window, token);
-            Check(!VisualChildren(window).OfType<TabReadingFill>().Any() && page.ReadingProgress == 0,
-                "Disabling reading progress clears the current tab on an already loaded page.");
+            var stopped = page.ReadingProgress;
+            await page.Execute("window.scrollTo(0, document.scrollingElement.scrollHeight)");
+            await Task.Delay(250, token);
+            Check(!VisualChildren(window).OfType<TabReadingFill>().Any() && stopped > 0 && page.ReadingProgress == stopped,
+                "Disabling reading progress removes the fill and stops reporting on a live document.");
             prefs.ShowsReading = true;
             prefs.Layout = TabLayout.AcrossTop;
             window.RefreshPreferences();
             await Idle(window, token);
-            await WaitForProgress(expected);
+            // The top strip shortens the viewport. The old bottom can now be above the new bottom.
+            var changed = await page.Execute("scrollY / (document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight)");
+            var afterLayout = System.Text.Json.JsonSerializer.Deserialize<double>(changed!);
+            Check(afterLayout > .9, "The new position is near the end of the page.");
+            await WaitForProgress(afterLayout);
+            await page.Execute("window.scrollTo(0, document.scrollingElement.scrollHeight)");
+            await WaitForProgress(1);
             Check(!ReferenceEquals(fill, Fill()), "The active top tab picks up the same progress after changing layout.");
 
             window.Navigate(origin + "/reading-next");
