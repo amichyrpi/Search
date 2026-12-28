@@ -566,7 +566,8 @@ internal sealed partial class WpfSettings
         var severalProfiles = app.LinkSpaces().Select(space => App.ProfileName(space.Profile)).Distinct().Skip(1).Any();
         var commands = browser.Shortcuts.Where(command =>
             (Prefs.UsesSpaces || !command.Id.StartsWith("spaces.", StringComparison.Ordinal)) &&
-            (severalProfiles || !command.Id.StartsWith("profiles.", StringComparison.Ordinal))).ToArray();
+            (severalProfiles || !command.Id.StartsWith("profiles.", StringComparison.Ordinal)) &&
+            IsShortcutEditorCommandAvailable(command)).ToArray();
         shortcutButtons.Clear();
         if (query.Length != 0)
         {
@@ -690,6 +691,16 @@ internal sealed partial class WpfSettings
             results.Children.Add(SettingsCard(list));
         }
     }
+
+    // Keep the command editor in step with the menu commands that exist in
+    // this configuration. Global shortcut dispatch still owns its existing
+    // availability checks independently of this editor projection.
+    private bool IsShortcutEditorCommandAvailable(BrowserWindow.Shortcut command) => command.Id switch
+    {
+        "view.dusk" or "view.duskPause" => Prefs.DarkenPages,
+        "history.archive" => Prefs.CloseAfterHours != 0,
+        _ => true
+    };
 
     private static FrameworkElement ShortcutLine(string title, FrameworkElement key, string? detail = null)
     {
@@ -1254,7 +1265,7 @@ internal sealed partial class WpfSettings
                 value => Prefs.SpaceDots = value, "zen dots spaces buttons small compact footer", buttons),
             new("spaces.plus", "A + after the last space", Prefs.SpacePlus,
                 value => Prefs.SpacePlus = value, "plus + new space add button hide spaces footer", buttons),
-            new("spaces.everyProfile", "Spaces of every profile", Prefs.SpaceButtonsEveryProfile,
+            new("spaces.buttons.everyProfile", "Spaces of every profile", Prefs.SpaceButtonsEveryProfile,
                 value => Prefs.SpaceButtonsEveryProfile = value, "space buttons profiles switcher", buttons),
             new("spaces.heading", "Space name above the tabs", Prefs.SpaceHeading,
                 value => Prefs.SpaceHeading = value, "arc spaces name title heading header label", spaces),
@@ -1286,6 +1297,9 @@ internal sealed partial class WpfSettings
         [
             new("sidebar.slides", "Slide the column in and out", Prefs.SlidesColumn, value => Prefs.SlidesColumn = value,
                 "animation animate smooth slide sidebar arc motion", column),
+            new("sidebar.liveReflow", "Reflow the page while the column slides", Prefs.LiveColumnReflow,
+                value => Prefs.LiveColumnReflow = value, "resize live animation sidebar reflow",
+                column ?? (Prefs.SlidesColumn ? null : "Only when the column slides")),
             new("sidebar.foldIcons", "Ctrl+S makes the column icons only", Prefs.FoldToIcons,
                 value => { Prefs.FoldToIcons = value; Render(); }, "collapse compact favicons hide sidebar", fold),
             new("sidebar.icons.pills", "Opened icons as one pill per tab", Prefs.OpenedIconPills, value => Prefs.OpenedIconPills = value,
@@ -1656,6 +1670,7 @@ internal sealed partial class WpfSettings
         "Show when an update is ready" => "The notice appears when a new version is waiting. Dismiss it to keep browsing.",
         "Enable developer tools" => "Open Search's docked Web Inspector with F12.",
         "Developer Tools Lite" => "Show Device Toolbar, Lighthouse and Recorder on regular web pages.",
+        "Developer Tools Full" => "Show Performance, Memory, Application, Issues, Coverage and CSS Overview. Changing this closes open inspectors.",
         "Developer Mode for local sites" => "Keep the full address, developer tools and reload controls close at hand for a local development site.",
         "Let coding agents use Search" => "Review the request before a coding agent connects. Only allow access for tools you trust.",
         "Where an extension runs" => "The extension’s manifest lists the sites it asks to access. You can disable the extension to stop it everywhere.",

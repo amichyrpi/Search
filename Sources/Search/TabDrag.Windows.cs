@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows.Documents;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using TabDropPoint = System.Drawing.Point;
 using Forms = System.Windows.Forms;
 
@@ -23,9 +24,63 @@ internal sealed partial class BrowserWindow
     private void AttachTabListDrop(ScrollViewer list, bool horizontal, TabRunPanel run)
     {
         (string Token, Point Point, RowDestination Destination)? pending = null;
+        var scrolling = new DispatcherTimer(DispatcherPriority.Input, list.Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(20)
+        };
+        var edgeSince = 0L;
+        var edgeDirection = 0;
+        scrolling.Tick += (_, _) =>
+        {
+            if (!list.IsVisible || (activeTabDrag == null && activeGroupDrag == null))
+            {
+                StopScrolling();
+                return;
+            }
+            var cursor = Forms.Cursor.Position;
+            var point = list.PointFromScreen(new Point(cursor.X, cursor.Y));
+            if (!new Rect(list.RenderSize).Contains(point))
+            {
+                StopScrolling();
+                return;
+            }
+            var extent = horizontal ? list.ViewportWidth : list.ViewportHeight;
+            var position = horizontal ? point.X : point.Y;
+            var edge = Math.Min(44, extent / 3);
+            var direction = position < edge ? -1 : position > extent - edge ? 1 : 0;
+            if (edge <= 0 || direction == 0)
+            {
+                edgeDirection = 0;
+                return;
+            }
+            var now = Environment.TickCount64;
+            if (direction != edgeDirection) { edgeSince = now; edgeDirection = direction; }
+            var proximity = 1 - Math.Clamp((direction < 0 ? position : extent - position) / edge, 0, 1);
+            var distance = direction * (2 + 11 * proximity * proximity) * (1 + Math.Min(now - edgeSince, 800) / 800.0);
+            var offset = horizontal ? list.HorizontalOffset : list.VerticalOffset;
+            var next = Math.Clamp(offset + distance, 0, horizontal ? list.ScrollableWidth : list.ScrollableHeight);
+            if (next == offset) return;
+            pending = null;
+            if (horizontal) list.ScrollToHorizontalOffset(next);
+            else list.ScrollToVerticalOffset(next);
+        };
         list.AllowDrop = true;
-        list.PreviewDragOver += (_, args) => Receive(args, commit: false);
-        list.PreviewDrop += (_, args) => Receive(args, commit: true);
+        list.PreviewDragOver += (_, args) =>
+        {
+            if (DraggedTab(args) != null || DraggedFolder(args) != null ||
+                activeGroupDrag is { } group && args.Data.GetDataPresent(GroupDragFormat, false) &&
+                args.Data.GetData(GroupDragFormat, false) as string == group.Token)
+                scrolling.Start();
+            Receive(args, commit: false);
+        };
+        list.PreviewDrop += (_, args) => { StopScrolling(); Receive(args, commit: true); };
+        list.Unloaded += (_, _) => StopScrolling();
+
+        void StopScrolling()
+        {
+            scrolling.Stop();
+            edgeDirection = 0;
+        }
 
         void Receive(DragEventArgs args, bool commit)
         {

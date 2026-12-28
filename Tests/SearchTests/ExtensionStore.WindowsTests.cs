@@ -321,6 +321,20 @@ internal static partial class SmokeTest
             Check(starts.Count == 1 && !page.StillOnStoreListing(id, revision) &&
                 page.StillOnStoreListing(id, page.StoreLocationRevision),
                 "Returning to a listing keeps the Store document but invalidates any install started on the earlier visit.");
+            var fixtureFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "store-button-fixture")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(fixtureFolder, "manifest.json"),
+                """{"manifest_version":3,"name":"Store Button Fixture","version":"1"}""", token);
+            var extension = await core.Profile.AddBrowserExtensionAsync(fixtureFolder).WaitAsync(token);
+            var installedListing = "/detail/store-fixture/" + extension.Id;
+            await page.Execute("history.replaceState(null, '', " + JsonSerializer.Serialize(installedListing) + ");");
+            await WaitFor(page, installedListing, token);
+            var catalog = window.CurrentExtensions;
+            app.RegisterExtension(catalog, extension, fixtureFolder);
+            await WaitForDocumentCheck(page, action + "?.textContent === 'Remove from Search'",
+                "The installed extension has a Remove from Search action.", token);
+            await app.RemoveProfileExtension(extension, catalog);
+            await WaitForDocumentCheck(page, action + "?.textContent === 'Add to Search'",
+                "Removing from the current profile restores Add to Search without reloading.", token);
             Check(unexpected.Count == 0, "The Store fixture uses only its in-memory document and logo.");
         }
         finally

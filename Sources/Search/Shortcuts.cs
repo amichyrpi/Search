@@ -37,6 +37,7 @@ internal sealed partial class BrowserWindow
         new("tabs.closeOthers", "Close other tabs", Key.None, ModifierKeys.None, ""),
         new("tabs.pin", "Pin Tab", Key.None, ModifierKeys.None, ""),
         new("tabs.pinRow", "Pin Tab as Row", Key.None, ModifierKeys.None, ""),
+        new("tabs.pinHome", "Back to Pinned Page", Key.None, ModifierKeys.None, ""),
         new("tabs.rename", "Rename tab", Key.None, ModifierKeys.None, ""),
         new("tabs.visitedBack", "Previous Visited Tab", Key.None, ModifierKeys.None, ""),
         new("tabs.visitedForward", "Next Visited Tab", Key.None, ModifierKeys.None, ""),
@@ -59,6 +60,7 @@ internal sealed partial class BrowserWindow
         new("bookmarks", "Show bookmarks", Key.B, Ctrl | Alt, "Ctrl+Alt+B"),
         new("reader", "Reading mode", Key.R, Ctrl | Shift, "Ctrl+Shift+R"),
         new("view.dusk", "Darken This Site", Key.D, Ctrl | Shift, "Ctrl+Shift+D"),
+        new("view.look", "Toggle Dark Mode", Key.None, ModifierKeys.None, ""),
         new("view.duskPause", "Pause Darkening", Key.D, Ctrl | Shift | Alt, "Ctrl+Alt+Shift+D"),
         new("pip", "Float video", Key.P, Ctrl | Shift, "Ctrl+Shift+P"),
         new("hide", "Hide Elements…", Key.H, Ctrl | Shift, "Ctrl+Shift+H"),
@@ -214,6 +216,8 @@ internal sealed partial class BrowserWindow
     private bool EditorKeepsShortcut(Key key, ModifierKeys mods) =>
         mods is Ctrl or (Ctrl | Shift) &&
         key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.V or Key.Y &&
+        !(key == Key.Y && KeepsHomeKeys && address?.IsKeyboardFocusWithin == true &&
+            Shortcuts.Any(shortcut => shortcut.Id == "history" && MatchesShortcut(shortcut, key, mods))) &&
         (Keyboard.FocusedElement is TextBoxBase or PasswordBox || (peek ?? ActivePage)?.PageEditorFocused == true);
 
     internal bool RunShortcut(Key key, ModifierKeys mods)
@@ -417,6 +421,9 @@ internal sealed partial class BrowserWindow
                     SetPins([tab], pinned: !tab.Pinned, listed: !tab.Pinned && id == "tabs.pinRow" && Prefs.ShowsPinRows);
                 break;
             case "tabs.rename": if (Active != null) RenameFromMenu(Active); break;
+            case "tabs.pinHome":
+                if (Active is { } pin && PinIconHome.Away(pin)) GoToPinHome(pin);
+                break;
             case "tabs.visitedBack": case "tabs.visitedForward":
                 if (browser.VisitedTab(id == "tabs.visitedBack") is { } visited) Select(browser.SplitEntry(visited));
                 break;
@@ -446,6 +453,10 @@ internal sealed partial class BrowserWindow
             case "history.archive": ShowArchive(); break;
             case "view.reader": case "reader": if (target is not null) _ = target.ToggleReader(); break;
             case "view.dusk": target?.ToggleDusk(); break;
+            case "view.look":
+                Prefs.Look = Design.IsDark(Prefs.Look) ? Look.Light : Look.Dark;
+                app.PreferencesChanged();
+                break;
             case "view.duskPause":
                 if (!Prefs.DarkenPages) break;
                 app.PauseDusk();
@@ -919,6 +930,7 @@ internal sealed partial class BrowserWindow
             ("Switch tab…", OpenSwitcher),
             ("Previous Visited Tab", () => ExecuteCommand("tabs.visitedBack")),
             ("Next Visited Tab", () => ExecuteCommand("tabs.visitedForward")),
+            ("Back to Pinned Page", Active is { } pin && PinIconHome.Away(pin) ? () => ExecuteCommand("tabs.pinHome") : null),
             .. HistoryMenuCommands(),
             .. (Prefs.CloseAfterHours != 0 ? new (string, Action?)[] { ("Archived Tabs…", ShowArchive) } : []),
             ("Spaces and profiles", () => ShowSpaces(anchor)),
@@ -930,6 +942,7 @@ internal sealed partial class BrowserWindow
             ("Find on page", OpenFind),
             .. ReloadMenuCommands(CanReloadPages(), CanReloadPages(fromOrigin: true)),
             ("Reading mode", () => ExecuteCommand("reader")),
+            ("Toggle Dark Mode", () => ExecuteCommand("view.look")),
             .. (Prefs.DarkenPages ? new (string, Action?)[] {
                 (((peek ?? ActivePage)?.DuskShown == true ? "✓  " : "") + "Darken This Site",
                     (peek ?? ActivePage)?.CanDusk == true ? () => ExecuteCommand("view.dusk") : null),

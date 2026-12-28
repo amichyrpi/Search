@@ -48,6 +48,7 @@ internal sealed partial class BrowserWindow
     private bool? wasColumnVisible;
     private bool foldingAway;
     private double dockedGlassWidth;
+    private double dockedColumnWidth;
     private double departingGlassWidth;
     private RectangleGeometry? foldPageClip;
 
@@ -368,6 +369,8 @@ internal sealed partial class BrowserWindow
         var changed = wasColumnVisible.HasValue && wasVisible != visible;
         wasColumnVisible = visible;
         var leavingGlass = dockedGlassWidth;
+        var oldColumnWidth = dockedColumnWidth;
+        dockedColumnWidth = visible && !OverPage ? icons ? Design.IconColumn : LiveColumnWidth : 0;
         dockedGlassWidth = visible && !OverPage && GlassActive
             ? icons ? Design.IconColumn : LiveColumnWidth : 0;
         var fades = !SystemParameters.ClientAreaAnimation;
@@ -387,6 +390,7 @@ internal sealed partial class BrowserWindow
             sidebar.RenderTransform = Transform.Identity;
             edgeColumn.BeginAnimation(OpacityProperty, null);
             edgeColumn.RenderTransform = Transform.Identity;
+            stageCard.BeginAnimation(MarginProperty, null);
         }
         if (animate && changed)
         {
@@ -439,6 +443,18 @@ internal sealed partial class BrowserWindow
             EasingFunction = new QuadraticEase { EasingMode = visible ? EasingMode.EaseOut : EasingMode.EaseIn },
             FillBehavior = FillBehavior.HoldEnd
         };
+        var beforeMargin = stageCard.Margin;
+        stageCard.BeginAnimation(MarginProperty, null);
+        var afterMargin = stageCard.Margin;
+        if (Prefs.LiveColumnReflow && Prefs.SlidesColumn && !fades && oldColumnWidth != dockedColumnWidth)
+        {
+            var delta = oldColumnWidth - dockedColumnWidth;
+            var fromMargin = wasMoving ? beforeMargin : Prefs.SidebarOnRight
+                ? new Thickness(afterMargin.Left, afterMargin.Top, afterMargin.Right + delta, afterMargin.Bottom)
+                : new Thickness(afterMargin.Left + delta, afterMargin.Top, afterMargin.Right, afterMargin.Bottom);
+            stageCard.BeginAnimation(MarginProperty, new ThicknessAnimation(fromMargin, afterMargin, duration)
+                { EasingFunction = movement.EasingFunction, FillBehavior = FillBehavior.Stop });
+        }
         movement.Completed += (_, _) =>
         {
             if (closed || ticket != motionTicket) return;

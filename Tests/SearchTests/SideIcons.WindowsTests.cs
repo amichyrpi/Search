@@ -45,10 +45,14 @@ internal static partial class SmokeTest
                 window.ShowEdgeColumn(false);
                 await Idle(window, token);
                 var pageBounds = Bounds(currentPage.View);
+                var closedTile = Bounds(TabRow(window, current));
+                var closedPin = Bounds(TabRow(window, pin));
                 Check(!Rows().Any(), "The closed icon strip has no titled rows.");
                 await OpenIcons();
                 var off = Parts(current);
                 var offPin = Parts(pin);
+                Check(SameBounds(closedTile, off.Tile) && SameBounds(closedPin, offPin.Tile),
+                    $"Opening titles preserves the loose and pinned tile positions and dimensions ({closedTile} to {off.Tile}, {closedPin} to {offPin.Tile}).");
                 Check(SameBounds(pageBounds, Bounds(currentPage.View)), "Opening the icon titles leaves the WebView bounds alone.");
                 Check(right ? off.Title.Right < off.Tile.Left : off.Title.Left > off.Tile.Right,
                     "Each title is inward of its icon on the chosen side.");
@@ -154,11 +158,10 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(window.IsFloatingColumn, "The test opens the folded icon overlay.");
             var buttons = VisualChildren(window).OfType<Button>().Where(b => b.IsVisible).ToArray();
-            var minimize = buttons.Single(b => AutomationProperties.GetName(b) == "Minimize");
-            var close = buttons.Single(b => AutomationProperties.GetName(b) == "Close");
-            Check(Bounds(minimize).Right <= Bounds(close).Left &&
+            Check(buttons.Any(b => AutomationProperties.GetName(b) == "Minimize") &&
+                buttons.Any(b => AutomationProperties.GetName(b) == "Close") &&
                 buttons.Any(b => AutomationProperties.GetName(b) == "Fold or show tabs (Ctrl+S)"),
-                "Opening the icon rail restores a horizontal caption and the requested sidebar button.");
+                "Opening titles keeps caption controls and the sidebar button accessible.");
         }
 
         async Task ChangeSwitch(bool enabled)

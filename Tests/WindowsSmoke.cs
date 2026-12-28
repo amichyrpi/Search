@@ -168,6 +168,55 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_PASSWORD_PROOF") == "1")
+        {
+            using var proof = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            app.Prefs.Welcomed = true;
+            await ExercisePasswordProof(app, proof.Token);
+            var mode = Environment.GetEnvironmentVariable("SEARCH_SMOKE_LIVE_HELLO") == "1" ? "Windows Hello" : "fixture proof";
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), $"PASS saved login checks with {mode}.");
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_STRONG_PASSWORDS") == "1")
+        {
+            using var strongPasswords = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            app.Prefs.Welcomed = true;
+            try
+            {
+                await ExerciseStrongPasswords(app, strongPasswords.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS generated-password signup submission and disposable saved-login fixture round trip.");
+            }
+            finally { strongPasswords.Cancel(); app.Shutdown(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_CONTACT_FILL") == "1")
+        {
+            using var cardFill = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseContactFill(app, cardFill.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS controlled secure checkout address and saved-card chooser/fill coverage.");
+            }
+            finally { cardFill.Cancel(); app.Shutdown(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_CARD_SAVE") == "1")
+        {
+            using var cardSave = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseCardSave(app, cardSave.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS secure checkout card offer, explicit consent, proof, and disabled setting.");
+            }
+            finally { cardSave.Cancel(); app.Shutdown(); }
+            return;
+        }
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         // Whole-suite budget, independent of per-scenario timeouts. Cold WebView2
@@ -182,6 +231,30 @@ internal static partial class SmokeTest
         var checkSiteCard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SITE_CARD") == "1";
         if (checkSiteCard || addressHistoryAndCard || authenticationOnly) app.Prefs.Welcomed = true;
         var server = Serve(listener, timeout.Token, recovery, addressHistoryAndCard);
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_POPUP_POLICY") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseWebsitePopups(app, baseUrl, timeout.Token);
+                var graphics = app.OpenWindow(new WindowSession());
+                var page = graphics.GetPage(graphics.OpenTab(baseUrl + "/graphics"));
+                await WaitFor(page, "/graphics", timeout.Token);
+                var renderer = await page.Execute("""
+                    (() => {
+                      const gl = document.createElement('canvas').getContext('webgl');
+                      const info = gl?.getExtension('WEBGL_debug_renderer_info');
+                      return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unavailable';
+                    })()
+                    """).WaitAsync(timeout.Token);
+                var gpu = app.Runtime.GetProcessInfos().Any(info => info.Kind == CoreWebView2ProcessKind.Gpu);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    $"PASS blocked and explicitly allowed pop-ups. WebView2 GPU process: {gpu}. WebGL renderer: {renderer}.");
+                graphics.CloseRequested();
+            }
+            finally { timeout.Cancel(); app.Shutdown(); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_LIBRARY") == "1")
         {
             try
@@ -198,6 +271,23 @@ internal static partial class SmokeTest
             finally { timeout.Cancel(); app.Shutdown(); }
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SWIPE") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                app.Prefs.Welcomed = true;
+                await ExerciseGestureSettings(app, timeout.Token);
+                await ExerciseSwipe(app, baseUrl, timeout.Token);
+                var hardware = SwipeHaptics.HasDevice() ? "present" : "unavailable";
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    $"PASS swipe Settings and gesture feedback requests. Windows haptic device: {hardware}.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+
         var checkTransition = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FULLSCREEN_TRANSITION") == "1";
         var checkReload = Environment.GetEnvironmentVariable("SEARCH_SMOKE_HUNG_RELOAD") == "1";
         var checkApps = Environment.GetEnvironmentVariable("SEARCH_SMOKE_APP_SITES") == "1";
@@ -269,6 +359,8 @@ internal static partial class SmokeTest
                     await ExerciseSettingsIndex(app, timeout.Token);
                     await ExerciseSettingsParity(app, timeout.Token);
                     await ExerciseWindowsDefaultStatus(app, timeout.Token);
+                    await ExerciseLiveWebmail(app, timeout.Token);
+                    await ExerciseDeveloperToolsSetting(app, baseUrl, timeout.Token);
                     await ExerciseFrameRate(app, baseUrl, timeout.Token);
                     await ExerciseThemesPage(app, timeout.Token);
                     await ExerciseHomeTiles(app, baseUrl, timeout.Token);
@@ -351,7 +443,8 @@ internal static partial class SmokeTest
                 if (checkExtensions)
                 {
                     await ExerciseExtensionUpdates(app, timeout.Token);
-                    checks.Add("extension updates");
+                    await ExerciseExtensionSiteAccess(app, baseUrl, timeout.Token);
+                    checks.Add("extension updates and site access");
                 }
                 if (checkApps)
                 {
@@ -658,7 +751,9 @@ internal static partial class SmokeTest
                 app.Prefs.Welcomed = true;
                 await ExerciseFloatingVideo(app, baseUrl, timeout.Token);
                 await ExerciseFloatControls(app, baseUrl, timeout.Token);
-                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS floating video and controls.");
+                await ExerciseMeetMiniWindow(app, baseUrl, timeout.Token);
+                await ExerciseYouTubeFloatingSetting(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS floating video, controls, the Meet mini window and the Skip Ad setting.");
                 app.Shutdown();
             }
             finally { timeout.Cancel(); }

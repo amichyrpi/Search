@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using Microsoft.Web.WebView2.Wpf;
@@ -34,16 +36,21 @@ internal static partial class SmokeTest
         var profiles = new List<string>();
         try
         {
+            Check(App.ReviewPlanTarget("relative.json") == null &&
+                App.ReviewPlanTarget(@"\\server\share\plan.json") == null &&
+                App.ReviewPlanTarget(@"W:\plan.json:stream.json") == null &&
+                App.ReviewPlanTarget("W:\\test\\evil\nplan.json") == null,
+                "The command-line receiver rejects relative, network, alternate-stream and multiline paths.");
             prefs.EnableLocalAutomation = false;
             window.ChooseLocalAutomationPlan();
             Check(!window.CanStartLocalAutomation && window.OwnedWindows.Count == 0,
                 "Local automation can't open while the opt-in is off.");
 
-            prefs.EnableLocalAutomation = true;
+            await SetOptIn(true);
             File.WriteAllText(path, passingPlan);
-            var review = ReviewPlan();
+            var review = await ReviewFromCommandLine();
             Check(!window.IsLocalAutomationRunning && !Tabs(review).IsVisible,
-                "Review doesn't create a test tab or approve the plan.");
+                "A command-line request opens only a review and does not create or approve a test tab.");
             // The approved steps are the snapshot shown during review, even if the file changes.
             File.WriteAllText(path, "{\"steps\":[]}");
             Press(review, "LocalAutomationApprove");
@@ -101,13 +108,13 @@ internal static partial class SmokeTest
             running.Close();
 
             var revoked = ReviewPlan();
-            prefs.EnableLocalAutomation = false;
-            prefs.EnableLocalAutomation = true;
-            Press(revoked, "LocalAutomationApprove");
-            await WaitForOutcome(revoked, result => result.StartsWith("Approval expired.", StringComparison.Ordinal));
-            Check(!window.IsLocalAutomationRunning && Tabs(revoked).Items.Count == 0 &&
-                !Control(revoked, "LocalAutomationApprove").IsEnabled,
-                "Revoking then restoring opt-in invalidates approvals from the earlier session.");
+            await SetOptIn(false);
+            Check(!revoked.IsVisible && !window.IsLocalAutomationRunning && !window.CanStartLocalAutomation,
+                "Disabling from About dismisses a pending review.");
+            await SetOptIn(true);
+            Check(!revoked.IsVisible && window.OwnedWindows.OfType<LocalAutomationWindow>().Count() == 0 &&
+                !window.IsLocalAutomationRunning && window.CanStartLocalAutomation,
+                "Re-enabling permits a fresh review with no surviving approval.");
             for (var attempt = 0; attempt < 90 && profiles.Any(Directory.Exists); attempt++)
                 await Task.Delay(100, token);
             Check(profiles.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 3 && !profiles.Any(Directory.Exists),
@@ -120,6 +127,42 @@ internal static partial class SmokeTest
             prefs.EnableLocalAutomation = previous;
             File.Delete(path);
             Directory.Delete(folder);
+        }
+
+        async Task SetOptIn(bool enabled)
+        {
+            window.ShowSettingsCategory("About");
+            await Idle(window, token);
+            var view = VisualChildren(window).OfType<WpfSettings>().Single();
+            var toggle = VisualChildren(view).OfType<CheckBox>().Single(box =>
+                AutomationProperties.GetName(box) == "Allow local test plans");
+            Check(toggle.IsEnabled && toggle.IsChecked != enabled, "The local test plan switch exposes its current state.");
+            toggle.IsChecked = enabled;
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(prefs.EnableLocalAutomation == enabled, "About controls the local test plan opt-in.");
+            window.CloseSettings();
+            await Idle(window, token);
+        }
+
+        async Task<LocalAutomationWindow> ReviewFromCommandLine()
+        {
+            var launch = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+            if (Path.GetFileNameWithoutExtension(launch.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                launch.ArgumentList.Add(typeof(App).Assembly.Location);
+            launch.ArgumentList.Add("--data-dir");
+            launch.ArgumentList.Add(app.DataPath);
+            launch.ArgumentList.Add(App.ReviewPlanSwitch);
+            launch.ArgumentList.Add(path);
+            app.ReviewPlanPathForTest = path;
+            try
+            {
+                using var caller = Process.Start(launch)!;
+                await caller.WaitForExitAsync(token);
+                Check(caller.ExitCode == 0, "A second Search process submits the plan to the running instance.");
+                return await Poll(() => window.OwnedWindows.OfType<LocalAutomationWindow>().SingleOrDefault(), token,
+                    "The running browser opens the submitted local plan for review.");
+            }
+            finally { app.ReviewPlanPathForTest = null; }
         }
 
         LocalAutomationWindow ReviewPlan()

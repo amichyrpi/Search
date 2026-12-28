@@ -373,6 +373,16 @@ internal sealed class SavedCards(string directory, Func<byte[], byte[], byte[]> 
 
 internal sealed partial class TabPage
 {
+    internal const int MinimumPaymentOfferAge = 500;
+#if SEARCH_SMOKE_TESTS
+    // The smoke fixture may supply only its synthetic vault and approved proof
+    // callback. The normal chooser, target checks, field recheck, and fill script
+    // still run through this production path.
+    internal SavedCards? TestPaymentCardStore { get; set; }
+    internal PasswordProof? TestPaymentCardProof { get; set; }
+    internal Func<SavedCard, SavedLoginSite, Func<bool>, Task<bool>>? TestPaymentCardVerify { get; set; }
+#endif
+
     // Runs only in the password fill world's top-level HTTPS document, after
     // the native side has checked the preference and the trusted click.
     internal const string PreparePaymentCard = """
@@ -467,13 +477,26 @@ internal sealed partial class TabPage
     private async Task<bool> OfferPaymentCard(SavedLoginDocument target, string context, string id, int revision,
         double left, double top, double bottom, double width)
     {
-        if (app.IsTest || !app.Prefs.FillsSavedAddresses) return false;
+        if (!app.Prefs.FillsSavedAddresses) return false;
+#if SEARCH_SMOKE_TESTS
+        if (app.IsTest && (TestPaymentCardStore == null || TestPaymentCardProof == null ||
+            TestPaymentCardVerify == null)) return false;
+#else
+        if (app.IsTest) return false;
+#endif
         var setting = app.Prefs.AddressFillRevision;
         bool Current() => owner.IsActive && PasswordDocument() == target && app.Prefs.FillsSavedAddresses &&
             app.Prefs.AddressFillRevision == setting;
         if (!await PasswordFillCall(target.Core, context, PreparePaymentCard, id).WaitAsync(TimeSpan.FromSeconds(2))) return false;
         if (!Current() || revision != loginOfferRevision) return true;
+#if SEARCH_SMOKE_TESTS
+        var store = app.IsTest ? TestPaymentCardStore! : new SavedCards(app.DataPath);
+        var proof = app.IsTest ? TestPaymentCardProof! : PasswordProofWindows.Shared.Proof;
+        var testVerify = app.IsTest ? TestPaymentCardVerify : null;
+#else
         var store = new SavedCards(app.DataPath);
+        var proof = PasswordProofWindows.Shared.Proof;
+#endif
         var cards = store.List();
         if (cards.Length == 0) return true;
         var shown = Environment.TickCount64;
@@ -484,7 +507,7 @@ internal sealed partial class TabPage
 
         async Task Choose(SavedCard card)
         {
-            if (fillingSavedLogin || !Current() || Environment.TickCount64 - shown < 500) return;
+            if (fillingSavedLogin || !Current() || Environment.TickCount64 - shown < MinimumPaymentOfferAge) return;
             fillingSavedLogin = true;
             try
             {
@@ -503,8 +526,14 @@ internal sealed partial class TabPage
                         kinds = value.Deserialize<string[]>() ?? [];
                     return kinds.Length > 0;
                 }
-                var secret = await store.Open(card, PasswordProofWindows.Shared.Proof, Current,
+                var secret = await store.Open(card, proof, Current,
+#if SEARCH_SMOKE_TESTS
+                    () => testVerify != null
+                        ? testVerify(card, target.Site, Current)
+                        : PasswordProofWindows.VerifyAction(owner, "fill " + card.Title + " for " + target.Site.Origin, Current),
+#else
                     () => PasswordProofWindows.VerifyAction(owner, "fill " + card.Title + " for " + target.Site.Origin, Current),
+#endif
                     (owner, target.Site, CheckFields));
                 if (!Current()) return;
                 if (secret == null || !await PasswordFillCall(target.Core, context,

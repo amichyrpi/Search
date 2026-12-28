@@ -342,12 +342,12 @@ internal sealed partial class BrowserWindow
         button = Design.Button(row, label, () =>
         {
             if (!BookmarkIsCurrent(library, node)) return;
-            if (node.Site != null) PickBookmark(node.Site);
+            if (node.Site != null) PickBookmark(node.Site, sidebar: side);
             else if ((Keyboard.Modifiers & Ctrl) != 0) OpenFolder(node);
             else if (inline) toggleFolder?.Invoke();
             else
             {
-                var menu = BookmarkMenu(node.Children, node);
+                var menu = BookmarkMenu(node.Children, node, sidebar: side);
                 if (compactFolder)
                 {
                     // In the icon rail only the menu expands. Leave the full
@@ -420,7 +420,7 @@ internal sealed partial class BrowserWindow
         };
     }
 
-    private ContextMenu BookmarkMenu(IEnumerable<BookmarkNode> nodes, BookmarkNode? folder = null)
+    private ContextMenu BookmarkMenu(IEnumerable<BookmarkNode> nodes, BookmarkNode? folder = null, bool sidebar = false)
     {
         var library = Library;
         var menu = SearchMenu.Create();
@@ -464,7 +464,7 @@ internal sealed partial class BrowserWindow
                     item.ToolTip = BookmarkTip(site);
                     item.Click += (_, args) =>
                     {
-                        if (args.OriginalSource == item && BookmarkIsCurrent(library, node)) PickBookmark(site);
+                        if (args.OriginalSource == item && BookmarkIsCurrent(library, node)) PickBookmark(site, sidebar: sidebar);
                     };
                 }
                 else
@@ -610,14 +610,29 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private void PickBookmark(Bookmark site, bool separate = false)
+    private void PickBookmark(Bookmark site, bool separate = false, bool sidebar = false)
     {
         var modifiers = Keyboard.Modifiers;
         var newTab = separate || (modifiers & Ctrl) != 0;
+        if (sidebar && Prefs.SidebarBookmarksReuseTab && !newTab && !little && !PrivateWindow &&
+            Uri.TryCreate(site.Url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https" &&
+            CurrentTabs.OrderByDescending(tab => tab == Active).FirstOrDefault(tab => !tab.Private &&
+                ((Uri.TryCreate(tab.Url, UriKind.Absolute, out var current) && SameBookmarkAddress(address, current)) ||
+                    (web.TryGetValue(tab.Id, out var page) && page.WasRedirectedFrom(address)))) is { } existing)
+        {
+            Select(existing);
+            if (address.Fragment.Length > 0 && Uri.TryCreate(existing.Url, UriKind.Absolute, out var current) &&
+                current.Fragment != address.Fragment)
+                Navigate(new UriBuilder(current) { Fragment = address.Fragment }.Uri.AbsoluteUri);
+            return;
+        }
         var behind = newTab && (modifiers & Shift) == 0;
         if (!newTab && Active is { Url: Address.Blank, IsPin: false } && !LittlePreview) Navigate(site.Url);
         else OpenTab(site.Url, Active?.Private == true, foreground: !behind);
     }
+
+    internal static bool SameBookmarkAddress(Uri first, Uri second) =>
+        History.Identity(Shield.CleanLink(first).AbsoluteUri) == History.Identity(Shield.CleanLink(second).AbsoluteUri);
 
     private void OpenFolder(BookmarkNode node, bool group = false)
     {

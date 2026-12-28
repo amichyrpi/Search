@@ -28,6 +28,12 @@ internal static class SleepResources
     private static extern bool GlobalMemoryStatusEx(ref Memory memory);
 
     internal static bool Saving => GetSystemPowerStatus(out var power) && power.Saver == 1;
+    internal static ulong PhysicalMemory()
+    {
+        var memory = new Memory { Length = (uint)Marshal.SizeOf<Memory>() };
+        return GlobalMemoryStatusEx(ref memory) ? memory.Physical : 0;
+    }
+
     internal static MemoryPressure Pressure()
     {
         var memory = new Memory { Length = (uint)Marshal.SizeOf<Memory>() };
@@ -628,7 +634,26 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private Task SleepOldTabs() => CheckInactive(DateTimeOffset.UtcNow, SleepResources.Saving, SleepResources.Pressure());
+    private async Task SleepOldTabs()
+    {
+        var now = DateTimeOffset.UtcNow;
+        await CheckInactive(now, SleepResources.Saving, SleepResources.Pressure());
+        await app.CheckPageMemoryBudget(now);
+    }
+
+    internal IEnumerable<(TabPage Page, uint Frame)> ResidentMainFrames()
+    {
+        foreach (var target in web.Values)
+        {
+            uint id;
+            try { id = target.Core is { IsSuspended: false } core ? core.FrameId : 0; }
+            catch (Exception error) when (error is InvalidOperationException or COMException or NotSupportedException) { continue; }
+            if (id > 0) yield return (target, id);
+        }
+    }
+
+    internal bool CanSleepForBudget(Tab tab, DateTimeOffset now) =>
+        !tab.Private && now - tab.LastLook >= TimeSpan.FromMinutes(5) && AwakeReason(tab, manual: false, onScreen: true) == null;
 
     internal Task CheckInactive(DateTimeOffset now, bool energySaver, MemoryPressure pressure)
     {
@@ -770,11 +795,78 @@ internal sealed partial class BrowserWindow
     }
 }
 
+internal sealed partial class App
+{
+    private DateTimeOffset nextMemoryBudget;
+
+    internal async Task CheckPageMemoryBudget(DateTimeOffset now)
+    {
+        var choice = Prefs.OpenPageMemoryBudget;
+        if (exiting || !Prefs.SleepTabs || choice == PageMemoryBudget.Off || now < nextMemoryBudget) return;
+        nextMemoryBudget = now.AddMinutes(1);
+        var limit = SleepResources.PhysicalMemory() / (choice == PageMemoryBudget.Quarter ? 4ul : 2ul);
+        if (limit == 0) return;
+        try
+        {
+            var processes = await Runtime.GetProcessExtendedInfosAsync().WaitAsync(TimeSpan.FromSeconds(4));
+            if (exiting || !Prefs.SleepTabs || Prefs.OpenPageMemoryBudget != choice) return;
+            var frames = windows.Where(window => !window.IsClosed && !window.Transient)
+                .SelectMany(window => window.ResidentMainFrames().Select(frame => (Window: window, frame.Page, frame.Frame)))
+                .ToLookup(frame => frame.Frame);
+            var candidates = new List<(DateTimeOffset Touched, (BrowserWindow Window, Tab Tab)[] Tabs)>();
+            ulong used = 0;
+            foreach (var renderer in processes.Where(process => process.ProcessInfo.Kind == CoreWebView2ProcessKind.Renderer))
+            {
+                var matchingTabs = renderer.AssociatedFrameInfos.SelectMany(info => frames[info.FrameId])
+                    .Select(frame => (frame.Window, frame.Page.Tab)).Distinct().ToArray();
+                if (matchingTabs.Length == 0) continue;
+                try
+                {
+                    using var process = System.Diagnostics.Process.GetProcessById(renderer.ProcessInfo.ProcessId);
+                    used += (ulong)Math.Max(process.WorkingSet64, 0);
+                }
+                catch (Exception error) when (error is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
+                { continue; }
+                if (matchingTabs.All(member => member.Window.CanSleepForBudget(member.Tab, now)))
+                    candidates.Add((matchingTabs.Max(member => member.Tab.LastLook), matchingTabs));
+            }
+            if (used <= limit || candidates.Count == 0) return;
+            var (_, tabs) = candidates.MinBy(group => group.Touched);
+            // Measure again on the next pass. Suspending a WebView can reduce
+            // Windows' memory commitment without an immediate working-set drop.
+            foreach (var (window, tab) in tabs)
+            {
+                if (exiting || Prefs.OpenPageMemoryBudget != choice || !window.CanSleepForBudget(tab, now)) break;
+                if (await window.PutToSleep(tab) != null) break;
+            }
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException or NotSupportedException or TimeoutException) { }
+    }
+}
+
 internal sealed partial class WpfSettings
 {
     private void AddSleepSettings(string query, Func<string, bool> found)
     {
         tabSleepFocus = null;
+        const string budgetTitle = "Limit memory of open pages";
+        const string budgetHelp = "Sleeps older background tabs when open pages exceed this share of physical memory.";
+        if ((Prefs.SleepTabs || query.Length != 0) &&
+            found(budgetTitle + " tabs.sleep.limit memory saver ram budget background " + budgetHelp))
+        {
+            var budget = Picker(budgetTitle, BudgetLabel(Prefs.OpenPageMemoryBudget),
+                Enum.GetValues<PageMemoryBudget>().Select<PageMemoryBudget, (string, Action?)>(option =>
+                    (BudgetLabel(option), () => { Prefs.OpenPageMemoryBudget = option; Changed(); Render(); })));
+            budget.IsEnabled = Prefs.SleepTabs;
+            Row(budgetTitle, budget, presentation: ("moon.zzz",
+                Prefs.SleepTabs ? budgetHelp : "Only when tabs are set to sleep"));
+        }
+        static string BudgetLabel(PageMemoryBudget option) => option switch
+        {
+            PageMemoryBudget.Quarter => "A quarter of this PC's memory",
+            PageMemoryBudget.Half => "Half of this PC's memory",
+            _ => "Off"
+        };
         var saving = new TabSettingLine("tabs.sleep.selfSaving", SelfSavingSleepTitle, Prefs.SleepsSelfSaving,
             value => Prefs.SleepsSelfSaving = value, "Google Docs Sheets Slides autosave typed forms",
             Prefs.SleepTabs ? null : "Only when tabs are set to sleep");

@@ -20,6 +20,9 @@ internal sealed partial class BrowserWindow
     private System.Windows.Threading.DispatcherTimer? glassSettle;
     internal bool UsesDesktopGlass => desktopGlass != null;
     internal Rect? GlassHole => desktopGlass?.Hole;
+#if SEARCH_SMOKE_TESTS
+    internal nint GlassBackdropHandle => desktopGlass?.Handle ?? 0;
+#endif
 
     private void UnsettleGlass()
     {
@@ -136,6 +139,14 @@ internal sealed partial class BrowserWindow
         const int DwmDesktopAcrylic = 3;
         var modern = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
         var wasCustom = GlassActive && !systemBackdrop;
+        // Keep the live backdrop surface when changing radius or theme. A new
+        // target can briefly sample an older frame while the previous one retires.
+        if (enabled && desktopGlass?.TrySetStyle(style) == true)
+        {
+            if (modern) Set(ImmersiveDarkMode, dark ? 1 : 0);
+            return;
+        }
+
         desktopGlass?.Dispose();
         desktopGlass = null;
         if (systemBackdrop) Set(SystemBackdropType, NoBackdrop);

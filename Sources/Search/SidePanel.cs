@@ -193,6 +193,7 @@ internal sealed partial class BrowserWindow
     {
         UpdateExtensionPanel();
         if (extensionPopup is { } card && !card.StillEnabled) DismissOverlay();
+        if (ActivePage is { } page) _ = page.RefreshStoreListing();
         DrawChrome();
     }
 
@@ -352,6 +353,7 @@ internal sealed partial class BrowserWindow
                 args.Cancel = true;
                 if (args.IsUserInitiated) Follow(url);
             };
+            core.DownloadStarting += (_, args) => { args.Handled = true; args.Cancel = true; };
             core.NewWindowRequested += (_, args) =>
             {
                 args.Handled = true;

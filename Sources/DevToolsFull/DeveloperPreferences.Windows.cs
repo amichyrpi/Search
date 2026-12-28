@@ -100,7 +100,7 @@ internal sealed partial class InspectorView
         Toggle(sources, "DetectIndentation", "Detect indentation", () => detectSourceIndentation, SetDetectSourceIndentation);
         Toggle(sources, "InlineValues", "Display variable values inline while debugging",
             () => inlineValues, ChangeInlineValues);
-        Toggle(sources, "CodeFolding", "Code folding in Quick source", () => foldPreview.IsChecked == true,
+        Toggle(sources, "CodeFolding", "Code folding", () => foldPreview.IsChecked == true,
             ChangeQuickSourceFold);
         Picker(sources, "Default indentation", "Indentation", SourceIndentations.Select(item => item.Title).ToArray(),
             () => sourceIndentation, SetSourceIndentation);

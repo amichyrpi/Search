@@ -29,6 +29,28 @@ internal sealed partial class WpfSettings
                 (Label(code), () => { Prefs.TranslateTarget = code; Changed(); Render(); }));
             Row(title, Picker(title, Label(target), options));
         }
+        const string automatic = "Automatically translate pages";
+        if (found(automatic + " translate.automatic always languages"))
+        {
+            var languages = Design.Entry(automatic, Prefs.TranslateAlways);
+            languages.Width = 138;
+            languages.ToolTip = "Language codes separated by commas, such as fr, es. Leave blank to turn automatic translation off.";
+            var save = Design.Button("Save", "Save automatic translation languages", () =>
+            {
+                var accepted = TranslationLanguage.AutomaticLanguages(languages.Text).ToArray();
+                if (accepted.Length == 0 && !string.IsNullOrWhiteSpace(languages.Text))
+                {
+                    message.Text = "Enter language codes, such as fr, es.";
+                    return;
+                }
+                languages.Text = Prefs.TranslateAlways = string.Join(", ", accepted);
+                Changed();
+            });
+            var choices = new StackPanel { Orientation = Orientation.Horizontal };
+            choices.Children.Add(languages);
+            choices.Children.Add(save);
+            Row(automatic, choices, presentation: ("translate", "Enter source language codes to translate on this device. Leave blank for off."));
+        }
 
         static string Label(string code) => code.Length == 0 ? "System Default" : TranslationLanguage.Name(code);
     }
@@ -40,6 +62,7 @@ internal sealed partial class TabPage
     private Border? translationNotice;
     private bool endingTranslation;
     private long translationDocument;
+    private long automaticTranslationAttempt = -1;
 
     internal TranslationMark? TranslationStatus { get; private set; }
     internal Func<string, string, string[], CancellationToken, Task<string[]>>? TranslationTestEngine { get; set; }
@@ -70,6 +93,33 @@ internal sealed partial class TabPage
     }
 
     internal bool CanTranslate => !Loading && Core is { IsSuspended: false } && Source is { Scheme: "http" or "https" or "file" };
+
+    internal async Task TryAutomaticTranslation()
+    {
+        var choices = app.Prefs.TranslateAlways;
+        if (string.IsNullOrWhiteSpace(choices) || !visible || owner.Active != Tab || Tab.Private || IsPeek ||
+            translation != null || endingTranslation || automaticTranslationAttempt == translationDocument ||
+            Source is not { Scheme: "http" or "https" } || !CanTranslate || Core is not { } core) return;
+        var document = automaticTranslationAttempt = translationDocument;
+        try
+        {
+            // Read the language declaration without granting page scripts a user gesture.
+            var json = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                """{"expression":"document.documentElement?.lang || ''","returnByValue":true,"userGesture":false}""")
+                .WaitAsync(TimeSpan.FromSeconds(2));
+            using var result = JsonDocument.Parse(json);
+            if (disposed || document != translationDocument || core != Core || !visible || owner.Active != Tab ||
+                choices != app.Prefs.TranslateAlways || translation != null ||
+                !result.RootElement.TryGetProperty("result", out var value) || !value.TryGetProperty("value", out var lang) ||
+                lang.ValueKind != JsonValueKind.String) return;
+            var source = TranslationLanguage.Code(lang.GetString());
+            var target = TranslationLanguage.Target(app.Prefs.TranslateTarget, CultureInfo.CurrentUICulture.Name);
+            if (source != null && !TranslationLanguage.Same(source, target) &&
+                TranslationLanguage.AutomaticLanguages(choices).Any(choice => TranslationLanguage.Same(choice, source)))
+                await ToggleTranslation();
+        }
+        catch (Exception error) when (DocumentTranslation.Disconnected(error)) { }
+    }
 
     internal Task ToggleTranslation()
     {

@@ -5,8 +5,12 @@ internal sealed partial class BrowserWindow
     internal void RememberPopup(Tab tab, Uri? url)
     {
         if (!tab.Popups.Note(url) || closed || !browser.Space.Tabs.Contains(tab)) return;
-        DrawChrome();
-        if (Active == tab) Status("Pop-up blocked. Select the pop-up icon on the tab to review it.");
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (closed || tab.Popups.Requests.Count == 0 || !browser.Space.Tabs.Contains(tab)) return;
+            DrawChrome();
+            if (Active == tab) Status("Pop-up blocked. Select the pop-up icon on the tab to review it.");
+        });
     }
 
     private Button PopupSign(Tab tab)

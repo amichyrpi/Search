@@ -30,6 +30,7 @@ internal sealed partial class InspectorView
         {
             if (e.GetProperty("styleSheetId").GetString() is { } id) sheetUrls.Remove(id);
         });
+        if (!FullToolsEnabled) return;
         Subscribe("Audits.issueAdded", e =>
         {
             var issue = e.GetProperty("issue");
@@ -49,7 +50,7 @@ internal sealed partial class InspectorView
     {
         if (inspectedCore is not { } core) return;
         EndCoverage(core);
-        _ = DiagnosticCall(core, "Audits.disable");
+        if (FullToolsEnabled) _ = DiagnosticCall(core, "Audits.disable");
         sheetUrls.Clear();
         ClearIssues();
     }

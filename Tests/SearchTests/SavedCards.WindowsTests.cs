@@ -61,11 +61,36 @@ internal static partial class SmokeTest
             Check(await store.Open(saved, proof, () => true, () => { proof.Invalidate(); return Yes(); }) == null && reads == 0,
                 "Invalidation during verification blocks the read.");
             Check(await store.Open(saved, proof, () => true, Yes) == secret && reads == 1, "Verification opens just the selected card.");
+            var checkoutProof = new PasswordProof();
+            var checkoutSite = SavedLoginSite.For("fixture-profile", new Uri("https://checkout.example.test/pay"), regular: true)!;
+            var checkoutWindow = new object();
+            var approvals = 0;
+            var fieldChecks = 0;
+            Task<bool> Approved()
+            {
+                approvals++;
+                return Yes();
+            }
+            Task<bool> FieldsReady()
+            {
+                fieldChecks++;
+                return Yes();
+            }
+            var checkout = (checkoutWindow, checkoutSite, (Func<Task<bool>>)FieldsReady);
+            Check(await store.Open(saved, checkoutProof, () => true, Approved, checkout) == secret &&
+                approvals == 1 && fieldChecks == 1 && reads == 2,
+                "An explicit checkout selection requires approved proof and a fresh field check before opening the chosen card.");
+            Check(await store.Open(saved, checkoutProof, () => true, Approved, checkout) == secret &&
+                approvals == 1 && fieldChecks == 2 && reads == 3,
+                "A fresh explicit selection rechecks checkout fields while reusing only the scoped card proof.");
+            Check(await store.Open(saved, checkoutProof, () => true, Yes,
+                (checkoutWindow, checkoutSite, (Func<Task<bool>>)(() => Task.FromResult(false)))) == null && reads == 3,
+                "A changed checkout form blocks card decryption even after proof approval.");
             var edited = store.Keep(secret with { Holder = "Another Fixture" }, "", saved.Id)!;
             Check(edited.Id != saved.Id && store.List().Single() == edited &&
-                await store.Open(saved, proof, () => true, Yes) == null && reads == 1, "An edit retires previous picks.");
+                await store.Open(saved, proof, () => true, Yes) == null && reads == 3, "An edit retires previous picks.");
             store.Remove(edited.Id);
-            Check(!File.Exists(path) && !store.List().Any() && reads == 1, "Removing the last card clears the file without reading its number.");
+            Check(!File.Exists(path) && !store.List().Any() && reads == 3, "Removing the last card clears the file without reading its number.");
         }
         finally { if (File.Exists(path)) File.Delete(path); }
     }

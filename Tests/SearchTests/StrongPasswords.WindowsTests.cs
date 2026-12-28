@@ -9,13 +9,14 @@ internal static partial class SmokeTest
     internal static async Task ExerciseStrongPasswords(App app, CancellationToken token)
     {
         Check(app.IsTest, "Strong password fixtures require Search's disposable test profile.");
+        var submissionOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_STRONG_PASSWORDS") == "1";
         const string origin = "https://127.0.0.1:44997";
         const string foreign = "https://127.0.0.1:44998";
-        const string password = "<input type='password' id='candidate' autocomplete='new-password'>";
-        const string confirm = "<input type='password' id='confirmation' autocomplete='new-password'>";
+        const string password = "<input type='password' id='candidate' name='candidate' autocomplete='new-password'>";
+        const string confirm = "<input type='password' id='confirmation' name='confirmation' autocomplete='new-password'>";
         const string fixtureSecret = "synthetic-existing-field";
         const string occupied = "<input type='password' id='candidate' autocomplete='new-password' value='" + fixtureSecret + "'>";
-        const string current = "<input type='password' id='current' autocomplete='current-password' value='" + fixtureSecret + "'>";
+        const string current = "<input type='password' id='current' name='current' autocomplete='current-password' value='" + fixtureSecret + "'>";
         const string empty = "document.querySelector('#candidate').value === ''";
         var saved = (app.Prefs.GeneratesPasswords, app.Prefs.PrivateTabsInSeparateWindow, app.Prefs.FillsPasswords, app.Prefs.SavePasswords);
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
@@ -26,6 +27,7 @@ internal static partial class SmokeTest
         window.Left = window.Top = -30000;
         window.Show();
         var nonGetRequests = 0;
+        string? submittedBody = null;
         try
         {
             var tab = window.Active!;
@@ -54,43 +56,64 @@ internal static partial class SmokeTest
             Check(await Offer(page) && await page.Execute(empty) == "true",
                 "Opening and dismissing the offer does not fill a password.");
             Check(await Offer(page, expectFilled: true), "The focused new-password field exposes the command.");
-            await Filled(page, "true", 1);
-
-            window.Activate();
-            await Open(page, origin, "/inline");
-            await page.Execute("document.getElementById('candidate').click()");
-            Check(Inline() == null, "A synthetic click never offers password generation.");
-            await RightClick(page, 19, leftOnly: true);
-            var first = await Poll(Inline, token, "A click offers a strong password below the field.");
-            app.Prefs.SavePasswords = false;
-            app.Prefs.SavePasswords = true;
-            first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Task.Delay(100, token);
-            Check(await page.Execute(empty) == "true", "Re-enabling saving cannot revive an old password offer.");
-            await RightClick(page, 19, leftOnly: true);
-            var currentOffer = await Poll(Inline, token, "The next click creates a fresh password offer.");
-            currentOffer.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            for (var i = 0; i < 80 && await page.Execute(empty) == "true"; i++)
-                await Task.Delay(25, token);
             await Filled(page, "document.querySelector('#confirmation').value === candidate", 2);
-            Check(Inline() == null, "The password offer closes on selection.");
+            if (submissionOnly)
+            {
+                await AcceptGeneratedSubmission(page);
+                return;
+            }
+
+            if (!submissionOnly)
+            {
+                window.Activate();
+                await Open(page, origin, "/inline");
+                await page.Execute("document.getElementById('candidate').click()");
+                Check(Inline() == null, "A synthetic click never offers password generation.");
+                await RightClick(page, 19, leftOnly: true);
+                var first = await Poll(Inline, token, "A click offers a strong password below the field.");
+                app.Prefs.SavePasswords = false;
+                app.Prefs.SavePasswords = true;
+                first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(100, token);
+                Check(await page.Execute(empty) == "true", "Re-enabling saving cannot revive an old password offer.");
+                await RightClick(page, 19, leftOnly: true);
+                var currentOffer = await Poll(Inline, token, "The next click creates a fresh password offer.");
+                currentOffer.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for (var i = 0; i < 80 && await page.Execute(empty) == "true"; i++)
+                    await Task.Delay(25, token);
+                await Filled(page, "document.querySelector('#confirmation').value === candidate", 2);
+                Check(Inline() == null, "The password offer closes on selection.");
+            }
 
             Button? Inline() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
                 System.Windows.Automation.AutomationProperties.GetName(item) == StrongPasswords.MenuLabel);
 
+            window.Activate();
             await Open(page, origin, "/native");
             var menu = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            core.ContextMenuRequested += SelectSuggestion;
-            try
+            if (submissionOnly)
             {
-                await RightClick(page, 19);
-                Check(await menu.Task.WaitAsync(TimeSpan.FromSeconds(4), token),
-                    "The native WebView2 edit menu offers generation on a registration form.");
-                for (var i = 0; i < 80 && await page.Execute(empty) == "true"; i++)
-                    await Task.Delay(25, token);
-                await Filled(page, "document.querySelector('#confirmation').value === candidate", 2);
+                Check(await Offer(page, expectFilled: true),
+                    "WebView2's trusted edit gesture offers generation on the synthetic registration form.");
             }
-            finally { core.ContextMenuRequested -= SelectSuggestion; }
+            else
+            {
+                core.ContextMenuRequested += SelectSuggestion;
+                try
+                {
+                    await RightClick(page, 19);
+                    Check(await menu.Task.WaitAsync(TimeSpan.FromSeconds(4), token),
+                        "The native WebView2 edit menu offers generation on a registration form.");
+                    for (var i = 0; i < 80 && await page.Execute(empty) == "true"; i++)
+                        await Task.Delay(25, token);
+                    await Filled(page, "document.querySelector('#confirmation').value === candidate", 2);
+                }
+                finally { core.ContextMenuRequested -= SelectSuggestion; }
+            }
+            await Filled(page, "document.querySelector('#confirmation').value === candidate", 2);
+            await AcceptGeneratedSubmission(page);
+            Check(nonGetRequests == 1, "Only the explicit synthetic secure signup reached the loopback submit handler.");
+            if (submissionOnly) return;
 
             async void SelectSuggestion(object? sender, CoreWebView2ContextMenuRequestedEventArgs args)
             {
@@ -172,7 +195,7 @@ internal static partial class SmokeTest
             Check(core.Profile.IsPasswordAutosaveEnabled == app.Prefs.SavePasswords &&
                 !privatePage.Core!.Profile.IsPasswordAutosaveEnabled,
                 "WebView2 owns saving according to the existing profile preferences.");
-            Check(nonGetRequests == 0, "The native offer never submits the fixture form.");
+            Check(nonGetRequests == 1, "Only the explicit synthetic secure signup reached the loopback submit handler.");
         }
         finally
         {
@@ -187,11 +210,21 @@ internal static partial class SmokeTest
             core.WebResourceRequested += (_, args) =>
             {
                 var address = new Uri(args.Request.Uri);
-                if (args.Request.Method != "GET") nonGetRequests++;
+                if (args.Request.Method != "GET")
+                {
+                    nonGetRequests++;
+                    if (address.AbsolutePath == "/submit" && args.Request.Method == "POST" && args.Request.Content != null)
+                    {
+                        using var body = new MemoryStream();
+                        args.Request.Content.CopyTo(body);
+                        submittedBody = Encoding.UTF8.GetString(body.ToArray());
+                    }
+                }
                 var form = address.AbsolutePath switch
                 {
-                    "/signup" or "/framed" or "/insecure" or "/synthetic" => Form(password),
-                    "/native" or "/inline" => Form(password + confirm),
+                    "/signup" or "/framed" or "/insecure" => Form(password),
+                    "/synthetic" => Form(password + confirm + "<input name='username' value='synthetic-generated-login'>"),
+                    "/native" or "/inline" => Form(password + confirm + "<input name='username' value='synthetic-generated-login'>"),
                     "/too-long" => Form(password.Replace("<input", "<input minlength='32'")),
                     "/second-current" => Form(password + current),
                     "/hidden-confirm" => Form(password + confirm.Replace("<input", "<input hidden")),
@@ -222,6 +255,33 @@ internal static partial class SmokeTest
                 args.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(data, writable: false),
                     200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n");
             };
+        }
+
+        async Task AcceptGeneratedSubmission(TabPage page)
+        {
+            await page.Execute("document.querySelector('form').requestSubmit()");
+            await Poll(() => submittedBody, token, "The synthetic secure signup is submitted to the loopback fixture.");
+
+            // WebView2 owns its native password-save UI and does not expose an acceptance
+            // event. Exercise Search's existing explicit saved-login store as the safe,
+            // app-owned acceptance path, using only the captured loopback fixture POST.
+            var submitted = ParseForm(submittedBody!);
+            Check(submitted.GetValueOrDefault("username") == "synthetic-generated-login" &&
+                submitted.GetValueOrDefault("candidate") is { Length: StrongPasswords.Length } &&
+                submitted.GetValueOrDefault("candidate") == submitted.GetValueOrDefault("confirmation"),
+                "The loopback POST contains the generated password and matching confirmation from the submitted form.");
+            var submittedUser = submitted["username"];
+            var generated = submitted["candidate"];
+            var saveSite = SavedLoginSite.For("Generated-password-fixture-" + Guid.NewGuid().ToString("N"),
+                new Uri(origin), regular: true)!;
+            var saveStore = new WindowsSavedLoginStore(Path.Combine(app.DataPath, "generated-password-" + Guid.NewGuid().ToString("N")));
+            Check(app.Prefs.SavePasswords && saveStore.Save(saveSite, new(submittedUser, generated)) == SavedPasswordWriteResult.Saved,
+                "Explicit fixture acceptance stores the submitted generated login under the matching secure origin.");
+            var accepted = saveStore.List(saveSite).Single();
+            var readBack = saveStore.Read(accepted);
+            Check(readBack is { } stored && stored.UserName == submittedUser && stored.Password == generated,
+                "The accepted synthetic generated login can be read back through the existing saved-login store.");
+            Check(nonGetRequests == 1, "Only the explicit synthetic secure signup reached the loopback submit handler.");
         }
 
         async Task Open(TabPage page, string host, string path)
@@ -274,6 +334,12 @@ internal static partial class SmokeTest
 
         static string Form(string controls, string method = "post", string action = "/submit") =>
             $"<form method='{method}' action='{action}'>{controls}<button>Create account</button></form>";
+
+        static Dictionary<string, string> ParseForm(string body) => body.Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => part.Split('=', 2))
+            .Where(pair => pair.Length == 2)
+            .ToDictionary(pair => Uri.UnescapeDataString(pair[0].Replace('+', ' ')),
+                pair => Uri.UnescapeDataString(pair[1].Replace('+', ' ')), StringComparer.Ordinal);
     }
 }
 

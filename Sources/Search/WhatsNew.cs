@@ -40,14 +40,18 @@ public static class WhatsNew
     public sealed record Highlight(string Title, string Detail);
     public sealed record WindowsRelease(string Version, string Summary, IReadOnlyList<Highlight> Highlights);
 
-    public static WindowsRelease CurrentWindowsRelease { get; } = new("1.0.30",
-        "An Arc-style sidebar, full screen in the window, and more ways to manage your pages.",
+    public static string AppVersion { get; } = typeof(WhatsNew).Assembly.GetName().Version!.ToString(3);
+
+    public static WindowsRelease CurrentWindowsRelease { get; } = new(AppVersion,
+        "More control over sidebar bookmarks, the New tab row, and keyboard shortcuts.",
         [
-            new("Arc-style sidebar", "Turn it on in Appearance for an address pill and roomier pins."),
-            new("Full screen in this window", "Turn it on in Browsing to keep full-screen video inside the Search window."),
-            new("Your sites in the side panel", "Choose Keep This Page in Side Panel to add a site you use often."),
-            new("Select pages in History", "Choose Select to pick several visits and remove them together."),
-            new("Keep open pins in view", "In Spaces & Pins, choose to keep open pages listed under a folded pin folder."),
+            new("Sidebar bookmarks", "In Appearance, let sidebar bookmarks switch to their existing tabs."),
+            new("New tab row on top", "In Tabs, put the New tab row above the regular tabs without changing where new tabs open."),
+            new("New shortcuts", "Assign keys to Back to Pinned Page and Toggle Dark Mode in Keyboard & Mouse."),
+            new("Side Panel", "In Tabs, keep the Side Panel's website in memory when the panel closes."),
+            new("Organize long tab lists", "Drag a tab or group toward the edge of the list to scroll."),
+            new("Open completed downloads", "Use Open beside a completed download to launch it in its default app."),
+            new("Safer pop-ups and downloads", "Search blocks unattended saves and asks before saving downloads it cannot tie to a direct link."),
         ]);
 
     public sealed record ReleaseNotes(string Version, string Date, string Headline, IReadOnlyList<string> Added,
@@ -56,6 +60,17 @@ public static class WhatsNew
     // Archive of the original platform releases, with expired signup copy omitted.
     public static IReadOnlyList<ReleaseNotes> UpstreamHistory { get; } =
     [
+        new("1.0.31", "28 December 2026",
+            "More controls for tabs, bookmarks, video, and the sidebar.",
+            [
+                "The New tab row can sit above the regular tabs with any new-tab position.",
+                "Sidebar bookmarks can bring an open tab forward.",
+                "Tab lists scroll when a dragged tab approaches the edge.",
+                "Back to Pinned Page, Extensions, and Toggle Dark Mode have configurable shortcuts.",
+                "Picture in picture can follow a playing video as you scroll and includes seek controls.",
+            ],
+            [],
+            []),
         new("1.0.30", "21 December 2026",
             "An Arc-style sidebar, full screen in the window, your own sites in the side panel, and your fixes.",
             [

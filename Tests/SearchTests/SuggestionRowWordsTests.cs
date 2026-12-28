@@ -40,9 +40,9 @@ public sealed class SuggestionRowWordsTests
     [Theory]
     [InlineData(1200, 240, 960, 560, -120)]
     [InlineData(1200, 0, 960, 560, 120)]
-    [InlineData(1000, 240, 760, 560, 0)]
-    [InlineData(1200, 240, 960, 700, 0)]
-    public void BlankFieldOnlyCentresOnTheWindowWhenItStillFitsItsPane(
+    [InlineData(1000, 240, 760, 560, -86)]
+    [InlineData(1200, 240, 960, 700, -116)]
+    public void BlankFieldStaysAsCloseToWindowCentreAsItsPaneAllows(
         double window, double paneLeft, double paneWidth, double fieldWidth, double offset)
     {
         Assert.Equal(offset, Omnibox.WindowCentreOffset(window, paneLeft, paneWidth, fieldWidth));

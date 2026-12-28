@@ -23,6 +23,11 @@ internal static partial class SmokeTest
         };
         var office = home with { Id = Guid.NewGuid(), Email = "ada@engines.test", Street = "Office" };
         var savedAddress = new SavedAddress { Name = "Fixture Person", Email = "fixture@example.test", Street = "10 Example Lane" };
+        var cardDirectory = Path.Combine(app.DataPath, "card-fill-fixture-" + Guid.NewGuid().ToString("N"));
+        var cardStore = new SavedCards(cardDirectory);
+        var savedCard = cardStore.Keep(new CardSecret("4242424242424242", "Fixture Cardholder", new CardExpiry(8, 2029)), "Test card")!;
+        var cardProof = new PasswordProof();
+        var cardApprovals = 0;
         var before = (prefs.FillsPasswords, prefs.FillsSavedAddresses);
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 900, Height = 680, SpaceId = space.Id, Spaces = [space] }, show: false);
@@ -37,6 +42,13 @@ internal static partial class SmokeTest
             var page = window.GetPage(tab);
             await page.StartAsync().WaitAsync(token);
             var core = page.Core!;
+            page.TestPaymentCardStore = cardStore;
+            page.TestPaymentCardProof = cardProof;
+            page.TestPaymentCardVerify = (_, site, current) =>
+            {
+                cardApprovals++;
+                return Task.FromResult(site.Origin == origin && current());
+            };
             core.AddWebResourceRequestedFilter(origin + "/*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested += (_, args) =>
@@ -55,10 +67,10 @@ internal static partial class SmokeTest
                     <input id="hidden" style="opacity:0" autocomplete="email">
                     <input id="gone" style="position:absolute;left:-9999px" autocomplete="tel">
                     <div id="payment" style="display:flex"><style>#payment input{width:60px}</style>
-                    <input id="cvv" type="tel" required>
-                    <input id="pan" type="tel" aria-label="Kartennummer" required>
-                    <input id="expiry" autocomplete="tel" required>
-                    <input id="holder" aria-label="Name on card" autocomplete="name" required>
+                    <input id="cvv" type="tel" autocomplete="cc-csc" required>
+                    <input id="pan" type="tel" autocomplete="cc-number" required>
+                    <input id="expiry" autocomplete="cc-exp" required>
+                    <input id="holder" autocomplete="cc-name" required>
                     <input id="marked" autocomplete="section-checkout billing cc-number" required>
                     <input id="retagged" autocomplete="shipping name" required>
                     </div>
@@ -77,6 +89,8 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(await page.Execute("typeof searchSavedLogins === 'undefined' && typeof __searchLoginOffer === 'undefined'") == "true",
                 "Only Search's isolated world has access to the contact bridge.");
+            Check(await page.Execute("isSecureContext && location.protocol === 'https:'") == "true",
+                "The payment-card checkout fixture runs in a secure top-level HTTPS document.");
             await Click("full");
             await Task.Delay(150, token);
             Check(Offer() == null, "Saving an address alone cannot enable offers.");
@@ -88,6 +102,34 @@ internal static partial class SmokeTest
                 Check(await page.Execute("document.activeElement.id") == JsonSerializer.Serialize(field) && Offer() == null,
                     "Payment fields never offer a saved address, including phone-shaped inputs and misleading contact hints.");
             }
+            await Click("pan");
+            var staleCard = await Poll(() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
+                AutomationProperties.GetName(item) == "Fill " + savedCard.Title), token,
+                "A focused secure payment field offers the saved synthetic card.");
+            await page.Execute("document.getElementById('pan').autocomplete = 'section-changed cc-number'");
+            await Task.Delay(TabPage.MinimumPaymentOfferAge, token);
+            staleCard.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(150, token);
+            Check(await page.Execute("document.getElementById('pan').value === ''") == "true",
+                "Changing the focused payment field after the chooser appears blocks the stale card selection.");
+            Check(cardApprovals == 1, $"The stale explicit selection reaches approved proof before rechecking fields (approvals: {cardApprovals}).");
+            await page.Execute("document.getElementById('pan').autocomplete = 'cc-number'");
+            await Click("pan");
+            var cardOffer = await Poll(() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
+                AutomationProperties.GetName(item) == "Fill " + savedCard.Title), token,
+                "A fresh payment click offers the card again.");
+            await Task.Delay(TabPage.MinimumPaymentOfferAge, token);
+            cardOffer.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(250, token);
+            Check(cardApprovals == 2, $"The synthetic proof callback approves each explicit card selection once (approvals: {cardApprovals}).");
+            await WaitForDocumentCheck(page, "document.getElementById('pan').value === '4242424242424242' && " +
+                "document.getElementById('holder').value === 'Fixture Cardholder' && " +
+                "document.getElementById('expiry').value === '08/29' && document.getElementById('cvv').value === ''",
+                "Explicit card selection fills only the number, name and expiry fields, never the security code.", token);
+
+            // Verify address isolation on a fresh form with no values from the card test.
+            window.Navigate(origin + "/checkout-address");
+            await WaitFor(page, "/checkout-address", token);
             await page.Execute("""
                 document.getElementById('checkout').addEventListener('input', event => {
                     if (event.target.id === 'full') {
@@ -192,6 +234,7 @@ internal static partial class SmokeTest
             SavedAddresses.Remove(app.DataPath, home.Id);
             SavedAddresses.Remove(app.DataPath, office.Id);
             SavedAddresses.Remove(app.DataPath, savedAddress.Id);
+            if (Directory.Exists(cardDirectory)) Directory.Delete(cardDirectory, recursive: true);
         }
     }
 }

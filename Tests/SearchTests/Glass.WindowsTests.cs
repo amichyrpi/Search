@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using DrawingPoint = System.Drawing.Point;
 using System.Windows.Automation;
 using System.Windows.Interop;
 using System.Windows.Shell;
@@ -428,6 +430,18 @@ internal static partial class SmokeTest
             "The lens has a translucent centre, long highlights, softer sides and a dark contact shadow.");
     }
 
+    [DllImport("user32.dll", EntryPoint = "GetWindow")]
+    private static extern nint GlassWindowNeighbor(nint hwnd, uint command);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowPos")]
+    private static extern bool ArrangeGlassProbe(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
+
+    [DllImport("user32.dll", EntryPoint = "WindowFromPoint")]
+    private static extern nint GlassWindowAt(DrawingPoint point);
+
+    [DllImport("user32.dll", EntryPoint = "GetAncestor")]
+    private static extern nint GlassWindowRoot(nint hwnd, uint flags);
+
     private static async Task CheckCompositedGlass(BrowserWindow window, Grid root, TabPage page, CancellationToken token)
     {
         var marker = new Border
@@ -462,20 +476,63 @@ internal static partial class SmokeTest
                 """);
             using var pixel = new System.Drawing.Bitmap(1, 1);
             using var graphics = System.Drawing.Graphics.FromImage(pixel);
-            System.Drawing.Color Sample(FrameworkElement element)
+            System.Drawing.Color ReadPixel(Point screen)
             {
-                var point = element.PointToScreen(new Point(element.ActualWidth / 2, element.ActualHeight / 2));
-                graphics.CopyFromScreen((int)point.X, (int)point.Y, 0, 0, pixel.Size);
+                graphics.CopyFromScreen((int)screen.X, (int)screen.Y, 0, 0, pixel.Size);
                 return pixel.GetPixel(0, 0);
             }
+            System.Drawing.Color Sample(FrameworkElement element) =>
+                ReadPixel(element.PointToScreen(new Point(element.ActualWidth / 2, element.ActualHeight / 2)));
+            void BringFixtureBehindGlass()
+            {
+                var browserHandle = new WindowInteropHelper(window).Handle;
+                var layer = window.GlassBackdropHandle;
+                var after = layer == 0 ? browserHandle : layer;
+                var fixtureHandle = new WindowInteropHelper(behind).Handle;
+                const uint noSize = 1, noMove = 2, noActivate = 0x10;
+                // Keep the synthetic wall on the same side of all unrelated
+                // windows while allowing Search to maintain its own backdrop.
+                if (GlassWindowNeighbor(after, 2) != fixtureHandle &&
+                    (GetFrameStyle(after, -20) & 8) != 0)
+                    _ = ArrangeGlassProbe(fixtureHandle, after, 0, 0, 0, 0, noSize | noMove | noActivate);
+            }
+            string BackdropOrder()
+            {
+                const uint nextWindow = 2;
+                const int extendedStyle = -20, topmost = 8;
+                var browserHandle = new WindowInteropHelper(window).Handle;
+                var backdropHandle = window.GlassBackdropHandle;
+                var fixtureHandle = new WindowInteropHelper(behind).Handle;
+                if (backdropHandle == 0) return "built-in backdrop";
+
+                var browserTopmost = (GetFrameStyle(browserHandle, extendedStyle) & topmost) != 0;
+                var backdropTopmost = (GetFrameStyle(backdropHandle, extendedStyle) & topmost) != 0;
+                var entersBackdrop = GlassWindowNeighbor(browserHandle, nextWindow) == backdropHandle;
+                var entersFixture = GlassWindowNeighbor(backdropHandle, nextWindow) == fixtureHandle;
+                return $"browser topmost {browserTopmost}, glass topmost {backdropTopmost}, adjacent {entersBackdrop}, fixture adjacent {entersFixture}";
+            }
+
             // The marker proves WPF and WebView2 survived the switch. Change
             // the colour behind the sidebar to catch an opaque fallback too.
+            async Task WaitForBackdropInput(Func<System.Drawing.Color, bool> matches, double offset = 0)
+            {
+                // In the restored position the first eight pixels of the
+                // fixture are outside Search, so its paint can be checked
+                // independently of the compositor effect.
+                var point = root.PointToScreen(new Point(0, root.ActualHeight * .74 + offset));
+                var control = new Point(8, point.Y);
+                var sample = ReadPixel(control);
+                for (var attempt = 0; attempt < 40 && !matches(sample); attempt++)
+                {
+                    await Task.Delay(50, token);
+                    sample = ReadPixel(control);
+                }
+                Check(matches(sample), $"The glass color source must finish painting ({sample}, {BackdropOrder()}).");
+            }
             async Task<int> RedMinusBlue()
             {
                 await Task.Delay(480, token);
-                var pt = root.PointToScreen(new Point(76, root.ActualHeight * .74));
-                graphics.CopyFromScreen((int)pt.X, (int)pt.Y, 0, 0, pixel.Size);
-                var sample = pixel.GetPixel(0, 0);
+                var sample = ReadPixel(root.PointToScreen(new Point(76, root.ActualHeight * .74)));
                 return sample.R - sample.B;
             }
             // Keep the same page and target visible across style changes.
@@ -484,22 +541,29 @@ internal static partial class SmokeTest
             {
                 if (window.Prefs.GlassStyle != style)
                 {
+                    var backdropHandle = window.GlassBackdropHandle;
                     window.Prefs.GlassStyle = style;
                     window.RefreshPreferences();
                     await Idle(window, token);
+                    Check(backdropHandle == 0 || backdropHandle == window.GlassBackdropHandle,
+                        "Changing the blur style preserves the live compositor target.");
                 }
                 await CheckStyle(style);
             }
 
             async Task CheckStyle(GlassStyle style)
             {
+                BringFixtureBehindGlass();
+                await WaitForBackdropInput(sample => sample is { R: < 15, G: < 15, B: > 220 });
                 var blue = await RedMinusBlue();
+                var blueOrder = BackdropOrder();
                 behind.Background = Brushes.Red;
+                await WaitForBackdropInput(sample => sample is { R: > 220, G: < 15, B: < 15 });
                 var red = await RedMinusBlue();
                 // Red minus blue spans 510 steps for an unfiltered background.
                 // Check the default transmission, not just an almost opaque blur.
                 var minimum = style == GlassStyle.Liquid ? 330 : 245;
-                Check(red - blue > minimum && red - blue < 508, $"{style} must transmit and tint the desktop (blue {blue}, red {red}, marker {Sample(marker)}, view {Sample(page.View)}, at {root.PointToScreen(default)}).");
+                Check(red - blue > minimum && red - blue < 508, $"{style} must transmit and tint the desktop (blue {blue}, red {red}, marker {Sample(marker)}, view {Sample(page.View)}, at {root.PointToScreen(default)}). Blue order: {blueOrder}. Red order: {BackdropOrder()}.");
                 if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
                 {
                     // A step between two flat colours tests blur independently of tint.
@@ -511,24 +575,25 @@ internal static partial class SmokeTest
                         StartPoint = new Point(0, 0), EndPoint = new Point(0, 1),
                         GradientStops = { new(Colors.Black, boundary), new(Colors.White, boundary) }
                     };
-                    int Level(double offset)
-                    {
-                        var pt = root.PointToScreen(new Point(120, y + offset));
-                        graphics.CopyFromScreen((int)pt.X, (int)pt.Y, 0, 0, pixel.Size);
-                        return pixel.GetPixel(0, 0).R;
-                    }
+                    int Level(double offset) => ReadPixel(root.PointToScreen(new Point(120, y + offset))).R;
                     async Task<int> EdgeContrast()
                     {
                         await Task.Delay(380, token);
                         return Level(10) - Level(-10);
                     }
+                    await WaitForBackdropInput(sample => sample is { R: < 15, G: < 15, B: < 15 }, -10);
+                    await WaitForBackdropInput(sample => sample is { R: > 220, G: > 220, B: > 220 }, 10);
                     var normal = await EdgeContrast();
+                    var order = BackdropOrder();
+                    var controlY = root.PointToScreen(new Point(0, y)).Y;
+                    var controlDark = ReadPixel(new Point(8, controlY - 10));
+                    var controlLight = ReadPixel(new Point(8, controlY + 10));
                     window.Left = -45;
                     var partial = await EdgeContrast();
                     window.Left = 30;
                     var returned = await EdgeContrast();
                     Check(style == GlassStyle.Liquid ? normal is > 125 and < 200 : normal is > 58 and < 120,
-                        $"{style} must diffuse the edge at its own radius (contrast {normal}).");
+                        $"{style} must diffuse the edge at its own radius (contrast {normal}, control {controlDark} to {controlLight}, {order}).");
                     Check(Math.Abs(partial - normal) <= 10 && Math.Abs(returned - normal) <= 10,
                         $"{style} blur changed at the screen edge ({normal}, {partial}, {returned}).");
                     behind.Background = Brushes.Red;
@@ -569,7 +634,12 @@ internal static partial class SmokeTest
                             document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.tagName];
                     })()
                     """);
-                throw new InvalidOperationException($"{style} {window.WindowState} lost sidebar {Sample(marker)} or web content {Sample(page.View)} (blue {blue}, red {red}, page {details}).");
+                var point = page.View.PointToScreen(new Point(page.View.ActualWidth / 2, page.View.ActualHeight / 2));
+                var pixelHit = GlassWindowAt(new DrawingPoint((int)point.X, (int)point.Y));
+                var atBrowser = GlassWindowRoot(pixelHit, 2) == new WindowInteropHelper(window).Handle;
+                throw new InvalidOperationException(
+                    $"{style} {window.WindowState} lost sidebar {Sample(marker)} or web content {Sample(page.View)} " +
+                    $"(blue {blue}, red {red}, page {details}, sample belongs to Search {atBrowser}, {BackdropOrder()}).");
             }
         }
         finally

@@ -10,6 +10,7 @@ internal sealed class DownloadsPanel : DockPanel
     private readonly App app;
     private readonly BrowserWindow owner;
     private readonly bool floating;
+    private readonly bool compact;
     private readonly TextBlock? footerNote;
     private readonly Button clear;
     private readonly TextBox? filter;
@@ -27,6 +28,7 @@ internal sealed class DownloadsPanel : DockPanel
         this.app = app;
         this.owner = owner;
         this.floating = floating;
+        compact = !fullPage;
         Profile = profile;
         UseLayoutRounding = true;
         Design.Use(this, BackgroundProperty, "Ground");
@@ -289,14 +291,17 @@ internal sealed class DownloadsPanel : DockPanel
         var playable = exists && record.Status == "Completed";
         var icon = Symbols.Draw(exists ? "doc" : "doc.badge.ellipsis", exists ? "Muted" : "Faint", 15);
         var row = NewRow(icon, record.Name, exists ? "Ink" : "Faint", out var tools, out var content, finished: true);
+        if (playable)
+            tools.Children.Add(ActionButton("Open", "arrow.up.forward.square", () => Launch(record.Path), compact: compact));
         if (exists)
-            tools.Children.Add(ActionButton("Show in File Explorer", "folder", () => Reveal(owner, record.Path), text: "Show in Explorer"));
+            tools.Children.Add(ActionButton("Show in File Explorer", "folder", () => Reveal(owner, record.Path),
+                text: "Show in Explorer", compact: compact));
         tools.Children.Add(ActionButton("Remove", "xmark", () =>
         {
             app.Library(Profile).Downloads.Remove(record);
             app.Dirty();
             app.Fetches.Refresh(Profile);
-        }, destructive: true));
+        }, destructive: true, compact: compact));
 
         var details = new List<string>();
         if (record.Status != "Completed") details.Add(record.Status);
@@ -437,9 +442,9 @@ internal sealed class DownloadsPanel : DockPanel
         return button;
     }
 
-    private Button ActionButton(string name, string? glyph, Action action, bool destructive = false, string? text = null)
+    private Button ActionButton(string name, string? glyph, Action action, bool destructive = false, string? text = null, bool compact = false)
     {
-        var icons = glyph != null && app.Prefs.DownloadIcons;
+        var icons = glyph != null && (compact || app.Prefs.DownloadIcons);
         var label = icons ? Symbols.Draw(glyph!, "Ink", 12) : Design.Text(text ?? name, "Ink", 11.5);
         if (destructive && !SystemParameters.HighContrast)
             label.SetValue(System.Windows.Documents.TextElement.ForegroundProperty,

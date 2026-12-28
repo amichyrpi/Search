@@ -64,7 +64,7 @@ internal static partial class SmokeTest
             window.ExecuteCommand("help.feedback");
             var draft = MailDraft.Parse(seen[^1].Route.Target.AbsoluteUri);
             Check(seen.Count == 6 && draft?.To.Single() == "hello@searchbrowser.app" &&
-                draft.Subject.Contains("1.0.30") && draft.Body.Contains("Windows") && !draft.Body.Contains("example.test"),
+                draft.Subject.Contains(WhatsNew.AppVersion) && draft.Body.Contains("Windows") && !draft.Body.Contains("example.test"),
                 "The feedback command opens an addressed draft with Windows build details and no browsing data.");
             app.Prefs.EmailLinks = Webmail.Gmail;
             Check(window.RunShortcut(Key.F, ModifierKeys.Control | ModifierKeys.Shift), "Feedback is bound to Ctrl+Shift+F.");
@@ -145,7 +145,8 @@ internal static partial class SmokeTest
         var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
         var prefs = app.Prefs;
         var saved = (prefs.OpenLinksInLittle, prefs.AsksSpaceForLinks, prefs.LinksFindTabs, prefs.PrivateTabsInSeparateWindow,
-            prefs.NewTabPosition, prefs.SettingsPage);
+            prefs.NewTabPosition, prefs.SettingsPage, prefs.EmailLinks);
+        var savedHandlers = (app.RegistrationForTest, app.ComposePageForTest, app.DefaultAssociationForTest, app.DeliverMailForTest);
         var initialLittleWindows = app.LittleWindows();
         BrowserWindow? privateWindow = null;
         var deliveries = new List<(MailRoute Route, Tab? Source)>();
@@ -210,24 +211,31 @@ internal static partial class SmokeTest
             Check(launches.Count == 2 && launches.All(uri => uri == "ms-settings:defaultapps?registeredAppUser=Search%20Browser"),
                 "Both actions open the per-user Default apps page for Search.");
             var handler = @"W:\Older Copy\Search.exe";
-            app.DefaultAssociationForTest = (scheme, field) => field switch
+            var readsAfterPicker = 0;
+            app.DefaultAssociationForTest = (scheme, field) =>
             {
-                DefaultBrowser.AssociationString.ProgId => Read(associations, scheme),
-                DefaultBrowser.AssociationString.Executable => scheme == "http" ? executable : handler,
-                DefaultBrowser.AssociationString.FriendlyAppName => "Older Search",
-                _ => null
+                readsAfterPicker++;
+                return field switch
+                {
+                    DefaultBrowser.AssociationString.ProgId => Read(associations, scheme),
+                    DefaultBrowser.AssociationString.Executable => scheme == "http" ? executable : handler,
+                    DefaultBrowser.AssociationString.FriendlyAppName => "Older Search",
+                    _ => null
+                };
             };
             window.ReturnFromDefaultAppsForTest();
             await Idle(window, token);
-            Check(HasName("Make Search the default email handler") && HasName("Make Search the default browser") &&
-                DefaultBrowser.PickMailApp && VisualChildren(settings).OfType<TextBlock>()
-                    .Any(label => label.Text == "Email links from other apps go to Older Search now"),
-                "Another copy handling HTTPS and mail keeps both actions available and cannot receive forwarded mail.");
+            Check(DefaultBrowser.PickMailApp, "Forwarded email cannot return to an older copy of Search.");
+            Check(HasName("Make Search the default email handler") && HasName("Make Search the default browser"),
+                "Another copy handling HTTPS and mail keeps both actions available.");
+            Check(VisualChildren(window).OfType<TextBlock>()
+                .Any(label => label.Text == "Email links from other apps go to Older Search now"),
+                $"Returning from Default Apps shows the friendly name of the current email handler. Shell reads: {readsAfterPicker}.");
             handler = executable.ToUpperInvariant();
             window.ReturnFromDefaultAppsForTest();
             await Idle(window, token);
             Check(HasName("Search is the default email handler") && HasName("Search is the default browser") &&
-                VisualChildren(settings).OfType<TextBlock>().Any(label => label.Text == "Email links from other apps open here"),
+                VisualChildren(window).OfType<TextBlock>().Any(label => label.Text == "Email links from other apps open here"),
                 "Settings shows when Windows already sends email links to Search.");
             window.CloseSettings();
 
@@ -280,13 +288,12 @@ internal static partial class SmokeTest
         }
         finally
         {
-            app.RegistrationForTest = null;
-            app.ComposePageForTest = null;
+            (app.RegistrationForTest, app.ComposePageForTest, app.DefaultAssociationForTest, app.DeliverMailForTest) = savedHandlers;
             foreach (var little in app.LittleWindows().Except(initialLittleWindows)) little.CloseRequested();
             privateWindow?.CloseRequested();
             window.CloseRequested();
             (prefs.OpenLinksInLittle, prefs.AsksSpaceForLinks, prefs.LinksFindTabs, prefs.PrivateTabsInSeparateWindow,
-                prefs.NewTabPosition, prefs.SettingsPage) = saved;
+                prefs.NewTabPosition, prefs.SettingsPage, prefs.EmailLinks) = saved;
             await limit.CancelAsync();
             try { await serving; }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }

@@ -131,6 +131,72 @@ public sealed class TabCloseParityTests
     }
 
     [Fact]
+    public void ClosingABackgroundTabDoesNotLeaveItInCloseHistory()
+    {
+        var a = Page("a");
+        var b = Page("b");
+        var c = Page("c");
+        var browser = Make(new() { CloseToPreviousTab = true }, c, a, b, c);
+        browser.Select(b);
+        browser.Select(a);
+        browser.Select(c);
+
+        browser.CloseOne(a);
+        Assert.Same(c, browser.Active);
+        browser.CloseOne(c);
+
+        Assert.Same(b, browser.Active);
+    }
+
+    [Fact]
+    public void ViewedCloseHistoryDoesNotDependOnRowOrderOrLeakAcrossSpaces()
+    {
+        var a = Page("a");
+        var b = Page("b");
+        var c = Page("c");
+        var d = Page("d");
+        var e = Page("e");
+        var first = new Workspace { Tabs = [a, b, c], ActiveId = c.Id };
+        var second = new Workspace { Tabs = [d, e], ActiveId = d.Id };
+        var browser = new Browser(new WindowSession { Spaces = [first, second], SpaceId = first.Id },
+            new() { CloseToPreviousTab = true });
+        browser.Restore(resetPins: false);
+        browser.Select(b);
+        browser.Select(a);
+        browser.Select(c);
+        first.Tabs.Remove(c);
+        first.Tabs.Insert(1, c);
+
+        browser.SwitchSpace(second);
+        browser.Select(second.Tabs[1]);
+        browser.Select(second.Tabs[0]);
+        browser.SwitchSpace(first);
+        browser.CloseOne(c);
+
+        Assert.Equal(first.Id, browser.Space.Id);
+        Assert.Same(a, browser.Active);
+    }
+
+    [Fact]
+    public void ClosingBackToASleepingPreviouslyViewedTabWakesIt()
+    {
+        var a = Page("a");
+        var b = Page("b");
+        var c = Page("c");
+        var browser = Make(new() { CloseToPreviousTab = true }, c, a, b, c);
+        browser.Select(b);
+        browser.Select(a);
+        browser.Select(c);
+        a.PutDown = true;
+        a.Waiting = true;
+
+        browser.CloseOne(c);
+
+        Assert.Same(a, browser.Active);
+        Assert.False(a.PutDown);
+    }
+
+    [Fact]
     public void SplitPartnerWinsAndAnInternalTabReturnsToItsPreviousPage()
     {
         var prior = Page("prior");
@@ -148,6 +214,21 @@ public sealed class TabCloseParityTests
         var openSettings = browser.Open(Address.Settings, select: false);
         Assert.Same(openSettings, browser.Reopen());
         Assert.Same(openSettings, Assert.Single(browser.Space.Tabs, tab => tab.Url == Address.Settings));
+    }
+
+    [Fact]
+    public void OwnInternalPageReturnsToItsCallerEvenWhenCloseToPreviousIsOff()
+    {
+        var a = Page("a");
+        var b = Page("b");
+        var c = Page("c");
+        var browser = Make(new() { CloseToPreviousTab = false }, a, a, b, c);
+        var history = browser.Open(Address.History);
+        browser.Select(b);
+        browser.Select(history);
+        browser.CloseOne(history);
+
+        Assert.Same(b, browser.Active);
     }
 
     [Fact]

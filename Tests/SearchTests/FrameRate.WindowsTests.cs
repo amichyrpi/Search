@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Windows.Interop;
+using System.Windows.Automation;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -12,17 +13,43 @@ internal static partial class SmokeTest
         Check(FrameRateWindows.Read(0).DisplayRefreshHz is null, "A window without an HWND has no display reading.");
 
         var window = app.OpenWindow(new WindowSession());
+        var original = window.Prefs.FastPages;
         try
         {
             const string path = "/page-refresh";
             var tab = window.OpenTab(origin + path);
             var page = window.GetPage(tab);
             await WaitFor(page, path, token);
+            window.ShowSettingsCategory("Browsing");
+            await Idle(window, token);
+            var view = VisualChildren(window).OfType<WpfSettings>().Single();
+            var disclosure = VisualChildren(view).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == "Advanced Browsing settings");
+            if (AutomationProperties.GetItemStatus(disclosure) != "Expanded")
+                disclosure.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            var track = VisualChildren(view).OfType<Border>().Single(border =>
+                AutomationProperties.GetName(border) == FrameRate.Title);
+            Check(track.IsEnabled, "The pinned WebView2 runtime exposes frame pacing.");
+            var status = FrameRateWindows.Read(new WindowInteropHelper(window).Handle);
+            foreach (var (label, mode) in new[] { ("Never", FastPages.Never), ("On power", FastPages.OnPower), ("Always", FastPages.Always) })
+            {
+                var choice = VisualChildren(track).OfType<RadioButton>().Single(button =>
+                    AutomationProperties.GetName(button) == label);
+                choice.IsChecked = true;
+                Check(window.Prefs.FastPages == mode && FrameRateWindows.Divider(page.FindView) == FrameRate.Divider(mode, status),
+                    $"The {label} Settings choice reaches the live page's frame pacing policy.");
+            }
+            window.CloseSettings();
+            await Idle(window, token);
+            window.Select(tab);
             CheckFramePolicy(window, page.FindView);
             await CheckPageRefresh(window, page.Core!, token);
         }
         finally
         {
+            window.Prefs.FastPages = original;
+            app.RefreshFrameRate();
             window.CloseRequested();
         }
     }

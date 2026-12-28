@@ -15,6 +15,20 @@ internal static partial class SmokeTest
     private static void CheckSourceTools()
     {
         CheckStorageValuePreview();
+        const string foldSource = "function f() {\n  const value = 2;\n  return value;\n}\n";
+        var projection = DeveloperSourcesFoldProjection.Create(foldSource, "js", new HashSet<int> { 0 });
+        var closeOffset = foldSource.IndexOf('}');
+        Check(projection.Text == "function f() {\u2026}\n" && projection.ToSource(projection.ToDisplay(closeOffset)) == closeOffset,
+            $"Main Sources folding hides the body while preserving visible source offsets. Rendered: {projection.Text}; close mapping: {projection.ToSource(projection.ToDisplay(closeOffset))} != {closeOffset}.");
+        var identity = DeveloperSourcesFoldProjection.Create(foldSource, "js", new HashSet<int>());
+        Check(ReferenceEquals(identity.Text, foldSource) && identity.ToSource(7) == 7 && identity.ToDisplay(7) == 7,
+            "Unfolded Sources reuses its text and identity coordinate map.");
+        Check(DeveloperSourcesFoldProjection.Create("const x = '{';\n// }\n", "js", new HashSet<int> { 0 }).Folds.Count == 0,
+            "Quoted and commented delimiters are not eligible fold tokens.");
+        Check(DeveloperSourcesFoldProjection.Create(".x (\n  red\n)\n.x {\n  color: red;\n}\n", "css", new HashSet<int>()).Folds.Count == 1,
+            "CSS folding recognizes multiline blocks and excludes parentheses.");
+        Check(DeveloperSourcesFoldProjection.Create("<script>\nif (ready) {\n  run();\n}\n</script>\n", "html", new HashSet<int>()).Folds.Count == 2,
+            "HTML folding recognizes the script element and its embedded JavaScript block.");
         const string js = "const a = {\n  s: '}', // }\n  v: [1,2]\n};";
         var normal = DeveloperSourcesFormatting.Preview(js, "js", false).ToArray();
         Check(string.Concat(normal.Select(part => part.Text)) == js && normal.Any(part => part.Kind == "string") &&
@@ -437,7 +451,8 @@ internal static partial class SmokeTest
             await Until(() => status.Text == "1 breakpoint", "The formatted line did not register a breakpoint.");
             await page.Execute("setTimeout(() => compact(5), 100); void 0;");
             await Until(() => status.Text == "Paused on breakpoint" && source.SelectedText.Contains("window.mini", StringComparison.Ordinal),
-                "A formatted breakpoint did not map to the original script column.");
+                "A formatted breakpoint did not map to the original script column.",
+                () => $" Status: {status.Text}; frame: {stack.SelectedItem}; selection: '{source.SelectedText}' at {source.SelectionStart}.");
             await Until(() => locals.Items.Contains("value = 10"), "The formatted breakpoint stopped at the wrong statement.");
             Command("Clear");
             await Until(() => !clear.IsEnabled, "The formatted breakpoint was not removed.");
@@ -757,6 +772,9 @@ internal static partial class SmokeTest
                                 Check(dock.AuthoredSourceCount == 5000 && Items(navigator, "module0.js").Any(item =>
                                     item.ToolTip?.ToString() == origin + "/src/" + route + "/module0.js"),
                                     $"The {route} map did not index its 5,000 sources. Found {dock.AuthoredSourceCount}.");
+                                if (route == "inline")
+                                    Check(dock.SourceMapTransport == "WebView response",
+                                        $"The inline map must read the already loaded script response without a CDP byte fallback; observed {dock.SourceMapTransport ?? "unknown"}.");
                                 Check(dock.TryInspectorKey(Key.P, ModifierKeys.Control), "Open the full authored file list.");
                                 Find<TextBox>(dock, "WebInspectorQuickInput").Text = "module4999.js";
                                 var lastChoice = Find<ListBox>(dock, "WebInspectorQuickResults").SelectedItem?.ToString();
@@ -1260,14 +1278,14 @@ internal static partial class SmokeTest
 
         Uri Fixture(string path) => new(Path.Combine(fixture.FullName, path));
 
-        async Task Until(Func<bool> done, string reason)
+        async Task Until(Func<bool> done, string reason, Func<string>? details = null)
         {
             for (var attempt = 0; attempt < 160; attempt++)
             {
                 if (done()) return;
                 await Task.Delay(25, token);
             }
-            throw new InvalidOperationException(reason);
+            throw new InvalidOperationException(reason + details?.Invoke());
         }
 
         static T Find<T>(InspectorView inspector, string id) where T : FrameworkElement =>

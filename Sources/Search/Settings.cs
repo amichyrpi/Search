@@ -223,12 +223,12 @@ internal sealed partial class WpfSettings : UserControl
             if (IsLoaded) return;
             browser.Activated -= RefreshDefaultHandlers;
             CancelPendingSearch();
-            defaultHandlers.Clear();
         };
         Loaded += (_, _) =>
         {
             browser.Activated -= RefreshDefaultHandlers;
             browser.Activated += RefreshDefaultHandlers;
+            RefreshDefaultHandlers();
             QueueSearch();
         };
         PreviewKeyDown += (_, args) =>
@@ -395,7 +395,7 @@ internal sealed partial class WpfSettings : UserControl
         return (assigned, mail && !assigned ? DefaultBrowser.MailHandlerName : null);
     }
 
-    private void RefreshDefaultHandlers(object? sender, EventArgs args)
+    private void RefreshDefaultHandlers(object? sender = null, EventArgs? args = null)
     {
         var changed = false;
         foreach (var (mail, previous) in defaultHandlers.ToArray())
@@ -691,6 +691,9 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Show the bookmarks bar in the sidebar", Prefs.BookmarksInSidebar,
                     value => { Prefs.BookmarksInSidebar = value; Render(); }, "bookmarks folders open inline",
                     Prefs.ShowBookmarksBar && sideLayout, requirement: "Only with the bookmarks bar shown and the tabs down a side");
+                Toggle("Bookmarks go to their open tab", Prefs.SidebarBookmarksReuseTab,
+                    value => Prefs.SidebarBookmarksReuseTab = value, "sidebar bookmarks switch to already open tab",
+                    Prefs.SideBookmarks, requirement: "Only with the bookmarks bar in the sidebar");
                 Advanced(category, query, () =>
                 {
                     AddSwitchPanel("inspector.colors", InspectorTitle, query, Found,
@@ -744,6 +747,9 @@ internal sealed partial class WpfSettings : UserControl
                     return true;
                 });
                 Choice("Open new tabs", Prefs.NewTabPosition, value => Prefs.NewTabPosition = value);
+                Toggle("New tab row on top", Prefs.NewTabRowOnTop, value => Prefs.NewTabRowOnTop = value,
+                    "tabs sidebar row above position", Prefs.Layout == TabLayout.Sidebar,
+                    requirement: "Only with the tabs down a side");
                 Toggle("Ctrl+T opens after current too", Prefs.NewTabAfterCurrent, value => Prefs.NewTabAfterCurrent = value,
                     "new tab next to beside position order", Prefs.NewTabPosition == NewTabPlacement.BesideCurrent,
                     requirement: "Only with New tab position on After current");
@@ -758,6 +764,8 @@ internal sealed partial class WpfSettings : UserControl
                     "command click cmd click tab groups dia");
                 Section("Closing and switching", "xmark.square");
                 Toggle("Closing a tab goes back to the one before", Prefs.CloseToPreviousTab, value => Prefs.CloseToPreviousTab = value);
+                Toggle("Close the leftover tab when a link opens an app", Prefs.CloseTabAfterApp,
+                    value => Prefs.CloseTabAfterApp = value, "tabs.closeAfterApp external app meeting link zoom teams");
                 Section("The Ctrl+Tab switcher", "\uE8A7");
                 Toggle("Ctrl+Tab goes to a link opened behind", Prefs.SwitcherBehindFirst,
                     value => Prefs.SwitcherBehindFirst = value, "tab switcher background most recent");
@@ -767,6 +775,8 @@ internal sealed partial class WpfSettings : UserControl
                     "Ctrl 1 toggle pin number again goes back");
                 Section("Memory", "moon.zzz");
                 AddSleepSettings(query, Found);
+                Toggle("Keep the Side Panel's website when it closes", Prefs.KeepClosedWebPanel,
+                    value => Prefs.KeepClosedWebPanel = value, "side panel keep state faster website");
                 Section("In the tab bar", "number");
                 Toggle("Show the address on the tab you're on", Prefs.ShowAddressOnActiveTab, value => Prefs.ShowAddressOnActiveTab = value);
                 Section("Windows", "macwindow.on.rectangle");
@@ -1199,6 +1209,8 @@ internal sealed partial class WpfSettings : UserControl
                     "devtools F12 web inspector console elements network", rerender: true);
                 Toggle("Developer Tools Lite", Prefs.DeveloperToolsLite, value => Prefs.DeveloperToolsLite = value,
                     "devtools device toolbar responsive emulation lighthouse audit performance recorder", Prefs.EnableDeveloperTools);
+                Toggle("Developer Tools Full", Prefs.DeveloperToolsFull, app.SetDeveloperToolsFull,
+                    "devtools performance memory application coverage css overview issues", Prefs.EnableDeveloperTools);
                 Toggle("Developer Mode for local sites", Prefs.DeveloperLocal, value => Prefs.DeveloperLocal = value,
                     "developer.local localhost .test cache inspector");
                 Toggle("Let coding agents use Search", app.AgentsEnabled, value =>
@@ -2123,27 +2135,19 @@ internal sealed partial class WpfSettings : UserControl
             if (remove)
             {
                 if (!Confirm($"Remove {extension.Name}?") || !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
-                var id = extension.Id;
-                await extension.RemoveAsync();
-                var copied = library.ExtensionPages.GetValueOrDefault(id)?.UnpackedSource != null;
-                library.ForgetExtension(id);
-                if (library.ExtensionFolders.Remove(id, out var folder))
-                {
-                    if (copied) await app.RemoveUnpackedCopy(id, folder);
-                    else ChromeExtensionPackage.RemoveInstall(ExtensionsDirectory, folder);
-                    app.Dirty();
-                }
+                await app.RemoveProfileExtension(extension, library);
             }
             else
             {
                 var enabled = !extension.IsEnabled;
                 await extension.EnableAsync(enabled);
                 if (library.ExtensionPages.TryGetValue(extension.Id, out var saved)) saved.Enabled = enabled;
+                app.ExtensionsChanged(library);
             }
-            app.ExtensionsChanged(library);
             await FillExtensions(host, library);
         }
-        catch (Exception error) when (error is InvalidOperationException or COMException) { message.Text = error.Message; }
+        catch (Exception error) when (error is InvalidOperationException or COMException or IOException or UnauthorizedAccessException)
+        { message.Text = error.Message; }
     }
 
     private string ExtensionsDirectory => Path.Combine(app.DataPath, "Extensions");

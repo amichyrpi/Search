@@ -231,7 +231,7 @@ internal sealed partial class InspectorView
                 sourceStatus.Text = "Close an override before adding another. This inspector supports up to 16.";
                 return;
             }
-            copy = new SourceCopy("Override · " + SourceName(entry.Url), formattedSource?.Original ?? sourceText.Text)
+            copy = new SourceCopy("Override · " + SourceName(entry.Url), originalSourceText)
                 { Resource = entry };
             sourceCopies.Add(copy);
             copyNames.Items.Add(copy);
@@ -661,7 +661,7 @@ internal sealed partial class InspectorView
     {
         if (copyButton.IsEnabled && currentFile is { } tab)
         {
-            var copy = new SourceCopy(SourceName(tab.File.Url), sourceText.Text);
+            var copy = new SourceCopy(SourceName(tab.File.Url), originalSourceText);
             sourceCopies.Add(copy);
             copyNames.Items.Add(copy);
             copyNames.SelectedItem = copy;

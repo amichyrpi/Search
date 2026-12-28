@@ -11,11 +11,14 @@ public static class Omnibox
     public static double Width(double room, double scale = 1) => Math.Min(FieldWidth * scale, Math.Max(0, room - 28));
     public static bool ClearsColumn(double window, double column) => column <= 0 || (window - Width(window)) / 2 >= column + 14;
 
+    public static double ColumnInset(double window, double column, double scale = 1) =>
+        column <= 0 ? 0 : column + 2 * WindowCentreOffset(window, column, window - column, Width(window - column, scale));
+
     public static double WindowCentreOffset(double windowWidth, double paneLeft, double paneWidth, double fieldWidth)
     {
-        var fieldLeft = (windowWidth - fieldWidth) / 2;
-        if (fieldLeft < paneLeft + 14 || fieldLeft + fieldWidth > paneLeft + paneWidth - 14) return 0;
-        return (windowWidth - paneWidth) / 2 - paneLeft;
+        var room = Math.Max(0, (paneWidth - fieldWidth) / 2 - 14);
+        var windowCentreOffset = (windowWidth - paneWidth) / 2 - paneLeft;
+        return Math.Clamp(windowCentreOffset, -room, room);
     }
 
     public static string WithoutWww(string address) =>

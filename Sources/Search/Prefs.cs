@@ -227,6 +227,7 @@ public sealed partial class Preferences
     public bool FloatingColumn { get; set; }
     public bool SquareFolded { get; set; }
     public bool SlidesColumn { get; set; }
+    public bool LiveColumnReflow { get; set; }
     public bool ColumnStill { get; set; }
     public FastPages FastPages { get; set; } = FastPages.Never;
     public bool InstantMotion { get; set; }
@@ -340,6 +341,7 @@ public sealed partial class Preferences
     public bool ShowAddressOnActiveTab { get; set; } = true;
     public bool ShowBookmarksBar { get; set; }
     public bool BookmarksInSidebar { get; set; }
+    public bool SidebarBookmarksReuseTab { get; set; }
     public bool BookmarksIconsOnly { get; set; }
     public bool BookmarksNewTabOnly { get; set; }
     public bool BookmarksFromMenu { get; set; }
@@ -379,6 +381,7 @@ public sealed partial class Preferences
     public bool DoubleClickTitleBar { get; set; }
     public bool ClearKeepsFront { get; set; }
     public NewTabPlacement NewTabPosition { get; set; } = NewTabPlacement.BesideCurrent;
+    public bool NewTabRowOnTop { get; set; }
     public bool NewTabAfterCurrent { get; set; }
     public bool GroupControlLinks { get; set; }
     public bool LazyTabs { get; set; }
@@ -390,6 +393,8 @@ public sealed partial class Preferences
     public bool FloatingNewTab { get; set; }
     public bool CloseGroupedTabs { get; set; }
     public bool CloseToPreviousTab { get; set; }
+    public bool CloseTabAfterApp { get; set; }
+    public PageMemoryBudget OpenPageMemoryBudget { get; set; }
     public bool DimSleepingTabs { get; set; }
     public int CloseAfterHours { get; set; }
     public bool LaunchInTray { get; set; }
@@ -584,5 +589,6 @@ public sealed partial class Preferences
     public bool DeveloperCSSSourceMaps { get; set; } = true;
     // Older Windows profiles already had the built-in Lite tools available.
     [System.Text.Json.Serialization.JsonPropertyName("devtools.lite")] public bool DeveloperToolsLite { get; set; } = true;
+    [System.Text.Json.Serialization.JsonPropertyName("devtools.full")] public bool DeveloperToolsFull { get; set; } = true;
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.Ordinal);
 }

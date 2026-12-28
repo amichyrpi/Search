@@ -8,6 +8,7 @@ namespace Search.Core;
 public sealed partial class Preferences
 {
     [JsonPropertyName("translate.target")] public string TranslateTarget { get; set; } = "";
+    [JsonPropertyName("translate.always")] public string TranslateAlways { get; set; } = "";
 }
 
 public enum TranslationPhase { Working, Done, Failed }
@@ -57,6 +58,10 @@ public static class TranslationLanguage
     }
 
     public static string Target(string? chosen, string? system) => Code(chosen) ?? Code(system) ?? "en";
+
+    public static IEnumerable<string> AutomaticLanguages(string? text) =>
+        (text ?? "").Split([',', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(Code).OfType<string>().Distinct(StringComparer.Ordinal);
 
     public static string Name(string code)
     {

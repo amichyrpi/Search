@@ -640,23 +640,32 @@ internal static class SwipeHaptics
 
     // The project targets an older Windows SDK. For supported devices, call
     // the Windows 11 Haptics Manager through its WinRT ABI on the input thread.
-    internal static void Play(bool firm)
+    internal static void Play(bool firm) => AccessDevice(firm);
+    internal static bool HasDevice() => AccessDevice(null);
+
+    private static bool AccessDevice(bool? firm)
     {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100) || RoInitialize(0) < 0) return;
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100) || RoInitialize(0) < 0) return false;
         try
         {
-            if (WindowsCreateString(ManagerName, ManagerName.Length, out var className) < 0) return;
+            if (WindowsCreateString(ManagerName, ManagerName.Length, out var className) < 0) return false;
             try
             {
-                if (RoGetActivationFactory(className, ManagerStatics, out var factory) < 0 || factory == 0) return;
+                if (RoGetActivationFactory(className, ManagerStatics, out var factory) < 0 || factory == 0) return false;
                 try
                 {
                     // IInspectable occupies the first six slots. IsSupported,
                     // IsHapticDevicePresent and GetForCurrentThread follow it.
                     if (Method<IsSupported>(factory, 6)(factory, out var supported) < 0 || supported == 0 ||
-                        Method<IsSupported>(factory, 7)(factory, out var present) < 0 || present == 0 ||
-                        Method<GetManager>(factory, 8)(factory, out var manager) < 0 || manager == 0) return;
-                    try { Method<SendWaveform>(manager, 9)(manager, firm ? Step : Align, 0, out _); }
+                        Method<IsSupported>(factory, 7)(factory, out var present) < 0 || present == 0) return false;
+                    if (firm is not { } firmTap) return true;
+                    if (Method<GetManager>(factory, 8)(factory, out var manager) < 0 || manager == 0) return false;
+                    try
+                    {
+                        // Explicit intensity keeps the light tap distinct even when the device uses the same fallback waveform.
+                        return Method<SendWaveform>(manager, 10)(manager, firmTap ? Step : Align, 0, firmTap ? 1 : .45,
+                            out var sent) >= 0 && sent != 0;
+                    }
                     finally { Marshal.Release(manager); }
                 }
                 finally { Marshal.Release(factory); }
@@ -676,7 +685,7 @@ internal static class SwipeHaptics
     private delegate int GetManager(nint instance, out nint manager);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate int SendWaveform(nint instance, ushort waveform, ushort fallback, out byte sent);
+    private delegate int SendWaveform(nint instance, ushort waveform, ushort fallback, double intensity, out byte sent);
 
     [DllImport("combase.dll", ExactSpelling = true)]
     private static extern int RoInitialize(uint kind);

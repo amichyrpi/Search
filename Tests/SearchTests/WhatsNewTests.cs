@@ -71,12 +71,13 @@ public sealed class WhatsNewTests
     public void TheUpstreamArchiveCoversEachReleaseInDescendingOrder()
     {
         var history = WhatsNew.UpstreamHistory;
-        Assert.Equal(31, history.Count);
-        Assert.Equal("1.0.30", history[0].Version);
+        Assert.Equal(32, history.Count);
+        Assert.Equal("1.0.31", history[0].Version);
         Assert.Equal("1.0", history[^1].Version);
         Assert.All(history.Zip(history.Skip(1)), pair =>
             Assert.True(Version.Parse(pair.First.Version) > Version.Parse(pair.Second.Version)));
-        Assert.Contains(history[0].Fixed, change => change.Contains("macOS 15.0", StringComparison.Ordinal));
+        Assert.Contains(history.Single(item => item.Version == "1.0.30").Fixed,
+            change => change.Contains("macOS 15.0", StringComparison.Ordinal));
         Assert.DoesNotContain(WhatsNew.CurrentWindowsRelease.Highlights,
             item => (item.Title + item.Detail).Contains("macOS", StringComparison.Ordinal));
     }

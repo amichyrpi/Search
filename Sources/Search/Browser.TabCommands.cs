@@ -378,6 +378,7 @@ internal sealed partial class BrowserWindow
                 "tabs.closeBelow" => browser.Closing(TabCloseAction.Below).Length == 0 ? null : top ? "Close Tabs to the Right" : shortcut.Title,
                 "tabs.closeOthers" => browser.Closing(TabCloseAction.Others).Length == 0 ? null : shortcut.Title,
                 "tabs.sleep" => !split ? shortcut.Title : null,
+                "tabs.pinHome" => tab != null && PinIconHome.Away(tab) ? shortcut.Title : null,
                 "file.savePage" => page?.CanSaveArchive == true ? shortcut.Title : null,
                 "view.style" => page?.Tab.Private == false && Prefs.SitesStyles ? shortcut.Title : null,
                 "view.sitePanel" => panel.FirstOrDefault().Item1,

@@ -4,7 +4,7 @@ public sealed class PopupGesture
 {
     private string? origin;
     private double time = double.NegativeInfinity;
-    private bool input, consumed, handed, onPage, menu;
+    private bool input, consumed, handed, saved, onPage, menu;
     private Guid? made;
 
     public bool Middle { get; private set; }
@@ -36,7 +36,7 @@ public sealed class PopupGesture
         this.origin = origin;
         time = now;
         made = null;
-        consumed = handed = false;
+        consumed = handed = saved = false;
         onPage = mainFrame;
         menu = kind == "menu";
         input = kind != "click";
@@ -64,6 +64,13 @@ public sealed class PopupGesture
         return true;
     }
 
+    public bool TakeDownload(Uri address, double now)
+    {
+        if (saved || !Recent(now) || Link?.AbsoluteUri != address.AbsoluteUri) return false;
+        saved = true;
+        return true;
+    }
+
     public void Opened(Guid tab) => made = tab;
 
     public Guid? Claim(double now)
@@ -87,7 +94,7 @@ public sealed class PopupGesture
         Link = null;
         made = null;
         time = double.NegativeInfinity;
-        consumed = input = onPage = menu = handed = false;
+        consumed = input = onPage = menu = handed = saved = false;
         Middle = Command = Shift = Pointer = false;
     }
 

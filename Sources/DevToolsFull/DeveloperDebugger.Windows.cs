@@ -328,27 +328,27 @@ internal sealed partial class InspectorView
         var url = selectedSource?.Url;
         var current = debuggerFrames.SelectedItem as DeveloperDebugger.Frame;
         var markers = debugger.Breakpoints.Where(point => point.Url == url)
-            .GroupBy(point => DisplayLine(point.Line, point.Column ?? 0))
+            .GroupBy(point => point.Line)
             .ToDictionary(group => group.Key, group => debugger.ConditionAt(group.First())!);
         lineNumbers.Mark(markers, current != null && current.Location.Url == url
-            ? DisplayLine(current.Location.Line, current.Column - 1) : null);
-    }
-
-    private int DisplayLine(int line, int column)
-    {
-        if (formattedSource is not { } formatted) return line;
-        var offset = DeveloperSourcesQuickOpen.Offset(formatted.Original, line, column + 1);
-        return 1 + formatted.Text.AsSpan(0, formatted.ToFormatted(offset)).Count('\n');
+            ? current.Location.Line : null);
     }
 
     private DeveloperDebugger.Location BreakpointLocation(SourceFile file, int line)
     {
-        var existing = debugger.Breakpoints.FirstOrDefault(point => point.Url == file.Url && DisplayLine(point.Line, point.Column ?? 0) == line);
+        var existing = debugger.Breakpoints.FirstOrDefault(point => point.Url == file.Url &&
+            DisplayLine(point.Line, point.Column ?? 0) == line);
         if (existing != null) return existing;
-        if (formattedSource is not { } formatted) return new DeveloperDebugger.Location(file.Url, line);
-        var offset = formatted.ToOriginal(DeveloperSourcesQuickOpen.Offset(formatted.Text, line, 1));
-        var prefix = formatted.Original.AsSpan(0, offset);
+        var displayOffset = sourceText.GetCharacterIndexFromLineIndex(line - 1);
+        var offset = OriginalOffset(Math.Max(0, displayOffset));
+        var prefix = originalSourceText.AsSpan(0, Math.Clamp(offset, 0, originalSourceText.Length));
         return new DeveloperDebugger.Location(file.Url, prefix.Count('\n') + 1, offset - prefix.LastIndexOf('\n') - 1);
+    }
+
+    private int DisplayLine(int line, int column)
+    {
+        var sourceOffset = DeveloperSourcesQuickOpen.Offset(originalSourceText, line, column + 1);
+        return sourceText.GetLineIndexFromCharacterIndex(DisplayOffset(sourceOffset)) + 1;
     }
 
     private void RevealDebuggerFrame()
@@ -362,20 +362,15 @@ internal sealed partial class InspectorView
 
     private void RevealSourceLine(int line, int column)
     {
-        if (formattedSource is { } formatted)
-        {
-            var position = formatted.ToFormatted(DeveloperSourcesQuickOpen.Offset(formatted.Original, line, column));
-            sourceText.UpdateLayout();
-            line = sourceText.GetLineIndexFromCharacterIndex(position) + 1;
-            if (line < 1) return;
-            column = position - sourceText.GetCharacterIndexFromLineIndex(line - 1) + 1;
-        }
-        if (line < 1 || line > sourceText.LineCount) return;
-        var start = sourceText.GetCharacterIndexFromLineIndex(line - 1);
-        if (start < 0) return;
-        var length = sourceText.GetLineText(line - 1).TrimEnd('\r', '\n').Length;
-        var offset = Math.Clamp(column - 1, 0, length);
-        RevealSourceMatch(start + offset, length - offset);
+        if (line < 1 || originalSourceText.Length == 0) return;
+        var offset = DeveloperSourcesQuickOpen.Offset(originalSourceText, line, column);
+        RevealSourceMatch(offset, 0);
+        var display = DisplayOffset(offset);
+        var visibleLine = sourceText.GetLineIndexFromCharacterIndex(display);
+        if (visibleLine < 0) return;
+        var start = sourceText.GetCharacterIndexFromLineIndex(visibleLine);
+        var end = start + sourceText.GetLineText(visibleLine).TrimEnd('\r', '\n').Length;
+        sourceText.Select(display, Math.Max(0, end - display));
     }
 
     private readonly Dictionary<string, string> scopeValues = new(StringComparer.Ordinal);
@@ -435,8 +430,8 @@ internal sealed partial class InspectorView
         if (scopeValues.Count == 0 || debuggerFrames.SelectedItem is not DeveloperDebugger.Frame frame ||
             frame.Location.Url != selectedSource?.Url || selectedSource?.Script != true ||
             sourceText.Text.Length > 65536) return;
-        var through = DisplayLine(frame.Location.Line, frame.Column - 1);
-        var text = sourceText.Text;
+        var through = frame.Location.Line;
+        var text = originalSourceText;
         var line = 1;
         var previous = 0;
         var member = false;
@@ -447,8 +442,14 @@ internal sealed partial class InspectorView
             if (token.Kind == "comment") continue;
             if (!member && token.Kind == "word" && scopeValues.TryGetValue(token.Text, out var description))
             {
-                hoverValues[token.Start] = (token.Start + token.Text.Length, description);
-                if (line <= through) sourceHints.TryAdd(line - 1, description);
+                var start = DisplayOffset(token.Start);
+                var end = DisplayOffset(token.Start + token.Text.Length);
+                if (end > start && sourceText.Text.AsSpan(start, end - start).SequenceEqual(token.Text))
+                {
+                    hoverValues[start] = (end, description);
+                    var displayLine = sourceText.GetLineIndexFromCharacterIndex(start);
+                    if (line <= through && displayLine >= 0) sourceHints.TryAdd(displayLine, description);
+                }
             }
             member = token.Text is "." or "?.";
         }

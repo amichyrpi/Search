@@ -31,6 +31,7 @@ internal sealed partial class BrowserWindow
         var wasVisible = wasColumnVisible == true;
         if (draggingWidth != null) return; // Keep capture on the resize thumb until release.
         chromeRefreshPending = false;
+        backgroundChromeTimer.Stop();
         RememberSidebarSelection();
         adjustHeader = null;
         edgeColumn.Child = null;
@@ -53,7 +54,7 @@ internal sealed partial class BrowserWindow
         if (keyboardReveal && !CanFloatSidebar) hiddenRevealed = false;
         if (!WantsEdgeColumn || ButtonFold != null && !keyboardReveal) hiddenRevealed = false;
         if (!hiddenRevealed) keyboardReveal = false;
-        icons = !top && !ShowsInlineSpaceCreation && !OpeningIcons && (draggingWidth == null ? Prefs.IconColumn : DraggedStrip);
+        icons = !top && !ShowsInlineSpaceCreation && (OpeningIcons || (draggingWidth == null ? Prefs.IconColumn : DraggedStrip));
         barHidden = little || RestingFolded;
         UpdateFoldCorners();
         renderTopBar = top && !barHidden;
@@ -1045,7 +1046,7 @@ internal sealed partial class BrowserWindow
 
         var renderedGroups = new HashSet<Guid>();
         var windowedRuns = new List<TabRowsWindow>();
-        var addAtTop = !horizontal && Prefs.NewTabPosition == NewTabPlacement.Top;
+        var addAtTop = !horizontal && (Prefs.NewTabPosition == NewTabPlacement.Top || Prefs.NewTabRowOnTop);
         var newTabSlot = -1;
         var groups = browser.Space.Groups.Where(group => group.PinFolder || Prefs.UsesTabGroups)
             .DistinctBy(group => group.Id).ToDictionary(group => group.Id);

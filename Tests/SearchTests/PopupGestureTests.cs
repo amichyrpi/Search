@@ -49,4 +49,17 @@ public sealed class PopupGestureTests
         Assert.True(PopupGesture.LeavesDocument(new("https://login.example/#signin"), page, false, "GET"));
         Assert.True(PopupGesture.LeavesDocument(anchor, null, false, "GET"));
     }
+
+    [Fact]
+    public void ADownloadGestureAppliesOnceToTheSelectedAddress()
+    {
+        var link = new Uri("https://files.example/report.pdf");
+        var gesture = new PopupGesture();
+        gesture.Record(PopupGesture.Origin(link), "click", 10, link: link);
+        Assert.False(gesture.TakeDownload(new Uri(link, "/other.pdf"), 11));
+        Assert.True(gesture.TakeDownload(link, 11));
+        Assert.False(gesture.TakeDownload(link, 12));
+        gesture.Record(PopupGesture.Origin(link), "input", 20, link: link);
+        Assert.False(gesture.TakeDownload(link, 26));
+    }
 }

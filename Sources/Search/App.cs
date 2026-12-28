@@ -90,6 +90,12 @@ internal sealed partial class App : Application
 #else
                 return 2;
 #endif
+            else if (args[index] == ReviewPlanSwitch)
+            {
+                if (index + 2 != args.Length || ReviewPlanTarget(args[index + 1]) is not { } review) return 2;
+                target = review;
+                break;
+            }
             else if (MailDraft.IsMailto(args[index]))
                 target = args[index];
             else if (Address.LocalFile(args[index]) is { } file)
@@ -209,7 +215,7 @@ internal sealed partial class App : Application
                     foreach (var window in windows.ToArray()) window.RefreshPreferences();
                 ScheduleFolderSync();
             };
-            if (initialUrl is not null)
+            if (initialUrl is not null && !TryReviewLocalTestPlan(initialUrl))
                 OpenExternal(initialUrl);
             if (store.ReadWarning is { } warning)
                 front?.Status(warning);
@@ -375,7 +381,7 @@ internal sealed partial class App : Application
             }
         }
         var window = ShowFront();
-        window.OpenTab(target);
+        window.OpenTab(target).OpenedFromAnotherApp = true;
     }
 
     private BrowserWindow ShowFront(BrowserWindow? preferred = null)
@@ -602,8 +608,16 @@ internal sealed partial class App : Application
                 var text = new string(buffer, 0, length).TrimEnd('\r', '\n');
                 _ = Dispatcher.BeginInvoke(() =>
                 {
-                    if (environment is null || IsTest) return;
+                    if (environment is null) return;
+                    if (IsTest)
+                    {
+#if SEARCH_SMOKE_TESTS
+                        if (ReviewPlanPathForTest is { } path && text == ReviewPlanTarget(path)) TryReviewLocalTestPlan(text);
+#endif
+                        return;
+                    }
                     if (text.Length == 0) ShowFront();
+                    else if (TryReviewLocalTestPlan(text)) return;
                     else if (MailDraft.IsMailto(text)) OpenExternal(text);
                     else if (Address.TryNavigate(text, out var url)) OpenExternal(url.AbsoluteUri);
                 });

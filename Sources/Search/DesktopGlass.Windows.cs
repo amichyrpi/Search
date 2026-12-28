@@ -11,6 +11,7 @@ namespace Search.Windows;
 // the desktop without blurring or obscuring any WPF or WebView content.
 internal sealed class DesktopGlass : IDisposable
 {
+    private const string BlurRadius = "Blur.StandardDeviation";
     private readonly nint window;
     private nint layer;
     private Compositor? compositor;
@@ -18,6 +19,9 @@ internal sealed class DesktopGlass : IDisposable
     private global::Windows.UI.Composition.ContainerVisual? sheet;
     private readonly List<SpriteVisual> panes = [];
     internal Rect? Hole { get; private set; }
+#if SEARCH_SMOKE_TESTS
+    internal nint Handle => layer;
+#endif
     private Size client;
     private CompositionEffectBrush? effect;
     private CompositionBackdropBrush? background;
@@ -57,9 +61,8 @@ internal sealed class DesktopGlass : IDisposable
         try { target = DesktopWindowTarget.FromAbi(pointer); }
         finally { Marshal.Release(pointer); }
 
-        var radius = (style == GlassStyle.Liquid ? 8f : 17f) * GetDpiForWindow(window) / 96f;
-        var blur = new DesktopBlur(radius);
-        using var factory = compositor.CreateEffectFactory(blur);
+        var blur = new DesktopBlur(Radius(style));
+        using var factory = compositor.CreateEffectFactory(blur, [BlurRadius]);
         if (factory.ExtendedError is { } error) throw new InvalidOperationException("Desktop blur unavailable.", error);
         effect = factory.CreateBrush();
         background = compositor.CreateBackdropBrush();
@@ -75,6 +78,23 @@ internal sealed class DesktopGlass : IDisposable
         }
         panes[0].RelativeSizeAdjustment = new(1, 1);
         target.Root = sheet;
+    }
+
+    private float Radius(GlassStyle style) =>
+        (style == GlassStyle.Liquid ? 8f : 17f) * GetDpiForWindow(window) / 96f;
+
+    internal bool TrySetStyle(GlassStyle style)
+    {
+        if (effect == null) return false;
+        try
+        {
+            effect.Properties.InsertScalar(BlurRadius, Radius(style));
+            return true;
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     internal void Place(bool square)

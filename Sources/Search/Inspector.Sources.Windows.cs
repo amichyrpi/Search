@@ -53,6 +53,7 @@ internal sealed partial class InspectorView
     private readonly Dictionary<SourceFile, DeveloperSourceLinks> sourceLinks = [];
     private CancellationTokenSource? sourceMapScan;
     private readonly Dictionary<string, Task<Memory<byte>>> largeScripts = new(StringComparer.Ordinal);
+    private CancellationTokenSource? largeScriptBuffers;
     private CoreWebView2? sourceResponseCore;
     private const int AuthoredPage = 200;
     private int authoredShown = AuthoredPage;
@@ -74,6 +75,9 @@ internal sealed partial class InspectorView
     private SourceFrame[] sourceFrames = [];
     private SourceFile[] sourceFiles = [];
     private SourceFile? selectedSource;
+    private string originalSourceText = "";
+    private DeveloperSourcesFoldProjection sourceProjection = DeveloperSourcesFoldProjection.Create("", "", new HashSet<int>());
+    private readonly HashSet<int> foldedSourceLines = [];
     private (string DocumentUrl, string FrameId, string Url)? sourceToRestore;
     private int sourceTreeRevision;
     private int sourceTextRevision;
@@ -230,7 +234,7 @@ internal sealed partial class InspectorView
         SetEntry(sourceText, "WebInspectorSourceText", "Read-only source");
         sourceText.FontFamily = ChromeFonts.Text;
         sourceText.FontSize = 12;
-        lineNumbers = new SourceLineNumbers(sourceText, ToggleSourceBreakpoint, EditSourceBreakpoint);
+        lineNumbers = new SourceLineNumbers(sourceText, ToggleSourceBreakpoint, EditSourceBreakpoint, ToggleSourceFold, SourceLineForDisplayLine);
         BuildDebugger(navigator);
         BuildConsoleMenu();
         AutomationProperties.SetAutomationId(lineNumbers, "WebInspectorSourceLineNumbers");
@@ -303,14 +307,22 @@ internal sealed partial class InspectorView
             if (sourceResponseCore != null) sourceResponseCore.WebResourceResponseReceived -= OnSourceResponse;
             sourceResponseCore = next;
             if (next != null) next.WebResourceResponseReceived += OnSourceResponse;
-            else largeScripts.Clear();
+            // WPF can hide Sources briefly while rebuilding its dock. Keep
+            // this document's responses until navigation or inspector close.
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
     }
 
+    private void CloseSourceResponses()
+    {
+        sourceMapScan?.Cancel();
+        ClearLargeScripts();
+        MonitorSourceResponses();
+    }
+
     private void OnSourceResponse(object? sender, CoreWebView2WebResourceResponseReceivedEventArgs args)
     {
-        if (dead || !Target.CanUseInspector || largeScripts.Count >= 2) return;
+        if (dead || !Target.CanUseInspector) return;
         try
         {
             var response = args.Response;
@@ -321,16 +333,34 @@ internal sealed partial class InspectorView
             var type = headers.GetHeader("Content-Type");
             if (!type.Contains("javascript", StringComparison.OrdinalIgnoreCase) && !type.StartsWith("text/css", StringComparison.OrdinalIgnoreCase)) return;
             var address = args.Request.Uri;
-            if (address.Length > 8192 || largeScripts.ContainsKey(address)) return;
-            largeScripts.Add(address, BufferScript(response));
+            if (address.Length > 8192) return;
+            if (largeScripts.ContainsKey(address)) return;
+            if (largeScripts.Count >= 2)
+            {
+                var ready = largeScripts.FirstOrDefault(script => script.Value.IsCompleted);
+                if (ready.Key is null) return;
+                largeScripts.Remove(ready.Key);
+            }
+            // Start reading while WebView still owns the response stream.
+            largeScriptBuffers ??= new();
+            largeScripts.Add(address, BufferScript(response, largeScriptBuffers.Token));
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
     }
 
-    private static async Task<Memory<byte>> BufferScript(CoreWebView2WebResourceResponseView response)
+    private void ClearLargeScripts()
+    {
+        largeScriptBuffers?.Cancel();
+        largeScriptBuffers?.Dispose();
+        largeScriptBuffers = null;
+        largeScripts.Clear();
+    }
+
+    private static async Task<Memory<byte>> BufferScript(CoreWebView2WebResourceResponseView response, CancellationToken token)
     {
         try
         {
+            token.ThrowIfCancellationRequested();
             var stream = await response.GetContentAsync();
             if (stream == null) return default;
             return await Task.Run(() =>
@@ -340,12 +370,12 @@ internal sealed partial class InspectorView
                 {
                     var block = new byte[65536];
                     int count;
-                    while ((count = stream.Read(block)) > 0)
+                    while (!token.IsCancellationRequested && (count = stream.Read(block)) > 0)
                     {
                         if (buffer.Length + count > DeveloperSourcesGrouping.MapByteLimit) return default(Memory<byte>);
                         buffer.Write(block, 0, count);
                     }
-                    return buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
+                    return token.IsCancellationRequested ? default : buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
                 }
             });
         }
@@ -370,7 +400,7 @@ internal sealed partial class InspectorView
         sourceMapScan?.Cancel();
         requestedMap = null;
         SourceMapTransport = null;
-        largeScripts.Clear();
+        ClearLargeScripts();
         scannedScripts.Clear();
         scriptReads = new();
         sourceLinks.Clear();
@@ -727,7 +757,13 @@ internal sealed partial class InspectorView
                 tab.Pretty = false;
             }
         }
-        sourceText.Text = formattedSource?.Text ?? loaded.Text;
+        originalSourceText = loaded.Text;
+        foldedSourceLines.Clear();
+        var editorText = formattedSource?.Text ?? loaded.Text;
+        sourceProjection = DeveloperSourcesFoldProjection.Create(editorText, file.Language, foldedSourceLines);
+        sourceText.Text = sourceProjection.Text;
+        lineNumbers.SetFoldLines(inspectorOwner.Prefs.InspectorFoldQuickSource
+            ? sourceProjection.Folds.Select(item => SourceLineForFormattedOffset(item.Start)) : []);
         tab.Truncated = loaded.Truncated;
         UpdateFormatButton();
         UpdateSourceMarkers();
@@ -741,16 +777,15 @@ internal sealed partial class InspectorView
         }
         if (search == sourceSearchRevision && offset >= 0 && offset + length <= loaded.Text.Length)
         {
-            var start = formattedSource?.ToFormatted(offset) ?? offset;
-            var end = formattedSource?.ToFormatted(offset + length) ?? offset + length;
-            RevealSourceMatch(start, end - start);
+            RevealSourceMatch(offset, length);
         }
         else if (sourceSearchAll.IsChecked != true && sourceQuery.Text.Length != 0)
             FindInOpenSource(previous: false, fromStart: true);
         else
         {
-            var start = Math.Min(tab.Start, sourceText.Text.Length);
-            sourceText.Select(start, Math.Min(tab.Length, sourceText.Text.Length - start));
+            var start = DisplayOffset(Math.Min(tab.Start, originalSourceText.Length));
+            var end = DisplayOffset(Math.Min(tab.Start + tab.Length, originalSourceText.Length));
+            sourceText.Select(start, Math.Max(0, Math.Min(end, sourceText.Text.Length) - start));
             sourceText.ScrollToHorizontalOffset(tab.X);
             sourceText.ScrollToVerticalOffset(tab.Y);
         }
@@ -1019,7 +1054,7 @@ internal sealed partial class InspectorView
     private void FindInOpenSource(bool previous, bool fromStart)
     {
         var query = sourceQuery.Text;
-        var text = sourceText.Text;
+        var text = originalSourceText;
         if (query.Length == 0)
         {
             SetSourceSearchStatus("");
@@ -1040,8 +1075,8 @@ internal sealed partial class InspectorView
             return;
         }
         var index = fromStart ? 0 : previous
-            ? matches.FindLastIndex(hit => hit.Offset < sourceText.SelectionStart)
-            : matches.FindIndex(hit => hit.Offset > sourceText.SelectionStart);
+            ? matches.FindLastIndex(hit => hit.Offset < CurrentSourceOffset())
+            : matches.FindIndex(hit => hit.Offset > CurrentSourceOffset());
         if (index < 0) index = previous ? matches.Count - 1 : 0;
         RevealSourceMatch(matches[index].Offset, matches[index].Length);
         SetSourceSearchStatus($"{index + 1} of {matches.Count} matches");
@@ -1110,14 +1145,87 @@ internal sealed partial class InspectorView
 
     private void RevealSourceMatch(int offset, int length)
     {
-        sourceText.Select(offset, length);
-        var line = sourceText.GetLineIndexFromCharacterIndex(offset);
+        var formattedOffset = formattedSource?.ToFormatted(offset) ?? offset;
+        var opening = sourceProjection.Folds.Where(fold => foldedSourceLines.Contains(fold.StartLine) &&
+            fold.Start < formattedOffset && formattedOffset < fold.LineEnd).Select(fold => fold.StartLine).ToArray();
+        if (opening.Length != 0 && selectedSource is { } file)
+        {
+            foldedSourceLines.ExceptWith(opening);
+            sourceProjection = DeveloperSourcesFoldProjection.Create(formattedSource?.Text ?? originalSourceText,
+                file.Language, foldedSourceLines);
+            sourceText.Text = sourceProjection.Text;
+            lineNumbers.SetFoldLines(inspectorOwner.Prefs.InspectorFoldQuickSource
+                ? sourceProjection.Folds.Select(item => SourceLineForFormattedOffset(item.Start)) : []);
+        }
+        var displayStart = DisplayOffset(offset);
+        var displayEnd = DisplayOffset(Math.Min(originalSourceText.Length, offset + length));
+        sourceText.Select(displayStart, Math.Max(0, displayEnd - displayStart));
+        var line = sourceText.GetLineIndexFromCharacterIndex(displayStart);
         if (line >= 0) sourceText.ScrollToLine(line);
-        var caret = sourceText.GetRectFromCharacterIndex(offset);
+        var caret = sourceText.GetRectFromCharacterIndex(displayStart);
         if (caret.IsEmpty || sourceText.ViewportWidth <= 0) return;
         if (caret.X < 0) sourceText.ScrollToHorizontalOffset(Math.Max(0, sourceText.HorizontalOffset + caret.X - 12));
         else if (caret.X > sourceText.ViewportWidth)
             sourceText.ScrollToHorizontalOffset(sourceText.HorizontalOffset + caret.X - sourceText.ViewportWidth + 24);
+    }
+
+    private int CurrentSourceOffset() => OriginalOffset(sourceText.SelectionStart);
+    private int SourceLineForFormattedOffset(int offset)
+    {
+        var original = formattedSource?.ToOriginal(offset) ?? offset;
+        return 1 + originalSourceText[..Math.Clamp(original, 0, originalSourceText.Length)].Count(character => character == '\n');
+    }
+    private int SourceLineForDisplayLine(int line)
+    {
+        var index = TrySourceLineIndex(sourceText, line - 1);
+        return SourceLineForFormattedOffset(sourceProjection.ToSource(Math.Max(0, index)));
+    }
+
+    internal static int TrySourceLineIndex(TextBox editor, int line)
+    {
+        if (line < 0 || line >= editor.LineCount) return -1;
+        // The text view can be remeasured while reporting the first line.
+        try { return editor.GetCharacterIndexFromLineIndex(line); }
+        catch (ArgumentOutOfRangeException) { return -1; }
+    }
+    private int DisplayOffset(int sourceOffset)
+    {
+        var formatted = formattedSource?.ToFormatted(sourceOffset) ?? sourceOffset;
+        return sourceProjection.ToDisplay(formatted);
+    }
+    private int OriginalOffset(int displayOffset)
+    {
+        var formatted = sourceProjection.ToSource(displayOffset);
+        return formattedSource?.ToOriginal(formatted) ?? formatted;
+    }
+
+    private void ToggleSourceFold(int line)
+    {
+        if (!inspectorOwner.Prefs.InspectorFoldQuickSource || selectedSource is not { } file) return;
+        var projectionText = formattedSource?.Text ?? originalSourceText;
+        var fold = sourceProjection.Folds.FirstOrDefault(item => SourceLineForFormattedOffset(item.Start) == line);
+        if (fold is null) return;
+        if (!foldedSourceLines.Add(fold.StartLine)) foldedSourceLines.Remove(fold.StartLine);
+        var offset = CurrentSourceOffset();
+        sourceProjection = DeveloperSourcesFoldProjection.Create(projectionText, file.Language, foldedSourceLines);
+        sourceText.Text = sourceProjection.Text;
+        lineNumbers.SetFoldLines(inspectorOwner.Prefs.InspectorFoldQuickSource
+            ? sourceProjection.Folds.Select(item => SourceLineForFormattedOffset(item.Start)) : []);
+        RevealSourceMatch(offset, 0);
+        lineNumbers.InvalidateVisual();
+    }
+
+    private void RefreshSourceFoldingPreference()
+    {
+        if (selectedSource is not { } file || originalSourceText.Length == 0) return;
+        var offset = CurrentSourceOffset();
+        if (!inspectorOwner.Prefs.InspectorFoldQuickSource) foldedSourceLines.Clear();
+        sourceProjection = DeveloperSourcesFoldProjection.Create(formattedSource?.Text ?? originalSourceText,
+            file.Language, foldedSourceLines);
+        sourceText.Text = sourceProjection.Text;
+        lineNumbers.SetFoldLines(inspectorOwner.Prefs.InspectorFoldQuickSource
+            ? sourceProjection.Folds.Select(item => SourceLineForFormattedOffset(item.Start)) : []);
+        RevealSourceMatch(offset, 0);
     }
 
     private void SetSourceSearchStatus(string text)
@@ -1269,15 +1377,20 @@ internal sealed class SourceLineNumbers : FrameworkElement
     private readonly TextBox editor;
     private readonly Action<int> toggle;
     private readonly Action<int> edit;
+    private readonly Action<int> fold;
+    private readonly Func<int, int> sourceLine;
+    private HashSet<int> foldLines = [];
     private Dictionary<int, string> breakpoints = [];
     private int? executionLine;
     private int lineCount;
 
-    internal SourceLineNumbers(TextBox editor, Action<int> toggle, Action<int> edit)
+    internal SourceLineNumbers(TextBox editor, Action<int> toggle, Action<int> edit, Action<int> fold, Func<int, int> sourceLine)
     {
         this.editor = editor;
         this.toggle = toggle;
         this.edit = edit;
+        this.fold = fold;
+        this.sourceLine = sourceLine;
         Cursor = Cursors.Hand;
         ToolTip = "Click to toggle a breakpoint. Right-click to edit its condition.";
         ClipToBounds = true;
@@ -1312,8 +1425,20 @@ internal sealed class SourceLineNumbers : FrameworkElement
         if (caret.IsEmpty || y < caret.Top || y > caret.Bottom) return;
         e.Handled = true;
         var line = editor.GetLineIndexFromCharacterIndex(index) + 1;
+        var originalLine = sourceLine(line);
+        if (e.ChangedButton == MouseButton.Left && e.GetPosition(this).X < 13 && foldLines.Contains(originalLine))
+        {
+            fold(originalLine);
+            return;
+        }
         if (e.ChangedButton == MouseButton.Right) edit(line);
         else toggle(line);
+    }
+
+    internal void SetFoldLines(IEnumerable<int> lines)
+    {
+        foldLines = lines.ToHashSet();
+        InvalidateVisual();
     }
 
     protected override void OnRender(DrawingContext drawing)
@@ -1330,14 +1455,27 @@ internal sealed class SourceLineNumbers : FrameworkElement
         var typeface = new Typeface(editor.FontFamily, editor.FontStyle, editor.FontWeight, editor.FontStretch);
         for (var line = first; line <= last; line++)
         {
-            if (line >= editor.LineCount) break;
-            var index = editor.GetCharacterIndexFromLineIndex(line);
-            if (index < 0) continue;
+            var index = InspectorView.TrySourceLineIndex(editor, line);
+            if (index < 0) break;
             var caret = editor.GetRectFromCharacterIndex(index);
             if (caret.IsEmpty) continue;
-            if (line + 1 == executionLine)
+            var originalLine = sourceLine(line + 1);
+            if (foldLines.Contains(originalLine))
+            {
+                var middle = caret.Y + caret.Height / 2;
+                var marker = new StreamGeometry();
+                using (var context = marker.Open())
+                {
+                    context.BeginFigure(new Point(3, middle - 4), true, true);
+                    context.LineTo(new Point(9, middle), true, false);
+                    context.LineTo(new Point(3, middle + 4), true, false);
+                }
+                marker.Freeze();
+                drawing.DrawGeometry(brush, null, marker);
+            }
+            if (originalLine == executionLine)
                 drawing.DrawRectangle(SystemColors.HighlightBrush, null, new Rect(11, caret.Y, Math.Max(0, ActualWidth - 11), caret.Height));
-            if (breakpoints.TryGetValue(line + 1, out var condition))
+            if (breakpoints.TryGetValue(originalLine, out var condition))
             {
                 var middle = caret.Y + caret.Height / 2;
                 if (condition.Length > 0)
@@ -1346,8 +1484,8 @@ internal sealed class SourceLineNumbers : FrameworkElement
                 else
                     drawing.DrawEllipse(SystemParameters.HighContrast ? brush : Brushes.IndianRed, null, new Point(6, middle), 4, 4);
             }
-            var number = new FormattedText((line + 1).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight, typeface, editor.FontSize, line + 1 == executionLine ? SystemColors.HighlightTextBrush : brush, dpi);
+            var number = new FormattedText(originalLine.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight, typeface, editor.FontSize, originalLine == executionLine ? SystemColors.HighlightTextBrush : brush, dpi);
             drawing.DrawText(number, new Point(ActualWidth - number.Width - 5, caret.Y));
         }
     }

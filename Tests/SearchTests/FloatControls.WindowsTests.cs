@@ -1,6 +1,9 @@
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
+using System.Text.Json;
 using System.Windows.Interop;
+using System.Text;
+using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
@@ -8,6 +11,171 @@ internal static partial class SmokeTest
 {
     [DllImport("user32.dll", EntryPoint = "SendMessageW", ExactSpelling = true)]
     private static extern nint SendFloatWheel(nint window, int message, nint delta, nint point);
+
+    private static async Task ExerciseMeetMiniWindow(App app, string origin, CancellationToken token)
+    {
+        const string meeting = "https://meet.google.com";
+        const string path = "/mini-window-fixture";
+        Check(app.IsTest && new Uri(origin).IsLoopback, "Meeting tests require an isolated profile.");
+        var prefs = app.Prefs;
+        var saved = (prefs.FloatsOnLeave, prefs.FloatsAway, prefs.MeetPiP);
+        var window = app.OpenWindow(new WindowSession(), show: false);
+        window.ShowActivated = window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
+        try
+        {
+            prefs.FloatsOnLeave = prefs.FloatsAway = prefs.MeetPiP = false;
+            var tab = window.OpenTab(origin + "/meet-start");
+            var page = window.GetPage(tab);
+            await WaitFor(page, "/meet-start", token);
+            var core = page.Core!;
+            ServeFloatingFixture(core, meeting, """
+                <!doctype html>
+                <div data-participant-id="fixture"></div>
+                <button id="mute" style="position:fixed;top:8px;left:8px" onclick="this.textContent='Unmute'">Mute</button>
+                <video id="call" autoplay muted></video>
+                <script>
+                  const canvas = document.createElement('canvas');
+                  canvas.getContext('2d').fillRect(0, 0, 32, 32);
+                  call.srcObject = canvas.captureStream(10);
+                </script>
+                """);
+            page.Navigate(new Uri(meeting + path));
+            await WaitFor(page, path, token);
+            await WaitForDocumentCheck(page, "document.querySelector('#call')?.srcObject?.active === true",
+                "The local meeting has an active synthetic stream.", token);
+
+            var other = window.OpenTab(origin + "/meet-other");
+            await Idle(window, token);
+            Check(window.FloatingVideoWindow == null && !page.InPicture,
+                "Leaving the meeting does not open a window while Meet mini-window behavior is disabled.");
+            prefs.MeetPiP = true;
+            window.Select(tab);
+            await Idle(window, token);
+            window.Select(other);
+            var panel = await Poll(() => window.FloatingVideoWindow as FloatingVideo, token,
+                "Leaving the supported meeting opens its mini window.");
+            Check(panel.Title == "Search — Google Meet" && page.InPicture &&
+                VisualChildren(panel).OfType<Microsoft.Web.WebView2.Wpf.WebView2CompositionControl>()
+                    .SingleOrDefault() == page.FindView && page.FindView.IsHitTestVisible,
+                "The top-level meeting keeps its original interactive WebView2 in the mini window.");
+            foreach (var type in new[] { "mousePressed", "mouseReleased" })
+                await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                    JsonSerializer.Serialize(new { type, x = 20, y = 16, button = "left", clickCount = 1 })).WaitAsync(token);
+            await WaitForDocumentCheck(page, "document.querySelector('#mute').textContent === 'Unmute'",
+                "The mini window keeps the meeting controls usable.", token);
+            window.Select(tab);
+            await Idle(window, token);
+            Check(window.FloatingVideoWindow == null && !page.InPicture && page.Core == core,
+                "Returning to the call closes the mini window and preserves the same page.");
+            Check(await page.Execute("call.srcObject.active && document.querySelector('#mute').textContent === 'Unmute'") == "true",
+                "Returning to the call keeps the existing stream and controls.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            (prefs.FloatsOnLeave, prefs.FloatsAway, prefs.MeetPiP) = saved;
+        }
+    }
+
+    private static void ServeFloatingFixture(CoreWebView2 core, string origin, string html)
+    {
+        core.AddWebResourceRequestedFilter(origin + "/*", CoreWebView2WebResourceContext.All,
+            CoreWebView2WebResourceRequestSourceKinds.All);
+        var bytes = Encoding.UTF8.GetBytes(html);
+        core.WebResourceRequested += (_, args) =>
+        {
+            if (!args.Request.Uri.StartsWith(origin + "/", StringComparison.Ordinal)) return;
+            args.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false),
+                200, "OK", "Content-Type: text/html; charset=utf-8");
+        };
+    }
+
+    private static async Task ExerciseYouTubeFloatingSetting(App app, string origin, CancellationToken token)
+    {
+        const string youtube = "https://www.youtube.com";
+        const string setting = "Show YouTube\u2019s Skip Ad in floating video";
+        Check(app.IsTest && new Uri(origin).IsLoopback, "Use only an isolated profile and the local skip-button fixture.");
+        var prefs = app.Prefs;
+        var saved = (prefs.Shield, prefs.FloatStyle, prefs.FloatYouTubeSkipAd);
+        var window = app.OpenWindow(new WindowSession(), show: false);
+        window.ShowActivated = window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
+        try
+        {
+            prefs.Shield = prefs.FloatYouTubeSkipAd = false;
+            prefs.FloatStyle = FloatStyle.Search;
+            var tab = window.OpenTab(origin + "/youtube-skip-start");
+            var page = window.GetPage(tab);
+            await WaitFor(page, "/youtube-skip-start", token);
+            ServeFloatingFixture(page.Core!, youtube, "<!doctype html><body>");
+            page.Navigate(new Uri(youtube + "/skip-button-fixture"));
+            await WaitFor(page, "/skip-button-fixture", token);
+            Check(await page.Execute(LocalMovie) == "true", "The local fixture creates a silent movie.");
+            await page.Execute("""
+                const player = document.createElement('div');
+                player.className = 'html5-video-player ad-showing';
+                document.body.prepend(player);
+                player.append(testMovie);
+                const button = document.createElement('button');
+                button.textContent = 'Skip';
+                button.className = 'ytp-skip-ad-button';
+                button.accessKey = 'x';
+                window.skipCount = 0;
+                button.onclick = event => {
+                  if (!event.isTrusted) return;
+                  window.skipCount++;
+                  player.classList.remove('ad-showing');
+                };
+                player.append(button);
+                """);
+            await WaitForDocumentCheck(page, "!testMovie.paused && testMovie.readyState >= 2",
+                "The synthetic player started.", token);
+            var about = app.OpenWindow(new WindowSession(), show: false);
+            about.ShowActivated = about.ShowInTaskbar = false;
+            about.WindowStartupLocation = WindowStartupLocation.Manual;
+            about.Left = about.Top = -30000;
+            about.Show();
+            try
+            {
+                about.ShowSettingsCategory("Browsing");
+                await Idle(about, token);
+                Check(await page.PictureInPicture().WaitAsync(token), "The local player opens in the Search floating window.");
+                var panel = (FloatingVideo)window.FloatingVideoWindow!;
+                var skip = VisualChildren(panel).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Skip Ad");
+                Check(skip.Visibility == Visibility.Collapsed, "The floating window omits Skip Ad while the setting is off.");
+                var toggle = VisualChildren(about).OfType<CheckBox>().Single(box => AutomationProperties.GetName(box) == setting);
+                toggle.IsChecked = true;
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(prefs.FloatYouTubeSkipAd, "The Browsing switch updates the Skip Ad preference.");
+                await WaitForSkip(Visibility.Visible, "The switch shows Skip Ad in an already-open floating video.");
+                skip.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitForDocumentCheck(page, "window.skipCount === 1 && document.querySelector('.ytp-skip-ad-button').accessKey === 'x'",
+                    "Skip Ad activates the supported page control and restores its previous access key.", token);
+                await WaitForSkip(Visibility.Collapsed, "The skip control disappears when the page no longer offers it.");
+
+                async Task WaitForSkip(Visibility expected, string message)
+                {
+                    for (var attempt = 0; attempt < 120; attempt++)
+                    {
+                        if (skip.Visibility == expected) return;
+                        await Task.Delay(25, token);
+                    }
+                    throw new InvalidOperationException(message);
+                }
+            }
+            finally { about.CloseRequested(); }
+        }
+        finally
+        {
+            window.CloseRequested();
+            (prefs.Shield, prefs.FloatStyle, prefs.FloatYouTubeSkipAd) = saved;
+        }
+    }
 
     private static async Task ExerciseFloatControls(App app, string origin, CancellationToken token)
     {

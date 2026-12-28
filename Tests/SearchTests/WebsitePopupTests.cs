@@ -74,6 +74,8 @@ internal static partial class SmokeTest
                 !app.SavedWindows().SelectMany(w => w.Spaces).SelectMany(s => s.Tabs).Any(tab => tab.Url.EndsWith("/popup-live")),
                 "A website window inherits its opener's profile and is excluded from session capture.");
             Check(await child.Execute("window.opener !== null") == "true", "A permitted WebView2 child keeps its script opener.");
+            Check(child.TakeDownloadPermission(origin + "/ordinary-download.txt") == DownloadPermission.Blocked,
+                "A permitted popup still has no permission to save a file without an interaction in that window.");
 
             foreach (var kind in new[] { Kind.Geolocation, Kind.Notifications })
             {

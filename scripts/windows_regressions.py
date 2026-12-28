@@ -14,12 +14,14 @@ from swift_transpile import read_blobs, swift_files
 from windows_parity import BASELINE, ROOT
 
 
-# A class must translate without diagnostics. A platform-specific test can be
-# excluded by name only when another Windows test supplies that piece.
+# A class must translate without diagnostics. Exclude native macOS behavior
+# and cases covered by a Windows-specific test.
 BINDINGS = {
     "Tests/SearchTests/AddressCommandTests.swift": ("FuzzyTests", set()),
     "Tests/SearchTests/FoldFlingTests.swift": ("FoldFlingTests", {"testAgainstTheScreenEdge"}),
-    "Tests/SearchTests/FoldDwellTests.swift": ("FoldDwellTests", {"testAScreenBesideKeepsTheBand"}),
+    "Tests/SearchTests/FoldDwellTests.swift": ("FoldDwellTests", {
+        "testAScreenBesideKeepsTheBand", "testOnlyTheFrontFullScreenStripCanComeFromBehindTheMenuBar",
+    }),
     "Tests/SearchTests/SnappySpacesTests.swift": ("SnappySpacesTests", {"testOffByDefaultAndFindableInMotionSettings"}),
     "Tests/SearchTests/FoldStaysPutTests.swift": ("FoldStaysPutTests", {"testTheSwitchIsInSettings"}),
     "Tests/SearchTests/WindowFieldColumnTests.swift": ("WindowFieldColumnTests", set()),
@@ -785,11 +787,17 @@ class WindowsTests(Converter):
                     return f"WebPanelSites.Name({self.expression(raw[1], context)}, {self.expression(raw[0], context)})"
                 if name.endswith(".hasSuffix") and labels == [None]:
                     return self.expression(require(target, "target"), context) + f".EndsWith({self.expression(raw[0], context)}, StringComparison.Ordinal)"
-            if context.type_name == "SleepPaceTests":
+            if context.type_name in {"SleepPaceTests", "WindowFieldColumnTests"}:
                 if name == "zip" and labels == [None, None]:
                     return f"{self.expression(raw[0], context)}.Zip({self.expression(raw[1], context)})"
-                if name == "paces.dropFirst" and not raw:
-                    return "paces.Skip(1)"
+                if name in {"paces.dropFirst", "widths.dropFirst"} and not raw:
+                    return self.expression(require(target, "target"), context) + ".Skip(1)"
+            if context.type_name == "WindowFieldColumnTests":
+                if name == "Omnibox.columnInset" and labels[:2] == ["window", "column"]:
+                    return "Omnibox.ColumnInset(" + ", ".join(self.expression(value, context) for value in raw) + ")"
+                if name == "stride" and labels == ["from", "through", "by"] and text(raw[2]) == "1":
+                    start, end = (self.expression(value, context) for value in raw[:2])
+                    return f"Enumerable.Range((int)({start}), Math.Max(0, (int)({end}) - (int)({start}) + 1))"
             if context.type_name == "DownloadFlightTests":
                 if name == "store.bool" and labels == ["forKey"] and text(raw[0]) == '"motion.downloads"':
                     return "new Preferences().AnimatesDownloads"

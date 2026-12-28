@@ -7,6 +7,7 @@ public sealed partial class Preferences
 {
     [JsonPropertyName("address.panelBeside")] public bool PanelBeside { get; set; }
     [JsonPropertyName("address.panelToolbar")] public bool PanelToolbar { get; set; }
+    [JsonPropertyName("panel.keeps")] public bool KeepClosedWebPanel { get; set; }
     [JsonPropertyName("sidepanel.width")] public double SidePanelWidth { get; set; } = WebPanelSites.DefaultWidth;
 }
 

@@ -11,6 +11,7 @@ namespace Search.Windows;
 internal sealed partial class BrowserWindow
 {
     private WebsitePanel? websitePanel;
+    private WebsitePanel? keptWebsitePanel;
 
     private bool CanUseWebPanel => !closed && !Transient && !PrivateWindow && !little && Active is { Private: false };
 
@@ -23,13 +24,30 @@ internal sealed partial class BrowserWindow
             ShowWebPanel(address);
     }
 
-    internal bool CloseWebPanel()
+    internal bool CloseWebPanel(bool keep = true)
     {
         if (websitePanel is not { } panel) return false;
         websitePanel = null;
         if (panel.View.Parent is Panel parent) parent.Children.Remove(panel.View);
-        panel.Dispose();
+        if (keep && !closed && Prefs.KeepClosedWebPanel && panel.Store == CurrentSignInStore)
+        {
+            ForgetKeptWebPanel();
+            panel.SetPresented(false);
+            keptWebsitePanel = panel;
+            if (panel.Arrived is { } location)
+            {
+                Library.LastPanelSite = location.AbsoluteUri;
+                app.Dirty();
+            }
+        }
+        else panel.Dispose();
         return true;
+    }
+
+    private void ForgetKeptWebPanel()
+    {
+        keptWebsitePanel?.Dispose();
+        keptWebsitePanel = null;
     }
 
     internal IReadOnlyList<(string, Action?)> WebPanelCommands()
@@ -96,15 +114,20 @@ internal sealed partial class BrowserWindow
         ClosePeek();
         CloseDownloadsPopup();
         CloseExtensionPanel();
-        CloseWebPanel();
+        CloseWebPanel(keep: false);
         libraryPanel = null;
         accessory.Children.Clear();
         accessory.Width = 0;
-        var panel = websitePanel = new WebsitePanel(this, address, CurrentProfile);
+        var kept = keptWebsitePanel;
+        keptWebsitePanel = null;
+        var reuse = Prefs.KeepClosedWebPanel && kept != null && kept.Store == CurrentSignInStore &&
+            (WebPanelSites.SameSite(kept.Arrived, address) || WebPanelSites.SameSite(kept.First, address));
+        if (!reuse) kept?.Dispose();
+        var panel = websitePanel = reuse ? kept! : new WebsitePanel(this, address, CurrentProfile);
         Library.LastPanelSite = address.AbsoluteUri;
         app.Dirty();
         DrawChrome();
-        _ = panel.Start();
+        if (!reuse) _ = panel.Start();
     }
 
     internal Task UpdateWebPanelStyle(string? host) => websitePanel?.UpdateSiteStyle(host) ?? Task.CompletedTask;
@@ -112,10 +135,12 @@ internal sealed partial class BrowserWindow
 
     private void DockWebPanel(bool beforeToolbar)
     {
+        if (keptWebsitePanel is { } kept && (!Prefs.KeepClosedWebPanel || kept.Store != CurrentSignInStore))
+            ForgetKeptWebPanel();
         if (websitePanel is not { } panel) return;
         if (panel.Store != CurrentSignInStore || Transient || PrivateWindow)
         {
-            CloseWebPanel();
+            CloseWebPanel(keep: false);
             return;
         }
 
@@ -134,7 +159,7 @@ internal sealed partial class BrowserWindow
     private void OpenPanelLink(WebsitePanel panel, Uri address, bool promote = false)
     {
         if (panel != websitePanel || !CanUseWebPanel || panel.Store != CurrentSignInStore || fullScreenPage != null) return;
-        if (promote) CloseWebPanel();
+        if (promote) CloseWebPanel(keep: false);
         OpenTab(address.AbsoluteUri);
     }
 
@@ -381,7 +406,11 @@ internal sealed partial class BrowserWindow
                 };
                 core.WindowCloseRequested += (_, _) =>
                 {
-                    _ = owner.Dispatcher.BeginInvoke(() => { if (owner.websitePanel == this) owner.CloseWebPanel(); });
+                    _ = owner.Dispatcher.BeginInvoke(() =>
+                    {
+                        if (owner.websitePanel == this) owner.CloseWebPanel(keep: false);
+                        else if (owner.keptWebsitePanel == this) owner.ForgetKeptWebPanel();
+                    });
                 };
                 core.NavigationStarting += NavigationStarting;
                 core.ServerCertificateErrorDetected += (_, args) =>

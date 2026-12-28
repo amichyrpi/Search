@@ -24,12 +24,13 @@ internal static partial class SmokeTest
         const string secondFilled = "document.querySelector('#name').value === 'second-login' && " +
             "document.querySelector('#password').value === 'second-password' && window.inputEvents === 0";
         var saved = (app.Prefs.ProvePasswordFill, app.Prefs.PrivateTabsInSeparateWindow, app.Prefs.FillsPasswords);
+        var liveHello = Environment.GetEnvironmentVariable("SEARCH_SMOKE_LIVE_HELLO") == "1";
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 900, Height = 680, SpaceId = space.Id, Spaces = [space] }, show: false);
-        window.ShowActivated = false;
-        window.ShowInTaskbar = false;
-        window.WindowStartupLocation = WindowStartupLocation.Manual;
-        window.Left = window.Top = -30000;
+        window.ShowActivated = liveHello;
+        window.ShowInTaskbar = liveHello;
+        window.WindowStartupLocation = liveHello ? WindowStartupLocation.CenterScreen : WindowStartupLocation.Manual;
+        if (!liveHello) window.Left = window.Top = -30000;
         window.Show();
         var protection = new PasswordManagerProtection();
         var store = new WindowsSavedLoginStore(Path.Combine(app.DataPath, "fill-" + Guid.NewGuid().ToString("N")),
@@ -357,7 +358,19 @@ internal static partial class SmokeTest
         Task<bool> Verify()
         {
             prompts++;
-            return Task.FromResult(grant);
+            return grant && liveHello ? VerifyWithWindowsHello() : Task.FromResult(grant);
+        }
+
+        async Task<bool> VerifyWithWindowsHello()
+        {
+            var active = window.Active;
+            if (MessageBox.Show(window,
+                "This check fills a synthetic login on a local test page. Continue to Windows Hello?",
+                "Search Windows Hello verification", MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK)
+                return false;
+            await Idle(window, token);
+            return await PasswordProofWindows.Verify(window, origin, () => !window.IsClosed && window.Active == active)
+                .WaitAsync(token);
         }
 
         static SavedPasswordEntry SelectFirst(SavedLoginSite _, IReadOnlyList<SavedPasswordEntry> accounts) =>

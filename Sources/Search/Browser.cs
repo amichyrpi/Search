@@ -39,6 +39,8 @@ internal sealed partial class BrowserWindow : Window
     private readonly Dictionary<Guid, SitePreferences> privateSites = [];
     private readonly DispatcherTimer sleepTimer = new() { Interval = TimeSpan.FromMinutes(1) };
     private readonly DispatcherTimer behindTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly DispatcherTimer backgroundChromeTimer = new(DispatcherPriority.Background)
+        { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly List<Border> paneBorders = [];
     private readonly ConditionalWeakTable<Tab, WpfSettings> settingsViews = new();
     private WpfSettings? settings => Active is { } tab && Address.InternalRoot(tab.Url) == Address.Settings && settingsViews.TryGetValue(tab, out var view)
@@ -158,6 +160,16 @@ internal sealed partial class BrowserWindow : Window
         SetupSleep();
         SetupFloatingVideo();
         sleepTimer.Tick += async (_, _) => await SleepOldTabs();
+        backgroundChromeTimer.Tick += (_, _) =>
+        {
+            backgroundChromeTimer.Stop();
+            QueuePageChrome();
+        };
+        previewWarmup.Tick += (_, _) =>
+        {
+            previewWarmup.Stop();
+            _ = WarmSwitcherPreview();
+        };
         Loaded += (_, _) =>
         {
             Draw();
@@ -306,6 +318,8 @@ internal sealed partial class BrowserWindow : Window
     private void OnClosed(object? sender, EventArgs args)
     {
         closed = true;
+        backgroundChromeTimer.Stop();
+        previewWarmup.Stop();
         if (tabHistoryMenu != null) tabHistoryMenu.IsOpen = false;
         pendingWindowTitle?.Stop();
         System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage -= SettingsSwitcherMessage;
@@ -314,6 +328,7 @@ internal sealed partial class BrowserWindow : Window
         CloseWebInspector();
         TidyTitlesClose();
         CloseWebPanel();
+        ForgetKeptWebPanel();
         CloseSpacesSpread();
         EndSwitcher();
         ResetShortcutRows();
@@ -360,6 +375,7 @@ internal sealed partial class BrowserWindow : Window
         RefreshDeveloperLite();
         foreach (var target in web.Values) target.ApplyPreferences();
         websitePanel?.RefreshPasswordSaving();
+        keptWebsitePanel?.RefreshPasswordSaving();
         foreach (var document in documents.Values) document.UpdateAppearance();
         foreach (var target in peekStacks.Values.SelectMany(stack => stack)) target.ApplyPreferences();
         if (peek != null) DetachPeek();
@@ -751,9 +767,14 @@ internal sealed partial class BrowserWindow : Window
             app.VisitLibrary(space).Retitle(target.Tab.Url, title);
         if (space == browser.Space)
         {
-            QueuePageChrome();
+            if (target.Tab == Active || browser.Space.Panes.Contains(target.Tab.Id))
+            {
+                QueuePageChrome();
+                UpdateTitle();
+                if (target.Tab == Active && !target.Loading) ScheduleSwitcherPreview(target);
+            }
+            else if (!backgroundChromeTimer.IsEnabled) backgroundChromeTimer.Start();
             if (pendingSiteInformation == target.Tab) PresentSiteInformation(target);
-            UpdateTitle();
         }
         if (firstTitle || (!titleOnly && space == browser.Space)) app.Dirty();
         else if (titleOnly) app.QueueTwins();
@@ -940,12 +961,15 @@ internal sealed partial class BrowserWindow : Window
         foreach (var pane in paneBorders)
             if (pane.Tag is Guid previous && !browser.Space.Panes.Contains(previous))
             {
-                // Reuse a fresh hover preview instead of rendering the same surface twice.
-                var picture = web.GetValueOrDefault(previous)?.RememberPreview();
-                RememberSwitcherDeparture(previous, picture);
+                var previousPage = web.GetValueOrDefault(previous);
+                var cached = warmedPreview is { } ready && ready.Page == previousPage &&
+                    ready.Navigation == ready.Page.SleepDocument && ready.Address == ready.Page.Tab.Url ? ready.Image : null;
+                RememberSwitcherDeparture(previous, cached ?? previousPage?.PreviewImage, captureIfMissing: false);
+                if (warmedPreview?.Page == previousPage) warmedPreview = null;
             }
         DrawChrome();
         RenderPanes();
+        ScheduleSwitcherPreview(ActivePage);
         UpdateTitle();
         RefreshSpaceAnnouncement();
     }
@@ -954,7 +978,7 @@ internal sealed partial class BrowserWindow : Window
     {
         if (!IsLoaded)
             return;
-        if (TryReuseSingleWebPane())
+        if (TryReuseSinglePane())
         {
             RefreshSplitStage(syncPages: true);
             UpdatePaneOutlines();
@@ -1010,19 +1034,27 @@ internal sealed partial class BrowserWindow : Window
         stage.AllowDrop = true;
     }
 
-    private bool TryReuseSingleWebPane()
+    private bool TryReuseSinglePane()
     {
         if (fullScreenPage != null || peek != null || browser.Space.Panes.Count != 1 ||
-            Active is not { } next || !Uri.TryCreate(next.Url, UriKind.Absolute, out var address) ||
-            address.Scheme is not ("http" or "https") || !web.TryGetValue(next.Id, out var target) ||
+            Active is not { } next ||
             paneBorders.Count != 1 || stage.Children.Count != 1 || stage.Children[0] != paneBorders[0])
             return false;
         var pane = paneBorders[0];
-        if (pane.Tag is not Guid old || !web.TryGetValue(old, out var previous) || pane.Child != previous.View)
+        if (pane.Tag is not Guid old || pane.Child is not Grid { Tag: Button } &&
+            (!web.TryGetValue(old, out var previous) || pane.Child != previous.View))
             return false;
-        FinishStartup(target.View);
+        FrameworkElement content;
+        if (next.Url == Address.Blank && !web.ContainsKey(next.Id)) content = MakeHome(next);
+        else if (Uri.TryCreate(next.Url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https" &&
+            web.TryGetValue(next.Id, out var target))
+        {
+            FinishStartup(target.View);
+            content = target.View;
+        }
+        else return false;
         pane.Tag = next.Id;
-        if (pane.Child != target.View) pane.Child = target.View;
+        if (pane.Child != content) pane.Child = content;
         return true;
     }
 

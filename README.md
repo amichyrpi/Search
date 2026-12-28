@@ -1,6 +1,6 @@
 # Search for Windows
 
-A small, fast, quiet web browser for Windows. This fork brings [Office Commun](https://officecommun.com)’s Search 1.0.30 to Windows with C# and WebView2.
+A small, fast, quiet web browser for Windows. This is the Windows port of [Office Commun](https://officecommun.com)’s Search, built with C# and WebView2.
 
 ![Search for Windows with a left sidebar and the original Office Commun homepage](.github/screenshot-windows.png)
 
@@ -129,7 +129,7 @@ dotnet run --project Sources/Search/Search.Windows.csproj -- --data-dir "$PWD\bu
 
 The second command opens a separate development profile. Omit the `--data-dir` argument to use the usual Search data folder.
 
-Run `.\build-windows.ps1` to create `build\windows\SearchInstall.exe` for both processors. The build downloads a pinned Inno Setup compiler from NuGet. Successful pushes to `main` publish numbered beta prereleases. Other branches only build and test. To customize a beta’s release notes, add `Installer/v1.0.30-betaN.md` with a bold summary and sections for changes. Otherwise the workflow groups commit titles since the previous beta.
+Run `.\build-windows.ps1` to create `build\windows\SearchInstall.exe` for both processors. The build downloads a pinned Inno Setup compiler from NuGet. Successful pushes to `main` publish numbered beta prereleases. Other branches only build and test. To customize a beta’s release notes, add `Installer/v<version>-betaN.md` with a bold summary and sections for changes. Otherwise the workflow groups commit titles since the previous beta.
 
 For a local portable ZIP, choose the command for your processor.
 
@@ -157,7 +157,7 @@ Run the unit tests from PowerShell. Add `-Smoke` for the desktop tests, which op
 .\Tests\test-windows.ps1 -Smoke
 ```
 
-For a small navigation test, enable **Settings › About › Allow local test plans**. Choose **Review plan…**, review the steps and approve the run. Search uses a temporary WebView2 profile and two built-in pages. Here’s a plan you can save as `navigation.json`.
+For a small navigation test, enable **Settings › About › Allow local test plans**. Open a plan from **Review plan…** or launch `Search.exe --review-test-plan "W:\test-plans\navigation.json"` with the full path to a local JSON file. Review the steps in Search and approve the run. Search uses a temporary WebView2 profile and two built-in pages. Here’s a plan you can save as `navigation.json`.
 
 ```json
 {
