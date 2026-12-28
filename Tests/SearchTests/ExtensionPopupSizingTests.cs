@@ -209,7 +209,44 @@ internal static partial class SmokeTest
             await Until(() => library.ExtensionPages[id].Size is { Width: 326, Height: 176 },
                 "The translated script measures the popup's explicit dimensions.");
             Check(await core.ExecuteScriptAsync("chrome.runtime.id") == "\"" + id + "\"", "The popup is in its own extension context.");
+            if (Environment.GetEnvironmentVariable("SEARCH_CHECK_POPUP_MONITORS") == "1")
+                await CheckPopupMonitors();
             await CheckExtensionPorts(core, token);
+
+            async Task CheckPopupMonitors()
+            {
+                var screens = System.Windows.Forms.Screen.AllScreens;
+                Check(screens.Length > 1, "The monitor transfer check requires two displays.");
+                var original = (window.Left, window.Top, window.Width, window.Height);
+                var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+                try
+                {
+                    foreach (var screen in screens)
+                    {
+                        var room = screen.WorkingArea;
+                        // Move only the disposable fixture, leaving activation and z-order alone.
+                        Check(PositionPopupFixture(handle, 0, room.Left + 20, room.Top + 20,
+                            Math.Min(960, room.Width - 40), Math.Min(720, room.Height - 40), 0x14),
+                            "Move extension fixture to its test display.");
+                        await Idle(window, token);
+                        var pin = window.ExtensionAnchor(id)!;
+                        var view = window.OpenExtensionPopup!.Control;
+                        await Until(() => view.IsLoaded && view.ActualWidth >= 326 && view.ActualHeight >= 176,
+                            $"The measured extension size must reach the compositor on {screen.DeviceName}.");
+                        var start = view.PointToScreen(new Point());
+                        var end = view.PointToScreen(new Point(view.ActualWidth, view.ActualHeight));
+                        var button = pin.PointToScreen(new Point(pin.ActualWidth / 2, pin.ActualHeight / 2));
+                        Check(room.Contains((int)button.X, (int)button.Y) && start.X >= room.Left && end.X <= room.Right &&
+                            start.Y >= room.Top && end.Y <= room.Bottom && view.ActualWidth >= 326 && view.ActualHeight >= 176 &&
+                            view.CoreWebView2 == core, $"The same extension popup fits the anchor monitor {screen.DeviceName}. Work={room} pin={button} from={start} to={end} size={view.RenderSize} core={view.CoreWebView2 == core}");
+                    }
+                }
+                finally
+                {
+                    (window.Left, window.Top, window.Width, window.Height) = original;
+                    await Idle(window, token);
+                }
+            }
             await CheckNativePermission(core, "required", token);
             await core.ExecuteScriptAsync("document.documentElement.style.width='460px'");
             await Until(() => library.ExtensionPages[id].Size?.Width == 460, "The popup reacts to content growth.");
@@ -669,6 +706,9 @@ internal static partial class SmokeTest
         static Button ButtonIn(BrowserWindow owner, string title) => VisualChildren(owner).OfType<Button>()
             .Single(button => button.IsVisible && AutomationProperties.GetName(button) == title);
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowPos")]
+    private static extern bool PositionPopupFixture(nint window, nint after, int x, int y, int width, int height, uint flags);
 
     private static async Task CheckExtensionPorts(CoreWebView2 core, CancellationToken token)
     {

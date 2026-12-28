@@ -3202,11 +3202,11 @@
     ],
     "Sources/Search/PopoverSide.swift": [
       "Partial",
-      "ExtensionPopup.cs and ExtensionsUI.cs select the anchor monitor work area and turn side cards inward within 52 points of a corner. Windows uses arrowless overlay cards. Other popup types and physical multi-monitor placement remain open."
+      "ExtensionPopup.cs and ExtensionsUI.cs select the anchor monitor work area, follow window position independently of layout and turn side cards inward within 52 points of a corner. Windows uses arrowless overlay cards. Other popup types remain open."
     ],
     "Tests/SearchTests/PopoverSideTests.swift": [
       "Partial",
-      "ExtensionControlsTests.cs checks four corners, exact button-edge cutoff, a short work area and oversized cards. No physical two-monitor check."
+      "ExtensionControlsTests.cs checks four corners, exact button-edge cutoff, a short work area and oversized cards. ExtensionPopupSizingTests.cs moves a live extension popup across three displays including negative coordinates and verifies its bounds and WebView2 identity after measured layout. Native arrow behavior has no direct equivalent."
     ],
     "Tests/SearchTests/PaneLayersGeometryTests.swift": [
       "Verified",
@@ -3243,8 +3243,8 @@
       "Glass.WindowsTests.cs changes the live WebView canvas, Dusk treatment and split cards, checks full screen and confirms that the document survives."
     ],
     "window.glass.style": [
-      "Partial",
-      "Frosted and Liquid use separate acrylic tints and edge lighting with DWM desktop acrylic as fallback. Glass.WindowsTests.cs probes live desktop colours, sidebar and page pixels before and after maximizing. GlassSettings.WindowsTests.cs covers both choices and persistence. Windows composition differs from Apple refraction. Glass.WindowsTests.cs also measures Frosted and Liquid panel transmission, refraction and changing source colours. PanelGround.Windows.cs keeps text separate from the filtered backdrop on fields, switchers and login offers."
+      "Verified",
+      "GlassSettings.WindowsTests.cs selects Frosted and Liquid, checks visibility, live updates and persisted choice. Glass.WindowsTests.cs passed required desktop composition and live pixel sampling. Both transmit desktop colours at different measured blur strengths, keep the same contrast when partly off screen and restore the live page after maximize. This verifies the Windows style switch and its effects. Apple material rendering is not pixel-identical."
     ],
     "window.glass.clear": [
       "Verified",

@@ -558,8 +558,17 @@ internal sealed partial class BrowserWindow
         ShowCard(content, width: width);
         var card = (Border)overlay.Children[0];
         card.HorizontalAlignment = HorizontalAlignment.Left;
-        card.Unloaded += (_, _) => root.LayoutUpdated -= Place;
+        // Crossing a monitor boundary can change the usable area without
+        // invalidating layout, particularly at the same DPI.
+        void Detach(object? sender, EventArgs args)
+        {
+            root.LayoutUpdated -= Place;
+            LocationChanged -= Place;
+            card.Unloaded -= Detach;
+        }
+        card.Unloaded += Detach;
         root.LayoutUpdated += Place;
+        LocationChanged += Place;
         Place(null, EventArgs.Empty);
         return measured =>
         {
@@ -570,7 +579,7 @@ internal sealed partial class BrowserWindow
 
         void Place(object? sender, EventArgs args)
         {
-            if (card.Parent != overlay) { root.LayoutUpdated -= Place; return; }
+            if (card.Parent != overlay) { Detach(sender, args); return; }
             const double frame = 16;
             var room = new Rect(root.RenderSize);
             ExtensionCell? cell = null;
