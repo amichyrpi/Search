@@ -28,6 +28,20 @@ internal static partial class SmokeTest
         var confirmation = "";
         var export = Path.Combine(data, "synthetic-passwords.csv");
         TaskCompletionSource<bool>? pending = null;
+        // The narrow match mode is mandatory on Windows. Do not expand
+        // origin-scoped password choices to sibling subdomains.
+        var fixture = "match-" + Guid.NewGuid().ToString("N");
+        var admin = Site(fixture, "https://admin.vault-test.example");
+        var qa = Site(fixture, "https://admin-qa.vault-test.example");
+        var elsewhere = Site(fixture, "https://accounts.vault-test.example");
+        try
+        {
+            Check(store.Save(admin, new("ada", "admin-fixture")) == SavedPasswordWriteResult.Saved &&
+                store.Save(qa, new("ada", "qa-fixture")) == SavedPasswordWriteResult.Saved &&
+                store.List(admin).Single().Site == admin && store.List(qa).Single().Site == qa &&
+                store.List(elsewhere).Count == 0, "Sibling account names stay separate under exact host matching.");
+        }
+        finally { store.Clear(fixture); }
         var alpha = Site(profile, "https://alpha.example");
         var beta = Site(profile, "https://beta.example:444");
         var legacy = Site(profile, "https://legacy.example");

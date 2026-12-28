@@ -14,7 +14,8 @@ internal sealed partial class App
     internal async Task ReloadPageScripts()
     {
         await PageScriptsFolder.Reload(Prefs.UserScripts);
-        await Task.WhenAll(windows.SelectMany(window => window.CustomizablePages()).Select(page => page.UpdateUserScripts()));
+        await Task.WhenAll(windows.SelectMany(window => window.CustomizablePages()
+            .Select(page => page.UpdateUserScripts()).Append(window.UpdateWebPanelScripts())));
     }
 }
 
@@ -90,6 +91,11 @@ internal sealed partial class TabPage
             await core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
             pageInstrumentation = true;
         }
+        await RegisterIsolated(core, registrations, source, world);
+    }
+
+    internal static async Task RegisterIsolated(CoreWebView2 core, List<string> registrations, string source, string world)
+    {
         var options = JsonSerializer.Serialize(new { source, worldName = world });
         var reply = await core.CallDevToolsProtocolMethodAsync("Page.addScriptToEvaluateOnNewDocument", options);
         using var result = JsonDocument.Parse(reply);
@@ -131,7 +137,7 @@ internal sealed partial class TabPage
         catch (Exception error) when (IsRegistrationError(error)) { } // Child frame closed or changed renderer.
     }
 
-    private static async Task Unregister(CoreWebView2 core, List<string> registrations)
+    internal static async Task Unregister(CoreWebView2 core, List<string> registrations)
     {
         while (registrations.Count > 0)
         {

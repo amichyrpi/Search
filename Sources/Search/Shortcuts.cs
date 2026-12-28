@@ -987,6 +987,7 @@ internal sealed partial class BrowserWindow
         ]);
         var find = menu.Items.OfType<MenuItem>().First(item => item.Header as string == "Find on page");
         menu.Items.Insert(menu.Items.IndexOf(find) + 1, SpellingMenu());
+        menu.Items.Insert(menu.Items.IndexOf(find) + 2, SubstitutionsMenu());
         if (!PrivateWindow && !Transient && Active is not { Private: true })
         {
             var side = new MenuItem { Header = "Side Panel" };

@@ -300,6 +300,8 @@ internal sealed partial class BrowserWindow
 
     internal void PresentSpace(Workspace space, bool precise, bool animations)
     {
+        if (homeFade is { Arrival: { } pending } same && pending == space &&
+            same.Tab == browser.ArrivingTab(space) && animations && !Prefs.InstantMotion) return;
         var previewing = homeFade?.Arrival != null;
         RemoveHomeFade();
         if (previewing && space == browser.Space) return;
@@ -309,7 +311,7 @@ internal sealed partial class BrowserWindow
             app.GlobalField == null && !switchMode && !launching && findTerm == null &&
             (!EditingChrome || KeepsHomeKeys) && space != browser.Space && SpaceRows.Contains(space) &&
             CurrentProfile == App.ProfileName(space.Profile) && browser.Space.Panes.Count == 1 &&
-            space.Panes.Count == 1 && Active is { } current && space.Active is { } next &&
+            (space.Panes.Count == 1 || space.Tabs.Count == 0) && Active is { } current && browser.ArrivingTab(space) is { } next &&
             current.Private == next.Private)
         {
             if (!previewing && ActivePage != null && next.Url == Address.Blank && !HasLivePage(next))
@@ -383,7 +385,7 @@ internal sealed partial class BrowserWindow
     {
         if (homeFade is not { Arrival: { } target } fade) return;
         RemoveHomeFade();
-        if (closed || !IsActive || !SpaceRows.Contains(target) || target.Active != fade.Tab) return;
+        if (closed || !IsActive || !SpaceRows.Contains(target) || browser.ArrivingTab(target) != fade.Tab) return;
         ChangeSpace(target, fade.Precise);
     }
 

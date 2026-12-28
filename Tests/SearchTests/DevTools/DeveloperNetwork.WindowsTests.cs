@@ -53,11 +53,18 @@ internal static partial class SmokeTest
             Check(list.Items.Count == 0, "Requests made while recording was off stay out of the Network log.");
             query.Clear();
 
+            var screenshots = Element<CheckBox>(inspector, "WebInspectorNetworkScreenshots");
+            Check(screenshots.IsChecked == false, "Network screenshots are off by default.");
+            screenshots.IsChecked = true;
             await page.Execute("""
                 fetch('/developer-slow').then(response => response.text()); void 0;
                 """);
             query.Text = "is:running /developer-slow/";
             await Until(() => list.Items.Count == 1, "Network did not show the pending fetch.");
+            await Until(() => VisualChildren(inspector).OfType<StackPanel>().Any(panel =>
+                AutomationProperties.GetAutomationId(panel) == "WebInspectorNetworkFrames" && panel.Children.Count > 0),
+                "The pending fetch did not produce an inspected-tab screenshot.");
+            screenshots.IsChecked = false;
             query.Text = "/developer-slow/ -is:running";
             Check(list.Items.Count == 0, "A pending request is excluded by a negated running filter.");
             releaseSlow.SetResult();

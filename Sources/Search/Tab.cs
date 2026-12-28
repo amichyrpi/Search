@@ -251,6 +251,8 @@ internal sealed partial class TabPage : IDisposable
             core.FrameCreated += WatchDuskFrame;
             core.ContentLoading += (_, args) =>
             {
+                if (args.NavigationId == currentNavigationId && wakeCover != null)
+                    _ = UncoverAfterPaint(core, args.NavigationId);
                 if (args.NavigationId == currentNavigationId && args.NavigationId != readingNavigation)
                 {
                     // Each new document starts with the registered script. The previous
@@ -472,6 +474,7 @@ internal sealed partial class TabPage : IDisposable
         if (visible && !show) Tab.LeftScreen = DateTimeOffset.UtcNow;
         if (!visible && show) owner.ForgetSwitcherPreview(this);
         visible = show;
+        if (!show) Uncover();
         if (show) app.BackgroundLoads.Shown(this);
         // Selecting another tab before the first Loaded event can detach a
         // controller still waiting for its HWND. Keep it mounted, invisibly,
@@ -624,6 +627,9 @@ internal sealed partial class TabPage : IDisposable
         ResetAuthentication(!args.IsRedirected && (pending != null || args.IsUserInitiated ||
             args.NavigationKind == CoreWebView2NavigationKind.Reload));
         BeginLookup(url, args.IsRedirected);
+        initialGet = currentNavigationId == 0 && !args.IsRedirected && pending == url &&
+            issuedNavigation == 1 && args.NavigationKind == CoreWebView2NavigationKind.NewDocument ? url : null;
+        if (wakeCover != null && initialGet?.AbsoluteUri != Tab.Url) Uncover();
         pending = null;
         inputRevision++;
         StopWheelGlide();
@@ -663,6 +669,7 @@ internal sealed partial class TabPage : IDisposable
     private async void NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
     {
         if (disposed) return;
+        if (args.NavigationId == currentNavigationId) Uncover();
         var typedAddress = typedNavigation.Complete(args.NavigationId, DateTimeOffset.UtcNow);
         if (pinLinkNavigation?.Id == args.NavigationId) pinLinkNavigation = null;
         if (args.NavigationId == currentNavigationId)
@@ -1242,8 +1249,10 @@ internal sealed partial class TabPage : IDisposable
     private void Dispose(bool retainController)
     {
         if (disposed) return;
+        if (!retainController && !app.IsExiting && Core is { } retiring) ProcessHealth.Watch(retiring);
         app.BackgroundLoads.Finish(this);
         CancelLookupWait();
+        Uncover();
         CancelPageDialog();
         DismissLoginOffer();
         owner.ForgetFullScreen(this);

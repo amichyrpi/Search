@@ -40,6 +40,10 @@ internal sealed partial class InspectorView
     private Button? cssCapture;
     private ListBox? cssGroups, cssRows, cssNodes;
     private TextBlock? cssStatus;
+    private readonly TextBox cssProblem = new()
+    {
+        IsReadOnly = true, IsUndoEnabled = false, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed
+    };
     private CSSReport? cssReport;
     private string? cssHolder, cssGroup;
 
@@ -58,6 +62,10 @@ internal sealed partial class InspectorView
         bar.Children.Add(cssStatus);
         DockPanel.SetDock(bar, Dock.Top);
         panel.Children.Add(bar);
+        SetEntry(cssProblem, "OverviewProblem", "CSS overview problem");
+        Design.Use(cssProblem, Control.ForegroundProperty, "Muted");
+        DockPanel.SetDock(cssProblem, Dock.Top);
+        panel.Children.Add(cssProblem);
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         body.ColumnDefinitions.Add(new ColumnDefinition());
@@ -122,6 +130,8 @@ internal sealed partial class InspectorView
         if (cssGroup is { } group && inspectedCore is { } core) _ = ReleaseCSSGroup(core, group);
         cssHolder = cssGroup = null;
         cssReport = null;
+        cssProblem.Clear();
+        cssProblem.Visibility = Visibility.Collapsed;
         if (cssCapture == null) return;
         cssCapture.IsEnabled = true;
         cssStatus!.Text = "Capture the page’s CSS to see colors, fonts and contrast issues.";
@@ -172,7 +182,7 @@ internal sealed partial class InspectorView
         {
             if (cssGroup != objectGroup || !CurrentDocument(document)) return;
             ClearCSSOverview();
-            cssStatus.Text = "Couldn’t capture this page’s CSS. Try again after loading.";
+            ShowCSSProblem("Couldn’t capture this page’s CSS. Try again after loading.");
         }
         finally
         {
@@ -180,11 +190,18 @@ internal sealed partial class InspectorView
         }
     }
 
+    private void ShowCSSProblem(string message)
+    {
+        cssProblem.Text = message;
+        cssProblem.Visibility = Visibility.Visible;
+    }
+
     private async Task RevealCSSNode(int index)
     {
         if (dead || !Target.CanUseInspector || inspectedCore is not { } core ||
             cssHolder is not { } holder || cssGroup is not { } group) return;
         var document = Target.InspectorDocument;
+        cssProblem.Visibility = Visibility.Collapsed;
         bool Current() => cssGroup == group && CurrentDocument(document) && tool == InspectorTool.CSSOverview &&
             cssNodes?.SelectedItem is CSSElement selected && selected.Index == index;
         try
@@ -204,7 +221,7 @@ internal sealed partial class InspectorView
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error))
         {
-            if (Current()) cssStatus!.Text = "Element unavailable. Capture again to refresh.";
+            if (Current()) ShowCSSProblem("Element unavailable. Capture again to refresh.");
         }
     }
 }

@@ -167,12 +167,13 @@ internal sealed partial class InspectorView
         sourceText.FontSize = 12;
         lineNumbers = new SourceLineNumbers(sourceText, ToggleSourceBreakpoint, EditSourceBreakpoint);
         BuildDebugger(navigator);
+        BuildConsoleMenu();
         AutomationProperties.SetAutomationId(lineNumbers, "WebInspectorSourceLineNumbers");
         Design.Use(lineNumbers, TextElement.ForegroundProperty, "Ink");
         var code = new DockPanel();
         DockPanel.SetDock(lineNumbers, Dock.Left);
         code.Children.Add(lineNumbers);
-        code.Children.Add(sourceText);
+        code.Children.Add(WithSourceValues());
 
         var viewer = new DockPanel { Margin = new Thickness(4, 0, 0, 0) };
         BuildSourceTabs(viewer);
@@ -305,6 +306,8 @@ internal sealed partial class InspectorView
         authoredCharacters = 0;
         CloseConditionEditor();
         ResetSourceTabs();
+        functionScripts.Clear();
+        loggedFunctions.Clear();
         debugger.ResetDocument();
         ShowDebuggerState();
         if (selectedSource is { } file && sourceFrames.FirstOrDefault() is { } root)
@@ -1032,6 +1035,20 @@ internal sealed partial class InspectorView
         public override string ToString() => Count > 0 ? $"▶ {SourceName(File.Url)} ({Count})" :
             $"{SourceName(File.Url)}:{Line.Number}:{Line.Column}  {Line.Preview}";
     }
+}
+
+internal sealed class SourceOverlay : FrameworkElement
+{
+    private readonly Action<DrawingContext> render;
+
+    internal SourceOverlay(Action<DrawingContext> render)
+    {
+        this.render = render;
+        IsHitTestVisible = false;
+        ClipToBounds = true;
+    }
+
+    protected override void OnRender(DrawingContext drawing) => render(drawing);
 }
 
 internal sealed class SourceLineNumbers : FrameworkElement

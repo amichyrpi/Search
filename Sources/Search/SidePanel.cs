@@ -319,6 +319,33 @@ internal sealed partial class BrowserWindow
             if (!StillEnabled) { Close(); return; }
             await core.AddScriptToExecuteOnDocumentCreatedAsync(ObserveIcons(id));
             if (!StillEnabled) { Close(); return; }
+            core.ScreenCaptureStarting += (_, args) =>
+            {
+                args.Handled = true;
+                args.Cancel = true;
+                var foreground = !owner.app.IsTest && StillEnabled && AppliesHere && Control.IsVisible &&
+                    (Host ?? owner).IsActive && owner.ExtensionButtonsVisible;
+                if (entry.SiteAccess?.MayOpenCapturePicker(id, core.Source,
+                    args.OriginalSourceFrameInfo?.Source, foreground) == true) args.Cancel = false;
+            };
+            if (side)
+            {
+                // Offer guidance in browser chrome on a failed panel load. The
+                // remote frame gets no script, messages or extra permissions.
+                var panelLoads = new HashSet<ulong>();
+                core.FrameNavigationStarting += (_, args) =>
+                {
+                    if (ExtensionSiteAccess.IsClaudePanelFrame(args.Uri)) panelLoads.Add(args.NavigationId);
+                    else panelLoads.Remove(args.NavigationId);
+                };
+                core.FrameNavigationCompleted += (_, args) =>
+                {
+                    if (!panelLoads.Remove(args.NavigationId) || args.IsSuccess ||
+                        args.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled ||
+                        !StillEnabled || !AppliesHere || !Control.IsVisible) return;
+                    owner.Status("The Claude panel could not load. Try reopening the panel or using Claude in a regular tab.");
+                };
+            }
             core.NavigationStarting += (_, args) =>
             {
                 if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var url) && ExtensionEntry.Owns(id, url)) return;

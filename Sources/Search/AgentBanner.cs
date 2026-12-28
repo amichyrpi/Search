@@ -192,7 +192,8 @@ internal sealed class AgentBanner : Window
             return request.Action switch
             {
                 "open" => await OpenAsync(request.Url, token),
-                "read" => await ReadAsync(token),
+                "read" or "outline_page" or "find_in_page" => await ReadAsync(request, token),
+                "scroll" => await ScrollAsync(request.ScrollTo, token),
                 "back" => await StepAsync(-1, token),
                 "forward" => await StepAsync(1, token),
                 _ => new(false, "Unknown agent action.")
@@ -244,16 +245,75 @@ internal sealed class AgentBanner : Window
         return new(true, "Opened a previously approved page.");
     }
 
-    private async Task<AgentReply> ReadAsync(CancellationToken token)
+    private async Task<AgentReply> ScrollAsync(string? end, CancellationToken token)
+    {
+        if (end is not ("top" or "bottom")) return new(false, "Choose the top or bottom of the page.");
+        if (core is not { } web || loadedSource is not { } source || web.Source != source)
+            return new(false, "Open a page before scrolling.");
+        if (!await ReviewAsync("An unverified local coding agent wants to scroll this page.",
+            $"Scroll to the {end} of the page.", "Scroll", token))
+            return new(false, "Scrolling was declined.");
+        if (web.Source != source) return new(false, "The page changed before scrolling.");
+        var script = end == "top" ? "window.scrollTo({top:0,behavior:'instant'})"
+            : "window.scrollTo({top:document.scrollingElement.scrollHeight,behavior:'instant'})";
+        await web.ExecuteScriptAsync(script).WaitAsync(LoadTimeout, token);
+        return new(true, "Scrolled the approved page.");
+    }
+
+    private sealed record VisibleLine(string Text, int Level);
+
+    private static string CleanLine(string text)
+    {
+        var clean = new string(text.Where(c => !char.IsControl(c) &&
+            char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format).ToArray());
+        return WebAddresses.Replace(clean, "[web address removed]").Trim();
+    }
+
+    private static string Outline(IEnumerable<VisibleLine> lines)
+    {
+        var result = new List<string>();
+        var section = new List<string>();
+        void FinishSection()
+        {
+            if (section.Count == 0) return;
+            var words = string.Join(" ", section).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var preview = string.Join(" ", words.Take(12)) + (words.Length > 12 ? "\u2026" : "");
+            result.Add($"{words.Length} {(words.Length == 1 ? "word" : "words")} \u00b7 {preview}");
+            section.Clear();
+        }
+        foreach (var line in lines)
+        {
+            if (line.Level == 0) section.Add(line.Text);
+            else
+            {
+                FinishSection();
+                result.Add(new string('#', line.Level) + " " + line.Text);
+            }
+        }
+        FinishSection();
+        return string.Join("\n", result);
+    }
+
+    private async Task<AgentReply> ReadAsync(AgentRequest request, CancellationToken token)
     {
         if (core is not { } web || loadedSource is not { } source || web.Source != source)
             return new(false, "Open a page before requesting its text.");
         var json = await web.ExecuteScriptAsync(ReadVisibleText).WaitAsync(LoadTimeout, token);
-        var text = JsonSerializer.Deserialize<string>(json);
-        if (string.IsNullOrWhiteSpace(text)) return new(false, "There is no visible page text to share.");
-        var clean = new string(text.Where(c => c is '\n' or '\t' ||
-            !char.IsControl(c) && char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format).ToArray());
-        var shared = WebAddresses.Replace(clean, "[web address removed]").Trim();
+        var visible = JsonSerializer.Deserialize<VisibleLine[]>(json) ?? [];
+        // Never search the unfiltered document. Even an empty search result must
+        // go through review, so a client cannot probe the page without consent.
+        var lines = visible.Select(line => line with { Text = CleanLine(line.Text) })
+            .Where(line => line.Text.Length != 0).ToArray();
+        string shared;
+        if (request.Action == "find_in_page")
+        {
+            var words = request.Words;
+            if (string.IsNullOrWhiteSpace(words)) return new(false, "Supply words to find.");
+            shared = string.Join("\n", lines.Where(line => line.Text.Contains(words, StringComparison.OrdinalIgnoreCase))
+                .Select(line => line.Text));
+            if (shared.Length == 0) shared = "No matching visible text.";
+        }
+        else shared = request.Action == "outline_page" ? Outline(lines) : string.Join("\n", lines.Select(line => line.Text));
         if (shared.Length > TextLimit)
             shared = shared[..(char.IsHighSurrogate(shared[TextLimit - 1]) ? TextLimit - 1 : TextLimit)];
         if (shared.Length == 0) return new(false, "There is no visible page text to share.");
@@ -494,7 +554,7 @@ internal sealed class AgentBanner : Window
     // The WebView runs no page scripts. These fixed host scripts accept no agent or page input.
     private const string ReadVisibleText = """
         (() => {
-            if (!document.body || !['text/html', 'text/plain'].includes(document.contentType)) return '';
+            if (!document.body || !['text/html', 'text/plain'].includes(document.contentType)) return [];
             const excluded = 'a,area,button,input,select,textarea,option,label,form,details,summary,iframe,object,embed,' +
                 'video,audio,canvas,svg,script,style,template,[hidden],[inert],[contenteditable],[tabindex],[aria-hidden="true"],' +
                 '[role="button"],[role="link"],[role="textbox"],[role="combobox"],[role="checkbox"],[role="radio"],' +
@@ -502,7 +562,7 @@ internal sealed class AgentBanner : Window
             const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
             const range = document.createRange();
             const lines = [];
-            let length = 0;
+            let length = 0, lastHeading = null;
             for (let node, visited = 0; visited < 8000 && (node = walker.nextNode()); visited++) {
                 const element = node.parentElement;
                 if (!element || element.closest(excluded) || node.length > 12000 ||
@@ -532,10 +592,14 @@ internal sealed class AgentBanner : Window
                         .every(([x, y]) => document.elementFromPoint(x, y) === element);
                 })) continue;
                 if (length + line.length + 1 > 12000) break;
-                lines.push(line);
+                const heading = element.closest('h1,h2,h3,h4,h5,h6,[role="heading"]');
+                const level = heading ? Number(heading.tagName[1]) || Number(heading.getAttribute('aria-level')) : 0;
+                if (heading && heading === lastHeading) lines[lines.length - 1].Text += ' ' + line;
+                else lines.push({Text: line, Level: !heading ? 0 : Number.isInteger(level) && level >= 1 && level <= 6 ? level : 2});
+                lastHeading = heading;
                 length += line.length + 1;
             }
-            return lines.join('\n');
+            return lines;
         })()
         """;
 }

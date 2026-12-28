@@ -47,12 +47,15 @@ public static class InspectorLayout
 {
     private static readonly double[] Levels = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 
+    public static int ZoomSteps => Levels.Length;
+    public static int ZoomIndex(double scale) => Enumerable.Range(0, Levels.Length).MinBy(i => Math.Abs(Levels[i] - scale));
+    public static double ZoomAt(int index) => Levels[Math.Clamp(index, 0, Levels.Length - 1)];
+
     public static double Zoomed(double scale, int step)
     {
         if (step == 0) return 1;
         if (!double.IsFinite(scale)) scale = 1;
-        var index = Enumerable.Range(0, Levels.Length).MinBy(i => Math.Abs(Levels[i] - scale));
-        return Levels[Math.Clamp(index + Math.Sign(step), 0, Levels.Length - 1)];
+        return ZoomAt(ZoomIndex(scale) + Math.Sign(step));
     }
 
     public static double DefaultExtent(InspectorDock dock) => dock == InspectorDock.Bottom ? 338 : 485;

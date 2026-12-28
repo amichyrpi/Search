@@ -68,6 +68,37 @@ internal static partial class SmokeTest
             Click(approve);
             var read = await approvedRead.Reply;
             Check(read.Success && read.Text == approvedRead.Preview, "A read returns exactly the approved preview.");
+            var outline = await Review(new("outline_page"));
+            Check(outline.Preview.Contains("## Fixture heading") && outline.Preview.Contains("words \u00b7 First approved fixture") &&
+                !outline.Preview.Contains("PRIVATE") && !outline.Preview.Contains("https://"),
+                "Outlines use the same visible text and redaction rules as reads.");
+            Click(approve);
+            Check((await outline.Reply).Text == outline.Preview, "Only the reviewed outline is returned.");
+            var matches = await Review(new("find_in_page") { Words = "APPROVED" });
+            Check(matches.Preview == "First approved fixture", "Case-insensitive search returns only matching lines.");
+            Click(approve);
+            Check((await matches.Reply).Text == matches.Preview, "Search returns the approved text.");
+            foreach (var hidden in new[] { "PRIVATE", "agent-fixture.test" })
+            {
+                var miss = await Review(new("find_in_page") { Words = hidden });
+                Check(miss.Preview == "No matching visible text.", "Search cannot probe excluded content or web addresses.");
+                Click(decline);
+                Check(!(await miss.Reply).Success, "The absence of a match still requires approval.");
+            }
+            var scroll = new AgentRequest("scroll") { ScrollTo = "bottom" };
+            var deniedScroll = banner.HandleAsync(scroll, token);
+            Check(!deniedScroll.IsCompleted && preview.Text.Contains("bottom"), "Scroll waits for explicit approval.");
+            Click(decline);
+            Check(!(await deniedScroll).Success && await web.CoreWebView2!.ExecuteScriptAsync("scrollY") == "0",
+                "A declined scroll leaves the viewport at the top.");
+            foreach (var end in new[] { "bottom", "top" })
+            {
+                var move = banner.HandleAsync(scroll with { ScrollTo = end }, token);
+                Check(!move.IsCompleted && preview.Text.Contains(end), "Scroll approval names the destination.");
+                Click(approve);
+                Check((await move).Success && await web.CoreWebView2!.ExecuteScriptAsync("scrollY > 0") ==
+                    (end == "bottom" ? "true" : "false"), "An approved scroll moves the isolated viewport.");
+            }
             Check((await Open(first + "#heading")).Success, "An approved fragment can open in its existing document.");
             Check((await Open(redirect)).Success && requests.Contains(redirect) && requests.Contains(second),
                 "An approved open can follow a same-origin HTTPS redirect.");
@@ -134,9 +165,9 @@ internal static partial class SmokeTest
             return await pending;
         }
 
-        async Task<(Task<AgentReply> Reply, string Preview)> Review()
+        async Task<(Task<AgentReply> Reply, string Preview)> Review(AgentRequest? request = null)
         {
-            var pending = banner.HandleAsync(new("read"), token);
+            var pending = banner.HandleAsync(request ?? new("read"), token);
             var approve = Part<Button>("AgentApprove");
             while (!approve.IsVisible && !pending.IsCompleted) await Task.Delay(20, token);
             Check(approve.IsVisible && !pending.IsCompleted && Equals(approve.Content, "Share text"),
@@ -152,7 +183,8 @@ internal static partial class SmokeTest
             {
                 first => (200, headers, """
                     <!doctype html><meta charset="utf-8">
-                    <p id="heading">First approved fixture</p>
+                    <h2 id="heading">Fixture <span>heading</span></h2>
+                    <p>First approved fixture</p>
                     <p>Address: https://agent-fixture.test/example</p>
                     <p style="display:none">PRIVATE hidden</p>
                     <p style="opacity:0">PRIVATE transparent</p>

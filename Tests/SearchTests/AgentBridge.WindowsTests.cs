@@ -36,6 +36,11 @@ internal static partial class SmokeTest
         start.ArgumentList.Add(app.DataPath);
         try
         {
+            Check(!WpfSettings.PageNames.Contains("AI", StringComparer.OrdinalIgnoreCase) &&
+                !WpfSettings.SearchEntries.Any(row => row.Page == "AI" || row.Id.StartsWith("ai.", StringComparison.Ordinal)) &&
+                !window.Shortcuts.Any(command => command.Id is "view.summarize" or "view.ask"),
+                "The 1.0.30 AI add-on stays out of settings, search and shortcuts.");
+            CheckWindowTabsJson(window);
             Check(app.SetAgentsEnabled(true), "Enabling agents starts the local listener.");
             for (var pass = 0; pass < 3; pass++)
             {
@@ -63,7 +68,7 @@ internal static partial class SmokeTest
                     await Send(greeting);
                     Check((await Response()).GetProperty("protocolVersion").GetString() == "2025-03-26", "MCP handshake over Windows stdio.");
                     await Send("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
-                    Check((await Response()).GetProperty("tools").GetArrayLength() == 5 && !app.HasAgent,
+                    Check((await Response()).GetProperty("tools").GetArrayLength() == 8 && !app.HasAgent,
                         "Tool discovery does not open a window or share browser data.");
                     await Send("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"open","arguments":{"url":"https://agent.example/approval"}}}""");
                     while (!app.HasAgent && !process.HasExited) await Task.Delay(20, limit.Token);
@@ -115,6 +120,48 @@ internal static partial class SmokeTest
             (prefs.Layout, prefs.Sidebar, prefs.SidebarWidth, prefs.Narrowed,
                 prefs.HideSidebarUntilHover, prefs.RoomyTabs, prefs.Look) = before;
         }
+    }
+
+    private static void CheckWindowTabsJson(BrowserWindow window)
+    {
+        var original = window.WriteAddressClipboard;
+        string? copied = null;
+        try
+        {
+            window.WriteAddressClipboard = data => copied = data.GetData(DataFormats.UnicodeText) as string;
+            window.CopyWindowTabsJson();
+        }
+        finally { window.WriteAddressClipboard = original; }
+        using var live = JsonDocument.Parse(copied ?? "{}");
+        Check(live.RootElement.GetProperty("tabs").GetArrayLength() == window.CurrentTabs.Count(tab => !tab.Private) &&
+            live.RootElement.GetProperty("currentTab").ValueKind == JsonValueKind.Object,
+            "The copy command produces a PowerShell-readable snapshot without writing the real clipboard.");
+
+        var first = new Tab { Title = "First", Draft = "Unsubmitted draft" };
+        var hidden = new Tab { Private = true, Title = "Private title" };
+        var current = new Tab { Title = "Second" };
+        string Snapshot(Tab front) => BrowserWindow.WindowTabsJson([first, hidden, current], front, "Research", "Work",
+            tab =>
+            {
+                Check(!tab.Private, "A script snapshot never queries a private page.");
+                return tab == first
+                    ? (new Uri("https://person:secret@example.test/path"), "person:secret")
+                    : (new Uri("https://example.test/second"), tab.Title);
+            });
+
+        var json = Snapshot(current);
+        using var snapshot = JsonDocument.Parse(json);
+        var root = snapshot.RootElement;
+        var rows = root.GetProperty("tabs");
+        Check(rows.GetArrayLength() == 2 && rows[0].GetProperty("url").GetString() == "https://example.test/path" &&
+            !json.Contains("secret") && !json.Contains("draft") && !json.Contains("Private title") &&
+            root.GetProperty("currentTab").GetProperty("name").GetString() == "Second" &&
+            root.GetProperty("space").GetString() == "Research" && root.GetProperty("profile").GetString() == "Work",
+            "Window JSON preserves tab order and current context without credentials, private rows or drafts.");
+        using var suppressed = JsonDocument.Parse(Snapshot(hidden));
+        foreach (var key in new[] { "currentTab", "space", "profile" })
+            Check(suppressed.RootElement.GetProperty(key).ValueKind == JsonValueKind.Null,
+                "A private front tab suppresses the current tab, space and profile.");
     }
 
     private static async Task ExerciseAgentCard(BrowserWindow window, App app, string client, CancellationToken token)

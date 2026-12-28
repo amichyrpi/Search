@@ -11,6 +11,8 @@ public sealed record AgentRequest(string Action, string? Url = null)
     // A client may describe its intended destination. This is display-only:
     // never look up a user's space or attach the agent to an existing profile.
     internal string? AskedFor { get; init; }
+    internal string? Words { get; init; }
+    internal string? ScrollTo { get; init; }
 }
 
 internal static class AgentQuestion
@@ -33,6 +35,7 @@ public static class AgentControl
     private const int MaxFrameBytes = 16 * 1024;
     private const int MaxQueuedRequests = 16;
     private const int MaxUrlLength = 2048;
+    private const int MaxWordsLength = 200;
     private const int MaxReplyLength = 8192;
     private const string LatestVersion = "2025-11-25";
 
@@ -73,8 +76,14 @@ public static class AgentControl
 
     private static readonly Tool[] Tools =
     [
-        new("open", "Open an absolute HTTPS URL in the isolated agent tab."),
+        new("open", "Open an absolute HTTPS URL in the isolated agent tab.",
+            "url", new { type = "string", maxLength = MaxUrlLength }),
         new("read", "Read text from the isolated agent tab after the person approves the read in Search."),
+        new("outline_page", "Summarize visible headings and text sections in the isolated viewport after approval."),
+        new("find_in_page", "Find literal words in visible, shareable lines after approval.",
+            "words", new { type = "string", minLength = 1, maxLength = MaxWordsLength }),
+        new("scroll", "Scroll the isolated page to the top or bottom after approval.",
+            "to", new { type = "string", @enum = new[] { "top", "bottom" } }),
         new("back", "Go back in the isolated agent tab after approval."),
         new("forward", "Go forward in the isolated agent tab after approval."),
         new("stop", "Stop using the isolated agent tab.")
@@ -89,10 +98,10 @@ public static class AgentControl
             inputSchema = new
             {
                 type = "object",
-                properties = tool.Name == "open"
-                    ? new Dictionary<string, object> { ["url"] = new { type = "string", maxLength = MaxUrlLength } }
+                properties = tool.Argument is { } argument
+                    ? new Dictionary<string, object> { [argument] = tool.Schema! }
                     : new Dictionary<string, object>(),
-                required = tool.Name == "open" ? new[] { "url" } : Array.Empty<string>(),
+                required = tool.Argument is { } key ? new[] { key } : Array.Empty<string>(),
                 additionalProperties = false
             }
         }).ToArray()
@@ -342,14 +351,20 @@ public static class AgentControl
             return InvalidParams(id);
 
         var arguments = Property(parameters, "arguments");
-        if (name != "open")
-        {
-            return arguments.ValueKind == JsonValueKind.Undefined || HasOnly(arguments)
-                ? new(id, Action: new(name)) : InvalidParams(id);
-        }
+        if (name == "find_in_page")
+            return HasOnly(arguments, "words") &&
+                String(Property(arguments, "words")) is { Length: > 0 and <= MaxWordsLength } words &&
+                !string.IsNullOrWhiteSpace(words) && !words.Any(char.IsControl)
+                ? new(id, Action: new(name) { Words = words.Trim() }) : InvalidParams(id);
+        if (name == "scroll")
+            return HasOnly(arguments, "to") && String(Property(arguments, "to")) is { } to && to is "top" or "bottom"
+                ? new(id, Action: new(name) { ScrollTo = to }) : InvalidParams(id);
+        if (name == "open")
+            return HasOnly(arguments, "url") && String(Property(arguments, "url")) is { } url && ValidUrl(url)
+                ? new(id, Action: new(name, url)) : InvalidParams(id);
 
-        return HasOnly(arguments, "url") && String(Property(arguments, "url")) is { } url && ValidUrl(url)
-            ? new(id, Action: new(name, url)) : InvalidParams(id);
+        return arguments.ValueKind == JsonValueKind.Undefined || HasOnly(arguments)
+            ? new(id, Action: new(name)) : InvalidParams(id);
     }
 
     private static bool ValidUrl(string text)
@@ -436,7 +451,7 @@ public static class AgentControl
     private static object Error(JsonElement id, int code, string message) => new { jsonrpc = "2.0", id, error = new { code, message } };
     private static Request InvalidParams(JsonElement id) => new(id, Error: new(-32602, "Invalid params."));
 
-    private sealed record Tool(string Name, string Description);
+    private sealed record Tool(string Name, string Description, string? Argument = null, object? Schema = null);
     private sealed record RpcError(int Code, string Message);
     private sealed record Request(JsonElement Id, string? Client = null, object? Result = null,
         AgentRequest? Action = null, RpcError? Error = null, string? AskedFor = null);

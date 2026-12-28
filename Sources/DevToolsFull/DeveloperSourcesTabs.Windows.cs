@@ -1,4 +1,5 @@
 using System.Windows.Automation;
+using System.Windows.Documents;
 using System.Windows.Threading;
 
 namespace Search.Windows;
@@ -45,6 +46,9 @@ internal sealed partial class InspectorView
         row.Children.Add(copyButton);
         row.Children.Add(BuildWorkspaceButton());
         row.Children.Add(BuildOverridesButton());
+        var pin = Design.Button("Quick source", "Keep a read-only source view below other panels", ToggleQuickSource);
+        AutomationProperties.SetAutomationId(pin, "WebInspectorPinSource");
+        row.Children.Add(pin);
         AutomationProperties.SetAutomationId(sourceTabs, "WebInspectorSourceTabs");
         var scrollTabs = new ScrollViewer { Content = sourceTabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -52,8 +56,81 @@ internal sealed partial class InspectorView
         viewer.Children.Add(scrollTabs);
     }
 
+    private readonly DockPanel quickSourcePane = new() { Visibility = Visibility.Collapsed };
+    private readonly RichTextBox quickSourceText = new()
+    {
+        IsReadOnly = true, IsUndoEnabled = false, FontFamily = ChromeFonts.Mono,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+    };
+    private readonly TextBlock quickSourceName = Design.Text("", "Ink", 12);
+    private readonly CheckBox foldPreview = Design.Tick("Fold blocks", false);
+
+    private void BuildQuickSource(Grid shell)
+    {
+        Grid.SetRow(quickSourcePane, shell.RowDefinitions.Count);
+        shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        shell.Children.Add(quickSourcePane);
+        var bar = new DockPanel();
+        DockPanel.SetDock(bar, Dock.Top);
+        var close = Design.Button(Design.Icon("\uE711"), "Close quick source", ToggleQuickSource);
+        DockPanel.SetDock(close, Dock.Right);
+        bar.Children.Add(close);
+        bar.Children.Add(Design.Button("Open\u2026", "Open a file in Sources", () => ShowQuickOpen("")));
+        AutomationProperties.SetAutomationId(foldPreview, "WebInspectorFoldSource");
+        foldPreview.Checked += (_, _) => RenderQuickSource();
+        foldPreview.Unchecked += (_, _) => RenderQuickSource();
+        bar.Children.Add(foldPreview);
+        quickSourceName.TextTrimming = TextTrimming.CharacterEllipsis;
+        quickSourceName.Margin = new Thickness(6, 3, 0, 0);
+        bar.Children.Add(quickSourceName);
+        quickSourcePane.Children.Add(bar);
+        StyleList(quickSourceText, "WebInspectorQuickSource", "Quick source");
+        quickSourcePane.Children.Add(quickSourceText);
+        shell.SizeChanged += (_, _) => quickSourcePane.Height = Math.Min(240, shell.ActualHeight * 0.35);
+        sourceText.TextChanged += (_, _) => RenderQuickSource();
+    }
+
+    private void ToggleQuickSource()
+    {
+        quickSourcePane.Visibility = quickSourcePane.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        RenderQuickSource();
+    }
+
+    private void RenderQuickSource()
+    {
+        quickSourceText.Document.Blocks.Clear();
+        if (quickSourcePane.Visibility != Visibility.Visible) return;
+        quickSourceName.Text = selectedSource?.Url ?? "Select a file in Sources";
+        var language = selectedSource?.Language ?? "";
+        var text = sourceText.Text;
+        var line = new Paragraph { Margin = new Thickness(0) };
+        var plain = false;
+        foreach (var token in DeveloperSourcesFormatting.Preview(text, language, foldPreview.IsChecked == true))
+        {
+            var brush = token.Kind switch
+            {
+                "comment" => Brushes.SeaGreen,
+                "string" or "regex" => Brushes.IndianRed,
+                "fold" => Brushes.SlateGray,
+                "word" when token.Text is "function" or "class" or "return" or "if" or "else" or "for" or
+                    "const" or "let" or "var" or "new" or "async" or "await" or "throw" or "true" or "false" or "null"
+                    => Brushes.MediumPurple,
+                "word" when char.IsAsciiDigit(token.Text[0]) => Brushes.SteelBlue,
+                _ => null
+            };
+            var run = new Run(token.Text);
+            if (brush != null && !SystemParameters.HighContrast) run.Foreground = brush;
+            line.Inlines.Add(run);
+            plain |= token.Kind == "plain" && token.Text.Length == text.Length;
+        }
+        foldPreview.IsEnabled = !plain && text.Length > 0;
+        quickSourceText.Document.Blocks.Add(line);
+        quickSourceText.ScrollToHome();
+    }
+
     private Grid WithQuickOpen(Grid content)
     {
+        BuildQuickSource(content);
         var layer = new Grid();
         layer.Children.Add(content);
         var backdrop = new Grid { Background = Brushes.Transparent };
@@ -173,7 +250,9 @@ internal sealed partial class InspectorView
                     new SourceChoice(mode.Item1, Run: () => ShowQuickOpen(mode.Item2),
                         Category: mode.Item2 == "" ? "…" : mode.Item2));
         }
-        else if (query.StartsWith('>')) rows = Filter(CommandRows(), query[1..].Trim());
+        else if (query.StartsWith('>')) rows = Filter(CommandRows().Append(new SourceChoice(
+            quickSourcePane.Visibility == Visibility.Visible ? "Close quick source" : "Show quick source",
+            Run: ToggleQuickSource, Category: "Drawer")), query[1..].Trim());
         else if (query.StartsWith('!'))
         {
             rows = snippets.Items.Count == 0 ? [new SourceChoice("No snippets yet. Choose Create new snippet in Run command.")] :

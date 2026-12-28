@@ -615,6 +615,20 @@ public sealed partial class Browser(WindowSession session, Preferences prefs, Fu
         if (Active is { } tab) SeparateSplit(tab);
     }
 
+    // An unclaimed preview belongs to the destination workspace alone. It is
+    // absent from the model, session and switcher until the swipe lands.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Workspace, Tab> blankPreviews = new();
+
+    internal Tab? ArrivingTab(Workspace space)
+    {
+        if (!Session.Spaces.Contains(space) || space.Tabs.Count != 0)
+        {
+            blankPreviews.Remove(space);
+            return Session.Spaces.Contains(space) ? space.Active : null;
+        }
+        return blankPreviews.GetValue(space, _ => new Tab { Private = Session.PrivateWindow });
+    }
+
     public void SwitchSpace(Workspace space)
     {
         Selection.Clear();
@@ -634,6 +648,12 @@ public sealed partial class Browser(WindowSession session, Preferences prefs, Fu
             }
         }
         Session.SpaceId = space.Id;
+        if (space.Tabs.Count == 0 && blankPreviews.TryGetValue(space, out var preview))
+        {
+            space.Tabs.Add(preview);
+            Select(preview);
+        }
+        blankPreviews.Remove(space);
         if (space.Active is null) Open();
         LeaveHiddenPin();
     }

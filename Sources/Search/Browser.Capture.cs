@@ -105,6 +105,7 @@ internal sealed partial class TabPage
             Kind.Camera => "wants to use your camera",
             Kind.Microphone => "wants to use your microphone",
             Kind.ClipboardRead => "wants to read your clipboard",
+            Kind.LocalFonts => "wants to list the fonts installed on your device",
             _ => "wants to use " + kind
         };
         var message = origin + " " + reason;

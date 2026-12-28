@@ -5,10 +5,16 @@ namespace Search.Core;
 
 internal static class ExtensionSitePatterns
 {
+    // File declarations are distinct from WebView2's file-access setting.
+    // Website matching must never treat an all-sites grant as file access.
+    internal static bool IsFilePattern(string pattern) =>
+        pattern.StartsWith("file://", StringComparison.OrdinalIgnoreCase);
+
     internal static bool MatchesExternal(string pattern, Uri page) => Matches(pattern, page, usePath: true, external: true);
 
     internal static bool Matches(string pattern, Uri page, bool usePath, bool external = false)
     {
+        if (page is not { IsAbsoluteUri: true, Scheme: "http" or "https" }) return false;
         if (pattern == "<all_urls>") return !external;
 
         var schemeEnd = pattern.IndexOf("://", StringComparison.Ordinal);

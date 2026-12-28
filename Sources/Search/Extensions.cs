@@ -357,6 +357,7 @@ internal sealed partial class BrowserWindow
                 return false;
             }
             var (title, access) = ExtensionStore.Manifest(package.Folder, package.Manifest);
+            access = ExtensionNames.Review(title, package.Id, installed.Select(item => (item.Id, item.Name)), access);
             var trust = package.Copied
                 ? "Search will load a copy without external links or a supplied extension key."
                 : "Only load this folder if you trust its files and future edits.";
@@ -423,6 +424,7 @@ internal sealed partial class BrowserWindow
             install = await Task.Run(() => package.Unpack(directory), timeout.Token);
             var manifest = ExtensionStore.ReadManifest(install);
             var (name, access) = ExtensionStore.Manifest(install, manifest);
+            access = ExtensionNames.Review(name, id, installed.Select(item => (item.Id, item.Name)), access);
             if (!canConfirm() || !stillHere() || !(approve?.Invoke(name, access) ?? ConfirmStoreInstall()) || !stillHere())
                 return false;
 

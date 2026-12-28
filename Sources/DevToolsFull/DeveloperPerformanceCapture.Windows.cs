@@ -197,10 +197,10 @@ internal sealed class DeveloperPerformanceCapture(CoreWebView2 core, bool sample
                     (() => {
                         const offset = performance.timeOrigin - {{epoch}};
                         const entries = [];
-                        function add(type, name, start, duration = 0) {
+                        function add(type, name, start, duration = 0, detail = "") {
                             const at = start + offset;
                             if (at >= 0 && Number.isFinite(at) && entries.length < 2000)
-                                entries.push({type, name: String(name).slice(0,512), at, duration});
+                                entries.push({type, name: String(name).slice(0,512), at, duration, detail});
                         }
                         const nav = performance.getEntriesByType("navigation")[0];
                         if (nav && offset >= 0) {
@@ -210,9 +210,18 @@ internal sealed class DeveloperPerformanceCapture(CoreWebView2 core, bool sample
                             if (nav.responseStart > 0) add("PageTiming", "First byte", nav.responseStart);
                         }
                         for (const [kind, type] of [["paint","Paint"], ["mark","Mark"], ["measure","Measure"], ["resource","Resource"]]) {
-                            for (const row of performance.getEntriesByType(kind).slice(-2000))
-                                add(type, row.name, row.startTime, row.duration);
+                            for (const row of performance.getEntriesByType(kind).slice(-2000)) {
+                                const extra = row.detail?.devtools;
+                                const track = kind === "measure" && extra?.dataType === "track-entry" &&
+                                    typeof extra.track === "string" ? extra.track.slice(0,120) : "";
+                                const marker = kind === "mark" && extra?.dataType === "marker";
+                                add(type, row.name, row.startTime, row.duration,
+                                    track ? "Track: " + track : marker ? "Marker" : "");
+                            }
                         }
+                        const viewport = document.querySelector('meta[name="viewport" i]')?.content;
+                        add("PageInfo", "Viewport", performance.now(), 0,
+                            !viewport ? "Missing" : /width\s*=\s*device-width/i.test(viewport) ? "Device width" : "Check width");
                         return entries;
                     })()
                     """;
@@ -223,17 +232,19 @@ internal sealed class DeveloperPerformanceCapture(CoreWebView2 core, bool sample
                 foreach (var entry in answer.GetProperty("result").GetProperty("value").EnumerateArray().Take(2000))
                 {
                     var start = entry.GetProperty("at").GetDouble();
+                    var type = entry.GetProperty("type").GetString() ?? "";
+                    if (type == "PageInfo") start = span;
                     if (start < 0 || start > span) continue;
                     var duration = Math.Clamp(entry.GetProperty("duration").GetDouble(), 0, span - start);
                     var name = DeveloperPerformanceProfile.Short(entry.GetProperty("name").GetString() ?? "");
-                    var type = entry.GetProperty("type").GetString() ?? "";
                     if (type == "Resource")
                     {
                         var url = DeveloperPerformanceProfile.Url(name);
                         if (!recordedUrls.Contains(url)) rows.Add(new(type, "Resource", start, duration, url));
                     }
-                    else if (type is "Mark" or "Measure" or "Paint" or "Navigation" or "PageTiming")
-                        rows.Add(new(type, name, start, duration));
+                    else if (type is "Mark" or "Measure" or "Paint" or "Navigation" or "PageTiming" or "PageInfo")
+                        rows.Add(new(type, name, start, duration,
+                            DeveloperPerformanceProfile.Short(entry.GetProperty("detail").GetString() ?? "")));
                 }
             }
             catch (Exception error) when (InspectorProtocol.Unavailable(error) || error is TimeoutException or FormatException) { }

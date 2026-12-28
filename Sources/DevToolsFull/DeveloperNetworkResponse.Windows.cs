@@ -25,7 +25,7 @@ internal sealed partial class InspectorView
         var pane = new DockPanel();
         var controls = new StackPanel { Orientation = Orientation.Horizontal };
         responseSelector.ItemsSource = new[] { "Details", "Response", "JSON tree", "Pretty JSON", "Base64", "Hex viewer", "UTF-8",
-            "Messages", "Payload", "Raw headers", "Initiator", "Timing", "Cookies" };
+            "Messages", "Payload", "Raw headers", "Initiator", "Timing", "Cookies", "Media preview" };
         responseSelector.SelectedIndex = 0;
         StyleList(responseSelector, "WebInspectorResponseMode", "Request details or response format");
         SetEntry(responseSearch, "WebInspectorResponseFind", "Find in response");
@@ -40,7 +40,7 @@ internal sealed partial class InspectorView
         {
             var body = responseBody;
             ResetResponse();
-            if (responseSelector.SelectedIndex is >= 1 and <= 6) responseBody = body;
+            if (responseSelector.SelectedIndex is >= 1 and <= 6 || responseSelector.SelectedItem is "Media preview") responseBody = body;
             ShowNetworkDetails();
         };
         responseMore.Content = "Show more";
@@ -66,6 +66,7 @@ internal sealed partial class InspectorView
         responseTree.FontFamily = ChromeFonts.Mono;
         content.Children.Add(networkDetails);
         content.Children.Add(responseTree);
+        content.Children.Add(networkPreview);
         BuildMessages(controls, content);
         BuildRequestPanels(controls, content);
         controls.Children.Add(responseStatus);
@@ -126,6 +127,8 @@ internal sealed partial class InspectorView
         responsePending = false;
         responseLimit = DeveloperNetworkBody.RenderLimit;
         responseTree.Items.Clear();
+        networkPreview.Source = null;
+        networkPreview.Visibility = Visibility.Collapsed;
         responseTree.Visibility = responseMore.Visibility = responseSearch.Visibility = Visibility.Collapsed;
         networkDetails.Visibility = Visibility.Visible;
         networkDetails.TextWrapping = TextWrapping.Wrap;
@@ -179,6 +182,31 @@ internal sealed partial class InspectorView
                 body = new DeveloperNetworkBody(response.GetProperty("body").GetString()!, response.GetProperty("base64Encoded").GetBoolean());
             }
             if (body == null) { networkDetails.Text = "Response body unavailable for this request."; return; }
+            if (responseSelector.SelectedItem is "Media preview")
+            {
+                var kind = NetworkMediaType(request.MimeType, request.Url);
+                ImageSource? preview = null;
+                if (kind is "Image" or "Audio" && body.Length <= 4 * 1024 * 1024)
+                {
+                    preview = await Task.Run<ImageSource?>(() =>
+                    {
+                        var bytes = Convert.FromBase64String(body.Format(DeveloperBinaryMode.Base64));
+                        return kind == "Image" ? DeveloperPerformanceCapture.Preview(bytes) : WavePreview(bytes);
+                    });
+                    if (!Current()) return;
+                }
+                responseBody = body;
+                responseStatus.Text = $"{kind} · {request.MimeType} · {body.Length:N0} bytes";
+                if (preview == null)
+                    networkDetails.Text = "Preview supports JPEG, PNG and 16-bit PCM waveforms up to 4 MiB.";
+                else
+                {
+                    networkDetails.Visibility = Visibility.Collapsed;
+                    networkPreview.Source = preview;
+                    networkPreview.Visibility = Visibility.Visible;
+                }
+                return;
+            }
             var format = responseSelector.SelectedIndex;
             var mode = BinaryMode;
             var limit = responseLimit;

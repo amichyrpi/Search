@@ -462,6 +462,18 @@ internal static partial class SmokeTest
             window.Select(first);
             await Until(() => Element<InspectorView>("WebInspector") == inspector, "The first page did not get its dock back.");
             Check(inspector.Placement == InspectorDock.Bottom, "Changing tabs preserves the first page's dock position.");
+            ClickInspectorMenuItem(dock, "Undock into separate window");
+            await Idle(window, token);
+            Check(Window.GetWindow(inspector) is { IsVisible: true } floating && floating != window && floating.Owner == window,
+                "Undocking moves the same inspection session into an owned window.");
+            ClickInspectorMenuItem(dock, "Dock bottom");
+            await Idle(window, token);
+            Check(Window.GetWindow(inspector) == window && firstPage.Inspector == inspector,
+                "Redocking preserves the inspected page and session.");
+            await firstPage.Execute("localStorage.setItem('test.inspector','sample-value')");
+            inspector.ShowTool(InspectorTool.Application);
+            await Until(() => Element<ListView>("ApplicationRows")?.Items.Cast<object>()
+                .Any(x => x.ToString()!.Contains("test.inspector")) == true, "Application could not read local storage.");
             inspector.ShowTool(InspectorTool.Issues);
             Check(Element<ListBox>("IssuesList") is not null && Element<TextBox>("IssueDetails") is not null,
                 "The page owns its issue groups and affected resource details.");

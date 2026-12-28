@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Open Search for Windows</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 "Segoe UI", sans-serif }
+  body { min-height: 100vh; display: grid; place-items: center; margin: 0 }
+  main { text-align: center; max-width: 35em; padding: 2em }
+  svg { width: min(100%, 22em); stroke: currentColor; fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
+  h1 { font-size: 1.5em; font-weight: 600 }
+  p { margin: .5em 0 }
+  footer { margin-top: 2em; font-size: .9em; color: GrayText }
+  a { color: LinkText }
+</style>
+<main>
+  <svg aria-hidden="true" viewBox="0 0 360 94">
+    <g transform="translate(24 9)"><path d="M4 20V10h28l8 9h36v46H4z"/><path d="M4 25h72M37 26v6h6v6h-6v6h6v6h-6v6"/></g>
+    <path d="M148 47h64m-10-10 10 10-10 10"/>
+    <g transform="translate(260 9)"><rect x="4" y="10" width="72" height="56" rx="8"/><path d="M4 25h72M23 25v41M12 18h1m6 0h1m6 0h1M13 34h2m-2 8h2m-2 8h2"/></g>
+  </svg>
+  <h1>Open Search for Windows</h1>
+  <p>Right-click the ZIP in File Explorer and choose <strong>Extract All</strong>.</p>
+  <p>In the extracted folder, open <strong>Search.exe</strong>. Keep the other files beside it.</p>
+  <footer>If Windows asks for a runtime, install
+    <a href="https://dotnet.microsoft.com/en-us/download/dotnet/8.0">.NET 8 Desktop Runtime</a>
+    or <a href="https://developer.microsoft.com/en-us/microsoft-edge/webview2/">WebView2 Evergreen</a> for your device.
+  </footer>
+</main>
+</html>

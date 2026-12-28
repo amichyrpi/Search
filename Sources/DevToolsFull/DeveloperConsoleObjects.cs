@@ -7,6 +7,7 @@ public static class DeveloperConsoleObjects
 {
     public static string Describe(JsonElement value)
     {
+        if (CustomHeader(value) is { } header) return header;
         if (value.Text("unserializableValue") is { } special) return special;
         var literal = value.Field("value");
         switch (literal.ValueKind)
@@ -34,6 +35,49 @@ public static class DeveloperConsoleObjects
             return prefix + (array ? "[" : "{") + string.Join(", ", parts) + (array ? "]" : "}");
         }
         return value.Text("description") ?? value.Text("type") ?? "";
+    }
+
+    // V8 supplies the formatter header as serialized JsonML. Consume
+    // inert text only. Page-supplied styles, URLs and object IDs never
+    // become controls, markup, or calls back into the page.
+    private static string? CustomHeader(JsonElement remote)
+    {
+        if (remote.Field("customPreview").Text("header") is not { Length: > 0 and <= 32768 } json) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 24 });
+            var output = new System.Text.StringBuilder();
+            if (document.RootElement.ValueKind != JsonValueKind.Array || !Write(document.RootElement)) return null;
+            var text = output.ToString().TrimEnd('\n');
+            return string.IsNullOrWhiteSpace(text) ? null : text;
+
+            bool Write(JsonElement node)
+            {
+                if (output.Length > 8192) return false;
+                if (node.ValueKind == JsonValueKind.Array)
+                {
+                    if (node.GetArrayLength() == 0 || node[0].ValueKind != JsonValueKind.String) return false;
+                    var tag = node[0].GetString();
+                    if (tag is not ("span" or "div" or "ol" or "ul" or "li" or "table" or "tr" or "td")) return false;
+                    var block = tag is "div" or "li" or "tr";
+                    if (block && output.Length != 0 && output[^1] != '\n') output.Append('\n');
+                    if (tag == "li") output.Append("\u2022 ");
+                    for (var i = 1; i < node.GetArrayLength(); i++)
+                    {
+                        if (i == 1 && node[i].ValueKind == JsonValueKind.Object) continue;
+                        if (!Write(node[i])) return false;
+                    }
+                    if (block) output.Append('\n');
+                    if (tag == "td") output.Append('\t');
+                }
+                else if (node.ValueKind == JsonValueKind.String) output.Append(node.GetString());
+                else if (node.ValueKind is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
+                    output.Append(node.GetRawText());
+                else return false;
+                return output.Length <= 8192;
+            }
+        }
+        catch (JsonException) { return null; }
     }
 
     public static string Number(double value)

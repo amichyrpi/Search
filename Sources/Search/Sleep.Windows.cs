@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -40,6 +42,93 @@ internal readonly record struct SleepCheck(bool Typed, string? Busy, bool MayNot
 
 internal sealed partial class TabPage
 {
+    private Uri? initialGet;
+    private Image? wakeCover;
+
+    // WebView2 has no interactionState import. Only an explicit sleep of a
+    // read-only document can relinquish its controller. Never extract storage,
+    // form values or history to emulate a suspended browser session.
+    internal async Task<bool> CanReleaseDocument()
+    {
+        if (popup || IsPeek || Tab.IsPin || Tab.Private || Tab.Draft.Length != 0 ||
+            Tab.LinkOpener != null || Tab.OpenedFrom != null || Tab.Capture != CaptureDevices.None ||
+            initialGet is not { Scheme: "https" or "http", UserInfo: "", Query: "", Fragment: "" } address ||
+            address.AbsoluteUri != Tab.Url || Source != address || committedDocument != currentNavigationId ||
+            Core is not { CanGoBack: false, CanGoForward: false, IsSuspended: false } core) return false;
+        try
+        {
+            return await core.ExecuteScriptAsync("""
+                (() => {
+                    if (document.contentType !== 'text/html' || document.readyState !== 'complete' ||
+                        history.length !== 1 || history.state || opener || window.name || window.frames.length ||
+                        document.designMode !== 'off' || sessionStorage.length || document.scripts.length ||
+                        document.querySelector('input,select,textarea,button,form,[contenteditable],iframe,frame,canvas,video,audio,object,embed,details,dialog')) return false;
+                    const elements = document.getElementsByTagName('*');
+                    if (elements.length > 5000) return false;
+                    for (const el of elements) {
+                        if (el.shadowRoot || el !== document.scrollingElement && (el.scrollTop || el.scrollLeft) ||
+                            el.getAttributeNames().some(key => key.startsWith('on'))) return false;
+                    }
+                    return true;
+                })()
+                """).WaitAsync(TimeSpan.FromSeconds(1)) == "true";
+        }
+        catch (Exception error) when (IsSleepRuntimeError(error) || error is TimeoutException) { return false; }
+    }
+
+    internal async Task RestoreReleasedDocument(BitmapSource? picture)
+    {
+        Tab.Suspended = false;
+        if (picture != null)
+        {
+            wakeCover = new Image { Source = picture, Stretch = Stretch.Fill, IsHitTestVisible = false };
+            // Inside this pane, below notices and dialogs. A replacement pane
+            // never inherits the outgoing page's picture, even for one frame.
+            container.Children.Insert(1, wakeCover);
+            container.PreviewMouseDown += UncoverOnInput;
+            container.PreviewKeyDown += UncoverOnInput;
+            container.PreviewMouseWheel += UncoverOnInput;
+        }
+        // Loaded starts immediately upon mounting. A duplicate or other
+        // offstage caller can request a controller without ever showing it.
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        if (!disposed && initialization == null && CanStartBackground) _ = StartAsync();
+        if (wakeCover == null) return;
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        Uncover();
+    }
+
+    private async Task UncoverAfterPaint(CoreWebView2 core, ulong navigation)
+    {
+        try
+        {
+            while (wakeCover != null && !disposed && navigation == currentNavigationId && core == Core)
+            {
+                var painted = await core.ExecuteScriptAsync(
+                    "performance.getEntriesByName('first-contentful-paint','paint').length > 0").WaitAsync(TimeSpan.FromSeconds(1));
+                if (painted == "true")
+                {
+                    if (navigation == currentNavigationId && core == Core) Uncover();
+                    return;
+                }
+                await Task.Delay(45);
+            }
+        }
+        catch (Exception error) when (IsSleepRuntimeError(error) || error is TimeoutException) { }
+    }
+
+    private void UncoverOnInput(object sender, RoutedEventArgs args) => Uncover();
+
+    private void Uncover()
+    {
+        if (wakeCover == null) return;
+        container.Children.Remove(wakeCover);
+        container.PreviewMouseDown -= UncoverOnInput;
+        container.PreviewKeyDown -= UncoverOnInput;
+        container.PreviewMouseWheel -= UncoverOnInput;
+        wakeCover = null;
+    }
+
     private bool sleepHeldDraft;
     private bool suspending;
     private bool sleepNeedsRefresh;
@@ -453,6 +542,27 @@ internal sealed partial class App
 
 internal sealed partial class BrowserWindow
 {
+    private sealed record ReleasedPage(string Address, string Profile, BitmapSource? Picture);
+    private readonly ConditionalWeakTable<Tab, ReleasedPage> releasedPages = new();
+
+    private void RestoreReleasedPage(TabPage page)
+    {
+        var tab = page.Tab;
+        if (!releasedPages.TryGetValue(tab, out var saved)) return;
+        releasedPages.Remove(tab);
+        if (saved.Address == tab.Url && saved.Profile == page.RuntimeProfile && !tab.Private)
+            _ = page.RestoreReleasedDocument(saved.Picture);
+        else tab.Suspended = false;
+    }
+
+    private bool MayReleasePage(Tab tab) =>
+        !PrivateWindow && !Transient && !MirrorsTabs && !IsVisiblePane(tab) &&
+        !peekStacks.ContainsKey(tab.Id) && !SavedSteps(tab, true).Any() && !SavedSteps(tab, false).Any() &&
+        !browser.Session.Spaces.Any(space => space.Splits.Any(split => split.Contains(tab.Id)) ||
+            space.Tabs.Any(child => child.OpenedFrom == tab.Id || child.LinkOpener == tab.Id));
+
+    private bool IsVisiblePane(Tab tab) => browser.Space.Panes.Contains(tab.Id);
+
     private Task? inactiveCheck;
     private int visibilityVersion;
     internal Func<bool>? ConfirmDraftSleepForTest { get; set; }
@@ -592,11 +702,12 @@ internal sealed partial class BrowserWindow
     internal async void SleepByHand(Tab tab)
     {
         if (tab == Active && browser.Space.Panes.Count > 1) return;
-        var reason = await PutToSleep(tab, manual: true, leaveFront: tab == Active);
+        var reason = await PutToSleep(tab, manual: true, leaveFront: tab == Active, releaseReadOnly: true);
         if (!closed && reason != null && reason != "cancelled") Status("Stays awake — " + reason);
     }
 
-    internal async Task<string?> PutToSleep(Tab tab, bool manual = false, bool leaveFront = false, Func<bool>? mayContinue = null)
+    internal async Task<string?> PutToSleep(Tab tab, bool manual = false, bool leaveFront = false,
+        Func<bool>? mayContinue = null, bool releaseReadOnly = false)
     {
         if (AwakeReason(tab, manual, !leaveFront) is { } initial) return initial;
         var page = web[tab.Id];
@@ -626,11 +737,23 @@ internal sealed partial class BrowserWindow
             else Select(before, focus: false);
             touched = tab.LastLook;
         }
+        var release = manual && releaseReadOnly && !check.Typed && !check.MayNotify &&
+            MayReleasePage(tab) && await page.CanReleaseDocument();
         if (await page.CheckSleep() is not { } last || !StillCurrent()) return "page changed";
         if (last.Busy != null) return last.Busy;
         if (last.Typed && !approved && !Prefs.AllowsTypedSleep(tab)) return "holding something typed";
         if (AwakeReason(tab, manual, true, last.MayNotify) is { } reason) return reason;
-        return await page.SuspendChecked(last, StillCurrent) ? null : "the page is still busy";
+        if (!await page.SuspendChecked(last, StillCurrent)) return "the page is still busy";
+        if (release && !last.Typed && !last.MayNotify && StillCurrent() && MayReleasePage(tab) &&
+            page.Core is { IsSuspended: true } && !tab.Private && !tab.IsPin)
+        {
+            releasedPages.AddOrUpdate(tab, new(tab.Url, page.RuntimeProfile, page.PreviewImage));
+            web.Remove(tab.Id);
+            tab.Waiting = true;
+            if (!app.SavesSignInBeforeDisposing(this, page)) page.Dispose();
+            DrawChrome();
+        }
+        return null;
     }
 
     private void AddKeepAwake(Panel panel, TabPage target)

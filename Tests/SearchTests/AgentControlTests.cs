@@ -95,17 +95,51 @@ public sealed class AgentControlTests
         var listed = await session.CallAsync("""{"jsonrpc":"2.0","id":42,"method":"tools/list"}""");
         Assert.Equal(42, listed.GetProperty("id").GetInt32());
         var tools = listed.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
-        Assert.Equal(new[] { "open", "read", "back", "forward", "stop" },
+        Assert.Equal(new[] { "open", "read", "outline_page", "find_in_page", "scroll", "back", "forward", "stop" },
             tools.Select(tool => tool.GetProperty("name").GetString()));
         foreach (var tool in tools)
         {
             var schema = tool.GetProperty("inputSchema");
             Assert.False(schema.GetProperty("additionalProperties").GetBoolean());
             var required = schema.GetProperty("required").EnumerateArray().Select(property => property.GetString());
-            Assert.Equal(tool.GetProperty("name").GetString() == "open" ? new[] { "url" } : Array.Empty<string>(), required);
+            var arguments = tool.GetProperty("name").GetString() switch
+            {
+                "open" => new[] { "url" },
+                "find_in_page" => new[] { "words" },
+                "scroll" => new[] { "to" },
+                _ => Array.Empty<string>()
+            };
+            Assert.Equal(arguments, required);
+            Assert.Equal(arguments, schema.GetProperty("properties").EnumerateObject().Select(property => property.Name));
         }
         Assert.Equal(29, (await session.CallAsync(Ping)).GetProperty("id").GetInt32());
         Assert.Empty(session.Requests);
+    }
+
+    [Fact]
+    public async Task OutlineFindAndScrollRejectExtraOrInvalidInputs()
+    {
+        await using var session = new Session();
+        await session.CallAsync(Initialize);
+        foreach (var invalid in new[]
+        {
+            Call("outline_page", new { tab = "normal" }),
+            Call("find_in_page"), Call("find_in_page", new { words = " " }),
+            Call("find_in_page", new { words = new string('x', 201) }),
+            Call("find_in_page", new { words = "word\nword" }),
+            Call("find_in_page", new { words = "ok", selector = "input" }),
+            Call("scroll"), Call("scroll", new { to = "bottom", script = "1" }),
+            Call("scroll", new { to = "bottom);alert(1)" })
+        }) AssertError(await session.CallAsync(invalid), -32602);
+        Assert.Empty(session.Requests);
+
+        await session.CallAsync(Call("outline_page"));
+        await session.CallAsync(Call("find_in_page", new { words = " two words " }));
+        await session.CallAsync(Call("scroll", new { to = "bottom" }));
+        Assert.Equal(new AgentRequest[]
+        {
+            new("outline_page"), new("find_in_page") { Words = "two words" }, new("scroll") { ScrollTo = "bottom" }
+        }, session.Requests);
     }
 
     [Fact]

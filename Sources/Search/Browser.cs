@@ -534,6 +534,7 @@ internal sealed partial class BrowserWindow : Window
         var target = new TabPage(this, app, tab, space.Profile,
             inheritedProfile: tab.Private ? null : space.SignInStore(App.ProfileName(space.Profile)));
         web.Add(tab.Id, target);
+        RestoreReleasedPage(target);
         return target;
     }
 

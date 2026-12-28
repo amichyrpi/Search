@@ -642,6 +642,7 @@ internal static partial class SmokeTest
         Check(window.OpenExtensionPanel == null && !library.ExtensionPages.ContainsKey(id) &&
             !library.ExtensionPinOrder.Contains(id), "Removal closes the panel and forgets the saved size and pin.");
         await ExerciseExtensionWorkers(app, window, profile, token);
+        await ExerciseExtensionNativeAccess(app, window, profile, token);
     }
 
     private static async Task ExerciseExtensionAnchors(App app, BrowserWindow window, string id, string name,

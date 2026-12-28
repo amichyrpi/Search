@@ -22,7 +22,9 @@ internal sealed partial class InspectorView
         internal DeveloperSourceOverride? Resource;
         internal string? Applied;
         internal bool Enabled;
-        internal bool Dirty => Text != Saved;
+        internal string HeaderDraft = "", SavedHeaders = "";
+        internal List<DeveloperSourceOverride.Header> AppliedHeaders = [];
+        internal bool Dirty => Text != Saved || HeaderDraft != SavedHeaders;
         public override string ToString() => Name;
     }
 
@@ -170,6 +172,11 @@ internal sealed partial class InspectorView
     }
 
     private readonly CheckBox overrideToggle = Design.Tick("Enable override", false);
+    private readonly TextBox overrideHeaders = new()
+    {
+        AcceptsReturn = true, MinLines = 1, MaxLines = 4, MaxLength = 8192,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed
+    };
     private readonly TextBlock overrideLabel = Design.Text("", "Ink", 12);
     private readonly DockPanel overrideBar = new() { Visibility = Visibility.Collapsed };
     private bool syncingOverrides, listeningForOverrides, overriding;
@@ -249,7 +256,24 @@ internal sealed partial class InspectorView
         overrideLabel.TextTrimming = TextTrimming.CharacterEllipsis;
         AutomationProperties.SetAutomationId(overrideLabel, "WebInspectorOverrideAddress");
         overrideBar.Children.Add(overrideLabel);
+        var headers = Design.Button("Headers", "Edit response metadata for this override", () =>
+        {
+            overrideHeaders.Visibility = overrideHeaders.IsVisible ? Visibility.Collapsed : Visibility.Visible;
+            if (overrideHeaders.IsVisible) overrideHeaders.Focus();
+        });
+        AutomationProperties.SetAutomationId(headers, "WebInspectorOverrideHeadersButton");
+        overrideBar.Children.Insert(1, headers);
         copyPane.Children.Add(overrideBar);
+        SetEntry(overrideHeaders, "WebInspectorOverrideHeaders", "Response header overrides");
+        overrideHeaders.ToolTip = "One name: value per line. Supports X-Debug-*, Content-Language and Server-Timing. Save to apply.";
+        overrideHeaders.TextChanged += (_, _) =>
+        {
+            if (ActiveCopy is not { Resource: not null } copy) return;
+            copy.HeaderDraft = overrideHeaders.Text;
+            UpdateCopyStatus();
+        };
+        DockPanel.SetDock(overrideHeaders, Dock.Top);
+        copyPane.Children.Add(overrideHeaders);
     }
 
     private void ShowOverrideStatus()
@@ -276,16 +300,25 @@ internal sealed partial class InspectorView
             UpdateCopyStatus("Overrides must be UTF-8 text up to 512 KiB.");
             return false;
         }
+        if (DeveloperSourceOverride.ParseMetadata(copy.HeaderDraft) is not { } metadata)
+        {
+            UpdateCopyStatus("Use up to 32 ASCII name: value lines for X-Debug-*, Content-Language or Server-Timing.");
+            return false;
+        }
+        var previousHeaders = copy.AppliedHeaders;
+        copy.AppliedHeaders = metadata;
         var previous = copy.Applied;
         copy.Applied = copy.Text;
         copy.Enabled = true;
         if (!await SyncOverrides())
         {
+            copy.AppliedHeaders = previousHeaders;
             copy.Applied = previous;
             copy.Enabled = false;
             UpdateCopyStatus("Overrides unavailable for this page. The draft stays open.");
             return false;
         }
+        copy.SavedHeaders = copy.HeaderDraft;
         copy.Saved = copy.Applied;
         return true;
     }
@@ -364,6 +397,7 @@ internal sealed partial class InspectorView
                 if (!copy.Enabled || copy.Applied == null || copy.Resource is not { } resource ||
                     resource.Origin != origin || !resource.Matches(message, frame) || resource.Headers(message) is not { } headers) continue;
                 var body = Convert.ToBase64String(Encoding.UTF8.GetBytes(copy.Applied));
+                DeveloperSourceOverride.MergeMetadata(headers, copy.AppliedHeaders);
                 var responseHeaders = headers.Select(header => new { name = header.Name, value = header.Value }).ToArray();
                 await InspectorProtocol.Call(core, "Fetch.fulfillRequest", new { requestId, responseCode = 200, responseHeaders, body });
                 fulfilled = true;
@@ -411,6 +445,10 @@ internal sealed partial class InspectorView
         copyNames.SelectionChanged += (_, _) =>
         {
             if (ActiveCopy is not { } copy) return;
+            overrideHeaders.Visibility = Visibility.Collapsed;
+            overrideHeaders.IsUndoEnabled = false;
+            overrideHeaders.Text = copy.HeaderDraft;
+            overrideHeaders.IsUndoEnabled = true;
             copyEditor.IsUndoEnabled = false;
             copyEditor.Text = copy.Text;
             copyEditor.IsUndoEnabled = true;
@@ -436,7 +474,7 @@ internal sealed partial class InspectorView
             copy.Text = copyEditor.Text;
             UpdateCopyStatus();
         };
-        copyPane.Children.Add(copyEditor);
+        BuildCopyCommands(bar);
         ChooseSourceDestination = name =>
         {
             var picker = new SaveFileDialog
@@ -446,6 +484,142 @@ internal sealed partial class InspectorView
             };
             return picker.ShowDialog(Window.GetWindow(this)) == true ? picker.FileName : null;
         };
+    }
+
+    private readonly HashSet<int> extraCarets = [];
+    private bool insertingAtCarets;
+
+    private void BuildCopyCommands(Panel bar)
+    {
+        var commands = Design.Button("Editor", "Editor commands and indentation", () => { });
+        var menu = new ContextMenu { PlacementTarget = commands };
+        commands.Click += (_, _) => menu.IsOpen = true;
+        bar.Children.Add(commands);
+        var comment = new MenuItem { Header = "Toggle comment", InputGestureText = "Ctrl+/" };
+        var detect = new MenuItem { Header = "Detect indentation", IsCheckable = true, IsChecked = true };
+        var tabFocus = new MenuItem { Header = "Tab moves focus", IsCheckable = true };
+        var indentation = new MenuItem { Header = "Default indentation" };
+        var fallback = "    ";
+        foreach (var unit in new[] { "  ", "    ", "        ", "\t" })
+        {
+            var choice = new MenuItem { Header = unit == "\t" ? "Tab character" : $"{unit.Length} spaces",
+                IsCheckable = true, IsChecked = unit == fallback };
+            choice.Click += (_, _) =>
+            {
+                fallback = unit;
+                foreach (MenuItem item in indentation.Items) item.IsChecked = item == choice;
+            };
+            indentation.Items.Add(choice);
+        }
+        tabFocus.Click += (_, _) => copyEditor.AcceptsTab = !tabFocus.IsChecked;
+        menu.Items.Add(comment);
+        menu.Items.Add(detect);
+        menu.Items.Add(indentation);
+        menu.Items.Add(tabFocus);
+        var overlay = new SourceOverlay(draw =>
+        {
+            foreach (var offset in extraCarets)
+            {
+                var rect = copyEditor.GetRectFromCharacterIndex(offset);
+                if (!rect.IsEmpty) draw.DrawRectangle(copyEditor.Foreground, null, new Rect(rect.X, rect.Y, 1.5, rect.Height));
+            }
+        });
+        comment.Click += (_, _) => Comment();
+        copyPane.Children.Add(new Grid { Children = { copyEditor, overlay } });
+        copyEditor.ToolTip = "Alt+click adds or removes an insertion point. Click normally to clear extra carets.";
+        copyEditor.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => overlay.InvalidateVisual()));
+        copyEditor.SelectionChanged += (_, _) => ClearCarets();
+        copyEditor.TextChanged += (_, _) => { ClearCarets(); overlay.InvalidateVisual(); };
+        copyEditor.IsVisibleChanged += (_, _) => ClearCarets();
+        copyNames.SelectionChanged += (_, _) => ClearCarets();
+        copyEditor.PreviewMouseLeftButtonDown += (_, args) =>
+        {
+            if (Keyboard.Modifiers != ModifierKeys.Alt || copyEditor.SelectionLength != 0) { ClearCarets(); return; }
+            var at = copyEditor.GetCharacterIndexFromPoint(args.GetPosition(copyEditor), true);
+            if (at < 0 || at == copyEditor.CaretIndex) return;
+            args.Handled = true;
+            copyEditor.Focus();
+            if (!extraCarets.Remove(at) && extraCarets.Count < 64) extraCarets.Add(at);
+            overlay.InvalidateVisual();
+        };
+        copyEditor.PreviewTextInput += (_, args) =>
+        {
+            if (extraCarets.Count == 0 || args.Text.Length == 0 || args.Text.Any(char.IsControl)) return;
+            args.Handled = true;
+            InsertAtSourceCarets(args.Text);
+        };
+        copyEditor.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key == Key.OemQuestion && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                args.Handled = true;
+                Comment();
+            }
+            else if (args.Key == Key.Tab && Keyboard.Modifiers == ModifierKeys.None &&
+                     copyEditor.AcceptsTab && copyEditor.SelectionLength == 0)
+            {
+                args.Handled = true;
+                var text = copyEditor.Text;
+                var unit = detect.IsChecked ? DeveloperSourcesFormatting.Indentation(text, fallback) : fallback;
+                var column = copyEditor.CaretIndex - (text.AsSpan(0, copyEditor.CaretIndex).LastIndexOf('\n') + 1);
+                InsertAtSourceCarets(unit == "\t" ? unit : unit[(column % unit.Length)..]);
+            }
+        };
+
+        void ClearCarets()
+        {
+            if (insertingAtCarets || extraCarets.Count == 0) return;
+            extraCarets.Clear();
+            overlay.InvalidateVisual();
+        }
+
+        void Comment()
+        {
+            ClearCarets();
+            var text = copyEditor.Text;
+            var start = copyEditor.SelectionStart;
+            var end = start + copyEditor.SelectionLength;
+            if (end > start && text[end - 1] == '\n') end--;
+            start = text.AsSpan(0, start).LastIndexOf('\n') + 1;
+            var stop = text.IndexOf('\n', end);
+            end = stop < 0 ? text.Length : stop;
+            if (end > start && text[end - 1] == '\r') end--;
+            var name = (ActiveCopy?.Name ?? "").Split('?', '#')[0].ToLowerInvariant();
+            var language = name.EndsWith(".css") ? "css" : name.EndsWith(".html") || name.EndsWith(".htm") ? "html" : "js";
+            var edited = DeveloperSourcesFormatting.ToggleComment(text[start..end], language);
+            if (text.Length + edited.Length - (end - start) > copyEditor.MaxLength) return;
+            copyEditor.Select(start, end - start);
+            copyEditor.SelectedText = edited;
+            copyEditor.Select(start, edited.Length);
+            copyEditor.Focus();
+        }
+    }
+
+    private void InsertAtSourceCarets(string value)
+    {
+        var primary = copyEditor.CaretIndex;
+        var points = extraCarets.Append(primary).Distinct().Order().ToArray();
+        if ((long)value.Length * points.Length + copyEditor.Text.Length > copyEditor.MaxLength) return;
+        insertingAtCarets = true;
+        try
+        {
+            using (copyEditor.DeclareChangeBlock())
+            {
+                for (var i = points.Length - 1; i >= 0; i--)
+                {
+                    copyEditor.Select(points[i], 0);
+                    copyEditor.SelectedText = value;
+                }
+                extraCarets.Clear();
+                for (var i = 0; i < points.Length; i++)
+                {
+                    var next = points[i] + (i + 1) * value.Length;
+                    if (points[i] == primary) copyEditor.CaretIndex = next;
+                    else extraCarets.Add(next);
+                }
+            }
+        }
+        finally { insertingAtCarets = false; }
     }
 
     private void EditSourceCopy()

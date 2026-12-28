@@ -455,6 +455,7 @@ internal sealed partial class BrowserWindow
         {
             yield return new("file.import", "Bring Things Over…", BringThingsOver);
             yield return new("file.exportBookmarks", "Export Bookmarks…", ExportBookmarks);
+            if (Active is { Private: false }) yield return new("tabs.copyWindowJson", "Copy Window Tabs as JSON", CopyWindowTabsJson);
             yield return new("file.exportHistory", "Export History…", ExportHistory);
             yield return new("history.clear", "Clear History…", ShowClearHistory);
         }

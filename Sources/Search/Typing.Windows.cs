@@ -14,6 +14,7 @@ internal sealed partial class App
 
     internal async Task AttachWebTyping(CoreWebView2 core)
     {
+        await AttachSubstitutions(core);
         var correction = new WebTyping(core, () => Prefs.Autocorrect, predictions: false);
         var suggestions = new WebTyping(core, () => Prefs.InlinePredictions != false, predictions: true);
         webTyping.RemoveAll(reference => !reference.TryGetTarget(out _));

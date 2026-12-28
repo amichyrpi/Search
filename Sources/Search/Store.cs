@@ -18,11 +18,74 @@ public sealed class Store(string directory)
     public Preferences ReadPreferences()
     {
         var preferences = Read("preferences", Preferences.FreshInstall);
+        appearanceVersion = PreferencesVersion();
         // Existing profiles that predate a saved placement keep the original top strip.
         if (!preferences.HasTabLayout && (preferences.Welcomed ||
             new[] { "session.json", "windows.json", "pins.json" }.Any(name => File.Exists(Path.Combine(DirectoryPath, name)))))
             preferences.Layout = TabLayout.AcrossTop;
         return preferences;
+    }
+
+    private (DateTime Time, long Size)? appearanceVersion;
+
+    private (DateTime, long)? PreferencesVersion()
+    {
+        try
+        {
+            var file = new FileInfo(Path.Combine(DirectoryPath, "preferences.json"));
+            if (file.Exists && (file.Attributes & FileAttributes.ReparsePoint) == 0)
+                return (file.LastWriteTimeUtc, file.Length);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
+    // On activation follow only appearance changes. Do not deserialize the
+    // complete preferences object or reconfigure security settings on a live
+    // page. A newer build's unfamiliar values must leave each choice alone.
+    internal bool FollowAppearance(Preferences prefs)
+    {
+        if (PreferencesVersion() is not { } version || version == appearanceVersion ||
+            version.Item2 is <= 0 or > 4 * 1024 * 1024) return false;
+        try
+        {
+            using var stream = File.OpenRead(Path.Combine(DirectoryPath, "preferences.json"));
+            using var document = JsonDocument.Parse(stream);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            var defaults = Preferences.FreshInstall();
+            var changed = false;
+            void Take<T>(string key, T current, T fallback, Action<T> assign) where T : struct
+            {
+                var next = fallback;
+                if (root.TryGetProperty(key, out var item))
+                {
+                    if (typeof(T).IsEnum && item.ValueKind != JsonValueKind.String) return;
+                    try { next = item.Deserialize<T>(Options); }
+                    catch (JsonException) { return; }
+                    if (typeof(T).IsEnum && !Enum.IsDefined(typeof(T), next)) return;
+                    if (next is double width && (!double.IsFinite(width) || width < Metrics.sideMin || width > Metrics.sideMax)) return;
+                }
+                if (current.Equals(next)) return;
+                assign(next);
+                changed = true;
+            }
+            Take(nameof(prefs.Look), prefs.Look, defaults.Look, value => prefs.Look = value);
+            Take(nameof(prefs.Layout), prefs.Layout, defaults.Layout, value => prefs.Layout = value);
+            Take(nameof(prefs.Sidebar), prefs.Sidebar, defaults.Sidebar, value => prefs.Sidebar = value);
+            Take(nameof(prefs.SidebarOnRight), prefs.SidebarOnRight, defaults.SidebarOnRight, value => prefs.SidebarOnRight = value);
+            Take(nameof(prefs.SidebarWidth), prefs.SidebarWidth, defaults.SidebarWidth, value => prefs.SidebarWidth = value);
+            Take(nameof(prefs.RoomyTabs), prefs.RoomyTabs, defaults.RoomyTabs, value => prefs.RoomyTabs = value);
+            Take(nameof(prefs.RoomySquares), prefs.RoomySquares, defaults.RoomySquares, value => prefs.RoomySquares = value);
+            Take(nameof(prefs.NavigationOnLeft), prefs.NavigationOnLeft, defaults.NavigationOnLeft, value => prefs.NavigationOnLeft = value);
+            Take(nameof(prefs.InstantMotion), prefs.InstantMotion, defaults.InstantMotion, value => prefs.InstantMotion = value);
+            Take(nameof(prefs.PageCard), prefs.PageCard, defaults.PageCard, value => prefs.PageCard = value);
+            Take(nameof(prefs.ShowBookmarksBar), prefs.ShowBookmarksBar, defaults.ShowBookmarksBar, value => prefs.ShowBookmarksBar = value);
+            Take("tabs.shortcuts", prefs.ShowsTabShortcuts, defaults.ShowsTabShortcuts, value => prefs.ShowsTabShortcuts = value);
+            appearanceVersion = version;
+            return changed;
+        }
+        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { return false; }
     }
 
     public T Read<T>(string name, Func<T> fallback)
@@ -105,6 +168,7 @@ public sealed class Store(string directory)
             else
                 File.Move(temp, path);
             recoveredFiles.Remove(path);
+            if (name == "preferences") appearanceVersion = PreferencesVersion();
         }
         finally
         {

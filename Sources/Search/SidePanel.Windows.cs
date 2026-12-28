@@ -108,6 +108,7 @@ internal sealed partial class BrowserWindow
     }
 
     internal Task UpdateWebPanelStyle(string? host) => websitePanel?.UpdateSiteStyle(host) ?? Task.CompletedTask;
+    internal Task UpdateWebPanelScripts() => websitePanel?.UpdateUserScripts() ?? Task.CompletedTask;
 
     private void DockWebPanel(bool beforeToolbar)
     {
@@ -165,6 +166,9 @@ internal sealed partial class BrowserWindow
         private string? scriptSource;
         private Task documentScriptUpdate = Task.CompletedTask;
         private long scriptRevision;
+        private readonly SemaphoreSlim updatingScripts = new(1, 1);
+        private readonly List<string> contentScripts = [];
+        private readonly List<string> pageScripts = [];
         private FilterRules? appliedRules;
         private Uri? filteredPage;
 
@@ -432,6 +436,7 @@ internal sealed partial class BrowserWindow
                 await privacyNavigation.ObserveTLS(core);
                 if (disposed) return;
                 await UpdateDocumentScript();
+                await UpdateUserScripts();
                 if (!disposed) Navigate(First);
             }
             catch (Exception error) when (Unavailable(error))
@@ -453,6 +458,37 @@ internal sealed partial class BrowserWindow
             await privacySignal.Update(core, SendsPrivacySignal, preparingNavigation: true);
             await UpdateDocumentScript();
             Run(navigate);
+        }
+
+        // Keep the panel's registrations separate from its styles and browser
+        // scripts. The wrapper matches the destination after redirects, on
+        // each new document, without exposing the panel's host to user code.
+        internal async Task UpdateUserScripts()
+        {
+            await updatingScripts.WaitAsync();
+            try
+            {
+                if (Core is not { } core) return;
+                foreach (var id in pageScripts) core.RemoveScriptToExecuteOnDocumentCreated(id);
+                pageScripts.Clear();
+                await TabPage.Unregister(core, contentScripts);
+                var scripts = owner.app.PageScriptsFolder;
+                if (disposed || owner.PrivateWindow || !owner.Prefs.UserScripts || !scripts.On || scripts.Loaded.Count == 0) return;
+                await core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
+                foreach (var script in scripts.Loaded)
+                {
+                    if (disposed || !owner.Prefs.UserScripts) return;
+                    var source = "if (window === top) {\n" + script.Wrapped + "\n}";
+                    if (script.Metadata.World == UserScriptWorld.Page)
+                        pageScripts.Add(await core.AddScriptToExecuteOnDocumentCreatedAsync(source));
+                    else await TabPage.RegisterIsolated(core, contentScripts, source, "Search User Scripts");
+                }
+            }
+            catch (Exception error) when (Unavailable(error) || error is JsonException or TaskCanceledException)
+            {
+                if (!disposed) owner.Status("Search couldn't update the Side Panel's page scripts.");
+            }
+            finally { updatingScripts.Release(); }
         }
 
         private Task UpdateDocumentScript()

@@ -21,6 +21,7 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
     private DeveloperPerformanceEvent[] events = [];
     private HashSet<int> matches = [];
     private HashSet<int> dimmed = [];
+    internal HashSet<int> Hidden { get; } = [];
     internal void SetDimmed(HashSet<int> indices)
     {
         dimmed = indices;
@@ -79,6 +80,7 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
         // Timings, network and the sampled JS call stack occupy separate lanes.
         for (var i = 0; i < events.Length; i++)
         {
+            if (Hidden.Contains(i)) continue;
             var item = events[i];
             if (item.Start > range.End) break;
             if (item.End < range.Start || item.HeapBytes.HasValue) continue;

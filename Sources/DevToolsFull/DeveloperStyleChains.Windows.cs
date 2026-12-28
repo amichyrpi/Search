@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -5,6 +6,28 @@ namespace Search.Windows;
 
 internal static class DeveloperStyleChains
 {
+    // Step the angle under the caret, including inside rotate() and gradients.
+    // One keystroke is a degree even when the author's unit is a turn or radian.
+    internal static (string Text, int Start, int Length)? StepAngle(string text, int caret, bool up, bool shift)
+    {
+        if (text.Length > 4096) return null;
+        foreach (Match match in Regex.Matches(text, @"(?<![\w.#-])(-?(?:\d+(?:\.\d+)?|\.\d+))(deg|grad|rad|turn)\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        {
+            if (caret < match.Index || caret > match.Index + match.Length) continue;
+            if (!double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+                return null;
+            var unit = match.Groups[2].Value.ToLowerInvariant();
+            var scale = unit switch { "grad" => .9, "rad" => 180 / Math.PI, "turn" => 360, _ => 1 };
+            value += (up ? 1 : -1) * (shift ? 10 : 1) / scale;
+            if (!double.IsFinite(value)) return null;
+            if (unit != "deg") value = Math.Round(value, unit == "grad" ? 2 : 4, MidpointRounding.AwayFromZero);
+            var replacement = value.ToString("0.##########", CultureInfo.InvariantCulture) + unit;
+            return (text[..match.Index] + replacement + text[(match.Index + match.Length)..], match.Index, replacement.Length);
+        }
+        return null;
+    }
+
     private readonly record struct Call(int Start, int End, string Name, string Arguments);
 
     // Skip comments, strings and escapes. Parentheses and commas inside them

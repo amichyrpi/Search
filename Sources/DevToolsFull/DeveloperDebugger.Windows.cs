@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Windows.Automation;
+using System.Windows.Documents;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -142,10 +143,142 @@ internal sealed partial class InspectorView
         debuggerScopes.SelectionChanged += (_, _) => _ = ReadDebuggerScope();
     }
 
+    private readonly Dictionary<string, string> functionScripts = [];
+    private readonly Dictionary<string, string> loggedFunctions = new(ReferenceEqualityComparer.Instance);
+    private readonly MenuItem customFormatters = new() { Header = "Enable page custom formatters", IsCheckable = true };
+
+    private void BuildConsoleMenu()
+    {
+        var preserve = new MenuItem { Header = "Preserve log upon navigation", IsCheckable = true };
+        preserve.Click += (_, _) => preserveConsole = preserve.IsChecked;
+        customFormatters.Click += async (_, _) =>
+        {
+            customFormatters.IsEnabled = false;
+            if (!await SetCustomFormatters(customFormatters.IsChecked))
+            {
+                customFormatters.IsChecked = !customFormatters.IsChecked;
+                if (!dead) AddMessage("Custom formatters unavailable.");
+            }
+            customFormatters.IsEnabled = true;
+        };
+        var definition = new MenuItem { Header = "Show function definition", ToolTip = "Starts the debugger for this inspector" };
+        definition.Click += (_, _) =>
+        {
+            if (console.SelectedItem is string line && loggedFunctions.TryGetValue(line, out var handle))
+                _ = RevealFunction(handle);
+        };
+        var styled = new MenuItem { Header = "Copy styled selection" };
+        styled.Click += (_, _) =>
+        {
+            var rows = console.SelectedItems.Cast<string>().ToArray();
+            if (rows.Length == 0) return;
+            try { Clipboard.SetDataObject(StyledConsoleCopy(rows), true); }
+            catch (System.Runtime.InteropServices.COMException) { }
+        };
+        var menu = new ContextMenu { Items = { definition, styled, new Separator(), preserve, customFormatters } };
+        menu.Opened += (_, _) =>
+        {
+            preserve.IsChecked = preserveConsole;
+            styled.IsEnabled = console.SelectedItems.Count != 0;
+            definition.IsEnabled = console.SelectedItems.Count == 1 && console.SelectedItem is string line && loggedFunctions.ContainsKey(line);
+        };
+        console.PreviewMouseRightButtonDown += (_, args) =>
+        {
+            if (args.OriginalSource is DependencyObject child &&
+                ItemsControl.ContainerFromElement(console, child) is ListBoxItem { IsSelected: false } row)
+                console.SelectedIndex = console.ItemContainerGenerator.IndexFromContainer(row);
+        };
+        console.ContextMenu = menu;
+        messages.CollectionChanged += (_, args) =>
+        {
+            if (messages.Count == 0) loggedFunctions.Clear();
+            if (args.OldItems != null) foreach (string line in args.OldItems) loggedFunctions.Remove(line);
+        };
+    }
+
+    internal static DataObject StyledConsoleCopy(IReadOnlyList<string> rows)
+    {
+        var paragraph = new Paragraph { FontFamily = ChromeFonts.Mono, FontSize = 11 };
+        foreach (var row in rows)
+        {
+            if (paragraph.Inlines.Count != 0) paragraph.Inlines.Add(new LineBreak());
+            var error = row.StartsWith("[error]", StringComparison.Ordinal) || row.StartsWith("Error:", StringComparison.Ordinal);
+            var warning = row.StartsWith("[warning]", StringComparison.Ordinal) || row.StartsWith("[warn]", StringComparison.Ordinal);
+            var input = row.StartsWith("> ", StringComparison.Ordinal);
+            paragraph.Inlines.Add(new Run(row)
+            {
+                Foreground = error ? Brushes.Firebrick : warning ? Brushes.DarkGoldenrod : input ? Brushes.RoyalBlue : Brushes.Black,
+                FontWeight = error || warning ? FontWeights.Bold : FontWeights.Normal
+            });
+        }
+        var document = new FlowDocument(paragraph);
+        var range = new TextRange(document.ContentStart, document.ContentEnd);
+        using var buffer = new MemoryStream();
+        range.Save(buffer, DataFormats.Rtf);
+        var data = new DataObject();
+        data.SetData(DataFormats.Rtf, System.Text.Encoding.ASCII.GetString(buffer.ToArray()));
+        data.SetText(string.Join(Environment.NewLine, rows));
+        return data;
+    }
+
+    private async Task<bool> SetCustomFormatters(bool enabled)
+    {
+        if (inspectedCore is not { } core || enabled && !Target.CanUseInspector) return false;
+        try
+        {
+            await InspectorProtocol.Call(core, "Runtime.setCustomObjectFormatterEnabled", new { enabled });
+            return true;
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error)) { return false; }
+    }
+
+    private async Task RevealFunction(string objectId)
+    {
+        var document = Target.InspectorDocument;
+        var panel = tool;
+        if (!Target.CanUseInspector) return;
+        try
+        {
+            var details = await SendDebugger("Runtime.getProperties", new { objectId, ownProperties = true });
+            if (!CurrentDocument(document) || tool != panel) return;
+            if (details.TryGetProperty("internalProperties", out var properties))
+                foreach (var item in properties.EnumerateArray())
+                {
+                    if (item.GetProperty("name").GetString() != "[[FunctionLocation]]") continue;
+                    var location = item.GetProperty("value").GetProperty("value");
+                    if (!functionScripts.TryGetValue(location.GetProperty("scriptId").GetString() ?? "", out var url)) break;
+                    var target = new DeveloperSourceLocation(url, location.GetProperty("lineNumber").GetInt32() + 1,
+                        location.GetProperty("columnNumber").GetInt32() + 1);
+                    if (await OpenLinkedSource(target, panel)) return;
+                    break;
+                }
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+        if (CurrentDocument(document)) AddMessage("Function source unavailable.");
+    }
+
     private void StartDebugger()
     {
         Subscribe("Page.loadEventFired", message => _ = RefreshWatches());
-        Subscribe("Debugger.scriptParsed", debugger.ScriptParsed);
+        Subscribe("Debugger.scriptParsed", message =>
+        {
+            debugger.ScriptParsed(message);
+            if (message.TryGetProperty("scriptId", out var id) && id.GetString() is { } key &&
+                message.TryGetProperty("url", out var url) && url.GetString() is { Length: > 0 } address)
+                functionScripts[key] = address;
+        });
+        // The protocol console listener appends the visible line first.
+        // Match it by identity so duplicate messages keep distinct handles.
+        Subscribe("Runtime.consoleAPICalled", message =>
+        {
+            if (messages.Count == 0 || !message.TryGetProperty("args", out var arguments) ||
+                arguments.GetArrayLength() != 1 || !arguments[0].TryGetProperty("type", out var type) ||
+                type.GetString() != "function" || !arguments[0].TryGetProperty("objectId", out var handle) ||
+                handle.GetString() is not { } id) return;
+            var line = messages[^1];
+            if (line.StartsWith("[" + message.GetProperty("type").GetString() + "] ", StringComparison.Ordinal))
+                loggedFunctions[line] = id;
+        });
         Subscribe("Debugger.paused", message =>
         {
             if (debuggerActivation is null) return;
@@ -242,16 +375,115 @@ internal sealed partial class InspectorView
         RevealSourceMatch(start + offset, length - offset);
     }
 
+    private readonly Dictionary<string, string> scopeValues = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, string> sourceHints = [];
+    private readonly Dictionary<int, (int End, string Value)> hoverValues = [];
+    private SourceOverlay sourceValues = null!;
+    private bool inlineValues = true;
+
+    private Grid WithSourceValues()
+    {
+        sourceValues = new SourceOverlay(DrawSourceValues);
+        sourceText.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => sourceValues.InvalidateVisual()));
+        sourceText.TextChanged += (_, _) => IndexSourceValues();
+        sourceText.ToolTipOpening += (_, args) =>
+        {
+            var offset = sourceText.GetCharacterIndexFromPoint(Mouse.GetPosition(sourceText), false);
+            var value = SourceValueAt(offset);
+            if (value == null) args.Handled = true;
+            else sourceText.ToolTip = value;
+        };
+        var show = new MenuItem { Header = "Display variable values inline while debugging", IsCheckable = true, IsChecked = true };
+        show.Click += (_, _) => { inlineValues = show.IsChecked; sourceValues.InvalidateVisual(); };
+        sourceTree.ContextMenu!.Items.Add(show);
+        return new Grid { Children = { sourceText, sourceValues } };
+    }
+
+    internal string? SourceValueAt(int offset)
+    {
+        if (offset < 0 || offset >= sourceText.Text.Length || hoverValues.Count == 0) return null;
+        var start = offset;
+        while (start > 0 && (char.IsLetterOrDigit(sourceText.Text[start - 1]) || sourceText.Text[start - 1] is '_' or '$')) start--;
+        return hoverValues.TryGetValue(start, out var item) && offset < item.End ? item.Value : null;
+    }
+
+    // Only read values already supplied by the selected scope. Never run
+    // page expressions or invoke accessors in response to pointer movement.
+    private void IndexSourceValues()
+    {
+        sourceHints.Clear();
+        hoverValues.Clear();
+        sourceValues.InvalidateVisual();
+        sourceText.ToolTip = "Read-only source";
+        if (scopeValues.Count == 0 || debuggerFrames.SelectedItem is not DeveloperDebugger.Frame frame ||
+            frame.Location.Url != selectedSource?.Url || selectedSource?.Script != true ||
+            sourceText.Text.Length > 65536) return;
+        var through = DisplayLine(frame.Location.Line, frame.Column - 1);
+        var text = sourceText.Text;
+        var line = 1;
+        var previous = 0;
+        var member = false;
+        foreach (var token in DeveloperSourcesFormatting.Tokens(text, "js"))
+        {
+            line += text.AsSpan(previous, token.Start - previous).Count('\n');
+            previous = token.Start;
+            if (token.Kind == "comment") continue;
+            if (!member && token.Kind == "word" && scopeValues.TryGetValue(token.Text, out var description))
+            {
+                hoverValues[token.Start] = (token.Start + token.Text.Length, description);
+                if (line <= through) sourceHints.TryAdd(line - 1, description);
+            }
+            member = token.Text is "." or "?.";
+        }
+    }
+
+    private void DrawSourceValues(DrawingContext drawing)
+    {
+        if (!inlineValues || sourceHints.Count == 0) return;
+        var first = sourceText.GetFirstVisibleLineIndex();
+        if (first < 0) return;
+        var last = Math.Min(sourceText.LineCount - 1, sourceText.GetLastVisibleLineIndex());
+        var dpi = VisualTreeHelper.GetDpi(sourceText).PixelsPerDip;
+        for (var line = first; line <= last; line++)
+        {
+            if (!sourceHints.TryGetValue(line, out var value)) continue;
+            var start = sourceText.GetCharacterIndexFromLineIndex(line);
+            if (start < 0) continue;
+            var end = start + sourceText.GetLineText(line).TrimEnd('\r', '\n').Length;
+            if (end > sourceText.Text.Length) continue;
+            var caret = sourceText.GetRectFromCharacterIndex(end);
+            if (caret.IsEmpty) continue;
+            var label = new System.Windows.Media.FormattedText(value, System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight, new Typeface(sourceText.FontFamily, FontStyles.Italic, FontWeights.Normal, FontStretches.Normal),
+                sourceText.FontSize, SystemParameters.HighContrast ? sourceText.Foreground : Brushes.SteelBlue, dpi);
+            drawing.DrawText(label, new Point(caret.X + 12, caret.Top));
+        }
+    }
+
     private async Task ReadDebuggerScope()
     {
         debuggerProperties.ItemsSource = null;
+        scopeValues.Clear();
+        IndexSourceValues();
         if (inspectedCore is not { } core || debuggerScopes.SelectedItem is not DeveloperDebugger.Scope scope) return;
         try
         {
             var result = await InspectorProtocol.Call(core, "Runtime.getProperties",
                 new { objectId = scope.ObjectId, ownProperties = true, generatePreview = true });
             if (!dead && ReferenceEquals(scope, debuggerScopes.SelectedItem))
+            {
                 debuggerProperties.ItemsSource = DeveloperDebugger.Properties(result).ToArray();
+                if (scope.Name.Split(' ')[0] is not ("local" or "block" or "closure" or "catch") ||
+                    !result.TryGetProperty("result", out var properties) || properties.ValueKind != JsonValueKind.Array) return;
+                foreach (var item in properties.EnumerateArray().Take(500))
+                {
+                    if (!item.TryGetProperty("name", out var name) || name.GetString() is not { Length: > 0 and <= 128 } key ||
+                        !item.TryGetProperty("value", out var value)) continue;
+                    var text = DeveloperConsoleObjects.Describe(value).ReplaceLineEndings(" ");
+                    scopeValues[key] = key + " = " + (text.Length > 100 ? text[..100] + "\u2026" : text);
+                }
+                IndexSourceValues();
+            }
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error))
         {
@@ -500,6 +732,7 @@ internal sealed partial class InspectorView
 
     private void CloseDebugger()
     {
+        if (customFormatters.IsChecked || !customFormatters.IsEnabled) _ = SetCustomFormatters(false);
         if (debuggerActivation is null || inspectedCore is not { } core) return;
         // Queue teardown immediately, before the tab can reopen its inspector.
         if (debugger.PauseReason is not null) _ = Stop(core, "Debugger.resume");

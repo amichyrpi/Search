@@ -25,7 +25,7 @@ internal sealed partial class InspectorView
     private readonly Canvas performanceFilmstrip = new() { Height = 40, ClipToBounds = true, Visibility = Visibility.Collapsed };
     private readonly Dictionary<DeveloperPerformanceScreenshot, ImageSource?> performanceImages = [];
     private readonly ComboBox performanceRecordings = new() { MaxWidth = 210, MinWidth = 85 };
-    private readonly ComboBox performanceMode = new() { ItemsSource = new[] { "Event log", "Bottom-up", "Call tree", "Annotations", "Network", "Memory" }, SelectedIndex = 0 };
+    private readonly ComboBox performanceMode = new() { ItemsSource = new[] { "Event log", "Bottom-up", "Call tree", "Annotations", "Network", "Memory", "Insights", "By domain", "By category", "Custom tracks" }, SelectedIndex = 0 };
     private readonly WrapPanel annotationBar = new() { Visibility = Visibility.Collapsed };
     private readonly TextBox annotationText = new() { Width = 180, MaxLength = 120 };
     private Button addNote = null!, linkEntry = null!, deleteNote = null!;
@@ -71,6 +71,8 @@ internal sealed partial class InspectorView
         clearPerformance = Command("Clear", "Clear", "Clear recording history", ClearPerformance);
         savePerformance = Command("Save", "Save", "Save profile", () => _ = TransferPerformance(false));
         loadPerformance = Command("Load", "Load", "Load profile", () => _ = TransferPerformance(true));
+        Command("Metrics", "Live metrics", "Measure this page now", () => _ = ReadLiveMetrics());
+        ConfigureFlameChart();
         AutomationProperties.SetName(performanceRecordings, "Recording history");
         AutomationProperties.SetAutomationId(performanceRecordings, "WebInspectorPerformanceHistory");
         performanceRecordings.ToolTip = "The last five recordings in this inspector";
@@ -345,6 +347,7 @@ internal sealed partial class InspectorView
 
     private void ResetPerformanceView()
     {
+        performanceChart.Hidden.Clear();
         performanceProfile = null;
         ResetPerformanceFilmstrip();
         CancelAnnotation();
@@ -440,6 +443,7 @@ internal sealed partial class InspectorView
 
     private void ShowProfile(DeveloperPerformanceProfile profile)
     {
+        performanceChart.Hidden.Clear();
         CancelAnnotation();
         ResetPerformanceFilmstrip();
         performanceProfile = profile;
@@ -572,7 +576,8 @@ internal sealed partial class InspectorView
         if (performanceProfile is not { } profile) return;
         var range = performanceWindow.Current;
         if (performanceMode.SelectedIndex == 0)
-            performanceList.ItemsSource = profile.Events.Where(item => item.Start <= range.End && item.End >= range.Start).ToArray();
+            performanceList.ItemsSource = profile.Events.Where((item, index) => !performanceChart.Hidden.Contains(index) &&
+                item.Start <= range.End && item.End >= range.Start).ToArray();
         else if (performanceMode.SelectedIndex == 3)
             performanceList.ItemsSource = profile.Annotations.OrderBy(annotation => annotation.Range.Start).ToArray();
         else if (performanceMode.SelectedIndex == 4)
@@ -581,6 +586,8 @@ internal sealed partial class InspectorView
         else if (performanceMode.SelectedIndex == 5)
             performanceList.ItemsSource = profile.Events.Where(item => item.HeapBytes.HasValue &&
                 item.Start <= range.End && item.End >= range.Start).ToArray();
+        else if (performanceMode.SelectedIndex >= 6)
+            performanceList.ItemsSource = ExtraPerformanceRows(profile, range, performanceMode.SelectedIndex).ToArray();
         else performanceList.ItemsSource = profile.Activities(performanceMode.SelectedIndex == 1, range).ToArray();
         if (performanceList.Items.Count > 0) performanceList.SelectedIndex = 0;
     }
@@ -596,7 +603,8 @@ internal sealed partial class InspectorView
     private void SearchPerformance()
     {
         performanceMatches = performanceProfile == null ? [] :
-            DeveloperPerformanceFind.Matches(performanceQuery.Text, performanceProfile.Events).ToArray();
+            DeveloperPerformanceFind.Matches(performanceQuery.Text, performanceProfile.Events)
+                .Where(index => !performanceChart.Hidden.Contains(index)).ToArray();
         performanceHighlights = performanceMatches.ToHashSet();
         performanceHit = -1;
         if (!string.IsNullOrWhiteSpace(performanceQuery.Text)) FindPerformance(InspectorFind.Next);

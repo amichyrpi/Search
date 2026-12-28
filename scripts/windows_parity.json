@@ -3447,6 +3447,638 @@
     "Sources/DevToolsShared/PageObserver.swift": [
       "Partial",
       "LighthouseScripts.cs collects navigation and page metrics and DeveloperPerformanceCapture.Windows.cs records timings. Not all panels share a continuous observer."
+    ],
+    "Sources/Search/FoldFrames.swift": [
+      "Partial",
+      "FrameBench.Windows.cs MeasureFolds stages a smoke-test BrowserWindow off screen, calls the real Fold() four times, samples its WPF column transform and changing page widths, and reports movement gaps, tick gaps and CPU per press. Fixed workload. No CALayer census, redraw attribution, traffic-light geometry or idle display-link baseline."
+    ],
+    "Sources/Search/PaceFrames.swift": [
+      "Partial",
+      "FrameBench.Windows.cs MeasureColumnScroll drives the actual tab ScrollViewer through 20 steps and 50 decaying glide steps, checks for scroll progress and reports WPF rendering intervals, gaps over 13 ms, offsets and process CPU. No space swipe, zoom, native wheel dispatch, hit chain, row-build or slot measurement counts."
+    ],
+    "Sources/Search/ScrollFrames.swift": [
+      "Partial",
+      "FrameBench.Windows.cs RunIfRequested loads a local 600-row HTML fixture in a real tab and records wall and Web Performance navigation timings. MeasurePageScroll runs three scripted drag/glide sequences in requestAnimationFrame, sampling scrollY for 211 callbacks and reporting travel and movement gaps. No bare-view comparison, native input phases, layer churn, occlusion override or arbitrary URL workloads."
+    ],
+    "Sources/Search/PerfLog.swift": [
+      "Partial",
+      "FrameBench.Windows.cs Install and RunIfRequested collect process-relative marks, outer WPF Dispatcher operation count, summed busy time, operations over 16 ms and process CPU into frames.json for SEARCH_PERF=1 smoke runs. Dispatcher operations exclude unobserved Win32 message handling. No row totals, per-step pass summaries or general Bench endpoint."
+    ],
+    "Sources/Search/Stuck.swift": [
+      "Partial",
+      "ProcessHealth.Windows.cs Watch requests the retiring HTTP(S) main frame's WebView2 renderer association, checks PID and start time, measures CPU against 80% of one core over at least 10 seconds, and traces a warning only for a remaining renderer with no associated frames. A disappearing association can be missed. No process termination because WebView2 may still host workers, and no retained sign-in controller checks."
+    ],
+    "Sources/Search/Trim.swift": [
+      "Partial",
+      "ProcessHealth.Windows.cs Install and CheckMemory check working set in a background task on deactivation and two seconds after FilterService replaces its rules. Growth over 64 MiB from the last collection requests an optimized managed GC. No extension DNR completion hook, native allocator pressure relief or guaranteed working-set reduction."
+    ],
+    "Sources/Search/Octicons.swift": [
+      "Partial",
+      "PullRequestStatus.Windows.cs PullRequestSign.Outline matches all four 16-unit path strings in da77e742 for open, draft, merged and closed. Draw renders WPF geometries with the original 16-unit bounds, flattened at 0.01 tolerance, in cached light and dark badges. No SVG wrapper or pixel-equivalence comparison."
+    ],
+    "Sources/Search/Substitutions.swift": [
+      "Partial",
+      "Substitutions.cs and Substitutions.Windows.cs provide default-off stored smart quote and dash menu choices and an isolated WebView2 beforeinput handler for ordinary text inputs and textareas. Skips composition, selections and opted-out fields. No contenteditable support, language-specific typography, system text-replacement dictionary or substitutions panel."
+    ],
+    "Prototype/translate-bench.swift": [
+      "Partial",
+      "Prototype/translate-bench.Windows.html reads a local JSON string array, checks on-device Translator availability, deduplicates, batches 24 then 160, times the first slice and total, compares ordered numeric markers and displays up to eight losses. Uses per-string browser translations within each batch. Requires an available browser model and API, with no Apple session or CLI mode."
+    ],
+    "Sources/DevToolsFull/DeveloperDOMTreeModel.swift": [
+      "Partial",
+      "Inspector.Protocol.Windows.cs builds expandable CDP rows with open shadow roots and ARIA role warnings. DeveloperElements.Windows.cs adds adopted-sheet rows and hides comments from display and Find. Each child read takes 250 nodes. No closing-tag rows, badge overlays or issue underlines."
+    ],
+    "Sources/DevToolsFull/DeveloperElementsAccessibilityTree.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs builds a role/name tree from Accessibility.getFullAXTree, skips ignored nodes, deduplicates IDs and reveals DOM nodes on Enter or double-click. InspectorElements.WindowsTests.cs checks a named button. Snapshot capped at depth 12 and 5,000 nodes, without lazy loading or hover highlighting."
+    ],
+    "Sources/DevToolsFull/DeveloperElementsAutomation.swift": [
+      "Partial",
+      "InspectorElements.WindowsTests.cs drives the installed Windows inspector controls and CDP through ExerciseInspectorElements for adopted sheets, a role warning, variable and math hints, APCA, grid flow, regex and declaration order. Windows smoke coverage only. No elements.* JSON command dispatcher or general issue-mark lookup."
+    ],
+    "Sources/DevToolsFull/DeveloperElementsBridgeScript.swift": [
+      "Partial",
+      "Inspector.Protocol.Windows.cs uses DOM.describeNode and DOM.getOuterHTML. DeveloperElements.Windows.cs uses DOM.scrollIntoViewIfNeeded and resolves selected nodes for bounded Runtime.callFunctionOn reads and edits with remote object cleanup. No mirrored mutation stream, CSS/XPath copying, hide toggle or store-as-global."
+    ],
+    "Sources/DevToolsFull/DeveloperElementsListeners.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs reads direct node listeners through DOMDebugger.getEventListeners and filters event types, capture/passive/once flags, first-line handler previews and script coordinates. InspectorElements.WindowsTests.cs checks a real capture-once handler. No ancestor list, removal, breakpoints or expanded source."
+    ],
+    "Sources/DevToolsFull/DeveloperElementsSettings.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs implements Show HTML comments, initially enabled. InspectorElements.WindowsTests.cs checks hiding and restoring the row and its search header. Per-inspector only. No saved defaults or controls for user-agent roots, rulers, inspect tooltip or tree line wrap."
+    ],
+    "Sources/DevToolsFull/DeveloperFontEditor.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs exposes font-family including fallback lists, font-size, line-height, font-weight and letter-spacing in Inline CSS. Apply sets or clears a property and preserves priority. InspectorElements.WindowsTests.cs checks live weight changes and stale rejection. No per-rule popover, family picker or sliders."
+    ],
+    "Sources/DevToolsFull/DeveloperGlobalListeners.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs resolves window separately and sorts its direct DOMDebugger listeners by event type with source preview, flags and one-based script coordinates. InspectorElements.WindowsTests.cs checks isolation from node listeners. First 1,000 only. No Remove or Sources jump."
+    ],
+    "Sources/DevToolsFull/DeveloperImageNaturalSize.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs compares the selected image's natural and rendered dimensions at device pixel ratio, rechecks small same-origin HTTP(S) candidates with a detached Image for up to 1.5 s and accepts only larger areas. Isolated WebView2 test corrected a 2x srcset from 50 to 100 px. No batch Lighthouse/Performance integration, cross-origin probes or cache busting."
+    ],
+    "Sources/DevToolsFull/DeveloperInactiveCSS.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs diagnoses matched author declarations using computed display, position, overflow, columns, element type and parent layout. Includes flex/grid items and containers, static offsets, inline dimensions, table spacing and float. InspectorElements.WindowsTests.cs checks inactive flex-grow. CSS Overview retains its narrower computed-style checks."
+    ],
+    "Sources/DevToolsFull/DeveloperInspectCommon.swift": [
+      "Partial",
+      "DeveloperCSSOverview.Windows.cs shows capture and stale-node errors in a selectable wrapping problem band below the toolbar, cleared on retry or reset. Limited to CSS Overview. No shared column-title style or equivalent band in other panels."
+    ],
+    "Sources/DevToolsFull/DeveloperStyleAngle.swift": [
+      "Partial",
+      "DeveloperStyleChains.Windows.cs steps deg, grad, rad and turn tokens under the Inline CSS caret by 1 degree or 10 with Shift, retaining the unit. InspectorElements.WindowsTests.cs checks turns, gradians and identifier exclusion. No dial, snapping or unit-switching swatch."
+    ],
+    "Sources/DevToolsFull/DeveloperStyleSpecificity.swift": [
+      "Partial",
+      "DeveloperElements.Windows.cs displays each author selector's Blink-provided (a,b,c) specificity in Styles. InspectorElements.WindowsTests.cs checks a live selector list with :where() and a class. Inline text only, without hover or a fallback parser for engines omitting scores."
+    ],
+    "Sources/DevToolsFull/DeveloperConsoleFormatters.swift": [
+      "Partial",
+      "DeveloperConsoleObjects.cs reads bounded V8 customPreview.header JsonML, including nested text, lists and table cells. DeveloperSources.WindowsTests.cs checks malformed and unsupported headers fall back to ordinary previews. No formatter bodies, nested object references or CSS."
+    ],
+    "Sources/DevToolsFull/DeveloperConsoleFormattersView.swift": [
+      "Partial",
+      "DeveloperDebugger.Windows.cs adds a Console menu toggle for Runtime.setCustomObjectFormatterEnabled. Incoming previews replace ordinary object text in the dock through DeveloperConsoleObjects.Describe, with line breaks for block nodes. No disclosure controls, interactive objects or styled runs."
+    ],
+    "Sources/DevToolsFull/DeveloperConsoleFunctionDefinition.swift": [
+      "Partial",
+      "DeveloperDebugger.Windows.cs associates a single logged function with its remote handle. Show function definition resolves [[FunctionLocation]] and scriptParsed coordinates through OpenLinkedSource, including loaded source maps. No definitions for nested properties, prompt results, native functions or worker targets."
+    ],
+    "Sources/DevToolsFull/DeveloperConsoleScript.swift": [
+      "Partial",
+      "Inspector.Protocol.Windows.cs receives Runtime.consoleAPICalled arguments and exceptions and requests Runtime.evaluate previews. DeveloperConsoleObjects.cs decodes primitives and preview properties. WebView2 supplies these directly. No completion service, eager preview or interactive console property tree."
+    ],
+    "Sources/DevToolsFull/DeveloperConsoleSettings.swift": [
+      "Partial",
+      "DeveloperDebugger.Windows.cs exposes preserve-log and custom-formatter toggles in the Console menu. Inspector.Protocol.Windows.cs retains messages on navigation when enabled. Session-only settings, without the full preferences pane, live expressions or sidebar counts."
+    ],
+    "Sources/DevToolsFull/DeveloperConsoleStyledCopy.swift": [
+      "Partial",
+      "DeveloperDebugger.Windows.cs offers Copy styled selection, writing plain text and monospace RTF with distinct warning, error and prompt styling. DeveloperSources.WindowsTests.cs checks both clipboard formats without replacing the clipboard. No %c styles or per-value coloring."
+    ],
+    "Sources/DevToolsFull/DeveloperConsoleSyntax.swift": [
+      "Partial",
+      "Inspector.Protocol.Windows.cs uses Runtime.compileScript before wrapping a possible object literal from DeveloperConsoleObjects.ObjectExpression, then evaluates with replMode and awaitPromise. Invalid wrappers leave the original block intact. No separate JavaScriptCore async-body parser or rewriting."
+    ],
+    "Sources/DevToolsFull/DeveloperHeaderOverrides.swift": [
+      "Partial",
+      "DeveloperSourcesGrouping.cs validates up to 32 ASCII metadata entries, replaces duplicate names case-insensitively and preserves repeated or empty values. DeveloperSourcesCopies.Windows.cs passes merged headers to Fetch.fulfillRequest. Only X-Debug-*, Content-Language and Server-Timing on exact script or CSS body overrides. No .headers files, globs or cookie merge."
+    ],
+    "Sources/DevToolsFull/DeveloperHeaderOverridesEditor.swift": [
+      "Partial",
+      "DeveloperSourcesCopies.Windows.cs adds a Headers editor to Sources overrides, keeping a draft per resource and applying validated values on individual Save. DeveloperSources.WindowsTests.cs checks rejection of Set-Cookie and saving Server-Timing. No Network sheet, per-row diffs or separate header-only rules."
+    ],
+    "Sources/DevToolsFull/DeveloperQuickSource.swift": [
+      "Partial",
+      "DeveloperSourcesTabs.Windows.cs pins an independent read-only Quick source pane below the tools. It mirrors the selected source and pretty-print changes, with an Open action and command menu entry. Quick open returns to Sources. No dedicated quick-pane find or line navigation."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesEditing.swift": [
+      "Partial",
+      "DeveloperSourcesCopies.Windows.cs connects Ctrl+/ and Editor > Toggle comment to line and block editing in local copies. DeveloperSourcesFormatting.cs preserves shared indentation and excludes blank lines in line mode. No select-next-occurrence, undo-occurrence or matching-bracket command."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesFolding.swift": [
+      "Partial",
+      "DeveloperSourcesFormatting.Preview pairs multiline braces, parentheses and brackets using formatter tokens. DeveloperSourcesTabs.Windows.cs folds and restores blocks in Quick source without editing the original. No per-line gutter controls, HTML element folding or folding in the main editor."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesHighlighting.swift": [
+      "Partial",
+      "DeveloperSourcesTabs.Windows.cs colors Quick source text runs for comments, strings, regexes, numbers and selected keywords using DeveloperSourcesFormatting.Tokens on JS, CSS and JSON. Falls back to plain text above 65,536 characters or 5,000 tokens. No full HTML, JSX or TypeScript lexer or main-editor painting."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesHover.swift": [
+      "Partial",
+      "DeveloperDebugger.Windows.cs maps hovered JS identifier offsets to values already read from the selected local, closure, block or catch scope. DeveloperSources.WindowsTests.cs checks a paused argument and clearing on resume. No property-chain evaluation, object expansion or authored-file mapping."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesInlineValues.swift": [
+      "Partial",
+      "DeveloperDebugger.Windows.cs paints a matched scope value after visible code lines through the paused statement and updates on scrolling and scope changes. Limited to the first matching identifier per line, selected scope and scripts up to 65,536 characters. No shadowing analysis or source-map binding reconstruction."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesPreferences.swift": [
+      "Partial",
+      "DeveloperSourcesCopies.Windows.cs offers indentation detection, 2/4/8 spaces or tabs, and Tab moves focus. DeveloperDebugger.Windows.cs adds an inline-values toggle in the tree menu. Inspector-local settings only. Other preferences and persistence remain absent."
+    ],
+    "Sources/DevToolsFull/SourceCarets.swift": [
+      "Partial",
+      "DeveloperSourcesCopies.Windows.cs supports Alt-click to add or remove up to 64 extra insertion points in local copies, draws their positions and inserts typed text at distinct offsets in one WPF change block. No multi-selection, coordinated deletion, vertical movement or multi-caret paste."
+    ],
+    "Sources/DevToolsFull/DeveloperApplication.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs ApplicationPanel.Reload reads the inspected WebView2 main document’s local/session storage, storage estimate, eligible cookies, database and store names, cache names and origin-private root entries. No record or cache-entry paging, recursive filesystem browser or selective site-data clearing."
+    ],
+    "Sources/DevToolsFull/DeveloperApplicationEditors.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs ApplicationPanel.Edit and Mutate provide raw key and multiline value editing, add, rename, save and cancel for local/session storage. Rejects stale writes and collisions. No cookie editor or subframe edits."
+    ],
+    "Sources/DevToolsFull/DeveloperApplicationFrames.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs ReadFrames associates CDP frame IDs and URLs with the inspector’s existing source files. OpenInSources selects the matching file. No owner-element reveal, Network selection or live permissions-policy inspection."
+    ],
+    "Sources/DevToolsFull/DeveloperApplicationManifest.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs ReadManifest displays Page.getAppManifest URL, diagnostics with line numbers, individual manifest fields and JSON arrays such as icons, with a raw fallback. No thumbnail loading, icon validation or installability audit."
+    ],
+    "Sources/DevToolsFull/DeveloperApplicationMore.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs Collector computes per-category percentages from StorageManager.estimate usageDetails. ReadFrames reports security origin and isolation, and ReadCookies flags SameSite=None without Secure. No response-header policy parser or unattributed-size estimate."
+    ],
+    "Sources/DevToolsFull/DeveloperApplicationMoreViews.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs Storage shows usage, quota, persistence, available category sizes and percentages in the table. Selecting a frame previews its URL, MIME type and reported security context. No segmented chart or permissions-policy cards."
+    ],
+    "Sources/DevToolsFull/DeveloperApplicationScript.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs Evaluate executes Collector in the main frame’s Search.Application isolated world. Address, pagehide token and original values guard local/session add, rename, update and delete. Snapshots are bounded and oversized entries are read-only. No bulk clearing or IndexedDB, cache or file deletion."
+    ],
+    "Sources/DevToolsFull/DeveloperApplicationTable.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs MakeColumns and Render supply a resizable three-column WPF GridView, reversible text sorting and keyboard row selection. Double-click opens the separate Web Storage editor. No inline cell editing, numeric sort or multi-selection."
+    ],
+    "Sources/DevToolsFull/DeveloperApplicationTree.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs Section navigation and ReadFrames walk Page.getResourceTree recursively, indenting frames and their resources with depth and row limits. No collapsible origin, index or folder nodes. Storage targets the top document only."
+    ],
+    "Sources/DevToolsFull/DeveloperApplicationView.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs BuildApplicationPane creates the docked section selector, refresh and filter controls, table, details and contextual actions. Reload discards superseded results on section and navigation changes. No live storage-event updates, breadcrumbs or pagination."
+    ],
+    "Sources/DevToolsFull/DeveloperCookieRules.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs ReadCookies requests Network.getCookies for the document URL only, excluding partitioned, expired and insecure-target Secure cookies. MatchesCookie checks host-only versus dotted domains and path boundaries. Main document only, dependent on Chromium’s cookie metadata."
+    ],
+    "Sources/DevToolsFull/DeveloperJSON.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs Field and ReadRows extract typed protocol values. Bytes formats finite sizes in decimal B through TB with a tenth below 100 scaled units. No shared Swift dictionary extensions, time spans or timing-format suite."
+    ],
+    "Sources/DevToolsFull/DeveloperResources.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs Reload reads up to 2,000 authored files already discovered by the Sources source-map scanner, retaining URL, initiating script, content availability and UTF-8 bytes. Render implements positive and negative URL words. No independent request history, map fetch status or failure logging."
+    ],
+    "Sources/DevToolsFull/DeveloperResourcesView.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs Developer resources lists authored URLs, initiators and content sizes, totals available text bytes, filters URLs and opens available files in Sources. Requires prior Sources discovery. No pending or failed request rows or clear-log action."
+    ],
+    "Sources/DevToolsFull/DeveloperServiceWorkers.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs Collector lists main-origin registrations with active, waiting and installing script URLs and states, controller match, updateViaCache and sync availability. Update and unregister recheck the selected scope and worker description. No sync dispatch, skip waiting, push subscription lookup or update-on-reload."
+    ],
+    "Sources/DevToolsFull/DeveloperServiceWorkersView.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs Service workers rows show scope, worker states and controller status. Selection reveals cache and sync details, with Update and confirmed Unregister followed by refresh. No live polling, registration cards or event simulation."
+    ],
+    "Sources/DevToolsFull/DeveloperStorageValuePreview.swift": [
+      "Partial",
+      "DeveloperApplication.Windows.cs ShowPreview and DecodeValue optionally percent-decode Web Storage and cookie values, preserving plus signs and malformed input. Bounded JSON objects and arrays are pretty-printed without changing editor data. No expandable JSON tree or persisted toggle."
+    ],
+    "Sources/Search/AI.swift": [
+      "Partial",
+      "Release gate only. At da77e742 AI.shipped is false and Prefs.swift ignores a saved enabled flag. Windows has no add-on switch or provider configuration. AgentBridge.WindowsTests.cs checks the absence of the AI settings page, indexed settings and shortcuts. Provider defaults, key storage and mock keys are unported."
+    ],
+    "Sources/Search/AIAssist.swift": [
+      "Partial",
+      "Release gate only. startAssistant requires AI.shipped or Store.testing. AgentBridge.WindowsTests.cs checks Windows omits view.summarize and view.ask from shortcuts and AI from Settings. AddressCommands.generated.cs contains only page-requirement metadata for those IDs. No conversation panel, provider consent or model settings."
+    ],
+    "Sources/Search/AIPage.swift": [
+      "Partial",
+      "Assistant reads are gated through AIAssist.swift. AgentBanner.cs independently filters visible main-document text and omits forms for approved agent reads. AgentBanner.WindowsTests.cs covers the filter. No AI article selection, 24,000-character head/tail shaping, prompt fences or answer contact checks."
+    ],
+    "Sources/Search/PageHands.swift": [
+      "Partial",
+      "AgentControl.cs and AgentBanner.cs expose a bounded visible-text read and approved scroll to top or bottom in a separate InPrivate WebView2 with page scripts disabled. AgentControlTests.cs and AgentBanner.WindowsTests.cs cover argument rejection, approval and scroll position. No element handles, typing, agent clicks, screenshots, arbitrary offsets, offscreen hosting or persistent switch mark."
+    ],
+    "Sources/Search/PageOutline.swift": [
+      "Partial",
+      "AgentBanner.cs groups visible heading and body lines into outline_page with levels, word counts and short previews. find_in_page matches literal words only after filtering and address redaction. AgentBanner.WindowsTests.cs covers review including zero matches. Limited to the isolated viewport, without section IDs, read_section, landmarks, folded lists or actionable controls."
+    ],
+    "Sources/Search/Scripting.swift": [
+      "Partial",
+      "Scripting.Windows.cs implements user-initiated CopyWindowTabsJson for PowerShell. AgentBridge.WindowsTests.cs checks ordered regular tabs, credential removal, current tab and suppression of private context. Regular windows only, with blank rows for loading or non-HTTP(S) pages. No automation server, profile enumeration, scripted profile switching or small windows."
+    ],
+    "Tests/DuskHarness.swift": [
+      "Partial",
+      "DuskSwitchTests.WindowsTests.cs exercises WebView2 with the local /dusk-* routes in WindowsSmoke.cs, checking computed foreground, dark-page opt-out, frame and image handling. The WebKit cross-origin stylesheet harness is not reproduced."
+    ],
+    "Tests/HistoryRegression/Stubs.swift": [
+      "Partial",
+      "Tests/HistoryRegression/LibraryTests.cs compiles against Search.Core and exercises History grouping, forgetting and suggestions with isolated in-memory fixtures. The Swift-only observable-object and icon substitutes are unnecessary for this runner."
+    ],
+    "Tests/NavPlain/main.swift": [
+      "Partial",
+      "LocalAutomation.Windows.cs and LocalAutomation.WindowsTests.cs exercise a dedicated WebView2 with fixed isolated pages and history navigation. A raw WKWebView switch-by-switch latency comparison is outside this check."
+    ],
+    "Tests/RelaunchProbe/main.swift": [
+      "Partial",
+      "Relaunch.WindowsTests.cs runs App.RestartPackage with stand-in activation, checking the old instance releases its lock, identity-only arguments, cancellation and five-attempt limit. It does not swap a real package or prove another process starts."
+    ],
+    "Tests/ScrollPlain/main.swift": [
+      "Partial",
+      "Scrollbars.WindowsTests.cs exercises a real WebView2 with nested scrollable content, frame and protocol wheel input. It does not simulate macOS trackpad phases or produce the original standalone JSON report."
+    ],
+    "Tests/SearchTests/BlankAheadTests.swift": [
+      "Partial",
+      "Session.cs reserves one lazy blank per empty workspace and claims it only on arrival. SpaceSwipe.cs uses that identity and suppresses duplicate preview starts. BlankAheadTests.cs covers no premature session entry, same-tab landing, removal isolation and supersession by Settings. HomeFocus.WindowsTests.cs covers animated reversal. Windows has no identical AppKit gesture phases."
+    ],
+    "Tests/SearchTests/BrowserViewConstraintsTests.swift": [
+      "Partial",
+      "Browser.cs queues WebView2 chrome refreshes for a WPF render turn. NotificationTab.WindowsTests.cs checks 128 requests in the same turn leave one pending refresh and that the flag clears after layout. SwiftUI's constraint-update counter has no WPF counterpart."
+    ],
+    "Tests/SearchTests/CertificateExceptionTests.swift": [
+      "Partial",
+      "TrustAnswersTests.cs verifies exact certificate keys, refusal, stale answers and tab isolation. MessageCodeTarget.Windows.cs cancels eligibility on server-certificate errors. Native WebView2 handles TLS exceptions. Off-main-thread WebKit certificate evaluation was not reproduced."
+    ],
+    "Tests/SearchTests/FollowFileTests.swift": [
+      "Partial",
+      "Store.FollowAppearance in Store.cs reads only an explicit appearance subset on App activation. FollowFileTests.cs checks unchanged files, unsupported fields, malformed JSON, deleted keys and preservation of protection settings. The allowlist is smaller than the Swift one and follows edits on activation."
+    ],
+    "Tests/SearchTests/FormFrameTests.swift": [
+      "Partial",
+      "FormRelayOriginTests.generated.cs exercises origin and port checks. StrongPasswords.WindowsTests.cs and MessageCodeTarget.WindowsTests.cs verify rejection of iframe requests against synthetic pages. Windows restricts sensitive fill to the top frame, including same-origin descendants."
+    ],
+    "Tests/SearchTests/LocalPageServer.swift": [
+      "Partial",
+      "WakeLatency.WindowsTests.cs uses an IPv4 loopback-only fixture with known document paths, no-store responses, request accounting, 404 fallback and a delayed response body. WindowsSmoke.cs also supplies local redirect fixtures."
+    ],
+    "Tests/SearchTests/NotificationTabTests.swift": [
+      "Partial",
+      "NotificationTab.WindowsTests.cs intercepts WebView2 NotificationReceived in an isolated profile, verifies origin and controller identity for two same-origin tabs, and reports a click back to each sender alone. It does not show real system notifications or test fallback after a tab closes or moves."
+    ],
+    "Tests/SearchTests/SameSiteFrameSignInTests.swift": [
+      "Partial",
+      "Passwords.cs confines manual fill to the top document and HTTPS origin. StrongPasswords.WindowsTests.cs rejects a cross-origin child and FormRelayOriginTests.generated.cs checks scheme, host and port. Same-site child-frame sign-in remains unavailable."
+    ],
+    "Tests/SearchTests/SiteInteractionTests.swift": [
+      "Partial",
+      "PlayerRowTests.cs exercises a browser-initiated pause and resume on a live WebView2 tab with embedded media. WebView2 owns tracking prevention. Its per-site user-interaction statistics are not exposed or verified."
+    ],
+    "Tests/SearchTests/SitePanelScriptsTests.swift": [
+      "Partial",
+      "SidePanel.Windows.cs and UserScripts.Windows.cs install independent panel scripts with document URL guards. SitePanelScripts.WindowsTests.cs verifies redirect destinations, exclusion, early page-world execution, an isolated content-world marker and disabling scripts without removing unrelated registrations. This covers the top document only."
+    ],
+    "Tests/SearchTests/SpeechUsageSentenceTests.swift": [
+      "Partial",
+      "Browser.Capture.cs displays requesting origin and microphone purpose. PageQuestions.WindowsTests.cs and CaptureChoicesTests.WindowsTests.cs check the scoped microphone prompt and stored permission changes. Windows has no Info.plist usage-description key and live speech recognition was not exercised."
+    ],
+    "Tests/SearchTests/StageCoverTests.swift": [
+      "Partial",
+      "Sleep.Windows.cs places a non-interactive wake image inside its own tab's container. WakeLatency.WindowsTests.cs checks the image parent and immediate removal before switching to Home while a controller is being rebuilt."
+    ],
+    "Tests/SearchTests/StayInSearchTests.swift": [
+      "Partial",
+      "AppSitesTests.cs excludes ordinary and internal web addresses from app handoff. Tab.cs uses WebView2 navigation for web content and AppSites.WindowsTests.cs exercises consent for external schemes. Registered Safari web apps do not apply on Windows."
+    ],
+    "Tests/SearchTests/TestWorld.swift": [
+      "Partial",
+      "App.cs requires an explicit --data-dir for --smoke-test and skips ordinary session restore, saves, tray and system hotkeys. ShutHush.WindowsTests.cs verifies an isolated startup and DWM cloaking. Scratch profiles are retained separately for inspection."
+    ],
+    "Tests/SearchTests/WakeLatencyTests.swift": [
+      "Partial",
+      "Sleep.Windows.cs and Tab.cs start a requested released document on Loaded, fall back after one second offstage, and remove its cover on first-contentful-paint or timeout. WakeLatency.WindowsTests.cs checks a stalled loopback response, one reload, restored scroll and native wake for stateful pages. Controller release is limited to explicit sleep of eligible static pages."
+    ],
+    "Tests/SearchTests/WebFontPreferencesTests.swift": [
+      "Partial",
+      "Browser.Capture.cs and WebFontPreferences.WindowsTests.cs verify new ordinary and private WebView2 profiles lack automatic font-enumeration grants, show the requesting origin and cancel without saving. CSS local() selection remains distinct. With DOM and CSS enabled, the optional SEARCH_SMOKE_LOCAL_FONT_PREVIEW probe still loaded Arial after CSS.setLocalFontsEnabled(false) on existing and new documents. System-only CSS font resolution is not established."
+    ],
+    "Tests/pbguard.swift": [
+      "Partial",
+      "CapturePageTests.cs and the private OLE transfer fixture validate clipboard payloads without overwriting the user's clipboard. Optional real clipboard checks require an empty clipboard on a dedicated test desktop. No copy of existing clipboard contents is taken."
+    ],
+    "Sources/Search/ExtensionCapture.swift": [
+      "Partial",
+      "SidePanel.cs gates the native screen picker on a visible active same-extension surface with required desktopCapture. ExtensionLimitsTests covers origin, foreground and declaration checks. No stored consent, stream shim or recording indicator."
+    ],
+    "Sources/Search/ExtensionDevtools.swift": [
+      "Partial",
+      "ExtensionSiteAccess.cs validates declared devtools_page paths as package-local HTML and discloses unsupported panels. ExtensionLimitsTests.cs covers encoded traversal, external URLs, fragments and nested pages. The ordinary popup has no devtools API. Third-party inspector panel execution and registration remain unavailable."
+    ],
+    "Sources/Search/ExtensionFetch.swift": [
+      "Partial",
+      "ExtensionNativeAccess runs credentialless native extension fetch against two loopback origins. Same-origin redirects retain authorization and cross-origin redirects strip it. WebView2 owns cookies and keeps the synthetic custom header across ports."
+    ],
+    "Sources/Search/ExtensionOffscreen.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities creates a DOM_PARSER offscreen document with chrome.offscreen, checks duplicate creation is refused and closes it. Loading-time discovery and restart races remain untested."
+    ],
+    "Sources/Search/ExtensionOptionalGrants.swift": [
+      "Partial",
+      "ExtensionSiteAccess separates optional and required hosts and APIs for review. ExtensionNativeCapabilities checks three optional APIs are ungranted in a fresh profile. WebView2 owns grants and persistence."
+    ],
+    "Sources/Search/ExtensionPageScript.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities loads the fixture's public script and verifies a private package script is refused from the page. ExtensionEntry.Page and Owns validate extension view URLs. Chromium controls script injection."
+    ],
+    "Sources/Search/ExtensionProxyAuth.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities registers and removes a native webRequest.onAuthRequired listener filtered to a synthetic loopback page. Proxy challenges and credential responses are untested."
+    ],
+    "Sources/Search/ExtensionRedirectPolicy.swift": [
+      "Partial",
+      "The native fixture exercises a declarative redirect to an exposed extension resource and verifies private package script loads fail. Chrome manifest policy is native, without the WebKit redirect translator."
+    ],
+    "Sources/Search/ExtensionReturnNavigation.swift": [
+      "Partial",
+      "SidePanel.cs validates ownership of top-level extension navigations and popup senders. A loopback redirect reaches a public extension resource. No exhaustive server-redirect return chain tests."
+    ],
+    "Sources/Search/ExtensionSocket.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities exchanges both text and binary WebSocket frames from an MV3 worker with its disposable loopback echo server. The browser owns connection lifetime."
+    ],
+    "Sources/Search/ExtensionWatch.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities exercises add, hasListener and removal for native tabGroups.onUpdated and idle.onStateChanged. Search does not poll. Group-change propagation and OS idle scheduling are unverified."
+    ],
+    "Tests/SearchTests/ExtensionClipboardTests.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities checks optional clipboardRead and clipboardWrite permissions start ungranted. No system clipboard operations or WebKit clipboard fallbacks are exercised."
+    ],
+    "Tests/SearchTests/ExtensionDownloadPageTests.swift": [
+      "Partial",
+      "UnpackedExtension.WindowsTests verifies native chrome.downloads output and redirects in a disposable regular profile. ExtensionPopupSizingTests checks private tabs hide the regular panel. No private-front download test."
+    ],
+    "Tests/SearchTests/ExtensionFetchTests.swift": [
+      "Partial",
+      "ExtensionNativeAccess checks allowed and forbidden methods, invalid header names, hidden Set-Cookie and same-origin versus cross-origin redirects. WebView2 retains the custom marker across origins. Cookie storage and filter stress cases remain unverified."
+    ],
+    "Tests/SearchTests/ExtensionFileAccessTests.swift": [
+      "Partial",
+      "ExtensionFileAccessTests separates explicit file patterns from website access and checks broad-access warnings. A native disposable file script ran while programmatic injection was refused. The Windows runtime differs from Swift's blanket file denial."
+    ],
+    "Tests/SearchTests/ExtensionIdentityShimTests.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities checks chrome.identity.getRedirectURL produces an HTTPS chromiumapp.org callback scoped to this extension ID. No OAuth traffic, consent or alternate identity grants."
+    ],
+    "Tests/SearchTests/ExtensionKeyWebKitTakesTests.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities installs Ctrl+Shift+Y in an MV3 manifest and checks the named command appears in chrome.commands.getAll. Shortcut activation and macOS character conversion are untested."
+    ],
+    "Tests/SearchTests/ExtensionLimitsTests.swift": [
+      "Partial",
+      "ExtensionLimitsTests checks manifest-specific install warnings for webRequestBlocking and unsupported developer tool panels. ExtensionSiteAccess.Windows repeats the notices in Settings. macOS-specific WebAssembly restrictions do not apply."
+    ],
+    "Tests/SearchTests/ExtensionOptionalGrantsTests.swift": [
+      "Partial",
+      "ExtensionSiteAccessTests covers review of new and promoted optional permissions. ExtensionNativeCapabilities checks optional history and clipboard grants are absent while required scripting is present. Grant persistence and user narrowing remain untested."
+    ],
+    "Tests/SearchTests/ExtensionPageScriptTests.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities verifies actual public and private script load outcomes on a matching loopback page. ExtensionNativeAccess checks a top-frame evaluation result. WebKit path decoding cases are not fully replicated."
+    ],
+    "Tests/SearchTests/ExtensionPeekPrivacyTests.swift": [
+      "Partial",
+      "ExtensionsUI.ActionTarget excludes a private peek from per-tab extension action lookup. ExtensionPopupSizingTests checks private-tab panel suppression and restoration. Peek event delivery itself is untested."
+    ],
+    "Tests/SearchTests/ExtensionPermissionQueryTests.swift": [
+      "Partial",
+      "ExtensionNativeAccess checks a real native camera refusal and reset leave unrelated microphone and extension queries unchanged. This WebView2 runtime accepts a website origin for the refusal and rejects extension origins in SetPermissionStateAsync."
+    ],
+    "Tests/SearchTests/ExtensionRuleRedirectTests.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities validates native MV3 redirect rules for a captured path segment and a web-accessible extension file. No Spotify-specific compatibility transforms or dynamic URL cases."
+    ],
+    "Tests/SearchTests/ExtensionScriptingTests.swift": [
+      "Partial",
+      "ExtensionNativeAccess calls chrome.scripting.executeScript twice on the named loopback tab, asserting arguments, top-frame identity and the returned string clip2 on each invocation."
+    ],
+    "Tests/SearchTests/ExtensionShimGateTests.swift": [
+      "Partial",
+      "ExtensionPopupSizingTests checks nativeMessaging when required, optional and omitted. ExtensionNativeCapabilities checks required scripting, optional clipboard and no developer API in an ordinary popup. Native Chromium owns the remaining API gates."
+    ],
+    "Tests/SearchTests/ExtensionStaticHeaderRulesTests.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities installs a packaged static ruleset and observes its request-header change on a loopback server. Ruleset selection, precedence and path handling are delegated to Chromium."
+    ],
+    "Tests/SearchTests/ExtensionWakeInjectTests.swift": [
+      "Partial",
+      "The native fixture counts initial document content-script runs and checks opening the popup and messaging its worker leaves the count at one. No forced worker eviction or reload case."
+    ],
+    "Tests/SearchTests/ExtensionWatchShimTests.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities verifies native idle and group listeners can attach, report active and detach without polling. Changed-event delivery and worker port reconnection are untested."
+    ],
+    "Tests/SearchTests/ExtensionWatchTests.swift": [
+      "Partial",
+      "The disposable popup checks listener lifecycle for native idle and tab groups. OS lock, wake timing, missed events and visibility-filtered group delivery remain outside the test."
+    ],
+    "Tests/SearchTests/TabGroupWindowShimTests.swift": [
+      "Partial",
+      "ExtensionNativeCapabilities verifies tab IDs and window IDs across chrome.tabs.query and get. Both promise and callback chrome.tabGroups.query forms accepted a window filter and returned no groups. Populated groups and ID remapping are unverified."
+    ],
+    "Tests/SearchTests/PanelFrameFallbackTests.swift": [
+      "Partial",
+      "PanelFrameFallbackTests checks HTTPS claude.ai and preview.claude.ai /cic scope and negative URLs. SidePanel.cs shows browser guidance only for failed matching panel frame navigations. It does not inject a site-specific fallback."
+    ],
+    "Tests/SearchTests/RedirectGroupsTests.swift": [
+      "Partial",
+      "The native fixture verifies a regex redirect with an alternation, optional noncapturing group and second capture produces the expected loopback path. Chromium needs no WebKit group rewriting."
+    ],
+    "Tests/SearchTests/SafariAppTwinTests.swift": [
+      "Partial",
+      "ExtensionNames.Review warns on a similar name with another ID in the active profile before store or unpacked installation. SafariAppTwinTests checks symmetric prefix, suffix, accent, short-word and same-ID cases. No Safari app discovery on Windows."
+    ],
+    "Tests/SearchTests/HostPipeTests.swift": [
+      "Partial",
+      "ExtensionPopupSizingTests.CheckNativePermission verifies missing-host errors for sendNativeMessage and connectNative disconnect. Chromium owns native hosting. No registered companion, process-tree or pipe stress tests."
+    ],
+    "Tests/SearchTests/AllURLsRemovalTests.swift": [
+      "Partial",
+      "ExtensionNativeAccess calls chrome.permissions.remove on an optional <all_urls> declaration. The native runtime also dropped the required loopback wildcard while retaining the content-script path. ExtensionSiteAccess warns in review and Settings. No all-sites grant was requested."
+    ],
+    "Sources/DevToolsFull/DeveloperFlameChartNavigation.swift": [
+      "Partial",
+      "DeveloperPerformanceExtras.Windows.cs anchors Ctrl+wheel zoom under the pointer and pans with Shift+wheel, updating the visible range and breadcrumbs. No Classic preference."
+    ],
+    "Sources/DevToolsFull/DeveloperLiveMetrics.swift": [
+      "Partial",
+      "Performance’s Live metrics button reads buffered LCP and session-window CLS plus FCP for the inspected document and displays thresholds. No INP or continuous observer."
+    ],
+    "Sources/DevToolsFull/DeveloperMemory.swift": [
+      "Partial",
+      "DeveloperMemory.Windows.cs captures WebView2 V8 heap snapshot chunks from the inspected controller and decodes the snapshot’s own node schema into counts and shallow sizes. No dominator tree."
+    ],
+    "Sources/DevToolsFull/DeveloperMemoryDetached.swift": [
+      "Partial",
+      "Detached objects filters V8 detachedness=2 nodes, grouped by name and category. No DOM retainer paths."
+    ],
+    "Sources/DevToolsFull/DeveloperMemoryFiles.swift": [
+      "Partial",
+      "The Memory pane loads bounded .heapsnapshot or JSON files and saves V8 snapshot bytes via explicit file dialogs. Export is disabled on private tabs."
+    ],
+    "Sources/DevToolsFull/DeveloperMemoryFilters.swift": [
+      "Partial",
+      "Memory has case-insensitive class/category substring filtering combined with Summary, Statistics and Detached objects views."
+    ],
+    "Sources/DevToolsFull/DeveloperMemoryStatistics.swift": [
+      "Partial",
+      "InspectorHeap groups shallow bytes and node counts by JS arrays, typed arrays, strings, code, native, system and other JS object categories."
+    ],
+    "Sources/DevToolsFull/DeveloperMemoryView.swift": [
+      "Partial",
+      "The docked Memory tab exposes manual capture, load, save, clear and searchable class, statistics and detached object lists. No allocation sampling timeline."
+    ],
+    "Sources/DevToolsFull/DeveloperNetworkBridgeScript.swift": [
+      "Partial",
+      "Inspector.Protocol.Windows.cs and DeveloperNetworkMessages.Windows.cs use WebView2 CDP Network events for requests, WebSocket frames and response data, including HAR integration. No injected WebKit bridge."
+    ],
+    "Sources/DevToolsFull/DeveloperNetworkFilmstrip.swift": [
+      "Partial",
+      "DeveloperNetworkExtras.Windows.cs adds a per-inspector opt-in strip of up to 60 inspected-WebView thumbnails during pending requests, with enlarged timestamped hover previews. Disabled on private tabs."
+    ],
+    "Sources/DevToolsFull/DeveloperNetworkMediaPreview.swift": [
+      "Partial",
+      "Media preview classifies audio, video and font responses from MIME or extension, renders bounded 16-bit PCM waveforms and JPEG/PNG images from response bytes. No audio/video playback or font registration."
+    ],
+    "Sources/DevToolsFull/DeveloperNetworkRowsCache.swift": [
+      "Partial",
+      "DeveloperNetworkView.Windows.cs coalesces updates and retains existing ListView row objects and selection when SameDisplay matches. Filtering and sorting still run on refresh."
+    ],
+    "Sources/DevToolsFull/DeveloperNetworkToolbar.swift": [
+      "Partial",
+      "DeveloperNetworkView.Windows.cs and DeveloperNetworkExtras.Windows.cs provide record/pause, clear, HAR import/export, filter inversion, text filters and screenshot opt-in."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceAutomation.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs drives the installed WPF controls and the inspected page for recording, export/import, metrics, marks, grouping, insights and screenshot checks. No external Swift automation command bridge."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceExtensions.swift": [
+      "Partial",
+      "DeveloperPerformanceCapture.Windows.cs reads devtools track-entry names and marker types from user timings. Custom tracks lists these events in the Performance pane. No custom colors or property tables."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceGrouping.swift": [
+      "Partial",
+      "By domain and By category aggregate event counts and inclusive durations clipped to the selected recording range. No hierarchical grouping controls."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceHides.swift": [
+      "Partial",
+      "The chart context menu hides the selected frame’s descendants from the timeline, log and search. Reset restores them without changing recorded events. No recursive merge mode."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceInsights.swift": [
+      "Partial",
+      "Insights lists viewport and page milestones, longest requests, scripting frames over 50 ms and estimated Speed Index when paint and screenshots exist. No complete Lighthouse scorecard."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceInsightsDelivery.swift": [
+      "Partial",
+      "The viewport delivery check flags an absent viewport declaration or a width other than device-width. Insights ranks slow requests. No image, font or cache-lifetime audits."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceInsightsPage.swift": [
+      "Partial",
+      "Recording stop reads the viewport meta tag and retains its width assessment as PageInfo in the profile. No image or font census."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceScript.swift": [
+      "Partial",
+      "DeveloperPerformanceCapture.Windows.cs reads navigation, paint, marks, measures, resources, custom timing markers and viewport metadata via Runtime.evaluate scoped to the current WebView2 target."
+    ],
+    "Sources/DevToolsFull/DeveloperPerformanceSidebar.swift": [
+      "Partial",
+      "The docked Performance view selector exposes Insights and Annotations, with timeline selection on event rows and editable notes. No separate card sidebar."
+    ],
+    "Sources/DevToolsFull/DeveloperScriptProfile.swift": [
+      "Partial",
+      "DeveloperPerformanceCapture.Windows.cs starts and stops the inspected target’s CDP Profiler. DeveloperPerformanceProfile.Samples reconstructs timed JavaScript frames with source locations for the chart, bottom-up and call tree."
+    ],
+    "Sources/DevToolsShared/SpeedIndex.swift": [
+      "Partial",
+      "InspectorSpeedIndex computes an estimated Speed Index from viewport screenshots, using per-channel histograms excluding near-white, floored percentage progress and a first-contentful-paint boundary."
+    ],
+    "Sources/DevToolsFull/DeveloperWorkers.swift": [
+      "Partial",
+      "Inspector.Protocol.Windows.cs records dedicated worker starts from this view only, clears them on navigation and shows the latest 100 in Application. No worker debugger contexts or live termination state."
+    ],
+    "Sources/DevToolsFull/DeveloperToolsWindow.swift": [
+      "Partial",
+      "Inspector.Windows.cs detaches the existing panels into an owned WPF window and returns them to the selected edge. Inspector.WindowsTests.cs checks session identity and redocking. The separate window hides with a background tab."
+    ],
+    "Sources/DevToolsFull/DeveloperSlider.swift": [
+      "Partial",
+      "Inspector.cs supplies the zoom stop list. The inspector dock menu supports discrete steps and hides ticks for the dense 13-stop scale. Other upstream slider uses are untested."
+    ],
+    "scripts/mldsa.swift": [
+      "Partial",
+      "scripts/windows_feed_signature.py signs a feed using an externally provided seed, checks the expected signer and verifies raw primary and backup public keys using ML-DSA-65 and the release context. No private-key generation or CryptoKit container import."
+    ],
+    "Tests/SearchTests/UpdaterPostQuantumTests.swift": [
+      "Partial",
+      "scripts/test_windows_feed_signature.py exercises feed and context binding, invalid input and primary and backup verification in the offline release tool. No portable updater integration, deployed keys or OS-dependent signature policy."
+    ],
+    "Tests/SearchTests/VaultAndUpdaterTests.swift": [
+      "Partial",
+      "PasswordProofTests.cs verifies exact HTTPS site scoping. SavedPasswords.WindowsTests.cs covers synthetic CSV import and export. UpdaterTests.cs covers Windows package state and notices. No Sparkle feed checks, full CSV matrix or Mac version comparisons."
+    ],
+    "Tests/SearchTests/VaultMatchingTests.swift": [
+      "Partial",
+      "SavedPasswords.WindowsTests.cs exercises two sibling origins with the same account name, exact host lookup and an unmatched sibling in an isolated store. Windows intentionally does not suggest logins across sibling origins."
+    ],
+    "Tests/SearchTests/PasskeyAssertionTests.swift": [
+      "Partial",
+      "PasskeyBehavior.WindowsTests checks virtual platform and USB assertions in WebView2, including credential ID, origin, challenge, authenticator data, signature presence, platform handle -_8 and absent USB handle. A largeBlob write without a selected credential returned NotSupportedError and both subsequent reads were empty. No live conditional selection UI."
+    ],
+    "Tests/SearchTests/PasskeyAttestationTests.swift": [
+      "Partial",
+      "PasskeyBehavior.WindowsTests performs WebAuthn registration with none, indirect, enterprise and direct attestation preferences on both platform and roaming virtual authenticators. It checks the returned attachment, client data and attestation object. Windows delegates effective attestation to WebView2."
+    ],
+    "Tests/SearchTests/PasskeyDelegationTests.swift": [
+      "Partial",
+      "PasskeyBehavior.WindowsTests checks actual document.featurePolicy verdicts inside eight sibling cross-origin loopback frames. Unlisted, denied, wrong-origin and create-only frames are denied get. Listed, explicit-source, src and wildcard frames are allowed. Nested-frame indexing is not covered."
+    ],
+    "Tests/SearchTests/PasskeysOfferedTests.swift": [
+      "Partial",
+      "PasskeyBehavior.WindowsTests toggles passwords.fill in a disposable Windows workspace and repeats real WebView2 virtual platform and USB assertions with filling disabled and enabled. Windows does not use a macOS entitlement or a Search passkey preference."
+    ],
+    "Sources/Search/AIClient.swift": [
+      "Partial",
+      "scripts/assistant_replay.py decodes recorded OpenAI, Anthropic and Gemini event streams locally. test_assistant_replay.py exercises visible text and completion. Development tooling only. The release disables the assistant and Windows has no provider transport."
+    ],
+    "Sources/Search/AIEngine.swift": [
+      "Partial",
+      "scripts/assistant_replay.py validates the engine version, HTTPS URL, size and digest against a local artifact and previously authenticated feed. No download, installation or inference. The upstream release keeps engine launch disabled."
+    ],
+    "Sources/Search/AISignIn.swift": [
+      "Partial",
+      "scripts/assistant_replay.py replays the tab, main-frame, source, single-use and expiry decisions on synthetic traces. No browser interception, token exchange or account support. AI sign-in is disabled in the pinned release."
+    ],
+    "Installer/background.swift": [
+      "Partial",
+      "Installer/Open Search.html supplies a self-contained illustrated ZIP extraction and launch guide with local icons, dark mode and links to the required runtimes. build-windows.ps1 checks it in both archives. No Finder drop targets or disk image."
     ]
   },
   "settings": {
@@ -3840,7 +4472,7 @@
     ],
     "passkeys": [
       "Partial",
-      "Windows and WebView2 handle passkey sign-in. SignInSettings.WindowsTests.cs checks Windows passkey management and availability. Per-browser offers and physical authenticator verification remain open."
+      "Windows and WebView2 handle passkey sign-in. SignInSettings.WindowsTests.cs checks Windows passkey management and availability. Per-browser offers and physical authenticator verification remain open. PasskeyBehavior.WindowsTests.cs exercises WebAuthn registration, assertions and frame policy with a virtual authenticator."
     ],
     "shield": [
       "Partial",
@@ -3888,7 +4520,7 @@
     ],
     "devtools": [
       "Partial",
-      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. A per-inspector workspace maps local files and checks disk changes before saving. Session-local response overrides have live tests for URL, frame, tab and origin isolation. Opt-in filmstrips and third-party dimming are tested in the Performance dock."
+      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. A per-inspector workspace maps local files and checks disk changes before saving. Session-local response overrides have live tests for URL, frame, tab and origin isolation. Opt-in filmstrips and third-party dimming are tested in the Performance dock. Inspector.WindowsTests.cs checks detaching and redocking the inspector, inspecting local storage and collecting code coverage."
     ],
     "updates.version": [
       "Verified",
@@ -4612,7 +5244,7 @@
     ],
     "agents": [
       "Partial",
-      "Let coding agents use Search enables a session-only MCP bridge. AgentBridge.WindowsTests.cs and AgentBanner.WindowsTests.cs exercise a real stdio client, approval, isolation and Stop. One local client at a time, without remembered trust. The approval card discloses the launcher and requested place and the sidebar and strip expose Stop."
+      "Let coding agents use Search enables a session-only MCP bridge. AgentBridge.WindowsTests.cs and AgentBanner.WindowsTests.cs exercise a real stdio client, approval, isolation and Stop. One local client at a time, without remembered trust. The approval card discloses the launcher and requested place and the sidebar and strip expose Stop. The approved session can outline a page, scroll and find text in the permitted tab."
     ]
   },
   "features": {
@@ -4734,7 +5366,7 @@
     ],
     "Passkeys and verification codes": [
       "Partial",
-      "Chromium WebAuthn, Windows passkey management and explicit paste of copied numeric verification codes are available. Per-browser passkey controls and automatic code suggestions remain."
+      "Chromium WebAuthn, Windows passkey management and explicit paste of copied numeric verification codes are available. Per-browser passkey controls and automatic code suggestions remain. PasskeyBehavior.WindowsTests.cs covers virtual authenticator ceremonies and iframe restrictions."
     ],
     "Extension installation and management": [
       "Partial",
@@ -4746,7 +5378,7 @@
     ],
     "Extension APIs and native host integration": [
       "Partial",
-      "A real extension injects on allowed pages and observes excluded pages. Native messaging API availability and missing hosts are checked. Installed host interoperability and the complete API set remain."
+      "A real extension injects on allowed pages and observes excluded pages. Native messaging API availability and missing hosts are checked. Installed host interoperability and the complete API set remain. ExtensionLimitsTests.cs covers package-local devtools_page validation. Third-party inspector panels remain unsupported."
     ],
     "Find in page and screenshots": [
       "Partial",
@@ -4758,7 +5390,7 @@
     ],
     "Developer Tools Lite, Full and their tests": [
       "Partial",
-      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, timeline search, trace exchange and history."
+      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, timeline search, trace exchange and history. Inspector.WindowsTests.cs covers undocking and redocking, Application storage, memory snapshots and JS and CSS coverage."
     ],
     "Settings and spaces file transfer": [
       "Verified",

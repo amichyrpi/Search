@@ -342,6 +342,18 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_PASSKEYS") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                app.Prefs.Welcomed = true;
+                await ExercisePasskeyBehavior(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS passkey behavior.");
+            }
+            finally { timeout.Cancel(); app.Shutdown(); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_HIDDEN_LIFECYCLE") == "1")
         {
             try

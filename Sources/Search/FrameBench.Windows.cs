@@ -1,0 +1,253 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Windows.Threading;
+
+namespace Search.Windows;
+
+// --smoke-test --data-dir <scratch> with SEARCH_PERF=1. The dedicated process
+// uses its own test profile, a fixed page and a real, off-screen browser window.
+internal static class FrameBench
+{
+    private static readonly Dictionary<string, double> Marks = [];
+    private static readonly List<double[]> LongPasses = [];
+    private static readonly Stopwatch Clock = new();
+    private static double launchMs;
+    private static int passes;
+    private static double busy;
+    private static double Now => launchMs + Clock.Elapsed.TotalMilliseconds;
+
+    internal static void Install(App app)
+    {
+        if (Clock.IsRunning) return;
+        using var process = Process.GetCurrentProcess();
+        launchMs = (DateTime.UtcNow - process.StartTime.ToUniversalTime()).TotalMilliseconds;
+        Clock.Start();
+        Mark("installed");
+        // Dispatcher operations can be nested (e.g. modal UI). Count the outer
+        // operation once. Do not count time asleep between operations.
+        var hooks = app.Dispatcher.Hooks;
+        DispatcherOperation? outer = null;
+        double start = 0;
+        hooks.OperationStarted += (_, args) =>
+        {
+            if (outer != null) return;
+            outer = args.Operation;
+            start = Now;
+        };
+        hooks.OperationCompleted += (_, args) =>
+        {
+            if (outer != args.Operation) return;
+            outer = null;
+            var ms = Now - start;
+            passes++;
+            busy += ms;
+            if (ms > 16) LongPasses.Add([Math.Round(start), Math.Round(ms, 1)]);
+        };
+    }
+
+    private static void Mark(string name) => Marks.TryAdd(name, Math.Round(Now, 1));
+
+    internal static async Task<bool> RunIfRequested(App app)
+    {
+        if (!app.IsTest || !Clock.IsRunning) return false;
+        Mark("runtime");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var token = timeout.Token;
+        var prefs = app.Prefs;
+        prefs.Welcomed = true;
+        prefs.ChooseTabPlacement(TabLayout.Sidebar, SidebarState.Full, right: false);
+        prefs.HideSidebarUntilHover = prefs.FoldToIcons = prefs.InstantMotion = false;
+        prefs.SlidesColumn = true;
+        var tabs = Enumerable.Range(1, 100).Select(n => new Tab { Title = $"Row {n}" }).ToList();
+        var space = new Workspace { Tabs = tabs, ActiveId = tabs[0].Id };
+        var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.ShowActivated = window.ShowInTaskbar = false;
+        window.Left = SystemParameters.VirtualScreenLeft - window.Width - 2000;
+        window.Top = SystemParameters.VirtualScreenTop - window.Height - 2000;
+        window.Opacity = 0;
+        window.Show();
+        var screen = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        if (screen.IntersectsWith(new Rect(window.Left, window.Top, window.Width, window.Height)))
+        {
+            window.Hide();
+            throw new InvalidOperationException("The frame probe could not be staged off screen.");
+        }
+        window.Opacity = 1;
+        Mark("window");
+        var fixture = Path.Combine(app.DataPath, $"frames-{Guid.NewGuid():N}.html");
+        await File.WriteAllTextAsync(fixture, "<!doctype html><title>Frame probe</title>" +
+            string.Concat(Enumerable.Range(1, 600).Select(n => $"<p>Offline scroll row {n}</p>")), token);
+        try
+        {
+            var url = new Uri(fixture).AbsoluteUri;
+            var loaded = Stopwatch.StartNew();
+            var page = window.GetPage(window.OpenTab(url));
+            await page.StartAsync().WaitAsync(token);
+            while (page.Loading || page.Core?.Source != url || await page.Execute("document.readyState").WaitAsync(token) != "\"complete\"")
+                await Task.Delay(20, token);
+            var wallMs = loaded.Elapsed.TotalMilliseconds;
+            Mark("loaded");
+            var timing = await page.Execute("""
+                (() => {
+                  const n = performance.getEntriesByType('navigation')[0];
+                  return {ttfb:n.responseStart, dcl:n.domContentLoadedEventEnd, load:n.loadEventEnd,
+                    fcp:performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0,
+                    res:performance.getEntriesByType('resource').length};
+                })()
+                """).WaitAsync(token);
+            await Task.Delay(500, token);
+            // Off-screen WebView2 runtimes can suspend animation frames. Preserve
+            // earlier measurements and still fail the run if a probe stalls.
+            var report = new Dictionary<string, object>
+            {
+                ["pageload"] = new { wallMs, navigation = JsonSerializer.Deserialize<JsonElement>(timing ?? "null") }
+            };
+            try
+            {
+                report["foldframes"] = await window.MeasureFolds(token);
+                Mark("folded");
+                report["paceframes"] = await window.MeasureColumnScroll(token);
+                Mark("column");
+                report["scrollframes"] = await MeasurePageScroll(page, token);
+                Mark("scrolled");
+            }
+            finally
+            {
+                using var process = Process.GetCurrentProcess();
+                report["perf"] = new { marks = Marks, @long = LongPasses, passes, busyMs = Math.Round(busy, 1),
+                    now = Now, cpuMs = process.TotalProcessorTime.TotalMilliseconds };
+                await File.WriteAllTextAsync(Path.Combine(app.DataPath, "frames.json"),
+                    JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            await File.WriteAllTextAsync(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS frame probes. See frames.json.", token);
+        }
+        finally { File.Delete(fixture); }
+        app.Shutdown();
+        return true;
+    }
+
+    private static async Task<object> MeasurePageScroll(TabPage page, CancellationToken token)
+    {
+        // Collect timestamps in the renderer so host scheduling and interprocess
+        // round trips do not become part of the measured frame intervals.
+        const string script = """
+            (() => {
+              scrollTo(0, 0);
+              const frames = window.searchScrollFrames = [];
+              function frame(t) {
+                frames.push([t, scrollY]);
+                const index = frames.length - 1, n = index % 70;
+                if (index >= 210) return;
+                const delta = n < 10 ? 28 : n < 55 ? 28 * 1.3 * .94 ** (n - 10) : 0;
+                if (delta) scrollBy(0, index < 140 ? delta : -delta);
+                requestAnimationFrame(frame);
+              }
+              requestAnimationFrame(frame);
+              return true;
+            })()
+            """;
+        if (await page.Execute(script).WaitAsync(token) != "true")
+            throw new InvalidOperationException("The scroll fixture could not start.");
+        while (await page.Execute("window.searchScrollFrames?.length >= 211").WaitAsync(token) != "true")
+            await Task.Delay(100, token);
+        var json = await page.Execute("window.searchScrollFrames").WaitAsync(token);
+        var frames = JsonSerializer.Deserialize<double[][]>(json ?? "null") ?? [];
+        if (frames.Length != 211 || frames.Any(row => row.Length != 2) || frames.Max(row => row[1]) <= 0)
+            throw new InvalidOperationException("The page did not scroll.");
+        return Summary(frames.Select(row => (row[0], row[1])).ToList(), scroll: true);
+    }
+
+    internal static object Summary(List<(double Time, double Position)> frames, bool scroll)
+    {
+        if (frames.Count < 2) throw new InvalidOperationException("Too few rendering events for frame measurements.");
+        var ticks = frames.Select(frame => frame.Time).ToArray();
+        var positions = frames.Select(frame => frame.Position).ToArray();
+        var moves = ticks.Where((_, i) => i > 0 && Math.Abs(positions[i] - positions[i - 1]) > .01 &&
+            (scroll || Math.Abs(positions[i - 1] - positions[^1]) > 1)).ToArray();
+        var gaps = moves.Zip(moves.Skip(1), (a, b) => b - a).Where(gap => !scroll || gap < 150).Order().ToArray();
+        var intervals = ticks.Zip(ticks.Skip(1), (a, b) => b - a).Order().ToArray();
+        var median = Percentile(gaps, .5);
+        return new
+        {
+            ticks = frames.Count, gapMedian = Percentile(intervals, .5), gapP95 = Percentile(intervals, .95),
+            gapMax = intervals[^1], late = intervals.Count(gap => gap > 13),
+            moves = moves.Length, median, p95 = Percentile(gaps, .95), worst = Percentile(gaps, 1),
+            @long = gaps.Count(gap => gap > median * 1.5),
+            offsetFrom = positions[0], offsetTo = positions[^1], travel = positions.Max() - positions.Min()
+        };
+
+        static double Percentile(double[] sorted, double p) => sorted.Length == 0 ? 0 :
+            Math.Round(sorted[(int)((sorted.Length - 1) * p + .5)], 1);
+    }
+}
+
+internal sealed partial class BrowserWindow
+{
+    internal async Task<List<object>> MeasureFolds(CancellationToken token)
+    {
+        var presses = new List<object>();
+        for (var n = 0; n < 4; n++)
+        {
+            var was = Prefs.Sidebar == SidebarState.Hidden;
+            var widths = new List<double>();
+            var frames = await SampleFrames(() =>
+            {
+                if (widths.Count == 0 || widths[^1] != page.ActualWidth) widths.Add(page.ActualWidth);
+                var column = foldingAway ? (FrameworkElement)edgeColumn : sidebar;
+                return column.IsVisible ? column.RenderTransform.Value.OffsetX : -Prefs.SidebarWidth;
+            }, async () =>
+            {
+                Fold();
+                await Task.Delay(600, token);
+            }, scroll: false);
+            var folded = Prefs.Sidebar == SidebarState.Hidden;
+            if (was == folded) throw new InvalidOperationException("The sidebar did not toggle.");
+            presses.Add(new { was, folded, widths, frames });
+            await Task.Delay(350, token);
+        }
+        return presses;
+    }
+
+    internal async Task<object> MeasureColumnScroll(CancellationToken token)
+    {
+        var scroller = tabScroller ?? throw new InvalidOperationException("Missing tab list.");
+        scroller.ScrollToTop();
+        await Task.Delay(250, token);
+        var frames = await SampleFrames(() => scroller.VerticalOffset, async () =>
+        {
+            double offset = 0;
+            for (var i = 0; i < 70; i++)
+            {
+                offset += i < 20 ? 14 : 14 * Math.Pow(.95, i - 20);
+                scroller.ScrollToVerticalOffset(offset);
+                await Task.Delay(TimeSpan.FromSeconds(1d / 120), token);
+            }
+            await Task.Delay(600, token);
+        }, scroll: true);
+        if (scroller != tabScroller || scroller.VerticalOffset <= 0)
+            throw new InvalidOperationException("The sampled tab list did not scroll.");
+        return frames;
+    }
+
+    private static async Task<object> SampleFrames(Func<double> position, Func<Task> run, bool scroll)
+    {
+        var frames = new List<(double, double)>();
+        TimeSpan? last = null;
+        void Tick(object? sender, EventArgs args)
+        {
+            if (args is not RenderingEventArgs tick || last == tick.RenderingTime) return;
+            last = tick.RenderingTime;
+            frames.Add((tick.RenderingTime.TotalMilliseconds, position()));
+        }
+        using var process = Process.GetCurrentProcess();
+        var start = process.TotalProcessorTime;
+        CompositionTarget.Rendering += Tick;
+        try { await run(); }
+        finally { CompositionTarget.Rendering -= Tick; }
+        process.Refresh();
+        var cpuMs = (process.TotalProcessorTime - start).TotalMilliseconds;
+        return new { cpuMs, timing = FrameBench.Summary(frames, scroll) };
+    }
+}

@@ -153,6 +153,7 @@ internal sealed partial class App : Application
     protected override async void OnStartup(StartupEventArgs args)
     {
         base.OnStartup(args);
+        ProcessHealth.Install(this);
         InstallScrollbars();
         appliedRate = Prefs.FastPages;
         FrameRateWindows.Install(this);
@@ -169,6 +170,7 @@ internal sealed partial class App : Application
                 options: ProxyWindows.BrowserOptions(Prefs.Proxy, browserArguments));
             if (IsTest)
             {
+                if (await FrameBench.RunIfRequested(this)) return;
                 await SmokeTest.Run(this);
                 return;
             }
@@ -195,7 +197,12 @@ internal sealed partial class App : Application
             StartFolderSync();
             StartUpdates();
             StartExtensionUpdates();
-            Activated += (_, _) => ScheduleFolderSync();
+            Activated += (_, _) =>
+            {
+                if (!exiting && !saveTimer.IsEnabled && store.FollowAppearance(Prefs))
+                    foreach (var window in windows.ToArray()) window.RefreshPreferences();
+                ScheduleFolderSync();
+            };
             if (initialUrl is not null)
                 OpenExternal(initialUrl);
             if (store.ReadWarning is { } warning)
@@ -400,6 +407,7 @@ internal sealed partial class App : Application
     internal void PreferencesChanged()
     {
         RefreshFrameRate();
+        RefreshSubstitutions();
         UnmergeProfileWindows();
         RefreshTwins();
         ConfigureLauncher();

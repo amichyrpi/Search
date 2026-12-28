@@ -197,6 +197,36 @@ public sealed class DeveloperSourceOverride
 
     public record Header(string Name, string Value);
 
+    // Only metadata is editable. Never let a draft replace a response's
+    // policies, cookies, framing, MIME type or the mandatory no-store.
+    public static List<Header>? ParseMetadata(string text)
+    {
+        if (text.Length > 8192) return null;
+        var result = new List<Header>();
+        using var reader = new StringReader(text);
+        while (reader.ReadLine() is { } line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var colon = line.IndexOf(':');
+            if (colon < 1 || result.Count == 32) return null;
+            var name = line[..colon];
+            var value = line[(colon + 1)..].Trim(' ', '\t');
+            if (name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-') ||
+                !(name.StartsWith("X-Debug-", StringComparison.OrdinalIgnoreCase) && name.Length > 8 ||
+                  name.ToLowerInvariant() is "content-language" or "server-timing") ||
+                value.Any(c => c < ' ' || c > '~')) return null;
+            result.Add(new(name, value));
+        }
+        return result;
+    }
+
+    public static void MergeMetadata(List<Header> response, IReadOnlyList<Header> edits)
+    {
+        var names = edits.Select(header => header.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        response.RemoveAll(header => names.Contains(header.Name));
+        response.AddRange(edits);
+    }
+
     // Keep the response's policies, including CORS, CORP and CSP. Refuse
     // unexpected media types. Compression and validators describe the old
     // body and a replacement must never enter the shared HTTP cache.

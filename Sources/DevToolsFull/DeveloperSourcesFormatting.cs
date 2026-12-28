@@ -6,7 +6,7 @@ namespace Search.Core;
 /// navigation and debugger commands always refer to the unmodified script.
 public sealed class DeveloperSourcesFormatting
 {
-    internal readonly record struct Token(string Text, int Start, string Kind);
+    public readonly record struct Token(string Text, int Start, string Kind);
     private readonly List<int> originalOffsets = [];
     private readonly StringBuilder output = new();
     private int indent;
@@ -97,7 +97,7 @@ public sealed class DeveloperSourcesFormatting
             "&&" or "||" or "??" or "<=" or ">=" or ">" or "<" or "*" or "/" or "%" or "?";
     }
 
-    internal static IEnumerable<Token> Tokens(string source, string language)
+    public static IEnumerable<Token> Tokens(string source, string language)
     {
         var js = language == "js";
         var regexAllowed = true;
@@ -157,6 +157,97 @@ public sealed class DeveloperSourcesFormatting
             yield return new Token(value, start, kind);
         }
         static bool Identifier(char c) => char.IsLetterOrDigit(c) || c is '$' or '_';
+    }
+
+    // Quick source uses the same token offsets as the formatter. Keep the
+    // closing delimiter and the rest of that line visible when folded.
+    public static IEnumerable<Token> Preview(string text, string language, bool fold)
+    {
+        if (language is not ("js" or "json" or "css") || text.Length > 65536)
+        {
+            yield return new(text, 0, "plain");
+            yield break;
+        }
+        var tokens = Tokens(text, language).Take(5001).ToArray();
+        if (tokens.Length > 5000)
+        {
+            yield return new(text, 0, "plain");
+            yield break;
+        }
+        var ends = new Dictionary<int, int>();
+        if (fold)
+        {
+            var stack = new Stack<int>();
+            for (var i = 0; i < tokens.Length; i++)
+            {
+                var token = tokens[i];
+                if (token.Text is "{" or "[" or "(") stack.Push(i);
+                else if (token.Text is "}" or "]" or ")" && stack.TryPop(out var start) &&
+                    (tokens[start].Text, token.Text) is ("{", "}") or ("[", "]") or ("(", ")") &&
+                    text.IndexOf('\n', tokens[start].Start, token.Start - tokens[start].Start) >= 0)
+                    ends[start] = i;
+            }
+        }
+        var position = 0;
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            var token = tokens[i];
+            if (token.Start > position) yield return new(text[position..token.Start], position, "plain");
+            yield return token;
+            position = token.Start + token.Text.Length;
+            if (ends.TryGetValue(i, out var end))
+            {
+                yield return new("\u2026", position, "fold");
+                position = tokens[end].Start;
+                i = end - 1;
+            }
+        }
+        if (position < text.Length) yield return new(text[position..], position, "plain");
+    }
+
+    public static string Indentation(string text, string fallback)
+    {
+        using var lines = new StringReader(text);
+        var steps = new int[9];
+        var previous = 0;
+        var tabs = 0;
+        var best = 2;
+        for (var n = 0; n < 1000 && lines.ReadLine() is { } line; n++)
+        {
+            if (line.StartsWith('\t')) { tabs++; continue; }
+            var spaces = line.Length - line.AsSpan().TrimStart(' ').Length;
+            if (spaces == line.Length) continue;
+            var step = Math.Abs(spaces - previous);
+            previous = spaces;
+            if (step is >= 2 and <= 8) steps[step]++;
+        }
+        for (var i = 3; i <= 8; i++) if (steps[i] > steps[best]) best = i;
+        if (tabs > 0 && tabs >= steps[best]) return "\t";
+        return steps[best] == 0 ? fallback : new string(' ', best);
+    }
+
+    public static string ToggleComment(string block, string language)
+    {
+        static int Indent(string s) => s.Length - s.TrimStart(' ', '\t').Length;
+        if (language is "css" or "html")
+        {
+            var (open, close) = language == "css" ? ("/*", "*/") : ("<!--", "-->");
+            return block.Length >= open.Length + close.Length && block.StartsWith(open, StringComparison.Ordinal) &&
+                block.EndsWith(close, StringComparison.Ordinal) ? block[open.Length..^close.Length] : open + block + close;
+        }
+        var lines = block.Split('\n');
+        var filled = lines.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
+        if (filled.Length == 0) return block;
+        var shared = filled.Min(Indent);
+        var remove = filled.All(s => s.AsSpan(Indent(s)).StartsWith("//"));
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var at = Indent(line);
+            lines[i] = remove ? line.Remove(at, line.AsSpan(at).StartsWith("// ") ? 3 : 2) : line.Insert(shared, "// ");
+        }
+        return string.Join('\n', lines);
     }
 
     private static int QuotedEnd(string source, int i, char quote)

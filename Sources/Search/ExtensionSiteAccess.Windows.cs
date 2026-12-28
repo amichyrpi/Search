@@ -42,6 +42,14 @@ internal static class ExtensionSiteAccessView
             AddText("The extension requests communication with a companion desktop app. WebView2 handles native messaging, and a connection requires a compatible host registered for the extension.");
         }
 
+        if (manifest.LocalFileNotice != null || page is { IsAbsoluteUri: true, IsFile: true })
+        {
+            AddText("Local files", "Ink");
+            AddText(manifest.LocalFileNotice ?? "Website permissions do not determine access to this local file.");
+        }
+
+        foreach (var notice in manifest.CompatibilityNotices()) AddText(notice);
+
         if (page is { IsAbsoluteUri: true, Scheme: "http" or "https" })
         {
             var requests = manifest.RequestsFor(page);

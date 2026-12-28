@@ -21,6 +21,7 @@ $zip = Join-Path $root "build/windows/Search-$version-$Runtime.zip"
     -p:WebView2NeverCopyLoaderDllToOutputDirectory=true -p:PublishReferencesDocumentationFiles=false
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Copy-Item -LiteralPath (Join-Path $root 'Installer/Open Search.html') -Destination $output
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $output
 Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $output
 $images = New-Item -Path (Join-Path $output '.github') -ItemType Directory -Force
@@ -32,7 +33,7 @@ Copy-Item -LiteralPath (Join-Path $root 'WINDOWS-PARITY.md') -Destination $outpu
 $deps = Get-Content -Raw -LiteralPath (Join-Path $output 'Search.deps.json') | ConvertFrom-Json
 $target = $deps.targets.($deps.runtimeTarget.name)
 $files = @('Search.exe', 'Search.deps.json', 'Search.runtimeconfig.json',
-           'LICENSE', 'README.md', '.github/screenshot.png', 'WINDOWS-PARITY.md')
+           'LICENSE', 'README.md', 'Open Search.html', '.github/screenshot.png', 'WINDOWS-PARITY.md')
 foreach ($library in $target.PSObject.Properties.Value) {
     foreach ($asset in 'runtime', 'native') {
         if ($library.$asset) {
@@ -69,7 +70,7 @@ try {
                              'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll',
                              'Microsoft.Web.WebView2.WinForms.dll', 'Microsoft.Windows.SDK.NET.dll',
                              'WinRT.Runtime.dll', 'Search.deps.json', 'Search.runtimeconfig.json',
-                             'LICENSE', 'README.md', '.github/screenshot.png', 'WINDOWS-PARITY.md') {
+                             'LICENSE', 'README.md', 'Open Search.html', '.github/screenshot.png', 'WINDOWS-PARITY.md') {
             if ($paths -notcontains $required) { throw "Missing $required in $zip" }
         }
         $bundled = $paths -match '(^|/)(coreclr\.dll|hostfxr\.dll|msedgewebview2\.exe|public_suffix_list\.dat|.*\.(ttf|otf))$'

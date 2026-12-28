@@ -44,6 +44,7 @@ internal sealed partial class InspectorView
     private void ToggleNetworkRecording()
     {
         recordNetwork = !recordNetwork;
+        ScheduleNetworkFrames();
         networkRecord.Content = recordNetwork ? "●" : "○";
         var title = recordNetwork ? "Stop recording network log" : "Record network log";
         networkRecord.ToolTip = title;
@@ -65,12 +66,13 @@ internal sealed partial class InspectorView
         actions.Children.Add(clearRequests);
         actions.Children.Add(harButton = Design.Button("HAR", "Import or export network recording", OpenHarMenu));
         actions.Children.Add(invert);
-        actions.Children.Add(networkQuery);
         networkQuery.TextChanged += (_, _) => Filter();
         invert.Checked += (_, _) => Filter();
         invert.Unchecked += (_, _) => Filter();
         DockPanel.SetDock(actions, Dock.Top);
         networkPane.Children.Add(actions);
+        BuildNetworkScreenshots(actions);
+        actions.Children.Add(networkQuery);
         DockPanel.SetDock(networkOverview, Dock.Top);
         networkPane.Children.Add(networkOverview);
         networkOverview.Changed += RenderNetwork;
@@ -270,6 +272,7 @@ internal sealed partial class InspectorView
 
     private void RenderNetwork()
     {
+        ScheduleNetworkFrames();
         var selected = networkList.SelectedItem as NetworkRow;
         var all = NetworkRequests.ToArray();
         networkOverview.Update(all, [domMark ?? double.NaN, loadMark ?? double.NaN]);
@@ -317,6 +320,7 @@ internal sealed partial class InspectorView
 
     private void ResetNetworkRange()
     {
+        ResetNetworkFrames();
         networkOverview.Reset();
         domMark = loadMark = null;
         expandedFrames.Clear();

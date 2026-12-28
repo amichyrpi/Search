@@ -205,6 +205,7 @@ internal sealed record InspectorNode(int BackendId, int ChildCount, string Title
 
 internal sealed partial class InspectorView
 {
+    private readonly Dictionary<string, string> workerStarts = [];
     private CoreWebView2? inspectedCore;
     private readonly List<(CoreWebView2DevToolsProtocolEventReceiver Receiver,
         EventHandler<CoreWebView2DevToolsProtocolEventReceivedEventArgs> Handler)> subscriptions = [];
@@ -222,6 +223,17 @@ internal sealed partial class InspectorView
     {
         inspectedCore = core;
         ObserveDiagnostics(core);
+        Subscribe("Target.attachedToTarget", message =>
+        {
+            // Use this view's existing auto-attach notifications. Browser-wide
+            // enumeration would disclose unrelated tabs and profiles.
+            var target = message.GetProperty("targetInfo");
+            if (target.GetProperty("type").GetString() != "worker" ||
+                target.GetProperty("targetId").GetString() is not { } id) return;
+            if (workerStarts.Count >= 100) workerStarts.Remove(workerStarts.Keys.First());
+            var url = target.GetProperty("url").GetString() ?? "";
+            workerStarts[id] = url.Length > 4096 ? url[..4096] : url;
+        });
         Subscribe("Runtime.consoleAPICalled", message =>
         {
             var type = message.GetProperty("type").GetString();
@@ -354,6 +366,7 @@ internal sealed partial class InspectorView
     {
         CancelPick();
         ClearIssues();
+        workerStarts.Clear();
         ResetSources();
         ClearCSSOverview();
         elements.Items.Clear();

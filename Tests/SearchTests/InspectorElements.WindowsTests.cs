@@ -145,5 +145,77 @@ internal static partial class SmokeTest
         Check(await page.Execute(color) == "\"rgb(0, 128, 0)\"", "A stale editor cannot overwrite the page's newer sheet.");
         await Select("#title");
         Check(details.IsReadOnly && !apply.IsVisible, "Selecting a DOM node exits the CSS editor.");
+
+        await page.Execute("""
+            (() => {
+                document.body.insertAdjacentHTML("beforeend",
+                    '<style>#inspect-button:where(button), .inspect-other { letter-spacing: 1px; }</style>' +
+                    '<button id="inspect-button" style="font-weight:400 !important;flex-grow:2;transform:rotate(.25turn)">' +
+                    'Inspect button<!--inspect comment--></button><img id="inspect-img" alt="" width="2" height="2" ' +
+                    'src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">');
+                document.querySelector("#inspect-button").addEventListener("inspect-local", function localHandler() {},
+                    {capture: true, once: true});
+                window.addEventListener("inspect-global", function globalHandler() {}, {passive: true, once: true});
+            })()
+            """);
+        var target = await Select("#inspect-button");
+        var comment = target.Items.OfType<TreeViewItem>().Single(row => row.Header?.ToString()?.Contains("inspect comment") == true);
+        var comments = Field<CheckBox>("WebInspectorShowComments");
+        comments.IsChecked = false;
+        comments.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        Check(comment.Visibility == Visibility.Collapsed && comment.Header == null, "Hidden comments are excluded from Find.");
+        comments.IsChecked = true;
+        comments.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        Check(comment.Visibility == Visibility.Visible && comment.Header != null, "The comment label is restored.");
+        mode.SelectedItem = "Event listeners";
+        await Until(() => details.Text.Contains("inspect-local [capture, once]") && details.Text.Contains("localHandler") &&
+            !details.Text.Contains("inspect-global"),
+            "The selected element's listener and flags were missing.");
+        mode.SelectedItem = "Window listeners";
+        await Until(() => details.Text.Contains("inspect-global [passive, once]") && !details.Text.Contains("inspect-local"),
+            "The global listener was not isolated from node listeners.");
+        mode.SelectedItem = "Accessibility tree";
+        var ax = Field<TreeView>("WebInspectorAccessibilityTree");
+        static IEnumerable<TreeViewItem> Rows(ItemsControl parent)
+        {
+            foreach (var row in parent.Items.OfType<TreeViewItem>())
+            {
+                yield return row;
+                foreach (var child in Rows(row)) yield return child;
+            }
+        }
+        await Until(() => Rows(ax).Any(row => row.Tag is int && row.Header?.ToString() == "button \"Inspect button\""),
+            "The accessibility tree did not expose the named button.");
+        mode.SelectedItem = "Inline CSS";
+        var property = Field<ComboBox>("WebInspectorInlineName");
+        var value = Field<TextBox>("WebInspectorInlineValue");
+        var write = Field<Button>("WebInspectorApplyInline");
+        property.SelectedItem = "font-weight";
+        await Until(() => write.IsEnabled && value.Text == "400" && details.Text.Contains("Inactive flex-grow: 2"),
+            "Inline values and inactive declarations did not load.");
+        Check(details.Text.Contains("#inspect-button:where(button) — Specificity: (1,0,0)") &&
+            details.Text.Contains(".inspect-other — Specificity: (0,1,0)"),
+            "The live rule preserves separate selector scores including zero-specificity :where().");
+        value.Text = "700";
+        write.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => write.IsEnabled && details.Text.Contains("font-weight: 700"), "Font weight did not update.");
+        Check(await page.Execute("document.querySelector('#inspect-button').style.getPropertyPriority('font-weight')") == "\"important\"",
+            "An inline edit preserves priority.");
+        await page.Execute("document.querySelector('#inspect-button').style.fontWeight='300'");
+        value.Text = "500";
+        write.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => write.IsEnabled, "The stale inline edit did not finish.");
+        Check(await page.Execute("document.querySelector('#inspect-button').style.fontWeight") == "\"300\"",
+            "A stale editor cannot replace a more recent page edit.");
+        Check(DeveloperStyleChains.StepAngle("rotate(.25turn)", 9, true, true)?.Text == "rotate(0.2778turn)" &&
+            DeveloperStyleChains.StepAngle("100GRAD", 2, false, false)?.Text == "98.89grad" &&
+            DeveloperStyleChains.StepAngle("var(--x90deg)", 9, true, false) == null,
+            "Keyboard steps preserve angle units and leave identifiers alone.");
+        mode.SelectedItem = "Image size";
+        await Select("#inspect-img");
+        await Until(() => details.Text.Contains("Natural size: 1 × 1 px") && details.Text.Contains("Rendered size: 2 × 2"),
+            "The image's intrinsic size was conflated with its CSS dimensions.");
+        mode.SelectedItem = "Markup";
+        await Select("#title");
     }
 }

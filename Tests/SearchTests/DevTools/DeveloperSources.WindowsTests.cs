@@ -11,9 +11,50 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static void CheckSourceTools()
+    {
+        const string js = "const a = {\n  s: '}', // }\n  v: [1,2]\n};";
+        var normal = DeveloperSourcesFormatting.Preview(js, "js", false).ToArray();
+        Check(string.Concat(normal.Select(part => part.Text)) == js && normal.Any(part => part.Kind == "string") &&
+            normal.Any(part => part.Kind == "comment"), "Quick source preserves offsets and recognizes strings and comments.");
+        Check(string.Concat(DeveloperSourcesFormatting.Preview(js, "js", true).Select(part => part.Text)) == "const a = {\u2026};",
+            "A folded block skips delimiters inside strings and comments and retains its trailing semicolon.");
+        Check(DeveloperSourcesFormatting.Indentation(js, "    ") == "  " &&
+            DeveloperSourcesFormatting.Indentation("\tx\n    y", "  ") == "\t" &&
+            DeveloperSourcesFormatting.Indentation("x", "    ") == "    ", "Tab detection, ties and fallback indentation.");
+        foreach (var language in new[] { "js", "html", "css" })
+        {
+            const string sample = "  a\r\n\r\n    b";
+            var edited = DeveloperSourcesFormatting.ToggleComment(sample, language);
+            Check(edited != sample && DeveloperSourcesFormatting.ToggleComment(edited, language) == sample,
+                "Toggling comments twice restores indentation, blank lines and CRLF in " + language);
+        }
+        var original = new List<DeveloperSourceOverride.Header>
+        {
+            new("X-Debug-A", "old"), new("x-debug-a", "other"), new("Content-Security-Policy", "default-src 'none'")
+        };
+        var edits = DeveloperSourceOverride.ParseMetadata("x-debug-A: one\r\nX-Debug-A: two\nContent-Language:")!;
+        DeveloperSourceOverride.MergeMetadata(original, edits);
+        Check(original.Select(header => header.Value).SequenceEqual(new[] { "default-src 'none'", "one", "two", "" }) &&
+            DeveloperSourceOverride.ParseMetadata("Set-Cookie: x=1") == null &&
+            DeveloperSourceOverride.ParseMetadata("X-Debug-A: ok\nCache-Control: public") == null &&
+            DeveloperSourceOverride.ParseMetadata("X-Debug-A: \0") == null,
+            "Header edits replace every same-name value, preserve policies and reject forbidden or malformed fields.");
+        string Format(string header) => DeveloperConsoleObjects.Describe(JsonSerializer.SerializeToElement(
+            new { type = "object", description = "ordinary", customPreview = new { header } }));
+        Check(Format("""["div",{"style":"color:red"},"count ",["span",3]]""") == "count 3" &&
+            Format("""["script","bad"]""") == "ordinary" && Format("[") == "ordinary",
+            "Custom console headers render text and fall back for unsupported or malformed JsonML.");
+        var copy = InspectorView.StyledConsoleCopy(["[warning] check", "> 2 + 2"]);
+        Check(copy.GetText() == "[warning] check" + Environment.NewLine + "> 2 + 2" &&
+            copy.GetData(DataFormats.Rtf) is string rtf && rtf.StartsWith(@"{\rtf", StringComparison.Ordinal),
+            "Styled copy carries both rich and plain text.");
+    }
+
     private static async Task ExerciseDeveloperSources(App app, CancellationToken token)
     {
         Check(app.IsTest, "Sources smoke requires an isolated test profile.");
+        CheckSourceTools();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         lifetime.CancelAfter(TimeSpan.FromSeconds(90));
         token = lifetime.Token;
@@ -164,6 +205,8 @@ internal static partial class SmokeTest
                 source.SelectedText.EndsWith("x * 2;", StringComparison.Ordinal),
                 $"The dock reveals the top call frame at its paused statement. Frame {stack.SelectedItem}, selection '{source.SelectedText}'.");
             await Until(() => locals.Items.Contains("x = 3"), "The local scope did not expose the argument.");
+            Check(inspector.SourceValueAt(source.Text.IndexOf("x *", StringComparison.Ordinal)) == "x = 3",
+                "Hover resolves the selected frame argument without evaluating page code.");
             await Until(() => watches.Items.Contains("window.debuggerResult = 2"),
                 "The false condition did not let the first call complete before the second call paused.");
             SaveWatch("x * 4");
@@ -186,6 +229,8 @@ internal static partial class SmokeTest
             Command("Pause");
             await Until(() => stack.Items.Count == 0 && locals.Items.Count == 0 && status.Text.Length == 0,
                 "Resuming left stale call frames or local variables in the dock.");
+            Check(inspector.SourceValueAt(source.Text.IndexOf("x *", StringComparison.Ordinal)) == null,
+                "Resuming clears source annotations.");
             Check(await page.Execute("window.debuggerResult") == "6", "Resuming did not complete the paused function.");
             await Until(() => watches.Items.Contains("window.debuggerResult = 6") &&
                 watches.Items.Contains("doubled + 1 = <not available>"), "Resuming did not restore the page watch context.");
@@ -587,6 +632,13 @@ internal static partial class SmokeTest
                         await Until(() => editor.IsVisible && editor.Text == sourceBox.Text, "The override editor did not open.");
                         Check(!toggle.IsEnabled && Find<TextBlock>(dock, "WebInspectorOverrideAddress").Text == origin + "/ov.js?v=1",
                             "A new draft shows the exact resource and starts inactive.");
+                        Find<Button>(dock, "WebInspectorOverrideHeadersButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        var headers = Find<TextBox>(dock, "WebInspectorOverrideHeaders");
+                        headers.Text = "Set-Cookie: denied";
+                        dock.TryInspectorKey(Key.S, ModifierKeys.Control);
+                        Check(headers.IsVisible && !toggle.IsEnabled && status.Text.Contains("X-Debug-"),
+                            "A rejected metadata draft must not enable an override.");
+                        headers.Text = "Server-Timing: local";
                         editor.Text = "window.marker = 9;";
                         var pick = dock.ChooseSourceDestination;
                         dock.ChooseSourceDestination = _ => null;
@@ -689,6 +741,7 @@ internal static partial class SmokeTest
 
             async Task ExercisePerformance()
             {
+                CheckDeveloperExtras();
                 Menu(">show performance");
                 var button = Find<Button>(inspector, "WebInspectorPerformanceRecord");
                 var log = Find<ListBox>(inspector, "WebInspectorPerformanceEvents");
@@ -703,6 +756,9 @@ internal static partial class SmokeTest
                 var search = Find<TextBox>(inspector, "WebInspectorPerformanceQuery");
                 var count = Find<TextBlock>(inspector, "WebInspectorPerformanceCount");
                 Check(button.IsVisible && log.IsVisible, "Show Performance opens the embedded panel.");
+                Find<Button>(inspector, "WebInspectorPerformanceMetrics").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => report.Text.StartsWith("Local metrics") && report.Text.Contains("CLS"),
+                    "Reading buffered page metrics did not return a local CLS reading.");
                 Check(screenshots.IsChecked == false && !strip.IsVisible, "Screenshots require opt-in in each inspector.");
                 var savedOptions = (prefs.InspectorPerformanceMemory, prefs.InspectorDisableJavaScriptSamples,
                     prefs.InspectorDimThirdParties);
@@ -725,6 +781,8 @@ internal static partial class SmokeTest
                 await other.Execute("performance.mark('fixture-private'); void 0;");
                 await page.Execute("""
                     performance.mark('fixture-begin');
+                    performance.mark('custom-marker', {detail:{devtools:{dataType:'marker'}}});
+                    performance.measure('custom-bar', {start:'fixture-begin', detail:{devtools:{dataType:'track-entry',track:'local'}}});
                     function fixtureWork() {
                         const until = performance.now() + 90;
                         while (performance.now() < until) { }
@@ -744,6 +802,16 @@ internal static partial class SmokeTest
                 Check(history.SelectedItem is DeveloperPerformanceProfile { Screenshots.Frames.Count: 0 } && !strip.IsVisible,
                     "A recording with screenshots disabled retains no images.");
                 var chart = Find<DeveloperPerformanceChart>(inspector, "WebInspectorPerformanceChart");
+                mode.SelectedIndex = 6;
+                Check(log.Items.OfType<DeveloperPerformanceEvent>().Any(row => row.Type == "PageInfo" && row.Title == "Viewport"),
+                    "Insights should describe the recorded page viewport.");
+                mode.SelectedIndex = 8;
+                Check(log.Items.OfType<string>().Any(row => row.StartsWith("Scripting")), "Group by category includes scripts.");
+                mode.SelectedIndex = 9;
+                Check(log.Items.OfType<DeveloperPerformanceEvent>().Any(row => row.Title == "custom-bar" && row.Detail == "Track: local") &&
+                    log.Items.OfType<DeveloperPerformanceEvent>().Any(row => row.Title == "custom-marker" && row.Detail == "Marker"),
+                    "The page's custom track and marker should appear in the recording.");
+                mode.SelectedIndex = 0;
                 await Until(() => chart.ActualHeight >= 32 && log.ActualHeight >= 28 && VisualTreeHelper.GetDrawing(chart)?.Children.Count > 0,
                     "The chart and events list must share the dock at the default size.");
                 mode.SelectedIndex = 5;
@@ -831,6 +899,22 @@ internal static partial class SmokeTest
                 Check(!strip.IsVisible && strip.Children.Count == 0, "A different recording must never inherit the previous filmstrip.");
                 Find<Button>(inspector, "WebInspectorPerformanceClear").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(history.Items.Count == 0 && log.Items.Count == 0, "Clear removes the dock recording history.");
+                inspector.ShowTool(InspectorTool.Memory);
+                var take = Find<Button>(inspector, "WebInspectorMemoryCapture");
+                var rows = Find<ListBox>(inspector, "WebInspectorMemoryRows");
+                var filter = Find<TextBox>(inspector, "WebInspectorMemoryFilter");
+                var memoryMode = Find<ComboBox>(inspector, "WebInspectorMemoryMode");
+                Check(take.IsVisible && rows.Items.Count == 0, "Memory waits for a manual snapshot.");
+                take.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => take.IsEnabled, "Capturing the V8 heap snapshot timed out.");
+                Check(rows.Items.Count > 0, "A live V8 snapshot must show heap classes. " +
+                    Find<TextBlock>(inspector, "WebInspectorMemoryStatus").Text);
+                memoryMode.SelectedIndex = 1;
+                filter.Text = "strings";
+                Check(rows.Items.Count == 1, "Statistics groups the heap by category before filtering.");
+                filter.Clear();
+                Find<Button>(inspector, "WebInspectorMemoryClear").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(rows.Items.Count == 0, "Clear releases the loaded snapshot.");
                 inspector.ShowTool(InspectorTool.Sources);
 
                 static bool ColorMatches(DeveloperPerformanceScreenshot shot, int channel)
