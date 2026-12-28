@@ -1737,7 +1737,7 @@ internal sealed partial class WpfSettings
         "Show inline predictions" => ("\uE765", "Allow suggestions where the keyboard and site support them. Also in the Spelling and Grammar menu."),
         "Fill in sign-ins" => ("key", "Fill a saved Search account on a secure sign-in page"),
         "Addresses and cards saved in Search" => ("creditcard", "Fill shipping and billing addresses or choose a saved payment card. Confirm with Windows Hello before filling a card."),
-        "Use WebView2 form autofill" => ("person", "Let WebView2 remember names, addresses and other form entries. Payment cards are excluded."),
+        "Use WebView2 form autofill" => ("person.crop.rectangle", "Let WebView2 remember names, addresses and other form entries. Payment cards are excluded."),
         "Offer passkeys" => ("person.badge.key", "Sign in with Windows Hello on sites that offer passkeys"),
         "Offer codes from Messages" => ("key", "Right-click a verification field on an HTTPS page to paste a code copied from Phone Link or Messages"),
         "Let coding agents use Search" => ("terminal", "For this session only. Review sites and text in an isolated window. Stop with Ctrl+Alt+Shift+."),

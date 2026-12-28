@@ -716,7 +716,7 @@ internal sealed partial class BrowserWindow : Window
     {
         if (chromeRefreshPending || EditingChrome) return;
         chromeRefreshPending = true;
-        _ = Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             if (!chromeRefreshPending) return;
             chromeRefreshPending = false;
@@ -954,6 +954,12 @@ internal sealed partial class BrowserWindow : Window
     {
         if (!IsLoaded)
             return;
+        if (TryReuseSingleWebPane())
+        {
+            RefreshSplitStage(syncPages: true);
+            UpdatePaneOutlines();
+            return;
+        }
         ClearPaneToolbars();
         foreach (var border in paneBorders) border.Child = null;
         paneBorders.Clear();
@@ -1002,6 +1008,22 @@ internal sealed partial class BrowserWindow : Window
         if (peek is { } preview) ShowPeekPanel(preview);
         UpdatePaneOutlines();
         stage.AllowDrop = true;
+    }
+
+    private bool TryReuseSingleWebPane()
+    {
+        if (fullScreenPage != null || peek != null || browser.Space.Panes.Count != 1 ||
+            Active is not { } next || !Uri.TryCreate(next.Url, UriKind.Absolute, out var address) ||
+            address.Scheme is not ("http" or "https") || !web.TryGetValue(next.Id, out var target) ||
+            paneBorders.Count != 1 || stage.Children.Count != 1 || stage.Children[0] != paneBorders[0])
+            return false;
+        var pane = paneBorders[0];
+        if (pane.Tag is not Guid old || !web.TryGetValue(old, out var previous) || pane.Child != previous.View)
+            return false;
+        FinishStartup(target.View);
+        pane.Tag = next.Id;
+        if (pane.Child != target.View) pane.Child = target.View;
+        return true;
     }
 
     private void UpdatePaneOutlines()

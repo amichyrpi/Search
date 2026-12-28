@@ -273,9 +273,9 @@ internal static partial class Symbols
         return Shapes.TryGetValue(name, out var shape) ? new Glyph(shape, brush, size) : Design.Icon(glyph, brush, size);
     }
 
-    private static Shape Outline(string path, string? fill = null) => new(ParsePath(path), fill is null ? null : ParsePath(fill));
+    private static Shape Outline(string path, string? fill = null) => new(path, fill);
 
-    private static Shape Solid(string path) => new(null, ParsePath(path));
+    private static Shape Solid(string path) => new(null, path);
 
     private static Geometry ParsePath(string path)
     {
@@ -284,7 +284,16 @@ internal static partial class Symbols
         return geometry;
     }
 
-    private readonly record struct Shape(Geometry? Stroke, Geometry? Fill);
+    // The first window uses only a fraction of the settings and menu icons.
+    // Parse each path when it is first painted and share the frozen geometry.
+    private sealed class Shape(string? strokePath, string? fillPath)
+    {
+        private Geometry? stroke;
+        private Geometry? fill;
+
+        internal Geometry? Stroke => strokePath == null ? null : stroke ??= ParsePath(strokePath);
+        internal Geometry? Fill => fillPath == null ? null : fill ??= ParsePath(fillPath);
+    }
 
     private sealed class Glyph : FrameworkElement
     {

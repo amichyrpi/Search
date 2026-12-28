@@ -374,7 +374,8 @@ internal static partial class SmokeTest
                 await WaitFor(page, "/nav-probe", timeout.Token);
                 await ExercisePlainNavigation(page, baseUrl, timeout.Token);
                 await ExerciseScrollbars(app, baseUrl, timeout.Token);
-                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS loopback navigation and scroll regressions.");
+                await ExercisePageInput(probe, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS loopback navigation, scrollbars and mouse input.");
             }
             finally { timeout.Cancel(); }
             app.Shutdown();

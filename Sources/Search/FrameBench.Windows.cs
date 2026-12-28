@@ -112,6 +112,8 @@ internal static class FrameBench
                 Mark("column");
                 report["scrollframes"] = await MeasurePageScroll(page, token);
                 Mark("scrolled");
+                report["tabs"] = await MeasureTabs(window, tabs[0], page.Tab, token);
+                await window.VerifyLongColumn(token);
             }
             finally
             {
@@ -126,6 +128,31 @@ internal static class FrameBench
         finally { File.Delete(fixture); }
         app.Shutdown();
         return true;
+    }
+
+    private static async Task<object> MeasureTabs(BrowserWindow window, Tab home, Tab loaded, CancellationToken token)
+    {
+        var switches = new List<double>();
+        var opens = new List<double>();
+        for (var index = 0; index < 12; index++)
+        {
+            var target = index % 2 == 0 ? home : loaded;
+            switches.Add(await Measure(() => window.Select(target, focus: false)));
+            if (window.Active != target) throw new InvalidOperationException("The selected tab did not change.");
+        }
+        for (var index = 0; index < 8; index++)
+            opens.Add(await Measure(() => window.OpenTab()));
+        return new { switchMedianMs = Median(switches), newTabMedianMs = Median(opens) };
+
+        async Task<double> Measure(Action action)
+        {
+            var started = Stopwatch.GetTimestamp();
+            action();
+            await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded, token);
+            return Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        }
+
+        static double Median(List<double> values) => Math.Round(values.Order().ElementAt(values.Count / 2), 1);
     }
 
     private static async Task<object> MeasurePageScroll(TabPage page, CancellationToken token)
@@ -185,6 +212,18 @@ internal static class FrameBench
 
 internal sealed partial class BrowserWindow
 {
+    internal async Task VerifyLongColumn(CancellationToken token)
+    {
+        var scroller = tabScroller ?? throw new InvalidOperationException("Missing tab list.");
+        scroller.ScrollToBottom();
+        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle, token);
+        var last = browser.Space.Tabs[^1];
+        if (Active is not { } active || scroller.ScrollableHeight <= 0 ||
+            scroller.ScrollableHeight - scroller.VerticalOffset > 1 ||
+            !shortcutRows.ContainsKey(active.Id) || !shortcutRows.ContainsKey(last.Id))
+            throw new InvalidOperationException("A long tab list must reach its last row and retain the selected row.");
+    }
+
     internal async Task<List<object>> MeasureFolds(CancellationToken token)
     {
         var presses = new List<object>();
