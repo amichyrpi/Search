@@ -4,8 +4,8 @@ using System.Windows.Automation;
 using System.Windows.Data;
 using Microsoft.Web.WebView2.Core;
 
-namespace Search.Windows;
-
+namespace Search.Windows
+{
 internal sealed partial class InspectorView
 {
     private readonly Border applicationPane = new();
@@ -43,7 +43,9 @@ internal sealed partial class InspectorView
             IsReadOnly = true, IsUndoEnabled = false, TextWrapping = TextWrapping.Wrap, FontFamily = ChromeFonts.Mono,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
-        private readonly CheckBox decode = Design.Tick("URL-decode", false);
+        private readonly CheckBox decode = Design.Tick("Show URL-decoded", false);
+        private readonly TreeView valueTree = new() { Visibility = Visibility.Collapsed };
+        private readonly DockPanel previewPanel = new();
         private readonly WrapPanel commands = new();
         private readonly DockPanel editor = new() { Visibility = Visibility.Collapsed };
         private readonly TextBox key = new() { IsUndoEnabled = false };
@@ -110,9 +112,22 @@ internal sealed partial class InspectorView
             Grid.SetRow(table, 1);
             content.Children.Add(table);
             SetEntry(preview, "ApplicationPreview", "Selection details");
-            Grid.SetRow(preview, 2);
-            content.Children.Add(preview);
-            decode.Click += (_, _) => ShowPreview();
+            SetDock(preview, Dock.Bottom);
+            previewPanel.Children.Add(preview);
+            StyleList(valueTree, "ApplicationValueTree", "Storage JSON value");
+            previewPanel.Children.Add(valueTree);
+            Grid.SetRow(previewPanel, 2);
+            content.Children.Add(previewPanel);
+            decode.IsChecked = owner.inspectorOwner.PrivateWindow ? false : owner.inspectorOwner.Prefs.DeveloperStorageShowURLDecoded;
+            decode.Click += (_, _) =>
+            {
+                if (DeveloperStorageValuePreview.ShouldPersist(owner.inspectorOwner.PrivateWindow))
+                {
+                    owner.inspectorOwner.Prefs.DeveloperStorageShowURLDecoded = decode.IsChecked == true;
+                    owner.inspectorOwner.SaveInspectorPreference();
+                }
+                ShowPreview();
+            };
 
             SetEntry(key, "ApplicationKey", "Storage key");
             SetDock(key, Dock.Top);
@@ -179,17 +194,24 @@ internal sealed partial class InspectorView
 
         private void ShowPreview()
         {
-            if (Selected is not { } row) { preview.Clear(); return; }
+            valueTree.Items.Clear();
+            valueTree.Visibility = Visibility.Collapsed;
+            preview.MaxHeight = double.PositiveInfinity;
+            if (Selected is not { } row)
+            {
+                preview.Clear();
+                return;
+            }
             var text = row.Value.Length > 262144 ? row.Value[..262144] + "… (preview truncated)" : row.Value;
             if ((Section is Local or Session or "Cookies") && decode.IsChecked == true) text = DecodeValue(text);
-            if (text.Length <= 128 * 1024 && text.AsSpan().TrimStart() is [ '{' or '[', .. ])
+            if ((Section is Local or Session or "Cookies") && DeveloperStorageValuePreview.Json(text) is { } json)
             {
-                try
-                {
-                    using var json = JsonDocument.Parse(text);
-                    text = JsonSerializer.Serialize(json.RootElement, new JsonSerializerOptions { WriteIndented = true });
-                }
-                catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException) { }
+                var root = owner.JsonItem(json, status);
+                valueTree.Items.Add(root);
+                root.IsExpanded = true;
+                valueTree.Visibility = Visibility.Visible;
+                preview.MaxHeight = 48;
+                text = "";
             }
             preview.Text = string.Join("\n", new[] { row.Name, text, row.Info, row.Details }.Where(s => s.Length > 0));
             preview.ScrollToHome();
@@ -209,7 +231,7 @@ internal sealed partial class InspectorView
             key.Text = row?.Name ?? "";
             value.Text = row?.Value ?? "";
             editor.Visibility = Visibility.Visible;
-            table.Visibility = preview.Visibility = Visibility.Collapsed;
+            table.Visibility = previewPanel.Visibility = Visibility.Collapsed;
             query.IsEnabled = false;
             ShowEntry();
             key.Focus();
@@ -583,24 +605,7 @@ internal sealed partial class InspectorView
         }
 
         private static string DecodeValue(string text)
-        {
-            if (!text.Contains('%')) return text;
-            var bytes = Encoding.UTF8.GetBytes(text);
-            var length = 0;
-            for (int i = 0; i < bytes.Length; i++)
-            {
-                if (bytes[i] != '%') bytes[length++] = bytes[i];
-                else if (i + 2 < bytes.Length && byte.TryParse(bytes.AsSpan(i + 1, 2),
-                    System.Globalization.NumberStyles.AllowHexSpecifier, null, out var octet))
-                {
-                    bytes[length++] = octet;
-                    i += 2;
-                }
-                else return text;
-            }
-            try { return new UTF8Encoding(false, true).GetString(bytes, 0, length); }
-            catch (DecoderFallbackException) { return text; }
-        }
+            => DeveloperStorageValuePreview.UrlDecoded(text);
 
         // Run only in the main frame's isolated world. A write reuses the context and
         // token from its read. Retire that token even when pagehide enters the BFCache.
@@ -753,5 +758,49 @@ internal sealed partial class InspectorView
                 }
             }
             """;
+    }
+
+    private void SaveInspectorPreference() => inspectorOwner.SaveInspectorPreference();
+}
+}
+
+namespace Search.Windows
+{
+    internal static class DeveloperStorageValuePreview
+    {
+        internal const int MaximumJsonCharacters = 128 * 1024;
+
+        internal static bool ShouldPersist(bool isPrivate) => !isPrivate;
+
+        internal static string UrlDecoded(string text)
+        {
+            if (!text.Contains('%')) return text;
+            var bytes = Encoding.UTF8.GetBytes(text);
+            var length = 0;
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                if (bytes[i] != '%') bytes[length++] = bytes[i];
+                else if (i + 2 < bytes.Length && byte.TryParse(bytes.AsSpan(i + 1, 2),
+                    System.Globalization.NumberStyles.AllowHexSpecifier, null, out var octet))
+                {
+                    bytes[length++] = octet;
+                    i += 2;
+                }
+                else return text;
+            }
+            try { return new UTF8Encoding(false, true).GetString(bytes, 0, length); }
+            catch (DecoderFallbackException) { return text; }
+        }
+
+        internal static DeveloperJsonRow? Json(string text) =>
+            text.Length <= MaximumJsonCharacters ? DeveloperJsonRow.Parse(text, null) : null;
+    }
+}
+
+namespace Search.Windows
+{
+    internal sealed partial class BrowserWindow
+    {
+        internal void SaveInspectorPreference() => app.Dirty();
     }
 }

@@ -88,6 +88,7 @@ internal static partial class SmokeTest
             page.Navigate(new Uri(origin + "/scrollbars-default"));
             await WaitFor(page, "/scrollbars-default", token);
             Check(await page.Execute(fadeOn) == "false", "A document opened with fading off uses its default scrollbar.");
+            await ExerciseScrollChain();
         }
         finally
         {
@@ -101,6 +102,55 @@ internal static partial class SmokeTest
         {
             app.Prefs.ScrollbarsFade = fade;
             return app.ApplyScrollbarPreference().WaitAsync(token);
+        }
+
+        async Task ExerciseScrollChain()
+        {
+            var chain = window.GetPage(window.OpenTab(origin + "/scroll-chain"));
+            await WaitFor(chain, "/scroll-chain", token);
+            var chainCore = chain.Core ?? throw new InvalidOperationException("WebView2 is unavailable.");
+            foreach (var query in new[] { "", "?contain", "?contain&listener", "?listener" })
+            {
+                chain.Navigate(new Uri(origin + "/scroll-chain" + query));
+                await WaitFor(chain, "/scroll-chain" + query, token);
+                var contained = query.Contains("contain", StringComparison.Ordinal);
+                var listener = query.Contains("listener", StringComparison.Ordinal);
+                await chain.Execute($$"""
+                    document.body.innerHTML = `<style>
+                      html, body { margin: 0; height: 4000px; }
+                      #menu { position: fixed; left: calc(50% - 150px); top: calc(50% - 100px);
+                        width: 300px; height: 200px; overflow-y: auto;
+                        overscroll-behavior: {{(contained ? "contain" : "auto")}}; }
+                      .item { height: 40px; }
+                    </style><div id="menu">${Array.from({length: 20}, (_, i) => `<div class="item">${i}</div>`).join("")}</div>`;
+                    {{(listener ? "addEventListener('wheel', () => {}, {passive:false});" : "")}}
+                    """);
+                await Settle();
+                var point = System.Text.Json.JsonSerializer.Deserialize<double[]>(
+                    await chain.Execute("[innerWidth / 2, innerHeight / 2]") ?? "[]") ?? [];
+                Check(point.Length == 2, "The scroll fixture exposes its WebView viewport.");
+                await chain.Execute("document.getElementById('menu').scrollTop = 0; scrollTo(0, 0)");
+                await Wheel(point, 1500);
+                await Settle();
+                await Wheel(point, 400);
+                await Settle();
+                var state = await chain.Execute( "[document.getElementById('menu').scrollTop, scrollY]");
+                var values = System.Text.Json.JsonSerializer.Deserialize<double[]>(state ?? "[]") ?? [];
+                Check(values.Length == 2 && values[0] == 600 && (contained ? values[1] == 0 : values[1] > 0),
+                    $"Scroll chain {query}: trackpad-like wheel inputs {(contained ? "stay in the menu" : "chain to the page")} ({state}).");
+
+                await chain.Execute("document.getElementById('menu').scrollTop = 0; scrollTo(0, 0)");
+                for (var notch = 0; notch < 30; notch++) await Wheel(point, 40);
+                await Settle();
+                state = await chain.Execute( "[document.getElementById('menu').scrollTop, scrollY]");
+                values = System.Text.Json.JsonSerializer.Deserialize<double[]>(state ?? "[]") ?? [];
+                Check(values.Length == 2 && values[0] == 600 && (contained ? values[1] == 0 : values[1] > 0),
+                    $"Scroll chain {query}: 30 wheel notches {(contained ? "stay in the menu" : "chain to the page")} ({state}).");
+            }
+
+            Task Wheel(double[] point, int delta) => InspectorProtocol.Call(chainCore, "Input.dispatchMouseEvent",
+                new { type = "mouseWheel", x = point[0], y = point[1], deltaX = 0, deltaY = delta }).WaitAsync(token);
+            Task Settle() => Task.Delay(150, token);
         }
     }
 }

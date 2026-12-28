@@ -34,7 +34,7 @@
     ],
     "Sources/Search/Lights.swift": [
       "Verified",
-      "Lights.cs keeps Segoe caption glyphs in the movable WPF header. WindowCorners.WindowsTests.cs exercises Windows hit testing, capture cancellation and system commands in both orientations. Windows owns the commands and Search draws their buttons."
+      "Lights.cs keeps Segoe caption glyphs in the movable WPF header. WindowCorners.WindowsTests.cs checks Windows hit roles in the normal and maximized full sidebar, icon rail and top strip, along with restoration and capture cancellation. Windows handles caption commands and Search draws the buttons."
     ],
     "Sources/Search/Side.swift": [
       "Partial",
@@ -46,7 +46,7 @@
     ],
     "Sources/Search/Fold.swift": [
       "Partial",
-      "Fold.cs and Fold.Windows.cs implement edge hover over the page, both sidebar positions, icons, top bar, card placement and slide settings. Per-window state restoration and the full pointer tests remain."
+      "Fold.cs and Fold.Windows.cs implement edge hover over the page, both sidebar positions, icons, top bar, card placement and slide settings. Restored windows remember the docked auto-hide column and manual button fold. Some pointer and transition cases remain."
     ],
     "Sources/Search/TabBar.swift": [
       "Partial",
@@ -130,7 +130,7 @@
     ],
     "Sources/Search/Spaces.swift": [
       "Partial",
-      "`Spaces.cs`, `Side.cs` and `Session.cs` provide icon selection, space buttons, drag movement, profile boundaries and live shared pins. Swipe and multiwindow behavior remain."
+      "`Spaces.cs`, `Side.cs` and `Session.cs` provide icon selection, space buttons, drag movement, profile boundaries and live shared pins. Café and Sport have vector fallbacks in the icon menu, sidebar and link picker. Swipe and multiwindow behavior remain."
     ],
     "Sources/Search/SpaceSettings.swift": [
       "Partial",
@@ -182,7 +182,7 @@
     ],
     "Sources/Search/Settings.swift": [
       "Partial",
-      "SettingsParity.WindowsTests.cs and MotionSettings.WindowsTests.cs cover page memory, delayed search, grouped switches, help disclosures, search-only notes and navigation. Some ordering and controls differ."
+      "SettingsParity.WindowsTests.cs and MotionSettings.WindowsTests.cs cover page memory, queued search, grouped switches, help disclosures, search-only notes and navigation. Some ordering and controls differ."
     ],
     "Sources/Search/SettingsIndex.swift": [
       "Partial",
@@ -210,11 +210,11 @@
     ],
     "Sources/Search/Bookmarks.swift": [
       "Partial",
-      "Bookmarks.cs preserves ordered per-profile folders, duplicate names, expansion state, manual addresses, all-tab snapshots and profile recovery. Full native outline editing remains."
+      "Bookmarks.cs preserves ordered per-profile folders, duplicate names, expansion state, manual addresses, all-tab snapshots and recovery. BookmarkOutline.WindowsTests.cs and the isolated bookmark suite check edit, cancel, save, invalid addresses, folder rename, bookmark icons and routed drag. The remaining cross-browser and visual comparisons are open."
     ],
     "Sources/Search/BookmarksBar.swift": [
       "Partial",
-      "BookmarksVisuals.WindowsTests.cs checks wrapped tiles, overflow focus, subfolders, icons, new tabs and context actions. Other-browser integration remains."
+      "BookmarksVisuals.WindowsTests.cs and SideBookmarks.WindowsTests.cs check wrapped tiles, overflow focus, subfolders, inline open and close animation, icons, new tabs and context actions. Other-browser integration remains."
     ],
     "Sources/Search/BookmarksFile.swift": [
       "Verified",
@@ -262,7 +262,7 @@
     ],
     "Sources/Search/Privacy.swift": [
       "Partial",
-      "Tracking.Windows.cs, CaptivePortal.Windows.cs and ConsumerPrivacy.WindowsTests.cs cover click IDs, GPC and captive networks. Apple feed updates and immediate shared worker startup remain gaps."
+      "Tracking.Windows.cs, CaptivePortal.Windows.cs and ConsumerPrivacy.WindowsTests.cs cover click IDs, GPC and captive networks. The GPC tests verify shared worker startup with the signal available on the first script. Apple's changing WebPrivacy list for click IDs remains unavailable."
     ],
     "Sources/Search/Find.swift": [
       "Verified",
@@ -453,8 +453,8 @@
       "Tests/AddressRegression/AddressTests.cs checks local and public host schemes, invalid inputs, nine international roots, restricted and malformed names, port, escaped Unicode path, query and fragment after removing credentials."
     ],
     "Tests/HistoryRegression/main.swift": [
-      "Partial",
-      "Tests/HistoryRegression/LibraryTests.cs covers scheme, port, path and query variants, selective retitling and deletion, trailing slash migration, one-letter precedence, case-safe completion and credential removal. Full migration equivalence remains open."
+      "Verified",
+      "LibraryTests.cs and TitlePersistenceTests.cs cover the release runner cases for schemes, ports, path and query case, selective retitling and deletion, legacy origin credits and slash migration, credential removal, address completion, ranking, and saving the first title while later changes wait for the next write."
     ],
     "Tests/SearchTests/CleanLinkTests.swift": [
       "Verified",
@@ -641,8 +641,8 @@
       "`PinLinkWayTests.cs` checks ordinary links, redirect hosts, new windows, blank pages, same-site navigation and tab precedence. A trusted click runs in `WindowsPinsSmoke.cs`."
     ],
     "Tests/SearchTests/PinDoubleTests.swift": [
-      "Partial",
-      "`PinDoubleTests.cs` exercises second-press decisions. Driving an actual WPF double-click is pending."
+      "Verified",
+      "PinDoubleTests.cs covers the release rule for selection, returning home, and editing a pin letter on its second press. WindowsPinsSmoke.cs routes the first and second WPF presses to an offscreen pin row, checks the first press redraws it while staying on the current page, and confirms the second returns it home."
     ],
     "Tests/SearchTests/PinRowCrossTests.swift": [
       "Verified",
@@ -681,8 +681,8 @@
       "UnreadTests.generated.cs translates every test in this release fixture and exercises the compiled Windows implementation in xUnit."
     ],
     "Tests/SearchTests/PinPreviewTests.swift": [
-      "Partial",
-      "`PinPreviewTests.cs` and `WindowsPinsSmoke.cs` cover mailbox parsing, defaults, live and suspended pages, private tabs and settings lookup. HoverPointer.WindowsTests.cs exercises speaker, keyboard and wheel events. Explicit foreign anchor checks remain."
+      "Verified",
+      "PinPreviewTests.cs covers mailbox parsing and default settings. WindowsPinsSmoke.cs checks preview eligibility, rejects detached and foreign HWND anchors, and checks when a speaker owns its preview. HoverPointer.WindowsTests.cs exercises speaker, keyboard and wheel events."
     ],
     "Tests/SearchTests/GroupPeekTests.swift": [
       "Verified",
@@ -714,7 +714,7 @@
     ],
     "Tests/SearchTests/PinFoldersTests.swift": [
       "Partial",
-      "`PinFoldersTests.cs` covers ordering, malformed parent chains, repeated IDs, five-level limits, moving and folded visibility. Legacy folder files and complete placement tests remain."
+      "PinFoldersTests.cs covers ordering, malformed parent chains, repeated IDs, five-level limits, moving and folded visibility. A persisted nested Windows tree with omitted folder state restores the order and membership. The original macOS file fixtures and full pin drop and peek matrix remain."
     ],
     "Tests/SearchTests/NamedTabReopenTests.swift": [
       "Verified",
@@ -1009,8 +1009,8 @@
       "HistoryBatchRemovalTests.cs checks removing many selected keys and keeping unrelated visits with the synchronous loader."
     ],
     "Tests/SearchTests/HistoryRemovalSuggestionTests.swift": [
-      "Partial",
-      "HistoryLoadingTests.cs and HistoryBatchRemovalTests.cs verify deletion of implicit home suggestions, retention of icons, explicit home visits and other origins across reload. There is no asynchronous read race on Windows."
+      "Verified",
+      "HistoryLoadingTests.cs and HistoryBatchRemovalTests.cs cover all five outcomes: hidden home removal from completion and disk, keeping other pages and explicit homes after selection deletion, keeping a saved explicit home after the first edit, origin isolation and imported icon retention. Windows loads before edits, so the two early-edit cases run immediately after synchronous load."
     ],
     "Tests/SearchTests/ClearHistorySpanTests.swift": [
       "Verified",
@@ -1033,8 +1033,8 @@
       "CopyAddressTabTests.cs and TabCommandsTests.cs verify front, background, selected and peek address ownership without changing selection."
     ],
     "Tests/SearchTests/ClearRecentlyClosedTests.swift": [
-      "Partial",
-      "ClearRecentlyClosedTests.cs covers date cutoffs and profiles. Swift per-space history clearing remains."
+      "Verified",
+      "ClearRecentlyClosedTests.cs checks clearing all or recent entries, grouped closes, undo and reopening, and profile isolation. HistoryRefresh.WindowsTests.cs verifies through the visible History controls that clearing one space keeps its closed tab available to reopen."
     ],
     "Tests/SearchTests/MarkdownTests.swift": [
       "Verified",
@@ -1098,11 +1098,11 @@
     ],
     "Tests/SearchTests/SideBookmarksTests.swift": [
       "Verified",
-      "The sidebar fixture exercises folders, available width, exact fits and spacing."
+      "SideBookmarks.WindowsTests.cs checks exact fits and spacing, clipped inline opening and closing, reduced motion and a narrow folder menu that preserves the full-width open state."
     ],
     "Tests/SearchTests/BookmarksBarMenuTests.swift": [
       "Verified",
-      "The live menus exercise command availability for bookmarks, folders and the bar."
+      "The live menus exercise command availability for bookmarks, folders and the bar. BookmarksVisuals.WindowsTests.cs verifies that middle-clicking a bar folder opens its direct bookmarks in order in the background."
     ],
     "Tests/SearchTests/BookmarksBarUnderStripTests.swift": [
       "Verified",
@@ -1357,8 +1357,8 @@
       "SplitManyTests.cs covers adding up to four pages, pane and row order, closing and reopening, old sessions, focus and sizing. Removing and restoring a pane now preserves untouched divider widths."
     ],
     "Sources/Search/Archive.swift": [
-      "Partial",
-      "HistoryVisuals.WindowsTests.cs and HistoryRefresh.WindowsTests.cs exercise grouped lists, selection, time filters, clearing and live refresh across windows of one profile. Standalone navigation remains."
+      "Verified",
+      "Archive.cs and Archive.Windows.cs implement profile-scoped archival and the standalone Archived Tabs page. ArchiveTests.cs covers ordering, retention, capacity and disk persistence. HistoryVisuals.WindowsTests.cs checks tab reuse, retained search, opening and removing entries. HistoryRefresh.WindowsTests.cs confirms live updates across windows and ProfileRemoval.WindowsTests.cs checks profile deletion."
     ],
     "Sources/Search/PageDrafts.swift": [
       "Verified",
@@ -1389,8 +1389,8 @@
       "KeepAwakeTests.cs covers exact domains, privacy, preferences and exemptions. The desktop test exercises kept tabs. Retirement and changes during pending checks need more coverage."
     ],
     "Tests/SearchTests/ArchiveTests.swift": [
-      "Partial",
-      "ArchiveTests.cs, TabCloseTests.cs and SleepFrontTests.cs exercise expiry, deduplication, clearing, exemptions, split retirement and recovery. Additional session and timing cases remain."
+      "Verified",
+      "ArchiveTests.cs verifies newest-first order, repeated tabs, timestamp ties, retention and capacity, search, remove and clear, removing URL credentials, and actual profile files after reopening Store. ProfileRemoval.WindowsTests.cs verifies deleting one profile retires its archive and keeps the other profile’s on disk."
     ],
     "Tests/SearchTests/TabCloseTests.swift": [
       "Partial",
@@ -1426,7 +1426,7 @@
     ],
     "Tests/SearchTests/FoldIconsEdgeTests.swift": [
       "Partial",
-      "FoldIconsEdgeTests.cs tests Ctrl+S, compact titles over a fixed page, opt-out, both edges and interrupted slides. Exact icon tile positions and additional folded state changes remain."
+      "FoldIconsEdgeTests.cs tests Ctrl+S, compact titles over a fixed page, opt-out, both edges, interrupted slides and reopening manual folds with and without the icon rail. SidebarStatePersistenceTests.cs checks serialized manual, automatic and docked state. Exact icon tile positions and other folded state changes remain."
     ],
     "Tests/SearchTests/FoldDwellTests.swift": [
       "Verified",
@@ -1609,8 +1609,8 @@
       "PanelOwnSitesTests.generated.cs checks four data rules. SidePanel.WindowsTests.cs saves the active page and rejects private pages."
     ],
     "Tests/SearchTests/SidePanelToolbarTests.swift": [
-      "Partial",
-      "Generated tests cover web-only destinations and editing. The full long-site layout needs verification."
+      "Verified",
+      "SidePanel.WindowsTests.cs checks both defaults and settings entries, web-only parsing, full URL selection after navigation, and head truncation in the actual panel toolbar with a local synthetic long host."
     ],
     "Tests/SearchTests/WebMIDIInputTests.swift": [
       "Verified",
@@ -1646,7 +1646,7 @@
     ],
     "Sources/Search/Pinless.swift": [
       "Partial",
-      "PinlessWindowTests.cs and TabDrag.WindowsTests.cs check per-window pins, restore, live transfer and reattachment. TabMonitor.WindowsTests.cs exercises four live round trips with drafts and history across three 96 DPI displays in both layouts and verifies placement at simulated 125, 150 and 200 percent. Physical mixed-DPI transitions remain untested."
+      "PinlessWindowTests.cs and TabDrag.WindowsTests.cs check per-window pins, restore, live transfer and reattachment. TabMonitor.WindowsTests.cs exercises four routed drag round trips with drafts and history across three 96 DPI displays in both layouts and verifies placement at simulated 125, 150 and 200 percent. Native pointer drags across physically mixed-DPI displays remain untested."
     ],
     "Sources/Search/EmailTypo.swift": [
       "Partial",
@@ -1698,7 +1698,7 @@
     ],
     "Sources/Search/Proxy.swift": [
       "Partial",
-      "ProxyTests.cs and ProxyProfiles.WindowsTests.cs exercise validation, HTTP, CONNECT, SOCKS5, managed requests, actual regular and private startup routing and failure without direct fallback. Extension PAC is profile-scoped. Credentials and private-specific settings remain."
+      "ProxyTests.cs and ProxyProfiles.WindowsTests.cs exercise validation, HTTP, CONNECT, SOCKS5, managed requests, regular and private startup routing and failure without direct fallback. A two-environment fixture isolates direct and proxied WebView2 traffic. Extension PAC is profile-scoped. The application still lacks a distinct private route and full credential handling."
     ],
     "Sources/Search/ExtensionSiteAccess.swift": [
       "Partial",
@@ -1754,7 +1754,7 @@
     ],
     "Sources/Search/Updater.swift": [
       "Partial",
-      "GitHubUpdates.cs checks Windows beta releases and verifies installer hashes. Packaged apps retain their Windows providers. A live beta upgrade still needs a published release."
+      "GitHubUpdates.cs checks Windows beta releases and verifies installer hashes. Packaged apps retain their Windows providers. The Windows updater found and verified the published beta1 asset from GitHub. Launching setup as an upgrade still needs a desktop check."
     ],
     "Sources/Search/Bench.swift": [
       "Partial",
@@ -1873,8 +1873,8 @@
       "OtherBrowsers.cs reads registered Windows browsers. BookmarksBarMenuTests.cs and BookmarkNativeMenu.WindowsTests.cs verify offers, exclusions and intercepted handoff. Live external browser delivery remains."
     ],
     "Tests/SearchTests/OtherBrowsersTests.swift": [
-      "Partial",
-      "OtherBrowsers.cs reads registered Windows browsers. BookmarksBarMenuTests.cs and BookmarkNativeMenu.WindowsTests.cs verify offers, exclusions and intercepted handoff. Live external browser delivery remains."
+      "Verified",
+      "SettingsParity.WindowsTests.cs verifies the default, saved choice and three release search aliases. BookmarkNativeMenu.WindowsTests.cs covers self-only and duplicate destinations, unsafe and nonpersistent addresses, a fresh native context target per click and the full encoded URL sent to the chosen executable. Like the upstream probe, the Windows tests intercept the launch."
     ],
     "Sources/Search/DuskColours.swift": [
       "Verified",
@@ -1934,7 +1934,7 @@
     ],
     "Sources/DevToolsFull/DeveloperToolsDock.swift": [
       "Partial",
-      "InspectorDockTests.cs and Inspector.WindowsTests.cs check the bottom default, separate stored dimensions, redocking and panel selection. Detached tools and extension panels remain."
+      "InspectorDockTests.cs and Inspector.WindowsTests.cs check the default bottom dock, stored dimensions, Preferences placement, native floating windows, redocking and panel selection. Extension panels and remaining layout details stay open."
     ],
     "Sources/Search/DevToolsPackages.swift": [
       "Partial",
@@ -1966,7 +1966,7 @@
     ],
     "Sources/DevToolsFull/DeveloperNetworkView.swift": [
       "Partial",
-      "DeveloperNetworkView.Windows.cs and DevToolsFullTests.cs cover part of the panel. Windows Web Inspector request list with filtering, details and column choices."
+      "DeveloperNetworkView.Windows.cs and DevToolsFullTests.cs cover request filtering, details and columns. DeveloperNetwork.WindowsTests.cs checks recording, color coding, preservation across navigation, cache bypass and restoration when DevTools closes."
     ],
     "Tests/SearchTests/DevTools/DevToolsFullTests.swift": [
       "Partial",
@@ -2046,7 +2046,7 @@
     ],
     "Tests/SearchTests/SettingsIndexTests.swift": [
       "Partial",
-      "SettingsFindTimingTests.WindowsTests.cs checks 91 release search phrases for 52 settings, renders all 282 Windows entries by label and key, and tests full-screen dependencies. SettingsParity.WindowsTests.cs exercises find-only notes, live prerequisite text, group order, gated controls, bookmarks, downloads, swipe aliases and profile and space queries. Further release cases remain."
+      "SettingsFindTimingTests.WindowsTests.cs checks 93 release search phrases for 54 settings and renders all 280 Windows entries by label and key. It checks full-screen dependencies and the disabled, enabled and saved shared-pin choice. SettingsParity.WindowsTests.cs covers notes, requirements, ordering and other settings. Further release cases remain."
     ],
     "Tests/SearchTests/DefaultsOnTests.swift": [
       "Partial",
@@ -2229,8 +2229,8 @@
       "HistoryLoadingTests.cs checks recovery from a corrupt profile, preservation of a good backup, 2,000 entries, large visit counts, edit and clear. Windows reads synchronously without in-flight replay."
     ],
     "Tests/SearchTests/HistoryQuitTests.swift": [
-      "Partial",
-      "App.ExitSearch calls Save. HistoryQuitTests.cs verifies immediate Store.Write and reload. WPF quit timing remains untested."
+      "Verified",
+      "The isolated WindowsSmoke.cs history-quit fixture records one visit and immediately calls the real App.ExitSearch path. During WPF exit it opens the persisted library and checks that the only visit has the expected URL and title."
     ],
     "Sources/Search/Store.swift": [
       "Partial",
@@ -2262,7 +2262,7 @@
     ],
     "Tests/SearchTests/SidebarDefaultTests.swift": [
       "Partial",
-      "SidebarLayoutTests.cs covers new, saved and migrated layouts. Detection of legacy installations and isolated Swift test worlds differs."
+      "SidebarLayoutTests.cs covers first and second launch, saved full, icon and hidden sidebar states, and existing theme-only profiles without a layout choice. Windows uses the application Store, which differs from macOS UserDefaults traces and its test-world startup."
     ],
     "Tests/SearchTests/SpaceHeadingTests.swift": [
       "Verified",
@@ -2814,7 +2814,7 @@
     ],
     "Sources/DevToolsFull/DeveloperToolsTheme.swift": [
       "Verified",
-      "InspectorDockTests.cs checks all three theme choices, invalid values and legacy settings. Inspector.WindowsTests.cs checks live menu selection and independent palette changes in the open dock."
+      "InspectorDockTests.cs checks all three theme choices, invalid values and legacy settings. Inspector.WindowsTests.cs checks live menu and Preferences selection and independent palette changes in the open dock."
     ],
     "Sources/DevToolsFull/DeveloperDebugger.swift": [
       "Partial",
@@ -2830,7 +2830,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourcesSearch.swift": [
       "Partial",
-      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs cover grouped multi-file search, case and regex modes, UTF-16 ranges, truncated results and docked search and stepping shortcuts. Full workspace and key coverage remain."
+      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs cover grouped multi-file search, case and regex modes, UTF-16 ranges, truncated results and docked search and stepping shortcuts. Inspector.WindowsTests.cs verifies opt-in Ctrl+1–9 with a reordered strip and dock focus. Full workspace and key coverage remain."
     ],
     "Sources/DevToolsFull/DeveloperToolsKeys.swift": [
       "Partial",
@@ -2858,7 +2858,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourcesFormatting.swift": [
       "Partial",
-      "DeveloperSourcesFormatting.cs and DeveloperSources.WindowsTests.cs exercise formatting and mapped breakpoint positions. Syntax coverage remains partial."
+      "DeveloperSourcesFormatting.cs and DeveloperSources.WindowsTests.cs exercise formatting and mapped breakpoint positions. DeveloperSourcesFormattingFoldingTests.cs checks multiline HTML, mismatched delimiters, UTF-16 offsets and fallback limits. Template expressions and HTML script types remain incomplete."
     ],
     "Sources/DevToolsFull/DeveloperSourcesTabs.swift": [
       "Partial",
@@ -2870,7 +2870,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourceMaps.swift": [
       "Partial",
-      "DeveloperSourcesGrouping.cs and DeveloperSources.WindowsTests.cs decode embedded and same-origin fetched maps with 5,000 originals, validate malformed offsets and bound the mapping index. One concurrent inline load failed. Both passed in isolation, with dispatcher stalls remaining."
+      "DeveloperSourcesGrouping.cs and DeveloperSources.WindowsTests.cs decode embedded and same-origin fetched maps with 5,000 originals, validate malformed offsets and bound the mapping index. DeveloperSources.WindowsTests.cs also uses a loopback page to disable and re-enable JavaScript and CSS maps independently while preserving deployed sources. One concurrent inline load failed in an earlier run. Both passed in isolation, with dispatcher stalls remaining."
     ],
     "Tests/SearchTests/CloseClickTests.swift": [
       "Verified",
@@ -3049,8 +3049,8 @@
       "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain."
     ],
     "Sources/DevToolsFull/DeveloperPerformanceFind.swift": [
-      "Partial",
-      "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain."
+      "Verified",
+      "DeveloperPerformanceTests.cs checks case and accent folding, source and trace fields, hidden entries, the 10,000-result cap and viewport panning. DeveloperSources.WindowsTests.cs exercises the Find bar in the dock, Enter and Shift+Enter wrapping, the match count, chart navigation and Escape and Cancel."
     ],
     "Sources/DevToolsFull/DeveloperPerformanceTracks.swift": [
       "Partial",
@@ -3077,8 +3077,8 @@
       "GroundedMenu.WindowsTests.cs and GroundedMenuTests.cs exercise real page and video menu choices, excluding links, cross-window landing and manual overrides. Meet and native PiP races remain policy-tested."
     ],
     "Tests/SearchTests/WindowCarryTests.swift": [
-      "Partial",
-      "WindowCarryTests.cs checks saved identity, deduplication, open and pending windows and private filtering. The separate macOS launch recovery observer is not reproduced."
+      "Verified",
+      "WindowCarryTests.cs checks saved identity and repeated writes, geometry, deduplication, and private filtering. WindowCarry.WindowsTests.cs drives WPF session restore with stored windows, excludes native tool and private windows, and verifies quiet startup and subsequent saves preserve both restored windows."
     ],
     "Tests/SearchTests/ProfileSwapFrameTests.swift": [
       "Verified",
@@ -3186,7 +3186,7 @@
     ],
     "Tests/SearchTests/DevTools/SourceMapStallTests.swift": [
       "Partial",
-      "DeveloperSources.WindowsTests.cs indexes 5,000 originals in 15 MB inline and same-origin fetched maps and measures dispatcher gaps. Missing bytes and transient COM failures have bounded retries. Direct response streams and long dispatcher gaps remain open."
+      "DeveloperSources.WindowsTests.cs indexes 5,000 originals from inline and same-origin fetched maps of about 15 MB, rejects invalid and missing maps, and measures dispatcher gaps. In the verified run the inline map used the CDP fallback and the longest gap was about 1.34 seconds. Direct response streaming and responsiveness remain open."
     ],
     "Sources/DevToolsFull/DeveloperScreenshots.swift": [
       "Partial",
@@ -3390,11 +3390,11 @@
     ],
     "Sources/DevToolsFull/DeveloperToolsView.swift": [
       "Partial",
-      "Inspector.Windows.cs ToolStrip measures available room, keeps the selected panel visible, and provides an overflow menu plus three docking edges. Inspector.WindowsTests.cs exercises redocking and shortcuts. No panel reordering."
+      "Inspector.Windows.cs measures available room, keeps the selected panel visible, provides an overflow menu and saves reordered tabs. Inspector.WindowsTests.cs exercises selection, multiple page targets, reopening the inspector, redocking and shortcuts. Moving individual panels to the drawer and extension panels remain."
     ],
     "Sources/DevToolsFull/DeveloperTabBar.swift": [
       "Partial",
-      "Inspector.Windows.cs ToolStrip measures available room, keeps the selected panel visible, and provides an overflow menu plus three docking edges. Inspector.WindowsTests.cs exercises redocking and shortcuts. No panel reordering."
+      "Inspector.Windows.cs ToolStrip measures available room, keeps the selected panel visible, and provides an overflow menu. Inspector.WindowsTests.cs exercises tab selection and window docking. The shared tab appearance and overflow behavior across secondary strips remain."
     ],
     "Sources/DevToolsFull/DeveloperChrome.swift": [
       "Partial",
@@ -3406,7 +3406,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSettingsView.swift": [
       "Partial",
-      "DeveloperShortcutBindings.Windows.cs supports live shortcut capture, presets, conflict handling and reset. Inspector.Windows.cs exposes docking, theme and contrast. Native Windows text and toggle styles differ."
+      "DeveloperShortcutBindings.Windows.cs supports shortcut capture, presets, conflict handling and reset. DeveloperPreferences.Windows.cs shares Appearance, Global, Elements, Console, Sources, Network and Performance settings with their live panels. DevTools smoke tests cover theme, docking, zoom, comment visibility, browser shadow DOM, word wrap, hover highlight settings, independent JavaScript and CSS source maps, automatic file reveal, past-end scrolling, script search, inline values, indentation, Console filtering and preview, logging, caching and flame-chart navigation. Several release controls and separate workspace, ignore-list and throttling sections remain."
     ],
     "Sources/DevToolsFull/DeveloperControls.swift": [
       "Partial",
@@ -3506,7 +3506,7 @@
     ],
     "Sources/DevToolsFull/DeveloperElementsSettings.swift": [
       "Partial",
-      "DeveloperElements.Windows.cs implements Show HTML comments, initially enabled. InspectorElements.WindowsTests.cs checks hiding and restoring the row and its search header. Per-inspector only. No saved defaults or controls for user-agent roots, rulers, inspect tooltip or tree line wrap."
+      "DeveloperElements.Windows.cs saves comment visibility, user-agent shadow visibility, word wrap, hover rulers and the detailed tooltip. InspectorElements.WindowsTests.cs checks browser shadow roots on a real WebView2 range input, retained author roots, multiline markup in a narrow pane and the Chromium highlight configuration sent from a DOM row with the hover preferences on and off. Visual comparison of rendered rulers and labels remains."
     ],
     "Sources/DevToolsFull/DeveloperFontEditor.swift": [
       "Partial",
@@ -3550,11 +3550,11 @@
     ],
     "Sources/DevToolsFull/DeveloperConsoleScript.swift": [
       "Partial",
-      "Inspector.Protocol.Windows.cs receives Runtime.consoleAPICalled arguments and exceptions and requests Runtime.evaluate previews. DeveloperConsoleObjects.cs decodes primitives and preview properties. WebView2 supplies these directly. No completion service, eager preview or interactive console property tree."
+      "Inspector.Protocol.Windows.cs receives Runtime.consoleAPICalled arguments and exceptions and requests Runtime.evaluate previews. DeveloperConsoleObjects.cs decodes primitives and preview properties. WebView2 supplies these directly. Console uses a side-effect-checked eager preview and history prefix completion. Property completion and interactive console property trees remain."
     ],
     "Sources/DevToolsFull/DeveloperConsoleSettings.swift": [
       "Partial",
-      "DeveloperDebugger.Windows.cs exposes preserve-log and custom-formatter toggles in the Console menu. Inspector.Protocol.Windows.cs retains messages on navigation when enabled. Session-only settings, without the full preferences pane, live expressions or sidebar counts."
+      "DeveloperConsolePresentation.Windows.cs and DeveloperPreferences.Windows.cs implement request logging, network and CORS filters, timestamps, repeated-log counts, history completion, eager preview and explicit-evaluation user activation. DeveloperNetwork.WindowsTests.cs verifies these controls on loopback alongside navigation log retention and custom formatters. DeveloperShortcutBindingsTests.cs checks defaults and persistence. Windows offers one matching history completion per prefix. Sidebar counts and live expressions remain."
     ],
     "Sources/DevToolsFull/DeveloperConsoleStyledCopy.swift": [
       "Partial",
@@ -3598,7 +3598,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourcesPreferences.swift": [
       "Partial",
-      "DeveloperSourcesCopies.Windows.cs offers indentation detection, 2/4/8 spaces or tabs, and Tab moves focus. DeveloperDebugger.Windows.cs adds an inline-values toggle in the tree menu. Inspector-local settings only. Other preferences and persistence remain absent."
+      "DeveloperPreferences.Windows.cs shares indentation, Tab focus, inline values, automatic file reveal, past-end scrolling and Quick source folding with Sources. DeveloperSources.WindowsTests.cs opens a file without unfolding its navigator branch while auto-reveal is off, then locates it when the preference is restored. The live editor scrolls the last line to the top without changing its text or line count. DeveloperShortcutBindingsTests.cs verifies persisted choices. The desktop test finds anonymous and content scripts by debugger script ID while preserving explicit pause and resume. Script discovery is bounded to 300 inspected-frame scripts. Folding in the full editor remains."
     ],
     "Sources/DevToolsFull/SourceCarets.swift": [
       "Partial",
@@ -3670,7 +3670,7 @@
     ],
     "Sources/DevToolsFull/DeveloperStorageValuePreview.swift": [
       "Partial",
-      "DeveloperApplication.Windows.cs ShowPreview and DecodeValue optionally percent-decode Web Storage and cookie values, preserving plus signs and malformed input. Bounded JSON objects and arrays are pretty-printed without changing editor data. No expandable JSON tree or persisted toggle."
+      "DeveloperApplication.Windows.cs renders expandable JSON for Web Storage and cookie values and persists URL decoding in regular windows. Inspector.WindowsTests.cs exercises nested expansion and decoded and raw previews. DeveloperSources.WindowsTests.cs checks preference serialization, private isolation policy, malformed escapes and input limits. The per-field layout and real cookie preview remain unverified."
     ],
     "Sources/Search/AI.swift": [
       "Partial",
@@ -3701,12 +3701,12 @@
       "DuskSwitchTests.WindowsTests.cs exercises WebView2 with the local /dusk-* routes in WindowsSmoke.cs, checking computed foreground, dark-page opt-out, frame and image handling. The WebKit cross-origin stylesheet harness is not reproduced."
     ],
     "Tests/HistoryRegression/Stubs.swift": [
-      "Partial",
-      "Tests/HistoryRegression/LibraryTests.cs compiles against Search.Core and exercises History grouping, forgetting and suggestions with isolated in-memory fixtures. The Swift-only observable-object and icon substitutes are unnecessary for this runner."
+      "Verified",
+      "The Windows runner uses the production Search.Core library and Store in disposable directories. LibraryTests.cs and TitlePersistenceTests.cs supply isolated visit sets, persisted bytes, load and save checks without the Swift observable-object and icon substitutes."
     ],
     "Tests/NavPlain/main.swift": [
       "Partial",
-      "LocalAutomation.Windows.cs and LocalAutomation.WindowsTests.cs exercise a dedicated WebView2 with fixed isolated pages and history navigation. A raw WKWebView switch-by-switch latency comparison is outside this check."
+      "TabNavigation.WindowsTests.cs checks link and form submissions, separate SPA history entries, and back and forward in a real WebView2. LocalAutomation.WindowsTests.cs exercises isolated pages. The original modes and standalone navigation timing comparison remain."
     ],
     "Tests/RelaunchProbe/main.swift": [
       "Partial",
@@ -3714,7 +3714,7 @@
     ],
     "Tests/ScrollPlain/main.swift": [
       "Partial",
-      "Scrollbars.WindowsTests.cs exercises a real WebView2 with nested scrollable content, frame and protocol wheel input. It does not simulate macOS trackpad phases or produce the original standalone JSON report."
+      "Scrollbars.WindowsTests.cs exercises a real WebView2 with nested scrollable content, frame and protocol wheel input, ordinary and passive-listener scrolling, and outer scrolling at the inner limit with and without overscroll containment. Native macOS trackpad phases and the standalone metrics remain."
     ],
     "Tests/SearchTests/BlankAheadTests.swift": [
       "Partial",
@@ -3782,7 +3782,7 @@
     ],
     "Tests/pbguard.swift": [
       "Partial",
-      "CapturePageTests.cs and the private OLE transfer fixture validate clipboard payloads without overwriting the user's clipboard. Optional real clipboard checks require an empty clipboard on a dedicated test desktop. No copy of existing clipboard contents is taken."
+      "The isolated capture smoke verifies the transfer package advertises both PNG and bitmap formats, preserves the original PNG bytes and returns the same pixels as a native OLE bitmap. The optional system clipboard check requires an empty clipboard on a dedicated desktop."
     ],
     "Sources/Search/ExtensionCapture.swift": [
       "Partial",
@@ -3834,7 +3834,7 @@
     ],
     "Tests/SearchTests/ExtensionDownloadPageTests.swift": [
       "Partial",
-      "UnpackedExtension.WindowsTests verifies native chrome.downloads output and redirects in a disposable regular profile. ExtensionPopupSizingTests checks private tabs hide the regular panel. No private-front download test."
+      "ExtensionDownloadPrivacy.WindowsTests.cs verifies native downloads land in the regular profile with a regular or private tab in front and never send the private tab’s fixture cookie. WebView2 also completes the regular extension download when only private browser tabs remain. The pinned behavior declines that case."
     ],
     "Tests/SearchTests/ExtensionFetchTests.swift": [
       "Partial",
@@ -3925,8 +3925,8 @@
       "ExtensionNativeAccess calls chrome.permissions.remove on an optional <all_urls> declaration. The native runtime also dropped the required loopback wildcard while retaining the content-script path. ExtensionSiteAccess warns in review and Settings. No all-sites grant was requested."
     ],
     "Sources/DevToolsFull/DeveloperFlameChartNavigation.swift": [
-      "Partial",
-      "DeveloperPerformanceExtras.Windows.cs anchors Ctrl+wheel zoom under the pointer and pans with Shift+wheel, updating the visible range and breadcrumbs. No Classic preference."
+      "Verified",
+      "DevTools Preferences offers Modern and Classic wheel behavior. DeveloperPerformanceTests.cs checks both axes and modifier precedence. Inspector.WindowsTests.cs checks row scrolling, pointer-anchored zoom and native horizontal panning. DeveloperNetwork.WindowsTests.cs verifies that a private inspector's mode is temporary."
     ],
     "Sources/DevToolsFull/DeveloperLiveMetrics.swift": [
       "Partial",
@@ -3989,12 +3989,12 @@
       "By domain and By category aggregate event counts and inclusive durations clipped to the selected recording range. No hierarchical grouping controls."
     ],
     "Sources/DevToolsFull/DeveloperPerformanceHides.swift": [
-      "Partial",
-      "The chart context menu hides the selected frame’s descendants from the timeline, log and search. Reset restores them without changing recorded events. No recursive merge mode."
+      "Verified",
+      "DeveloperPerformanceHides.cs merges hidden functions, descendants and repeated calls into visible callers, with branch and trace reset. DeveloperPerformanceTests.cs checks depths, self time, Find results and lossless trace export. DeveloperSources.WindowsTests.cs checks the chart menu, Event log, Bottom-up and trace reset in the live dock."
     ],
     "Sources/DevToolsFull/DeveloperPerformanceInsights.swift": [
       "Partial",
-      "Insights lists viewport and page milestones, longest requests, scripting frames over 50 ms and estimated Speed Index when paint and screenshots exist. No complete Lighthouse scorecard."
+      "The Windows Performance panel shows viewport and page milestones, longest requests, observed long main-thread tasks and estimated Speed Index when paint and screenshots exist. DeveloperSources.WindowsTests.cs records a live long task and verifies it in the sidebar. Several upstream diagnostic checks remain."
     ],
     "Sources/DevToolsFull/DeveloperPerformanceInsightsDelivery.swift": [
       "Partial",
@@ -4009,8 +4009,8 @@
       "DeveloperPerformanceCapture.Windows.cs reads navigation, paint, marks, measures, resources, custom timing markers and viewport metadata via Runtime.evaluate scoped to the current WebView2 target."
     ],
     "Sources/DevToolsFull/DeveloperPerformanceSidebar.swift": [
-      "Partial",
-      "The docked Performance view selector exposes Insights and Annotations, with timeline selection on event rows and editable notes. No separate card sidebar."
+      "Verified",
+      "DeveloperPerformanceSidebar.Windows.cs provides the collapsible Insights and Annotations sidebar with verdict groups, one expanded card, timeline hover highlights, event and range selection, annotation counts, links and removal. DeveloperSources.WindowsTests.cs exercises these interactions on a captured WebView2 trace and after trace import. Insight collection has separate entries."
     ],
     "Sources/DevToolsFull/DeveloperScriptProfile.swift": [
       "Partial",
@@ -4140,7 +4140,7 @@
     ],
     "general.default": [
       "Partial",
-      "BrowserRegistrationTests.cs verifies HTTP, HTTPS and HTML capabilities and rejects invalid protocol arguments. The real Windows Default Apps flow remains unverified. WebmailRoutingTests.cs uses intercepted launches to check registration order, the Settings destination, cancellation and refreshed selection for the running copy."
+      "BrowserRegistrationTests.cs verifies HTTP, HTTPS and HTML capabilities and rejects invalid protocol arguments. WebmailRoutingTests.cs checks the rendered General status against live HTTP and HTTPS assignments from the shell. Fixtures exercise opening Default Apps, cancellation and refreshing the selection. Selection in the real Windows UI remains unverified."
     ],
     "mail.webmail": [
       "Verified",
@@ -4220,11 +4220,11 @@
     ],
     "sidebar.hides": [
       "Verified",
-      "FoldIconsEdgeTests.cs checks that the full-width page stays put during automatic edge reveal, Ctrl+S docks and undocks without overwriting the preference, and a saved manual-only restriction does not block it. SettingsParity.WindowsTests.cs checks the dependent controls."
+      "FoldIconsEdgeTests.cs checks that the full-width page stays put during automatic edge reveal, Ctrl+S docks and undocks without overwriting the preference, and a saved manual-only restriction does not block it. The fixture serializes and reopens the docked window and checks that undocking clears the saved override. SettingsParity.WindowsTests.cs checks the dependent controls."
     ],
     "sidebar.foldIcons": [
       "Verified",
-      "SettingsParity.WindowsTests.cs checks the switch and automatic hiding. FoldIconsEdgeTests.cs checks that Ctrl+S keeps a manually folded rail compact on both sides, while explicit Icons only can still reveal titles."
+      "SettingsParity.WindowsTests.cs checks the switch and automatic hiding. FoldIconsEdgeTests.cs checks that Ctrl+S keeps a manually folded rail compact on both sides and that the rail survives reopening, while explicit Icons only can still reveal titles."
     ],
     "fold.loadingLine": [
       "Verified",
@@ -4432,7 +4432,7 @@
     ],
     "profiles.extensions": [
       "Partial",
-      "ProfileExtensions.WindowsTests.cs covers search, permission review, isolated extensions, state across restarts and removal. WebView2 copies an extension with consent rather than sharing a controller between profiles."
+      "ProfileExtensions.WindowsTests.cs verifies both Settings entry points, the single-profile gate, permission review, isolation and removal through shared, separate and restored startup phases. Windows offers approved copies in the shared phase. macOS shares extension data with the first profile."
     ],
     "spaces.links": [
       "Verified",
@@ -4472,7 +4472,7 @@
     ],
     "passkeys": [
       "Partial",
-      "Windows and WebView2 handle passkey sign-in. SignInSettings.WindowsTests.cs checks Windows passkey management and availability. Per-browser offers and physical authenticator verification remain open. PasskeyBehavior.WindowsTests.cs exercises WebAuthn registration, assertions and frame policy with a virtual authenticator."
+      "Windows and WebView2 handle passkey sign-in. SignInSettings.WindowsTests.cs checks the Windows passkey management action and its explanation. WebView2 has no supported per-browser offer switch. PasskeyBehavior.WindowsTests.cs exercises registration, assertions and frame policy with a virtual authenticator. Physical authenticator verification remains open."
     ],
     "shield": [
       "Partial",
@@ -4480,11 +4480,11 @@
     ],
     "privacy.clickIDs": [
       "Partial",
-      "ConsumerPrivacy.WindowsTests.cs checks 27 Windows click-ID rules, signed links, escaping and fragments, real settings toggles, deferred and site-opened tabs, and the website panel preference snapshot until reopening. Apple's live WebPrivacy list is unavailable. ClickIDsTests.cs checks migration of existing StripTracking values to privacy.clickIDs."
+      "ConsumerPrivacy.WindowsTests.cs checks Windows click-ID cleanup with real settings toggles, signed links, encoding, fragments, deferred and site-opened tabs, and the website panel preference snapshot. ClickIDsTests.cs checks all 27 observed names, case-sensitive exceptions, percent-encoded names, the low-entropy byte exception and migration from StripTracking. Apple's live WebPrivacy list is unavailable."
     ],
     "privacy.gpc": [
-      "Partial",
-      "ConsumerPrivacy.WindowsTests.cs checks headers and scripts in pages, frames, dedicated, service and shared workers. The initial shared worker script can still run before WebView2 exposes the signal."
+      "Verified",
+      "ConsumerPrivacy.WindowsTests.cs changes the visible Privacy switch, then checks the first request and script, existing loads, redirects, frames, website panels, private tabs and downloads. Three isolated x64 runs also verified initial and live navigator values and request headers for dedicated, classic shared, module shared and service workers with GPC on and off."
     ],
     "privacy.forget": [
       "Verified",
@@ -4520,7 +4520,7 @@
     ],
     "devtools": [
       "Partial",
-      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. A per-inspector workspace maps local files and checks disk changes before saving. Session-local response overrides have live tests for URL, frame, tab and origin isolation. Opt-in filmstrips and third-party dimming are tested in the Performance dock. Inspector.WindowsTests.cs checks detaching and redocking the inspector, inspecting local storage and collecting code coverage."
+      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. A per-inspector workspace maps local files and checks disk changes before saving. Session-local response overrides have live tests for URL, frame, tab and origin isolation. Opt-in filmstrips and third-party dimming are tested in the Performance dock. Inspector.WindowsTests.cs checks detaching and redocking, dock resizing when pointer moves arrive before layout, local storage and code coverage."
     ],
     "updates.version": [
       "Verified",
@@ -4912,7 +4912,7 @@
     ],
     "mail.default": [
       "Partial",
-      "DefaultBrowser.cs registers per-user mailto capabilities on request. BrowserRegistrationTests.cs verifies the handler commands and WebmailRoutingTests.cs checks the picker fallback. Actual Default Apps selection is untested. WebmailRoutingTests.cs uses intercepted launches to check registration order, the Settings destination, cancellation and refreshed selection for the running copy."
+      "DefaultBrowser.cs registers per-user mailto capabilities on request. WebmailRoutingTests.cs checks the rendered General status against the current mailto assignment and friendly name from the Windows shell. Fixtures exercise registration, the picker fallback, cancellation and refreshed selection. Selection in the real Windows UI remains unverified."
     ],
     "find.center": [
       "Verified",
@@ -5168,7 +5168,7 @@
     ],
     "pages.120": [
       "Partial",
-      "Never, On power and Always apply to tabs and side panels. Tests exercise a simulated high-refresh display and power changes. Physical 120 Hz output remains unverified."
+      "Never, On power and Always apply to tabs and side panels. The Windows Settings smoke exercises all three policies on simulated battery and mains power and changes between 120 Hz and 60 Hz. Physical 120 Hz output remains unverified."
     ],
     "tabs.outPinless": [
       "Verified",
@@ -5224,7 +5224,7 @@
     ],
     "autocorrect": [
       "Partial",
-      "TypingTests.cs and Typing.WindowsTests.cs check the menu, Settings, restart, page and frame preferences and trusted WebView2 keyboard input. Physical correction behavior still depends on Windows."
+      "TypingTests.cs and Typing.WindowsTests.cs check Settings and restart, trusted WebView2 keyboard input, frames, editor detachment, and a focused editor in a late-attached shadow root. Physical correction behavior still depends on Windows."
     ],
     "inlinePredictions": [
       "Partial",
@@ -5250,7 +5250,7 @@
   "features": {
     "Native Windows caption commands and compact orientation": [
       "Verified",
-      "WindowCorners.WindowsTests.cs and RestingLights.WindowsTests.cs exercise the custom WPF host, Windows caption symbols, native hit roles, hover, cancellation, minimize, maximize, restore and close. Full screen has its own exit action."
+      "WindowCorners.WindowsTests.cs verifies native hit roles and restore placement in full-sidebar, icon-rail and top-strip layouts, in both normal and maximized windows. RestingLights.WindowsTests.cs covers glyphs and hover. The tests also exercise caption command cancellation, minimize, maximize, restore and close. Full screen has its own exit action."
     ],
     "Navigate an HTTP page in WebView2": [
       "Verified",
@@ -5274,11 +5274,11 @@
     ],
     "Search settings and shortcut editing": [
       "Partial",
-      "SettingsFindTimingTests.WindowsTests.cs verifies rendered results for all 280 portable settings by label and key. SettingsParity.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gating, Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps."
+      "SettingsFindTimingTests.WindowsTests.cs verifies rendered results for all 280 portable settings by label and key, latest-query coalescing, and reuse of Windows default-app status. SettingsParity.WindowsTests.cs, GlassSettings.WindowsTests.cs and MotionSettings.WindowsTests.cs cover the rail, gating, Windows UI Automation, aliases, timing, shortcut edits and persistence. See individual settings for remaining gaps."
     ],
     "Visual layout and layout preferences": [
       "Partial",
-      "Desktop tests cover Welcome, settings rail, sidebar, page cards, blur, window outlines, resize targets and shadows. Design.WindowsTests.cs tests capsules at 100%, 125%, 150% and 200%. Caption tests exercise native hit targets and commands in custom placements. Liquid and other visual differences remain."
+      "Desktop tests cover Welcome, settings rail, sidebar, page cards, blur, window outlines, resize targets and shadows. Design.WindowsTests.cs tests capsules at 100%, 125%, 150% and 200%. Strict desktop compositor checks cover split gutters, glass pixels, maximize and restore, and native caption hit targets in custom placements. One Liquid contrast sample failed on the latest code build. Two unchanged repeats passed with the browser controls and web page visible. The first-sample failure and matching macOS Liquid refraction remain open."
     ],
     "Tab switching, naming, and moving": [
       "Partial",
@@ -5382,7 +5382,7 @@
     ],
     "Find in page and screenshots": [
       "Partial",
-      "WebView2 fixtures exercise hidden and cross-origin frames, selection, captures and screenshot watching. FindFallback.WindowsTests.cs checks PDF case-sensitive matching, misses, skips and wrapping. Cased searches require bounded, unencoded PDF data and matching native hit counts. CapturePageTests.cs verifies PNG and bitmap handoff through private OLE formats. The system clipboard is unverified."
+      "WebView2 fixtures exercise hidden and cross-origin frames, selection, captures and screenshot watching. FindFallback.WindowsTests.cs checks PDF case-sensitive matching, misses, skips and wrapping. Cased searches require bounded, unencoded PDF data and matching native hit counts. CapturePageTests.cs verifies PNG bytes and bitmap pixels through the isolated transfer package and private OLE formats. The system clipboard is unverified."
     ],
     "Docked Web Inspector entry point": [
       "Verified",
@@ -5390,7 +5390,7 @@
     ],
     "Developer Tools Lite, Full and their tests": [
       "Partial",
-      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, timeline search, trace exchange and history. Inspector.WindowsTests.cs covers undocking and redocking, Application storage, memory snapshots and JS and CSS coverage."
+      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, the timeline Find bar and wrapping, trace exchange and history. Inspector.WindowsTests.cs covers undocking and redocking, Application storage, memory snapshots and JS and CSS coverage. DeveloperSources.WindowsTests.cs verifies the Performance sidebar, long-task capture and annotation navigation and removal."
     ],
     "Settings and spaces file transfer": [
       "Verified",
@@ -5402,7 +5402,7 @@
     ],
     "Network proxy, private proxy routes, and PAC": [
       "Partial",
-      "ProxyProfiles.WindowsTests.cs verifies WebView2 manual HTTP routing at startup for regular and private tabs and extension PAC routing for its own profile. Private-only routes, PAC policy and proxy credentials remain."
+      "ProxyProfiles.WindowsTests.cs verifies WebView2 manual HTTP routing at startup for regular and private tabs, extension PAC routing for its own profile, and separate runtime environments with direct and proxied traffic. The application still lacks a distinct private route; PAC policy and proxy credentials remain."
     ],
     "Standalone benches and user-approved automation tools": [
       "Partial",
@@ -5418,7 +5418,7 @@
     ],
     "Signed Windows update distribution": [
       "Partial",
-      "Installed packages can use Microsoft Store or App Installer support. Unit tests use fake providers. Portable ZIPs lack a signed update feed and no live signed upgrade was exercised."
+      "GitHubUpdatesTests.cs verifies beta selection, exact asset URL, installer size and SHA-256, staging, and the explicit Run installer action. Windows CI verifies both packaged payloads and an isolated x64 install and uninstall. A live signed upgrade, restart and failed-upgrade rollback remain unverified."
     ],
     "Clipboard, sharing and quick-window workflows": [
       "Partial",

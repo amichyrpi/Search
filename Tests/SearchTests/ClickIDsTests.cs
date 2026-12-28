@@ -7,6 +7,30 @@ namespace Search.Tests;
 public sealed class ClickIDsTests
 {
     [Fact]
+    public void NavigationCleanupDeletesTheExactObservedClickIDNames()
+    {
+        string[] names =
+        [
+            "__hsfp", "__hssc", "__hstc", "__s", "_hsenc", "_openstat", "dclid", "fbclid", "gbraid", "gclid",
+            "hsCtaTracking", "mc_eid", "mkt_tok", "ml_subscriber", "ml_subscriber_hash", "msclkid", "oly_anon_id",
+            "oly_enc_id", "rb_clickid", "s_cid", "ttclid", "twclid", "vero_conv", "vero_id", "wbraid", "wickedid", "yclid"
+        ];
+        var query = string.Join('&', names.Select(name => name + "=opaque-click"));
+        var address = new Uri("https://example.test/path?keep=1&" + query + "&tail=2#section");
+
+        Assert.Equal("https://example.test/path?keep=1&tail=2#section",
+            Address.ForCopy(Shield.RemoveClickIdentifiers(address)));
+    }
+
+    [Theory]
+    [InlineData("?GCLID=123&hsctatracking=123&mc_Eid=123&igshid=123", "?GCLID=123&hsctatracking=123&mc_Eid=123&igshid=123")]
+    [InlineData("?%67clid=123&gclid=12&gclid=1234&gclid=+123&gclid=256", "")]
+    [InlineData("?gclid=255&gclid=000&fbclid=000&fbclid=001", "?gclid=255&fbclid=000")]
+    public void NavigationCleanupKeepsCaseNearMissesAndOneLiteralBytePerKey(string query, string expected) =>
+        Assert.Equal("https://example.test/path" + expected + "#section",
+            Address.ForCopy(Shield.RemoveClickIdentifiers(new Uri("https://example.test/path" + query + "#section"))));
+
+    [Fact]
     public void TheImportWarningNamesTheActualSwitchAndOnlyWhenProtectionWouldBeLost()
     {
         var off = SettingsTransfer.Read("""{"format":"search-settings","version":1,"removesClickIDs":false}"""u8);

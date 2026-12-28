@@ -9,6 +9,9 @@ internal sealed partial class InspectorView
 {
     private readonly DeveloperNetworkLog networkLog = new();
     private bool recordNetwork = true;
+    private bool preserveNetwork;
+    private bool networkCacheDisabled;
+    private bool networkCacheTouched;
     private Button networkRecord = null!;
     private readonly DockPanel networkPane = new();
     private readonly TextBox networkQuery = new();
@@ -41,14 +44,48 @@ internal sealed partial class InspectorView
         RenderNetwork();
     }
 
-    private void ToggleNetworkRecording()
+    private void ToggleNetworkRecording() => SetNetworkRecording(!recordNetwork);
+
+    private void SetNetworkRecording(bool enabled)
     {
-        recordNetwork = !recordNetwork;
+        if (recordNetwork == enabled) return;
+        recordNetwork = enabled;
         ScheduleNetworkFrames();
         networkRecord.Content = recordNetwork ? "●" : "○";
         var title = recordNetwork ? "Stop recording network log" : "Record network log";
         networkRecord.ToolTip = title;
         AutomationProperties.SetName(networkRecord, title);
+    }
+
+    private void ChangeNetworkTypeColors(bool value)
+    {
+        ApplyNetworkTypeColors(value);
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorNetworkTypeColors = value);
+    }
+
+    private void ApplyNetworkTypeColors(bool value)
+    {
+        if (networkOverview.ColorByType == value) return;
+        networkOverview.ColorByType = value;
+        RenderNetwork();
+    }
+
+    private async Task ChangeNetworkCache(bool disable)
+    {
+        if (dead || inspectedCore is not { } core || networkCacheDisabled == disable) return;
+        networkCacheTouched = true;
+        var applied = await Target.ApplyInspectorProtocolSetting(this, core, "Network.setCacheDisabled",
+            new { cacheDisabled = disable });
+        if (dead) return;
+        if (applied) networkCacheDisabled = disable;
+        else AddMessage("The cache setting is unavailable.");
+    }
+
+    private void ReleaseNetworkCache()
+    {
+        if (networkCacheTouched && inspectedCore is { } core)
+            _ = Target.ApplyInspectorProtocolSetting(this, core, "Network.setCacheDisabled",
+                new { cacheDisabled = false }, closing: true);
     }
 
     private void BuildNetworkPane()
@@ -121,7 +158,7 @@ internal sealed partial class InspectorView
             }
             columnMenu.Items.Add(waterfall);
             columnMenu.Items.Add(new Separator());
-            AddToggle("Color-code resource types", networkOverview.ColorByType, value => networkOverview.ColorByType = value);
+            AddToggle("Color-code resource types", networkOverview.ColorByType, ChangeNetworkTypeColors);
             AddToggle("Group by frame", groupByFrame, value =>
             {
                 groupByFrame = value;

@@ -25,12 +25,14 @@ internal static partial class SmokeTest
             await page.Execute("""
                 document.body.replaceChildren();
                 const link = document.createElement('a');
-                link.href = '/not-the-page';
+                link.href = '/not-the-page/a%20b?x=1#c';
                 link.textContent = 'A link';
                 link.style = 'position:fixed;left:110px;top:10px;width:100px;height:34px';
                 document.body.append(link);
                 """);
             var core = page.Core!;
+            Check(OtherBrowsers.Choices([new("Search", @"X:\Search.exe")]).Count == 0,
+                "The installed list has no destinations when Search is the only browser.");
             var browsers = OtherBrowsers.Choices([
                 new("Zulu", @"X:\Zulu.exe"), new("Search", @"X:\Search.exe"),
                 new("Alpha", @"X:\Alpha.exe"), new("Repeated", @"X:\ALPHA.exe")
@@ -71,7 +73,7 @@ internal static partial class SmokeTest
             await AwaitAction(() => window.TestBrowserRequest != null);
             Check(offered.SequenceEqual(["Alpha", "Zulu"]) &&
                 window.TestBrowserRequest is { UseShellExecute: false, FileName: @"X:\Zulu.exe" } request &&
-                request.ArgumentList.Single() == origin + "/not-the-page",
+                request.ArgumentList.Single() == origin + "/not-the-page/a%20b?x=1#c",
                 "Only the clicked link goes to the chosen browser, as one argument.");
             await Menu(25);
             Check(!labels.Contains(external), "The next context menu cannot reuse an old link.");

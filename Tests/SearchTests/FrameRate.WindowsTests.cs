@@ -32,11 +32,30 @@ internal static partial class SmokeTest
         var original = window.Prefs.FastPages;
         try
         {
-            window.Prefs.FastPages = FastPages.OnPower;
+            foreach (var (mode, battery, pluggedIn) in new[]
+            {
+                (FastPages.Never, 2, 2),
+                (FastPages.OnPower, 2, 1),
+                (FastPages.Always, 1, 1),
+            })
+            {
+                window.Prefs.FastPages = mode;
+                FrameRateWindows.Apply(window, new(120, PagePowerSource.Battery, false));
+                Check(FrameRateWindows.Divider(view) == battery,
+                    $"{mode} applies its synthetic battery policy immediately.");
+                FrameRateWindows.Apply(window, new(120, PagePowerSource.PluggedIn, false));
+                Check(FrameRateWindows.Divider(view) == pluggedIn,
+                    $"{mode} applies its synthetic plugged-in policy immediately.");
+            }
+
+            window.Prefs.FastPages = FastPages.Never;
             FrameRateWindows.Apply(window, new(120, PagePowerSource.Battery, false));
-            Check(FrameRateWindows.Divider(view) == 2, "Battery presentation limits capture on a fast screen.");
-            FrameRateWindows.Apply(window, new(120, PagePowerSource.PluggedIn, false));
-            Check(FrameRateWindows.Divider(view) == 1, "Plugging in presents every available frame.");
+            Check(FrameRateWindows.Divider(view) == 2, "A synthetic move to a fast display updates the Never policy immediately.");
+            FrameRateWindows.Apply(window, new(60, PagePowerSource.Battery, false));
+            Check(FrameRateWindows.Divider(view) == 1, "A synthetic move to a 60 Hz display updates the divider immediately.");
+            window.Prefs.FastPages = FastPages.Always;
+            FrameRateWindows.Apply(window, new(60, PagePowerSource.Battery, false));
+            Check(FrameRateWindows.Divider(view) == 1, "Always presents every available frame after a synthetic display change.");
         }
         finally
         {

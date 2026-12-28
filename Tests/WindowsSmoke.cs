@@ -41,6 +41,34 @@ internal static partial class SmokeTest
 
     internal static async Task Run(App app)
     {
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_HISTORY_QUIT") == "1")
+        {
+            var folder = new DirectoryInfo(app.DataPath);
+            Check(app.IsTest && folder.Root.Name.Length == 3 && !folder.Root.Name.Equals(@"C:\", StringComparison.OrdinalIgnoreCase) &&
+                !folder.EnumerateFiles("*.json").Any(), "History quit requires a fresh disposable profile off C:.");
+            for (DirectoryInfo? directory = folder; directory != null; directory = directory.Parent)
+                Check(!directory.Attributes.HasFlag(FileAttributes.ReparsePoint), "History quit requires a nonredirected profile.");
+
+            const string address = "https://history-quit.example/";
+            const string title = "Last page";
+            app.Prefs.Welcomed = true;
+            app.Library("Default").Record(new Tab { Url = address, Title = title });
+            app.Exit += (_, args) =>
+            {
+                var store = new Store(app.DataPath);
+                var reopened = store.Read("library-Default", () => new Library());
+                reopened.LoadHistory();
+                var visits = History.Everything(reopened.History).ToArray();
+                var saved = visits is [{ Url: address, Title: title }];
+                args.ApplicationExitCode = saved ? 0 : 1;
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), saved
+                    ? "PASS graceful Search exit writes the immediately preceding history visit."
+                    : "FAIL the history visit was missing or incorrect after Search exited.");
+            };
+            app.SaveInSmokeTest = true;
+            app.ExitSearch();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_GLASS_SHADER") == "1")
         {
             await CheckGlassRefraction();
@@ -237,8 +265,11 @@ internal static partial class SmokeTest
                     await ExerciseSettingsSwitcher(app, timeout.Token);
                     await ExerciseSettingsScroll(app, timeout.Token);
                     ExerciseSettingsFindTiming();
+                    ExerciseSymbols();
                     await ExerciseSettingsIndex(app, timeout.Token);
                     await ExerciseSettingsParity(app, timeout.Token);
+                    await ExerciseWindowsDefaultStatus(app, timeout.Token);
+                    await ExerciseFrameRate(app, baseUrl, timeout.Token);
                     await ExerciseThemesPage(app, timeout.Token);
                     await ExerciseHomeTiles(app, baseUrl, timeout.Token);
                     await ExerciseUpdater();
@@ -333,6 +364,23 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_NAVIGATION_SCROLL") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                var probe = app.OpenWindow(new WindowSession { Width = 1040, Height = 730 });
+                var page = probe.GetPage(probe.OpenTab(baseUrl + "/nav-probe"));
+                await WaitFor(page, "/nav-probe", timeout.Token);
+                await ExercisePlainNavigation(page, baseUrl, timeout.Token);
+                await ExerciseScrollbars(app, baseUrl, timeout.Token);
+                await ExercisePageInput(probe, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS loopback navigation, scrollbars and mouse input.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SHORTCUT_NAVIGATION") == "1")
         {
             try
@@ -371,6 +419,54 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_WINDOW_CARRY") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseWindowCarry(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS saved window carry through quiet startup.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_PIN_DOUBLE") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExercisePinDoubleRouting(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS routed pin double-click.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SIDE_PANEL_TOOLBAR") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseWebPanel(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS website side panel and its address toolbar.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_EXTENSION_DOWNLOAD_PRIVACY") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseExtensionDownloadPrivacy(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS native extension download profile isolation.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_PANEL_LIFECYCLE") == "1")
         {
             try
@@ -396,12 +492,13 @@ internal static partial class SmokeTest
                 await ExerciseTabCloseParity(app, baseUrl, timeout.Token);
                 await ExerciseNavigationReload(app, baseUrl, timeout.Token);
                 await ExerciseColumnMenu(app, baseUrl, timeout.Token);
+                await ExerciseBookmarkNativeMenu(app, baseUrl, timeout.Token);
                 await ExerciseOpenedBehind(app, baseUrl, timeout.Token);
                 await ExerciseTabWheel(app, timeout.Token);
                 await ExerciseHistoryRefresh(app, baseUrl, timeout.Token);
                 await ExerciseHomeTiles(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                    "PASS pin shortcuts, grouped close and undo, selected reloads, column menu and Home tiles.");
+                    "PASS pin shortcuts, grouped close and undo, selected reloads, column and native page menus, and Home tiles.");
             }
             finally { timeout.Cancel(); }
             app.Shutdown();
@@ -446,10 +543,11 @@ internal static partial class SmokeTest
         }
         var findCaptureOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FIND_CAPTURE") == "1";
         var pageFindOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PAGE_FIND") == "1";
-        if (findCaptureOnly || pageFindOnly)
+        var captureOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_CAPTURE") == "1";
+        if (findCaptureOnly || pageFindOnly || captureOnly)
         {
             app.Prefs.Welcomed = true;
-            if (findCaptureOnly)
+            if (findCaptureOnly || captureOnly)
                 app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
         }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS") == "1")
@@ -457,7 +555,7 @@ internal static partial class SmokeTest
             try
             {
                 app.Prefs.Welcomed = true;
-                await ExerciseDeveloperSources(app, timeout.Token);
+                await ExerciseDeveloperSources(app, baseUrl, timeout.Token);
                 await ExerciseDeveloperMode(app, baseUrl, timeout.Token);
                 await ExerciseWebInspector(app, baseUrl, timeout.Token);
                 await ExerciseDeveloperLite(app, baseUrl, timeout.Token);
@@ -731,20 +829,24 @@ internal static partial class SmokeTest
                 findSmokeCompleted = true;
                 return;
             }
-            if (findCaptureOnly)
+            if (findCaptureOnly || captureOnly)
             {
                 timeout.CancelAfter(TimeSpan.FromMinutes(3));
-                await ExerciseFind(window, baseUrl, timeout.Token);
-                await ExerciseFindBar(window, baseUrl, timeout.Token);
-                await ExerciseFindFallback(window, baseUrl, timeout.Token);
-                await ExercisePageFindHarness(window, baseUrl, timeout.Token);
+                if (!captureOnly)
+                {
+                    await ExerciseFind(window, baseUrl, timeout.Token);
+                    await ExerciseFindBar(window, baseUrl, timeout.Token);
+                    await ExerciseFindFallback(window, baseUrl, timeout.Token);
+                    await ExercisePageFindHarness(window, baseUrl, timeout.Token);
+                }
                 // Opt in from a desktop with an empty system clipboard.
                 var clipboard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SYSTEM_CLIPBOARD") == "1";
                 await ExercisePageCapture(app, baseUrl, timeout.Token, checkSystemClipboard: clipboard);
                 await ExercisePdfExport(app, baseUrl, timeout.Token);
                 await ExerciseScreenshotWatcher(app, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                    "PASS page Find, native fallback, capture selection, PNG output, PDF export and screenshot watching." +
+                    (captureOnly ? "PASS capture selection, PNG output, PDF export and screenshot watching." :
+                        "PASS page Find, native fallback, capture selection, PNG output, PDF export and screenshot watching.") +
                     (clipboard ? "\nPASS Windows clipboard bitmap round-trip." : ""));
                 findSmokeCompleted = true;
                 return;
@@ -885,6 +987,7 @@ internal static partial class SmokeTest
             ExerciseSettingsFindTiming();
             await ExerciseSettingsIndex(app, timeout.Token);
             await ExerciseSettingsParity(app, timeout.Token);
+            await ExerciseWindowsDefaultStatus(app, timeout.Token);
             await ExerciseExtensionStore(app, timeout.Token);
             await ExerciseSearchMenus(window, timeout.Token);
             await ExerciseMotionSettings(app, timeout.Token);
@@ -960,7 +1063,7 @@ internal static partial class SmokeTest
             CaptivePortalWindowsTests.Run();
             await ExerciseFrameRate(app, baseUrl, timeout.Token);
             await ExerciseSitePanelFrameRate(app, baseUrl, timeout.Token);
-            await ExerciseDeveloperSources(app, timeout.Token);
+            await ExerciseDeveloperSources(app, baseUrl, timeout.Token);
             await ExerciseWebInspector(app, baseUrl, timeout.Token);
             await ExerciseDeveloperNetwork(app, timeout.Token);
             await ExerciseRecorder(app, timeout.Token);
@@ -1461,6 +1564,7 @@ internal static partial class SmokeTest
                     """["coffeebean",["coffeebean roastery","CoffeeBean","coffeebean roastery"]]""" :
                     path.StartsWith("/hide-policy/", StringComparison.Ordinal) ? HidePolicyFixture(path) :
                     path == "/hide-private" ? "<!doctype html><div id=saved>Saved banner</div><div id=other>Other banner</div><div id=card>Private card</div>" :
+                    path == "/devtools-script-search" ? "<!doctype html><title>Local Sources search fixture</title><p>Loopback fixture</p>" :
                     path == "/site-panel-style" ? """
                         <!doctype html><script>window.earlySiteStyle = !!document.getElementById('office-style')</script><p>Test</p>
                         """ :

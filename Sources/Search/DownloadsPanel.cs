@@ -202,7 +202,7 @@ internal sealed class DownloadsPanel : DockPanel
     {
         var state = transfer.State switch
         {
-            TransferState.Paused => StatusIcon(Design.Icon("\uE769", "Muted", 6)),
+            TransferState.Paused => StatusIcon(Symbols.Draw("\uE769", "Muted", 6)),
             TransferState.Failed => StatusIcon(new TextBlock
             {
                 Text = "!", FontSize = 9, HorizontalAlignment = HorizontalAlignment.Center,
@@ -274,10 +274,10 @@ internal sealed class DownloadsPanel : DockPanel
         return row;
     }
 
-    private static Grid StatusIcon(TextBlock mark)
+    private static Grid StatusIcon(FrameworkElement mark)
     {
         var icon = new Grid { Width = 14, Height = 14 };
-        Design.Use(mark, TextBlock.ForegroundProperty, "Muted");
+        Design.Use(mark, System.Windows.Documents.TextElement.ForegroundProperty, "Muted");
         icon.Children.Add(Symbols.Draw("circle", "Muted", 14));
         icon.Children.Add(mark);
         return icon;

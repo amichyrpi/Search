@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
 using System.Windows.Automation;
+using System.Windows.Interop;
 using System.Windows.Threading;
 
 namespace Search.Windows;
@@ -630,6 +632,7 @@ internal static partial class SmokeTest
         window.Show();
         try
         {
+            await ExercisePinDoubleRouting(app, origin, ct);
             var page = window.GetPage(pin);
             await WaitFor(page, home, ct);
             await Click("<a href='/pin-near'>Same site</a>");
@@ -764,6 +767,118 @@ internal static partial class SmokeTest
             (prefs.PinsGoHome, prefs.PinsPeek, prefs.PinLinksOpenTabs) = previous;
             await timeout.CancelAsync();
             await server;
+        }
+    }
+
+    private static async Task ExercisePinDoubleRouting(App app, string origin, CancellationToken token)
+    {
+        var previewOwner = new object();
+        Check(BrowserWindow.IsPreviewSpeaker(previewOwner, "Mute tab", previewOwner) &&
+            BrowserWindow.IsPreviewSpeaker(previewOwner, "Unmute tab", previewOwner),
+            "The owning tab's speaker keeps its preview open while muting or unmuting.");
+        Check(!BrowserWindow.IsPreviewSpeaker(new object(), "Mute tab", previewOwner) &&
+            !BrowserWindow.IsPreviewSpeaker(previewOwner, "Close tab", previewOwner),
+            "A foreign speaker or other button does not keep the preview open.");
+
+        var prefs = app.Prefs;
+        var old = (prefs.Layout, prefs.Sidebar, prefs.ListPins, prefs.NarrowsToIcons, prefs.HideSidebarUntilHover,
+            prefs.PinPreviews, prefs.TabPreviews);
+        prefs.Layout = TabLayout.Sidebar;
+        prefs.Sidebar = SidebarState.Full;
+        prefs.ListPins = prefs.NarrowsToIcons = prefs.HideSidebarUntilHover = prefs.TabPreviews = false;
+        prefs.PinPreviews = true;
+        var home = origin + "/pin-double-home";
+        var away = origin + "/pin-double-away";
+        var pin = new Tab { Pinned = true, Url = home, PinHome = home, Name = "Double click pin" };
+        var active = new Tab { Url = Address.Blank, Name = "Current page" };
+        var plain = new Tab { Url = origin + "/preview-plain" };
+        var space = new Workspace { Tabs = [active, pin, plain], ActiveId = active.Id };
+        var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
+        window.ShowActivated = window.ShowInTaskbar = false;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -30000;
+        window.Show();
+        try
+        {
+            await Idle(window, token);
+            Check(!window.IsActive, "The pin double-click route runs in an offscreen inactive window.");
+            Check(!window.CanPreviewTab(plain) && !window.CanPreviewTab(active) && window.CanPreviewTab(pin),
+                "Pin previews initially exclude a plain tab and the active pane.");
+            prefs.TabPreviews = true;
+            Check(window.CanPreviewTab(plain) && !window.CanPreviewTab(active),
+                "All-tab previews include a plain tab but still exclude the active pane.");
+            prefs.PinPreviews = false;
+            Check(!window.CanPreviewTab(pin) && !window.CanPreviewTab(plain),
+                "Turning off previews disables both pin and plain tab previews.");
+            Check(window.ShowHoverCard(new Button(), new Border(), Dock.Right, interactive: false) == null,
+                "A detached anchor cannot create a preview.");
+            using (var foreignHost = new HwndSource(new HwndSourceParameters("Foreign preview anchor")
+            {
+                WindowStyle = unchecked((int)0x80000000),
+                PositionX = -30000, PositionY = -30000, Width = 100, Height = 30
+            }))
+            {
+                var foreignAnchor = new Button { Width = 100, Height = 30 };
+                foreignHost.RootVisual = foreignAnchor;
+                foreignAnchor.Measure(new Size(100, 30));
+                foreignAnchor.Arrange(new Rect(0, 0, 100, 30));
+                Check(PresentationSource.FromVisual(foreignAnchor) == foreignHost && foreignAnchor.ActualWidth > 0 &&
+                    window.ShowHoverCard(foreignAnchor, new Border(), Dock.Right, interactive: false) == null,
+                    "A laid-out anchor in a different HWND cannot start this window's preview.");
+            }
+            Button Tile() => VisualChildren(window).OfType<Button>().Single(button =>
+                button.IsVisible && AutomationProperties.GetName(button) == pin.Label);
+            window.Select(pin, focus: false);
+            var page = window.GetPage(pin);
+            await WaitFor(page, "/pin-double-home", token);
+            page.Core!.Navigate(away);
+            await WaitFor(page, "/pin-double-away", token);
+            window.Select(active, focus: false);
+            await Idle(window, token);
+            Press(Tile(), 1);
+            Check(window.Active == pin && pin.Url == away,
+                "The first routed pin press selects the wandered pin without taking it home.");
+            await Idle(window, token);
+            Press(Tile(), 2);
+            Check(window.Active == pin, "The routed double-click selects the pin.");
+            await WaitFor(window.GetPage(pin), "/pin-double-home", token);
+            Check(pin.Url == home,
+                "The second routed pin press takes a wandered pin home.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            (prefs.Layout, prefs.Sidebar, prefs.ListPins, prefs.NarrowsToIcons, prefs.HideSidebarUntilHover,
+                prefs.PinPreviews, prefs.TabPreviews) = old;
+        }
+
+        static void Press(FrameworkElement target, int clicks)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var mouse = Mouse.PrimaryDevice;
+            var inputSource = typeof(MouseDevice).GetField("_inputSource", flags)!;
+            var position = typeof(MouseDevice).GetField("_lastPosition", flags)!;
+            var previousSource = inputSource.GetValue(mouse);
+            var previousPosition = position.GetValue(mouse);
+            var source = PresentationSource.FromVisual(target)!;
+            var point = target.TranslatePoint(new Point(target.ActualWidth / 2, target.ActualHeight / 2),
+                (UIElement)source.RootVisual);
+            try
+            {
+                inputSource.SetValue(mouse, Activator.CreateInstance(inputSource.FieldType, flags | BindingFlags.Public,
+                    binder: null, args: [source], culture: null));
+                position.SetValue(mouse, source.CompositionTarget!.TransformToDevice.Transform(point));
+                var args = new MouseButtonEventArgs(mouse, Environment.TickCount, MouseButton.Left)
+                    { RoutedEvent = Mouse.PreviewMouseDownEvent };
+                typeof(MouseButtonEventArgs).GetProperty(nameof(MouseButtonEventArgs.ClickCount))!
+                    .GetSetMethod(true)!.Invoke(args, [clicks]);
+                PlainInput(() => target.RaiseEvent(args));
+            }
+            finally
+            {
+                position.SetValue(mouse, previousPosition);
+                inputSource.SetValue(mouse, previousSource);
+            }
         }
     }
 

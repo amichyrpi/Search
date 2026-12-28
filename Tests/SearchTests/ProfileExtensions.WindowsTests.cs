@@ -37,6 +37,14 @@ internal static partial class SmokeTest
             if (phase == "shared")
             {
                 Check(!VisualChildren(settings).OfType<CheckBox>().Any(IsSeparation), "The Profiles row hides the setting for Personal alone.");
+                host.ShowSettingsCategory("Extensions");
+                await Idle(host, token);
+                Check(!VisualChildren(host).OfType<CheckBox>().Any(IsSeparation),
+                    "The Extensions page also hides the setting until another profile exists.");
+                host.ShowSettingsCategory("Spaces & Pins");
+                await Idle(host, token);
+                settings = VisualChildren(host).OfType<WpfSettings>().Single();
+                search = VisualChildren(settings).OfType<TextBox>().Single(item => AutomationProperties.GetName(item) == "Find a setting");
                 search.Text = "Separate extensions";
                 while (!VisualChildren(settings).OfType<CheckBox>().Any(IsSeparation)) await Task.Delay(20, token);
                 Check(!VisualChildren(settings).OfType<CheckBox>().Single(IsSeparation).IsEnabled,
@@ -50,6 +58,8 @@ internal static partial class SmokeTest
                 await Task.Delay(20, token);
             var toggle = VisualChildren(settings).OfType<CheckBox>().Single(IsSeparation);
             Check(toggle.IsChecked == separated, "Settings search shows the current preference.");
+            Check(AutomationProperties.GetHelpText(toggle).Contains("WebView2 keeps each profile's extension runtime separate.", StringComparison.Ordinal),
+                "The profile setting explains that Windows offers approved copies instead of a shared extension runtime.");
             search.Text = "";
             while (VisualChildren(settings).Contains(toggle)) await Task.Delay(20, token);
             toggle = VisualChildren(settings).OfType<CheckBox>().Single(IsSeparation);

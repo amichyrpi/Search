@@ -209,27 +209,15 @@ internal sealed partial class TabPage : IDisposable
             HookWebInspector(core);
             ObserveCaptivePortal(core);
             InstallTranslationMenu(core);
-            await app.AttachScrollbars(core);
-            if (disposed) return;
-            await app.AttachWebTyping(core);
-            if (disposed) return;
-            await InstallStrongPasswordMenu(core);
-            if (disposed) return;
-            await InstallPasswordProof(core);
-            if (disposed) return;
-            await ObserveConnection(core);
-            if (disposed) return;
-            await InstallMessageCodesAsync(core);
-            if (disposed) return;
-            await InstallSwipe(core);
-            if (disposed) return;
             core.IsDocumentPlayingAudioChanged += (_, _) => { if (!disposed) Tab.PlayingAudio = core.IsDocumentPlayingAudio; };
-            await InstallPlayer(core);
-            await InstallPagePrinting(core);
-            if (disposed) return;
-            if (!IsPeek) await InstallSleepGuard(core);
-            if (disposed) return;
-            if (!IsPeek) await InstallFloatObserver(core);
+            // Each bridge owns its own script and events. Keep ordered work
+            // inside each bridge and wait for every registration before navigating.
+            await Task.WhenAll(
+                app.AttachScrollbars(core), app.AttachWebTyping(core), InstallStrongPasswordMenu(core),
+                InstallPasswordProof(core), ObserveConnection(core), InstallMessageCodesAsync(core),
+                InstallSwipe(core), InstallPlayer(core), InstallPagePrinting(core),
+                IsPeek ? Task.CompletedTask : InstallSleepGuard(core),
+                IsPeek ? Task.CompletedTask : InstallFloatObserver(core));
             if (disposed) return;
             core.IsMutedChanged += (_, _) => { if (!disposed) Tab.Muted = core.IsMuted; };
             core.ContextMenuRequested += (_, args) => AddCleanLinkMenu(core, args);
@@ -323,7 +311,7 @@ internal sealed partial class TabPage : IDisposable
             {
                 Tab.Title = Address.Clean(core.DocumentTitle);
                 if (Tab.Title.Length == 0) Tab.Title = null;
-                owner.PageChanged(this);
+                owner.PageChanged(this, titleOnly: true);
             };
             core.FaviconChanged += async (_, _) =>
             {

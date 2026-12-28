@@ -124,4 +124,70 @@ public sealed class DeveloperShortcutBindingsTests
         Assert.True(invalid.IsDefault);
         Assert.DoesNotContain("developerTools.shortcuts", JsonSerializer.Serialize(new Preferences()));
     }
+    [Fact]
+    public void InspectorPresentationDefaultsAndSavedChoicesRoundTrip()
+    {
+        var preferences = JsonSerializer.Deserialize<Preferences>("{}")!;
+        Assert.True(preferences.InspectorShowComments);
+        Assert.False(preferences.InspectorShowUserAgentShadow);
+        Assert.False(preferences.InspectorWrapDOMLines);
+        Assert.True(preferences.InspectorShowRulersOnHover);
+        Assert.True(preferences.InspectorDetailedInspectTooltip);
+        Assert.True(preferences.InspectorInlineValues);
+        Assert.True(preferences.InspectorDetectSourceIndentation);
+        Assert.True(preferences.InspectorAutoRevealSources);
+        Assert.True(preferences.InspectorSourceScrollPastEnd);
+        Assert.True(preferences.InspectorNetworkTypeColors);
+        Assert.True(preferences.InspectorConsoleNetworkMessages);
+        Assert.True(preferences.InspectorConsoleCorsErrors);
+        Assert.True(preferences.InspectorConsoleHistoryAutocomplete);
+        Assert.True(preferences.InspectorConsoleEagerEvaluation);
+        Assert.True(preferences.InspectorConsoleUserActivation);
+        Assert.True(preferences.InspectorConsoleGroupSimilar);
+        Assert.False(preferences.InspectorConsoleLogRequests);
+        Assert.False(preferences.InspectorConsoleTimestamps);
+        Assert.False(preferences.InspectorSearchContentScripts);
+        Assert.False(preferences.InspectorFoldQuickSource);
+        Assert.False(preferences.InspectorCustomFormatters);
+        Assert.False(preferences.InspectorSourceTabMovesFocus);
+        Assert.Equal("    ", preferences.InspectorSourceIndentation);
+
+        preferences.InspectorShowComments = preferences.InspectorInlineValues = false;
+        preferences.InspectorShowUserAgentShadow = preferences.InspectorWrapDOMLines = true;
+        preferences.InspectorShowRulersOnHover = preferences.InspectorDetailedInspectTooltip = false;
+        preferences.InspectorDetectSourceIndentation = preferences.InspectorNetworkTypeColors = false;
+        preferences.InspectorAutoRevealSources = preferences.InspectorSourceScrollPastEnd = false;
+        preferences.InspectorFoldQuickSource = preferences.InspectorCustomFormatters = preferences.InspectorSourceTabMovesFocus = true;
+        preferences.InspectorConsoleNetworkMessages = preferences.InspectorConsoleCorsErrors = false;
+        preferences.InspectorConsoleHistoryAutocomplete = preferences.InspectorConsoleEagerEvaluation = false;
+        preferences.InspectorConsoleUserActivation = preferences.InspectorConsoleGroupSimilar = false;
+        preferences.InspectorConsoleLogRequests = preferences.InspectorConsoleTimestamps = true;
+        preferences.InspectorSearchContentScripts = true;
+        preferences.InspectorSourceIndentation = "\t";
+        var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(preferences))!;
+        Assert.False(restored.InspectorShowComments);
+        Assert.True(restored.InspectorShowUserAgentShadow);
+        Assert.True(restored.InspectorWrapDOMLines);
+        Assert.False(restored.InspectorShowRulersOnHover);
+        Assert.False(restored.InspectorDetailedInspectTooltip);
+        Assert.False(restored.InspectorInlineValues);
+        Assert.False(restored.InspectorDetectSourceIndentation);
+        Assert.False(restored.InspectorAutoRevealSources);
+        Assert.False(restored.InspectorSourceScrollPastEnd);
+        Assert.False(restored.InspectorNetworkTypeColors);
+        Assert.False(restored.InspectorConsoleNetworkMessages);
+        Assert.False(restored.InspectorConsoleCorsErrors);
+        Assert.False(restored.InspectorConsoleHistoryAutocomplete);
+        Assert.False(restored.InspectorConsoleEagerEvaluation);
+        Assert.False(restored.InspectorConsoleUserActivation);
+        Assert.False(restored.InspectorConsoleGroupSimilar);
+        Assert.True(restored.InspectorConsoleLogRequests);
+        Assert.True(restored.InspectorConsoleTimestamps);
+        Assert.True(restored.InspectorSearchContentScripts);
+        Assert.True(restored.InspectorFoldQuickSource);
+        Assert.True(restored.InspectorCustomFormatters);
+        Assert.True(restored.InspectorSourceTabMovesFocus);
+        Assert.Equal("\t", restored.InspectorSourceIndentation);
+    }
+
 }

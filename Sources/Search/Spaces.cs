@@ -100,7 +100,7 @@ internal sealed partial class BrowserWindow
         {
             var choice = SpaceIcons[index];
             var item = (MenuItem)menu.Items[index];
-            item.Icon = Design.Icon(choice.Glyph, "Ink", 14);
+            item.Icon = Symbols.Draw(choice.Glyph, "Ink", 14);
             item.IsChecked = space.Icon == choice.Symbol;
         }
         return menu;
@@ -127,8 +127,8 @@ internal sealed partial class BrowserWindow
         }
         if (glyph == "\uE80F" && (!tinted || SpaceTint(space) == null || SystemParameters.HighContrast))
             return Symbols.Draw("house", ink, size);
-        var icon = Design.Icon(glyph, size: size);
-        PaintSymbol(icon, TextBlock.ForegroundProperty);
+        var icon = Symbols.Draw(glyph, size: size);
+        PaintSymbol(icon, System.Windows.Documents.TextElement.ForegroundProperty);
         return icon;
 
         void PaintSymbol(FrameworkElement element, DependencyProperty property)

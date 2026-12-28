@@ -7,18 +7,39 @@ internal static partial class SmokeTest
 {
     private static async Task ExerciseSettingsIndex(App app, CancellationToken token)
     {
-        var saved = (app.Prefs.SettingsPage, app.Prefs.FullScreenInWindow, app.Prefs.KeepsWindow);
+        var saved = (app.Prefs.SettingsPage, app.Prefs.FullScreenInWindow, app.Prefs.KeepsWindow,
+            app.Prefs.UsesSpaces, app.Prefs.PinsSameTab);
         var window = app.OpenWindow(new WindowSession { Width = 1280, Height = 680 }, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Left = window.Top = -30000;
         window.Show();
+        var previousAssociation = app.DefaultAssociationForTest;
+        var associationReads = 0;
+        app.DefaultAssociationForTest = (_, _) =>
+        {
+            associationReads++;
+            return null;
+        };
         try
         {
             window.ShowSettingsCategory("General");
             await Idle(window, token);
             var view = VisualChildren(window).OfType<WpfSettings>().Single();
             var search = VisualChildren(view).OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Find a setting");
+
+            // Results should render on the next dispatcher pass without waiting for a timer.
+            search.Text = "zzzz-no-setting";
+            search.Text = "updates.version";
+            await Idle(window, token);
+            Check(VisualChildren(view).OfType<TextBlock>().Any(label => label.Text == "Settings matching “updates.version”"),
+                "Queued search renders the latest text as soon as input is idle.");
+
+            var readsAfterFirstSearch = associationReads;
+            search.Text = "sidebar";
+            await Idle(window, token);
+            Check(readsAfterFirstSearch != 0 && associationReads == readsAfterFirstSearch,
+                "Typing another query reuses the current Windows default-app status.");
 
             // Merged rows have child labels in Windows. Require an actual child,
             // not a breadcrumb or a match in the index that renders nothing.
@@ -77,11 +98,30 @@ internal static partial class SmokeTest
             var hidden = FullScreenChoices().Single();
             Check(!hidden.IsEnabled && AutomationProperties.GetHelpText(hidden) == "Only when Full screen in this window is off",
                 "The disabled separate-window setting explains how to restore it.");
+
+            app.Prefs.UsesSpaces = false;
+            search.Text = "shared pins video";
+            await WaitForSettingsSearch(window, view, search.Text, token);
+            var sameTab = VisualChildren(view).OfType<CheckBox>().Single(box =>
+                AutomationProperties.GetAutomationId(box) == "pins.sameTab");
+            Check(!sameTab.IsEnabled && AutomationProperties.GetHelpText(sameTab) == "Only with Spaces on",
+                "Search keeps the shared-pin tab choice visible with its Spaces requirement.");
+            app.Prefs.UsesSpaces = true;
+            view.Refresh();
+            await Idle(window, token);
+            sameTab = VisualChildren(view).OfType<CheckBox>().Single(box =>
+                AutomationProperties.GetAutomationId(box) == "pins.sameTab");
+            Check(sameTab.IsEnabled, "Turning Spaces on enables the shared-pin tab choice.");
+            sameTab.IsChecked = true;
+            sameTab.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Check(app.Prefs.PinsSameTab, "The enabled shared-pin tab choice saves its toggle.");
         }
         finally
         {
             window.CloseRequested();
-            (app.Prefs.SettingsPage, app.Prefs.FullScreenInWindow, app.Prefs.KeepsWindow) = saved;
+            app.DefaultAssociationForTest = previousAssociation;
+            (app.Prefs.SettingsPage, app.Prefs.FullScreenInWindow, app.Prefs.KeepsWindow,
+                app.Prefs.UsesSpaces, app.Prefs.PinsSameTab) = saved;
         }
     }
 
@@ -125,6 +165,10 @@ internal static partial class SmokeTest
         Expect("markdown.local", "markdown");
         Expect("passwords.messages", "SMS", "iMessage", "OTP");
         Expect("tabs.closeGroupedTabs", "cmd w", "tab groups", "put away", "gray tab");
+        // Keep the remaining portable search vocabulary under coverage too.
+        // These are aliases rather than title text on the Windows settings rows.
+        Expect("tabs.liquid", "liquid glass");
+        Expect("tabs.liquid.pins", "glass on pinned");
         Expect("pins.folders", "folder color", "folder colour");
         Expect("tabs.groupColourBelow", "group colour", "group color", "bottom inset");
         Expect("tabs.copySelectedAddresses", "copy multiple tabs");

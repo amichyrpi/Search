@@ -662,9 +662,9 @@ internal sealed partial class BrowserWindow
                 entries.Children.Add(heading);
             }
             var content = new DockPanel();
-            var icon = Design.Icon(LinkSpaceGlyph(row.Symbol));
+            var icon = Symbols.Draw(LinkSpaceGlyph(row.Symbol));
             if (!SystemParameters.HighContrast && row.Tint != null && ParseColor(row.Tint) is { } tint)
-                icon.Foreground = new SolidColorBrush(tint);
+                icon.SetValue(System.Windows.Documents.TextElement.ForegroundProperty, new SolidColorBrush(tint));
             icon.Width = 16;
             icon.Margin = new Thickness(0, 0, 8, 0);
             content.Children.Add(icon);

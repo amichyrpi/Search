@@ -33,6 +33,9 @@ internal sealed partial class App : Application
     internal string DataPath => store.DirectoryPath;
     internal bool IsExiting => exiting;
     internal bool IsTest { get; }
+#if SEARCH_SMOKE_TESTS
+    internal bool SaveInSmokeTest { get; set; }
+#endif
     internal bool SeparateProfileExtensions { get; }
     internal bool HasLaunchTarget => initialUrl is not null;
 
@@ -171,9 +174,12 @@ internal sealed partial class App : Application
             if (IsTest && Environment.GetEnvironmentVariable("SEARCH_SMOKE_DNS_RETRY") == "1")
                 browserArguments += " --no-proxy-server --host-resolver-rules=\"MAP retry.parity.test ~NOTFOUND\"";
 #endif
-            await ReloadPageScripts();
-            environment = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(DataPath, "WebView2"),
+            var runtime = CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(DataPath, "WebView2"),
                 options: ProxyWindows.BrowserOptions(Prefs.Proxy, browserArguments));
+            var scripts = ReloadPageScripts();
+            var cachedFilters = IsTest ? Task.CompletedTask : Filters.Update(Prefs, cacheOnly: true);
+            await Task.WhenAll(runtime, scripts, cachedFilters);
+            environment = await runtime;
 #if SEARCH_SMOKE_TESTS
             if (IsTest)
             {
@@ -188,23 +194,15 @@ internal sealed partial class App : Application
             LoadProfileLayouts(savedSession);
             StartSessionSignIns(savedSession.Count != 0);
             SeedLegacySpaceHistories(savedSession);
-            await Filters.Update(Prefs, cacheOnly: true);
-            _ = Filters.Update(Prefs, scheduled: true);
-            filterTimer.Start();
-            CreateTray();
             UpdateCaptivePortal();
-            ConfigureLauncher();
-            ConfigureScreenshots();
             var restored = Prefs.RestoreSession
                 ? WindowSession.AtLaunch(savedSession, Prefs).ToList()
                 : [];
             var showWindows = initialUrl == null ? !Prefs.LaunchInTray :
                 !((Prefs.OpenLinksInLittle || Prefs.AsksSpaceForLinks && Prefs.UsesSpaces) && (Address.IsBookmark(initialUrl) ||
                     Prefs.EmailLinks != Webmail.WindowsDefault && MailDraft.IsMailto(initialUrl)));
+            if (!showWindows) CreateTray();
             if (RestoreOneWindowSessions(restored, showWindows) == null) OpenWindow(show: showWindows);
-            StartFolderSync();
-            StartUpdates();
-            StartExtensionUpdates();
             Activated += (_, _) =>
             {
                 if (!exiting && !saveTimer.IsEnabled && store.FollowAppearance(Prefs))
@@ -215,6 +213,18 @@ internal sealed partial class App : Application
                 OpenExternal(initialUrl);
             if (store.ReadWarning is { } warning)
                 front?.Status(warning);
+
+            // Let the first window paint before starting maintenance work.
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            if (exiting) return;
+            if (tray == null) CreateTray();
+            ConfigureLauncher();
+            ConfigureScreenshots();
+            StartFolderSync();
+            StartUpdates();
+            StartExtensionUpdates();
+            _ = Filters.Update(Prefs, scheduled: true);
+            filterTimer.Start();
         }
         catch (Exception error)
         {
@@ -448,7 +458,11 @@ internal sealed partial class App : Application
     private void Save()
     {
         saveTimer.Stop();
+#if SEARCH_SMOKE_TESTS
+        if (IsTest && !SaveInSmokeTest) return;
+#else
         if (IsTest) return;
+#endif
         try
         {
             SaveProfileLayouts();

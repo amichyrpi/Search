@@ -31,9 +31,11 @@ internal static class DefaultBrowser
 
     private static App? Test => Application.Current is App { IsTest: true } test ? test : null;
 
-    internal static string? Handler(string protocol, AssociationString kind)
+    internal static string? Handler(string protocol, AssociationString kind) => Test is { } test
+        ? test.DefaultAssociationForTest?.Invoke(protocol, kind) : QueryWindowsHandler(protocol, kind);
+
+    internal static string? QueryWindowsHandler(string protocol, AssociationString kind)
     {
-        if (Test is { } test) return test.DefaultAssociationForTest?.Invoke(protocol, kind);
         var value = new StringBuilder(32768);
         var length = (uint)value.Capacity;
         return AssocQueryStringW(IsProtocol, kind, protocol, null, value, ref length) == 0 && value.Length != 0

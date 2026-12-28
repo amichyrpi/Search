@@ -273,6 +273,9 @@ internal static partial class SmokeTest
         // object private to this process, independent of the desktop clipboard.
         using var input = new InMemoryRandomAccessStream();
         var view = (await BrowserWindow.CapturePackage(page.Png, input)).GetView();
+        Check(view.AvailableFormats.Contains("Bitmap", StringComparer.Ordinal) &&
+            view.AvailableFormats.Contains("PNG", StringComparer.Ordinal),
+            "The capture package advertises both Windows bitmap paste and the original PNG format.");
         var bytes = (IRandomAccessStreamReference)await view.GetDataAsync("PNG");
         using var encoded = await bytes.OpenReadAsync();
         using var png = new MemoryStream();
@@ -281,6 +284,10 @@ internal static partial class SmokeTest
         using var bitmap = await (await view.GetBitmapAsync()).OpenReadAsync();
         using var readable = bitmap.AsStreamForRead();
         var frame = BitmapFrame.Create(readable, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        using var original = new MemoryStream(page.Png);
+        Check(png.ToArray().SequenceEqual(page.Png) && Matches(frame,
+            BitmapFrame.Create(original, BitmapCreateOptions.None, BitmapCacheOption.OnLoad)),
+            "The package's registered PNG bytes and projected bitmap preserve the same captured pixels.");
         var transfer = new DataObject();
         transfer.SetImage(frame);
         transfer.SetData("PNG", png, autoConvert: false);
@@ -299,7 +306,7 @@ internal static partial class SmokeTest
             Check(medium.tymed == TYMED.TYMED_GDI && medium.unionmember != 0, "OLE returned a GDI bitmap handle.");
             var received = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(medium.unionmember,
                 IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            using var original = new MemoryStream(page.Png);
+            original.Position = 0;
             Check(Matches(received, BitmapFrame.Create(original, BitmapCreateOptions.None, BitmapCacheOption.OnLoad)),
                 "The native OLE bitmap preserves every viewport pixel and both dimensions.");
         }

@@ -9,7 +9,8 @@ internal sealed partial class BrowserWindow
     private const double BookmarkButtonSize = 22;
     private const double BookmarkTreeGutter = 16;
 
-    private sealed record BookmarkDisclosure(string Path, bool Open, double From, FrameworkElement[] Outgoing);
+    private sealed record BookmarkDisclosure(string Path, bool Open, double From, FrameworkElement[] Outgoing,
+        bool Sidebar = false);
 
     private static FrameworkElement BookmarkChevron(bool open, double? from)
     {
@@ -23,29 +24,39 @@ internal sealed partial class BrowserWindow
         return arrow;
     }
 
-    private static FrameworkElement[] BookmarkFolderRows(Panel list, string path) =>
-        list.Children.OfType<FrameworkElement>().Where(row => row.Tag is string parent &&
-            (parent == path || parent.StartsWith(path + " / ", StringComparison.Ordinal))).ToArray();
+    private static FrameworkElement[] BookmarkFolderRows(Panel list, string path, bool sidebar = false) =>
+        list.Children.OfType<FrameworkElement>().Where(row => sidebar
+            ? SidebarRowIsInFolder(row, path)
+            : row.Tag is string parent && (parent == path || parent.StartsWith(path + " / ", StringComparison.Ordinal))).ToArray();
 
-    private static BookmarkDisclosure ChangeBookmarkDisclosure(StackPanel list, string path, bool open)
+    private static bool SidebarRowIsInFolder(FrameworkElement row, string path)
+    {
+        static bool DescendsFrom(BookmarkNode? node, string parent) => node != null &&
+            node.Path.StartsWith(parent + " / ", StringComparison.Ordinal);
+        if (row.DataContext is BookmarkNode node) return DescendsFrom(node, path);
+        return row is WrapPanel tiles && tiles.Children.OfType<FrameworkElement>()
+            .Any(tile => tile.DataContext is BookmarkNode child && DescendsFrom(child, path));
+    }
+
+    private static BookmarkDisclosure ChangeBookmarkDisclosure(StackPanel list, string path, bool open, bool sidebar = false)
     {
         var previous = list.Children.OfType<BookmarkReveal>().FirstOrDefault(row => Equals(row.Tag, path));
         var from = previous == null ? open ? 0d : 1d : Math.Clamp(previous.Progress, 0, 1);
-        if (open || !Design.MotionAllowed) return new(path, open, from, []);
+        if (open || !Design.MotionAllowed) return new(path, open, from, [], sidebar);
         if (previous?.Child is StackPanel children)
         {
             var outgoing = children.Children.OfType<FrameworkElement>().ToArray();
             children.Children.Clear();
-            return new(path, open, from, outgoing);
+            return new(path, open, from, outgoing, sidebar);
         }
-        return new(path, open, from, BookmarkFolderRows(list, path));
+        return new(path, open, from, BookmarkFolderRows(list, path, sidebar), sidebar);
     }
 
     private static void AnimateBookmarkDisclosure(StackPanel list, BookmarkDisclosure disclosure)
     {
         var destination = disclosure.Open ? 1d : 0d;
-        if (Design.Settle(disclosure.From, destination) is not { } animation) return;
-        var rows = disclosure.Open ? BookmarkFolderRows(list, disclosure.Path) : disclosure.Outgoing;
+        if (Design.Settle(disclosure.From, destination, glide: disclosure.Sidebar) is not { } animation) return;
+        var rows = disclosure.Open ? BookmarkFolderRows(list, disclosure.Path, disclosure.Sidebar) : disclosure.Outgoing;
         if (rows.Length == 0) return;
         var index = disclosure.Open ? list.Children.IndexOf(rows[0]) :
             list.Children.OfType<FrameworkElement>().Select((row, position) => (row, position))
@@ -249,10 +260,12 @@ internal sealed partial class BrowserWindow
         void Toggle(BookmarkNode folder)
         {
             var focused = folders.GetValueOrDefault(folder.Path)?.IsKeyboardFocused == true;
-            Library.ToggleBookmarkFolder(folder.Path, sidebar: true);
+            var open = Library.ToggleBookmarkFolder(folder.Path, sidebar: true);
+            var disclosure = ChangeBookmarkDisclosure(panel, folder.Path, open, sidebar: true);
             panel.Children.Clear();
             folders.Clear();
             Rows(roots, 0, folder);
+            AnimateBookmarkDisclosure(panel, disclosure);
             if (focused && folders.TryGetValue(folder.Path, out var button)) button.Focus();
             app.Dirty();
         }

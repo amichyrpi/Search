@@ -199,6 +199,61 @@ public sealed class DeveloperPerformanceTests
     }
 
     [Fact]
+    public void FlameChartWheelModesRouteBothAxesAndKeepControlZoom()
+    {
+        Assert.Equal((0, 0, -30), DeveloperFlameChartNavigation.Move(false, 0, -30, false, false));
+        Assert.Equal((0, -30, 0), DeveloperFlameChartNavigation.Move(false, 0, -30, false, true));
+        Assert.Equal((0, 12, 8), DeveloperFlameChartNavigation.Move(false, 12, 8, false, false));
+        Assert.Equal((-30, 12, 0), DeveloperFlameChartNavigation.Move(true, 12, -30, false, false));
+        Assert.Equal((0, 0, -30), DeveloperFlameChartNavigation.Move(true, 0, -30, false, true));
+        Assert.Equal((0, 0, 12), DeveloperFlameChartNavigation.Move(true, 12, 0, false, true));
+        Assert.Equal((-30, 0, 0), DeveloperFlameChartNavigation.Move(true, 12, -30, true, true));
+        Assert.Equal((-30, 0, 0), DeveloperFlameChartNavigation.Move(false, 12, -30, true, false));
+    }
+
+    [Fact]
+    public void FlameHidesMergeIntoTheNearestVisibleCallerAndResetWithinOneBranch()
+    {
+        var trace = new DeveloperPerformanceProfile([
+            new("JavaScriptFrame", "parent", 0, 10),
+            new("JavaScriptFrame", "repeat", 1, 8, Depth: 1),
+            new("Mark", "timing", 2, 0),
+            new("JavaScriptFrame", "repeat", 2, 5, Depth: 2),
+            new("JavaScriptFrame", "leaf", 3, 2, Depth: 3),
+            new("JavaScriptFrame", "repeat", 11, 3)
+        ], 14, "Flame chart");
+        var hides = trace.Hides;
+        var original = DeveloperPerformanceTrace.Export(trace);
+
+        Assert.True(hides.CanHideRepeating(1));
+        hides.HideChildren(1, repeatsOnly: true);
+        Assert.Equal([3], hides.Hidden.Order());
+        Assert.Equal(2, hides.Depths[4]);
+        Assert.Contains(trace.Activities(false), row => row.Name == "parent › repeat › leaf");
+        Assert.Equal([1, 5], DeveloperPerformanceFind.Matches("repeat", trace.Events, hides.Hidden));
+        Assert.False(hides.CanHideRepeating(1));
+        Assert.True(hides.CanResetChildren(1));
+
+        hides.HideFunction(1);
+        Assert.Equal([1, 3, 5], hides.Hidden.Order());
+        Assert.Equal(1, hides.Depths[4]);
+        Assert.Contains(trace.Activities(false), row => row.Name == "parent › leaf");
+        Assert.Contains(trace.Activities(true), row => row.Name == "parent" && row.Self == 8);
+
+        hides.ResetChildren(0);
+        Assert.Equal([5], hides.Hidden.Order());
+        Assert.Equal(3, hides.Depths[4]);
+        hides.HideChildren(0, repeatsOnly: false);
+        Assert.Equal([1, 3, 4, 5], hides.Hidden.Order());
+        Assert.DoesNotContain(2, hides.Hidden);
+
+        hides.Reset();
+        Assert.True(hides.IsEmpty);
+        Assert.Empty(hides.Hidden);
+        Assert.Equal(original, DeveloperPerformanceTrace.Export(trace));
+    }
+
+    [Fact]
     public void FindMatchesDetailsAndTypeCapsAndWraps()
     {
         DeveloperPerformanceEvent[] events =
@@ -206,13 +261,49 @@ public sealed class DeveloperPerformanceTests
         Assert.Equal([0,1], DeveloperPerformanceFind.Matches("  CAFE ", events));
         Assert.Equal([2], DeveloperPerformanceFind.Matches("measure", events));
         Assert.Empty(DeveloperPerformanceFind.Matches("  ", events));
-        Assert.Equal(10000, DeveloperPerformanceFind.Matches("mark", Enumerable.Repeat(events[0],11000).ToArray()).Count());
+        var many = Enumerable.Repeat(events[0], 11_000).ToArray();
+        Assert.Equal(10_000, DeveloperPerformanceFind.Matches("mark", many).Count());
+        var visible = DeveloperPerformanceFind.Matches("mark", many, Enumerable.Range(0, 10_000).ToHashSet());
+        Assert.Equal(Enumerable.Range(10_000, 1_000), visible);
         Assert.Equal(-1, DeveloperPerformanceFind.Step(-1,0,false));
         Assert.Equal(1, DeveloperPerformanceFind.Step(-1,2,true));
         Assert.Equal(0, DeveloperPerformanceFind.Step(1,2,false));
         Assert.Equal(1, DeveloperPerformanceFind.Step(0,2,true));
         Assert.Equal("2 of 2", DeveloperPerformanceFind.Status(1,2));
         Assert.Equal("No matches", DeveloperPerformanceFind.Status(-1,0));
+    }
+
+    [Fact]
+    public void FindSearchesAdditionalImportedFieldsAndRetainsOnlySanitizedAddresses()
+    {
+        var trace = Load("""
+            [{"ph":"X","name":"FunctionCall","ts":1000,"dur":10,"args":{"data":{
+                "name":"callback","detail":"event listener","functionName":"caféHandler","type":"DOMContentLoaded",
+                "scriptName":"bundle.js","url":"https://user:pass@example.test/page?private-query#private-fragment","message":"from fixture"}}},
+             {"type":"Paint","startTime":0.001,"data":{"url":"file:///W:/private-folder/paint.js","scriptName":"painting.js"}}]
+            """);
+        foreach (var profile in new[] { trace, DeveloperPerformanceTrace.Import(DeveloperPerformanceTrace.Export(trace), "Saved") })
+        {
+            foreach (var query in new[] { "CAFEHANDLER", "DOMContentLoaded", "bundle.js", "example.test/page", "from fixture" })
+                Assert.Single(DeveloperPerformanceFind.Matches(query, profile.Events));
+            foreach (var query in new[] { "paint.js", "painting.js" })
+                Assert.Single(DeveloperPerformanceFind.Matches(query, profile.Events));
+            foreach (var query in new[] { "private-query", "private-fragment", "user:pass", "private-folder" })
+                Assert.Empty(DeveloperPerformanceFind.Matches(query, profile.Events));
+        }
+    }
+
+    [Fact]
+    public void FindKeepsTheZoomForAnOffscreenMatchAndExpandsForALongMatch()
+    {
+        var window = new PerformanceRange(20, 40);
+        Assert.Equal(window, DeveloperPerformanceFind.Reveal(window, 100, new("Mark", "visible", 22, 0)));
+        Assert.Equal(new PerformanceRange(60, 80),
+            DeveloperPerformanceFind.Reveal(window, 100, new("Layout", "later", 68, 4)));
+        Assert.Equal(new PerformanceRange(80, 100),
+            DeveloperPerformanceFind.Reveal(window, 100, new("Mark", "last", 100, 0)));
+        Assert.Equal(new PerformanceRange(38, 100),
+            DeveloperPerformanceFind.Reveal(window, 100, new("Measure", "long", 50, 40)));
     }
 
     [Fact]
@@ -255,11 +346,14 @@ public sealed class DeveloperPerformanceTests
         Assert.Equal("recording 1",history.Entries[^1].Label);
         history.Clear();
         Assert.Empty(history.Entries);
-        var prefs = new Preferences { InspectorPerformanceMemory = true, InspectorDisableJavaScriptSamples = true, InspectorDimThirdParties = true };
+        var prefs = new Preferences { InspectorPerformanceMemory = true, InspectorDisableJavaScriptSamples = true,
+            InspectorDimThirdParties = true, InspectorPerformanceSidebar = false };
         var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(prefs));
         Assert.True(restored!.InspectorPerformanceMemory);
         Assert.True(restored.InspectorDisableJavaScriptSamples);
         Assert.True(restored.InspectorDimThirdParties);
+        Assert.False(restored.InspectorPerformanceSidebar);
+        Assert.True(JsonSerializer.Deserialize<Preferences>("{}")!.InspectorPerformanceSidebar);
     }
 
     [Theory]

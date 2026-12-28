@@ -40,6 +40,16 @@ internal static partial class SmokeTest
             var passkeys = Control<Button>("Manage Windows passkeys");
             Check(passkeys.IsVisible && (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22631) || passkeys.IsEnabled),
                 "Passwords exposes Windows passkey management independently of saved password filling.");
+            Check(!VisualChildren(window).OfType<CheckBox>().Any(item =>
+                    AutomationProperties.GetName(item) == "Offer passkeys"),
+                "Windows exposes passkey management without implying Search can switch off WebAuthn prompts.");
+            var passkeyHelp = Control<Button>("More about Offer passkeys");
+            passkeyHelp.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle(window, token);
+            Check(VisualChildren(window).OfType<TextBlock>().Any(label =>
+                    label.Text.Contains("Search cannot turn passkey prompts on or off", StringComparison.Ordinal)),
+                "The passkey explanation identifies Windows and WebView2 as the owners of sign-in prompts.");
+            passkeyHelp.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Toggle("Require Windows Hello to fill Search logins", true);
             await Toggle("Fill in sign-ins", false);
             Check(!prefs.FillsPasswords && !Control<CheckBox>("Require Windows Hello to fill Search logins").IsEnabled &&

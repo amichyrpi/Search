@@ -41,7 +41,7 @@ internal sealed partial class InspectorView
     private readonly CheckBox sourceSearchAll = Design.Tick("All files", false);
     private readonly CheckBox sourceMatchCase = Design.Tick("Aa", false);
     private readonly CheckBox sourceRegex = Design.Tick(".*", false);
-    private readonly TextBox sourceText = new()
+    private readonly SourceCodeTextBox sourceText = new()
     {
         IsReadOnly = true, IsUndoEnabled = false, IsInactiveSelectionHighlightEnabled = true,
         TextWrapping = TextWrapping.NoWrap, AcceptsReturn = true,
@@ -59,8 +59,14 @@ internal sealed partial class InspectorView
     private int authoredCharacters;
     internal int AuthoredSourceCount => authored.Count;
     internal string? SourceMapTransport { get; private set; }
-    private IEnumerable<SourceFile> AllSources => sourceFiles.Concat(authored.Keys);
+    private const int SearchScriptLimit = 300;
+    private bool searchContentScripts;
+    private readonly Dictionary<string, SourceFile> inspectedScripts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SourceFile> pendingSearchScripts = new(StringComparer.Ordinal);
+    private IEnumerable<SourceFile> AllSources => sourceFiles.Concat(authored.Keys)
+        .Concat(searchContentScripts ? inspectedScripts.Values : []);
     private bool groupSources;
+    private bool autoRevealSources = true;
     private readonly TextBlock sourceStatus = new() { Text = "Select a file to view its source." };
     private readonly TextBlock sourceSearchStatus = new();
     private readonly DispatcherTimer sourceRefresh = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
@@ -72,6 +78,66 @@ internal sealed partial class InspectorView
     private int sourceTreeRevision;
     private int sourceTextRevision;
     private int sourceSearchRevision;
+    private bool? javaScriptSourceMaps;
+    private bool? cssSourceMaps;
+
+    private void RecordSearchScript(JsonElement message)
+    {
+        if (!message.TryGetProperty("scriptId", out var idValue) ||
+            idValue.GetString() is not { Length: > 0 } scriptId ||
+            !message.TryGetProperty("executionContextAuxData", out var context) ||
+            !context.TryGetProperty("frameId", out var frameValue) || frameValue.GetString() is not { } frameId ||
+            !message.TryGetProperty("executionContextId", out var contextId) || !contextId.TryGetInt32(out var id)) return;
+        var url = message.TryGetProperty("url", out var urlValue) ? urlValue.GetString() ?? "" : "";
+        var contentScript = message.TryGetProperty("isContentScript", out var contentValue) && contentValue.ValueKind == JsonValueKind.True ||
+            url.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase);
+        if (url.Length != 0 && !contentScript) return;
+        var sourceUrl = url.Length == 0 ? $"(anonymous script {scriptId})" : url;
+        if (pendingSearchScripts.Count >= SearchScriptLimit) return;
+        pendingSearchScripts.TryAdd(scriptId, new SourceFile(frameId, "", sourceUrl, "js", scriptId, id));
+        if (searchContentScripts) ScheduleSourceRefresh();
+    }
+
+    private void ApplySearchContentScripts(bool value)
+    {
+        if (searchContentScripts == value) return;
+        searchContentScripts = value;
+        if (value)
+        {
+            _ = EnableScriptSearch();
+            ScheduleSourceRefresh();
+        }
+        else
+        {
+            inspectedScripts.Clear();
+            RenderSourceTree();
+            ResetSourceSearch();
+        }
+    }
+
+    private bool MaterializeSearchScripts()
+    {
+        if (!searchContentScripts) return false;
+        var added = false;
+        foreach (var pair in pendingSearchScripts)
+            if (sourceFrames.Any(frame => frame.Id == pair.Value.FrameId))
+                added |= inspectedScripts.TryAdd(pair.Key, pair.Value);
+        return added;
+    }
+
+    private void ForgetSearchScripts(int? contextId)
+    {
+        var removed = false;
+        foreach (var key in pendingSearchScripts.Where(pair => contextId is null || pair.Value.ContextId == contextId)
+                     .Select(pair => pair.Key).ToArray())
+        {
+            pendingSearchScripts.Remove(key);
+            removed |= inspectedScripts.Remove(key);
+        }
+        if (!removed) return;
+        ResetSourceSearch();
+        RenderSourceTree();
+    }
 
     private void BuildSourcesPane()
     {
@@ -155,7 +221,6 @@ internal sealed partial class InspectorView
                 HideCopies();
                 if (editingSnippet != null) CloseSnippet();
                 _ = OpenSource(match.File, match.Line.First.Offset, match.Line.First.Length);
-                SelectSourceItem(match.File);
             }
         };
         var navigator = sourceNavigator;
@@ -217,6 +282,13 @@ internal sealed partial class InspectorView
     private void StartSources()
     {
         StartDebugger();
+        if (searchContentScripts) _ = EnableScriptSearch();
+        Subscribe("Runtime.executionContextDestroyed", message =>
+        {
+            if (message.TryGetProperty("executionContextId", out var context) && context.TryGetInt32(out var id))
+                ForgetSearchScripts(id);
+        });
+        Subscribe("Runtime.executionContextsCleared", _ => ForgetSearchScripts(null));
         MonitorSourceResponses();
         foreach (var name in new[] { "Page.frameNavigated", "Page.frameDetached", "Page.loadEventFired", "Network.loadingFinished" })
             Subscribe(name, _ => ScheduleSourceRefresh());
@@ -319,10 +391,54 @@ internal sealed partial class InspectorView
         sourceItems.Clear();
         sourceFrames = [];
         sourceFiles = [];
+        inspectedScripts.Clear();
+        pendingSearchScripts.Clear();
         authored.Clear();
         sourceText.Clear();
         sourceStatus.Text = "Loading page resources…";
         ResetSourceSearch();
+        ScheduleSourceRefresh();
+    }
+
+    private bool SourceMapsEnabled(string language) => language == "js"
+        ? Target.JavaScriptSourceMaps
+        : language == "css" && Target.CSSSourceMaps;
+
+    private void ApplySourceMapSettings(Preferences prefs)
+    {
+        var javascriptChanged = javaScriptSourceMaps is { } oldJavaScript && oldJavaScript != prefs.DeveloperJavaScriptSourceMaps;
+        var cssChanged = cssSourceMaps is { } oldCss && oldCss != prefs.DeveloperCSSSourceMaps;
+        javaScriptSourceMaps = prefs.DeveloperJavaScriptSourceMaps;
+        cssSourceMaps = prefs.DeveloperCSSSourceMaps;
+        if (!javascriptChanged && !cssChanged) return;
+
+        sourceMapScan?.Cancel();
+        requestedMap = null;
+        var selectedWasRemoved = false;
+        foreach (var script in sourceFiles.Where(file =>
+                     javascriptChanged && file.Language == "js" || cssChanged && file.Language == "css"))
+        {
+            if (SourceMapsEnabled(script.Language)) continue;
+            scannedScripts.Remove(script);
+            sourceLinks.Remove(script);
+            foreach (var original in authored.Where(pair => pair.Value.Parent == script).ToArray())
+            {
+                selectedWasRemoved |= selectedSource == original.Key;
+                authoredCharacters -= original.Value.Text?.Length ?? 0;
+                authored.Remove(original.Key);
+            }
+        }
+        if (selectedWasRemoved)
+        {
+            selectedSource = null;
+            currentFile = null;
+            formattedSource = null;
+            sourceTextRevision++;
+            sourceText.Clear();
+            sourceStatus.Text = "Select a file to view its source.";
+        }
+        RenderSourceTree();
+        UpdatePerformanceSourceLink();
         ScheduleSourceRefresh();
     }
 
@@ -340,11 +456,22 @@ internal sealed partial class InspectorView
             ReadSourceFrame(result.GetProperty("frameTree"), null, frames, files);
             if (sourceFrames.SequenceEqual(frames) && sourceFiles.SequenceEqual(files))
             {
+                if (MaterializeSearchScripts())
+                {
+                    RenderSourceTree();
+                    if (sourceSearchAll.IsChecked == true) ResetSourceSearch();
+                }
                 ScanSourceMaps();
                 return;
             }
             sourceFrames = frames.ToArray();
             sourceFiles = files.ToArray();
+            var liveFrames = sourceFrames.Select(frame => frame.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var scriptId in pendingSearchScripts.Where(pair => !liveFrames.Contains(pair.Value.FrameId))
+                         .Select(pair => pair.Key).ToArray()) pendingSearchScripts.Remove(scriptId);
+            foreach (var scriptId in inspectedScripts.Where(pair => !liveFrames.Contains(pair.Value.FrameId))
+                         .Select(pair => pair.Key).ToArray()) inspectedScripts.Remove(scriptId);
+            MaterializeSearchScripts();
             var deployed = sourceFiles.ToHashSet();
             foreach (var file in sourceLinks.Keys.Where(file => !deployed.Contains(file)).ToArray()) sourceLinks.Remove(file);
             foreach (var pair in authored.ToArray())
@@ -401,7 +528,8 @@ internal sealed partial class InspectorView
         var expansion = LoadedNodes(sourceTree).Where(item => item.Tag is SourceBranch)
             .ToDictionary(item => (SourceBranch)item.Tag, item => item.IsExpanded);
         var byParent = sourceFrames.ToLookup(frame => frame.Parent);
-        var byFrame = sourceFiles.ToLookup(file => file.FrameId);
+        var byFrame = sourceFiles.Concat(searchContentScripts ? inspectedScripts.Values : [])
+            .ToLookup(file => file.FrameId);
         // The entire map is searchable. Instantiate only one page of WPF
         // tree controls at a time, keeping an open original selectable.
         var visibleOriginals = authored.Keys.Take(authoredShown).Concat(openFiles.Select(tab => tab.File)
@@ -424,7 +552,10 @@ internal sealed partial class InspectorView
         foreach (var root in byParent[null]) deployed.Items.Add(FrameItem(root));
         SyncSourceTabs();
         if (selectedSource is not { } selected) return;
-        if (sourceItems.TryGetValue(selected, out var item)) item.IsSelected = true;
+        if (sourceItems.TryGetValue(selected, out var item))
+        {
+            if (autoRevealSources) item.IsSelected = true;
+        }
         else
         {
             selectedSource = null;
@@ -433,7 +564,8 @@ internal sealed partial class InspectorView
             prettyButton.IsEnabled = false;
             sourceTextRevision++;
             sourceText.Clear();
-            var replacement = sourceFiles.FirstOrDefault(file => file.FrameId == selected.FrameId && file.Url == selected.Url);
+            var replacement = selected.ScriptId is null
+                ? sourceFiles.FirstOrDefault(file => file.FrameId == selected.FrameId && file.Url == selected.Url) : null;
             if (replacement is not null) SelectSourceItem(replacement);
         }
 
@@ -529,13 +661,28 @@ internal sealed partial class InspectorView
         return item;
     }
 
+    private void ChangeSourceAutoReveal(bool enabled)
+    {
+        ApplySourceAutoReveal(enabled);
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorAutoRevealSources = enabled);
+    }
+
+    private void ApplySourceAutoReveal(bool enabled)
+    {
+        if (autoRevealSources == enabled) return;
+        autoRevealSources = enabled;
+        if (enabled && selectedSource is { } file) RevealSourceItem(file);
+    }
+
     private void SelectSourceItem(SourceFile file)
     {
-        if (!sourceItems.ContainsKey(file) && authored.ContainsKey(file))
-        {
-            if (!openFiles.Any(tab => tab.File == file)) openFiles.Add(new OpenFile(file));
-            RenderSourceTree();
-        }
+        if (selectedSource != file) _ = OpenSource(file);
+        else if (autoRevealSources) RevealSourceItem(file);
+    }
+
+    private void RevealSourceItem(SourceFile file)
+    {
+        if (!sourceItems.ContainsKey(file) && authored.ContainsKey(file)) RenderSourceTree();
         if (!sourceItems.TryGetValue(file, out var item)) return;
         for (var parent = ItemsControl.ItemsControlFromItemContainer(item); parent is TreeViewItem ancestor;
             parent = ItemsControl.ItemsControlFromItemContainer(ancestor)) ancestor.IsExpanded = true;
@@ -553,6 +700,7 @@ internal sealed partial class InspectorView
         ActivateSourceTab(file);
         var tab = currentFile!;
         selectedSource = file;
+        if (autoRevealSources) RevealSourceItem(file);
         UpdateSourceMarkers();
         sourceText.Clear();
         sourceStatus.Text = "Loading source…";
@@ -564,7 +712,7 @@ internal sealed partial class InspectorView
                 "Source text is unavailable.";
             return;
         }
-        if (file.Language is "js" or "css" && !authored.ContainsKey(file)) ScanSourceMaps(file);
+        if (file.Language is "js" or "css" && SourceMapsEnabled(file.Language) && !authored.ContainsKey(file)) ScanSourceMaps(file);
         if (tab.Pretty)
         {
             try
@@ -722,11 +870,12 @@ internal sealed partial class InspectorView
                 authored.Count < DeveloperSourcesGrouping.OriginalLimit && scannedScripts.Count < 300)
             {
                 var file = requestedMap ?? sourceFiles.FirstOrDefault(item =>
-                    item.Language is "js" or "css" && !scannedScripts.Contains(item) &&
+                    item.Language is "js" or "css" && SourceMapsEnabled(item.Language) && !scannedScripts.Contains(item) &&
                     (item.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
                         item.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)));
                 requestedMap = null;
                 if (file == null) break;
+                if (!SourceMapsEnabled(file.Language)) continue;
                 if (!sourceFiles.Contains(file) || !scannedScripts.Add(file)) continue;
                 try
                 {
@@ -759,6 +908,7 @@ internal sealed partial class InspectorView
                         return DeveloperSourcesGrouping.ReadMap(bytes, address.AbsoluteUri, token: token, links: links);
                     }, token);
                     if (originals is not { Count: > 0 } || !CurrentDocument(document) || token.IsCancellationRequested ||
+                        !SourceMapsEnabled(file.Language) ||
                         !sourceFiles.Contains(file)) continue;
                     SourceMapTransport = transport;
                     if (links.Count > 0) sourceLinks[file] = links;
@@ -800,8 +950,10 @@ internal sealed partial class InspectorView
     {
         try
         {
-            var text = authored.TryGetValue(file, out var original) ? original.Text :
-                await ResourceText(core, file, CancellationToken.None);
+            var text = authored.TryGetValue(file, out var original) ? original.Text : file.ScriptId is { } scriptId
+                ? (await InspectorProtocol.Call(core, "Debugger.getScriptSource", new { scriptId }))
+                    .GetProperty("scriptSource").GetString()
+                : await ResourceText(core, file, CancellationToken.None);
             if (text == null) return null;
             if (text.Length <= SourceTextLimit) return (text, false);
             var length = char.IsHighSurrogate(text[SourceTextLimit - 1]) ? SourceTextLimit - 1 : SourceTextLimit;
@@ -997,7 +1149,8 @@ internal sealed partial class InspectorView
     }
 
     private sealed record SourceFrame(string Id, string? Parent, string Url, string Name);
-    private sealed record SourceFile(string FrameId, string Loader, string Url, string Language = "html")
+    private sealed record SourceFile(string FrameId, string Loader, string Url, string Language = "html",
+        string? ScriptId = null, int? ContextId = null)
     {
         internal bool Script => Language == "js";
     }
@@ -1049,6 +1202,66 @@ internal sealed class SourceOverlay : FrameworkElement
     }
 
     protected override void OnRender(DrawingContext drawing) => render(drawing);
+}
+
+internal sealed class SourceCodeTextBox : TextBox
+{
+    private ScrollViewer? scroll;
+    private FrameworkElement? textView;
+    private Thickness originalMargin;
+    private bool originalContentScroll;
+    private bool scrollPastEnd;
+
+    internal bool ScrollPastEnd
+    {
+        get => scrollPastEnd;
+        set
+        {
+            if (scrollPastEnd == value) return;
+            scrollPastEnd = value;
+            UpdateEndSpacing();
+        }
+    }
+
+    public override void OnApplyTemplate()
+    {
+        if (scroll is not null) scroll.ScrollChanged -= ViewportChanged;
+        base.OnApplyTemplate();
+        scroll = GetTemplateChild("PART_ContentHost") as ScrollViewer;
+        textView = scroll?.Content as FrameworkElement;
+        if (scroll is null || textView is null) return;
+        originalMargin = textView.Margin;
+        originalContentScroll = scroll.CanContentScroll;
+        scroll.ScrollChanged += ViewportChanged;
+        UpdateEndSpacing();
+    }
+
+    protected override void OnTextChanged(TextChangedEventArgs args)
+    {
+        base.OnTextChanged(args);
+        UpdateEndSpacing();
+    }
+
+    private void ViewportChanged(object sender, ScrollChangedEventArgs args)
+    {
+        if (args.ViewportHeightChange != 0) UpdateEndSpacing();
+    }
+
+    private void UpdateEndSpacing()
+    {
+        if (scroll is null || textView is null) return;
+        var extra = ScrollPastEnd && Text.Length != 0
+            ? Math.Max(0, scroll.ViewportHeight - FontSize * FontFamily.LineSpacing - Padding.Top - Padding.Bottom)
+            : 0;
+        // Physical scrolling includes the margin below the text view in its extent.
+        // Leave the document and its text offsets untouched.
+        var contentScroll = extra == 0 && originalContentScroll;
+        if (scroll.CanContentScroll != contentScroll)
+            scroll.SetCurrentValue(ScrollViewer.CanContentScrollProperty, contentScroll);
+        var margin = originalMargin;
+        margin.Bottom += extra;
+        if (textView.Margin != margin) textView.SetCurrentValue(MarginProperty, margin);
+    }
 }
 
 internal sealed class SourceLineNumbers : FrameworkElement

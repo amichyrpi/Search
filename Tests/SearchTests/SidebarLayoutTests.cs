@@ -62,9 +62,30 @@ public sealed class SidebarLayoutTests
         using var fixture = new TestProfile();
         var prefs = fixture.Store.ReadPreferences();
         Assert.Equal(TabLayout.Sidebar, prefs.Layout);
+        Assert.Equal(SidebarState.Full, prefs.Sidebar);
         fixture.Store.Write("preferences", prefs);
         fixture.Store.Write("session", new[] { new WindowSession() });
-        Assert.Equal(TabLayout.Sidebar, fixture.Store.ReadPreferences().Layout);
+        var reopened = new Store(fixture.Store.DirectoryPath).ReadPreferences();
+        Assert.Equal(TabLayout.Sidebar, reopened.Layout);
+        Assert.Equal(SidebarState.Full, reopened.Sidebar);
+    }
+
+    [Theory]
+    [InlineData(SidebarState.Icons)]
+    [InlineData(SidebarState.Hidden)]
+    public void SavedIconAndHiddenChoicesSurviveRestart(SidebarState chosen)
+    {
+        using var fixture = new TestProfile();
+        fixture.Store.Write("preferences", new Preferences
+        {
+            Welcomed = true,
+            Layout = TabLayout.Sidebar,
+            Sidebar = chosen
+        });
+
+        var reopened = new Store(fixture.Store.DirectoryPath).ReadPreferences();
+        Assert.Equal(TabLayout.Sidebar, reopened.Layout);
+        Assert.Equal(chosen, reopened.Sidebar);
     }
 
     [Fact]
@@ -79,6 +100,17 @@ public sealed class SidebarLayoutTests
         var chosen = fixture.Store.ReadPreferences();
         Assert.Equal(TabLayout.Sidebar, chosen.Layout);
         Assert.True(chosen.SidebarOnRight);
+    }
+
+    [Fact]
+    public void ThemeOnlyPreferencesKeepTheExistingProfileDefault()
+    {
+        using var fixture = new TestProfile();
+        fixture.Store.Write("preferences", new { Look = Look.Dark });
+
+        var reopened = new Store(fixture.Store.DirectoryPath).ReadPreferences();
+        Assert.Equal(Look.Dark, reopened.Look);
+        Assert.Equal(TabLayout.AcrossTop, reopened.Layout);
     }
 
     [Fact]

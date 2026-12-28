@@ -111,9 +111,9 @@ internal sealed class PrivacySignal
     }
 
     // A shared worker isn't a child of the creating page in Chromium. Its
-    // target exists before the entry script is fetched, with no renderer PID
-    // until the response is delivered. Queue the getter during that interval.
-    // Scope discovery to this browser context to keep private profiles separate.
+    // target exists before the entry script is fetched. Queue the getter during
+    // that interval, matching the exact script URL within this browser context
+    // so private profiles stay separate. PID is optional and races startup.
     private static async Task StartSharedWorker(CoreWebView2 core, CoreWebView2Deferral deferral, Uri url, bool signal)
     {
         var pending = new List<Task>();
@@ -131,7 +131,6 @@ internal sealed class PrivacySignal
             {
                 if (target.GetProperty("type").GetString() != "shared_worker" ||
                     target.GetProperty("browserContextId").GetString() != browser ||
-                    !target.TryGetProperty("pid", out var pid) || pid.GetInt32() != 0 ||
                     !Uri.TryCreate(target.GetProperty("url").GetString(), UriKind.Absolute, out var script) ||
                     script != url) continue;
                 var targetId = target.GetProperty("targetId").GetString();

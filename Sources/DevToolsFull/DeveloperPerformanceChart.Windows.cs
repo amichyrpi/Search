@@ -14,6 +14,9 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
     private readonly List<(Rect Bounds, int Index)> regions = [];
     private readonly Pen selectedPen = new(Brushes.DeepSkyBlue, 2);
     private readonly Pen matchPen = new(Brushes.OrangeRed, 1.5);
+    private readonly Pen insightPen = new(Brushes.MediumTurquoise, 1.5);
+    private static readonly IReadOnlySet<int> NoInsightEvents = new HashSet<int>();
+    private IReadOnlySet<int> insightEvents = NoInsightEvents;
     private readonly Brush selection = new SolidColorBrush(Color.FromArgb(64, 87, 160, 255));
     private double? down;
     private double dragX;
@@ -21,7 +24,40 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
     private DeveloperPerformanceEvent[] events = [];
     private HashSet<int> matches = [];
     private HashSet<int> dimmed = [];
-    internal HashSet<int> Hidden { get; } = [];
+    private DeveloperPerformanceHides? hides;
+    private double rowsOffset;
+    private double laneHeight;
+    private double rowsHeight;
+    private double viewportHeight;
+
+    internal double RowsOffset => rowsOffset;
+
+    internal void ScrollRows(double delta)
+    {
+        var next = Math.Clamp(rowsOffset + delta, 0, Math.Max(0, rowsHeight - viewportHeight));
+        if (next == rowsOffset) return;
+        rowsOffset = next;
+        InvalidateVisual();
+    }
+
+    private int Lane(int index)
+    {
+        var item = events[index];
+        return item.Category switch
+        {
+            "Loading" => 1,
+            "Timings" or "Painting" => 0,
+            _ => 2 + Math.Clamp(hides?.Depths[index] ?? item.Depth, 0, DeveloperPerformanceProfile.Limit)
+        };
+    }
+
+    internal void RevealRow(int index)
+    {
+        var start = Lane(index) * laneHeight;
+        if (start < rowsOffset) ScrollRows(start - rowsOffset);
+        else if (start + laneHeight > rowsOffset + viewportHeight)
+            ScrollRows(start + laneHeight - rowsOffset - viewportHeight);
+    }
     internal void SetDimmed(HashSet<int> indices)
     {
         dimmed = indices;
@@ -46,15 +82,25 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
     protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
 
     internal void Update(DeveloperPerformanceEvent[] data, PerformanceRange window, HashSet<int> found, int focus,
-        IReadOnlyList<DeveloperPerformanceAnnotation>? notes = null, DeveloperPerformanceAnnotation? current = null)
+        IReadOnlyList<DeveloperPerformanceAnnotation>? notes = null, DeveloperPerformanceAnnotation? current = null,
+        IReadOnlySet<int>? insight = null, DeveloperPerformanceHides? hidden = null)
     {
         annotations = notes ?? [];
         currentNote = current;
+        insightEvents = insight ?? NoInsightEvents;
+        hides = hidden;
+        if (events != data) rowsOffset = 0;
         events = data;
         range = window;
         selected = focus;
         matches = found;
-        AutomationProperties.SetHelpText(this, $"{window.Start:N1} ms to {window.End:N1} ms. {data.Length:N0} events.");
+        var highlight = insightEvents.Count switch
+        {
+            0 => "",
+            1 => " Insight highlights 1 event.",
+            _ => $" Insight highlights {insightEvents.Count:N0} events."
+        };
+        AutomationProperties.SetHelpText(this, $"{window.Start:N1} ms to {window.End:N1} ms. {data.Length:N0} events.{highlight}");
         InvalidateVisual();
     }
 
@@ -75,34 +121,39 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
         }
         var heap = events.Where(item => item.HeapBytes.HasValue && item.Start >= range.Start && item.Start <= range.End).ToArray();
         var heapHeight = heap.Length > 0 ? Math.Min(30, ActualHeight * .22) : 0;
-        var lanes = Math.Clamp(events.Max(item => item.Depth) + 3, 4, 12);
-        var laneHeight = Math.Clamp((ActualHeight - 15 - heapHeight) / lanes, 2, 18);
+        const int rulerHeight = 15;
+        viewportHeight = Math.Max(0, ActualHeight - rulerHeight - heapHeight);
+        var lanes = 4;
+        for (var i = 0; i < events.Length; i++)
+            if (!events[i].HeapBytes.HasValue && hides?.Hidden.Contains(i) != true) lanes = Math.Max(lanes, Lane(i) + 1);
+        laneHeight = Math.Clamp(viewportHeight / lanes, 11, 18);
+        rowsHeight = lanes * laneHeight;
+        rowsOffset = Math.Min(rowsOffset, Math.Max(0, rowsHeight - viewportHeight));
+        var viewport = new Rect(0, rulerHeight, width, viewportHeight);
+        dc.PushClip(new RectangleGeometry(viewport));
         // Timings, network and the sampled JS call stack occupy separate lanes.
         for (var i = 0; i < events.Length; i++)
         {
-            if (Hidden.Contains(i)) continue;
+            if (hides?.Hidden.Contains(i) == true) continue;
             var item = events[i];
             if (item.Start > range.End) break;
             if (item.End < range.Start || item.HeapBytes.HasValue) continue;
-            var lane = item switch
-            {
-                { Type: "JavaScriptFrame" } => 2 + Math.Min(item.Depth, lanes - 3),
-                { Category: "Loading" } => 1,
-                { Category: "Timings" or "Painting" } => 0,
-                _ => 2 + Math.Min(item.Depth, lanes - 3)
-            };
-            var left = Math.Clamp((item.Start - range.Start) / range.Span, 0, 1) * width;
+            var top = rulerHeight + Lane(i) * laneHeight - rowsOffset;
+            if (top + laneHeight - 1 <= viewport.Top || top >= viewport.Bottom) continue;
+            // Keep a point event at the end of the range visible and selectable.
+            var left = Math.Min(Math.Max(0, width - 1.5), Math.Clamp((item.Start - range.Start) / range.Span, 0, 1) * width);
             var right = Math.Clamp((item.End - range.Start) / range.Span, 0, 1) * width;
-            var rect = new Rect(left, 15 + lane * laneHeight, Math.Max(1.5, right - left - 0.5), laneHeight - 1);
-            regions.Add((rect, i));
+            var rect = new Rect(left, top, Math.Min(width - left, Math.Max(1.5, right - left - 0.5)), laneHeight - 1);
+            regions.Add((Rect.Intersect(rect, viewport), i));
             var color = SystemParameters.HighContrast ? SystemColors.HighlightBrush : ColorsByType[item.Category];
-            var dim = !SystemParameters.HighContrast && dimmed.Contains(i) && i != selected && !matches.Contains(i);
+            var dim = !SystemParameters.HighContrast && dimmed.Contains(i) && i != selected && !matches.Contains(i) && !insightEvents.Contains(i);
             if (dim) dc.PushOpacity(.35);
             dc.DrawRectangle(color, null, rect);
             if (rect.Width >= 38 && laneHeight >= 11) Label(item.Title, left + 3, rect.Y - 1,
                 SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : Brushes.Black, rect.Width - 6);
             if (dim) dc.Pop();
         }
+        dc.Pop();
         if (heapHeight > 0)
         {
             var lower = heap.Min(sample => sample.HeapBytes!.Value);
@@ -120,8 +171,10 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
             if (heapHeight > 14) Label($"JS heap · {lower / 1048576:N1}–{upper / 1048576:N1} MiB", 3, ActualHeight - heapHeight, ink, width - 6);
         }
         foreach (var hit in regions)
-            if (matches.Contains(hit.Index) || hit.Index == selected)
-                dc.DrawRectangle(null, hit.Index == selected ? selectedPen : matchPen, hit.Bounds);
+            if (hit.Index == selected) dc.DrawRectangle(null, selectedPen, hit.Bounds);
+            else if (matches.Contains(hit.Index)) dc.DrawRectangle(null, matchPen, hit.Bounds);
+            else if (insightEvents.Contains(hit.Index))
+                dc.DrawRectangle(null, SystemParameters.HighContrast ? guide : insightPen, hit.Bounds);
         double X(double time) => Math.Clamp((time - range.Start) / range.Span, 0, 1) * width;
         foreach (var note in annotations)
         {
@@ -181,8 +234,7 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
         ReleaseMouseCapture();
         if (Math.Abs(point.X - start) < 4)
         {
-            for (var i = regions.Count - 1; i >= 0; i--)
-                if (regions[i].Bounds.Contains(point)) { Picked?.Invoke(regions[i].Index); break; }
+            if (EventAt(point) is { } hit) Picked?.Invoke(hit);
         }
         else
         {
@@ -192,4 +244,11 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
         }
         e.Handled = true;
     }
+    internal int? EventAt(Point point)
+    {
+        for (var i = regions.Count - 1; i >= 0; i--)
+            if (regions[i].Bounds.Contains(point)) return regions[i].Index;
+        return null;
+    }
+
 }

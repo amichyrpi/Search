@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
@@ -13,6 +14,7 @@ internal static partial class SmokeTest
 {
     private static void CheckSourceTools()
     {
+        CheckStorageValuePreview();
         const string js = "const a = {\n  s: '}', // }\n  v: [1,2]\n};";
         var normal = DeveloperSourcesFormatting.Preview(js, "js", false).ToArray();
         Check(string.Concat(normal.Select(part => part.Text)) == js && normal.Any(part => part.Kind == "string") &&
@@ -51,7 +53,30 @@ internal static partial class SmokeTest
             "Styled copy carries both rich and plain text.");
     }
 
-    private static async Task ExerciseDeveloperSources(App app, CancellationToken token)
+    private static void CheckStorageValuePreview()
+    {
+        var json = DeveloperStorageValuePreview.Json("  {\"name\":\"value\",\"items\":[1,2]}  ");
+        Check(json?.Children().SingleOrDefault(row => row.Name == "items") is { Expandable: true } items &&
+            items.Children().Select(row => row.CopyValue()).SequenceEqual(["1", "2"]),
+            "Storage object and array values expose nested tree nodes.");
+        Check(DeveloperStorageValuePreview.Json("\"text\"") is null &&
+            DeveloperStorageValuePreview.Json("{broken") is null &&
+            DeveloperStorageValuePreview.Json(new string(' ', DeveloperStorageValuePreview.MaximumJsonCharacters + 1) + "{}") is null,
+            "Storage JSON preview skips scalar, malformed and oversized values.");
+        Check(DeveloperStorageValuePreview.UrlDecoded("a+b%20caf%C3%A9") == "a+b café" &&
+            DeveloperStorageValuePreview.UrlDecoded("bad%2") == "bad%2" &&
+            DeveloperStorageValuePreview.UrlDecoded("bad%FF") == "bad%FF",
+            "Storage URL decoding preserves plus signs and malformed or invalid UTF-8 escapes.");
+        Check(DeveloperStorageValuePreview.ShouldPersist(false) && !DeveloperStorageValuePreview.ShouldPersist(true),
+            "Storage URL decode choice is saved for regular windows and remains private in private windows.");
+        var preferences = new Search.Core.Preferences { DeveloperStorageShowURLDecoded = true };
+        var restored = System.Text.Json.JsonSerializer.Deserialize<Search.Core.Preferences>(
+            System.Text.Json.JsonSerializer.Serialize(preferences));
+        Check(restored?.DeveloperStorageShowURLDecoded == true,
+            "Storage URL decode preference survives settings serialization.");
+    }
+
+    private static async Task ExerciseDeveloperSources(App app, string origin, CancellationToken token)
     {
         Check(app.IsTest, "Sources smoke requires an isolated test profile.");
         CheckSourceTools();
@@ -85,7 +110,22 @@ internal static partial class SmokeTest
         await File.WriteAllTextAsync(Fixture("second.html").LocalPath, "<!doctype html><title>Second target</title>", token);
 
         var prefs = app.Prefs;
-        var saved = (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored);
+        var saved = (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored,
+            prefs.DeveloperJavaScriptSourceMaps, prefs.DeveloperCSSSourceMaps, prefs.InspectorAutoRevealSources,
+            prefs.InspectorSourceScrollPastEnd, prefs.InspectorSearchContentScripts);
+        var fixtureFolder = Path.Combine(app.DataPath, "devtools-content-search-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fixtureFolder);
+        File.WriteAllText(Path.Combine(fixtureFolder, "manifest.json"), """
+            {"manifest_version":3,"name":"Disposable Sources search fixture","version":"1",
+             "host_permissions":["http://127.0.0.1/*"],
+             "content_scripts":[{"matches":["http://127.0.0.1/*"],"run_at":"document_start","js":["content.js"]}]}
+            """);
+        File.WriteAllText(Path.Combine(fixtureFolder, "content.js"),
+            "document.documentElement.dataset.searchContentMarker = 'SearchContentMarker731';");
+        CoreWebView2BrowserExtension? contentFixture = null;
+        prefs.InspectorAutoRevealSources = prefs.InspectorSourceScrollPastEnd = true;
+        prefs.InspectorSearchContentScripts = false;
+        prefs.DeveloperJavaScriptSourceMaps = prefs.DeveloperCSSSourceMaps = true;
         prefs.GroupSourcesByAuthored = false;
         prefs.InspectorWatches = [];
         prefs.EnableDeveloperTools = prefs.Welcomed = true;
@@ -100,6 +140,65 @@ internal static partial class SmokeTest
             await WaitFor(page, Fixture("first.html").AbsolutePath, token);
             window.ShowWebInspector(page);
             var inspector = page.Inspector!;
+            await Idle(window, token);
+            contentFixture = await page.Core!.Profile.AddBrowserExtensionAsync(fixtureFolder).WaitAsync(token);
+            var loopback = window.OpenTab(origin + "/devtools-script-search");
+            var loopbackPage = window.GetPage(loopback);
+            await WaitFor(loopbackPage, "/devtools-script-search", token);
+            Check(await loopbackPage.Execute("document.documentElement.dataset.searchContentMarker") == "\"SearchContentMarker731\"",
+                "The disposable local content script ran on the loopback fixture.");
+            window.ShowWebInspector(loopbackPage);
+            var searchInspector = loopbackPage.Inspector!;
+            await Idle(window, token);
+            ClickInspectorTab(searchInspector, "Sources");
+            var searchAll = Find<CheckBox>(searchInspector, "WebInspectorSourcesSearchAll");
+            var searchTree = Find<TreeView>(searchInspector, "WebInspectorSourcesTree");
+            var searchQuery = Find<TextBox>(searchInspector, "WebInspectorSourcesSearch");
+            var searchResults = Find<ListBox>(searchInspector, "WebInspectorSourcesResults");
+            var searchStatus = Find<TextBlock>(searchInspector, "WebInspectorSourcesSearchStatus");
+            Check(await loopbackPage.Execute("eval('globalThis.searchEvalMarker = \\\"SearchEvalMarker731\\\"'); globalThis.searchEvalMarker") == "\"SearchEvalMarker731\"",
+                "An inert eval completes on the loopback page before script searching is enabled.");
+            searchAll.IsChecked = true;
+            async Task SearchMarker(string marker, bool present)
+            {
+                searchQuery.Text = marker;
+                searchInspector.Find(InspectorFind.Next);
+                await Until(() => present ? searchResults.Items.Count > 0 : searchStatus.Text == "No matches.",
+                    $"Sources search did not report the expected {marker} result with the preference {(present ? "on" : "off")}.");
+            }
+            await SearchMarker("SearchEvalMarker731", present: false);
+            await SearchMarker("SearchContentMarker731", present: false);
+            Check(searchInspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Open Sources preferences for script search.");
+            await ShowInspectorPreferences(searchInspector, window, token);
+            SetInspectorPreference(searchInspector, "SearchContentScripts", true);
+            Check(prefs.InspectorSearchContentScripts, "The Sources script search preference is saved.");
+            Check(searchInspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to loopback Sources search.");
+            await Until(() => Items(searchTree, "content.js").Any() || Items(searchTree, "(anonymous script").Any(),
+                "Enabling script search did not add the loopback content script to Sources.");
+            await SearchMarker("SearchEvalMarker731", present: true);
+            await SearchMarker("SearchContentMarker731", present: true);
+            var debuggerStatus = Find<TextBlock>(searchInspector, "WebInspectorDebuggerStatus");
+            Check(await loopbackPage.Execute("eval('debugger; globalThis.searchEvalAfterEnable = 9'); globalThis.searchEvalAfterEnable")
+                    .WaitAsync(TimeSpan.FromSeconds(3), token) == "9" &&
+                debuggerStatus.Text != "Paused on breakpoint",
+                "Enabling script search does not pause the inspected page and later eval still completes.");
+            await loopbackPage.Execute("""
+                window.searchPauseTicker = setInterval(() => window.searchPauseTicks = (window.searchPauseTicks ?? 0) + 1, 25);
+                void 0;
+                """);
+            var debuggerPause = Find<Button>(searchInspector, "WebInspectorDebuggerPause");
+            debuggerPause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Equals(debuggerPause.Content, "Resume"),
+                "An explicit debugger pause was suppressed while script search was enabled.");
+            debuggerPause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Equals(debuggerPause.Content, "Pause"),
+                "The explicit debugger resume did not resume the loopback page.");
+            await loopbackPage.Execute("clearInterval(window.searchPauseTicker); void 0;");
+            Check(searchInspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Reopen Sources preferences to disable script search.");
+            await ShowInspectorPreferences(searchInspector, window, token);
+            SetInspectorPreference(searchInspector, "SearchContentScripts", false);
+            Check(searchInspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return after disabling script search.");
+            window.Select(first);
             await Idle(window, token);
             ClickInspectorTab(inspector, "Sources");
             var tree = Find<TreeView>(inspector, "WebInspectorSourcesTree");
@@ -207,6 +306,16 @@ internal static partial class SmokeTest
             await Until(() => locals.Items.Contains("x = 3"), "The local scope did not expose the argument.");
             Check(inspector.SourceValueAt(source.Text.IndexOf("x *", StringComparison.Ordinal)) == "x = 3",
                 "Hover resolves the selected frame argument without evaluating page code.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "F1 opens DevTools settings while paused.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "InlineValues", false);
+            tree.ContextMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            var inline = tree.ContextMenu.Items.OfType<MenuItem>().Single(item =>
+                Equals(item.Header, "Display variable values inline while debugging"));
+            Check(!inline.IsChecked && !prefs.InspectorInlineValues, "The Sources menu and saved preference agree.");
+            SetInspectorPreference(inspector, "InlineValues", true);
+            Check(prefs.InspectorInlineValues, "The shared setting restores inline values.");
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Closing Preferences returns to the paused source.");
             await Until(() => watches.Items.Contains("window.debuggerResult = 2"),
                 "The false condition did not let the first call complete before the second call paused.");
             SaveWatch("x * 4");
@@ -265,10 +374,51 @@ internal static partial class SmokeTest
             EditorKey(Key.Enter);
             await Until(() => source.Text == minified && source.SelectionStart == 9, "The file did not open on the requested column.");
             Check(tabs.Children.Count == tabCount + 1, "Opening a file adds a source tab.");
+            Check(Items(tree, "deep/nested").Single().IsExpanded &&
+                tree.SelectedItem == Items(tree, "mini.js").Single(),
+                "Quick open reveals the nested file in the Sources navigator by default.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Open DevTools preferences from Sources.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "AutoRevealSources", false);
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to Sources.");
+            EditorKey(Key.PageUp, ModifierKeys.Control);
+            await Until(() => source.Text.Contains("function compute", StringComparison.Ordinal),
+                "The neighboring source did not open with automatic reveal disabled.");
+            Items(tree, "deep/nested").Single().IsExpanded = false;
+            EditorKey(Key.PageDown, ModifierKeys.Control);
+            await Until(() => source.Text == minified, "Disabling automatic reveal prevented the source from opening.");
+            Check(!Items(tree, "deep/nested").Single().IsExpanded && !Items(tree, "mini.js").Single().IsSelected,
+                "Switching source tabs leaves the closed navigator folder alone when automatic reveal is off.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Reopen DevTools preferences from Sources.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "AutoRevealSources", true);
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to the active source.");
+            Check(Items(tree, "deep/nested").Single().IsExpanded &&
+                tree.SelectedItem == Items(tree, "mini.js").Single(),
+                "Re-enabling automatic reveal locates the active file.");
             var format = Find<Button>(inspector, "WebInspectorSourceFormat");
             format.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => source.LineCount == 4 && source.Text.Contains("    window.mini = value;", StringComparison.Ordinal),
                 "The script was not pretty-printed in the editor.");
+            var prettyText = source.Text;
+            var lastLineStart = source.GetCharacterIndexFromLineIndex(source.LineCount - 1);
+            source.ScrollToEnd();
+            await Until(() => source.VerticalOffset > 0, "Allow scrolling past end extends the visible Sources viewport.");
+            var end = source.GetRectFromCharacterIndex(lastLineStart);
+            Check(!end.IsEmpty && end.Top < source.ViewportHeight / 3 && source.Text == prettyText,
+                "The last line can scroll near the top without adding empty lines to the source.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Open the scroll preference.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "SourceScrollPastEnd", false);
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to the editor after disabling past-end scrolling.");
+            source.ScrollToEnd();
+            await Until(() => source.VerticalOffset == 0, "Disabling past-end scrolling removes the extra space for a short file.");
+            Check(source.Text == prettyText && source.LineCount == 4, "Switching scroll modes preserves the editor text and line numbers.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Reopen the scroll preference.");
+            await ShowInspectorPreferences(inspector, window, token);
+            SetInspectorPreference(inspector, "SourceScrollPastEnd", true);
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return to the editor with past-end scrolling restored.");
+            source.ScrollToHome();
             EditorKey(Key.O, ModifierKeys.Control | ModifierKeys.Shift);
             quick.Text = "@cpt";
             Check(choices.SelectedItem?.ToString() == "compact(x)", "Quick open displays function parameters.");
@@ -402,7 +552,7 @@ internal static partial class SmokeTest
             snippetName.Text = "Fixture arithmetic";
             snippet.Text = "window.fixtureArithmetic = 21 * 2";
             Menu("!fxarith");
-            await Until(() => drawer.IsVisible && console.Items.Cast<string>().Contains("42"),
+            await Until(() => drawer.IsVisible && ConsoleText(console).Contains("42"),
                 "Run snippet shows the actual evaluation result in the console drawer.");
             Check(await page.Execute("window.fixtureArithmetic") == "42", "The chosen snippet ran in the inspected target.");
             Menu(">clear console");
@@ -496,7 +646,45 @@ internal static partial class SmokeTest
                     var dock = target.Inspector!;
                     dock.ShowTool(InspectorTool.Sources);
                     var navigator = Find<TreeView>(dock, "WebInspectorSourcesTree");
+                    await ExerciseSourceMapPreferences();
                     await ExerciseWorkspace();
+
+                    async Task ExerciseSourceMapPreferences()
+                    {
+                        const string jsMap = "{\"version\":3,\"sources\":[\"webpack://fixture/js-source.ts\"],\"sourcesContent\":[\"const fromJavaScriptMap = 1;\"],\"mappings\":\"AAAA\"}";
+                        const string cssMap = "{\"version\":3,\"sources\":[\"webpack://fixture/styles.scss\"],\"sourcesContent\":[\"$tone: teal;\"],\"mappings\":\"AAAA\"}";
+                        responses["/maps.js"] = Encoding.UTF8.GetBytes("window.mapsReady = true;\n//# sourceMappingURL=data:application/json;base64," +
+                            Convert.ToBase64String(Encoding.UTF8.GetBytes(jsMap)));
+                        responses["/maps.css"] = Encoding.UTF8.GetBytes(".fixture { color: teal; }\n/*# sourceMappingURL=data:application/json;base64," +
+                            Convert.ToBase64String(Encoding.UTF8.GetBytes(cssMap)) + " */");
+                        responses["/maps"] = "<!doctype html><link rel='stylesheet' href='/maps.css'><script src='/maps.js'></script>"u8.ToArray();
+                        target.Navigate(new Uri(origin + "/maps"));
+                        await Until(() => Items(navigator, "maps.js").Any() && Items(navigator, "maps.css").Any(),
+                            "The loopback source map fixture did not load its deployed resources.");
+                        await Until(() => Items(navigator, "js-source.ts").Any() && Items(navigator, "styles.scss").Any(),
+                            "Both enabled source map languages should add authored files.");
+                        Check(prefs.DeveloperJavaScriptSourceMaps && prefs.DeveloperCSSSourceMaps,
+                            "JavaScript and CSS source maps default to the pinned enabled values.");
+
+                        Check(dock.TryInspectorKey(Key.F1, ModifierKeys.None), "F1 opens the loopback inspector preferences.");
+                        await ShowInspectorPreferences(dock, window, token);
+                        SetInspectorPreference(dock, "JavaScriptSourceMaps", false);
+                        await Until(() => !Items(navigator, "js-source.ts").Any() && Items(navigator, "styles.scss").Any(),
+                            "Disabling JavaScript maps must clear only JavaScript authored files.");
+                        Check(Items(navigator, "maps.js").Any() && Items(navigator, "maps.css").Any(),
+                            "Disabling a map language keeps both deployed resources navigable.");
+                        Items(navigator, "maps.js").Single().IsSelected = true;
+                        await Until(() => Find<TextBox>(dock, "WebInspectorSourceText").Text.Contains("mapsReady", StringComparison.Ordinal),
+                            "The deployed JavaScript source stopped opening after disabling its map.");
+                        SetInspectorPreference(dock, "JavaScriptSourceMaps", true);
+                        await Until(() => Items(navigator, "js-source.ts").Any(), "Re-enabling JavaScript maps did not rescan the deployed script.");
+                        SetInspectorPreference(dock, "CSSSourceMaps", false);
+                        await Until(() => !Items(navigator, "styles.scss").Any() && Items(navigator, "js-source.ts").Any(),
+                            "Disabling CSS maps must clear only CSS authored files.");
+                        SetInspectorPreference(dock, "CSSSourceMaps", true);
+                        await Until(() => Items(navigator, "styles.scss").Any(), "Re-enabling CSS maps did not rescan the stylesheet.");
+                        Check(dock.TryInspectorKey(Key.Escape, ModifierKeys.None), "Escape closes the loopback inspector preferences.");
+                    }
                     async Task ExerciseWorkspace()
                     {
                         target.Navigate(new Uri(origin + "/workspace"));
@@ -549,7 +737,7 @@ internal static partial class SmokeTest
                         finally { dock.ChooseWorkspace = chooser; }
                     }
 
-                    foreach (var route in new[] { "nomap", "hostile", "fetched", "inline" })
+                    foreach (var route in new[] { "nomap", "hostile", "missing", "fetched", "inline" })
                     {
                         var clock = Stopwatch.StartNew();
                         var last = TimeSpan.Zero;
@@ -716,6 +904,25 @@ internal static partial class SmokeTest
                     Menu(">edit local copy");
                     Check(editor.IsVisible && editor.Text == source.Text && !editor.IsReadOnly,
                         "Edit local copy starts with the selected source.");
+                    DockKey(Key.F1);
+                    await ShowInspectorPreferences(inspector, window, token);
+                    SetInspectorPreference(inspector, "TabMovesFocus", true);
+                    Check(!editor.AcceptsTab, "Tab moves focus applies to the live Sources editor.");
+                    SetInspectorPreference(inspector, "TabMovesFocus", false);
+                    SetInspectorPreference(inspector, "DetectIndentation", false);
+                    var indentation = Find<ComboBox>(inspector, "WebInspectorPreferenceIndentation");
+                    indentation.SelectedItem = "2 spaces";
+                    DockKey(Key.Escape);
+                    editor.Text = "line";
+                    editor.CaretIndex = 0;
+                    editor.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
+                        Environment.TickCount, Key.Tab) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    Check(editor.Text == "  line", "Tab uses the default indentation selected in Preferences.");
+                    DockKey(Key.F1);
+                    await ShowInspectorPreferences(inspector, window, token);
+                    SetInspectorPreference(inspector, "DetectIndentation", true);
+                    Find<ComboBox>(inspector, "WebInspectorPreferenceIndentation").SelectedItem = "4 spaces";
+                    DockKey(Key.Escape);
                     editor.Text = "first copy";
                     Menu(">edit local copy");
                     editor.Text = "second copy";
@@ -780,17 +987,23 @@ internal static partial class SmokeTest
                     "Ctrl+E did not start performance recording.");
                 await other.Execute("performance.mark('fixture-private'); void 0;");
                 await page.Execute("""
-                    performance.mark('fixture-begin');
-                    performance.mark('custom-marker', {detail:{devtools:{dataType:'marker'}}});
-                    performance.measure('custom-bar', {start:'fixture-begin', detail:{devtools:{dataType:'track-entry',track:'local'}}});
-                    function fixtureWork() {
-                        const until = performance.now() + 90;
-                        while (performance.now() < until) { }
-                    }
-                    fixtureWork();
-                    performance.measure('fixture-measure', 'fixture-begin');
+                    setTimeout(() => {
+                        performance.mark('fixture-begin');
+                        performance.mark('custom-marker', {detail:{devtools:{dataType:'marker'}}});
+                        performance.measure('custom-bar', {start:'fixture-begin', detail:{devtools:{dataType:'track-entry',track:'local'}}});
+                        function fixtureWork() {
+                            const until = performance.now() + 90;
+                            while (performance.now() < until) { }
+                        }
+                        fixtureWork();
+                        performance.measure('fixture-measure', 'fixture-begin');
+                    }, 0);
                     void 0;
                     """);
+                const string measured = "performance.getEntriesByName('fixture-measure').length > 0";
+                for (var attempt = 0; attempt < 100 && await page.Execute(measured) != "true"; attempt++)
+                    await Task.Delay(35, token);
+                Check(await page.Execute(measured) == "true", "The page timer completed during the recording.");
                 DockKey(Key.E, ModifierKeys.Control);
                 await Until(() => button.IsEnabled, "Ctrl+E did not stop performance recording.");
                 var entries = log.Items.OfType<DeveloperPerformanceEvent>().ToArray();
@@ -805,6 +1018,49 @@ internal static partial class SmokeTest
                 mode.SelectedIndex = 6;
                 Check(log.Items.OfType<DeveloperPerformanceEvent>().Any(row => row.Type == "PageInfo" && row.Title == "Viewport"),
                     "Insights should describe the recorded page viewport.");
+                var sidebar = Find<DockPanel>(inspector, "WebInspectorPerformanceSidebar");
+                var toggle = Find<Button>(inspector, "WebInspectorPerformanceSidebarToggle");
+                await Idle(window, token);
+                Check(sidebar.IsVisible && sidebar.ActualWidth > 100 && chart.ActualWidth > 100,
+                    "The Insight cards and the timeline share the dock.");
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(window, token);
+                Check(!sidebar.IsVisible && !prefs.InspectorPerformanceSidebar, "The sidebar can be hidden and remembers that choice.");
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(window, token);
+                var card = Find<Button>(inspector, "WebInspectorPerformanceInsightViewport");
+                var cardFrame = VisualChildren(sidebar).OfType<Border>().Single(border => Equals(border.Tag, "Viewport"));
+                log.SelectedIndex = -1;
+                cardFrame.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
+                await Idle(window, token);
+                if (!SystemParameters.HighContrast)
+                    Check(VisualTreeHelper.GetDrawing(chart)?.Children.OfType<GeometryDrawing>().Any(drawing =>
+                        drawing.Pen?.Brush is SolidColorBrush fill && fill.Color == Colors.MediumTurquoise &&
+                        drawing.Geometry.Bounds.Right > 0 && drawing.Geometry.Bounds.Left < chart.ActualWidth) == true,
+                        "The timeline draws the hovered point highlight inside the chart.");
+                Check(AutomationProperties.GetHelpText(chart).Contains("Insight highlights 1 event."),
+                    "Hovering over the viewport insight highlights its event without selecting it.");
+                cardFrame.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+                Check(!AutomationProperties.GetHelpText(chart).Contains("Insight highlights"),
+                    "Leaving a collapsed card clears its temporary highlight.");
+                if (((DeveloperPerformanceProfile)history.SelectedItem).Metrics.ContainsKey("SearchLongTaskTiming"))
+                    Check(entries.Any(entry => entry.Type == "LongTask" && entry.Duration >= 80) &&
+                        Find<Button>(inspector, "WebInspectorPerformanceInsightLongTasks").IsVisible,
+                        "Buffered long-task timings from the live page appear in an insight card. " +
+                        string.Join(", ", entries.Where(entry => entry.Type == "LongTask").Select(entry => entry.Duration)));
+                card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(window, token);
+                Check(AutomationProperties.GetItemStatus(card) == "Expanded", "The viewport insight expands.");
+                var viewportEvent = VisualChildren(sidebar).OfType<Button>().Single(row =>
+                    AutomationProperties.GetAutomationId(row) == "WebInspectorPerformanceInsightEvent" &&
+                    AutomationProperties.GetName(row) == "Viewport");
+                viewportEvent.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(log.SelectedItem is DeveloperPerformanceEvent { Type: "PageInfo", Title: "Viewport" },
+                    "Choosing an insight event reveals and selects it on the timeline.");
+                card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var fullRange = VisualChildren(inspector).OfType<Button>().Single(row =>
+                    AutomationProperties.GetName(row).StartsWith("Full range (", StringComparison.Ordinal));
+                fullRange.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 mode.SelectedIndex = 8;
                 Check(log.Items.OfType<string>().Any(row => row.StartsWith("Scripting")), "Group by category includes scripts.");
                 mode.SelectedIndex = 9;
@@ -818,13 +1074,44 @@ internal static partial class SmokeTest
                 Check(log.Items.Count >= 2 && log.Items.OfType<DeveloperPerformanceEvent>().All(row => row.HeapBytes > 0),
                     "The Memory view contains actual heap measurements from both ends of the recording.");
                 mode.SelectedIndex = 0;
+                var findBar = Find<WrapPanel>(inspector, "WebInspectorPerformanceFindBar");
+                var searchNext = Find<Button>(inspector, "WebInspectorPerformanceNext");
+                var searchPrevious = Find<Button>(inspector, "WebInspectorPerformancePrevious");
+                Check(!findBar.IsVisible, "The timeline starts without the Find bar.");
+                card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                viewportEvent.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var beforeSearch = AutomationProperties.GetHelpText(chart);
                 DockKey(Key.F, ModifierKeys.Control);
+                await Idle(window, token);
+                Check(findBar.IsVisible && search.IsKeyboardFocusWithin && !searchNext.IsEnabled && !searchPrevious.IsEnabled,
+                    "Ctrl+F opens and focuses the bar, with stepping unavailable until a match exists.");
+                search.Text = "made-up-timeline-entry";
+                Check(count.Text == "No matches" && !searchNext.IsEnabled, "An unmatched term disables stepping.");
                 search.Text = "FIXTURE-";
-                Check(count.Text == "1 of 2" && log.SelectedItem is DeveloperPerformanceEvent { Title: "fixture-begin" },
-                    "Timeline search selects the matching mark.");
-                inspector.Find(InspectorFind.Next);
+                Check(count.Text == "1 of 2" && log.SelectedItem is DeveloperPerformanceEvent { Title: "fixture-begin" } &&
+                    AutomationProperties.GetHelpText(chart) != beforeSearch, "Typing reveals the first match outside the old zoom.");
+                DockKey(Key.Enter);
                 Check(count.Text == "2 of 2" && log.SelectedItem is DeveloperPerformanceEvent { Title: "fixture-measure" },
-                    "Next match jumps to the matching measure.");
+                    "Enter reveals the next match.");
+                DockKey(Key.Enter);
+                Check(count.Text == "1 of 2", "Enter wraps at the end of the matches.");
+                DockKey(Key.Enter, ModifierKeys.Shift);
+                Check(count.Text == "2 of 2", "Shift+Enter wraps backwards.");
+                DockKey(Key.Escape);
+                await Idle(window, token);
+                Check(!findBar.IsVisible && chart.IsKeyboardFocusWithin && count.Text.Length == 0,
+                    "Escape closes Find and returns focus to the timeline.");
+                DockKey(Key.F, ModifierKeys.Control);
+                await Idle(window, token);
+                Check(search.Text == "FIXTURE-" && count.Text == "0 of 2" && search.SelectedText == "FIXTURE-",
+                    "Reopening Find keeps the query and resets the current match.");
+                Find<Button>(inspector, "WebInspectorPerformanceFindCancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!findBar.IsVisible, "Cancel closes the Find bar.");
+                DockKey(Key.F, ModifierKeys.Control);
+                await Idle(window, token);
+                searchPrevious.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(log.SelectedItem is DeveloperPerformanceEvent { Title: "fixture-measure" },
+                    "The previous-match button reveals the last result from a fresh search position.");
                 void ProfileCommand(string id) =>
                     Find<Button>(inspector, "WebInspectorPerformance" + id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 ProfileCommand("Annotate");
@@ -844,6 +1131,25 @@ internal static partial class SmokeTest
                 mode.SelectedIndex = 2;
                 Check(log.Items.OfType<DeveloperPerformanceProfile.Activity>().Any(row => row.Name.Contains("fixtureWork")),
                     "Call tree shows the sampled function.");
+                DockKey(Key.Escape);
+                var resetRange = VisualChildren(inspector).OfType<Button>().Single(row =>
+                    AutomationProperties.GetName(row).StartsWith("Full range (", StringComparison.Ordinal));
+                resetRange.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                mode.SelectedIndex = 0;
+                var work = log.Items.OfType<DeveloperPerformanceEvent>().First(row =>
+                    row.Type == "JavaScriptFrame" && row.Title.Contains("fixtureWork"));
+                log.SelectedItem = work;
+                var flameMenu = chart.ContextMenu.Items.OfType<MenuItem>().ToArray();
+                flameMenu.Single(x => Equals(x.Header, "Hide function")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Check(log.Items.OfType<DeveloperPerformanceEvent>().All(row => row.Activity != work.Activity),
+                    "The chart's Hide function action removes each call from the event log.");
+                mode.SelectedIndex = 1;
+                Check(log.Items.OfType<DeveloperPerformanceProfile.Activity>().All(row => row.Name != work.Activity),
+                    "Bottom-up excludes the hidden function.");
+                flameMenu.Single(x => Equals(x.Header, "Reset trace")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Check(log.Items.OfType<DeveloperPerformanceProfile.Activity>().Any(row => row.Name == work.Activity),
+                    "Reset trace puts the function back without replacing the recording.");
+                mode.SelectedIndex = 0;
                 var path = Path.Combine(fixture.FullName, "recording.json");
                 Check(await inspector.TransferPerformance(false, path) && await inspector.TransferPerformance(true, path) &&
                     history.Items.Count == 2 && entries.Length == log.Items.Count &&
@@ -852,8 +1158,19 @@ internal static partial class SmokeTest
                     "A saved trace must restore the events in a separate history entry.");
                 mode.SelectedIndex = 3;
                 Check(log.Items.Count == 2, "Both annotations survive export and import.");
-                ProfileCommand("DeleteNote");
-                Check(log.Items.Count == 1, "Remove deletes the selected annotation.");
+                await Idle(window, token);
+                var notes = VisualChildren(sidebar).OfType<Button>().Where(row =>
+                    AutomationProperties.GetAutomationId(row) == "WebInspectorPerformanceSidebarNote").ToArray();
+                Check(notes.Length == 2, "Both imported annotations appear in the sidebar.");
+                var link = notes.Single(row => AutomationProperties.GetName(row).StartsWith("↗", StringComparison.Ordinal));
+                link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(log.SelectedItem is DeveloperPerformanceAnnotation { From.Name: "fixture-begin", To.Name: "fixture-measure" },
+                    "Selecting a sidebar annotation reveals and selects its link.");
+                ((MenuItem)link.ContextMenu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await Idle(window, token);
+                Check(log.Items.Count == 1 && VisualChildren(sidebar).OfType<Button>().Count(row =>
+                    AutomationProperties.GetAutomationId(row) == "WebInspectorPerformanceSidebarNote") == 1,
+                    "Removing an annotation in the sidebar also removes it from the timeline.");
                 disable.IsChecked = true;
                 DockKey(Key.E, ModifierKeys.Control | ModifierKeys.Shift);
                 await Until(() => history.Items.Count == 3 && button.IsEnabled, "Reload profiling did not stop at load.");
@@ -929,8 +1246,16 @@ internal static partial class SmokeTest
         }
         finally
         {
+            if (contentFixture is { } extension)
+                try { await extension.RemoveAsync().WaitAsync(token); }
+                catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            try { Directory.Delete(fixtureFolder, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             if (!window.IsClosed) window.Close();
-            (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored) = saved;
+            (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored,
+                prefs.DeveloperJavaScriptSourceMaps, prefs.DeveloperCSSSourceMaps, prefs.InspectorAutoRevealSources,
+                prefs.InspectorSourceScrollPastEnd, prefs.InspectorSearchContentScripts) = saved;
         }
 
         Uri Fixture(string path) => new(Path.Combine(fixture.FullName, path));
@@ -973,13 +1298,14 @@ internal static partial class SmokeTest
             ["/nomap.js"] = Encoding.UTF8.GetBytes(script),
             ["/hostile.js"] = Encoding.UTF8.GetBytes(script + "//# sourceMappingURL=hostile.js.map"),
             ["/hostile.js.map"] = Encoding.UTF8.GetBytes("""{"version":3,"sources":["bad.js"],"mappings":"gggggggA"}"""),
+            ["/missing.js"] = Encoding.UTF8.GetBytes(script + "//# sourceMappingURL=missing.js.map"),
             ["/fetched.js"] = Encoding.UTF8.GetBytes(script + "//# sourceMappingURL=fetched.js.map"),
             ["/fetched.js.map"] = Map("fetched"),
             ["/inline.js"] = Encoding.UTF8.GetBytes(script + "//# sourceMappingURL=data:application/json;base64," +
                 Convert.ToBase64String(Map("inline"))),
             ["/blank"] = "<!doctype html><title>blank</title>"u8.ToArray()
         };
-        foreach (var name in new[] { "nomap", "hostile", "fetched", "inline" })
+        foreach (var name in new[] { "nomap", "hostile", "missing", "fetched", "inline" })
             files["/" + name] = Encoding.UTF8.GetBytes($"<!doctype html><title>maps</title><script src='/{name}.js'></script>");
         return files;
     }
@@ -1012,7 +1338,8 @@ internal static partial class SmokeTest
                     {
                         ".js" => "text/javascript", ".css" => "text/css", ".map" => "application/json", _ => "text/html"
                     };
-                    var header = $"HTTP/1.1 200 OK\r\nContent-Type: {type}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n";
+                    var status = path == "/missing.js.map" ? "404 Not Found" : "200 OK";
+                    var header = $"HTTP/1.1 {status}\r\nContent-Type: {type}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n";
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(header), token);
                     await stream.WriteAsync(content, token);
                 }

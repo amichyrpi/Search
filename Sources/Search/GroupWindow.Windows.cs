@@ -2,9 +2,9 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
-    // Keep the whole group's height in the column. Each missing run becomes
+    // Keep the whole run's height in the column. Each missing range becomes
     // the margin above its next row, so hit testing still reaches the gutter.
-    private sealed class GroupRows : StackPanel
+    private sealed class TabRowsWindow : StackPanel
     {
         private readonly BrowserWindow owner;
         private readonly Tab[][] rows;
@@ -14,13 +14,15 @@ internal sealed partial class BrowserWindow
         private readonly Dictionary<int, FrameworkElement> shown = [];
         private readonly int active;
         private readonly double activeTop;
+        private readonly bool groupRun;
         private GroupWindow.Range? previous;
         private double lastRoom, lastTop;
         private Tab? lastHeld;
 
-        internal GroupRows(BrowserWindow window, Tab[] members, TabGroup group, int depth, Func<Tab, FrameworkElement> single)
+        internal TabRowsWindow(BrowserWindow window, Tab[] members, TabGroup? group, int depth, Func<Tab, FrameworkElement> single)
         {
             owner = window;
+            groupRun = group != null;
             rows = members.Select(tab => (Tab: tab, Row: owner.SplitRowMembers(tab) ?? [tab]))
                 .Where(item => item.Tab == item.Row[0]).Select(item => item.Row).ToArray();
             build = row => row.Length == 1 ? single(row[0]) : owner.MakeSplitRow(row, group, depth);
@@ -51,10 +53,14 @@ internal sealed partial class BrowserWindow
             if (range == previous && room == lastRoom && top == lastTop && held == lastHeld) return;
             (previous, lastRoom, lastTop, lastHeld) = (range, room, top, held);
             var bands = new List<GroupWindow.Band>();
-            if (GroupWindow.Needed(Height, room))
+            if (groupRun ? GroupWindow.Needed(Height, room) : Height > room * 1.5)
             {
                 bands.Add(new(range.Start * step, range.End * step));
-                if (active >= 0) bands.Add(new(top + activeTop - room, top + activeTop + steps[active] + room));
+                if (active >= 0)
+                {
+                    var padding = groupRun ? room : 0;
+                    bands.Add(new(top + activeTop - padding, top + activeTop + steps[active] + padding));
+                }
                 foreach (var (index, row) in shown)
                     if (row.IsKeyboardFocusWithin || row.IsMouseCaptureWithin)
                     {

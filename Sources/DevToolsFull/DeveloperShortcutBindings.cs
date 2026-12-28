@@ -7,6 +7,66 @@ public sealed partial class Preferences
     [JsonPropertyName("developerTools.shortcuts")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DeveloperShortcutBindings? InspectorShortcuts { get; set; }
+
+    [JsonPropertyName("developerTools.numberKeysSwitchPanels")]
+    public bool InspectorNumberKeysSwitchPanels { get; set; }
+
+    [JsonPropertyName("developerTools.elements.showComments")]
+    public bool InspectorShowComments { get; set; } = true;
+    [JsonPropertyName("developerTools.elements.showUserAgentShadowDOM")]
+    public bool InspectorShowUserAgentShadow { get; set; }
+    [JsonPropertyName("developerTools.elements.wrapLines")]
+    public bool InspectorWrapDOMLines { get; set; }
+    [JsonPropertyName("developerTools.elements.showRulersOnHover")]
+    public bool InspectorShowRulersOnHover { get; set; } = true;
+    [JsonPropertyName("developerTools.elements.detailedInspectTooltip")]
+    public bool InspectorDetailedInspectTooltip { get; set; } = true;
+
+    [JsonPropertyName("DeveloperSourcesInlineValues")]
+    public bool InspectorInlineValues { get; set; } = true;
+
+    [JsonPropertyName("DeveloperSourcesCodeFolding")]
+    public bool InspectorFoldQuickSource { get; set; }
+
+    [JsonPropertyName("DeveloperSourcesDetectIndentation")]
+    public bool InspectorDetectSourceIndentation { get; set; } = true;
+
+    [JsonPropertyName("DeveloperSourcesAutoReveal")]
+    public bool InspectorAutoRevealSources { get; set; } = true;
+    [JsonPropertyName("DeveloperSourcesSearchContentScripts")]
+    public bool InspectorSearchContentScripts { get; set; }
+    [JsonPropertyName("DeveloperSourcesScrollPastEnd")]
+    public bool InspectorSourceScrollPastEnd { get; set; } = true;
+    [JsonPropertyName("DeveloperSourcesTabMovesFocus")]
+    public bool InspectorSourceTabMovesFocus { get; set; }
+
+    [JsonPropertyName("DeveloperSourcesDefaultIndentation")]
+    public string InspectorSourceIndentation { get; set; } = "    ";
+
+    [JsonPropertyName("developerTools.network.colorCodeResourceTypes")]
+    public bool InspectorNetworkTypeColors { get; set; } = true;
+
+    [JsonPropertyName("developerTools.console.networkMessages")]
+    public bool InspectorConsoleNetworkMessages { get; set; } = true;
+    [JsonPropertyName("developerTools.console.corsErrors")]
+    public bool InspectorConsoleCorsErrors { get; set; } = true;
+    [JsonPropertyName("developerTools.console.logXMLHttpRequests")]
+    public bool InspectorConsoleLogRequests { get; set; }
+    [JsonPropertyName("developerTools.console.showTimestamps")]
+    public bool InspectorConsoleTimestamps { get; set; }
+
+    [JsonPropertyName("developerTools.console.eagerEvaluation")]
+    public bool InspectorConsoleEagerEvaluation { get; set; } = true;
+    [JsonPropertyName("developerTools.console.historyAutocomplete")]
+    public bool InspectorConsoleHistoryAutocomplete { get; set; } = true;
+    [JsonPropertyName("developerTools.console.userActivation")]
+    public bool InspectorConsoleUserActivation { get; set; } = true;
+
+    [JsonPropertyName("developerTools.console.groupSimilar")]
+    public bool InspectorConsoleGroupSimilar { get; set; } = true;
+
+    [JsonPropertyName("developerTools.console.customFormatters")]
+    public bool InspectorCustomFormatters { get; set; }
 }
 
 public enum DeveloperShortcutPreset { DevTools, VisualStudioCode }

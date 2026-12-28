@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows.Automation;
+using System.Windows.Data;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -273,7 +274,104 @@ internal sealed partial class InspectorView
     private Dictionary<string, string> usedStyles = new();
     private string[] inspectionLines = [];
     private int inspectionRevision;
+    private bool showUserAgentShadow;
+    private bool wrapDOMLines;
     private bool showComments = true;
+    private bool showRulersOnHover = true;
+    private bool detailedInspectTooltip = true;
+    private CancellationTokenSource? domHover;
+    private int? hoveredDOMNode;
+    private CoreWebView2? hoverOverlayEnabledCore;
+    private bool domHighlightRequested;
+    internal (int NodeId, bool Rulers, bool Tooltip)? DOMHighlight { get; private set; }
+    private readonly CheckBox wrapDOMLinesButton = Design.Tick("Word wrap", false);
+
+    private void ChangeUserAgentShadow(bool value)
+    {
+        ApplyUserAgentShadow(value);
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorShowUserAgentShadow = value);
+    }
+
+    private void ApplyUserAgentShadow(bool value)
+    {
+        if (showUserAgentShadow == value) return;
+        showUserAgentShadow = value;
+        // A selected node might belong to a browser shadow tree that is now hidden.
+        if (revealed is not null) elements.Items.Remove(revealed);
+        revealed = null;
+        revealRevision++;
+        _ = RefreshElements();
+    }
+
+    private void ChangeWrapDOMLines(bool value)
+    {
+        ApplyWrapDOMLines(value);
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorWrapDOMLines = value);
+    }
+
+    private void ApplyWrapDOMLines(bool value)
+    {
+        if (wrapDOMLines == value) return;
+        wrapDOMLines = value;
+        wrapDOMLinesButton.IsChecked = value;
+        ScrollViewer.SetHorizontalScrollBarVisibility(elements,
+            value ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto);
+        foreach (var row in LoadedNodes(elements).OfType<DOMTreeItem>())
+            row.HeaderTemplate = value ? wrappedDOMLine : null;
+    }
+
+    private static readonly DataTemplate wrappedDOMLine = WrapDOMLineTemplate();
+
+    private static DataTemplate WrapDOMLineTemplate()
+    {
+        var label = new FrameworkElementFactory(typeof(TextBlock));
+        label.SetBinding(TextBlock.TextProperty, new Binding());
+        label.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+        // The WPF tree's default header column measures its content unconstrained.
+        var width = new MultiBinding { Converter = new DOMLineWidth() };
+        width.Bindings.Add(new Binding(nameof(ActualWidth))
+            { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(TreeView), 1) });
+        width.Bindings.Add(new Binding(nameof(DOMTreeItem.Depth))
+            { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(DOMTreeItem), 1) });
+        label.SetBinding(FrameworkElement.MaxWidthProperty, width);
+        return new DataTemplate { VisualTree = label };
+    }
+
+    private readonly CheckBox showCommentsButton = Design.Tick("Show HTML comments", true);
+
+    private sealed class DOMTreeItem(int depth) : TreeViewItem
+    {
+        public int Depth { get; } = depth;
+    }
+
+    private sealed class DOMLineWidth : IMultiValueConverter
+    {
+        public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+        {
+            if (values[0] is not double width || values[1] is not int depth) return DependencyProperty.UnsetValue;
+            const double indent = 20;
+            var inset = SystemParameters.VerticalScrollBarWidth + 4 + indent * (depth + 1);
+            return Math.Max(24, width - inset);
+        }
+
+        public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+            throw new NotSupportedException();
+    }
+
+    private void ChangeShowComments(bool value)
+    {
+        ApplyShowComments(value);
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorShowComments = value);
+    }
+
+    private void ApplyShowComments(bool value)
+    {
+        showCommentsButton.IsChecked = value;
+        if (showComments == value) return;
+        showComments = value;
+        foreach (var row in LoadedNodes(elements))
+            if (row.Tag is InspectorNode node) SetCommentVisibility(row, node);
+    }
     private Button applySheet = null!;
     private AdoptedSheet? activeSheet;
     private string elementMarkup = "";
@@ -351,25 +449,26 @@ internal sealed partial class InspectorView
                 RenderElementDetails();
             }
         };
+        elements.MouseMove += (_, e) => HoverDOMRow(e.OriginalSource);
+        elements.MouseLeave += (_, _) => ClearDOMHover();
+        elements.Unloaded += (_, _) => ClearDOMHover();
         var split = new Grid();
         split.ColumnDefinitions.Add(new ColumnDefinition());
         split.ColumnDefinitions.Add(new ColumnDefinition());
         split.RowDefinitions.Add(new RowDefinition());
         split.RowDefinitions.Add(new RowDefinition());
         var treePane = new DockPanel();
-        var comments = new CheckBox { Content = "Show HTML comments", IsChecked = true, Margin = new Thickness(5, 2, 5, 2) };
-        AutomationProperties.SetAutomationId(comments, "WebInspectorShowComments");
-        Design.Use(comments, Control.ForegroundProperty, "Ink");
-        comments.Click += (_, _) =>
-        {
-            showComments = comments.IsChecked == true;
-            foreach (var row in LoadedNodes(elements))
-                if (row.Tag is InspectorNode node) SetCommentVisibility(row, node);
-        };
+        showCommentsButton.Margin = new Thickness(5, 2, 5, 2);
+        AutomationProperties.SetAutomationId(showCommentsButton, "WebInspectorShowComments");
+        showCommentsButton.Click += (_, _) => ChangeShowComments(showCommentsButton.IsChecked == true);
         var scroll = Design.Button("Scroll into view", "Scroll selected node into view", () => _ = ScrollSelectedNode());
         AutomationProperties.SetAutomationId(scroll, "WebInspectorScrollToNode");
         var treeTools = new WrapPanel();
-        treeTools.Children.Add(comments);
+        treeTools.Children.Add(showCommentsButton);
+        wrapDOMLinesButton.Margin = showCommentsButton.Margin;
+        AutomationProperties.SetAutomationId(wrapDOMLinesButton, "WebInspectorWrapDOMLines");
+        wrapDOMLinesButton.Click += (_, _) => ChangeWrapDOMLines(wrapDOMLinesButton.IsChecked == true);
+        treeTools.Children.Add(wrapDOMLinesButton);
         treeTools.Children.Add(scroll);
         DockPanel.SetDock(treeTools, Dock.Top);
         treePane.Children.Add(treeTools);
@@ -386,6 +485,102 @@ internal sealed partial class InspectorView
         };
         elementPane.Children.Add(split);
         ResetElementDetails();
+    }
+
+    private void ChangeRulersOnHover(bool value)
+    {
+        showRulersOnHover = value;
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorShowRulersOnHover = value);
+        if (hoveredDOMNode is { } backendId) ScheduleDOMHover(backendId);
+    }
+
+    private void ChangeDetailedInspectTooltip(bool value)
+    {
+        detailedInspectTooltip = value;
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorDetailedInspectTooltip = value);
+        if (hoveredDOMNode is { } backendId) ScheduleDOMHover(backendId);
+    }
+
+    private void HoverDOMRow(object source)
+    {
+        if (wantsPicker || overlayPicking || tool != InspectorTool.Elements || dead || !Target.CanUseInspector) return;
+        InspectorNode? node = null;
+        for (var hit = source as Visual; hit is not null && hit != elements; hit = VisualTreeHelper.GetParent(hit) as Visual)
+        {
+            if (hit is not TreeViewItem row) continue;
+            node = row.Tag as InspectorNode;
+            break;
+        }
+        var backendId = node is not null && node.Title.StartsWith('<') ? node.BackendId : (int?)null;
+        if (hoveredDOMNode == backendId) return;
+        if (backendId is not { } target) { ClearDOMHover(); return; }
+        hoveredDOMNode = target;
+        ScheduleDOMHover(target);
+    }
+
+    private void ScheduleDOMHover(int backendId)
+    {
+        domHover?.Cancel();
+        domHover?.Dispose();
+        var cancellation = domHover = new CancellationTokenSource();
+        var core = inspectedCore;
+        var document = Target.InspectorDocument;
+        _ = DispatchDOMHover(backendId, cancellation.Token, core, document);
+    }
+
+    private async Task DispatchDOMHover(int backendId, CancellationToken cancellation, CoreWebView2? core, long document)
+    {
+        try { await Task.Delay(55, cancellation); }
+        catch (OperationCanceledException) { return; }
+        bool Current() => !cancellation.IsCancellationRequested && !dead && !wantsPicker && !overlayPicking &&
+            tool == InspectorTool.Elements && hoveredDOMNode == backendId && core != null &&
+            core == inspectedCore && CurrentDocument(document);
+        if (core == null || !Current()) return;
+        var config = new
+        {
+            showInfo = detailedInspectTooltip,
+            showRulers = showRulersOnHover,
+            contentColor = new { r = 111, g = 168, b = 220, a = .66 },
+            paddingColor = new { r = 147, g = 196, b = 125, a = .55 },
+            borderColor = new { r = 255, g = 229, b = 153, a = .66 },
+            marginColor = new { r = 246, g = 178, b = 107, a = .66 }
+        };
+        try
+        {
+            // These domains stay enabled across tree hovers. The picker may
+            // disable Overlay when it ends, in which case enable it once on
+            // the next settled hover.
+            if (hoverOverlayEnabledCore != core)
+            {
+                await InspectorProtocol.Call(core, "DOM.enable");
+                if (!Current()) return;
+                await InspectorProtocol.Call(core, "Overlay.enable");
+                hoverOverlayEnabledCore = core;
+            }
+            if (!Current()) return;
+            domHighlightRequested = true;
+            await InspectorProtocol.Call(core, "Overlay.highlightNode", new { backendNodeId = backendId, highlightConfig = config });
+            if (Current()) DOMHighlight = (backendId, config.showRulers, config.showInfo);
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+    }
+
+    private void ClearDOMHover()
+    {
+        domHover?.Cancel();
+        domHover?.Dispose();
+        domHover = null;
+        hoveredDOMNode = null;
+        DOMHighlight = null;
+        if (!domHighlightRequested) return;
+        domHighlightRequested = false;
+        if (inspectedCore is { } core) _ = HideDOMHighlight(core);
+    }
+
+    private static async Task HideDOMHighlight(CoreWebView2 core)
+    {
+        try { await InspectorProtocol.Call(core, "Overlay.hideHighlight"); }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
     }
 
     private void ResetElementDetails(string markup = "")

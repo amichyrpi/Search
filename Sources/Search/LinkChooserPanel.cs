@@ -340,14 +340,14 @@ internal sealed class LinkChooserPanel : Window
     private Button SpaceButton(LinkChooser.Row row)
     {
         var body = new DockPanel();
-        var glyph = Design.Icon(BrowserWindow.LinkSpaceGlyph(row.Symbol));
+        var glyph = Symbols.Draw(BrowserWindow.LinkSpaceGlyph(row.Symbol));
         var icon = new Border
         {
             Width = 26, Height = 26, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 10, 0), Child = glyph
         };
         if (!SystemParameters.HighContrast && row.Tint != null && BrowserWindow.ParseColor(row.Tint) is { } colour)
         {
-            glyph.Foreground = new SolidColorBrush(colour);
+            glyph.SetValue(System.Windows.Documents.TextElement.ForegroundProperty, new SolidColorBrush(colour));
             icon.Background = new SolidColorBrush(colour) { Opacity = .14 };
         }
         body.Children.Add(icon);

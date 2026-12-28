@@ -716,7 +716,7 @@ internal sealed partial class BrowserWindow : Window
     {
         if (chromeRefreshPending || EditingChrome) return;
         chromeRefreshPending = true;
-        _ = Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             if (!chromeRefreshPending) return;
             chromeRefreshPending = false;
@@ -728,7 +728,7 @@ internal sealed partial class BrowserWindow : Window
         bookmarkRowEditor?.IsKeyboardFocusWithin == true || address?.IsKeyboardFocusWithin == true ||
         findBox?.IsKeyboardFocusWithin == true || overlay.Visibility == Visibility.Visible;
 
-    internal void PageChanged(TabPage target)
+    internal void PageChanged(TabPage target, bool titleOnly = false)
     {
         if (closed) return;
         if (target == fullScreenPage && fullScreenVideo != null)
@@ -746,13 +746,17 @@ internal sealed partial class BrowserWindow : Window
         }
         if (!target.Loading) TidyTitleSaw(target.Tab);
         var space = browser.Session.Spaces.Find(space => space.Tabs.Contains(target.Tab));
-        if (space != null && Prefs.SaveHistory && !target.Tab.Private && target.Tab.Title is { Length: > 0 } title && !target.Loading)
+        var firstTitle = space != null && Prefs.SaveHistory && !target.Tab.Private &&
+            target.Tab.Title is { Length: > 0 } title && !target.Loading &&
             app.VisitLibrary(space).Retitle(target.Tab.Url, title);
-        if (space != browser.Space) return;
-        QueuePageChrome();
-        if (pendingSiteInformation == target.Tab) PresentSiteInformation(target);
-        UpdateTitle();
-        app.Dirty();
+        if (space == browser.Space)
+        {
+            QueuePageChrome();
+            if (pendingSiteInformation == target.Tab) PresentSiteInformation(target);
+            UpdateTitle();
+        }
+        if (firstTitle || (!titleOnly && space == browser.Space)) app.Dirty();
+        else if (titleOnly) app.QueueTwins();
     }
 
     // A background tab may get its WebView2 controller only when selected.
@@ -950,6 +954,12 @@ internal sealed partial class BrowserWindow : Window
     {
         if (!IsLoaded)
             return;
+        if (TryReuseSingleWebPane())
+        {
+            RefreshSplitStage(syncPages: true);
+            UpdatePaneOutlines();
+            return;
+        }
         ClearPaneToolbars();
         foreach (var border in paneBorders) border.Child = null;
         paneBorders.Clear();
@@ -982,7 +992,7 @@ internal sealed partial class BrowserWindow : Window
                     Address.History => HistoryTabView(tab),
                     Address.Bookmarks => BookmarksTabView(tab),
                     Address.Passwords => PasswordsTabView(tab),
-                    Address.ArchivedTabs => BuildArchivePanel(() => CloseTab(tab, single: true), () => { }),
+                    Address.ArchivedTabs => ArchiveTabView(tab),
                     Address.ReleaseNotes or Address.Import => NativeInformationPage(tab),
                     Address.Blank when !web.ContainsKey(tab.Id) => MakeHome(tab),
                     _ => MarkdownSurface(tab) ?? GetPage(tab).View
@@ -998,6 +1008,22 @@ internal sealed partial class BrowserWindow : Window
         if (peek is { } preview) ShowPeekPanel(preview);
         UpdatePaneOutlines();
         stage.AllowDrop = true;
+    }
+
+    private bool TryReuseSingleWebPane()
+    {
+        if (fullScreenPage != null || peek != null || browser.Space.Panes.Count != 1 ||
+            Active is not { } next || !Uri.TryCreate(next.Url, UriKind.Absolute, out var address) ||
+            address.Scheme is not ("http" or "https") || !web.TryGetValue(next.Id, out var target) ||
+            paneBorders.Count != 1 || stage.Children.Count != 1 || stage.Children[0] != paneBorders[0])
+            return false;
+        var pane = paneBorders[0];
+        if (pane.Tag is not Guid old || !web.TryGetValue(old, out var previous) || pane.Child != previous.View)
+            return false;
+        FinishStartup(target.View);
+        pane.Tag = next.Id;
+        if (pane.Child != target.View) pane.Child = target.View;
+        return true;
     }
 
     private void UpdatePaneOutlines()

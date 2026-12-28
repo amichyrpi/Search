@@ -168,6 +168,35 @@ internal sealed partial class BrowserWindow
 
 internal enum InspectorTool { Elements, Console, Sources, Network, Performance, Memory, Lighthouse, Recorder, Application, Issues, Coverage, CSSOverview }
 
+internal static class InspectorToolLayout
+{
+    internal static readonly InspectorTool[] Default =
+    [InspectorTool.Elements, InspectorTool.Console, InspectorTool.Sources, InspectorTool.Network,
+        InspectorTool.Performance, InspectorTool.Memory, InspectorTool.Lighthouse, InspectorTool.Recorder,
+        InspectorTool.Coverage, InspectorTool.Issues, InspectorTool.Application, InspectorTool.CSSOverview];
+
+    internal static InspectorTool[] Normalize(IEnumerable<string>? names)
+    {
+        var order = new List<InspectorTool>();
+        foreach (var name in names ?? [])
+            if (Enum.TryParse<InspectorTool>(name, out var tool) && Enum.IsDefined(tool) && !order.Contains(tool))
+                order.Add(tool);
+        foreach (var tool in Default)
+            if (!order.Contains(tool)) order.Add(tool);
+        return order.ToArray();
+    }
+
+    internal static bool Move(IList<InspectorTool> order, InspectorTool moving, InspectorTool destination)
+    {
+        var from = order.IndexOf(moving);
+        var to = order.IndexOf(destination);
+        if (moving == destination || from < 0 || to < 0) return false;
+        order.RemoveAt(from);
+        order.Insert(to, moving);
+        return true;
+    }
+}
+
 internal sealed partial class InspectorView : Border
 {
     private readonly DockPanel body = new();
@@ -190,7 +219,7 @@ internal sealed partial class InspectorView : Border
     private readonly TextBox details = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap };
     private readonly TreeView elements = new();
     private readonly ListBox console = new();
-    private readonly ObservableCollection<string> messages = [];
+    private readonly ObservableCollection<InspectorConsoleEntry> messages = [];
     private readonly ICollectionView visibleMessages;
     private readonly DockPanel elementPane = new();
     private readonly DockPanel consolePane = new();
@@ -247,17 +276,31 @@ internal sealed partial class InspectorView : Border
         grip.MouseEnter += (_, _) => LightGrip(true);
         grip.MouseLeave += (_, _) => LightGrip(grip.IsDragging);
         double original = 0;
+        (double Extent, double Grip)? dragStart = null;
+        double GripPosition()
+        {
+            if (Window.GetWindow(this) is not { } window) return 0;
+            var point = grip.TranslatePoint(new Point(), window);
+            return Placement == InspectorDock.Bottom ? point.Y : point.X;
+        }
         grip.DragStarted += (_, _) =>
         {
             original = Placement == InspectorDock.Bottom ? bottomExtent : sideExtent;
+            dragStart = (Placement == InspectorDock.Bottom ? ActualHeight : ActualWidth, GripPosition());
             LightGrip(true);
         };
         grip.DragDelta += (_, args) =>
         {
-            // Thumb reports displacement relative to the moving grip.
-            var change = InspectorLayout.Drag(Placement, args.HorizontalChange, args.VerticalChange);
-            if (Placement == InspectorDock.Bottom) bottomExtent = InspectorLayout.StoredExtent(Placement, ActualHeight + change);
-            else sideExtent = InspectorLayout.StoredExtent(Placement, ActualWidth + change);
+            if (dragStart is not { } from) return;
+            // Thumb coordinates can be based on the original pointer until arrange moves the grip.
+            // Rebase against the stable page coordinate so queued layout cannot drop or double-count movement.
+            var change = Placement == InspectorDock.Bottom
+                ? GripPosition() + args.VerticalChange - from.Grip
+                : GripPosition() + args.HorizontalChange - from.Grip;
+            var extent = InspectorLayout.StoredExtent(Placement, from.Extent +
+                InspectorLayout.Drag(Placement, change, change));
+            if (Placement == InspectorDock.Bottom) bottomExtent = extent;
+            else sideExtent = extent;
             InvalidateMeasure();
         };
         grip.DragCompleted += (_, args) =>
@@ -267,9 +310,11 @@ internal sealed partial class InspectorView : Border
             {
                 if (Placement == InspectorDock.Bottom) bottomExtent = original;
                 else sideExtent = original;
+                dragStart = null;
                 InvalidateMeasure();
                 return;
             }
+            dragStart = null;
             target.RememberInspectorDock(Placement, Placement == InspectorDock.Bottom ? bottomExtent : sideExtent);
         };
 
@@ -321,7 +366,7 @@ internal sealed partial class InspectorView : Border
         lighthouseTab = ToolTab("Lighthouse", InspectorTool.Lighthouse);
         recorderTab = ToolTab("Recorder", InspectorTool.Recorder);
         AutomationProperties.SetAutomationId(recorderTab.Child, "WebInspectorRecorderTab");
-        tabs = new ToolStrip(SelectTool, elementsTab, consoleTab, sourcesTab, networkTab,
+        tabs = new ToolStrip(SelectTool, target, prefs.InspectorToolOrder, elementsTab, consoleTab, sourcesTab, networkTab,
             ToolTab("Performance", InspectorTool.Performance), ToolTab("Memory", InspectorTool.Memory), lighthouseTab, recorderTab,
             ToolTab("Coverage", InspectorTool.Coverage),
             ToolTab("Issues", InspectorTool.Issues),
@@ -411,6 +456,12 @@ internal sealed partial class InspectorView : Border
         SetEntry(prompt, "WebInspectorPrompt", "JavaScript expression");
         prompt.PreviewKeyDown += (_, args) =>
         {
+            if (Keyboard.Modifiers == ModifierKeys.None && args.Key is Key.Tab or Key.Right &&
+                AcceptConsoleHistoryCompletion())
+            {
+                args.Handled = true;
+                return;
+            }
             if (Keyboard.Modifiers == ModifierKeys.None && args.Key is Key.Up or Key.Down &&
                 historyCursor.Move(args.Key == Key.Up ? -1 : 1, prompt.Text, history) is { } recalled)
             {
@@ -430,6 +481,7 @@ internal sealed partial class InspectorView : Border
         };
         DockPanel.SetDock(prompt, Dock.Bottom);
         consolePane.Children.Add(prompt);
+        BuildConsoleAssistance();
         StyleList(console, "WebInspectorConsole", "Console output");
         console.FontFamily = ChromeFonts.Mono;
         console.SelectionMode = SelectionMode.Extended;
@@ -437,11 +489,11 @@ internal sealed partial class InspectorView : Border
         {
             if (args.Key != Key.C || Keyboard.Modifiers != ModifierKeys.Control || console.SelectedItems.Count == 0) return;
             args.Handled = true;
-            try { Clipboard.SetText(string.Join(Environment.NewLine, console.SelectedItems.Cast<string>())); }
+            try { Clipboard.SetText(string.Join(Environment.NewLine, console.SelectedItems.Cast<InspectorConsoleEntry>().Select(row => row.Text))); }
             catch (System.Runtime.InteropServices.COMException) { }
         };
         visibleMessages = CollectionViewSource.GetDefaultView(messages);
-        visibleMessages.Filter = item => item is string line && line.Contains(ConsoleQuery, StringComparison.OrdinalIgnoreCase);
+        visibleMessages.Filter = item => item is InspectorConsoleEntry line && ConsoleLineVisible(line);
         filter.TextChanged += (_, _) =>
         {
             visibleMessages.Refresh();
@@ -543,6 +595,22 @@ internal sealed partial class InspectorView : Border
     private Border ToolTab(string label, InspectorTool part)
     {
         var button = Design.Button(label, label, () => SelectTool(part));
+        var dragStart = default(Point?);
+        button.PreviewMouseLeftButtonDown += (_, e) => dragStart = e.GetPosition(button);
+        button.PreviewMouseLeftButtonUp += (_, _) => dragStart = null;
+        button.MouseLeave += (_, _) =>
+        {
+            if (Mouse.LeftButton != MouseButtonState.Pressed) dragStart = null;
+        };
+        button.PreviewMouseMove += (_, e) =>
+        {
+            if (dragStart is not { } start || e.LeftButton != MouseButtonState.Pressed) return;
+            var point = e.GetPosition(button);
+            if (Math.Abs(point.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(point.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            dragStart = null;
+            DragDrop.DoDragDrop(button, new DataObject(typeof(InspectorTool), part), DragDropEffects.Move);
+        };
         return new Border { Child = button, Tag = part, BorderThickness = new Thickness(0, 0, 0, 2) };
     }
 
@@ -551,6 +619,10 @@ internal sealed partial class InspectorView : Border
         ShowTool(part);
         FocusTool();
     }
+
+    internal InspectorTool SelectedTool => tool;
+    internal InspectorTool[] ToolOrder => tabs.Order;
+    internal bool MoveToolTab(InspectorTool moving, InspectorTool destination) => tabs.Move(moving, destination);
 
     private static void SetEntry(TextBox entry, string id, string label)
     {
@@ -585,6 +657,7 @@ internal sealed partial class InspectorView : Border
             if (Target.OpenDeveloperLite() is { } lite) auditPane.Child = lite.OpenAudit();
             else value = InspectorTool.Elements;
         }
+        if (tool == InspectorTool.Elements && value != InspectorTool.Elements) ClearDOMHover();
         tool = value;
         var isElements = value == InspectorTool.Elements;
         var isNetwork = value == InspectorTool.Network;
@@ -620,19 +693,60 @@ internal sealed partial class InspectorView : Border
         private readonly Button overflow;
         private readonly ContextMenu menu = new();
         private readonly Action<InspectorTool> select;
+        private readonly TabPage target;
         private InspectorTool selected;
         private double overflowWidth;
 
-        internal ToolStrip(Action<InspectorTool> select, params Border[] panels)
+        internal ToolStrip(Action<InspectorTool> select, TabPage target, IEnumerable<string> savedOrder, params Border[] panels)
         {
             this.select = select;
+            this.target = target;
             ClipToBounds = true;
-            foreach (var panel in panels) Children.Add(panel);
+            var byTool = panels.ToDictionary(panel => (InspectorTool)panel.Tag!);
+            foreach (var tool in InspectorToolLayout.Normalize(savedOrder))
+            {
+                var panel = byTool[tool];
+                panel.AllowDrop = true;
+                panel.PreviewDragOver += OnDragOver;
+                panel.Drop += OnDrop;
+                Children.Add(panel);
+            }
             overflow = Design.Button("»", "More developer tools", OpenMenu);
             overflow.ContextMenu = menu;
             AutomationProperties.SetAutomationId(overflow, "WebInspectorMoreTools");
             Children.Add(overflow);
             overflow.ContextMenuOpening += (_, _) => FillMenu();
+        }
+
+        internal InspectorTool[] Order => Children.OfType<Border>().Select(tab => (InspectorTool)tab.Tag).ToArray();
+
+        private static void OnDragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent(typeof(InspectorTool)) ? DragDropEffects.Move : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void OnDrop(object sender, DragEventArgs e)
+        {
+            if (sender is not Border target || !e.Data.GetDataPresent(typeof(InspectorTool)) ||
+                e.Data.GetData(typeof(InspectorTool)) is not InspectorTool moving || target.Tag is not InspectorTool destination)
+                return;
+            Move(moving, destination);
+            e.Effects = DragDropEffects.Move;
+            e.Handled = true;
+        }
+
+        internal bool Move(InspectorTool moving, InspectorTool destination)
+        {
+            var tabs = Children.OfType<Border>().ToArray();
+            var order = tabs.Select(tab => (InspectorTool)tab.Tag!).ToList();
+            if (!InspectorToolLayout.Move(order, moving, destination)) return false;
+            var byTool = tabs.ToDictionary(tab => (InspectorTool)tab.Tag!);
+            foreach (var tab in tabs) Children.Remove(tab);
+            foreach (var tool in order) Children.Insert(Children.Count, byTool[tool]);
+            InvalidateMeasure();
+            target.RememberInspectorToolOrder(order);
+            return true;
         }
 
         private void OpenMenu()
@@ -729,6 +843,7 @@ internal sealed partial class InspectorView : Border
 
     internal void Paint(Preferences prefs)
     {
+        RefreshInspectorPresentation(prefs);
         var chrome = prefs.InspectorChrome;
         var look = prefs.InspectorTheme == Look.System ? prefs.Look : prefs.InspectorTheme;
         var display = Design.IsDark(look) ? Look.Dark : Look.Light;
@@ -833,11 +948,4 @@ internal sealed partial class InspectorView : Border
         }
     }
 
-    private void AddMessage(string line)
-    {
-        if (messages.Count >= 400) messages.RemoveAt(0);
-        if (line.Length > 8192) line = line[..8192] + "…";
-        messages.Add(line);
-        if (console.IsVisible && visibleMessages.Contains(line)) console.ScrollIntoView(line);
-    }
 }

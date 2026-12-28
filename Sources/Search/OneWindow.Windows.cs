@@ -347,7 +347,8 @@ internal sealed partial class BrowserWindow
         var state = old.savedFullScreenFrame?.State ?? old.WindowState;
         WindowState = WindowState.Normal;
         SetProfileWindowBounds(old.ProfileWindowBounds());
-        dockedOverride = old.dockedOverride;
+        DockedOverride = old.DockedOverride;
+        ButtonFold = old.ButtonFold;
         hiddenRevealed = old.hiddenRevealed;
         if (state == WindowState.Maximized) WindowState = WindowState.Maximized;
         if (immersive)

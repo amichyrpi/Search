@@ -125,7 +125,8 @@ internal static partial class SmokeTest
                 "Navigation strips the click ID from a signed URL and preserves surviving query bytes.", token);
             await WorkerSignals(page, "on", documentEnabled: true, profileEnabled: true);
 
-            prefs.GlobalPrivacyControl = prefs.StripTracking = prefs.TriesHTTPSFirst = false;
+            await SetPrivacySignal(false);
+            prefs.StripTracking = prefs.TriesHTTPSFirst = false;
             window.RefreshPreferences();
             await Signal(page, enabled: true);
             await FrameSignal(enabled: true);
@@ -214,7 +215,8 @@ internal static partial class SmokeTest
                 "With click removal off, a redirect to another origin keeps its click ID and fragment.");
             await Signal(page, enabled: false);
             await WorkerSignals(page, "cross-origin-off", documentEnabled: false, profileEnabled: false);
-            prefs.GlobalPrivacyControl = prefs.StripTracking = true;
+            await SetPrivacySignal(true);
+            prefs.StripTracking = true;
             window.RefreshPreferences();
             await WorkerSignals(page, "off-document-on-pref", documentEnabled: false, profileEnabled: true, reuseDedicated: true);
             page.Reload();
@@ -293,6 +295,24 @@ internal static partial class SmokeTest
             // Finish every phase before reporting a late shared worker so a
             // failed run still identifies each affected script and preference.
             Check(delayedStarts.Count == 0, "Shared workers ran before GPC installation: " + string.Join(", ", delayedStarts));
+
+            async Task SetPrivacySignal(bool enabled)
+            {
+                var active = window.Active;
+                window.ShowSettingsCategory("Privacy");
+                await Idle(window, token);
+                var settings = VisualChildren(window).OfType<WpfSettings>().Single();
+                var toggle = VisualChildren(settings).OfType<CheckBox>().Single(box =>
+                    System.Windows.Automation.AutomationProperties.GetName(box) is
+                        "Send Global Privacy Control" or "Tell sites not to sell or share your data");
+                Check(toggle.IsEnabled && toggle.IsChecked == !enabled,
+                    "The visible Global Privacy Control setting reflects the saved value.");
+                toggle.IsChecked = enabled;
+                toggle.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                await Idle(window, token);
+                Check(prefs.GlobalPrivacyControl == enabled, "The Global Privacy Control setting saves the new value.");
+                if (active is not null) window.Select(active, focus: false);
+            }
 
             async Task CheckNewTabClickFiltering()
             {

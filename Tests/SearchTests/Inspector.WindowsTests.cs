@@ -93,9 +93,10 @@ internal static partial class SmokeTest
         var savedDock = (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight);
         (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = (InspectorDock.Bottom, 485, 338);
         var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorTheme,
-            prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts);
+            prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts, prefs.InspectorToolOrder);
         prefs.InspectorShortcuts = null;
         prefs.InspectorZoom = 1;
+        prefs.InspectorToolOrder = InspectorToolLayout.Default.Select(tool => tool.ToString()).ToArray();
         prefs.EnableDeveloperTools = true;
         prefs.InspectorChrome = false;
         prefs.InspectorTheme = Look.System;
@@ -115,7 +116,7 @@ internal static partial class SmokeTest
             }
             throw new InvalidOperationException(reason);
         }
-        bool ConsoleHas(string text) => Element<ListBox>("WebInspectorConsole")?.Items.Cast<string>().Any(
+        bool ConsoleHas(string text) => Element<ListBox>("WebInspectorConsole") is { } output && ConsoleText(output).Any(
             line => line.Contains(text, StringComparison.Ordinal)) == true;
         MenuItem? MenuEntry(string title) => window.BuildMainMenu(window).Items.OfType<MenuItem>()
             .FirstOrDefault(item => Equals(item.Header, title));
@@ -133,11 +134,18 @@ internal static partial class SmokeTest
             core.ContextMenuRequested += Menu;
             try
             {
-                await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
-                    new { type = "mousePressed", x = 25, y = 25, button = "right", clickCount = 1 });
-                await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
-                    new { type = "mouseReleased", x = 25, y = 25, button = "right", clickCount = 1 });
-                return await shown.Task.WaitAsync(TimeSpan.FromSeconds(4), token);
+                for (var attempt = 0; attempt < 3 && !shown.Task.IsCompleted; attempt++)
+                {
+                    await Idle(window, token);
+                    await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
+                        new { type = "mousePressed", x = 25, y = 25, button = "right", clickCount = 1 });
+                    await InspectorProtocol.Call(core, "Input.dispatchMouseEvent",
+                        new { type = "mouseReleased", x = 25, y = 25, button = "right", clickCount = 1 });
+                    await Task.WhenAny(shown.Task, Task.Delay(1500, token));
+                    token.ThrowIfCancellationRequested();
+                }
+                if (!shown.Task.IsCompleted) throw new TimeoutException("WebView2 did not deliver the fixture context menu.");
+                return await shown.Task;
             }
             finally { core.ContextMenuRequested -= Menu; }
         }
@@ -179,6 +187,14 @@ internal static partial class SmokeTest
             var inspector = Element<InspectorView>("WebInspector")!;
             Check(inspector.Target == firstPage && inspector.Placement == InspectorDock.Bottom && Math.Abs(inspector.ActualHeight - 338) <= 1,
                 "The inspector opens below the selected page at the release height.");
+            var beforeReorder = inspector.ToolOrder;
+            Check(inspector.SelectedTool == InspectorTool.Elements &&
+                inspector.MoveToolTab(InspectorTool.Performance, InspectorTool.Sources) &&
+                inspector.ToolOrder.SequenceEqual(beforeReorder.Take(2).Concat([InspectorTool.Performance])
+                    .Concat(beforeReorder.Skip(2).Where(tool => tool != InspectorTool.Performance))) &&
+                inspector.SelectedTool == InspectorTool.Elements &&
+                prefs.InspectorToolOrder.SequenceEqual(inspector.ToolOrder.Select(tool => tool.ToString())),
+                "Reordering inspector tabs moves the dropped tool, keeps selection, and saves the normal profile order.");
             window.InspectWebElement(firstPage, firstPage.InspectorDocument, 25, 25);
             await Until(() => Element<TextBox>("WebInspectorNode")?.Text.Contains("inspector-target") == true,
                 "Inspect Element did not reveal the DOM node at the page location.");
@@ -298,6 +314,8 @@ internal static partial class SmokeTest
                 "The bottom dock gives all tabs room on one row and keeps the inspector mounted.");
 
             grip.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+            // Reverse before layout runs; Thumb coordinates can still be measured from drag start.
+            grip.RaiseEvent(new DragDeltaEventArgs(0, 500) { RoutedEvent = Thumb.DragDeltaEvent });
             grip.RaiseEvent(new DragDeltaEventArgs(0, 60) { RoutedEvent = Thumb.DragDeltaEvent });
             grip.RaiseEvent(new DragCompletedEventArgs(0, 60, false) { RoutedEvent = Thumb.DragCompletedEvent });
             await Idle(window, token);
@@ -369,6 +387,7 @@ internal static partial class SmokeTest
             Check(preset.SelectedIndex == 0 && prefs.InspectorShortcuts == null, "Restore default shortcuts resets the preset.");
             DockKey(Key.Escape);
             await Until(() => !preset.IsVisible && window.InspectorOwnsKeyboard, "The dock did not return to the console.");
+            await ExerciseFlameChartWheel(app, inspector, window, token);
             Check(window.RunShortcut(Key.F, ModifierKeys.Control) &&
                 Element<TextBox>("WebInspectorFilter")?.IsKeyboardFocusWithin == true,
                 "Find stays inside the focused inspector.");
@@ -454,9 +473,10 @@ internal static partial class SmokeTest
             // The console result may arrive before the first WPF arrange pass.
             await Idle(window, token);
             Check(secondPage.Inspector is { Placement: InspectorDock.Bottom } secondInspector &&
-                Math.Abs(secondInspector.ActualHeight - prefs.DeveloperDockHeight) <= 1,
-                "A newly created inspector restores the last selected edge and height.");
-            Check(!Element<ListBox>("WebInspectorConsole")!.Items.Contains("INSPECTOR MARKER"),
+                Math.Abs(secondInspector.ActualHeight - prefs.DeveloperDockHeight) <= 1 &&
+                secondInspector.ToolOrder.SequenceEqual(inspector.ToolOrder),
+                "A newly created inspector on another page restores the selected edge, height, and tab order.");
+            Check(!ConsoleText(Element<ListBox>("WebInspectorConsole")!).Contains("INSPECTOR MARKER"),
                 "The second page does not evaluate in the first page's document.");
             Check(!ConsoleHas("inspector-console-warning"), "The inspector keeps logs with the page that produced them.");
             window.Select(first);
@@ -470,10 +490,31 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(Window.GetWindow(inspector) == window && firstPage.Inspector == inspector,
                 "Redocking preserves the inspected page and session.");
-            await firstPage.Execute("localStorage.setItem('test.inspector','sample-value')");
+            await firstPage.Execute("localStorage.setItem('test.inspector','sample-value');" +
+                "localStorage.setItem('test.json', encodeURIComponent(JSON.stringify({items:[1, 2], empty:{}})))");
             inspector.ShowTool(InspectorTool.Application);
             await Until(() => Element<ListView>("ApplicationRows")?.Items.Cast<object>()
                 .Any(x => x.ToString()!.Contains("test.inspector")) == true, "Application could not read local storage.");
+            var storageRows = Element<ListView>("ApplicationRows")!;
+            storageRows.SelectedItem = storageRows.Items.Cast<object>().Single(row => row.ToString()!.Contains("test.json"));
+            Check(Element<TreeView>("ApplicationValueTree") == null, "Encoded JSON appears as text before decoding.");
+            var decodeStorage = VisualChildren(inspector).OfType<CheckBox>().Single(box =>
+                box.Content?.ToString() == "Show URL-decoded" || AutomationProperties.GetName(box) == "Show URL-decoded");
+            decodeStorage.IsChecked = true;
+            decodeStorage.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            await Idle(window, token);
+            var storageTree = Element<TreeView>("ApplicationValueTree");
+            Check(storageTree?.Items.Count == 1, "Decoding shows the JSON tree.");
+            var jsonRoot = (TreeViewItem)storageTree!.Items[0];
+            var nested = (TreeViewItem)jsonRoot.Items[0];
+            nested.IsExpanded = true;
+            Check(nested.Items.Count == 2, "Storage tree expands nested array values.");
+            var emptyObject = (TreeViewItem)jsonRoot.Items[1];
+            Check(emptyObject.ContextMenu.Items.OfType<MenuItem>().Any(item => item.Header?.ToString() == "Copy object"),
+                "Empty JSON objects keep the Copy object action.");
+            decodeStorage.IsChecked = false;
+            decodeStorage.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(storageTree.Items.Count == 0, "Turning off decoding restores the encoded text.");
             inspector.ShowTool(InspectorTool.Issues);
             Check(Element<ListBox>("IssuesList") is not null && Element<TextBox>("IssueDetails") is not null,
                 "The page owns its issue groups and affected resource details.");
@@ -545,6 +586,8 @@ internal static partial class SmokeTest
             Check(window.RunShortcut(Key.F12, ModifierKeys.None), "F12 opens the in-app inspector.");
             await Until(() => Element<InspectorView>("WebInspector")?.Target == target &&
                 Element<TreeView>("WebInspectorElements")?.Items.Count > 0, "F12 did not dock DevTools to the active page.");
+            Check(Element<InspectorView>("WebInspector")!.ToolOrder.SequenceEqual(inspector.ToolOrder),
+                "Closing and reopening from F12 restores the saved top-level tab order.");
             Check(!target.Core.Settings.AreDevToolsEnabled && ExternalInspector(pid, marker) == 0,
                 "WebView2's inspector UI stays disabled while Search's dock is open.");
             Check(window.RunShortcut(Key.F12, ModifierKeys.None), "F12 closes the in-app inspector.");
@@ -557,7 +600,127 @@ internal static partial class SmokeTest
             window.Close();
             (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = savedDock;
             (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorTheme,
-                prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts) = saved;
+                prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts, prefs.InspectorToolOrder) = saved;
         }
     }
+    private static IEnumerable<string> ConsoleText(ListBox output) =>
+        output.Items.Cast<InspectorConsoleEntry>().Select(row => row.Text);
+
+    private static async Task ShowInspectorPreferences(InspectorView inspector, BrowserWindow window, CancellationToken token)
+    {
+        var preferences = VisualChildren(inspector).OfType<Button>().Single(button =>
+            AutomationProperties.GetName(button) == "DevTools preferences");
+        preferences.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Idle(window, token);
+    }
+
+    private static async Task<ComboBox> OpenFlameChartPreferences(InspectorView inspector, BrowserWindow window,
+        CancellationToken token)
+    {
+        await ShowInspectorPreferences(inspector, window, token);
+        return VisualChildren(inspector).OfType<ComboBox>().Single(box =>
+            AutomationProperties.GetAutomationId(box) == "WebInspectorFlameChartNavigation");
+    }
+
+    private static CheckBox SetInspectorPreference(InspectorView inspector, string key, bool value)
+    {
+        var option = VisualChildren(inspector).OfType<CheckBox>().Single(box =>
+            AutomationProperties.GetAutomationId(box) == "WebInspectorPreference" + key);
+        option.IsChecked = value;
+        option.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        return option;
+    }
+
+    private static async Task ExerciseFlameChartWheel(App app, InspectorView inspector, BrowserWindow window,
+        CancellationToken token)
+    {
+        var saved = (app.Prefs.InspectorFlameChartNavigation, app.Prefs.InspectorNumberKeysSwitchPanels);
+        var path = Path.Combine(app.DataPath, "performance-wheel-fixture.json");
+        try
+        {
+            app.Prefs.InspectorFlameChartNavigation = "modern";
+            app.Prefs.InspectorNumberKeysSwitchPanels = false;
+            var calls = Enumerable.Range(0, 28).Select(depth =>
+                new DeveloperPerformanceEvent("JavaScriptFrame", $"frame {depth}", depth, 200 - depth * 2, Depth: depth));
+            var recording = new DeveloperPerformanceProfile(calls, 200, "Wheel navigation");
+            File.WriteAllBytes(path, DeveloperPerformanceTrace.Export(recording));
+            inspector.ShowTool(InspectorTool.Performance);
+            Check(await inspector.TransferPerformance(true, path), "The deep timeline fixture loads.");
+            await Idle(window, token);
+            var chart = VisualChildren(inspector).OfType<DeveloperPerformanceChart>().Single();
+            chart.MaxHeight = 85;
+            await Idle(window, token);
+            var full = AutomationProperties.GetHelpText(chart);
+            Check(inspector.NavigateFlameChart(chart.ActualWidth / 2, 0, -120, ModifierKeys.None) &&
+                chart.RowsOffset > 0 && AutomationProperties.GetHelpText(chart) == full,
+                "Modern scroll moves the call rows while keeping the time range.");
+            Check(inspector.NavigateFlameChart(chart.ActualWidth / 2, 0, 120, ModifierKeys.Control) &&
+                AutomationProperties.GetHelpText(chart) != full, "Control-scroll zooms around the pointer.");
+            var zoomed = AutomationProperties.GetHelpText(chart);
+            var host = (System.Windows.Interop.HwndSource)PresentationSource.FromVisual(chart);
+            var position = chart.PointToScreen(new Point(chart.ActualWidth / 2, chart.ActualHeight / 2));
+            var packed = (nint)((uint)(ushort)(short)position.X | (uint)(ushort)(short)position.Y << 16);
+            SendMessage(host.Handle, 0x020E, 120 << 16, packed);
+            Check(AutomationProperties.GetHelpText(chart) != zoomed, "A native horizontal wheel message pans the time range.");
+            Check(!inspector.TryInspectorKey(Key.D1, ModifierKeys.Control), "Numbered panel selection is off by default.");
+            Check(inspector.TryInspectorKey(Key.F1, ModifierKeys.None), "F1 opens DevTools settings.");
+            var mode = await OpenFlameChartPreferences(inspector, window, token);
+            var theme = VisualChildren(inspector).OfType<ComboBox>().Single(box =>
+                AutomationProperties.GetAutomationId(box) == "WebInspectorPreferenceTheme");
+            var dock = VisualChildren(inspector).OfType<ComboBox>().Single(box =>
+                AutomationProperties.GetAutomationId(box) == "WebInspectorPreferenceDock");
+            var zoom = VisualChildren(inspector).OfType<TextBlock>().Single(label =>
+                AutomationProperties.GetAutomationId(label) == "WebInspectorPreferenceZoom");
+            var priorTheme = theme.SelectedIndex;
+            var priorDock = dock.SelectedIndex;
+            var alternateTheme = priorTheme == (int)Look.Dark ? Look.Light : Look.Dark;
+            theme.SelectedIndex = (int)alternateTheme;
+            Check(app.Prefs.InspectorTheme == alternateTheme, "Appearance selects the existing inspector theme.");
+            theme.SelectedIndex = priorTheme;
+            dock.SelectedIndex = 3;
+            Check(inspector.Placement == InspectorDock.Right, "Appearance moves the existing inspector dock.");
+            dock.SelectedIndex = priorDock;
+            var initialZoom = zoom.Text;
+            var zoomIn = VisualChildren(inspector).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == "Zoom DevTools in");
+            zoomIn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(zoom.Text != initialZoom, "Appearance shows the applied zoom level.");
+            var zoomOut = VisualChildren(inspector).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == "Zoom DevTools out");
+            zoomOut.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(zoom.Text == initialZoom, "The same zoom control returns to the previous level.");
+            Check(mode.SelectedIndex == 0, "The default wheel mode is Modern.");
+            mode.SelectedIndex = 1;
+            var numbers = VisualChildren(inspector).OfType<CheckBox>().Single(box =>
+                AutomationProperties.GetAutomationId(box) == "WebInspectorNumberKeysSwitchPanels");
+            numbers.IsChecked = true;
+            numbers.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(app.Prefs.InspectorNumberKeysSwitchPanels, "The numbered shortcut choice is saved.");
+            Check(app.Prefs.InspectorFlameChartNavigation == "classic", "Changing to Classic updates the saved preference.");
+            Check(inspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Escape returns to the timeline.");
+            await Idle(window, token);
+            var previous = AutomationProperties.GetHelpText(chart);
+            Check(inspector.NavigateFlameChart(chart.ActualWidth / 2, 0, 120, ModifierKeys.None) &&
+                AutomationProperties.GetHelpText(chart) != previous, "Classic wheel zooms without a modifier.");
+            var offset = chart.RowsOffset;
+            Check(inspector.NavigateFlameChart(chart.ActualWidth / 2, 0, -120, ModifierKeys.Shift) &&
+                chart.RowsOffset > offset, "Classic Shift+wheel scrolls the call rows.");
+            inspector.ShowTool(InspectorTool.Console);
+            inspector.FocusTool();
+            await Idle(window, token);
+            Check(window.RunShortcut(Key.D3, ModifierKeys.Control) &&
+                inspector.SelectedTool == InspectorTool.Performance && inspector.ToolOrder[2] == InspectorTool.Performance,
+                "Ctrl+3 selects the Performance panel at its reordered position while DevTools has focus.");
+            chart.MaxHeight = double.PositiveInfinity;
+        }
+        finally
+        {
+            (app.Prefs.InspectorFlameChartNavigation, app.Prefs.InspectorNumberKeysSwitchPanels) = saved;
+            File.Delete(path);
+            inspector.ShowTool(InspectorTool.Console);
+            inspector.FocusTool();
+            await Idle(window, token);
+        }
+    }
+
 }

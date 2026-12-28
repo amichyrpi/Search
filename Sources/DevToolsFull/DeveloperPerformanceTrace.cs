@@ -6,6 +6,7 @@ namespace Search.Core;
 public static class DeveloperPerformanceTrace
 {
     public const int ByteLimit = 32 * 1024 * 1024;
+    private static readonly string[] FindFieldNames = ["url", "scriptName", "name", "functionName", "type", "message"];
 
     public static byte[] Export(DeveloperPerformanceProfile profile)
     {
@@ -30,7 +31,7 @@ public static class DeveloperPerformanceTrace
                     ts = item.Start * 1000, dur = item.Duration * 1000,
                     args = new { data = new { name = item.Title, detail = item.Detail, url = item.Source?.Url,
                             lineNumber = item.Source?.Line, columnNumber = item.Source?.Column },
-                        search = new { type = item.Type, depth = item.Depth, heap = item.HeapBytes } }
+                        search = new { type = item.Type, depth = item.Depth, heap = item.HeapBytes, find = item.FindFields } }
                 });
                 if (json.BytesCommitted + json.BytesPending > ByteLimit) throw new InvalidDataException("Profile exceeds 32 MiB.");
             }
@@ -184,6 +185,7 @@ public static class DeveloperPerformanceTrace
                 (int)Math.Clamp(Number(search, "depth", stack?.Count ?? 0), 0, 64),
                 type == "Memory" && heap >= 0 ? heap : null)
                 { Source = DeveloperSourceLocation.FromEvent(type, data) };
+            entry = WithFindFields(entry, data, Child(search, "find"));
             if (phase == "B")
             {
                 if (stack == null) stacks[thread] = stack = new();
@@ -235,10 +237,32 @@ public static class DeveloperPerformanceTrace
             }
             var title = Text(data, "name") is { Length: > 0 } text ? text : name;
             var address = Text(data, "url") is { Length: > 0 } url ? url : Text(data, "scriptName");
-            spans.Add(new(name, title, start * 1000, Math.Max(0, Number(entry, "endTime", start) - start) * 1000,
-                Url(address), depth) { Source = DeveloperSourceLocation.FromEvent(name, data) });
+            var span = new DeveloperPerformanceEvent(name, title, start * 1000,
+                Math.Max(0, Number(entry, "endTime", start) - start) * 1000,
+                Url(address), depth) { Source = DeveloperSourceLocation.FromEvent(name, data) };
+            spans.Add(WithFindFields(span, data));
             if (Child(entry, "children") is { ValueKind: JsonValueKind.Array } nested)
                 foreach (var child in nested.EnumerateArray()) ReadWebKit(child, depth + 1);
+        }
+
+        static DeveloperPerformanceEvent WithFindFields(DeveloperPerformanceEvent entry, JsonElement data,
+            JsonElement saved = default)
+        {
+            Dictionary<string, string>? fields = null;
+            foreach (var key in FindFieldNames)
+            {
+                var savedValue = Text(saved, key);
+                var value = savedValue.Length == 0 ? Text(data, key) : savedValue;
+                // Keep the same URL boundaries as the displayed trace. Saved
+                // file URLs appear as local file names without their paths.
+                var containsAddress = value.IndexOfAny([':', '/', '\\', '?', '#']) >= 0;
+                if ((key == "url" && (savedValue.Length == 0 || containsAddress)) || (key == "scriptName" && containsAddress))
+                    value = Url(value);
+                if (value.Length == 0 || value == entry.Title || value == entry.Type ||
+                    value == entry.Detail || value == entry.Source?.Url) continue;
+                (fields ??= new())[key] = value;
+            }
+            return fields == null ? entry : entry with { FindFields = fields };
         }
 
         static JsonElement Child(JsonElement item, string name) =>

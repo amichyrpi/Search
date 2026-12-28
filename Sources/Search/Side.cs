@@ -47,11 +47,11 @@ internal sealed partial class BrowserWindow
         KeepPageMounted(scene.Children, page);
         addressAnchor = null;
         top = Prefs.Layout == TabLayout.AcrossTop;
-        if (!Prefs.HideSidebarUntilHover || top || Prefs.Sidebar == SidebarState.Hidden) dockedOverride = false;
-        if (top || Prefs.HideSidebarUntilHover || !Prefs.ShowSidebarButton || buttonFold != Prefs.Sidebar)
-            buttonFold = null;
+        if (!Prefs.HideSidebarUntilHover || top || Prefs.Sidebar == SidebarState.Hidden) DockedOverride = false;
+        if (top || Prefs.HideSidebarUntilHover || !Prefs.ShowSidebarButton || ButtonFold != Prefs.Sidebar)
+            ButtonFold = null;
         if (keyboardReveal && !CanFloatSidebar) hiddenRevealed = false;
-        if (!WantsEdgeColumn || buttonFold != null && !keyboardReveal) hiddenRevealed = false;
+        if (!WantsEdgeColumn || ButtonFold != null && !keyboardReveal) hiddenRevealed = false;
         if (!hiddenRevealed) keyboardReveal = false;
         icons = !top && !ShowsInlineSpaceCreation && !OpeningIcons && (draggingWidth == null ? Prefs.IconColumn : DraggedStrip);
         barHidden = little || RestingFolded;
@@ -170,7 +170,7 @@ internal sealed partial class BrowserWindow
             headerStrip = MakeTopStrip();
             chrome.Children.Add(headerStrip);
         }
-        if (buttonFold == SidebarState.Hidden && barHidden && !little && !fullScreen &&
+        if (ButtonFold == SidebarState.Hidden && barHidden && !little && !fullScreen &&
             (!Prefs.Toolbar || PaneToolbarsShown))
         {
             // With both bars gone, leave a small way back on the folded side.
@@ -1044,7 +1044,7 @@ internal sealed partial class BrowserWindow
         }
 
         var renderedGroups = new HashSet<Guid>();
-        var windowedGroups = new List<GroupRows>();
+        var windowedRuns = new List<TabRowsWindow>();
         var addAtTop = !horizontal && Prefs.NewTabPosition == NewTabPlacement.Top;
         var newTabSlot = -1;
         var groups = browser.Space.Groups.Where(group => group.PinFolder || Prefs.UsesTabGroups)
@@ -1078,7 +1078,7 @@ internal sealed partial class BrowserWindow
                     list.Children.Remove(bookmarksDivider);
                 list.Children.Add(MakeKeepLine());
             }
-            foreach (var tab in loose) AddRow(tab);
+            AddLooseRows(loose);
         }
         else
         {
@@ -1088,7 +1088,7 @@ internal sealed partial class BrowserWindow
             foreach (var tab in rows.Where(row => row.Pinned)) AddRow(tab);
             foreach (var section in childrenByGroup[null].Where(item => !item.PinFolder && tabsByGroup[item.Id].Any()))
                 AddGroup(section, 0);
-            foreach (var tab in rows.Where(row => !row.Pinned)) AddRow(tab);
+            AddLooseRows(rows.Where(row => !row.Pinned).ToArray());
         }
         if (horizontal)
         {
@@ -1098,6 +1098,20 @@ internal sealed partial class BrowserWindow
                 if (at < list.Children.Count && !band.Group.Collapsed)
                     list.Children.Insert(at, new Border { Width = 8, IsHitTestVisible = false });
             }
+        }
+
+        void AddLooseRows(Tab[] loose)
+        {
+            if (horizontal || OpeningIcons || loose.Length <= 10 || loose.Any(tab => Membership(tab) != null))
+            {
+                foreach (var tab in loose) AddRow(tab);
+                return;
+            }
+            if (addAtTop && newTabSlot < 0) newTabSlot = list.Children.Count;
+            var panel = new TabRowsWindow(this, loose, null, 0,
+                tab => MakeTabRow(tab, compact: icons, pinned: false));
+            windowedRuns.Add(panel);
+            list.Children.Add(panel);
         }
 
         void AddRow(Tab tab)
@@ -1163,12 +1177,12 @@ internal sealed partial class BrowserWindow
         {
             if (horizontal) scroller.ScrollToHorizontalOffset(tabScroll);
             else scroller.ScrollToVerticalOffset(tabScroll);
-            foreach (var group in windowedGroups) group.Refresh(scroller);
+            foreach (var windowed in windowedRuns) windowed.Refresh(scroller);
         };
-        if (windowedGroups.Count > 0) scroller.ScrollChanged += (_, args) =>
+        if (windowedRuns.Count > 0) scroller.ScrollChanged += (_, args) =>
         {
             if (args.OriginalSource != scroller || scroller != tabScroller || !scroller.IsLoaded) return;
-            foreach (var group in windowedGroups) group.Refresh(scroller);
+            foreach (var windowed in windowedRuns) windowed.Refresh(scroller);
         };
         if (horizontal)
         {
@@ -1253,8 +1267,8 @@ internal sealed partial class BrowserWindow
             var members = tabsByGroup[group.Id].ToArray();
             if (!horizontal && !group.PinFolder && !OpeningIcons && members.Length > 10)
             {
-                var panel = new GroupRows(this, members, group, depth, SingleRow);
-                windowedGroups.Add(panel);
+                var panel = new TabRowsWindow(this, members, group, depth, SingleRow);
+                windowedRuns.Add(panel);
                 list.Children.Add(panel);
             }
             else foreach (var member in members)

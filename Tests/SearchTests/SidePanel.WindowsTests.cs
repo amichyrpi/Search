@@ -13,6 +13,19 @@ internal static partial class SmokeTest
             throw new InvalidOperationException("Side panel tests require local pages.");
 
         var prefs = app.Prefs;
+        var defaults = new Preferences();
+        Check(!defaults.PanelBeside && !defaults.PanelToolbar,
+            "Both Side Panel toolbar choices default to off.");
+        foreach (var id in new[] { "address.panelBeside", "address.panelToolbar" })
+            Check(WpfSettings.SearchEntries.Single(entry => entry.Id == id).Page == "Appearance",
+                $"{id} is present in the Appearance settings index.");
+        Check(WebPanelSites.Target("example.com") is { Scheme: "https", Host: "example.com" } &&
+            WebPanelSites.Target("http://example.com/a")?.AbsoluteUri == "http://example.com/a" &&
+            WebPanelSites.Editable(null) == "", "The panel toolbar accepts web addresses and handles a missing address.");
+        foreach (var rejected in new[] { "javascript:alert(1)", "javascript://%0aalert(1)", "file:///etc/passwd",
+            "data:text/html,<b>hi</b>", "search://settings", "about:blank", "webkit-extension://abc/page.html",
+            "ftp://example.com", "hello world", "" })
+            Check(WebPanelSites.Target(rejected) == null, $"The panel toolbar rejects {rejected}.");
         var saved = (prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.Narrowed, prefs.HideSidebarUntilHover,
             prefs.AlwaysShowAddress, prefs.AddressAbovePage, prefs.PaneToolbars, prefs.PanelBeside,
             prefs.PanelToolbar, prefs.PrivateTabsInSeparateWindow, prefs.GlobalPrivacyControl);
@@ -121,6 +134,41 @@ internal static partial class SmokeTest
             await WaitPanel(start);
             Tool("Side panel forward").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitPanel(next);
+
+            var longOrigin = $"https://{new string('a', 60)}.{new string('b', 60)}.toolbar.test";
+            var longUrl = longOrigin + "/arrived?keep=1";
+            var filter = longOrigin + "/*";
+            web.AddWebResourceRequestedFilter(filter, CoreWebView2WebResourceContext.All);
+            web.WebResourceRequested += RespondToLongSite;
+            try
+            {
+                Type(longUrl);
+                await WaitPanel(longUrl);
+                await Idle(window, token);
+                Check(!field.IsKeyboardFocusWithin && field.Text.EndsWith(".toolbar.test", StringComparison.Ordinal) &&
+                    field.HorizontalOffset > 0 &&
+                    field.HorizontalOffset >= field.ExtentWidth - field.ViewportWidth - 1,
+                    "The resting address scrolls to the end of a long site.");
+                field.Focus();
+                await Idle(window, token);
+                Check(field.IsKeyboardFocusWithin && field.Text == longUrl && field.SelectedText == longUrl,
+                    "Focusing the panel address selects the full URL that arrived.");
+                Type(next);
+                await WaitPanel(next);
+            }
+            finally
+            {
+                web.WebResourceRequested -= RespondToLongSite;
+                web.RemoveWebResourceRequestedFilter(filter, CoreWebView2WebResourceContext.All);
+            }
+
+            void RespondToLongSite(object? sender, CoreWebView2WebResourceRequestedEventArgs args)
+            {
+                if (!args.Request.Uri.StartsWith(longOrigin + "/", StringComparison.Ordinal)) return;
+                args.Response = web.Environment.CreateWebResourceResponse(
+                    new MemoryStream("<!doctype html><title>Panel toolbar fixture</title>"u8.ToArray()),
+                    200, "OK", "Content-Type: text/html; charset=utf-8");
+            }
 
             Check(await Evaluate(web, "navigator.userActivation.isActive") == "false",
                 "Applying browser styles to the panel must not grant a script user activation.");

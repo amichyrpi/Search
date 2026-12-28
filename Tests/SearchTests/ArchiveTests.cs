@@ -23,6 +23,33 @@ public sealed class ArchiveTests
     }
 
     [Fact]
+    public void AddingAnOlderCloseKeepsTheArchiveNewestFirst()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var library = new Library();
+        library.ArchiveTab(new Tab { Url = "https://example.test/newer", Title = "Newer" }, now);
+        library.ArchiveTab(new Tab { Url = "https://example.test/older", Title = "Older" }, now.AddMinutes(-1));
+
+        Assert.Equal(["Newer", "Older"], library.ArchivedTabs.Select(item => item.Title));
+        Assert.Equal([now, now.AddMinutes(-1)], library.ArchivedTabs.Select(item => item.Closed));
+        library.ArchiveTab(new Tab { Url = "https://example.test/tied", Title = "Tied" }, now);
+        Assert.Equal(["Tied", "Newer", "Older"], library.ArchivedTabs.Select(item => item.Title));
+    }
+
+    [Fact]
+    public void InsertsKeepAtMostTheNewestArchiveEntries()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var library = new Library();
+        for (var index = 0; index <= Archive.Cap; index++)
+            library.ArchiveTab(new Tab { Url = $"https://example.test/{index}" }, now.AddSeconds(-index));
+        Assert.Equal(Archive.Cap, library.ArchivedTabs.Count);
+        Assert.Equal(now.AddSeconds(1 - Archive.Cap), library.ArchivedTabs[^1].Closed);
+        Assert.True(library.ArchivedTabs.Remove(library.ArchivedTabs[0]));
+        Assert.Equal(now.AddSeconds(-1), library.ArchivedTabs[0].Closed);
+    }
+
+    [Fact]
     public void LoadingSortsTrimsAndLimitsTheList()
     {
         var now = DateTimeOffset.UtcNow;
@@ -49,20 +76,69 @@ public sealed class ArchiveTests
     }
 
     [Fact]
+    public void ListingIncludesTheExactLifetimeBoundaryAndDoesNotMutateStoredRows()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var boundary = new Archived(Guid.NewGuid(), "https://example.test/boundary", "Boundary", now - Archive.Lifetime);
+        var expired = boundary with { Id = Guid.NewGuid(), Url = "https://example.test/expired", Closed = boundary.Closed.AddTicks(-1) };
+        var entries = new[] { boundary, expired };
+
+        Assert.Equal(boundary, Assert.Single(Archive.Listed(entries, "", now)));
+        Assert.Equal(2, entries.Length);
+    }
+
+    [Fact]
+    public void ClearingSinceKeepsOlderRowsAndClearingAllEmptiesOnlyThatLibrary()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var library = new Library();
+        var other = new Library();
+        library.ArchiveTab(new Tab { Url = "https://example.test/older" }, now.AddMinutes(-2));
+        library.ArchiveTab(new Tab { Url = "https://example.test/cutoff" }, now.AddMinutes(-1));
+        library.ArchiveTab(new Tab { Url = "https://example.test/newer" }, now);
+        other.ArchiveTab(new Tab { Url = "https://example.test/other" }, now);
+
+        library.ClearArchive(now.AddMinutes(-1));
+        Assert.Equal("https://example.test/older", Assert.Single(library.ArchivedTabs).Url);
+        Assert.Single(other.ArchivedTabs);
+
+        library.ClearArchive();
+        Assert.Empty(library.ArchivedTabs);
+        Assert.Single(other.ArchivedTabs);
+    }
+
+    [Fact]
     public void ArchivedPagesSurviveRelaunchAndFollowThisProfilesHistoryCutoff()
     {
         var now = DateTimeOffset.UtcNow;
-        var a = new Library();
-        var b = new Library();
-        a.ArchiveTab(new Tab { Url = "https://example.test/older" }, now.AddDays(-1));
-        a.ArchiveTab(new Tab { Url = "https://example.test/recent" }, now);
-        var restored = JsonSerializer.Deserialize<Library>(JsonSerializer.Serialize(a))!;
-        Assert.Empty(b.ArchivedTabs);
-        Assert.Equal(2, restored.ArchivedTabs.Count);
-        restored.ForgetHistorySince(now);
-        Assert.Equal("https://example.test/older", Assert.Single(restored.ArchivedTabs).Url);
-        restored.ForgetHistorySince(null);
-        Assert.Empty(restored.ArchivedTabs);
-        Assert.Equal(2, a.ArchivedTabs.Count);
+        var directory = Directory.CreateTempSubdirectory("search-archive-");
+        try
+        {
+            const string firstKey = "library-first";
+            const string otherKey = "library-other";
+            var store = new Store(directory.FullName);
+            var first = new Library();
+            first.ArchiveTab(new Tab { Url = "https://example.test/older" }, now.AddDays(-1));
+            first.ArchiveTab(new Tab { Url = "https://example.test/recent" }, now);
+            store.Write(firstKey, first);
+
+            var other = new Library();
+            other.ArchiveTab(new Tab { Url = "https://other.example.test/kept" }, now);
+            store.Write(otherKey, other);
+
+            var reopened = new Store(directory.FullName);
+            var restored = reopened.Read(firstKey, () => new Library());
+            Assert.Equal(first.ArchivedTabs, restored.ArchivedTabs);
+            Assert.Equal(now, restored.ArchivedTabs[0].Closed);
+            restored.ForgetHistorySince(now);
+            Assert.Equal("https://example.test/older", Assert.Single(restored.ArchivedTabs).Url);
+
+            restored.ForgetHistorySince(null);
+            reopened.Write(firstKey, restored);
+            var afterClear = new Store(directory.FullName);
+            Assert.Empty(afterClear.Read(firstKey, () => new Library()).ArchivedTabs);
+            Assert.Equal(other.ArchivedTabs, afterClear.Read(otherKey, () => new Library()).ArchivedTabs);
+        }
+        finally { directory.Delete(recursive: true); }
     }
 }

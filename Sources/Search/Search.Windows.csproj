@@ -60,12 +60,12 @@
     <Compile Include="../DevToolsFull/DeveloperCoverage.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperIssues.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperApplication.Windows.cs" />
-    <Compile Include="../DevToolsFull/DeveloperDebugger.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperDebugger.Windows.cs;../DevToolsFull/DeveloperConsolePresentation.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesTabs.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperCommandMenu.Windows.cs;../DevToolsFull/DeveloperScreenshots.Windows.cs" />
-    <Compile Include="../DevToolsFull/DeveloperShortcutBindings.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperShortcutBindings.Windows.cs;../DevToolsFull/DeveloperPreferences.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesCopies.Windows.cs" />
-    <Compile Include="../DevToolsFull/DeveloperPerformanceCapture.Windows.cs;../DevToolsFull/DeveloperPerformanceView.Windows.cs;../DevToolsFull/DeveloperPerformanceChart.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperPerformanceCapture.Windows.cs;../DevToolsFull/DeveloperPerformanceView.Windows.cs;../DevToolsFull/DeveloperPerformanceSidebar.Windows.cs;../DevToolsFull/DeveloperPerformanceChart.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperNetworkPayload.Windows.cs" />
     <Compile Include="SettingsIndex.cs;SettingsIndex.generated.cs;Profiles.cs" />
     <Compile Include="Twins.Windows.cs;LivePages.cs;Proxy.Windows.cs;ExtensionSiteAccess.Windows.cs;SearchRequests.Windows.cs" />

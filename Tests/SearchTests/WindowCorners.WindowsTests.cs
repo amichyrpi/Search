@@ -111,6 +111,56 @@ internal static partial class SmokeTest
                 await Idle(window, token);
             }
 
+            Point[] CaptionPlacements(bool vertical)
+            {
+                var group = VisualChildren(window).OfType<CaptionButtons>().Single(item => item.IsVisible);
+                Check(group.Orientation == (vertical ? Orientation.Vertical : Orientation.Horizontal),
+                    $"Caption controls use the expected {(vertical ? "rail" : "top-bar")} layout.");
+                return group.Children.OfType<CaptionButton>()
+                    .Select(button => button.TranslatePoint(new Point(button.ActualWidth / 2, button.ActualHeight / 2), window))
+                    .ToArray();
+            }
+
+            void CheckCaptionHits(string layout, bool vertical)
+            {
+                var buttons = VisualChildren(window).OfType<CaptionButton>().Where(button => button.IsVisible).ToArray();
+                Check(buttons.Length == 3 && buttons[1].Action ==
+                    (window.WindowState == WindowState.Maximized ? CaptionAction.Restore : CaptionAction.Maximize),
+                    $"{layout} exposes the correct maximize or restore control.");
+                foreach (var target in buttons)
+                {
+                    var center = target.PointToScreen(new Point(target.ActualWidth / 2, target.ActualHeight / 2));
+                    var point = (nint)((uint)(ushort)(short)center.X | (uint)(ushort)(short)center.Y << 16);
+                    Check(SendMessage(handle, 0x0084, 0, point) == target.NativeHit,
+                        $"Native hit testing returns {target.Action} at its {layout} position while " +
+                        $"{(window.WindowState == WindowState.Maximized ? "maximized" : "normal")}.");
+                }
+                _ = CaptionPlacements(vertical);
+            }
+
+            async Task ExerciseCaptionLayout(string layout, TabLayout tabLayout, SidebarState sidebar, bool vertical)
+            {
+                p.Layout = tabLayout;
+                p.Sidebar = sidebar;
+                window.RefreshPreferences();
+                await Idle(window, token);
+                window.WindowState = WindowState.Normal;
+                await Idle(window, token);
+                CheckCaptionHits(layout, vertical);
+                var beforeMaximize = CaptionPlacements(vertical);
+
+                window.WindowState = WindowState.Maximized;
+                await Idle(window, token);
+                CheckCaptionHits(layout, vertical);
+                window.WindowState = WindowState.Normal;
+                await Idle(window, token);
+                CheckCaptionHits(layout, vertical);
+                var afterRestore = CaptionPlacements(vertical);
+                Check(beforeMaximize.Length == afterRestore.Length && beforeMaximize.Zip(afterRestore)
+                    .All(pair => (pair.First - pair.Second).Length < .6),
+                    $"Restoring retains the custom {layout} caption placement.");
+            }
+
             CheckFrame(rounded: true);
             p.Sidebar = SidebarState.Hidden;
             window.RefreshPreferences();
@@ -123,6 +173,14 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(!window.HasSquareCorners, "Unfolding the column restores the original corner preference.");
             CheckFrame(rounded: true);
+
+            await ExerciseCaptionLayout("full sidebar", TabLayout.Sidebar, SidebarState.Full, vertical: false);
+            await ExerciseCaptionLayout("icon rail", TabLayout.Sidebar, SidebarState.Icons, vertical: true);
+            await ExerciseCaptionLayout("across-top", TabLayout.AcrossTop, SidebarState.Full, vertical: false);
+            p.Layout = TabLayout.Sidebar;
+            p.Sidebar = SidebarState.Full;
+            window.RefreshPreferences();
+            await Idle(window, token);
 
             glassAvailable = window.GlassActive;
             await ClickCaption("Maximize", releaseInside: false);

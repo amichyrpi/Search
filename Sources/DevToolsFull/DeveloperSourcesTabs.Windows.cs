@@ -79,6 +79,7 @@ internal sealed partial class InspectorView
         AutomationProperties.SetAutomationId(foldPreview, "WebInspectorFoldSource");
         foldPreview.Checked += (_, _) => RenderQuickSource();
         foldPreview.Unchecked += (_, _) => RenderQuickSource();
+        foldPreview.Click += (_, _) => ChangeQuickSourceFold(foldPreview.IsChecked == true);
         bar.Children.Add(foldPreview);
         quickSourceName.TextTrimming = TextTrimming.CharacterEllipsis;
         quickSourceName.Margin = new Thickness(6, 3, 0, 0);
@@ -88,6 +89,12 @@ internal sealed partial class InspectorView
         quickSourcePane.Children.Add(quickSourceText);
         shell.SizeChanged += (_, _) => quickSourcePane.Height = Math.Min(240, shell.ActualHeight * 0.35);
         sourceText.TextChanged += (_, _) => RenderQuickSource();
+    }
+
+    private void ChangeQuickSourceFold(bool value)
+    {
+        foldPreview.IsChecked = value;
+        Target.RememberInspectorPresentation(prefs => prefs.InspectorFoldQuickSource = value);
     }
 
     private void ToggleQuickSource()
@@ -333,12 +340,7 @@ internal sealed partial class InspectorView
     private async Task OpenAtLocation(SourceFile file, int? line, int? column)
     {
         var revision = ++quickRevision;
-        if (selectedSource != file || sourceText.Text.Length == 0)
-        {
-            var loading = OpenSource(file);
-            SelectSourceItem(file);
-            await loading;
-        }
+        if (selectedSource != file || sourceText.Text.Length == 0) await OpenSource(file);
         if (dead || revision != quickRevision || selectedSource != file || line == null) return;
         var offset = DeveloperSourcesQuickOpen.Offset(formattedSource?.Original ?? sourceText.Text, line.Value, column ?? 1);
         sourceText.UpdateLayout();
@@ -415,7 +417,8 @@ internal sealed partial class InspectorView
         foreach (var tab in openFiles.ToArray())
         {
             if (sourceItems.ContainsKey(tab.File)) continue;
-            if (sourceFiles.FirstOrDefault(file => file.Url == tab.File.Url && file.FrameId == tab.File.FrameId) is { } updated)
+            if (tab.File.ScriptId is null &&
+                sourceFiles.FirstOrDefault(file => file.Url == tab.File.Url && file.FrameId == tab.File.FrameId) is { } updated)
                 tab.File = updated;
             else openFiles.Remove(tab);
         }
@@ -426,7 +429,8 @@ internal sealed partial class InspectorView
     private void ActivateSourceTab(SourceFile file)
     {
         RememberSourcePosition();
-        currentFile = openFiles.Find(tab => tab.File.Url == file.Url);
+        currentFile = openFiles.Find(tab => file.ScriptId is null && tab.File.ScriptId is null
+            ? tab.File.Url == file.Url : tab.File == file);
         if (currentFile is null) openFiles.Add(currentFile = new OpenFile(file));
         currentFile.File = file;
         formattedSource = null;

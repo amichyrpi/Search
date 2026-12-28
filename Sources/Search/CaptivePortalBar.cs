@@ -19,7 +19,7 @@ internal sealed class CaptivePortalBar : CapsuleBorder
         Design.Use(this, BackgroundProperty, "Ground");
         Design.Use(this, BorderBrushProperty, "Hairline");
 
-        var glyph = Design.Icon("\uE701", size: 11);
+        var glyph = Symbols.Draw("\uE701", size: 11);
         glyph.Margin = new Thickness(0, 0, 12, 0);
         var message = Design.Text("Wi-Fi sign-in required", size: 12.5);
         message.Margin = new Thickness(0, 0, 12, 0);

@@ -165,9 +165,11 @@ internal sealed partial class InspectorView
                 CancelAnnotation();
                 performanceList.Focus();
                 return true;
-            case (Key.Escape, ModifierKeys.None) when performanceQuery.IsKeyboardFocusWithin:
-                performanceQuery.Clear();
-                performanceList.Focus();
+            case (Key.Enter, ModifierKeys.None or ModifierKeys.Shift) when performanceQuery.IsKeyboardFocusWithin:
+                FindPerformance(modifiers == ModifierKeys.Shift ? InspectorFind.Previous : InspectorFind.Next);
+                return true;
+            case (Key.Escape, ModifierKeys.None) when tool == InspectorTool.Performance && performanceFindBar.IsVisible:
+                ClosePerformanceFind();
                 return true;
             case (Key.Escape, ModifierKeys.None) when tool == InspectorTool.Sources && EditingCopy && !DrawerOpen:
                 HideCopies(); FocusSources(); return true;
@@ -186,7 +188,7 @@ internal sealed partial class InspectorView
         }
         var action = Bindings.Resolve(Gesture(key, modifiers), KeyPanel, out var removed);
         if (action.HasValue) return DispatchShortcut(action.Value);
-        if (removed) return true;
+        if (removed || TryNumberedInspectorPanel(key, modifiers)) return true;
         if (drawer.IsKeyboardFocusWithin || snippetEditor.IsKeyboardFocusWithin || copyPane.IsKeyboardFocusWithin || quickBox.IsVisible) return false;
         if (SearchingDrawer && tool == InspectorTool.Sources && key == Key.F && modifiers == ModifierKeys.Control)
             ShowDrawer(null, focus: false);
@@ -205,6 +207,8 @@ internal sealed partial class InspectorView
         }
         yield return Row("Toggle drawer", "Drawer", () => ShowDrawer(DrawerOpen ? null : drawerSearch), Shortcut(DeveloperShortcutAction.ToggleDrawer));
         yield return Row("Show Shortcuts", "Settings", OpenShortcutSettings, Shortcut(DeveloperShortcutAction.Settings));
+        yield return Row((NumberKeysSwitchPanels ? "Disable " : "Enable ") + NumberKeysLabel, "Global",
+            () => SetPanelNumberKeys(!NumberKeysSwitchPanels));
         yield return Row("Show Search", "Drawer", () => ShowDrawer(true));
         yield return Row("Select an element in the page to inspect it", "Elements", () =>
         {

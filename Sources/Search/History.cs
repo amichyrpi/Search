@@ -393,15 +393,18 @@ public sealed partial class Library
         }
     }
 
-    public void Retitle(string url, string title)
+    // A first title needs its own save. Later title-only changes are saved with the next visit or exit.
+    public bool Retitle(string url, string title)
     {
-        if (string.IsNullOrEmpty(title)) return;
+        if (string.IsNullOrEmpty(title)) return false;
         if (title == url && PlacesHistory.Kept(url) is { } page) title = page.AbsoluteUri;
         var key = PlacesHistory.Identity(url);
         var index = History.FindIndex(item => item.Key == key);
-        if (index < 0 || History[index].Title == title) return;
+        if (index < 0 || History[index].Title == title) return false;
+        var firstTitle = string.IsNullOrEmpty(History[index].Title);
         History[index] = History[index] with { Title = title };
         PublishHistory();
+        return firstTitle;
     }
 
     public void LoadHistory() => MergeHistory(History, loading: true);

@@ -213,8 +213,9 @@ internal static partial class SmokeTest
             Check(Contains(app.VisitLibrary(shared), sharedPage) && Contains(app.VisitLibrary(alsoShared), sharedPage) &&
                 !Contains(app.VisitLibrary(apart), sharedPage), "The two signed-in spaces share one set of visits.");
             window.ChangeSpace(apart);
-            await Open(independentPage);
-            await Open(privatePage, isPrivate: true);
+            var independent = await Open(independentPage);
+            independent.Name = "Independent closed page";
+            var privateTab = await Open(privatePage, isPrivate: true);
             Check(Contains(app.VisitLibrary(apart), independentPage) && !Contains(app.VisitLibrary(shared), independentPage) &&
                 !Contains(app.VisitLibrary(apart), privatePage) && !Contains(app.VisitLibrary(shared), privatePage),
                 "Only the independent space records its visit and private browsing records no visit.");
@@ -242,7 +243,11 @@ internal static partial class SmokeTest
             app.RecentlyClosedWindows.Remember(new WindowSession
             {
                 Spaces = [new Workspace { Profile = profile, Tabs = [new Tab { Url = sharedPage }] }]
-            }, profile, now);
+            }, profile, now.AddMinutes(-1));
+            window.PageAskedToClose(window.GetPage(privateTab));
+            window.PageAskedToClose(window.GetPage(independent));
+            Check(!apart.Tabs.Contains(independent),
+                "The independent space has a closed tab before its history is cleared.");
             window.ShowClearHistory();
             await Idle(window, token);
             var scope = VisualChildren(window).OfType<ComboBox>().Single(box =>
@@ -255,6 +260,13 @@ internal static partial class SmokeTest
             Check(!app.VisitLibrary(apart).History.Any() && Contains(library, sharedPage) &&
                 library.ArchivedTabs.SequenceEqual([archived]) && app.RecentlyClosedWindows.All(profile).Count() == 1,
                 "Clearing the independent space keeps the shared history and profile-level Archive and Recently Closed.");
+            VisualChildren(window).OfType<Expander>().Single(item => item.IsVisible &&
+                AutomationProperties.GetName(item) == "Recently Closed").IsExpanded = true;
+            await Idle(window, token);
+            Invoke(window, "Reopen Independent closed page");
+            await Idle(window, token);
+            Check(apart.Tabs.Contains(independent),
+                "Clearing a space's visits keeps its closed tab available in Recently Closed.");
 
             app.VisitLibrary(apart).ImportHistory([new Visit("Independent again", independentPage, now)]);
             window.ShowClearHistory();
@@ -281,11 +293,12 @@ internal static partial class SmokeTest
             (prefs.SaveHistory, prefs.UsesSpaces, prefs.MirrorsTabs, prefs.PrivateTabsInSeparateWindow) = saved;
         }
 
-        async Task Open(string url, bool isPrivate = false)
+        async Task<Tab> Open(string url, bool isPrivate = false)
         {
-            var page = window.GetPage(window.OpenTab(url, isPrivate: isPrivate));
-            await WaitFor(page, new Uri(url).AbsolutePath, token);
+            var tab = window.OpenTab(url, isPrivate: isPrivate);
+            await WaitFor(window.GetPage(tab), new Uri(url).AbsolutePath, token);
             await Idle(window, token);
+            return tab;
         }
 
         static bool Contains(Library library, string url) => library.History.Any(visit => visit.Url == url);

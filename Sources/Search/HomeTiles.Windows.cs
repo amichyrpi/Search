@@ -237,12 +237,12 @@ internal sealed partial class BrowserWindow
         var intrinsicWidth = Math.Ceiling(measure.WidthIncludingTrailingWhitespace);
         label.Width = add ? intrinsicWidth : Math.Min(intrinsicWidth + 1, HomeTiles.LabelWidth);
 
-        TextBlock? mark = null;
+        FrameworkElement? mark = null;
         if (add)
         {
-            mark = Design.Icon("\uE710", "Muted", 10);
+            mark = Symbols.Draw("\uE710", "Muted", 10);
             mark.Width = 10;
-            mark.TextAlignment = TextAlignment.Center;
+            if (mark is TextBlock text) text.TextAlignment = TextAlignment.Center;
             strip.Children.Add(mark);
         }
         else if (icon != null)
@@ -257,13 +257,14 @@ internal sealed partial class BrowserWindow
         }
         else
         {
-            mark = Design.Text(HomeTiles.Letter(name), "Muted", 9);
-            mark.HorizontalAlignment = HorizontalAlignment.Center;
-            mark.FontWeight = FontWeights.SemiBold;
+            var letter = Design.Text(HomeTiles.Letter(name), "Muted", 9);
+            letter.HorizontalAlignment = HorizontalAlignment.Center;
+            letter.FontWeight = FontWeights.SemiBold;
+            mark = letter;
             strip.Children.Add(new Border
             {
                 Width = HomeTiles.IconSize, Height = HomeTiles.IconSize, CornerRadius = new CornerRadius(3.5),
-                VerticalAlignment = VerticalAlignment.Center, Child = mark,
+                VerticalAlignment = VerticalAlignment.Center, Child = letter,
                 Background = highContrast ? Brushes.Transparent : HomeSiteBrush("Ink", .05)
             });
         }
@@ -287,7 +288,8 @@ internal sealed partial class BrowserWindow
             var lit = hoverArea.IsMouseOver || button.IsKeyboardFocused;
             wash.Background = lit ? litFill : quietFill;
             label.Foreground = lit ? litText : quietText;
-            if (mark != null) mark.Foreground = lit ? litText : muted;
+            if (mark is TextBlock text) text.Foreground = lit ? litText : muted;
+            else if (mark != null) mark.SetValue(System.Windows.Documents.TextElement.ForegroundProperty, lit ? litText : muted);
         }
         hoverArea.MouseEnter += (_, _) => Paint();
         hoverArea.MouseLeave += (_, _) => Paint();
@@ -396,8 +398,7 @@ internal sealed partial class BrowserWindow
                 if (index > 0) actions.Add(("Move earlier", () => Move(index - 1)));
                 if (index + 1 < tiles.Count) actions.Add(("Move later", () => Move(index + 1)));
                 actions.Add(("Remove", Remove));
-                var x = Design.Icon("\uE711", "Muted", 7);
-                x.FontWeight = FontWeights.Bold;
+                var x = Symbols.Draw("\uE711", "Muted", 7);
                 var close = Design.Button(x, "Remove " + name, Remove, "Ground");
                 close.MinHeight = close.Width = close.Height = 15;
                 close.Focusable = false;

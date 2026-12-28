@@ -1,16 +1,16 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using System.Windows.Threading;
 
 namespace Search.Windows;
 
 internal sealed partial class TabPage
 {
-    private DispatcherTimer? wheelTimer;
+    private bool wheelRendering;
     private WheelGlide.Spring? wheelMotion;
     private Point wheelLocation;
     private long wheelTimestamp;
+    private TimeSpan? lastWheelFrame;
     private bool wheelSending;
     private bool wheelShift;
 
@@ -29,28 +29,30 @@ internal sealed partial class TabPage
         wheelLocation = new(point.X / control.ZoomFactor, point.Y / control.ZoomFactor);
         wheelShift = shift;
         (wheelMotion ??= new()).Add(travel);
-        if (wheelTimer == null)
+        if (!wheelRendering)
         {
-            wheelTimer = new DispatcherTimer(DispatcherPriority.Input, control.Dispatcher)
-            {
-                Interval = TimeSpan.FromSeconds(1.0 / 120)
-            };
-            wheelTimer.Tick += SendWheelFrame;
+            wheelRendering = true;
+            CompositionTarget.Rendering += SendWheelFrame;
         }
-        wheelTimer.Start();
         return true;
     }
 
     private void StopWheelGlide()
     {
-        wheelTimer?.Stop();
+        if (wheelRendering)
+        {
+            CompositionTarget.Rendering -= SendWheelFrame;
+            wheelRendering = false;
+        }
         wheelMotion = null;
         wheelTimestamp = 0;
+        lastWheelFrame = null;
     }
 
     private async void SendWheelFrame(object? sender, EventArgs args)
     {
-        if (wheelSending) return;
+        if (wheelSending || args is not RenderingEventArgs tick || lastWheelFrame == tick.RenderingTime) return;
+        lastWheelFrame = tick.RenderingTime;
         if (wheelMotion is not { } motion || Core is not { IsSuspended: false } core || !visible || !app.Prefs.WheelGlides)
         {
             StopWheelGlide();

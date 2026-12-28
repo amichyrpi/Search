@@ -281,7 +281,7 @@ internal sealed class DownloadDial : Grid
         StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
         Opacity = .75
     };
-    private readonly TextBlock tick = Design.Icon("\uE73E", "Ink", 10);
+    private readonly FrameworkElement tick = Symbols.Draw("\uE73E", "Ink", 10);
     private readonly Ellipse track = new() { Width = 12, Height = 12, StrokeThickness = 1.5, Opacity = .3 };
     private readonly System.Windows.Shapes.Path arc = new()
     {
@@ -304,7 +304,6 @@ internal sealed class DownloadDial : Grid
         Design.Use(track, Shape.StrokeProperty, "Muted");
         Design.Use(arc, Shape.StrokeProperty, "Ink");
         tick.Opacity = 0;
-        tick.FontWeight = FontWeights.Bold;
         restHover.Opacity = .7;
         Children.Add(rest);
         Children.Add(restHover);

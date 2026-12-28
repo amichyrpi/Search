@@ -28,6 +28,13 @@ internal sealed partial class TabPage
         app.Dirty();
     }
 
+    internal void RememberInspectorToolOrder(IEnumerable<InspectorTool> order)
+    {
+        if (Tab.Private) return;
+        app.Prefs.InspectorToolOrder = order.Select(tool => tool.ToString()).ToArray();
+        app.Dirty();
+    }
+
     internal string[] InspectorWatches => DeveloperDebugger.LoadWatches(app.Prefs, Tab.Private);
     internal bool GroupSourcesByAuthored
     {
@@ -38,6 +45,18 @@ internal sealed partial class TabPage
             app.Prefs.GroupSourcesByAuthored = value;
             app.Dirty();
         }
+    }
+
+    internal bool JavaScriptSourceMaps => app.Prefs.DeveloperJavaScriptSourceMaps;
+    internal bool CSSSourceMaps => app.Prefs.DeveloperCSSSourceMaps;
+
+    internal void RememberInspectorSourceMaps(bool javascript, bool enabled)
+    {
+        if (Tab.Private) return;
+        if (javascript) app.Prefs.DeveloperJavaScriptSourceMaps = enabled;
+        else app.Prefs.DeveloperCSSSourceMaps = enabled;
+        app.Dirty();
+        app.RefreshWebInspectors();
     }
 
     internal void RememberInspectorWatches(IEnumerable<string> expressions)
@@ -166,7 +185,7 @@ internal static class InspectorProtocol
 internal sealed record InspectorNode(int BackendId, int ChildCount, string Title, IReadOnlyList<InspectorNode> Children,
     bool UnknownRole = false)
 {
-    internal static InspectorNode Read(JsonElement node)
+    internal static InspectorNode Read(JsonElement node, bool showUserAgentShadow)
     {
         var title = node.GetProperty("nodeName").GetString() ?? "";
         var value = node.GetProperty("nodeValue").GetString() ?? "";
@@ -192,9 +211,13 @@ internal sealed record InspectorNode(int BackendId, int ChildCount, string Title
         if (node.TryGetProperty("shadowRoots", out var roots) &&
             (node.TryGetProperty("children", out _) || !node.TryGetProperty("childNodeCount", out var length) || length.GetInt32() == 0))
             foreach (var root in roots.EnumerateArray())
-                if (root.GetProperty("shadowRootType").GetString() == "open") children.Add(Read(root));
+            {
+                var type = root.GetProperty("shadowRootType").GetString();
+                if (type == "open" || showUserAgentShadow && type == "user-agent")
+                    children.Add(Read(root, showUserAgentShadow));
+            }
         if (node.TryGetProperty("children", out var descendants))
-            children.AddRange(descendants.EnumerateArray().Take(250).Select(Read));
+            children.AddRange(descendants.EnumerateArray().Take(250).Select(child => Read(child, showUserAgentShadow)));
         return new(node.GetProperty("backendNodeId").GetInt32(),
             node.TryGetProperty("childNodeCount", out var count) ? count.GetInt32() : children.Count,
             title, children, unknownRole);
@@ -238,14 +261,18 @@ internal sealed partial class InspectorView
         {
             var type = message.GetProperty("type").GetString();
             if (type == "clear") { messages.Clear(); return; }
-            var arguments = message.GetProperty("args").EnumerateArray().Select(DeveloperConsoleObjects.Describe);
-            AddMessage($"[{type}] {string.Join(" ", arguments)}");
+            var args = message.GetProperty("args");
+            var arguments = args.EnumerateArray().Select(DeveloperConsoleObjects.Describe);
+            AddMessage($"[{type}] {string.Join(" ", arguments)}", stamp: ConsoleTimestamp(message),
+                repeatScope: ConsoleRepeatScope(type, message, args));
         });
         Subscribe("Runtime.exceptionThrown", message =>
             AddMessage("Error: " + DeveloperConsoleObjects.ExceptionText(message.GetProperty("exceptionDetails"))));
+        Subscribe("Log.entryAdded", ReadBrowserLog);
         foreach (var name in DeveloperNetworkLog.Events)
             Subscribe(name, message =>
             {
+                ReadConsoleRequest(name, message);
                 performanceCapture?.OnNetworkEvent(name, message);
                 if (recordNetwork && networkLog.Apply(name, message)) RefreshNetworkSoon();
             });
@@ -269,7 +296,7 @@ internal sealed partial class InspectorView
             if (!message.TryGetProperty("frame", out var frame) || frame.TryGetProperty("parentId", out _) ||
                 !frame.TryGetProperty("loaderId", out var id) || id.GetString() is not { Length: > 0 } loader) return;
             // The new document request can arrive before this commit event.
-            networkLog.KeepDocument(loader);
+            if (!preserveNetwork) networkLog.KeepDocument(loader);
             ResetNetworkRange();
             RenderNetwork();
         });
@@ -283,6 +310,7 @@ internal sealed partial class InspectorView
         Subscribe("Overlay.inspectModeCanceled", _ => CancelPick());
         StartSources();
         _ = EnableConsole();
+        _ = EnableBrowserLog(core);
         _ = EnableNetwork(core);
         _ = EnableNavigationEvents(core);
         _ = RefreshElements();
@@ -313,7 +341,12 @@ internal sealed partial class InspectorView
     private async Task EnableConsole()
     {
         if (inspectedCore is not { } core) return;
-        try { await InspectorProtocol.Call(core, "Runtime.enable"); }
+        try
+        {
+            await InspectorProtocol.Call(core, "Runtime.enable");
+            if (inspectorOwner.Prefs.InspectorCustomFormatters)
+                await ChangeCustomFormatters(true, remember: false);
+        }
         catch (Exception error) when (InspectorProtocol.Unavailable(error))
         {
             if (!dead) AddMessage("Console messages are unavailable for this page.");
@@ -339,11 +372,14 @@ internal sealed partial class InspectorView
 
     internal void CloseProtocol()
     {
+        ClearDOMHover();
+        CancelConsolePreview();
         StopOverrides();
         CloseDiagnostics();
         ClosePerformance();
         CancelPick();
         CloseDebugger();
+        ReleaseNetworkCache();
         dead = true;
         areaCapture?.Cancel();
         screenshotStop.Cancel();
@@ -364,6 +400,7 @@ internal sealed partial class InspectorView
 
     internal void ResetDocument()
     {
+        ClearDOMHover();
         CancelPick();
         ClearIssues();
         workerStarts.Clear();
@@ -374,6 +411,8 @@ internal sealed partial class InspectorView
         detailsRevision++;
         ResetElementDetails();
         if (!preserveConsole) messages.Clear();
+        consoleRequests.Clear();
+        CancelConsolePreview();
         prompt.Clear();
         historyCursor.Reset();
     }
@@ -385,9 +424,10 @@ internal sealed partial class InspectorView
         var revision = ++elementsRevision;
         try
         {
-            var result = await InspectorProtocol.Call(core, "DOM.getDocument", new { depth = 1 });
+            var result = await InspectorProtocol.Call(core, "DOM.getDocument", new { depth = 1, pierce = showUserAgentShadow });
             if (!CurrentDocument(document) || revision != elementsRevision) return;
-            var root = InspectorNode.Read(result.GetProperty("root"));
+            var root = InspectorNode.Read(result.GetProperty("root"), showUserAgentShadow);
+            ClearDOMHover();
             if (revealed is not null) elements.Items.Remove(revealed);
             var selected = revealed;
             detailsRevision++;
@@ -410,16 +450,17 @@ internal sealed partial class InspectorView
         }
     }
 
-    private TreeViewItem ElementItem(InspectorNode node, long document)
+    private DOMTreeItem ElementItem(InspectorNode node, long document, int depth = 0)
     {
-        var item = new TreeViewItem { Header = node.Title, Tag = node };
+        var item = new DOMTreeItem(depth) { Header = node.Title, Tag = node };
+        if (wrapDOMLines) item.HeaderTemplate = wrappedDOMLine;
         if (node.UnknownRole)
         {
             item.Header = node.Title + "  ⚠ role";
             item.ToolTip = "The role attribute names no recognized ARIA role.";
         }
         Design.Use(item, Control.ForegroundProperty, "Ink");
-        foreach (var child in node.Children) item.Items.Add(ElementItem(child, document));
+        foreach (var child in node.Children) item.Items.Add(ElementItem(child, document, depth + 1));
         if (node.Children.Count <= 0 && node.ChildCount > 0)
         {
             item.Items.Add(new TreeViewItem { IsEnabled = false, Header = "Loading…" });
@@ -432,7 +473,7 @@ internal sealed partial class InspectorView
         return item;
     }
 
-    private async Task LoadChildren(TreeViewItem item, InspectorNode node, long document)
+    private async Task LoadChildren(DOMTreeItem item, InspectorNode node, long document)
     {
         if (!CurrentDocument(document) || inspectedCore is not { } core ||
             item.Items.Count != 1 || item.Items[0] is not TreeViewItem { IsEnabled: false } placeholder) return;
@@ -441,8 +482,8 @@ internal sealed partial class InspectorView
         {
             var result = await InspectorProtocol.Call(core, "DOM.describeNode", new { backendNodeId = node.BackendId, depth = 1, pierce = true });
             if (!CurrentDocument(document)) return;
-            var inspected = InspectorNode.Read(result.GetProperty("node"));
-            foreach (var child in inspected.Children) item.Items.Add(ElementItem(child, document));
+            var inspected = InspectorNode.Read(result.GetProperty("node"), showUserAgentShadow);
+            foreach (var child in inspected.Children) item.Items.Add(ElementItem(child, document, item.Depth + 1));
             _ = AddAdoptedSheets(item, inspected, document);
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error))
@@ -485,7 +526,7 @@ internal sealed partial class InspectorView
             var response = await InspectorProtocol.Call(core, "DOM.describeNode", new { backendNodeId, depth = 2, pierce = true });
             if (!CurrentDocument(document) || !Target.CanUseInspector || revision != revealRevision) return;
             if (revealed is not null) elements.Items.Remove(revealed);
-            revealed = ElementItem(InspectorNode.Read(response.GetProperty("node")), document);
+            revealed = ElementItem(InspectorNode.Read(response.GetProperty("node"), showUserAgentShadow), document);
             elements.Items.Insert(0, revealed);
             revealed.IsSelected = true;
             revealed.BringIntoView();
@@ -506,6 +547,7 @@ internal sealed partial class InspectorView
         }
         if (dead || !Target.CanUseInspector || inspectedCore is not { } core) return Task.CompletedTask;
         Target.FocusPage();
+        ClearDOMHover();
         SetPicker(true);
         return pickerOperation ??= SyncPicker(core);
     }
@@ -539,6 +581,7 @@ internal sealed partial class InspectorView
                 {
                     await InspectorProtocol.Call(core, "DOM.enable");
                     await InspectorProtocol.Call(core, "Overlay.enable");
+                    hoverOverlayEnabledCore = core;
                     if (!wantsPicker || !Target.CanUseInspector)
                     {
                         SetPicker(false);
@@ -549,14 +592,19 @@ internal sealed partial class InspectorView
                         mode = "searchForNode",
                         highlightConfig = new
                         {
-                            showInfo = true,
+                            showInfo = detailedInspectTooltip,
+                            showRulers = showRulersOnHover,
                             contentColor = new { r = 66, g = 133, b = 244, a = .28 },
                             paddingColor = new { r = 52, g = 168, b = 83, a = .24 },
                             borderColor = new { r = 251, g = 188, b = 5, a = .52 }
                         }
                     });
                 }
-                else await InspectorProtocol.Call(core, "Overlay.disable");
+                else
+                {
+                    await InspectorProtocol.Call(core, "Overlay.disable");
+                    hoverOverlayEnabledCore = null;
+                }
                 overlayPicking = enable;
             }
         }
@@ -565,6 +613,7 @@ internal sealed partial class InspectorView
             var starting = wantsPicker;
             SetPicker(false);
             overlayPicking = false;
+            hoverOverlayEnabledCore = null;
             if (starting && !dead && Target.CanUseInspector) details.Text = "Element picking is unavailable for this page.";
         }
         finally { pickerOperation = null; }
@@ -589,7 +638,7 @@ internal sealed partial class InspectorView
             }
             var result = await InspectorProtocol.Call(core, "Runtime.evaluate", new
             {
-                expression, objectGroup, awaitPromise = true, userGesture = false, returnByValue = false,
+                expression, objectGroup, awaitPromise = true, userGesture = consoleUserActivation, returnByValue = false,
                 generatePreview = true, replMode = true
             });
             if (!CurrentDocument(document)) return;

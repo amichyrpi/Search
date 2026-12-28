@@ -81,9 +81,12 @@ internal static partial class SmokeTest
             "Manual proxy mode excludes competing extensions.");
         var fixedEnvironment = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(root, "fixed"),
             options: options).WaitAsync(token);
+        var directEnvironment = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(root, "direct"),
+            options: ProxyWindows.BrowserOptions(new(), flags)).WaitAsync(token);
         var target = origin.Address.TrimEnd('/');
         await CheckRoute(fixedEnvironment, profile, target, "/manual", throughProxy: true);
-        await CheckRoute(fixedEnvironment, privateProfile, target, "/manual-private", throughProxy: true, inPrivate: true);
+        await CheckRoute(directEnvironment, profile, target, "/regular-direct", throughProxy: false);
+        await CheckRoute(fixedEnvironment, privateProfile, target, "/private-proxy", throughProxy: true, inPrivate: true);
         using var client = new HttpClient(new HttpClientHandler { Proxy = managed });
         Check(await client.GetStringAsync(target + "/managed", token) == "proxy" &&
             ReferenceEquals(HttpClient.DefaultProxy, managedDefault),

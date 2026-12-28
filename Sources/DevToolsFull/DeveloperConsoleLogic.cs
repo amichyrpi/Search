@@ -13,5 +13,9 @@ public sealed class DeveloperConsoleHistory
         entries.Add(entry);
     }
 
+    internal string? Complete(string prefix) => prefix.Length == 0 || prefix.Contains('\n') ? null :
+        entries.LastOrDefault(entry => entry.Length > prefix.Length &&
+            entry.StartsWith(prefix, StringComparison.Ordinal) && !entry.Contains('\n'));
+
     internal string[] Snapshot() => entries.ToArray();
 }

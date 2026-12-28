@@ -42,7 +42,9 @@ jobs:
           python scripts/windows_curtain.py --check
           python scripts/windows_parity.py --check
       - name: Build and test Search
-        run: ./Tests/test-windows.ps1
+        run: |
+          $env:SEARCH_TEST_TLS_NODE = (Get-Command node -CommandType Application).Source
+          ./Tests/test-windows.ps1
       - name: Build the universal Windows installer
         id: package
         run: |

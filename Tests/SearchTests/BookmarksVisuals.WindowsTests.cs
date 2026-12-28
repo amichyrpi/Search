@@ -162,6 +162,14 @@ internal static partial class SmokeTest
                 "Folder Open All appends direct links in order and leaves the selected tab in front.");
 
             bar = Named("Bookmarks bar");
+            var folderMiddle = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Middle) { RoutedEvent = Mouse.MouseDownEvent };
+            PlainInput(() => ButtonIn(bar, "Reading").RaiseEvent(folderMiddle));
+            await Layout();
+            Check(folderMiddle.Handled && window.Active == active &&
+                space.Tabs.Skip(3).Select(tab => tab.Url).SequenceEqual(new[] { story.Url, origin + "/bookmark-review" }),
+                "Middle-clicking a folder opens its direct bookmarks behind the selected tab, in order.");
+
+            bar = Named("Bookmarks bar");
             var middle = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Middle) { RoutedEvent = Mouse.MouseDownEvent };
             PlainInput(() => ButtonIn(bar, titled.Label).RaiseEvent(middle));
             await Layout();

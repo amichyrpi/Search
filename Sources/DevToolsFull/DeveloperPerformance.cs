@@ -13,12 +13,34 @@ public sealed partial class Preferences
 
     [System.Text.Json.Serialization.JsonPropertyName("developerTools.performance.dimThirdParties")]
     public bool InspectorDimThirdParties { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.performance.sidebar")]
+    public bool InspectorPerformanceSidebar { get; set; } = true;
+
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.performance.flameChartNavigation")]
+    public string InspectorFlameChartNavigation { get; set; } = "modern";
+}
+
+internal static class DeveloperFlameChartNavigation
+{
+    internal static (double Zoom, double Pan, double Scroll) Move(bool classic, double across, double up,
+        bool control, bool shift)
+    {
+        if (control) return (up, 0, 0);
+        return (classic, shift) switch
+        {
+            (false, true) when across == 0 => (0, up, 0),
+            (false, _) => (0, across, up),
+            (true, true) => (0, 0, up == 0 ? across : up),
+            _ => (up, across, 0)
+        };
+    }
 }
 
 public sealed record DeveloperPerformanceEvent(string Type, string Title, double Start, double Duration,
     string Detail = "", int Depth = 0, double? HeapBytes = null)
 {
     public DeveloperSourceLocation? Source { get; init; }
+    internal IReadOnlyDictionary<string, string>? FindFields { get; init; }
     public double End => Start + Duration;
     public string Category => Type switch
     {
@@ -41,7 +63,8 @@ public sealed record DeveloperPerformanceEvent(string Type, string Title, double
 
 public static class DeveloperPerformanceFind
 {
-    public static IEnumerable<int> Matches(string input, IReadOnlyList<DeveloperPerformanceEvent> events)
+    public static IEnumerable<int> Matches(string input, IReadOnlyList<DeveloperPerformanceEvent> events,
+        IReadOnlySet<int>? hidden = null)
     {
         var query = input.Trim();
         if (query.Length == 0) yield break;
@@ -50,11 +73,26 @@ public static class DeveloperPerformanceFind
         var count = 0;
         for (var index = 0; index < events.Count; index++)
         {
+            if (hidden?.Contains(index) == true) continue;
             var item = events[index];
-            if (!Found(item.Title) && !Found(item.Detail) && !Found(item.Type)) continue;
+            if (!Found(item.Title) && !Found(item.Detail) && !Found(item.Type) &&
+                !(item.Source is { Url: var url } && Found(url)) &&
+                !(item.FindFields?.Values.Any(Found) ?? false)) continue;
             yield return index;
             if (++count == 10_000) yield break;
         }
+    }
+
+    internal static PerformanceRange Reveal(PerformanceRange window, double duration, DeveloperPerformanceEvent item)
+    {
+        if (item.Duration > window.Span * .9)
+        {
+            var pad = Math.Max(12, item.Duration * .08);
+            return new(Math.Max(0, item.Start - pad), Math.Min(duration, item.End + pad));
+        }
+        if (item.Start >= window.Start && item.End <= window.End) return window;
+        var start = Math.Clamp(item.Start + (item.Duration - window.Span) / 2, 0, Math.Max(0, duration - window.Span));
+        return new(start, Math.Min(duration, start + window.Span));
     }
 
     public static int Step(int current, int count, bool backwards) => count <= 0 ? -1 :
@@ -301,6 +339,7 @@ public sealed class DeveloperPerformanceProfile
     public const int Limit = 20_000;
     private const double MaxTime = 86_400_000;
     public DeveloperPerformanceEvent[] Events { get; }
+    internal DeveloperPerformanceHides Hides { get; }
     public Dictionary<string, double> Metrics { get; }
     public double Duration { get; }
     public string Label { get; }
@@ -316,6 +355,7 @@ public sealed class DeveloperPerformanceProfile
         Screenshots = screenshots ?? new();
         Events = events.Where(item => item.Start is >= 0 and <= MaxTime && item.Duration >= 0 && item.End <= MaxTime)
             .Take(Limit).OrderBy(item => item.Start).ThenBy(item => item.Depth).ToArray();
+        Hides = new(Events);
         if (Events.Length == 0 && Screenshots.Frames.Count == 0) throw new InvalidDataException("The profile has no events to show.");
         Duration = Math.Max(Events.Length == 0 ? 0 : Events.Max(item => item.End), duration is > 0 and <= MaxTime ? duration : 0);
         Duration = Math.Max(Duration, Screenshots.Frames.LastOrDefault()?.Time ?? 0);
@@ -337,10 +377,15 @@ public sealed class DeveloperPerformanceProfile
     public IEnumerable<Activity> Activities(bool bottomUp, PerformanceRange? window = null)
     {
         var range = window ?? new PerformanceRange(0, Duration);
-        var frames = Events.Where(item => item.Duration > 0 && item.End > range.Start && item.Start < range.End &&
-            item.Type is not ("Navigation" or "RecordingBounds" or "Resource" or "NetworkRequest" or "Measure" or "Annotation"))
-            .Select(item => item with { Start = Math.Max(item.Start, range.Start),
-                Duration = Math.Min(item.End, range.End) - Math.Max(item.Start, range.Start) }).ToArray();
+        var frames = Events.Select((item, index) => (item, index)).Where(entry =>
+            !Hides.Hidden.Contains(entry.index) && entry.item.Duration > 0 && entry.item.End > range.Start &&
+            entry.item.Start < range.End && entry.item.Type is not ("Navigation" or "RecordingBounds" or
+                "Resource" or "NetworkRequest" or "Measure" or "Annotation"))
+            .Select(entry => entry.item with {
+                Start = Math.Max(entry.item.Start, range.Start),
+                Duration = Math.Min(entry.item.End, range.End) - Math.Max(entry.item.Start, range.Start),
+                Depth = Hides.Depths[entry.index]
+            }).ToArray();
         var children = new double[frames.Length];
         var stack = new Stack<int>();
         var paths = new string[frames.Length];

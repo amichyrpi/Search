@@ -575,7 +575,13 @@ public sealed partial class Preferences
     [System.Text.Json.Serialization.JsonPropertyName("developerTools.dock.width")] public double DeveloperDockWidth { get; set; } = InspectorLayout.DefaultExtent(InspectorDock.Right);
     [System.Text.Json.Serialization.JsonPropertyName("developerTools.dock.height")] public double DeveloperDockHeight { get; set; } = InspectorLayout.DefaultExtent(InspectorDock.Bottom);
     [System.Text.Json.Serialization.JsonPropertyName("developerTools.zoom")] public double InspectorZoom { get; set; } = 1;
+    [System.Text.Json.Serialization.JsonPropertyName("developerTools.panels.order")] public string[] InspectorToolOrder { get; set; } = [];
     public bool EnableDeveloperTools { get; set; } = true;
+    // Keep the keys and defaults aligned with the pinned macOS DevTools settings.
+    [System.Text.Json.Serialization.JsonPropertyName("DeveloperJavaScriptSourceMaps")]
+    public bool DeveloperJavaScriptSourceMaps { get; set; } = true;
+    [System.Text.Json.Serialization.JsonPropertyName("DeveloperCSSSourceMaps")]
+    public bool DeveloperCSSSourceMaps { get; set; } = true;
     // Older Windows profiles already had the built-in Lite tools available.
     [System.Text.Json.Serialization.JsonPropertyName("devtools.lite")] public bool DeveloperToolsLite { get; set; } = true;
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.Ordinal);

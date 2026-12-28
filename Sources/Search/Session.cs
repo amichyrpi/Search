@@ -266,6 +266,10 @@ public sealed partial class WindowSession
     public double Width { get; set; } = 1180;
     public double Height { get; set; } = 790;
     public bool Maximized { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SidebarDocked { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SidebarState? SidebarFoldedByButton { get; set; }
 
     private static readonly Guid PersonalHome = new("00000000-0000-0000-0000-000000000001");
 
@@ -319,7 +323,8 @@ public sealed partial class WindowSession
         MergeId = MergeId, Tucked = Tucked, Left = Left, Top = Top, Pinless = Pinless,
         MergedWindows = MergedWindows.Where(item => !item.PrivateWindow).Select(item => item.Snapshot()).ToList(),
         SharedPinOwners = SharedPinOwners is { Count: > 0 } owners ? new(owners) : null,
-        SpaceId = SpaceId, Width = Width, Height = Height, Maximized = Maximized
+        SpaceId = SpaceId, Width = Width, Height = Height, Maximized = Maximized,
+        SidebarDocked = SidebarDocked, SidebarFoldedByButton = SidebarFoldedByButton
     };
 }
 
