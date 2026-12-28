@@ -28,7 +28,7 @@ internal sealed partial class InspectorView
 
     private void BuildSourceTabs(DockPanel viewer)
     {
-        var row = new DockPanel();
+        var row = new WrapPanel();
         DockPanel.SetDock(row, Dock.Top);
         viewer.Children.Add(row);
         var open = Design.Button("Open…", "Quick open (Ctrl+P)", () => ShowQuickOpen(""));
@@ -44,9 +44,12 @@ internal sealed partial class InspectorView
         AutomationProperties.SetAutomationId(copyButton, "WebInspectorEditSourceCopy");
         row.Children.Add(copyButton);
         row.Children.Add(BuildWorkspaceButton());
+        row.Children.Add(BuildOverridesButton());
         AutomationProperties.SetAutomationId(sourceTabs, "WebInspectorSourceTabs");
-        row.Children.Add(new ScrollViewer { Content = sourceTabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        var scrollTabs = new ScrollViewer { Content = sourceTabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        DockPanel.SetDock(scrollTabs, Dock.Top);
+        viewer.Children.Add(scrollTabs);
     }
 
     private Grid WithQuickOpen(Grid content)

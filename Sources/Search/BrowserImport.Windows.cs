@@ -153,6 +153,23 @@ internal sealed partial class BrowserWindow
             if (!extensionsOnly)
             {
                 FileAction("File…", ChooseFile);
+                FileAction("Passwords CSV…", () =>
+                {
+                    if (!SameDestination) { DestinationChanged(); return; }
+                    var profile = owner.CurrentProfile;
+                    RunAfterClose(() =>
+                    {
+                        if (owner.closed || owner.app.IsExiting || owner.CurrentProfile != profile ||
+                            !ReferenceEquals(destination, owner.browser.Space) || !ReferenceEquals(library, owner.Library)) return;
+                        var tab = owner.OpenPasswordsTab();
+                        _ = owner.Dispatcher.InvokeAsync(() =>
+                        {
+                            if (!owner.closed && owner.Active == tab && owner.CurrentProfile == profile &&
+                                owner.passwordViews.TryGetValue(tab, out var passwords) && passwords.Profile == profile)
+                                _ = passwords.Import();
+                        }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                    });
+                });
                 FileAction("Replace Bookmarks…", () => RunAfterClose(owner.ReplaceBookmarksFromFile));
                 FileAction("Arc spaces…", () => RunAfterClose(() => owner.ImportSpaces(false)));
                 FileAction("Zen spaces…", () => RunAfterClose(owner.ImportZenSession));

@@ -29,6 +29,8 @@ internal static partial class SmokeTest
                     await StageAcrossWindows();
                     continue;
                 }
+                if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG") == "1")
+                    await ExerciseTabMonitor(app, origin, space => Present(space), token);
                 await ExerciseSidebarPress(app, origin, space => Present(space, width: 1300), token);
                 await ExerciseRowCarry(app, space => Present(space, width: 1300), token);
                 await RowDrop(enabled: false, SplitSide.Right, settle: true);

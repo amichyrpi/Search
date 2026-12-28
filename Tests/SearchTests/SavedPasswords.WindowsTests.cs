@@ -209,6 +209,29 @@ internal static partial class SmokeTest
             Click(view, "Remove all saved passwords");
             Check(list.Items.Count == 0 && store.List(other).Count == 1, "Remove all clears the shown profile and preserves other profiles.");
 
+            // Exercise the same export through General, without discovering real browser data.
+            window.TestBrowserImportSources = () => [];
+            window.ShowSettingsCategory("General");
+            await Idle(window, token);
+            var bring = VisualChildren(window).OfType<Button>().Single(item => AutomationProperties.GetAutomationId(item) == "general.import");
+            _ = window.Dispatcher.BeginInvoke(() => bring.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            Window? dialog;
+            while ((dialog = app.Windows.OfType<Window>().FirstOrDefault(candidate => candidate.Owner == window &&
+                candidate.Title == "Bring things over")) == null) await Task.Delay(20, timeout.Token);
+            try
+            {
+                var csvButton = Control<Button>(dialog, "Passwords CSV…");
+                while (!csvButton.IsEnabled) await Task.Delay(20, timeout.Token);
+                csvButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                while (store.List(imported).Count == 0) await Task.Delay(20, timeout.Token);
+                Check(window.Active?.Url == Address.Passwords && store.List(other).Count == 1 &&
+                    store.Read(store.List(imported).Single())?.UserName == "example,name",
+                    "General sends a selected passwords CSV to this profile's password manager.");
+            }
+            finally { if (dialog.IsVisible) dialog.Close(); }
+
             void Select(string account) => list.SelectedItem = list.Items.Cast<SavedPasswordEntry>().Single(row => row.UserName == account);
         }
         finally

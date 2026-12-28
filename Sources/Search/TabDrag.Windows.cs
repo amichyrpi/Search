@@ -559,6 +559,8 @@ internal sealed partial class BrowserWindow
     {
         private readonly HwndSource source;
         private readonly Size size;
+        private string? monitor;
+        private DpiScale scale;
         private Int32Rect bounds;
         private AdornerLayer? insertionLayer;
         private TabInsertionAdorner? insertion;
@@ -615,18 +617,20 @@ internal sealed partial class BrowserWindow
         internal void Move(TabDropPoint at, bool lifted)
         {
             if (source.RootVisual is Border card) card.Opacity = lifted ? 1 : .85;
-            var scale = source.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
-            var width = (int)Math.Ceiling(size.Width * scale.M11);
-            var height = (int)Math.Ceiling(size.Height * scale.M22);
-            var area = Forms.Screen.FromPoint(at).Bounds;
-            // Hold the chip where its title begins, with the pointer inside it.
-            var x = Math.Clamp(at.X - (int)Math.Round(30 * scale.M11), area.Left, Math.Max(area.Left, area.Right - width));
-            var y = Math.Clamp(at.Y - height / 2, area.Top, Math.Max(area.Top, area.Bottom - height));
-            var next = new Int32Rect(x, y, width, height);
+            var screen = Forms.Screen.FromPoint(at);
+            if (monitor != screen.DeviceName)
+            {
+                // Before SetWindowPos the preview HWND still reports the
+                // previous display's scale. Use the pointer's display now.
+                scale = DropScale(screen);
+                monitor = screen.DeviceName;
+            }
+            var frame = TabDropBounds(screen.Bounds, at, size, scale, new Point(30, size.Height / 2));
+            var next = new Int32Rect(frame.X, frame.Y, frame.Width, frame.Height);
             if (next == bounds) return;
             bounds = next;
             const uint show = 0x0040, noActivate = 0x0010;
-            ShowHoverHwnd(source.Handle, -1, x, y, width, height, show | noActivate);
+            ShowHoverHwnd(source.Handle, -1, frame.X, frame.Y, frame.Width, frame.Height, show | noActivate);
         }
 
         internal void ShowInsertion(TabInsertion? placement)

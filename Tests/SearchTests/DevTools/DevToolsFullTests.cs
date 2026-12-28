@@ -7,6 +7,66 @@ namespace Search.Tests;
 public sealed class DevToolsFullTests
 {
     [Fact]
+    public void OverridesAreBoundToOneSuccessfulTopFrameScriptAndItsExactQuery()
+    {
+        const string page = "https://example.test/page";
+        const string url = "https://example.test/app*.js?v=123";
+        var entry = Assert.IsType<DeveloperSourceOverride>(DeveloperSourceOverride.Create(page, url, "js"));
+        Assert.Equal(@"https://example.test/app\*.js\?v=123", entry.Pattern);
+        Assert.Null(DeveloperSourceOverride.Create("file:///local", url, "js"));
+        Assert.Null(DeveloperSourceOverride.Create("https://example.test:8443", url, "js"));
+        Assert.Null(DeveloperSourceOverride.Create(page, "https://person@example.test/app.js", "js"));
+        Assert.Null(DeveloperSourceOverride.Create(page, "http://example.test/app.js", "js"));
+        Assert.Null(DeveloperSourceOverride.Create(page, url + "#fragment", "js"));
+        Assert.Null(DeveloperSourceOverride.Create(page, url, "html"));
+        var root = JsonSerializer.SerializeToElement(new { id = "top", url = page, securityOrigin = "https://example.test" });
+        static JsonElement Reply(string address = url, string frameId = "top", string method = "GET",
+            string resourceType = "Script", int responseStatusCode = 200) =>
+            JsonSerializer.SerializeToElement(new { request = new { url = address, method }, frameId, resourceType, responseStatusCode });
+        Assert.True(entry.Matches(Reply(), root));
+        Assert.False(entry.Matches(Reply(address: url + "4"), root));
+        Assert.False(entry.Matches(Reply(frameId: "child"), root));
+        Assert.False(entry.Matches(Reply(method: "POST"), root));
+        Assert.False(entry.Matches(Reply(resourceType: "Fetch"), root));
+        Assert.False(entry.Matches(Reply(responseStatusCode: 302), root));
+        Assert.False(entry.Matches(Reply(responseStatusCode: 403), root));
+        Assert.False(entry.Matches(Reply(), JsonSerializer.SerializeToElement(new { id = "top", url = page, securityOrigin = "null" })));
+        Assert.False(entry.Matches(Reply(), JsonSerializer.SerializeToElement(new
+            { id = "top", url = "https://other.test/", securityOrigin = "https://other.test" })));
+    }
+
+    [Fact]
+    public void OverrideHeadersPreservePoliciesAndRefuseUnexpectedTypesOrSignedBodies()
+    {
+        const string url = "https://example.test/style.css";
+        var entry = Assert.IsType<DeveloperSourceOverride>(DeveloperSourceOverride.Create(url, url, "css"));
+        static JsonElement Response(string type, string key = "Cache-Control", string val = "public") =>
+            JsonSerializer.SerializeToElement(new
+            {
+                responseHeaders = new[]
+                {
+                    new { name = "content-type", value = type },
+                    new { name = "Content-Security-Policy", value = "default-src 'self'" },
+                    new { name = "Cross-Origin-Resource-Policy", value = "same-origin" },
+                    new { name = "Content-Encoding", value = "gzip" },
+                    new { name = "Content-Length", value = "998" },
+                    new { name = key, value = val }
+                }
+            });
+        var headers = Assert.IsType<List<DeveloperSourceOverride.Header>>(entry.Headers(Response("text/css")));
+        Assert.Equal(4, headers.Count);
+        Assert.Contains(new DeveloperSourceOverride.Header("Cache-Control", "no-store"), headers);
+        Assert.Contains(new DeveloperSourceOverride.Header("content-type", "text/css; charset=utf-8"), headers);
+        Assert.Contains(new DeveloperSourceOverride.Header("Content-Security-Policy", "default-src 'self'"), headers);
+        Assert.Contains(new DeveloperSourceOverride.Header("Cross-Origin-Resource-Policy", "same-origin"), headers);
+        Assert.Null(entry.Headers(Response("text/html")));
+        Assert.Null(entry.Headers(Response("text/javascript")));
+        Assert.Null(entry.Headers(Response("text/css", "Content-Type", "text/css")));
+        Assert.Null(entry.Headers(Response("text/css", "Content-Digest")));
+        Assert.Null(entry.Headers(Response("text/css", "X-Test", "a\r\nb")));
+    }
+
+    [Fact]
     public void WorkspaceMapsKnownFilesByOriginAndLongestSharedSuffix()
     {
         var root = Directory.CreateTempSubdirectory("Search-DevTools-");

@@ -479,7 +479,7 @@ internal sealed partial class WpfSettings : UserControl
                     "mailto webmail default mail app Gmail Outlook Fastmail Proton Mail");
                 if (Prefs.EmailLinks != Webmail.WindowsDefault || query.Length != 0)
                     DefaultAction("Make Search open email links", mail: true);
-                if (MatchRow("Bring things over", "general.import import browser migrate chrome firefox arc zen open tabs extensions export settings"))
+                if (MatchRow("Bring things over", "general.import import browser migrate chrome firefox arc zen open tabs extensions passwords csv export settings"))
                 {
                     var bring = Design.Button(Design.Text("Bring Things Over…"), "Bring Things Over…",
                         browser.BringThingsOver, "Tile");

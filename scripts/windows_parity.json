@@ -330,7 +330,7 @@
     ],
     "Sources/Search/Import.swift": [
       "Partial",
-      "Arc sidebar, current Zen session, and HTML bookmark import. `ImportSidebarTests.cs` covers Arc folders and a compressed Zen fixture."
+      "Arc sidebar, current Zen session, and HTML bookmark import. `ImportSidebarTests.cs` covers Arc folders and a compressed Zen fixture. BrowserImport.WindowsTests.cs, SavedPasswords.WindowsTests.cs and WebKitImportTests.cs cover profile sources and exported data, including a user-selected password CSV. No direct import of encrypted passwords."
     ],
     "Sources/Search/ImportArc.swift": [
       "Partial",
@@ -1646,7 +1646,7 @@
     ],
     "Sources/Search/Pinless.swift": [
       "Partial",
-      "PinlessWindowTests.cs and TabDrag.WindowsTests.cs exercise visibility, window restore, per-window pin copies, live transfer and reattachment. Mixed-DPI placement has not been tested."
+      "PinlessWindowTests.cs and TabDrag.WindowsTests.cs check per-window pins, restore, live transfer and reattachment. TabMonitor.WindowsTests.cs exercises four live round trips with drafts and history across three 96 DPI displays in both layouts and verifies placement at simulated 125, 150 and 200 percent. Physical mixed-DPI transitions remain untested."
     ],
     "Sources/Search/EmailTypo.swift": [
       "Partial",
@@ -3193,8 +3193,8 @@
       "Inspector.WindowsTests.cs verifies viewport and full PNGs, a selected DOM node's border box, dragged rectangle, click cancellation, and host filenames. The Windows save picker remains unverified."
     ],
     "Tests/SearchTests/SmartZoomTests.swift": [
-      "Partial",
-      "SmartZoomTests.cs and SmartZoom.WindowsTests.cs verify fitting and restoring a local column in a live WebView2 composition control without changing the saved page zoom. Physical gestures and animated transitions remain open."
+      "Verified",
+      "SmartZoomTests.cs and SmartZoom.WindowsTests.cs exercise routed Ctrl+Alt+double click, zooming both ways at 100% and 125% layout zoom, cancellation on hide, immediate reversal, 160/240 ms easing, instant motion and system motion suppression."
     ],
     "Sources/DevToolsFull/DeveloperSourceLinks.swift": [
       "Partial",
@@ -3219,6 +3219,10 @@
     "Sources/DevToolsFull/DeveloperSourcesWorkspace.swift": [
       "Partial",
       "The inspected origin can map a user-selected project folder. DevToolsFullTests.cs and DeveloperSources.WindowsTests.cs check source matching, UTF-8 saves, live script reload, external edits and unmapping. Grants last for this inspector. Discovery and live CSS updates remain open."
+    ],
+    "Sources/DevToolsFull/DeveloperSourcesOverrides.swift": [
+      "Partial",
+      "DeveloperSources.WindowsTests.cs checks saving an explicit override in the active inspector, exact query and main-frame matching, other-tab and cross-origin isolation, disabling, re-enabling and closing. Only session-local text copies are supported."
     ]
   },
   "settings": {
@@ -3288,7 +3292,7 @@
     ],
     "general.import": [
       "Partial",
-      "BrowserImport.WindowsTests.cs, WelcomeImport and WebKitImportTests.cs exercise Chromium, Firefox, copied Safari and Orion data, profiles, sessions, pins and eligible extensions. Passwords still require a separate export."
+      "BrowserImport.WindowsTests.cs, WelcomeImport and WebKitImportTests.cs exercise Chromium, Firefox, copied Safari and Orion data, profiles, sessions, pins and eligible extensions. General also routes user-selected password CSV exports to the active profile, tested in SavedPasswords.WindowsTests.cs with synthetic data. Encrypted browser stores are not read directly."
     ],
     "general.exportBookmarks": [
       "Verified",
@@ -3660,7 +3664,7 @@
     ],
     "devtools": [
       "Partial",
-      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. A per-inspector workspace maps local files and checks disk changes before saving. Response overrides remain open. Opt-in filmstrips and third-party dimming are tested in the Performance dock."
+      "Inspector and console commands route to the internal dock. Elements, console, Sources, network, device presets and local audits use WebView2 protocol calls. Signed Full package management remains. CSS overview includes reveal in Elements, stylesheet counts and contrast. InspectorElements.WindowsTests.cs covers adopted styles and editing. DeveloperSources.WindowsTests.cs also exercises Performance recording and local source copies. A per-inspector workspace maps local files and checks disk changes before saving. Session-local response overrides have live tests for URL, frame, tab and origin isolation. Opt-in filmstrips and third-party dimming are tested in the Performance dock."
     ],
     "updates.version": [
       "Verified",
@@ -4422,7 +4426,7 @@
     ],
     "Tab switching, naming, and moving": [
       "Partial",
-      "TabDrag.WindowsTests.cs and WindowMoveDraft.WindowsTests.cs exercise menu and drag transfers, cancellation and draft handling across stores. Multi-monitor moves with different scale factors remain unverified."
+      "TabDrag.WindowsTests.cs, TabRenameTests.WindowsTests.cs and WindowMoveDraft.WindowsTests.cs cover renaming, menu and drag transfers, cancellation and draft handling. TabMonitor.WindowsTests.cs exercises four live round trips with drafts and history across three 96 DPI displays in both layouts and verifies placement at simulated 125, 150 and 200 percent. Physical mixed-DPI transitions remain untested."
     ],
     "Pins, folders, and tab groups": [
       "Partial",

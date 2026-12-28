@@ -171,17 +171,33 @@ internal sealed partial class BrowserWindow
     {
         var screen = Forms.Screen.FromPoint(cursor);
         var area = screen.WorkingArea;
-        var logical = LittleWorkArea(screen);
-        var scaleX = area.Width / logical.Width;
-        var scaleY = area.Height / logical.Height;
-        var width = Math.Min(area.Width, (int)Math.Round(Width * scaleX));
-        var height = Math.Min(area.Height, (int)Math.Round(Height * scaleY));
-        var inset = (int)Math.Round(95 * scaleX);
-        var offset = Prefs.SidebarOnRight ? width - inset : inset;
-        var x = Math.Clamp(cursor.X - offset, area.Left, area.Right - width);
-        var y = Math.Clamp(cursor.Y - (int)Math.Round(48 * scaleY), area.Top, area.Bottom - height);
+        var scale = DropScale(screen);
+        // The destination may be narrower in logical units than the primary display.
+        MinWidth = Math.Min(MinWidth, area.Width / scale.DpiScaleX);
+        MinHeight = Math.Min(MinHeight, area.Height / scale.DpiScaleY);
+        var frame = TabDropBounds(area, cursor, new Size(Width, Height), scale, new Point(95, 48), Prefs.SidebarOnRight);
         const uint noZOrder = 0x0004, noActivate = 0x0010;
-        PlaceWindow(new WindowInteropHelper(this).Handle, 0, x, y, width, height, noZOrder | noActivate);
+        PlaceWindow(new WindowInteropHelper(this).Handle, 0, frame.X, frame.Y, frame.Width, frame.Height, noZOrder | noActivate);
+    }
+
+    private static DpiScale DropScale(Forms.Screen screen)
+    {
+        var area = screen.WorkingArea;
+        var logical = LittleWorkArea(screen);
+        return new DpiScale(area.Width / logical.Width, area.Height / logical.Height);
+    }
+
+    internal static System.Drawing.Rectangle TabDropBounds(System.Drawing.Rectangle area, System.Drawing.Point cursor,
+        Size size, DpiScale scale, Point hold, bool right = false)
+    {
+        // Only the size and grip are logical. Desk coordinates can already
+        // be negative and must never be rescaled relative to the primary.
+        var width = Math.Min(area.Width, (int)Math.Ceiling(size.Width * scale.DpiScaleX));
+        var height = Math.Min(area.Height, (int)Math.Ceiling(size.Height * scale.DpiScaleY));
+        var inset = (int)Math.Round(hold.X * scale.DpiScaleX);
+        var x = Math.Clamp(cursor.X - (right ? width - inset : inset), area.Left, area.Right - width);
+        var y = Math.Clamp(cursor.Y - (int)Math.Round(hold.Y * scale.DpiScaleY), area.Top, area.Bottom - height);
+        return new System.Drawing.Rectangle(x, y, width, height);
     }
 
     [DllImport("user32.dll", EntryPoint = "SetWindowPos")]

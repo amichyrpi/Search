@@ -326,6 +326,7 @@ internal sealed partial class InspectorView
 
     internal void CloseProtocol()
     {
+        StopOverrides();
         ClosePerformance();
         CancelPick();
         CloseDebugger();

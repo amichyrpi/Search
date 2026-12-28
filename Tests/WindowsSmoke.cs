@@ -439,6 +439,7 @@ internal static partial class SmokeTest
                 ExerciseBrowserImportFixtures();
                 ExerciseChromiumSessionImport();
                 await ExerciseBrowserImportSettings(app, timeout.Token);
+                await ExerciseSavedPasswords(app, timeout.Token);
                 await ExerciseArcImport(app, timeout.Token);
                 await ExerciseZenImport(app, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS Welcome and Settings imports.");

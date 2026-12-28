@@ -151,6 +151,95 @@ public sealed class DeveloperSourcesWorkspace
     }
 }
 
+// An override identifies one top-frame resource, including its query. It
+// never points at a file or directory. Only a fresh, successful response of
+// the same type can have its body replaced.
+public sealed class DeveloperSourceOverride
+{
+    private DeveloperSourceOverride(string origin, string url, string type) =>
+        (Origin, Url, ResourceType) = (origin, url, type);
+
+    public string Origin { get; }
+    public string Url { get; }
+    public string ResourceType { get; }
+    public string Pattern => Url.Replace("\\", "\\\\", StringComparison.Ordinal)
+        .Replace("*", "\\*", StringComparison.Ordinal).Replace("?", "\\?", StringComparison.Ordinal);
+
+    public static DeveloperSourceOverride? Create(string? page, string url, string language)
+    {
+        if (url.Length is 0 or > 8192 || url.Contains('#') ||
+            DeveloperSourcesWorkspace.WebOrigin(page) is not { } origin ||
+            DeveloperSourcesWorkspace.WebOrigin(url) != origin || !url.StartsWith(origin + "/", StringComparison.Ordinal))
+            return null;
+        return language switch
+        {
+            "js" => new(origin, url, "Script"),
+            "css" => new(origin, url, "Stylesheet"),
+            _ => null
+        };
+    }
+
+    public bool Matches(JsonElement response, JsonElement rootFrame)
+    {
+        static string? Field(JsonElement element, string key) =>
+            element.ValueKind == JsonValueKind.Object && element.TryGetProperty(key, out var value) &&
+            value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        return Field(rootFrame, "id") is { Length: > 0 } id &&
+            !rootFrame.TryGetProperty("parentId", out _) &&
+            DeveloperSourcesWorkspace.WebOrigin(Field(rootFrame, "url")) == Origin &&
+            DeveloperSourcesWorkspace.WebOrigin(Field(rootFrame, "securityOrigin")) == Origin &&
+            Field(response, "frameId") == id && Field(response, "resourceType") == ResourceType &&
+            response.TryGetProperty("request", out var request) && Field(request, "method") == "GET" &&
+            Field(request, "url") == Url && !response.TryGetProperty("responseErrorReason", out _) &&
+            response.TryGetProperty("responseStatusCode", out var status) && status.ValueKind == JsonValueKind.Number &&
+            status.TryGetInt32(out var code) && code == 200;
+    }
+
+    public record Header(string Name, string Value);
+
+    // Keep the response's policies, including CORS, CORP and CSP. Refuse
+    // unexpected media types. Compression and validators describe the old
+    // body and a replacement must never enter the shared HTTP cache.
+    public List<Header>? Headers(JsonElement response)
+    {
+        if (!response.TryGetProperty("responseHeaders", out var headers) || headers.ValueKind != JsonValueKind.Array)
+            return null;
+        var result = new List<Header>();
+        var typed = false;
+        foreach (var header in headers.EnumerateArray())
+        {
+            if (header.ValueKind != JsonValueKind.Object || !header.TryGetProperty("name", out var name) ||
+                name.ValueKind != JsonValueKind.String || !header.TryGetProperty("value", out var value) ||
+                value.ValueKind != JsonValueKind.String) return null;
+            var key = name.GetString()!;
+            var text = value.GetString()!;
+            if (key.Length == 0 || key.Any(ch => ch <= ' ' || ch >= 127 || ch == ':') ||
+                text.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0) return null;
+            switch (key.ToLowerInvariant())
+            {
+                case "content-type":
+                    if (typed) return null;
+                    var type = text.Split(';', 2)[0].Trim().ToLowerInvariant();
+                    if (ResourceType == "Stylesheet" ? type != "text/css" :
+                        type is not ("text/javascript" or "application/javascript" or "application/ecmascript" or "text/ecmascript"))
+                        return null;
+                    typed = true;
+                    result.Add(new(key, type + "; charset=utf-8"));
+                    break;
+                case "content-encoding": case "content-length": case "transfer-encoding":
+                case "etag": case "last-modified": case "cache-control": case "expires":
+                    break;
+                case "content-range": case "content-disposition": case "content-digest": case "repr-digest":
+                case "digest": case "content-md5": case "signature": case "signature-input":
+                    return null;
+                default: result.Add(new(key, text)); break;
+            }
+        }
+        result.Add(new("Cache-Control", "no-store"));
+        return typed ? result : null;
+    }
+}
+
 public static class DeveloperSourcesGrouping
 {
     public const int MapByteLimit = 64 << 20;

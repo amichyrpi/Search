@@ -1,12 +1,15 @@
 using Microsoft.Win32;
+using Microsoft.Web.WebView2.Core;
+using System.Text;
+using System.Text.Json;
 using System.Windows.Automation;
 
 namespace Search.Windows;
 
 internal sealed partial class InspectorView
 {
-    // A copy is kept in this inspector until closed. Its URL is a display
-    // label only. Destinations always come from a native save dialog.
+    // Copies are local by default. Only drafts made with Override content
+    // have a target resource. Workspace copies never have a target.
     private sealed class SourceCopy(string name, string text)
     {
         internal readonly string Name = name;
@@ -16,6 +19,9 @@ internal sealed partial class InspectorView
         internal DateTime Written;
         internal DeveloperSourcesWorkspace? Workspace;
         internal DeveloperSourcesWorkspace.Document? Opened;
+        internal DeveloperSourceOverride? Resource;
+        internal string? Applied;
+        internal bool Enabled;
         internal bool Dirty => Text != Saved;
         public override string ToString() => Name;
     }
@@ -163,6 +169,218 @@ internal sealed partial class InspectorView
         { sourceStatus.Text = "Could not read the file. Choose a UTF-8 file up to 512 KiB or refresh the workspace."; }
     }
 
+    private readonly CheckBox overrideToggle = Design.Tick("Enable override", false);
+    private readonly TextBlock overrideLabel = Design.Text("", "Ink", 12);
+    private readonly DockPanel overrideBar = new() { Visibility = Visibility.Collapsed };
+    private bool syncingOverrides, listeningForOverrides, overriding;
+    private Button overridesButton = null!;
+
+    private Button BuildOverridesButton()
+    {
+        overridesButton = Design.Button("Overrides", "Edit a script or stylesheet response in this inspector", ShowOverrides);
+        AutomationProperties.SetAutomationId(overridesButton, "WebInspectorOverrides");
+        return overridesButton;
+    }
+
+    private DeveloperSourceOverride? SelectedOverride()
+    {
+        if (!copyButton.IsEnabled || selectedSource is not { } file || sourceFrames.FirstOrDefault() is not { } frame ||
+            frame.Id != file.FrameId || !sourceFiles.Contains(file) || currentFile?.File != file) return null;
+        return DeveloperSourceOverride.Create(frame.Url, file.Url, file.Language);
+    }
+
+    private void ShowOverrides()
+    {
+        var menu = new ContextMenu { PlacementTarget = overridesButton };
+        void Add(string label, string id, Action? open, string? tooltip = null)
+        {
+            var item = new MenuItem { Header = label.Replace("_", "__"), ToolTip = tooltip, IsEnabled = open != null };
+            AutomationProperties.SetAutomationId(item, "WebInspectorOverrides" + id);
+            if (open != null) item.Click += (_, _) => open();
+            menu.Items.Add(item);
+        }
+        if (SelectedOverride() is { } resource)
+            Add("Override content · " + SourceName(resource.Url), "Add", () => EditOverride(resource), resource.Url);
+        else Add("Select a same-origin script or stylesheet.", "Unavailable", null);
+        foreach (var copy in sourceCopies.Where(item => item.Resource != null))
+        {
+            var entry = copy.Resource!;
+            var state = copy.Enabled ? "On" : copy.Applied == null ? "Draft" : "Off";
+            Add($"{state} · {copy.Name}", "File", () => { copyNames.SelectedItem = copy; ShowCopies(); }, entry.Url);
+        }
+        overridesButton.ContextMenu = menu;
+        menu.IsOpen = true;
+    }
+
+    private void EditOverride(DeveloperSourceOverride entry)
+    {
+        if (dead || SelectedOverride()?.Url != entry.Url || WorkspaceOrigin != entry.Origin || savingCopies) return;
+        var copy = sourceCopies.FirstOrDefault(item => item.Resource?.Url == entry.Url &&
+            item.Resource.ResourceType == entry.ResourceType);
+        if (copy == null)
+        {
+            if (sourceCopies.Count(item => item.Resource != null) >= 16)
+            {
+                sourceStatus.Text = "Close an override before adding another. This inspector supports up to 16.";
+                return;
+            }
+            copy = new SourceCopy("Override · " + SourceName(entry.Url), formattedSource?.Original ?? sourceText.Text)
+                { Resource = entry };
+            sourceCopies.Add(copy);
+            copyNames.Items.Add(copy);
+        }
+        copyNames.SelectedItem = copy;
+        ShowCopies();
+    }
+
+    private void BuildOverrideBar()
+    {
+        DockPanel.SetDock(overrideBar, Dock.Top);
+        AutomationProperties.SetAutomationId(overrideToggle, "WebInspectorOverrideEnabled");
+        overrideToggle.Click += async (_, _) =>
+        {
+            if (ActiveCopy is not { Resource: { } entry, Applied: not null } copy) return;
+            copy.Enabled = overrideToggle.IsChecked == true && WorkspaceOrigin == entry.Origin;
+            var ok = await SyncOverrides();
+            UpdateCopyStatus(ok ? "Reload to use the selected override setting." : "Overrides unavailable for this page.");
+        };
+        overrideBar.Children.Add(overrideToggle);
+        overrideLabel.Margin = new Thickness(8, 3, 0, 3);
+        overrideLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+        AutomationProperties.SetAutomationId(overrideLabel, "WebInspectorOverrideAddress");
+        overrideBar.Children.Add(overrideLabel);
+        copyPane.Children.Add(overrideBar);
+    }
+
+    private void ShowOverrideStatus()
+    {
+        var copy = ActiveCopy;
+        overrideBar.Visibility = copy?.Resource == null ? Visibility.Collapsed : Visibility.Visible;
+        if (copy?.Resource is not { } resource) return;
+        overrideLabel.ToolTip = overrideLabel.Text = resource.Url;
+        overrideToggle.IsChecked = copy.Enabled;
+        overrideToggle.IsEnabled = !syncingOverrides && copy.Applied != null &&
+            (copy.Enabled || WorkspaceOrigin == resource.Origin);
+    }
+
+    private async Task<bool> SaveOverride(SourceCopy copy, DeveloperSourceOverride resource)
+    {
+        if (WorkspaceOrigin != resource.Origin || DeveloperSourcesWorkspace.WebOrigin(Target.Source?.AbsoluteUri) != resource.Origin ||
+            !Target.CanUseInspector)
+        {
+            UpdateCopyStatus("Return to " + resource.Origin + " to enable this override.");
+            return false;
+        }
+        if (Encoding.UTF8.GetByteCount(copy.Text) > SourceTextLimit || copy.Text.Contains('\0'))
+        {
+            UpdateCopyStatus("Overrides must be UTF-8 text up to 512 KiB.");
+            return false;
+        }
+        var previous = copy.Applied;
+        copy.Applied = copy.Text;
+        copy.Enabled = true;
+        if (!await SyncOverrides())
+        {
+            copy.Applied = previous;
+            copy.Enabled = false;
+            UpdateCopyStatus("Overrides unavailable for this page. The draft stays open.");
+            return false;
+        }
+        copy.Saved = copy.Applied;
+        return true;
+    }
+
+    private async Task<bool> SyncOverrides()
+    {
+        if (dead || inspectedCore is not { } core || syncingOverrides) return false;
+        syncingOverrides = true;
+        copyPane.IsEnabled = false;
+        try
+        {
+            var patterns = sourceCopies.Where(copy => copy.Enabled && copy.Resource != null)
+                .Select(copy => new { urlPattern = copy.Resource!.Pattern, resourceType = copy.Resource.ResourceType,
+                    requestStage = "Response" }).ToArray();
+            if (patterns.Length == 0)
+            {
+                if (overriding) await InspectorProtocol.Call(core, "Fetch.disable");
+                overriding = false;
+            }
+            else
+            {
+                if (!listeningForOverrides)
+                {
+                    var before = subscriptions.Count;
+                    Subscribe("Fetch.requestPaused", message => _ = ReplyToOverride(core, message.Clone()));
+                    listeningForOverrides = subscriptions.Count != before;
+                    if (!listeningForOverrides) throw new InvalidOperationException();
+                }
+                overriding = true;
+                await InspectorProtocol.Call(core, "Fetch.enable", new { patterns });
+            }
+            return !dead;
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error))
+        {
+            foreach (var copy in sourceCopies) copy.Enabled = false;
+            StopOverrides();
+            return false;
+        }
+        finally
+        {
+            syncingOverrides = false;
+            copyPane.IsEnabled = !savingCopies;
+            overridesButton.Content = overriding ? $"Overrides ({sourceCopies.Count(copy => copy.Enabled)})" : "Overrides";
+            ShowOverrideStatus();
+        }
+    }
+
+    private void StopOverrides()
+    {
+        if (!overriding || inspectedCore is not { } core) return;
+        overriding = false;
+        _ = Disable(core);
+
+        static async Task Disable(CoreWebView2 core)
+        {
+            try { await InspectorProtocol.Call(core, "Fetch.disable"); }
+            catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+        }
+    }
+
+    private async Task ReplyToOverride(CoreWebView2 core, JsonElement message)
+    {
+        if (!message.TryGetProperty("requestId", out var id) || id.GetString() is not { } requestId) return;
+        var fulfilled = false;
+        try
+        {
+            if (!overriding || dead || !Target.CanUseInspector) return;
+            var document = Target.InspectorDocument;
+            var tree = await InspectorProtocol.Call(core, "Page.getFrameTree").WaitAsync(TimeSpan.FromSeconds(2));
+            if (!CurrentDocument(document) || !overriding || !Target.CanUseInspector) return;
+            var frame = tree.GetProperty("frameTree").GetProperty("frame");
+            var origin = DeveloperSourcesWorkspace.WebOrigin(core.Source);
+            foreach (var copy in sourceCopies)
+            {
+                if (!copy.Enabled || copy.Applied == null || copy.Resource is not { } resource ||
+                    resource.Origin != origin || !resource.Matches(message, frame) || resource.Headers(message) is not { } headers) continue;
+                var body = Convert.ToBase64String(Encoding.UTF8.GetBytes(copy.Applied));
+                var responseHeaders = headers.Select(header => new { name = header.Name, value = header.Value }).ToArray();
+                await InspectorProtocol.Call(core, "Fetch.fulfillRequest", new { requestId, responseCode = 200, responseHeaders, body });
+                fulfilled = true;
+                return;
+            }
+        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error) || error is TimeoutException) { }
+        finally
+        {
+            if (!fulfilled && !dead)
+            {
+                try { await InspectorProtocol.Call(core, "Fetch.continueRequest", new { requestId }); }
+                catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+            }
+        }
+    }
+
     private readonly List<SourceCopy> sourceCopies = [];
     private readonly DockPanel copyPane = new() { Visibility = Visibility.Collapsed };
     private readonly TextBox copyEditor = new()
@@ -202,7 +420,10 @@ internal sealed partial class InspectorView
         bar.Children.Add(copyNames);
         bar.Children.Add(Design.Button("Save", "Save selected copy", () => _ = SaveCopies(false)));
         bar.Children.Add(Design.Button("Save all", "Save all edited copies", () => _ = SaveCopies(true)));
-        bar.Children.Add(Design.Button("Close copy", "Remove this copy from the editor", CloseCopy));
+        var close = Design.Button("Close copy", "Remove this copy and any associated override", CloseCopy);
+        AutomationProperties.SetAutomationId(close, "WebInspectorSourceCopyClose");
+        bar.Children.Add(close);
+        BuildOverrideBar();
         copyStatus.TextTrimming = TextTrimming.CharacterEllipsis;
         AutomationProperties.SetAutomationId(copyStatus, "WebInspectorSourceCopyStatus");
         DockPanel.SetDock(copyStatus, Dock.Bottom);
@@ -254,6 +475,11 @@ internal sealed partial class InspectorView
 
     private void UpdateCopyStatus(string? message = null)
     {
+        ShowOverrideStatus();
+        if (ActiveCopy?.Resource != null) message ??= ActiveCopy.Dirty || ActiveCopy.Applied == null
+            ? "Save (Ctrl+S) to enable these edits in this tab. The page can read and run saved content."
+            : ActiveCopy.Enabled ? "Override active in this tab. Reload to apply. Close copy to remove it."
+                : "Override disabled. Reload to use the network response.";
         var pending = sourceCopies.Count(copy => copy.Dirty);
         copyStatus.Text = message ?? (pending > 0 ? $"{pending} unsaved · " : "") +
             (ActiveCopy?.Destination ?? "Local copy · Save before closing the inspector. Changes stay off the page.");
@@ -262,22 +488,24 @@ internal sealed partial class InspectorView
 
     private void CloseCopy()
     {
-        if (ActiveCopy is not { } copy || savingCopies) return;
+        if (ActiveCopy is not { } copy || savingCopies || syncingOverrides) return;
         if (copy.Dirty && MessageBox.Show(Window.GetWindow(this), "Discard the unsaved changes in this local copy?",
             "Sources", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         sourceCopies.Remove(copy);
         copyNames.Items.Remove(copy);
+        if (copy.Enabled) _ = SyncOverrides();
         if (sourceCopies.Count > 0) copyNames.SelectedIndex = 0;
         else { copyEditor.Clear(); HideCopies(); FocusSources(); }
     }
 
     private async Task SaveCopies(bool all)
     {
-        if (dead || savingCopies || sourceCopies.Count == 0) return;
+        if (dead || savingCopies || syncingOverrides || sourceCopies.Count == 0) return;
         ShowCopies();
         if (ActiveCopy is not { } current) return;
-        var pending = all ? sourceCopies.Where(copy => copy.Dirty).ToArray() : [current];
-        if (pending.Length == 0) { UpdateCopyStatus("No unsaved changes."); return; }
+        // A bulk disk save must never turn an override on.
+        var pending = all ? sourceCopies.Where(copy => copy.Resource == null && copy.Dirty).ToArray() : [current];
+        if (pending.Length == 0) { UpdateCopyStatus("No unsaved local copies. Save overrides individually."); return; }
         savingCopies = true;
         copyPane.IsEnabled = false;
         try
@@ -287,6 +515,12 @@ internal sealed partial class InspectorView
             {
                 if (dead) return;
                 var path = copy.Destination;
+                if (copy.Resource is { } resource)
+                {
+                    if (await SaveOverride(copy, resource))
+                        UpdateCopyStatus("Override saved for this tab. Reload to apply. Close copy to remove it.");
+                    return;
+                }
                 if (copy.Workspace is { } folder && copy.Opened is { } opened)
                 {
                     if (WorkspaceOrigin != folder.Origin || !workspaces.Contains(folder))

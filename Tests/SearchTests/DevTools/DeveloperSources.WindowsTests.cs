@@ -428,6 +428,15 @@ internal static partial class SmokeTest
                 var projectScript = Path.Combine(project, "project.js");
                 await File.WriteAllTextAsync(projectScript, "window.project = 1;", token);
                 responses["/workspace"] = "<!doctype html><script src='/project.js'></script>"u8.ToArray();
+                using var secondListener = new TcpListener(IPAddress.Loopback, 0);
+                secondListener.Start();
+                var otherOrigin = $"http://127.0.0.1:{((IPEndPoint)secondListener.LocalEndpoint).Port}";
+                responses["/ov.js?v=1"] = responses["/ov.js?v=2"] = "window.marker = 7;"u8.ToArray();
+                responses["/override"] = "<!doctype html><script src='/ov.js?v=1'></script><iframe src='/inner'></iframe>"u8.ToArray();
+                responses["/inner"] = "<!doctype html><script src='/ov.js?v=1'></script>"u8.ToArray();
+                responses["/different"] = "<!doctype html><script src='/ov.js?v=2'></script>"u8.ToArray();
+                responses["/foreign"] = Encoding.UTF8.GetBytes($"<!doctype html><script src='{origin}/ov.js?v=1'></script>");
+                var secondServer = Task.Run(() => ServeMapFixtures(secondListener, responses, projectScript, serverToken), serverToken);
                 var serving = Task.Run(() => ServeMapFixtures(listener, responses, projectScript, serverToken), serverToken);
                 var measurements = new List<string>();
                 try
@@ -538,12 +547,79 @@ internal static partial class SmokeTest
                         }
                     }
                     await File.WriteAllLinesAsync(Path.Combine(app.DataPath, "source-map-stalls.txt"), measurements, token);
-                    window.CloseWebInspector();
+                    await ExerciseOverrides();
+                    async Task ExerciseOverrides()
+                    {
+                        var sourceBox = Find<TextBox>(dock, "WebInspectorSourceText");
+                        var button = Find<Button>(dock, "WebInspectorOverrides");
+                        var editor = Find<TextBox>(dock, "WebInspectorSourceCopyText");
+                        var status = Find<TextBlock>(dock, "WebInspectorSourceCopyStatus");
+                        var toggle = Find<CheckBox>(dock, "WebInspectorOverrideEnabled");
+                        void Choose(string command)
+                        {
+                            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            var menu = button.ContextMenu!;
+                            var choice = menu.Items.OfType<MenuItem>().Single(item =>
+                                AutomationProperties.GetAutomationId(item) == "WebInspectorOverrides" + command);
+                            menu.IsOpen = false;
+                            choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        }
+                        async Task Visit(string route, string expected, string purpose)
+                        {
+                            target.Navigate(new Uri(route));
+                            await WaitFor(target, new Uri(route).PathAndQuery, token).WaitAsync(TimeSpan.FromSeconds(8), token);
+                            var result = await target.Execute("window.marker");
+                            Check(result == expected, $"{purpose} Expected {expected}, got {result}.");
+                        }
+                        await Visit(origin + "/override", "7", "Initial script is delivered normally.");
+                        await Until(() => Items(navigator, "ov.js?v=1").Any(), "The override script was not listed.");
+                        Items(navigator, "ov.js?v=1").First().IsSelected = true;
+                        await Until(() => sourceBox.Text == "window.marker = 7;", "The override script did not open.");
+                        Choose("Add");
+                        await Until(() => editor.IsVisible && editor.Text == sourceBox.Text, "The override editor did not open.");
+                        Check(!toggle.IsEnabled && Find<TextBlock>(dock, "WebInspectorOverrideAddress").Text == origin + "/ov.js?v=1",
+                            "A new draft shows the exact resource and starts inactive.");
+                        editor.Text = "window.marker = 9;";
+                        var pick = dock.ChooseSourceDestination;
+                        dock.ChooseSourceDestination = _ => null;
+                        try { dock.TryInspectorKey(Key.S, ModifierKeys.Control | ModifierKeys.Alt); }
+                        finally { dock.ChooseSourceDestination = pick; }
+                        Check(!toggle.IsEnabled, "Bulk saves cannot activate an override.");
+                        dock.TryInspectorKey(Key.S, ModifierKeys.Control);
+                        await Until(() => status.Text.StartsWith("Override saved") && toggle.IsChecked == true,
+                            "Saving the explicit override did not enable it.");
+                        dock.TryInspectorKey(Key.Escape, ModifierKeys.None);
+                        await Visit(origin + "/override?on", "9", "The inspected tab receives the edited script.");
+                        Check(await target.Execute("frames[0].marker") == "7", "The override does not reach child frames.");
+                        await Visit(origin + "/different", "7", "The original URL query is required.");
+                        await Visit(otherOrigin + "/foreign", "7", "A different top-level origin cannot receive the edited script.");
+                        var separate = window.OpenTab(origin + "/override?other");
+                        var otherPage = window.GetPage(separate);
+                        await WaitFor(otherPage, "/override?other", token);
+                        Check(await otherPage.Execute("window.marker") == "7", "Another tab gets the original response.");
+                        window.Select(target.Tab, focus: false);
+                        await Visit(origin + "/override?again", "9", "The same inspector still owns the override.");
+                        await Until(() => Items(navigator, "ov.js?v=1").Any(), "Sources did not return to the original page.");
+                        Choose("File");
+                        toggle.IsChecked = false;
+                        toggle.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                        await Until(() => toggle.IsEnabled && toggle.IsChecked == false, "The override did not turn off.");
+                        dock.TryInspectorKey(Key.Escape, ModifierKeys.None);
+                        await Visit(origin + "/override?off", "7", "Disabling restores the original response.");
+                        await Until(() => Items(navigator, "ov.js?v=1").Any(), "Sources did not reload.");
+                        Choose("File");
+                        toggle.IsChecked = true;
+                        toggle.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                        await Until(() => toggle.IsEnabled && toggle.IsChecked == true, "The override did not turn back on.");
+                        await Visit(origin + "/override?enabled", "9", "Enabling reuses only explicitly saved content.");
+                        Check(window.CloseWebInspector(), "Close the inspector with an override enabled.");
+                        await Visit(origin + "/override?closed", "7", "Closing the inspector releases response interception.");
+                    }
                 }
                 finally
                 {
                     serverLifetime.Cancel();
-                    await serving;
+                    await Task.WhenAll(serving, secondServer);
                 }
             }
 
@@ -820,7 +896,8 @@ internal static partial class SmokeTest
                     if (line?.Split(' ') is not ["GET", var path, _]) return;
                     while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
                     var content = path == "/project.js" ? await File.ReadAllBytesAsync(projectScript, token) : files.GetValueOrDefault(path) ?? [];
-                    var type = path.EndsWith(".js") ? "text/javascript" : path.EndsWith(".map") ? "application/json" : "text/html";
+                    if (path.StartsWith("/override?", StringComparison.Ordinal)) content = files["/override"];
+                    var type = path.Split('?')[0].EndsWith(".js") ? "text/javascript" : path.EndsWith(".map") ? "application/json" : "text/html";
                     var header = $"HTTP/1.1 200 OK\r\nContent-Type: {type}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n";
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(header), token);
                     await stream.WriteAsync(content, token);

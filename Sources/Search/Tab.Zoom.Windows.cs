@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows.Automation;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 
@@ -50,23 +51,63 @@ internal sealed partial class TabPage
         button == MouseButton.Left && clicks == 2 && modifiers == (ModifierKeys.Control | ModifierKeys.Alt);
 
     private bool smartZooming;
+    private ScaleTransform? smartTransform;
 
     private void ClearSmartZoom()
     {
         if (smartTransform == null) return;
+        smartTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        smartTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         control.ClearValue(UIElement.RenderTransformProperty);
         smartTransform = null;
     }
 
-    private MatrixTransform? smartTransform;
+    internal static DoubleAnimationUsingKeyFrames? SmartAnimation(double from, double to,
+        bool instant, bool clientAnimations, bool light)
+    {
+        if (instant || !clientAnimations || from == to) return null;
+        var duration = TimeSpan.FromMilliseconds(light ? 160 : 240);
+        var animation = new DoubleAnimationUsingKeyFrames { Duration = duration, FillBehavior = FillBehavior.Stop };
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(from, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        animation.KeyFrames.Add(new SplineDoubleKeyFrame(to, KeyTime.FromTimeSpan(duration),
+            new KeySpline(.42, 0, .58, 1)));
+        return animation;
+    }
+
+    private void MoveSmartZoom(double scale, double centerX, double centerY)
+    {
+        // Reverse from the displayed scale even when another tap arrives mid-transition.
+        var from = smartTransform?.ScaleX ?? 1;
+        ClearSmartZoom();
+        var animation = SmartAnimation(from, scale, app.Prefs.InstantMotion,
+            SystemParameters.ClientAreaAnimation, app.Prefs.SavePower && SleepResources.Saving);
+        if (animation == null && scale == 1) return;
+        var transform = new ScaleTransform(scale, scale, centerX, centerY);
+        control.RenderTransform = smartTransform = transform;
+        if (animation == null) return;
+        var clock = animation.CreateClock();
+        clock.Completed += (_, _) =>
+        {
+            if (smartTransform != transform) return;
+            if (scale == 1) ClearSmartZoom();
+            else
+            {
+                transform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                transform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            }
+        };
+        transform.ApplyAnimationClock(ScaleTransform.ScaleXProperty, clock);
+        transform.ApplyAnimationClock(ScaleTransform.ScaleYProperty, clock);
+    }
 
     internal async Task<bool> SmartZoom(Point point)
     {
         if (smartZooming || !control.IsVisible || Core is not { Settings.IsPinchZoomEnabled: true } core ||
             Loading || !new Rect(control.RenderSize).Contains(point)) return false;
-        if (smartTransform != null)
+        if (smartTransform is { } current &&
+            (double)current.GetAnimationBaseValue(ScaleTransform.ScaleXProperty) > 1)
         {
-            ClearSmartZoom();
+            MoveSmartZoom(1, current.CenterX, current.CenterY);
             return true;
         }
         var navigation = currentNavigationId;
@@ -122,8 +163,7 @@ internal sealed partial class TabPage
             var ratio = target.Scale;
             var dx = Math.Clamp((target.X - startX) * zoom * ratio, 0, size.Width * (ratio - 1));
             var dy = Math.Clamp((target.Y - startY) * zoom * ratio, 0, size.Height * (ratio - 1));
-            smartTransform = new MatrixTransform(ratio, 0, 0, ratio, -dx, -dy);
-            control.RenderTransform = smartTransform;
+            MoveSmartZoom(ratio, dx / (ratio - 1), dy / (ratio - 1));
             return true;
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or

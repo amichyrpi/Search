@@ -426,7 +426,7 @@ internal sealed class SavedPasswordsView : Grid
         });
     }
 
-    private async Task Import()
+    internal async Task Import()
     {
         if (!Current() || busy) return;
         Conceal();
