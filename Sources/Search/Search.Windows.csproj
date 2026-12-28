@@ -77,7 +77,7 @@
     <Compile Include="ThemesPage.cs;ScrollKept.cs" />
     <Compile Include="Peek.Windows.cs;PeekMission.cs" />
     <Compile Include="BookmarksBar.cs;BookmarksFile.cs;OtherBrowsers.cs;MediaKeys.Windows.cs;LocalMarkdownPreview.cs" />
-    <Compile Include="History.Views.cs;Player.Views.cs;Player.Windows.cs;Spotify.Windows.cs" />
+    <Compile Include="History.Views.cs;Player.Views.cs;Player.Windows.cs;Print.Windows.cs;FileReadRoot.Windows.cs;Spotify.Windows.cs" />
     <Compile Include="VideoKeys.cs;NativePiP.cs" />
     <Compile Include="../../Tests/WindowsRoutingSmoke.cs" Link="WindowsRoutingSmoke.cs" />
     <Compile Include="../../Tests/SearchTests/PrivateWindowTests.cs" Link="PrivateWindowTests.cs" />

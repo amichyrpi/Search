@@ -418,7 +418,7 @@ internal sealed partial class BrowserWindow
             yield return new("file.import", "Bring Things Over…", BringThingsOver);
             yield return new("file.exportBookmarks", "Export Bookmarks…", ExportBookmarks);
             yield return new("file.exportHistory", "Export History…", ExportHistory);
-            yield return new("history.clearData", "Clear History…", ShowClearHistory, Keywords: "clear browsing data");
+            yield return new("history.clear", "Clear History…", ShowClearHistory);
         }
 
         foreach (var (name, action) in panel.Skip(1))

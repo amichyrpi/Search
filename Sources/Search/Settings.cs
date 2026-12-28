@@ -1024,7 +1024,15 @@ internal sealed partial class WpfSettings : UserControl
                 Section("Privacy and history", "\uEA18");
                 Toggle("Remember browsing history", Prefs.SaveHistory, value => Prefs.SaveHistory = value);
                 Section("Clear", "trash");
-                Button("Clear browsing history", "Clear History…", browser.ShowClearHistory);
+                if (MatchRow("Clear browsing history", "clear browsing data export history"))
+                {
+                    var actions = new StackPanel { Orientation = Orientation.Horizontal };
+                    actions.Children.Add(Design.ActionPill("Export…", "Export History…", browser.ExportHistory));
+                    var clear = Design.ActionPill("Clear…", "Clear History…", browser.ShowClearHistory);
+                    clear.Margin = new Thickness(8, 0, 0, 0);
+                    actions.Children.Add(clear);
+                    Row("Clear browsing history", actions);
+                }
                 Button("Cookies and sign-ins", "Clear cookies", () => _ = ClearCookies());
                 Button("Cache", "Clear cache", () => _ = ClearCache());
                 Button("Clear cookies, site data and cache", "Clear site data", () => _ = ClearData());

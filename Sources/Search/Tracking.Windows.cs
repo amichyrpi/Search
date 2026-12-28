@@ -39,7 +39,8 @@ internal sealed class PrivacySignal
     private (bool Top, bool Frame)? scriptSignal;
 
     internal void Attach(CoreWebView2 core, Func<bool> enabled,
-        Action<CoreWebView2WebResourceRequestedEventArgs, Uri> onDocumentRequest)
+        Action<CoreWebView2WebResourceRequestedEventArgs, Uri> onDocumentRequest,
+        Action<CoreWebView2WebResourceRequestedEventArgs, string>? onFileRequest = null)
     {
         _ = ObserveWorkerStartup(core, enabled);
         core.NavigationStarting += (_, args) =>
@@ -68,7 +69,13 @@ internal sealed class PrivacySignal
         core.WebResourceRequested += (_, args) =>
         {
             var request = args.Request;
-            if (!Uri.TryCreate(request.Uri, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")) return;
+            var address = request.Uri;
+            if (address.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                onFileRequest?.Invoke(args, address);
+                return;
+            }
+            if (!Uri.TryCreate(address, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")) return;
             var headers = request.Headers;
             if (args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document)
             {

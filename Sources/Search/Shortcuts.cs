@@ -79,6 +79,7 @@ internal sealed partial class BrowserWindow
         new("edit.copyCleanLink", "Copy clean link", Key.C, Ctrl | Shift | Alt, "Ctrl+Alt+Shift+C"),
         new("paste", "Paste and go", Key.V, Ctrl | Shift, "Ctrl+Shift+V"),
         new("history", "Show history", Key.Y, Ctrl, "Ctrl+Y"),
+        new("history.clearData", "Clear Browsing Data…", Key.Delete, Ctrl | Shift, "Ctrl+Shift+Delete"),
         new("download", "Show downloads", Key.J, Ctrl | Shift, "Ctrl+Shift+J"),
         new("toggleDownloadsPanel", "Toggle downloads side panel", Key.None, ModifierKeys.None, ""),
         new("preferences", "Settings", Key.OemComma, Ctrl, "Ctrl+,"),
@@ -375,6 +376,7 @@ internal sealed partial class BrowserWindow
             case "bookmarks.all": BookmarkAllTabs(); break;
             case "bookmarks": ShowLibrary(LibraryPage.Bookmarks); break;
             case "history": ShowLibrary(LibraryPage.History); break;
+            case "history.clearData": ShowClearHistory(); break;
             case "download": ShowDownloads(); break;
             case "toggleDownloadsPanel": ShowDownloadsSidePanel(toggle: true); break;
             case "tabs.sleep": SleepFront(); break;
@@ -909,6 +911,7 @@ internal sealed partial class BrowserWindow
             ("Bring Things Over…", BringThingsOver),
             ("Import History…", ImportHistory),
             ("Export History…", ExportHistory),
+            ("Clear Browsing Data…", ShowClearHistory),
             ("Clear History…", ShowClearHistory),
             ("Downloads", ShowDownloads),
             ("Extensions", () => ExecuteCommand("extensions")),
@@ -1028,6 +1031,7 @@ internal sealed partial class BrowserWindow
         var wraps = Prefs.WrapSpaces && spaceCreation == null &&
             (!Prefs.ProfilesInOneWindow || app.OneWindowSpaces(this).Count == spaces.Count);
         var direction = Math.Sign(Browser.RingGap(gap, spaces.Count, wraps));
+        var leaving = direction == 0 ? null : spacePaint;
         ClearSpaceCreation();
         DismissOverlay();
         CloseAllPeeks();
@@ -1039,7 +1043,7 @@ internal sealed partial class BrowserWindow
             browser.Select(taking);
         }
         Draw();
-        SlideToSpace(direction, precise);
+        SlideToSpace(direction, precise, leaving: leaving);
         if (libraryPanel == LibraryPage.Downloads) { CloseDownloadSidePanel(); ShowDownloadsSidePanel(toggle: false); }
         else if (libraryPanel is { } panel) ShowLibrary(panel);
         else if (IsActive && !EditingChrome && spreadSurface == null && app.GlobalField == null)

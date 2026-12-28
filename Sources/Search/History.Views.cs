@@ -535,7 +535,7 @@ internal sealed partial class BrowserWindow
             if (clearing) return false;
             if (key == Key.A && modifiers == ModifierKeys.Control && order.Length > 0) SelectAll();
             else if (!selection.Picking) return false;
-            else if (key is Key.Delete or Key.Back) Remove(selection.Picked);
+            else if (key is Key.Delete or Key.Back && modifiers == ModifierKeys.None) Remove(selection.Picked);
             else if (key == Key.Escape) Cancel();
             else return false;
             return true;

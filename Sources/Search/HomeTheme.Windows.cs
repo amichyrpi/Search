@@ -112,6 +112,7 @@ internal sealed partial class BrowserWindow
     {
         Design.Use(chrome, Panel.BackgroundProperty, "Ground");
         var background = new Border { Background = wall, IsHitTestVisible = false };
+        spacePaint = background;
         if (wall is LinearGradientBrush && Prefs.HomeTheme != null)
             background.SizeChanged += (_, e) => background.Background = HomeWall(e.NewSize);
         Grid.SetRowSpan(background, 2);

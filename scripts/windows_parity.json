@@ -661,8 +661,8 @@
       "PinLooksAwakeTests.cs verifies default and opt-in waiting rules. PinSleepAppearance.WindowsTests.cs tests actual WebView2 suspension, retained state, restoration and row, square and shared-pin rendering."
     ],
     "Tests/SearchTests/TabKeysPinsTests.swift": [
-      "Partial",
-      "`TabKeysPinsTests.cs` covers inclusion choices and next/previous navigation. Legacy key migration remains."
+      "Verified",
+      "TabKeysPinsTests.cs checks numbering, cycling, foldered and square pins, legacy keys in either order, explicit overrides and persistence."
     ],
     "Sources/Search/UnreadBadge.swift": [
       "Verified",
@@ -3119,6 +3119,58 @@
     "Tests/SearchTests/RowCarryTests.swift": [
       "Partial",
       "SidebarSplitDragTests.WindowsTests.cs and TabDrag.WindowsTests.cs exercise both layouts, midpoint insertion across pairs, the lifted half, pin suppression, cancellation, returning to the row and tearing off. Exact drag imagery remains unverified."
+    ],
+    "Sources/Search/WashMix.swift": [
+      "Partial",
+      "SpaceSwipe.cs ties the departing and arriving space or wallpaper brushes to the same glide frames as local rows. SpaceLookPreview.WindowsTests.cs checks the old brush, target strength, cleanup and instant mode. Live drag reversals and cross-profile blends differ."
+    ],
+    "Tests/SearchTests/ClearBrowsingDataTests.swift": [
+      "Verified",
+      "ClearBrowsingDataTests.WindowsTests.cs checks Privacy, Ctrl+Shift+Delete, switching an existing history tab to clearing, repeated invocation and normal history entry."
+    ],
+    "Tests/SearchTests/FileChoiceTests.swift": [
+      "Verified",
+      "FileChoiceTests.WindowsTests.cs checks one cancellation and one selection through WebView2 file chooser interception. Windows owns the native dialog."
+    ],
+    "Tests/SearchTests/FileReadRootTests.swift": [
+      "Partial",
+      "FileReadRootTests.WindowsTests.cs checks loopback-free local asset loading, directory limits, traversal and junction boundaries. Apple volume aliases are platform-specific."
+    ],
+    "Tests/SearchTests/AgentQuestionPlaceTests.swift": [
+      "Verified",
+      "AgentQuestionPlaceTests.cs checks a named place and the missing-place disclosure."
+    ],
+    "Sources/Search/AgentTrust.swift": [
+      "Partial",
+      "AgentControl.cs and AgentTrustTests.cs check per-session approval, launcher disclosure, stop and revocation. No persistent launcher grants or access to existing profiles."
+    ],
+    "Tests/SearchTests/AgentTrustTests.swift": [
+      "Partial",
+      "AgentControl.cs and AgentTrustTests.cs check per-session approval, launcher disclosure, stop and revocation. No persistent launcher grants or access to existing profiles."
+    ],
+    "Tests/SearchTests/AgentCardTests.swift": [
+      "Partial",
+      "AgentBridge.WindowsTests.cs checks the approval UI, permission detail, keyboard handling and stop controls. Exact drawing across font scales is not verified."
+    ],
+    "Tests/SearchTests/TrustAnswersTests.swift": [
+      "Verified",
+      "TrustAnswersTests.cs covers fan-out, single answers, expiry, certificate identity and unrelated pages. This tests the coordinator, not WebView2 certificate overrides."
+    ],
+    "Sources/Search/TrustAnswers.swift": [
+      "Partial",
+      "TrustAnswers.cs implements the decision coordinator. WebView2 retains certificate enforcement and this coordinator is not wired to native certificate decisions."
+    ],
+    "Tests/SearchTests/PrintOriginTests.swift": [
+      "Verified",
+      "PrintOriginTests.cs and PrintJob.WindowsTests.cs verify same-origin suppression and resetting on a cross-origin commit even without printing. Cancellation is observed on the Search confirmation."
+    ],
+    "Tests/SearchTests/PrintJobTests.swift": [
+      "Partial",
+      "PrintJob.WindowsTests.cs verifies independent print settings with native in-memory PDF output. Windows printer queues and dialog state are unverified."
+    ],
+    "Tests/SearchTests/YouTubeAmbientTests.swift": [
+      "Verified",
+      "YouTubeAmbientTests.cs and YouTubeAmbient.WindowsTests.cs check explicit watch choices, existing Shorts choices, unrelated fields, cookie visibility, attributes and navigation using a disposable cookie store."
     ]
   },
   "settings": {
@@ -4284,7 +4336,7 @@
     ],
     "agents": [
       "Partial",
-      "Let coding agents use Search enables a session-only MCP bridge. AgentBridge.WindowsTests.cs and AgentBanner.WindowsTests.cs exercise a real stdio client, approval, isolation and Stop. One local client at a time, without remembered trust."
+      "Let coding agents use Search enables a session-only MCP bridge. AgentBridge.WindowsTests.cs and AgentBanner.WindowsTests.cs exercise a real stdio client, approval, isolation and Stop. One local client at a time, without remembered trust. The approval card discloses the launcher and requested place and the sidebar and strip expose Stop."
     ]
   },
   "features": {

@@ -27,6 +27,7 @@ internal sealed class AgentBanner : Window
     private readonly TextBlock preview = new() { Name = "AgentApprovalPreview", TextWrapping = TextWrapping.Wrap };
     private readonly Border approval = new() { Visibility = Visibility.Collapsed };
     private readonly Button allow;
+    private readonly Button deny;
     private readonly Func<Uri, (int Status, string Headers, string Body)?>? fixture;
     private readonly bool offline;
     private readonly List<Uri> history = [];
@@ -38,17 +39,21 @@ internal sealed class AgentBanner : Window
     private bool busy;
     private Uri? resourceOrigin;
     private string? loadedSource;
+    internal string ClientName { get; }
     private TaskCompletionSource<bool>? decision;
+    private TaskCompletionSource<bool>? pressedDecision;
     private PendingNavigation? navigation;
 
     internal AgentBanner(App app, Window owner, Action stop) : this(app, owner, stop, null) { }
 
     internal AgentBanner(App app, Window owner, Action stop,
-        Func<Uri, (int Status, string Headers, string Body)?>? fixture, string? clientName = null)
+        Func<Uri, (int Status, string Headers, string Body)?>? fixture, string? clientName = null,
+        string? program = null, string? askedFor = null)
     {
         if (fixture is not null && !app.IsTest)
             throw new InvalidOperationException("Agent fixtures require the smoke-test app.");
         this.fixture = fixture;
+        ClientName = clientName ?? "A program";
         offline = app.IsTest;
         Owner = owner;
         Title = "Search — Coding Agent";
@@ -82,6 +87,12 @@ internal sealed class AgentBanner : Window
             client.TextTrimming = TextTrimming.CharacterEllipsis;
             labels.Children.Add(client);
         }
+        var detail = Design.Text(AgentQuestion.Detail(program, askedFor), "Muted", 12);
+        detail.Name = "AgentQuestionPlace";
+        detail.TextWrapping = TextWrapping.Wrap;
+        detail.TextTrimming = TextTrimming.None;
+        detail.Margin = new Thickness(0, 4, 0, 4);
+        labels.Children.Add(detail);
         status.TextWrapping = TextWrapping.Wrap;
         labels.Children.Add(status);
 
@@ -98,29 +109,29 @@ internal sealed class AgentBanner : Window
         Design.Use(preview, TextBlock.ForegroundProperty, "Ink");
         review.Children.Add(new ScrollViewer
         {
-            Content = preview, MaxHeight = 150, Margin = new Thickness(0, 8, 0, 8),
+            Content = preview, MaxHeight = 120, Margin = new Thickness(0, 8, 0, 8),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         });
         var responses = new StackPanel { Orientation = Orientation.Horizontal };
         review.Children.Add(responses);
-        var deny = Design.Button("Decline", "Decline request", () => decision?.TrySetResult(false), "Ground");
+        deny = Design.Button("Decline", "Decline request", () => decision?.TrySetResult(false), "Ground");
         deny.Name = "AgentDecline";
         responses.Children.Add(deny);
         allow = Design.Button("Open page", "Approve request", () =>
         {
-            if (offline) decision?.TrySetResult(true);
+            if (fixture != null) decision?.TrySetResult(true);
         }, "Ground");
         allow.Margin = new Thickness(8, 0, 0, 0);
         allow.Name = "AgentApprove";
+        // Return and Space already in flight must never approve a new prompt.
+        allow.Focusable = false;
         // An automation invocation of the button's Click cannot approve a live request.
+        allow.PreviewMouseLeftButtonDown += (_, _) => pressedDecision = IsActive ? decision : null;
         allow.PreviewMouseLeftButtonUp += (_, _) =>
         {
-            if (IsActive && allow.IsPressed && allow.IsMouseOver) decision?.TrySetResult(true);
-        };
-        allow.PreviewKeyDown += (_, args) =>
-        {
-            if (IsActive && allow.IsKeyboardFocused && !args.IsRepeat && args.Key is Key.Space or Key.Enter)
-                args.Handled = decision?.TrySetResult(true) == true;
+            if (IsActive && allow.IsPressed && allow.IsMouseOver && pressedDecision == decision)
+                decision?.TrySetResult(true);
+            pressedDecision = null;
         };
         responses.Children.Add(allow);
 
@@ -263,7 +274,12 @@ internal sealed class AgentBanner : Window
         allow.ToolTip = action;
         System.Windows.Automation.AutomationProperties.SetName(allow, action);
         approval.Visibility = Visibility.Visible;
-        if (!offline && !IsActive) Activate();
+        if (!offline)
+        {
+            if (!IsActive) Activate();
+            // Escape and keyboard dismissal remain available on every request.
+            deny.Focus();
+        }
         try
         {
             var accepted = await pending.Task.WaitAsync(token);
@@ -272,7 +288,7 @@ internal sealed class AgentBanner : Window
         }
         finally
         {
-            decision = null;
+            pressedDecision = decision = null;
             approval.Visibility = Visibility.Collapsed;
             preview.Text = "";
         }

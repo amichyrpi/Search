@@ -24,6 +24,7 @@ internal static partial class SmokeTest
             var page = window.GetPage(music);
             await WaitFor(page, "/regular", token);
             await ExerciseLiveRate(page, token);
+            await ExerciseYouTubeAmbient(app, page, token);
             // Real media elements and transport through WebView2. A silent canvas stream
             // keeps the fixture independent of installed sound devices or protected media.
             await page.Execute("""

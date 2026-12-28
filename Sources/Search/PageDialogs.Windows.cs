@@ -41,11 +41,15 @@ internal sealed partial class TabPage
         var leaving = kind == CoreWebView2ScriptDialogKind.Beforeunload;
         var alert = kind == CoreWebView2ScriptDialogKind.Alert;
         if (!alert && !prompt && !leaving && kind != CoreWebView2ScriptDialogKind.Confirm) return;
+        var printing = kind == CoreWebView2ScriptDialogKind.Confirm && args.Message == printQuestion;
+        var finishPrint = printing ? BeginPagePrint() : null;
+        if (printing && finishPrint == null) return;
         // Never derive the title from the message or the top-level page. The
         // frame asking can be a different origin, including a different port.
         var origin = Uri.TryCreate(args.Uri, UriKind.Absolute, out var url) &&
             url.Scheme is "http" or "https" ? url.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped) : "This page says";
-        var message = leaving ? "Leave this page? Changes you made may not be saved." : args.Message;
+        var message = printing ? "Open the print dialog for this page?" :
+            leaving ? "Leave this page? Changes you made may not be saved." : args.Message;
         var entry = prompt ? Design.Entry("Your answer", args.DefaultText ?? "") : null;
         var title = Design.Text(origin, "Ink", 13);
         title.FontWeight = FontWeights.SemiBold;
@@ -91,7 +95,7 @@ internal sealed partial class TabPage
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             }
         };
-        AutomationProperties.SetAutomationId(overlay, "PageDialog");
+        AutomationProperties.SetAutomationId(overlay, printing ? "PrintQuestion" : "PageDialog");
         AutomationProperties.SetName(overlay, origin + " asks");
         KeyboardNavigation.SetTabNavigation(overlay, KeyboardNavigationMode.Cycle);
         Panel.SetZIndex(overlay, 50);
@@ -108,6 +112,7 @@ internal sealed partial class TabPage
             container.Children.Remove(overlay);
             try
             {
+                if (finishPrint != null) ok = finishPrint(ok);
                 if (ok && !alert && !disposed)
                 {
                     if (entry != null) args.ResultText = entry.Text;
@@ -136,7 +141,7 @@ internal sealed partial class TabPage
                 cancel.Margin = new Thickness(0, 0, 8, 0);
                 buttons.Children.Add(cancel);
             }
-            var label = leaving ? "Leave" : "OK";
+            var label = printing ? "Print…" : leaving ? "Leave" : "OK";
             var accept = Design.ActionPill(label, label, () => Choose(true), filled: true);
             buttons.Children.Add(accept);
             content.Children.Add(buttons);

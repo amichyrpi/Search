@@ -187,7 +187,10 @@ internal static partial class SmokeTest
         var checkLocalPlan = Environment.GetEnvironmentVariable("SEARCH_SMOKE_LOCAL_AUTOMATION") == "1";
         var checkSettings = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SETTINGS") == "1";
         var checkTrouble = Environment.GetEnvironmentVariable("SEARCH_SMOKE_TROUBLE") == "1";
-        if (checkTrouble || checkSettings || checkLocalPlan || checkQuestions || checkContact || checkRemoval || checkHomeFocus || checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
+        var checkWash = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SPACE_WASH") == "1";
+        var checkData = Environment.GetEnvironmentVariable("SEARCH_SMOKE_DATA_FILES") == "1";
+        var checkPrinting = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PRINT") == "1";
+        if (checkPrinting || checkData || checkWash || checkTrouble || checkSettings || checkLocalPlan || checkQuestions || checkContact || checkRemoval || checkHomeFocus || checkTransition || checkReload || checkApps || checkTyping || checkExtensions || checkCards || checkOwnMouse || checkCorpus || checkPicture || checkArchive)
         {
             try
             {
@@ -195,6 +198,21 @@ internal static partial class SmokeTest
                 app.Prefs.Welcomed = true;
                 app.OpenWindow(show: false);
                 var checks = new List<string>();
+                if (checkWash)
+                {
+                    await ExerciseSpaceLookPreview(app, timeout.Token);
+                    checks.Add("space colour preview and glide");
+                }
+                if (checkPrinting)
+                {
+                    await ExercisePrinting(app, baseUrl, timeout.Token);
+                    checks.Add("print origin, cancellation, and PDF output");
+                }
+                if (checkData)
+                {
+                    await ExerciseDataFiles(app, timeout.Token);
+                    checks.Add("clearing browsing data, file chooser and local file loading");
+                }
                 if (checkTrouble)
                 {
                     await ExerciseCutShort(app, baseUrl, timeout.Token);
@@ -896,6 +914,8 @@ internal static partial class SmokeTest
             await ExerciseAgentBanner(app, timeout.Token);
             await ExerciseAgentBridge(app, timeout.Token);
             await ExerciseLocalAutomation(app, timeout.Token);
+            await ExerciseDataFiles(app, timeout.Token);
+            await ExercisePrinting(app, baseUrl, timeout.Token);
             await ExerciseWebMIDI(app, baseUrl, timeout.Token);
             await CheckOptInSettings(timeout.Token);
             await ExerciseWhatsNew(app, baseUrl, timeout.Token);
@@ -1225,6 +1245,13 @@ internal static partial class SmokeTest
 
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr value, IntPtr coordinates);
+
+    private static async Task ExerciseDataFiles(App app, CancellationToken token)
+    {
+        await ExerciseClearBrowsingData(app, token);
+        await ExerciseFileChoice(app, token);
+        await ExerciseFileReadRoot(app, token);
+    }
 
     private static IEnumerable<DependencyObject> VisualChildren(DependencyObject current)
     {

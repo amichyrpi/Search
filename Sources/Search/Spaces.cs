@@ -1092,6 +1092,7 @@ internal sealed partial class BrowserWindow
     private void AddSpaceWash()
     {
         if (MakeSpaceWash(CurrentWash, Design.IsDark(Prefs.Look)) is not { } surface) return;
+        spacePaint = surface;
         AutomationProperties.SetAutomationId(surface, "WindowSpaceWash");
         if (GlassActive)
         {

@@ -1740,7 +1740,7 @@ internal sealed partial class WpfSettings
         "Use WebView2 form autofill" => ("person", "Let WebView2 remember names, addresses and other form entries. Payment cards are excluded."),
         "Offer passkeys" => ("person.badge.key", "Sign in with Windows Hello on sites that offer passkeys"),
         "Offer codes from Messages" => ("key", "Right-click a verification field on an HTTPS page to paste a code copied from Phone Link or Messages"),
-        "Let coding agents use Search" => ("terminal", "For this session only. Review each site and choose what text to share in an isolated window"),
+        "Let coding agents use Search" => ("terminal", "For this session only. Review sites and text in an isolated window. Stop with Ctrl+Alt+Shift+."),
         "Suggest strong passwords" => ("\uE192", "Right-click an empty new-password field on a secure sign-up form"),
         "Allow local test plans" => ("\uE943", "Review each JSON plan before running it on isolated built-in test pages"),
         "Windows updates" => ("\uE895", "Search " + WindowsUpdater.RunningVersion),

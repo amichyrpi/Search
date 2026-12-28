@@ -36,6 +36,7 @@ internal sealed partial class BrowserWindow
         edgeColumn.Child = null;
         if (tabScroller is not null) tabScroll = top ? tabScroller.HorizontalOffset : tabScroller.VerticalOffset;
         ResetShortcutRows();
+        spacePaint = null;
         KeepPageMounted(chrome.Children, scene);
         chrome.RowDefinitions.Clear();
         chrome.ColumnDefinitions.Clear();
@@ -414,6 +415,7 @@ internal sealed partial class BrowserWindow
             strip.Children.Add(spaces);
         }
         AddUpdateNotice(strip, strip: true);
+        AddAgentNotice(strip, strip: true);
         var tabs = MakeTabList(horizontal: true, out var end);
         strip.Children.Add(tabs);
         // The tint and drag surface run edge to edge. Only the controls are inset.
@@ -619,6 +621,7 @@ internal sealed partial class BrowserWindow
         DockPanel.SetDock(foot, Dock.Bottom);
         sidebar.Children.Add(foot);
         AddUpdateNotice(sidebar, strip: false);
+        AddAgentNotice(sidebar, strip: false);
         AddPlayerRows();
         sidebar.Children.Add(MakeInlineSpaceCard(horizontal: false) ?? MakeTabList(horizontal: false, out _));
 

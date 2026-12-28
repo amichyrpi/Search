@@ -388,7 +388,61 @@ internal sealed partial class BrowserWindow
     }
 
     // Only the tab list slides. The page and caption buttons stay in place.
-    private void SlideToSpace(int direction, bool precise, bool profile = false)
+    // Only the colour/gradient or Home brush travels with the rows. Leave the
+    // desktop material, grain, text and live document out of the transition.
+    private FrameworkElement? spacePaint;
+    private static Brush? WashBrush(FrameworkElement? layer) => layer switch
+    {
+        Grid grid => grid.Background,
+        Border wallpaper => wallpaper.Background,
+        _ => null
+    };
+
+    private void MixSpaceWash(FrameworkElement? leaving, DoubleAnimationUsingKeyFrames glide, double distance)
+    {
+        if (SystemParameters.HighContrast || ReferenceEquals(leaving, spacePaint)) return;
+        var source = WashBrush(leaving);
+        var target = WashBrush(spacePaint);
+        if (source == null && target == null || source is SolidColorBrush a && target is SolidColorBrush b &&
+            a.Color == b.Color && a.Opacity == b.Opacity) return;
+
+        DoubleAnimationUsingKeyFrames Fade(bool outgoing, double opacity)
+        {
+            var fade = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
+            foreach (LinearDoubleKeyFrame frame in glide.KeyFrames)
+            {
+                var oldShare = Math.Clamp(frame.Value / distance, 0, 1);
+                fade.KeyFrames.Add(new LinearDoubleKeyFrame(opacity * (outgoing ? oldShare : 1 - oldShare), frame.KeyTime));
+            }
+            return fade;
+        }
+
+        if (source != null)
+        {
+            var prior = new Border
+            {
+                Background = source.CloneCurrentValue(), IsHitTestVisible = false, Opacity = 0
+            };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(prior, "LeavingSpaceWash");
+            Panel.SetZIndex(prior, -11);
+            Grid.SetRowSpan(prior, 2);
+            chrome.Children.Insert(0, prior);
+            var exit = Fade(true, 1);
+            exit.Completed += (_, _) => chrome.Children.Remove(prior);
+            prior.BeginAnimation(OpacityProperty, exit);
+        }
+        if (target != null)
+        {
+            // Animated opacity belongs to this layer alone, never a shared
+            // wallpaper resource. Stop restores its original strength.
+            var brush = target.CloneCurrentValue();
+            if (spacePaint is Grid grid) grid.Background = brush;
+            else if (spacePaint is Border wallpaper) wallpaper.Background = brush;
+            brush.BeginAnimation(Brush.OpacityProperty, Fade(false, brush.Opacity));
+        }
+    }
+
+    private void SlideToSpace(int direction, bool precise, bool profile = false, FrameworkElement? leaving = null)
     {
         if (direction == 0 || Prefs.InstantMotion || !SystemParameters.ClientAreaAnimation ||
             tabScroller?.Content is not FrameworkElement list || barHidden) return;
@@ -415,6 +469,7 @@ internal sealed partial class BrowserWindow
             slide.BeginAnimation(TranslateTransform.XProperty, null);
         };
         list.RenderTransform = slide;
+        if (!profile) MixSpaceWash(leaving, glide, distance);
         slide.BeginAnimation(TranslateTransform.XProperty, glide);
     }
 }

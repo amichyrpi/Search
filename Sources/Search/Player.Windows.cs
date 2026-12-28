@@ -4,6 +4,44 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
+internal static class YouTubeAmbientCookie
+{
+    // Only signal that a readable preference exists. Cookie contents stay in the
+    // current WebView2 profile, outside the page-to-host message channel.
+    internal const string Script = """
+        (() => {
+          if (window !== window.top || location.protocol !== 'https:' ||
+              !['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com'].includes(location.hostname)) return;
+          const post = globalThis.chrome?.webview?.postMessage?.bind(globalThis.chrome.webview);
+          if (!post) return;
+          function syncChoice() {
+            try { if (/(?:^|;\s*)PREF=/.test(document.cookie)) post('__SEARCH_PLAYER_KEY__:ambient'); } catch {}
+          }
+          syncChoice();
+          document.addEventListener('yt-navigate-start', syncChoice, true);
+        })();
+        """;
+
+    internal static async Task Apply(CoreWebView2CookieManager manager, Uri address, Func<bool> current)
+    {
+        try
+        {
+            var cookies = await manager.GetCookiesAsync(address.AbsoluteUri);
+            if (!current()) return;
+            // Prefer a shared domain choice over a host-only copy, and never
+            // modify a preference hidden from this page or scoped to another path.
+            var preference = cookies.Where(cookie => cookie.Name == "PREF" && !cookie.IsHttpOnly &&
+                    YouTubeAmbient.VisibleTo(address, cookie.Domain, cookie.Path))
+                .OrderByDescending(cookie => cookie.Domain.StartsWith('.')).FirstOrDefault();
+            if (preference == null || YouTubeAmbient.WithShortsChoice(preference.Value) is not { } updated) return;
+            preference.Value = updated;
+            manager.AddOrUpdateCookie(preference);
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or
+            NotSupportedException or OperationCanceledException) { }
+    }
+}
+
 internal static class LiveRate
 {
     // Keep a player that nudges its speed near 1x on the same playback path
@@ -66,7 +104,7 @@ internal sealed partial class TabPage
     {
         using var stream = typeof(TabPage).Assembly.GetManifestResourceStream("Search.Windows.Assets.Player.js")!;
         using var reader = new StreamReader(stream);
-        return LiveRate.Script + "\n" + reader.ReadToEnd();
+        return LiveRate.Script + "\n" + YouTubeAmbientCookie.Script + "\n" + reader.ReadToEnd();
     });
 
     private readonly Dictionary<CoreWebView2Frame, MediaDocument> mediaFrames = [];
@@ -137,6 +175,17 @@ internal sealed partial class TabPage
         {
             var payload = JsonSerializer.Deserialize<string>(message);
             if (payload == null) return;
+            if (payload.AsSpan(playerChannel.Length + 1).SequenceEqual("ambient"))
+            {
+                if (media == mainMedia && Core is { } core && Uri.TryCreate(args.Source, UriKind.Absolute, out var address) &&
+                    YouTubeAmbient.Applies(address) && Source == address)
+                {
+                    var navigation = currentNavigationId;
+                    _ = YouTubeAmbientCookie.Apply(core.CookieManager, address,
+                        () => Core == core && currentNavigationId == navigation && Source == address);
+                }
+                return;
+            }
             using var json = JsonDocument.Parse(payload[(playerChannel.Length + 1)..]);
             var data = json.RootElement;
             if (data.ValueKind != JsonValueKind.Object || Text("documentId") is not { Length: > 0 } id) return;

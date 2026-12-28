@@ -224,6 +224,7 @@ internal sealed partial class TabPage : IDisposable
             if (disposed) return;
             core.IsDocumentPlayingAudioChanged += (_, _) => { if (!disposed) Tab.PlayingAudio = core.IsDocumentPlayingAudio; };
             await InstallPlayer(core);
+            await InstallPagePrinting(core);
             if (disposed) return;
             if (!IsPeek) await InstallSleepGuard(core);
             if (disposed) return;
@@ -235,6 +236,8 @@ internal sealed partial class TabPage : IDisposable
             RemoteMarkdown.Observe(this, core);
             ObserveZoom(core);
             core.NavigationStarting += NavigationStarting;
+            var onFileRequest = FileReadRoot.Observe(core, app.Runtime, app.IsTest ? app.DataPath :
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
             core.FrameNavigationStarting += (_, args) =>
             {
                 if (!MailDraft.IsMailto(args.Uri)) return;
@@ -351,7 +354,7 @@ internal sealed partial class TabPage : IDisposable
             core.WebMessageReceived += InputMessage;
             core.WindowCloseRequested += (_, _) => owner.PageAskedToClose(this);
             core.ContainsFullScreenElementChanged += (_, _) => owner.OnWebFullscreen(this, core.ContainsFullScreenElement);
-            privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested);
+            privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested, onFileRequest);
             if (app.IsTest) SmokeTest.AttachMediaShieldFixture(core, app.Runtime);
             await privacyNavigation.ObserveTLS(core);
             if (disposed) return;

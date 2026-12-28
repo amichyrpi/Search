@@ -1,4 +1,38 @@
+using System.Globalization;
+
 namespace Search.Core;
+
+internal static class YouTubeAmbient
+{
+    internal static bool Applies(Uri page) => page is { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true,
+        UserInfo: "", IdnHost: "youtube.com" or "www.youtube.com" or "m.youtube.com" or "music.youtube.com" };
+
+    internal static bool VisibleTo(Uri page, string domain, string path)
+    {
+        var host = page.IdnHost;
+        if (!host.Equals(domain.TrimStart('.'), StringComparison.OrdinalIgnoreCase) &&
+            !(domain.StartsWith('.') && host.EndsWith(domain, StringComparison.OrdinalIgnoreCase))) return false;
+        var request = page.AbsolutePath;
+        return path.StartsWith('/') && request.StartsWith(path, StringComparison.Ordinal) &&
+            (request.Length == path.Length || path.EndsWith('/') || request[path.Length] == '/');
+    }
+
+    // The Shorts menu shows the watch-page choice but playback reads separate flags.
+    // Seed those bits only when the user has chosen a watch setting and no Shorts setting.
+    internal static string? WithShortsChoice(string preference)
+    {
+        var fields = preference.Split('&');
+        var index = Array.FindIndex(fields, field => field.StartsWith("f7=", StringComparison.Ordinal));
+        if (index < 0 || !fields[index].Skip(3).All(char.IsAsciiHexDigit) ||
+            !uint.TryParse(fields[index].AsSpan(3), NumberStyles.AllowHexSpecifier,
+                CultureInfo.InvariantCulture, out var flags)) return null;
+        const uint watchOn = 0x10, watchChosen = 0x40, shortsOn = 0x8000, shortsChosen = 0x10000;
+        if ((flags & watchChosen) == 0 || (flags & shortsChosen) != 0) return null;
+        var updated = (flags & ~shortsOn) | shortsChosen | ((flags & watchOn) != 0 ? shortsOn : 0);
+        fields[index] = "f7=" + updated.ToString("x", CultureInfo.InvariantCulture);
+        return string.Join('&', fields);
+    }
+}
 
 public static partial class Player
 {
