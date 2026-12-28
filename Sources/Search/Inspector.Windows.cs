@@ -168,6 +168,35 @@ internal sealed partial class BrowserWindow
 
 internal enum InspectorTool { Elements, Console, Sources, Network, Performance, Memory, Lighthouse, Recorder, Application, Issues, Coverage, CSSOverview }
 
+internal static class InspectorToolLayout
+{
+    internal static readonly InspectorTool[] Default =
+    [InspectorTool.Elements, InspectorTool.Console, InspectorTool.Sources, InspectorTool.Network,
+        InspectorTool.Performance, InspectorTool.Memory, InspectorTool.Lighthouse, InspectorTool.Recorder,
+        InspectorTool.Coverage, InspectorTool.Issues, InspectorTool.Application, InspectorTool.CSSOverview];
+
+    internal static InspectorTool[] Normalize(IEnumerable<string>? names)
+    {
+        var order = new List<InspectorTool>();
+        foreach (var name in names ?? [])
+            if (Enum.TryParse<InspectorTool>(name, out var tool) && Enum.IsDefined(tool) && !order.Contains(tool))
+                order.Add(tool);
+        foreach (var tool in Default)
+            if (!order.Contains(tool)) order.Add(tool);
+        return order.ToArray();
+    }
+
+    internal static bool Move(IList<InspectorTool> order, InspectorTool moving, InspectorTool destination)
+    {
+        var from = order.IndexOf(moving);
+        var to = order.IndexOf(destination);
+        if (moving == destination || from < 0 || to < 0) return false;
+        order.RemoveAt(from);
+        order.Insert(to, moving);
+        return true;
+    }
+}
+
 internal sealed partial class InspectorView : Border
 {
     private readonly DockPanel body = new();
@@ -337,7 +366,7 @@ internal sealed partial class InspectorView : Border
         lighthouseTab = ToolTab("Lighthouse", InspectorTool.Lighthouse);
         recorderTab = ToolTab("Recorder", InspectorTool.Recorder);
         AutomationProperties.SetAutomationId(recorderTab.Child, "WebInspectorRecorderTab");
-        tabs = new ToolStrip(SelectTool, elementsTab, consoleTab, sourcesTab, networkTab,
+        tabs = new ToolStrip(SelectTool, target, prefs.InspectorToolOrder, elementsTab, consoleTab, sourcesTab, networkTab,
             ToolTab("Performance", InspectorTool.Performance), ToolTab("Memory", InspectorTool.Memory), lighthouseTab, recorderTab,
             ToolTab("Coverage", InspectorTool.Coverage),
             ToolTab("Issues", InspectorTool.Issues),
@@ -656,15 +685,19 @@ internal sealed partial class InspectorView : Border
         private readonly Button overflow;
         private readonly ContextMenu menu = new();
         private readonly Action<InspectorTool> select;
+        private readonly TabPage target;
         private InspectorTool selected;
         private double overflowWidth;
 
-        internal ToolStrip(Action<InspectorTool> select, params Border[] panels)
+        internal ToolStrip(Action<InspectorTool> select, TabPage target, IEnumerable<string> savedOrder, params Border[] panels)
         {
             this.select = select;
+            this.target = target;
             ClipToBounds = true;
-            foreach (var panel in panels)
+            var byTool = panels.ToDictionary(panel => (InspectorTool)panel.Tag!);
+            foreach (var tool in InspectorToolLayout.Normalize(savedOrder))
             {
+                var panel = byTool[tool];
                 panel.AllowDrop = true;
                 panel.PreviewDragOver += OnDragOver;
                 panel.Drop += OnDrop;
@@ -697,15 +730,14 @@ internal sealed partial class InspectorView : Border
 
         internal bool Move(InspectorTool moving, InspectorTool destination)
         {
-            if (moving == destination) return false;
             var tabs = Children.OfType<Border>().ToArray();
-            var from = Array.FindIndex(tabs, tab => (InspectorTool)tab.Tag == moving);
-            var to = Array.FindIndex(tabs, tab => (InspectorTool)tab.Tag == destination);
-            if (from < 0 || to < 0) return false;
-            var tab = tabs[from];
-            Children.Remove(tab);
-            Children.Insert(to, tab);
+            var order = tabs.Select(tab => (InspectorTool)tab.Tag!).ToList();
+            if (!InspectorToolLayout.Move(order, moving, destination)) return false;
+            var byTool = tabs.ToDictionary(tab => (InspectorTool)tab.Tag!);
+            foreach (var tab in tabs) Children.Remove(tab);
+            foreach (var tool in order) Children.Insert(Children.Count, byTool[tool]);
             InvalidateMeasure();
+            target.RememberInspectorToolOrder(order);
             return true;
         }
 

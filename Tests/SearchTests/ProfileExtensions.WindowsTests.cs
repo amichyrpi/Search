@@ -50,6 +50,8 @@ internal static partial class SmokeTest
                 await Task.Delay(20, token);
             var toggle = VisualChildren(settings).OfType<CheckBox>().Single(IsSeparation);
             Check(toggle.IsChecked == separated, "Settings search shows the current preference.");
+            Check(AutomationProperties.GetHelpText(toggle).Contains("WebView2 keeps each profile's extension runtime separate.", StringComparison.Ordinal),
+                "The profile setting explains that Windows offers approved copies instead of a shared extension runtime.");
             search.Text = "";
             while (VisualChildren(settings).Contains(toggle)) await Task.Delay(20, token);
             toggle = VisualChildren(settings).OfType<CheckBox>().Single(IsSeparation);

@@ -15,11 +15,12 @@ internal sealed partial class WpfSettings
         if (!available) return "Available with more than one profile.";
         var personal = app.PersonalProfileName;
         if (Prefs.ProfileExtensions != app.SeparateProfileExtensions)
-            return Prefs.ProfileExtensions ? $"Restart Search to stop offering extensions from {personal} in other profiles."
-                : $"Restart Search to offer extensions from {personal} in other profiles.";
+            return Prefs.ProfileExtensions
+                ? $"Restart Search to stop offering copies of extensions from {personal} in other profiles. WebView2 keeps each profile's extension runtime separate."
+                : $"Restart Search to offer copies of extensions from {personal} in other profiles. WebView2 keeps each profile's extension runtime separate.";
         return app.SeparateProfileExtensions
-            ? "Install extensions in each profile. Each installation keeps its own data and permissions. Changes take effect after restart."
-            : $"Other profiles can install copies of extensions from {personal} with your approval. Each copy has its own data and permissions. Changes take effect after restart.";
+            ? "WebView2 keeps each profile's extension runtime separate. Install extensions in each profile; each installation keeps its own data and permissions. Changes take effect after restart."
+            : $"WebView2 keeps each profile's extension runtime separate. Other profiles can install copies of extensions from {personal} with your approval. Each copy has its own data and permissions. Changes take effect after restart.";
     }
 
     private FrameworkElement ProfileExtensionsToggle(bool available)

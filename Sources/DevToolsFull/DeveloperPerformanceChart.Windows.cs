@@ -24,7 +24,7 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
     private DeveloperPerformanceEvent[] events = [];
     private HashSet<int> matches = [];
     private HashSet<int> dimmed = [];
-    internal HashSet<int> Hidden { get; } = [];
+    private DeveloperPerformanceHides? hides;
     internal void SetDimmed(HashSet<int> indices)
     {
         dimmed = indices;
@@ -50,11 +50,12 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
 
     internal void Update(DeveloperPerformanceEvent[] data, PerformanceRange window, HashSet<int> found, int focus,
         IReadOnlyList<DeveloperPerformanceAnnotation>? notes = null, DeveloperPerformanceAnnotation? current = null,
-        IReadOnlySet<int>? insight = null)
+        IReadOnlySet<int>? insight = null, DeveloperPerformanceHides? hidden = null)
     {
         annotations = notes ?? [];
         currentNote = current;
         insightEvents = insight ?? NoInsightEvents;
+        hides = hidden;
         events = data;
         range = window;
         selected = focus;
@@ -91,16 +92,17 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
         // Timings, network and the sampled JS call stack occupy separate lanes.
         for (var i = 0; i < events.Length; i++)
         {
-            if (Hidden.Contains(i)) continue;
+            if (hides?.Hidden.Contains(i) == true) continue;
             var item = events[i];
             if (item.Start > range.End) break;
             if (item.End < range.Start || item.HeapBytes.HasValue) continue;
+            var depth = hides?.Depths[i] ?? item.Depth;
             var lane = item switch
             {
-                { Type: "JavaScriptFrame" } => 2 + Math.Min(item.Depth, lanes - 3),
+                { Type: "JavaScriptFrame" } => 2 + Math.Min(depth, lanes - 3),
                 { Category: "Loading" } => 1,
                 { Category: "Timings" or "Painting" } => 0,
-                _ => 2 + Math.Min(item.Depth, lanes - 3)
+                _ => 2 + Math.Min(depth, lanes - 3)
             };
             // Keep a point event at the end of the range visible and selectable.
             var left = Math.Min(Math.Max(0, width - 1.5), Math.Clamp((item.Start - range.Start) / range.Span, 0, 1) * width);
@@ -195,8 +197,7 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
         ReleaseMouseCapture();
         if (Math.Abs(point.X - start) < 4)
         {
-            for (var i = regions.Count - 1; i >= 0; i--)
-                if (regions[i].Bounds.Contains(point)) { Picked?.Invoke(regions[i].Index); break; }
+            if (EventAt(point) is { } hit) Picked?.Invoke(hit);
         }
         else
         {
@@ -206,4 +207,11 @@ internal sealed class DeveloperPerformanceChart : FrameworkElement
         }
         e.Handled = true;
     }
+    internal int? EventAt(Point point)
+    {
+        for (var i = regions.Count - 1; i >= 0; i--)
+            if (regions[i].Bounds.Contains(point)) return regions[i].Index;
+        return null;
+    }
+
 }

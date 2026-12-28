@@ -952,6 +952,21 @@ internal static partial class SmokeTest
                 var resetRange = VisualChildren(inspector).OfType<Button>().Single(row =>
                     AutomationProperties.GetName(row).StartsWith("Full range (", StringComparison.Ordinal));
                 resetRange.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                mode.SelectedIndex = 0;
+                var work = log.Items.OfType<DeveloperPerformanceEvent>().First(row =>
+                    row.Type == "JavaScriptFrame" && row.Title.Contains("fixtureWork"));
+                log.SelectedItem = work;
+                var flameMenu = chart.ContextMenu.Items.OfType<MenuItem>().ToArray();
+                flameMenu.Single(x => Equals(x.Header, "Hide function")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Check(log.Items.OfType<DeveloperPerformanceEvent>().All(row => row.Activity != work.Activity),
+                    "The chart's Hide function action removes each call from the event log.");
+                mode.SelectedIndex = 1;
+                Check(log.Items.OfType<DeveloperPerformanceProfile.Activity>().All(row => row.Name != work.Activity),
+                    "Bottom-up excludes the hidden function.");
+                flameMenu.Single(x => Equals(x.Header, "Reset trace")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Check(log.Items.OfType<DeveloperPerformanceProfile.Activity>().Any(row => row.Name == work.Activity),
+                    "Reset trace puts the function back without replacing the recording.");
+                mode.SelectedIndex = 0;
                 var path = Path.Combine(fixture.FullName, "recording.json");
                 Check(await inspector.TransferPerformance(false, path) && await inspector.TransferPerformance(true, path) &&
                     history.Items.Count == 2 && entries.Length == log.Items.Count &&

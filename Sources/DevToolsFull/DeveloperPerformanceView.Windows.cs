@@ -383,7 +383,6 @@ internal sealed partial class InspectorView
 
     private void ResetPerformanceView()
     {
-        performanceChart.Hidden.Clear();
         performanceProfile = null;
         openPerformanceInsight = hoveredPerformanceInsight = null;
         RefreshPerformanceCards();
@@ -482,7 +481,6 @@ internal sealed partial class InspectorView
 
     private void ShowProfile(DeveloperPerformanceProfile profile)
     {
-        performanceChart.Hidden.Clear();
         CancelAnnotation();
         ResetPerformanceFilmstrip();
         performanceProfile = profile;
@@ -619,7 +617,7 @@ internal sealed partial class InspectorView
         if (performanceProfile is not { } profile) return;
         var range = performanceWindow.Current;
         if (performanceMode.SelectedIndex == 0)
-            performanceList.ItemsSource = profile.Events.Where((item, index) => !performanceChart.Hidden.Contains(index) &&
+            performanceList.ItemsSource = profile.Events.Where((item, index) => !profile.Hides.Hidden.Contains(index) &&
                 item.Start <= range.End && item.End >= range.Start).ToArray();
         else if (performanceMode.SelectedIndex == 3)
             performanceList.ItemsSource = profile.Annotations.OrderBy(annotation => annotation.Range.Start).ToArray();
@@ -642,7 +640,7 @@ internal sealed partial class InspectorView
         performanceChart.Update(profile.Events, performanceWindow.Current, performanceHighlights, index,
             profile.Annotations, performanceList.SelectedItem as DeveloperPerformanceAnnotation,
             performanceSidebar.Visibility == Visibility.Visible && !performanceAnnotationsShown
-                ? (hoveredPerformanceInsight ?? openPerformanceInsight)?.Events : null);
+                ? (hoveredPerformanceInsight ?? openPerformanceInsight)?.Events : null, profile.Hides);
     }
 
     private bool CanFindPerformance => performanceProfile is { Events.Length: > 0 } && !RecordingPerformance;
@@ -651,7 +649,7 @@ internal sealed partial class InspectorView
     {
         var current = performanceHit >= 0 ? performanceMatches[performanceHit] : -1;
         performanceMatches = performanceFindBar.Visibility != Visibility.Visible || performanceProfile == null ? [] :
-            DeveloperPerformanceFind.Matches(performanceQuery.Text, performanceProfile.Events, performanceChart.Hidden).ToArray();
+            DeveloperPerformanceFind.Matches(performanceQuery.Text, performanceProfile.Events, performanceProfile.Hides.Hidden).ToArray();
         performanceHighlights = performanceMatches.ToHashSet();
         performanceHit = jump && performanceMatches.Length > 0 ? 0 : Array.IndexOf(performanceMatches, current);
         if (jump && performanceHit >= 0) RevealPerformanceMatch();

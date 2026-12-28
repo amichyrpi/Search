@@ -34,7 +34,7 @@
     ],
     "Sources/Search/Lights.swift": [
       "Verified",
-      "Lights.cs keeps Segoe caption glyphs in the movable WPF header. WindowCorners.WindowsTests.cs exercises Windows hit testing, capture cancellation and system commands in both orientations. Windows owns the commands and Search draws their buttons."
+      "Lights.cs keeps Segoe caption glyphs in the movable WPF header. WindowCorners.WindowsTests.cs checks Windows hit roles in the normal and maximized full sidebar, icon rail and top strip, along with restoration and capture cancellation. Windows handles caption commands and Search draws the buttons."
     ],
     "Sources/Search/Side.swift": [
       "Partial",
@@ -1426,7 +1426,7 @@
     ],
     "Tests/SearchTests/FoldIconsEdgeTests.swift": [
       "Partial",
-      "FoldIconsEdgeTests.cs tests Ctrl+S, compact titles over a fixed page, opt-out, both edges and interrupted slides. Exact icon tile positions and additional folded state changes remain."
+      "FoldIconsEdgeTests.cs tests Ctrl+S, compact titles over a fixed page, opt-out, both edges, interrupted slides and reopening manual folds with and without the icon rail. SidebarStatePersistenceTests.cs checks serialized manual, automatic and docked state. Exact icon tile positions and other folded state changes remain."
     ],
     "Tests/SearchTests/FoldDwellTests.swift": [
       "Verified",
@@ -2858,7 +2858,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourcesFormatting.swift": [
       "Partial",
-      "DeveloperSourcesFormatting.cs and DeveloperSources.WindowsTests.cs exercise formatting and mapped breakpoint positions. DeveloperSourcesFormattingFoldingTests.cs checks multiline HTML folding, closing tags and source offsets. Syntax coverage remains partial."
+      "DeveloperSourcesFormatting.cs and DeveloperSources.WindowsTests.cs exercise formatting and mapped breakpoint positions. DeveloperSourcesFormattingFoldingTests.cs checks multiline HTML, mismatched delimiters, UTF-16 offsets and fallback limits. Template expressions and HTML script types remain incomplete."
     ],
     "Sources/DevToolsFull/DeveloperSourcesTabs.swift": [
       "Partial",
@@ -3390,7 +3390,7 @@
     ],
     "Sources/DevToolsFull/DeveloperToolsView.swift": [
       "Partial",
-      "Inspector.Windows.cs ToolStrip measures available room, keeps the selected panel visible, provides an overflow menu and supports dragging tabs to reorder them. Inspector.WindowsTests.cs exercises the order change, selection, redocking and shortcuts. Moving individual panels to the drawer and full extension panels remain."
+      "Inspector.Windows.cs measures available room, keeps the selected panel visible, provides an overflow menu and saves reordered tabs. Inspector.WindowsTests.cs exercises selection, multiple page targets, reopening the inspector, redocking and shortcuts. Moving individual panels to the drawer and extension panels remain."
     ],
     "Sources/DevToolsFull/DeveloperTabBar.swift": [
       "Partial",
@@ -3989,8 +3989,8 @@
       "By domain and By category aggregate event counts and inclusive durations clipped to the selected recording range. No hierarchical grouping controls."
     ],
     "Sources/DevToolsFull/DeveloperPerformanceHides.swift": [
-      "Partial",
-      "The chart context menu hides the selected frame’s descendants from the timeline, log and search. Reset restores them without changing recorded events. No recursive merge mode."
+      "Verified",
+      "DeveloperPerformanceHides.cs merges hidden functions, descendants and repeated calls into visible callers, with branch and trace reset. DeveloperPerformanceTests.cs checks depths, self time, Find results and lossless trace export. DeveloperSources.WindowsTests.cs checks the chart menu, Event log, Bottom-up and trace reset in the live dock."
     ],
     "Sources/DevToolsFull/DeveloperPerformanceInsights.swift": [
       "Partial",
@@ -4224,7 +4224,7 @@
     ],
     "sidebar.foldIcons": [
       "Verified",
-      "SettingsParity.WindowsTests.cs checks the switch and automatic hiding. FoldIconsEdgeTests.cs checks that Ctrl+S keeps a manually folded rail compact on both sides, while explicit Icons only can still reveal titles."
+      "SettingsParity.WindowsTests.cs checks the switch and automatic hiding. FoldIconsEdgeTests.cs checks that Ctrl+S keeps a manually folded rail compact on both sides and that the rail survives reopening, while explicit Icons only can still reveal titles."
     ],
     "fold.loadingLine": [
       "Verified",
@@ -4432,7 +4432,7 @@
     ],
     "profiles.extensions": [
       "Partial",
-      "ProfileExtensions.WindowsTests.cs covers search, permission review, isolated extensions, state across restarts and removal. WebView2 copies an extension with consent rather than sharing a controller between profiles."
+      "ProfileExtensions.WindowsTests.cs verifies the Settings explanation, permission review, extension isolation and removal through shared, separate and restored startup phases. WebView2 gives each profile its own installation and runtime."
     ],
     "spaces.links": [
       "Verified",
@@ -4484,7 +4484,7 @@
     ],
     "privacy.gpc": [
       "Partial",
-      "ConsumerPrivacy.WindowsTests.cs checks headers and scripts in pages, frames, dedicated, service and shared workers. The initial shared worker script can still run before WebView2 exposes the signal."
+      "ConsumerPrivacy.WindowsTests.cs checks headers and scripts in pages, frames and workers. Loopback tests reproduced shared module workers starting before the signal was available, even after waiting for DevTools attachment setup."
     ],
     "privacy.forget": [
       "Verified",
@@ -5250,7 +5250,7 @@
   "features": {
     "Native Windows caption commands and compact orientation": [
       "Verified",
-      "WindowCorners.WindowsTests.cs and RestingLights.WindowsTests.cs exercise the custom WPF host, Windows caption symbols, native hit roles, hover, cancellation, minimize, maximize, restore and close. Full screen has its own exit action."
+      "WindowCorners.WindowsTests.cs verifies native hit roles and restore placement in full-sidebar, icon-rail and top-strip layouts, in both normal and maximized windows. RestingLights.WindowsTests.cs covers glyphs and hover. The tests also exercise caption command cancellation, minimize, maximize, restore and close. Full screen has its own exit action."
     ],
     "Navigate an HTTP page in WebView2": [
       "Verified",

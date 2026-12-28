@@ -62,39 +62,48 @@ internal sealed partial class InspectorView
             e.Handled = true;
         };
         var menu = new ContextMenu();
-        var collapse = new MenuItem { Header = "Hide children of selected frame" };
-        var undo = new MenuItem { Header = "Reset hidden frames" };
-        menu.Items.Add(collapse);
-        menu.Items.Add(undo);
+        int? pointerEvent = null;
+        performanceChart.PreviewMouseRightButtonDown += (_, e) =>
+            pointerEvent = performanceChart.EventAt(e.GetPosition(performanceChart)) ?? -1;
+        var hide = MenuAction("Hide function", (view, index) => view.HideFunction(index));
+        var collapse = MenuAction("Hide children", (view, index) => view.HideChildren(index, repeatsOnly: false));
+        var repeat = MenuAction("Hide repeating children", (view, index) => view.HideChildren(index, repeatsOnly: true));
+        var restore = MenuAction("Reset children", (view, index) => view.ResetChildren(index));
+        var reset = MenuAction("Reset trace", (view, _) => view.Reset(), needsEntry: false);
         menu.Opened += (_, _) =>
         {
-            collapse.IsEnabled = FrameChildren().Any();
-            undo.IsEnabled = performanceChart.Hidden.Count > 0;
+            if (performanceProfile is not { } profile) return;
+            var index = EntryIndex(profile);
+            var view = profile.Hides;
+            hide.IsEnabled = index >= 0 && view.CanHideFunction(index);
+            collapse.IsEnabled = index >= 0 && view.CanHideChildren(index);
+            repeat.IsEnabled = index >= 0 && view.CanHideRepeating(index);
+            restore.IsEnabled = index >= 0 && view.CanResetChildren(index);
+            reset.IsEnabled = !view.IsEmpty;
         };
-        collapse.Click += (_, _) =>
-        {
-            performanceChart.Hidden.UnionWith(FrameChildren());
-            RenderPerformanceList();
-            SearchPerformance();
-        };
-        undo.Click += (_, _) =>
-        {
-            performanceChart.Hidden.Clear();
-            RenderPerformanceList();
-            SearchPerformance();
-        };
+        menu.Closed += (_, _) => pointerEvent = null;
         performanceChart.ContextMenu = menu;
-    }
 
-    private IEnumerable<int> FrameChildren()
-    {
-        if (performanceProfile is not { } profile || performanceList.SelectedItem is not DeveloperPerformanceEvent parent)
-            yield break;
-        for (var i = 0; i < profile.Events.Length; i++)
+        int EntryIndex(DeveloperPerformanceProfile profile) => pointerEvent ??
+            (performanceList.SelectedItem is DeveloperPerformanceEvent item ? Array.IndexOf(profile.Events, item) : -1);
+
+        MenuItem MenuAction(string title, Action<DeveloperPerformanceHides, int> action, bool needsEntry = true)
         {
-            var item = profile.Events[i];
-            if (item.Start > parent.End) break;
-            if (item.Depth > parent.Depth && item.Start >= parent.Start && item.End <= parent.End) yield return i;
+            var entry = new MenuItem { Header = title };
+            entry.Click += (_, _) =>
+            {
+                if (performanceProfile is not { } profile) return;
+                var index = EntryIndex(profile);
+                if (needsEntry && (index < 0 || profile.Hides.Hidden.Contains(index))) return;
+                var selected = performanceList.SelectedItem;
+                action(profile.Hides, index);
+                RenderPerformanceList();
+                if (selected is DeveloperPerformanceEvent && performanceList.Items.Contains(selected))
+                    performanceList.SelectedItem = selected;
+                SearchPerformance();
+            };
+            menu.Items.Add(entry);
+            return entry;
         }
     }
 

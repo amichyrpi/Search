@@ -320,6 +320,7 @@ public sealed class DeveloperPerformanceProfile
     public const int Limit = 20_000;
     private const double MaxTime = 86_400_000;
     public DeveloperPerformanceEvent[] Events { get; }
+    internal DeveloperPerformanceHides Hides { get; }
     public Dictionary<string, double> Metrics { get; }
     public double Duration { get; }
     public string Label { get; }
@@ -335,6 +336,7 @@ public sealed class DeveloperPerformanceProfile
         Screenshots = screenshots ?? new();
         Events = events.Where(item => item.Start is >= 0 and <= MaxTime && item.Duration >= 0 && item.End <= MaxTime)
             .Take(Limit).OrderBy(item => item.Start).ThenBy(item => item.Depth).ToArray();
+        Hides = new(Events);
         if (Events.Length == 0 && Screenshots.Frames.Count == 0) throw new InvalidDataException("The profile has no events to show.");
         Duration = Math.Max(Events.Length == 0 ? 0 : Events.Max(item => item.End), duration is > 0 and <= MaxTime ? duration : 0);
         Duration = Math.Max(Duration, Screenshots.Frames.LastOrDefault()?.Time ?? 0);
@@ -356,10 +358,15 @@ public sealed class DeveloperPerformanceProfile
     public IEnumerable<Activity> Activities(bool bottomUp, PerformanceRange? window = null)
     {
         var range = window ?? new PerformanceRange(0, Duration);
-        var frames = Events.Where(item => item.Duration > 0 && item.End > range.Start && item.Start < range.End &&
-            item.Type is not ("Navigation" or "RecordingBounds" or "Resource" or "NetworkRequest" or "Measure" or "Annotation"))
-            .Select(item => item with { Start = Math.Max(item.Start, range.Start),
-                Duration = Math.Min(item.End, range.End) - Math.Max(item.Start, range.Start) }).ToArray();
+        var frames = Events.Select((item, index) => (item, index)).Where(entry =>
+            !Hides.Hidden.Contains(entry.index) && entry.item.Duration > 0 && entry.item.End > range.Start &&
+            entry.item.Start < range.End && entry.item.Type is not ("Navigation" or "RecordingBounds" or
+                "Resource" or "NetworkRequest" or "Measure" or "Annotation"))
+            .Select(entry => entry.item with {
+                Start = Math.Max(entry.item.Start, range.Start),
+                Duration = Math.Min(entry.item.End, range.End) - Math.Max(entry.item.Start, range.Start),
+                Depth = Hides.Depths[entry.index]
+            }).ToArray();
         var children = new double[frames.Length];
         var stack = new Stack<int>();
         var paths = new string[frames.Length];

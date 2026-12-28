@@ -199,6 +199,48 @@ public sealed class DeveloperPerformanceTests
     }
 
     [Fact]
+    public void FlameHidesMergeIntoTheNearestVisibleCallerAndResetWithinOneBranch()
+    {
+        var trace = new DeveloperPerformanceProfile([
+            new("JavaScriptFrame", "parent", 0, 10),
+            new("JavaScriptFrame", "repeat", 1, 8, Depth: 1),
+            new("Mark", "timing", 2, 0),
+            new("JavaScriptFrame", "repeat", 2, 5, Depth: 2),
+            new("JavaScriptFrame", "leaf", 3, 2, Depth: 3),
+            new("JavaScriptFrame", "repeat", 11, 3)
+        ], 14, "Flame chart");
+        var hides = trace.Hides;
+        var original = DeveloperPerformanceTrace.Export(trace);
+
+        Assert.True(hides.CanHideRepeating(1));
+        hides.HideChildren(1, repeatsOnly: true);
+        Assert.Equal([3], hides.Hidden.Order());
+        Assert.Equal(2, hides.Depths[4]);
+        Assert.Contains(trace.Activities(false), row => row.Name == "parent › repeat › leaf");
+        Assert.Equal([1, 5], DeveloperPerformanceFind.Matches("repeat", trace.Events, hides.Hidden));
+        Assert.False(hides.CanHideRepeating(1));
+        Assert.True(hides.CanResetChildren(1));
+
+        hides.HideFunction(1);
+        Assert.Equal([1, 3, 5], hides.Hidden.Order());
+        Assert.Equal(1, hides.Depths[4]);
+        Assert.Contains(trace.Activities(false), row => row.Name == "parent › leaf");
+        Assert.Contains(trace.Activities(true), row => row.Name == "parent" && row.Self == 8);
+
+        hides.ResetChildren(0);
+        Assert.Equal([5], hides.Hidden.Order());
+        Assert.Equal(3, hides.Depths[4]);
+        hides.HideChildren(0, repeatsOnly: false);
+        Assert.Equal([1, 3, 4, 5], hides.Hidden.Order());
+        Assert.DoesNotContain(2, hides.Hidden);
+
+        hides.Reset();
+        Assert.True(hides.IsEmpty);
+        Assert.Empty(hides.Hidden);
+        Assert.Equal(original, DeveloperPerformanceTrace.Export(trace));
+    }
+
+    [Fact]
     public void FindMatchesDetailsAndTypeCapsAndWraps()
     {
         DeveloperPerformanceEvent[] events =

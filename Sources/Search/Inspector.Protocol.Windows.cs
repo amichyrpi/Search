@@ -28,6 +28,13 @@ internal sealed partial class TabPage
         app.Dirty();
     }
 
+    internal void RememberInspectorToolOrder(IEnumerable<InspectorTool> order)
+    {
+        if (Tab.Private) return;
+        app.Prefs.InspectorToolOrder = order.Select(tool => tool.ToString()).ToArray();
+        app.Dirty();
+    }
+
     internal string[] InspectorWatches => DeveloperDebugger.LoadWatches(app.Prefs, Tab.Private);
     internal bool GroupSourcesByAuthored
     {

@@ -276,6 +276,20 @@ internal static partial class SmokeTest
                 var savedFold = System.Text.Json.JsonSerializer.Deserialize<WindowSession>(
                     System.Text.Json.JsonSerializer.Serialize(window.Capture()))!;
                 Check(savedFold.SidebarFoldedByButton == p.Sidebar, "Session capture keeps the button's explicit fold mode.");
+                savedFold.WindowId = Guid.NewGuid();
+                var restoredFold = app.OpenWindow(savedFold, show: false);
+                restoredFold.ShowActivated = restoredFold.ShowInTaskbar = false;
+                restoredFold.WindowStartupLocation = WindowStartupLocation.Manual;
+                restoredFold.Left = restoredFold.Top = -9000;
+                restoredFold.Show();
+                try
+                {
+                    await Idle(restoredFold, token);
+                    Check(!restoredFold.IsFloatingColumn &&
+                        restoredFold.Capture().SidebarFoldedByButton == p.Sidebar,
+                        "A reopened window keeps its manual button fold without edge reveal.");
+                }
+                finally { restoredFold.CloseRequested(); }
                 window.ShowEdgeColumn(true, pointerFold: true);
                 Check(!window.IsFloatingColumn && folded == await Bounds() &&
                     p.Sidebar == (compact ? SidebarState.Icons : SidebarState.Hidden),

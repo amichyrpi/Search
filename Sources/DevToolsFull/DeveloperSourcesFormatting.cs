@@ -204,10 +204,13 @@ public sealed class DeveloperSourcesFormatting
                 {
                     var token = tokens[i];
                     if (token.Text is "{" or "[" or "(") stack.Push(i);
-                    else if (token.Text is "}" or "]" or ")" && stack.TryPop(out var start) &&
-                        (tokens[start].Text, token.Text) is ("{", "}") or ("[", "]") or ("(", ")") &&
-                        text.IndexOf('\n', tokens[start].Start, token.Start - tokens[start].Start) >= 0)
-                        ends[start] = i;
+                    else if (token.Text is "}" or "]" or ")" && stack.TryPeek(out var start) &&
+                        (tokens[start].Text, token.Text) is ("{", "}") or ("[", "]") or ("(", ")"))
+                    {
+                        stack.Pop();
+                        if (text.AsSpan(tokens[start].Start, token.Start - tokens[start].Start).IndexOfAny('\r', '\n') >= 0)
+                            ends[start] = i;
+                    }
                 }
             }
         }

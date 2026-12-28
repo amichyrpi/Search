@@ -93,9 +93,10 @@ internal static partial class SmokeTest
         var savedDock = (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight);
         (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = (InspectorDock.Bottom, 485, 338);
         var saved = (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorTheme,
-            prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts);
+            prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts, prefs.InspectorToolOrder);
         prefs.InspectorShortcuts = null;
         prefs.InspectorZoom = 1;
+        prefs.InspectorToolOrder = InspectorToolLayout.Default.Select(tool => tool.ToString()).ToArray();
         prefs.EnableDeveloperTools = true;
         prefs.InspectorChrome = false;
         prefs.InspectorTheme = Look.System;
@@ -184,8 +185,9 @@ internal static partial class SmokeTest
                 inspector.MoveToolTab(InspectorTool.Performance, InspectorTool.Sources) &&
                 inspector.ToolOrder.SequenceEqual(beforeReorder.Take(2).Concat([InspectorTool.Performance])
                     .Concat(beforeReorder.Skip(2).Where(tool => tool != InspectorTool.Performance))) &&
-                inspector.SelectedTool == InspectorTool.Elements,
-                "Reordering inspector tabs moves the dropped tool and keeps the selected tool selected.");
+                inspector.SelectedTool == InspectorTool.Elements &&
+                prefs.InspectorToolOrder.SequenceEqual(inspector.ToolOrder.Select(tool => tool.ToString())),
+                "Reordering inspector tabs moves the dropped tool, keeps selection, and saves the normal profile order.");
             window.InspectWebElement(firstPage, firstPage.InspectorDocument, 25, 25);
             await Until(() => Element<TextBox>("WebInspectorNode")?.Text.Contains("inspector-target") == true,
                 "Inspect Element did not reveal the DOM node at the page location.");
@@ -463,8 +465,9 @@ internal static partial class SmokeTest
             // The console result may arrive before the first WPF arrange pass.
             await Idle(window, token);
             Check(secondPage.Inspector is { Placement: InspectorDock.Bottom } secondInspector &&
-                Math.Abs(secondInspector.ActualHeight - prefs.DeveloperDockHeight) <= 1,
-                "A newly created inspector restores the last selected edge and height.");
+                Math.Abs(secondInspector.ActualHeight - prefs.DeveloperDockHeight) <= 1 &&
+                secondInspector.ToolOrder.SequenceEqual(inspector.ToolOrder),
+                "A newly created inspector on another page restores the selected edge, height, and tab order.");
             Check(!Element<ListBox>("WebInspectorConsole")!.Items.Contains("INSPECTOR MARKER"),
                 "The second page does not evaluate in the first page's document.");
             Check(!ConsoleHas("inspector-console-warning"), "The inspector keeps logs with the page that produced them.");
@@ -575,6 +578,8 @@ internal static partial class SmokeTest
             Check(window.RunShortcut(Key.F12, ModifierKeys.None), "F12 opens the in-app inspector.");
             await Until(() => Element<InspectorView>("WebInspector")?.Target == target &&
                 Element<TreeView>("WebInspectorElements")?.Items.Count > 0, "F12 did not dock DevTools to the active page.");
+            Check(Element<InspectorView>("WebInspector")!.ToolOrder.SequenceEqual(inspector.ToolOrder),
+                "Closing and reopening from F12 restores the saved top-level tab order.");
             Check(!target.Core.Settings.AreDevToolsEnabled && ExternalInspector(pid, marker) == 0,
                 "WebView2's inspector UI stays disabled while Search's dock is open.");
             Check(window.RunShortcut(Key.F12, ModifierKeys.None), "F12 closes the in-app inspector.");
@@ -587,7 +592,7 @@ internal static partial class SmokeTest
             window.Close();
             (prefs.DeveloperDock, prefs.DeveloperDockWidth, prefs.DeveloperDockHeight) = savedDock;
             (prefs.EnableDeveloperTools, prefs.InspectorChrome, prefs.InspectorTheme,
-                prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts) = saved;
+                prefs.Look, prefs.FloatingNewTab, prefs.InspectorZoom, prefs.InspectorShortcuts, prefs.InspectorToolOrder) = saved;
         }
     }
 }
