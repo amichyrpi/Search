@@ -4,6 +4,8 @@ internal static partial class SmokeTest
 {
     private static async Task ExerciseTabCloseParity(App app, string origin, CancellationToken token)
     {
+        await ExerciseRelativeClose(app, origin, token);
+        await ExerciseProfilesMenu(app, token);
         var prefs = app.Prefs;
         var saved = (prefs.NewTabAfterLast, prefs.CloseToPreviousTab, prefs.KeepWindowOpen, prefs.CloseWindowWithPage,
             prefs.UndoReopensTab, prefs.FloatingNewTab, prefs.TabKeyPins, prefs.CloseGroupedTabs, prefs.SleepTabs,

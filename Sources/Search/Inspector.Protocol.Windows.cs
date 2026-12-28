@@ -221,6 +221,7 @@ internal sealed partial class InspectorView
     internal void StartProtocol(CoreWebView2 core)
     {
         inspectedCore = core;
+        ObserveDiagnostics(core);
         Subscribe("Runtime.consoleAPICalled", message =>
         {
             var type = message.GetProperty("type").GetString();
@@ -327,6 +328,7 @@ internal sealed partial class InspectorView
     internal void CloseProtocol()
     {
         StopOverrides();
+        CloseDiagnostics();
         ClosePerformance();
         CancelPick();
         CloseDebugger();
@@ -351,6 +353,7 @@ internal sealed partial class InspectorView
     internal void ResetDocument()
     {
         CancelPick();
+        ClearIssues();
         ResetSources();
         ClearCSSOverview();
         elements.Items.Clear();

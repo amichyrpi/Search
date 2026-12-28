@@ -23,6 +23,20 @@ public sealed class FilterRulesTests
         Assert.False(allowed.Evaluate(new("https://user@sub.good.example.com/track"), Page, "script").Blocked);
     }
 
+    [Theory]
+    [InlineData("https://user:pw@ADS.example.invalid:8443/a", true)]
+    [InlineData("https://ads.example.invalid:123@evil.invalid/k", false)]
+    [InlineData("https://good.invalid:x@tracker.invalid/m", true)]
+    [InlineData("https://good.invalid/ads.example.invalid/n", false)]
+    public void DomainBlocksAndExceptionsUseTheParsedHostEvenWithUserInfo(string url, bool blocked)
+    {
+        // Chromium may reject credentialed subresources before WebResourceRequested.
+        // Check these URLs directly against the same matcher that the callback uses.
+        var rules = FilterRules.Convert("||ads.example.invalid^\n||tracker.invalid^\n@@||good.invalid^");
+        Assert.Equal(0, rules.Skipped);
+        Assert.Equal(blocked, rules.Evaluate(new Uri(url), Page, "image").Blocked);
+    }
+
     [Fact]
     public void ResourceTypesPartiesAndCaseMatchBeforeExceptions()
     {

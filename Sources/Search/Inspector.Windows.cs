@@ -161,7 +161,7 @@ internal sealed partial class BrowserWindow
     }
 }
 
-internal enum InspectorTool { Elements, Console, Sources, Network, Performance, Lighthouse, Recorder, CSSOverview }
+internal enum InspectorTool { Elements, Console, Sources, Network, Performance, Lighthouse, Recorder, Issues, Coverage, CSSOverview }
 
 internal sealed partial class InspectorView : Border
 {
@@ -316,6 +316,8 @@ internal sealed partial class InspectorView : Border
         AutomationProperties.SetAutomationId(recorderTab.Child, "WebInspectorRecorderTab");
         tabs = new ToolStrip(SelectTool, elementsTab, consoleTab, sourcesTab, networkTab,
             ToolTab("Performance", InspectorTool.Performance), lighthouseTab, recorderTab,
+            ToolTab("Coverage", InspectorTool.Coverage),
+            ToolTab("Issues", InspectorTool.Issues),
             ToolTab("CSS overview", InspectorTool.CSSOverview));
 
         var close = Design.Button(Design.Icon("\uE711"), "Close Web Inspector", () => owner.CloseWebInspector());
@@ -434,6 +436,8 @@ internal sealed partial class InspectorView : Border
         tools.Children.Add(performancePane);
         tools.Children.Add(auditPane);
         tools.Children.Add(Recorder);
+        tools.Children.Add(coveragePane);
+        tools.Children.Add(issuesPane);
         tools.Children.Add(cssPane);
         body.Children.Add(tools);
         frame.Children.Add(BuildShell(prefs.InspectorZoom));
@@ -512,6 +516,11 @@ internal sealed partial class InspectorView : Border
         if (isRecorder) Recorder.UpdateControls();
         cssPane.Visibility = value == InspectorTool.CSSOverview ? Visibility.Visible : Visibility.Collapsed;
         if (value == InspectorTool.CSSOverview && cssPane.Child == null) BuildCSSOverview();
+        coveragePane.Visibility = value == InspectorTool.Coverage ? Visibility.Visible : Visibility.Collapsed;
+        if (value == InspectorTool.Coverage && coveragePane.Child == null) BuildCoveragePane();
+        issuesPane.Visibility = value == InspectorTool.Issues ? Visibility.Visible : Visibility.Collapsed;
+        if (value == InspectorTool.Issues && issuesPane.Child == null) BuildIssuesPane();
+        if (value == InspectorTool.Issues) RenderIssues();
         if (isNetwork) RenderNetwork();
         tabs.Select(tool);
         ArrangeDrawer();
@@ -666,6 +675,8 @@ internal sealed partial class InspectorView : Border
         else if (tool == InspectorTool.Sources && editingSnippet != null) snippetText.Focus();
         else if (tool == InspectorTool.Sources) FocusSources();
         else if (tool == InspectorTool.CSSOverview) cssCapture?.Focus();
+        else if (tool == InspectorTool.Coverage) coveragePane.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        else if (tool == InspectorTool.Issues) issuesPane.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
         else if (tool == InspectorTool.Network) networkList.Focus();
         else if (tool == InspectorTool.Performance) recordPerformance.Focus();
         else if (tool == InspectorTool.Lighthouse) (auditPane.Child as LiteAuditPanel)?.FocusRun();

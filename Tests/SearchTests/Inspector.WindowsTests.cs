@@ -462,6 +462,35 @@ internal static partial class SmokeTest
             window.Select(first);
             await Until(() => Element<InspectorView>("WebInspector") == inspector, "The first page did not get its dock back.");
             Check(inspector.Placement == InspectorDock.Bottom, "Changing tabs preserves the first page's dock position.");
+            inspector.ShowTool(InspectorTool.Issues);
+            Check(Element<ListBox>("IssuesList") is not null && Element<TextBox>("IssueDetails") is not null,
+                "The page owns its issue groups and affected resource details.");
+            inspector.ShowTool(InspectorTool.Coverage);
+            Check(InspectorView.CountBlocks([(0, 100, true), (15, 75, false), (30, 40, true)]) == (100, 50, 15),
+                "Nested executed blocks inside an unused region restore only their own length.");
+            Button? RecordingButton(string label) => VisualChildren(inspector).OfType<Button>()
+                .FirstOrDefault(b => AutomationProperties.GetName(b) == label && b.IsEnabled);
+            var reloaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Reloaded(object? sender, CoreWebView2NavigationCompletedEventArgs args) => reloaded.TrySetResult(args.IsSuccess);
+            core.NavigationCompleted += Reloaded;
+            try
+            {
+                RecordingButton("Reload and start coverage")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => RecordingButton("Stop coverage") != null || RecordingButton("Reload and start coverage") != null,
+                    "Coverage did not start.");
+                Check(RecordingButton("Stop coverage") != null, "Recording unavailable: " + Element<TextBlock>("CoverageStatus")?.Text);
+                Check(await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(8), token), "Coverage reload failed.");
+            }
+            finally { core.NavigationCompleted -= Reloaded; }
+            await WaitFor(firstPage, "/inspector-first", token);
+            await firstPage.Execute("const probeStyle=document.createElement('style');probeStyle.textContent='body{color:navy}.unusedRule{margin:9px}';document.head.append(probeStyle);getComputedStyle(document.body).color;");
+            await firstPage.Execute("function neverUsedProbe(){return 18;} window.ranProbe=true;\n//# sourceURL=https://example.test/coverage-fixture.js");
+            RecordingButton("Stop coverage")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var coverage = Element<ListBox>("CoverageResults")!;
+            await Until(() => coverage.Items.Cast<object>().Any(row => row.ToString()!.Contains("coverage-fixture.js")) &&
+                coverage.Items.Cast<object>().Any(row => row.ToString()!.StartsWith("CSS")), "Missing live script or stylesheet coverage.");
+            Element<TextBox>("CoverageFilter")!.Text = "coverage-FIXTURE";
+            Check(coverage.Items.Count == 1, "The coverage filter selects a single script regardless of case.");
             window.ToggleWebInspector();
             Check(!firstPage.WebInspectorOpen && secondPage.WebInspectorOpen && Element<InspectorView>("WebInspector") is null,
                 "Toggling the inspector closes the selected page's dock.");

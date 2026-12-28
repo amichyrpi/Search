@@ -106,8 +106,14 @@ internal static partial class SmokeTest
                 "SoundCloud's banner is hidden on SoundCloud.", token);
             await WaitForDocumentCheck(publisher, "getComputedStyle(document.querySelector('.bannerAd')).display !== 'none'",
                 "The publisher's similarly named element remains visible.", token);
-            await CheckSoundCloudRequests(soundcloud.Core!, "[false,true,false]");
-            await CheckSoundCloudRequests(publisher.Core!, "[false,true,true]");
+            string[] audioRequests = [
+                "https://api-v2.soundcloud.com/audio-ads", "https://api-v2.soundcloud.com/tracks/demo",
+                "https://delivery.adswizz.com/podcast", "https://htlbid.com/v3/soundcloud.com/htlbid.js"
+            ];
+            await CheckScriptLoads(soundcloud.Core!, audioRequests, "[false,true,false,false]");
+            await CheckScriptLoads(publisher.Core!, audioRequests, "[false,true,true,true]");
+
+            await CheckDomainRules();
 
             var shorts = window.GetPage(window.OpenTab("https://www.youtube.com/shield-media?shorts=1"));
             await WaitFor(shorts, "/shield-media?shorts=1", token);
@@ -143,23 +149,54 @@ internal static partial class SmokeTest
             if (!window.IsClosed) window.CloseRequested();
         }
 
-        async Task CheckSoundCloudRequests(CoreWebView2 core, string expected)
+        async Task CheckDomainRules()
         {
-            await core.ExecuteScriptAsync("""
-                Promise.all([
-                    'https://api-v2.soundcloud.com/audio-ads',
-                    'https://api-v2.soundcloud.com/tracks/demo',
-                    'https://delivery.adswizz.com/podcast'
-                ].map(url => new Promise(resolve => {
+            var prefs = app.Prefs;
+            var filters = (prefs.UsesCustomFilters, prefs.CustomFilters);
+            try
+            {
+                prefs.UsesCustomFilters = true;
+                prefs.CustomFilters = """
+                    ||ads.invalid^
+                    @@||good.ads.invalid^
+                    ||included.invalid^$domain=publisher.test
+                    ||excluded.invalid^$domain=~publisher.test
+                    """;
+                await app.Filters.Update(prefs, cacheOnly: true).WaitAsync(token);
+                foreach (var host in new[] { "publisher.test", "www.publisher.test", "notpublisher.test" })
+                {
+                    var site = window.GetPage(window.OpenTab($"https://{host}/shield-media"));
+                    await WaitFor(site, "/shield-media", token);
+                    var expected = host == "notpublisher.test" ? "[false,false,true,true,true,true,false]" :
+                        "[false,false,true,true,true,false,true]";
+                    await CheckScriptLoads(site.Core!, [
+                        "https://ads.invalid/a", "https://sub.ads.invalid:8443/b", "https://notads.invalid/c",
+                        "https://ads.invalid.evil.invalid/d", "https://good.ads.invalid/e",
+                        "https://included.invalid/f", "https://excluded.invalid/g"
+                    ], expected);
+                }
+            }
+            finally
+            {
+                (prefs.UsesCustomFilters, prefs.CustomFilters) = filters;
+                await app.Filters.Update(prefs, cacheOnly: true);
+            }
+        }
+
+        async Task CheckScriptLoads(CoreWebView2 core, string[] urls, string expected)
+        {
+            await core.ExecuteScriptAsync($$"""
+                window.scriptLoads = null;
+                Promise.all({{System.Text.Json.JsonSerializer.Serialize(urls)}}.map(url => new Promise(resolve => {
                     const script = document.createElement('script');
                     script.src = url;
                     script.onload = () => resolve(true);
                     script.onerror = () => resolve(false);
                     document.head.append(script);
-                }))).then(result => window.mediaRequests = result);
+                }))).then(result => window.scriptLoads = result);
                 """).WaitAsync(token);
-            await Expect(core, $"JSON.stringify(window.mediaRequests) === '{expected}'",
-                "SoundCloud's audio ads are blocked everywhere, with AdsWizz blocked only on SoundCloud.");
+            await Expect(core, $"JSON.stringify(window.scriptLoads) === '{expected}'",
+                $"Expected script loads {expected} for {string.Join(", ", urls)} on {core.Source}.");
         }
 
         async Task Expect(CoreWebView2 core, string expression, string description)
@@ -171,6 +208,7 @@ internal static partial class SmokeTest
             }
             var state = await core.ExecuteScriptAsync("""
                 ({url: location.href, initialAds: window.initialAds, adStatus: window.adStatus, mediaRequests: window.mediaRequests,
+                    scriptLoads: window.scriptLoads,
                     sponsored: document.querySelector('#sponsored')?.checkVisibility()})
                 """).WaitAsync(token);
             throw new InvalidOperationException($"{description} Page state: {state}. Status script referrers: {string.Join(", ", fixture.StatusReferrers)}");
@@ -189,7 +227,9 @@ internal static partial class SmokeTest
         {
             if (!Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var url) || url.Scheme != "https" ||
                 url.IdnHost is not ("www.youtube.com" or "www.youtube-nocookie.com" or "static.doubleclick.net" or
-                    "publisher.test" or "soundcloud.com" or "api-v2.soundcloud.com" or "delivery.adswizz.com")) return;
+                    "publisher.test" or "www.publisher.test" or "notpublisher.test" or "ads.invalid" or "sub.ads.invalid" or
+                    "notads.invalid" or "ads.invalid.evil.invalid" or "good.ads.invalid" or "included.invalid" or "excluded.invalid" or
+                    "soundcloud.com" or "api-v2.soundcloud.com" or "delivery.adswizz.com" or "htlbid.com")) return;
             if (url.AbsolutePath == "/instream/ad_status.js")
                 StatusReferrers.Add(args.Request.Headers.Contains("Referer") ? args.Request.Headers.GetHeader("Referer") : "(missing)");
             if (args.Response is not null) return;

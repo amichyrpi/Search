@@ -359,6 +359,7 @@ internal sealed partial class InspectorView
     private async Task TogglePerformance(bool reload = false)
     {
         if (dead || performanceBusy || inspectedCore is not { } core || reload && RecordingPerformance) return;
+        if (coverageActive) { PerformanceMessage("Stop coverage recording first."); return; }
         performanceBusy = true;
         UpdatePerformanceControls();
         try

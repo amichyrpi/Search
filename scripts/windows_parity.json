@@ -1026,7 +1026,7 @@
     ],
     "Tests/SearchTests/CloseTabsBelowTests.swift": [
       "Partial",
-      "CloseTabsBelowTests.cs exercises adjacent tabs, bulk undo, group and split restoration and Clear. Additional display orders and document review cases remain."
+      "CloseTabsBelowTests.cs, CloseTabsBelow.WindowsTests.cs and ProfileMenu.WindowsTests.cs cover close range availability, pin and split preservation and ordered profile actions. Separate native macOS menu behavior is not covered."
     ],
     "Tests/SearchTests/CopyAddressTabTests.swift": [
       "Verified",
@@ -1774,7 +1774,7 @@
     ],
     "Tests/SearchTests/ProfilesTests.swift": [
       "Partial",
-      "ProfilesTests.cs checks older personal sessions, profile-specific home, reorder, duplicate markers and fallback after removal. SpacesToggle.WindowsTests.cs checks moved home on restart. RoutingVisuals.WindowsTests.cs and ProfileRemoval.WindowsTests.cs cover reordering and deletion. Additional profile lifecycle cases remain."
+      "CloseTabsBelowTests.cs, CloseTabsBelow.WindowsTests.cs and ProfileMenu.WindowsTests.cs cover close range availability, pin and split preservation and ordered profile actions. Separate native macOS menu behavior is not covered."
     ],
     "Tests/SearchTests/SplitKeyTests.swift": [
       "Verified",
@@ -3319,6 +3319,134 @@
     "Tests/SearchTests/RelaunchTests.swift": [
       "Partial",
       "Relaunch.WindowsTests.cs exercises isolated launch inputs and five bounded attempts with a stand-in launcher. A real package transition remains untested."
+    ],
+    "Sources/Search/AdWalls.swift": [
+      "Partial",
+      "Shield.cs MayShowAdWall matches youmath.it and chimica-online.it plus subdomains. BrowserPanels.cs SiteCardContents uses it for the active, unpaused Shield switch tooltip and accessible help. Shield.json blocks third-party Casale Media and Rubicon traffic. Site recognition and filtering only. No successful probe replies, Google tag stand-ins or removal of site walls."
+    ],
+    "Tests/SearchTests/AdWallsTests.swift": [
+      "Partial",
+      "ShieldMediaTests.cs AdWallHelpOnlyAppliesToListedHostsAndTheirSubdomains covers both sites, subdomains, case, lookalikes and null. YouMathAdProbesStayBlockedByTheTrackerList checks all three pinned ad URLs. No JavaScriptCore stand-in, global property or wall-script injection tests."
+    ],
+    "Sources/Search/SoundCloudAds.swift": [
+      "Partial",
+      "Shield.cs Blocks targets api-v2.soundcloud.com/audio-ads across pages and scopes AdsWizz and htlbid.com to SoundCloud and its subdomains. PageScripts.cs hides .bannerAd on SoundCloud main documents under Shield. No WebKit list or test.soundcloudHosts override."
+    ],
+    "Tests/SearchTests/SoundCloudAdsTests.swift": [
+      "Partial",
+      "ShieldMediaTests.cs MediaRequestsAreScopedToTheExpectedHosts covers the ad endpoint, track streams, HLS, search, play history, lookalikes and third-party scope. ShieldMedia.WindowsTests.cs checks banner visibility and synthetic script loads for audio ads, tracks, AdsWizz and htlbid on SoundCloud and publisher pages. No WebKit rule compilation or live playback."
+    ],
+    "Sources/Search/YouTubeAds.swift": [
+      "Partial",
+      "Shield.cs filters six YouTube ad paths, ad-format quality reports and scoped Google ad resources. PageScripts.cs and Shield.json hide sponsored tiles, and YouTubeShield.js handles player JSON and temporary muting. WebShield.cs uses a script Referer for the status exception, so a missing referrer stays blocked. No WebKit isolated script world or frame URL rule."
+    ],
+    "Tests/SearchTests/YouTubeAdsTests.swift": [
+      "Partial",
+      "ShieldMediaTests.cs covers ad paths, ordinary video and reporting URLs, and frame host, port and userinfo boundaries. ShieldMedia.WindowsTests.cs uses synthetic player data, sponsored and regular tiles, embeds, mute restoration, Shorts and Shield pause/off. Missing the complete Swift timing, playlist, request variant and WebKit compilation suite."
+    ],
+    "Tests/SearchTests/FilterRulesWebKitMatchTests.swift": [
+      "Partial",
+      "ShieldMedia.WindowsTests.cs CheckDomainRules exercises WebView2 script loads with a domain block, subdomain exception, port, lookalikes and positive and negative $domain scopes on three local fixture origins. FilterRulesTests.cs checks credentialed URLs directly. Windows uses the parsed host, so ads.example.invalid:123@evil.invalid is allowed unlike the pinned WebKit matcher. No custom probe scheme."
+    ],
+    "Tests/SearchTests/PuzzleListTests.swift": [
+      "Partial",
+      "ExtensionPopupSizingTests.cs checks opening, toggling and reopening the list, a single visible header puzzle, per-window anchors, second-window dismissal and footer replacement. Side.cs and ExtensionsUI.cs choose one visible button and a window-local menu. No hidden SwiftUI copy closing callback or shared owner transfer test."
+    ],
+    "Sources/DevToolsFull/DeveloperCoverage.swift": [
+      "Partial",
+      "DeveloperCoverage.Windows.cs records precise V8 function or block coverage and Chromium stylesheet rule usage over a reload. Offsets count UTF-16 characters through the last reported range. No poll, byte export or Lighthouse handoff."
+    ],
+    "Sources/DevToolsFull/DeveloperCoverageView.swift": [
+      "Partial",
+      "Inspector.WindowsTests.cs captures a real script and stylesheet in the dock, filters by URL and checks nested ranges. The resource list links to Sources without a coverage gutter."
+    ],
+    "Sources/DevToolsFull/DeveloperIssues.swift": [
+      "Partial",
+      "DeveloperIssues.Windows.cs subscribes to Audits.issueAdded, groups by code and deduplicates bounded resource details per document. No WebKit-specific diagnostics or severity translation."
+    ],
+    "Sources/DevToolsFull/DeveloperIssuesModel.swift": [
+      "Partial",
+      "DeveloperIssues.Windows.cs subscribes to Audits.issueAdded, groups by code and deduplicates bounded resource details per document. No WebKit-specific diagnostics or severity translation."
+    ],
+    "Sources/DevToolsFull/DeveloperIssuesView.swift": [
+      "Partial",
+      "The Issues dock panel filters, selects and clears grouped reports with affected resources in JSON. No category badges or request links."
+    ],
+    "Sources/DevToolsFull/DeveloperInspectorLink.swift": [
+      "Partial",
+      "Inspector.Protocol.Windows.cs sends per-tab protocol calls through WebView2 and owns event subscriptions through teardown. This replaces frontend message forwarding for the supported domains. No remote WebKit target proxy."
+    ],
+    "Sources/DevToolsFull/DeveloperToolsBridgeScript.swift": [
+      "Partial",
+      "Inspector.Protocol.Windows.cs sends per-tab protocol calls through WebView2 and owns event subscriptions through teardown. This replaces frontend message forwarding for the supported domains. No remote WebKit target proxy."
+    ],
+    "Sources/DevToolsFull/DeveloperSessionModels.swift": [
+      "Partial",
+      "InspectorView owns per-page domain models, stops captures, cancels work and unsubscribes on CloseProtocol. Inspector.WindowsTests.cs checks tab swaps, closing and disabling. Some upstream tool models remain incomplete."
+    ],
+    "Sources/DevToolsFull/DeveloperTools.swift": [
+      "Partial",
+      "InspectorView owns per-page domain models, stops captures, cancels work and unsubscribes on CloseProtocol. Inspector.WindowsTests.cs checks tab swaps, closing and disabling. Some upstream tool models remain incomplete."
+    ],
+    "Sources/DevToolsFull/DeveloperToolsView.swift": [
+      "Partial",
+      "Inspector.Windows.cs ToolStrip measures available room, keeps the selected panel visible, and provides an overflow menu plus three docking edges. Inspector.WindowsTests.cs exercises redocking and shortcuts. No panel reordering."
+    ],
+    "Sources/DevToolsFull/DeveloperTabBar.swift": [
+      "Partial",
+      "Inspector.Windows.cs ToolStrip measures available room, keeps the selected panel visible, and provides an overflow menu plus three docking edges. Inspector.WindowsTests.cs exercises redocking and shortcuts. No panel reordering."
+    ],
+    "Sources/DevToolsFull/DeveloperChrome.swift": [
+      "Partial",
+      "DeveloperCommandMenu.Windows.cs and DeveloperShortcutBindings.Windows.cs host Search-themed command and settings overlays inside the dock with dismissal and keyboard handling. No arbitrary stacked sheets."
+    ],
+    "Sources/DevToolsFull/DeveloperSheet.swift": [
+      "Partial",
+      "DeveloperCommandMenu.Windows.cs and DeveloperShortcutBindings.Windows.cs host Search-themed command and settings overlays inside the dock with dismissal and keyboard handling. No arbitrary stacked sheets."
+    ],
+    "Sources/DevToolsFull/DeveloperSettingsView.swift": [
+      "Partial",
+      "DeveloperShortcutBindings.Windows.cs supports live shortcut capture, presets, conflict handling and reset. Inspector.Windows.cs exposes docking, theme and contrast. Native Windows text and toggle styles differ."
+    ],
+    "Sources/DevToolsFull/DeveloperControls.swift": [
+      "Partial",
+      "DeveloperShortcutBindings.Windows.cs supports live shortcut capture, presets, conflict handling and reset. Inspector.Windows.cs exposes docking, theme and contrast. Native Windows text and toggle styles differ."
+    ],
+    "Sources/DevToolsFull/DeveloperCompactScrollers.swift": [
+      "Partial",
+      "The dock inherits Search scrollbars and fading behavior from Scrollbars.Windows.cs, including list and editor scroll hosts. No separate always-compact override for the inspector."
+    ],
+    "Sources/DevToolsFull/FullAutomation.swift": [
+      "Partial",
+      "Inspector.WindowsTests.cs and Tests/SearchTests/DevTools exercise named controls and protocol operations on disposable WebView2 pages. Only a subset of the plugin command corpus is driven."
+    ],
+    "Tests/SearchTests/DevTools/DevToolsTests.swift": [
+      "Partial",
+      "Inspector.WindowsTests.cs and Tests/SearchTests/DevTools exercise named controls and protocol operations on disposable WebView2 pages. Only a subset of the plugin command corpus is driven."
+    ],
+    "Sources/DevToolsFull/FullPlugin.swift": [
+      "Partial",
+      "The built-in InspectorView and TabPage.OpenWebInspector bind panel lifetime, actions, settings, inspected pages and commands to the Windows host. No downloadable signed plugin ABI."
+    ],
+    "Sources/SearchPluginAPI/PluginAPI.swift": [
+      "Partial",
+      "The built-in InspectorView and TabPage.OpenWebInspector bind panel lifetime, actions, settings, inspected pages and commands to the Windows host. No downloadable signed plugin ABI."
+    ],
+    "Sources/DevToolsFull/Shims.swift": [
+      "Partial",
+      "InspectorView.Paint and Design.cs share Windows app colors, motion and controls directly with the inspector. No standalone bundle environment."
+    ],
+    "Sources/DevToolsShared/DevToolsDock.swift": [
+      "Partial",
+      "Inspector.Windows.cs owns docked Lighthouse and Recorder per tab with device emulation. The integrated Lite tools share the WebView2 target and dispose with the page. No external package lifecycle."
+    ],
+    "Sources/DevToolsShared/Session.swift": [
+      "Partial",
+      "Inspector.Windows.cs owns docked Lighthouse and Recorder per tab with device emulation. The integrated Lite tools share the WebView2 target and dispose with the page. No external package lifecycle."
+    ],
+    "Sources/DevToolsShared/PageObserver.swift": [
+      "Partial",
+      "LighthouseScripts.cs collects navigation and page metrics and DeveloperPerformanceCapture.Windows.cs records timings. Not all panels share a continuous observer."
     ]
   },
   "settings": {

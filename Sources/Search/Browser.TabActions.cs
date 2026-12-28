@@ -3,7 +3,10 @@ using System.Text.Json.Serialization;
 namespace Search.Core;
 
 public enum TabCloseAction { Single, Above, Below, Others, Selected, Clear, Group }
-public sealed record ClosedPages(Guid Id, string Title, int Count, DateTimeOffset At, string Profile);
+public sealed record ClosedPages(Guid Id, string Title, int Count, DateTimeOffset At, string Profile)
+{
+    public bool IsBatch { get; init; }
+}
 
 public sealed partial class Preferences
 {
@@ -132,7 +135,8 @@ public sealed partial class Browser
                 TabCloseAction.Clear => Entries.Count == 1 ? "Cleared Tab" : $"{Entries.Count} Cleared Tabs",
                 _ => Entries.Count == 1 ? "Closed Tab" : $"{Entries.Count} Closed Tabs"
             };
-            return new(Id, title, Entries.Count, At, Profile);
+            return new(Id, title, Entries.Count, At, Profile)
+                { IsBatch = kind != TabCloseAction.Single || Entries.Count > 1 };
         }
     }
 
@@ -405,6 +409,15 @@ public sealed partial class Browser
             going = going.Where(tab => tab.Url != Address.Blank || !visible.Contains(tab.Id)).ToArray();
         if (going.Length == 0 || approve != null && !going.All(approve)) return [];
         var ids = going.Select(tab => tab.Id).ToHashSet();
+        if (kind == TabCloseAction.Others && (anchor ?? Active) is { } keep)
+        {
+            // The foreground pick wins. When it isn't picked, the first
+            // selected row wins even if a different pick opened the menu.
+            if (Selection.Contains(keep.Id))
+                keep = Active is { } front && Selection.Contains(front.Id)
+                    ? front : SelectionOrder().FirstOrDefault(item => Selection.Contains(item.Id)) ?? keep;
+            Select(keep);
+        }
         CloseTogether(() =>
         {
             if (anchor != null && Active != null && ids.Contains(Active.Id) && !ids.Contains(anchor.Id))

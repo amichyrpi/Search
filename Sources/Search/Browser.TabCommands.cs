@@ -185,6 +185,55 @@ internal sealed partial class BrowserWindow
         app.Dirty();
     }
 
+    private void AddTabCloseCommands(ContextMenu menu, Tab tab, Tab[] picked)
+    {
+        MenuItem Add(string title, Action run, bool enabled)
+        {
+            var item = SectionMenuItem(title, () => { menu.IsOpen = false; run(); });
+            item.IsEnabled = enabled;
+            menu.Items.Add(item);
+            return item;
+        }
+        void Relative(string title, TabCloseAction action) =>
+            Add(title, () => CloseSet(action, tab), browser.Closing(action, tab).Length != 0);
+
+        menu.Items.Add(new Separator());
+        if (picked.Length > 1)
+            Add($"Close {picked.Length} Tabs", () =>
+            {
+                if (browser.PickedPinTargets(tab).SequenceEqual(picked)) ClosePickedTabs();
+            }, picked.Any(CanCloseTab));
+        else
+        {
+            if (browser.ShouldPutAway(tab, force: true)) Add("Put away", () => PutAway(tab, force: true), true);
+            Add("Close tab", () => CloseTab(tab), CanCloseTab(tab));
+        }
+        Relative("Close other tabs", TabCloseAction.Others);
+        Relative(top ? "Close tabs to the left" : "Close tabs above", TabCloseAction.Above);
+        Relative(top ? "Close tabs to the right" : "Close tabs below", TabCloseAction.Below);
+        var title = AddressReopenTitle("Reopen Closed Tab");
+        var reopen = Add(title ?? "Reopen Closed Tab", () => ReopenPages(), title != null);
+        var shortcut = Shortcuts.First(key => key.Id == "reopen");
+        reopen.InputGestureText = Prefs.Shortcuts.GetValueOrDefault(shortcut.Id, shortcut.Default);
+    }
+
+    private void ClosePickedTabs()
+    {
+        if (Active is not { } tab || browser.Selection.Count == 0) return;
+        var selected = browser.Space.Tabs.Where(item => browser.Selection.Contains(item.Id)).ToArray();
+        if (selected.Any(item => item.IsPin || browser.ShouldPutAway(item)))
+        {
+            if (!selected.All(CanCloseDocument)) return;
+            browser.Selection.Clear();
+            browser.CloseTogether(() =>
+            {
+                foreach (var item in selected.OrderBy(item => item == tab))
+                    if (!closed && !PutAway(item)) CloseTab(item, single: true);
+            }, TabCloseAction.Selected);
+        }
+        else CloseSet(TabCloseAction.Selected);
+    }
+
     private void CloseFront()
     {
         if (address != null || overlay.Visibility == Visibility.Visible)
@@ -199,18 +248,7 @@ internal sealed partial class BrowserWindow
         if (Active is not { } tab) return;
         if (browser.Selection.Count != 0)
         {
-            var selected = browser.Space.Tabs.Where(item => browser.Selection.Contains(item.Id)).ToArray();
-            if (selected.Any(item => item.IsPin || browser.ShouldPutAway(item)))
-            {
-                if (!selected.All(CanCloseDocument)) return;
-                browser.Selection.Clear();
-                browser.CloseTogether(() =>
-                {
-                    foreach (var item in selected.OrderBy(item => item == tab))
-                        if (!closed && !PutAway(item)) CloseTab(item, single: true);
-                }, TabCloseAction.Selected);
-            }
-            else CloseSet(TabCloseAction.Selected);
+            ClosePickedTabs();
             return;
         }
         if (PutAway(tab)) return;
@@ -470,7 +508,7 @@ internal sealed partial class BrowserWindow
         var window = app.OneWindowClosedEntries(CurrentProfile).FirstOrDefault();
         if (window != null && (tabs == null || window.At > tabs.At)) return title;
         if (tabs == null) return null;
-        return tabs.Count > 1 ? "Reopen " + tabs.Title : title;
+        return tabs.IsBatch ? "Reopen " + tabs.Title : title;
     }
 
     private void FoldAddressGroups(TabGroup[] groups, bool fold)

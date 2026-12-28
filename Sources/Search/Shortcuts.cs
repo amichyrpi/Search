@@ -832,12 +832,7 @@ internal sealed partial class BrowserWindow
                 browser.TabsToShare(tab).Any(item => ShareAddress(item) != null)
                 ? () => ShareTabs(browser.TabsToShare(tab)) : null),
             ("Copy as Markdown Link", () => CopyMarkdownLink(tab)),
-            ("Copy clean address", () => CopyTabAddresses(tab, true)),
-            ("", null),
-            (top ? "Close tabs to the left" : "Close tabs above", () => CloseSet(TabCloseAction.Above, tab)),
-            (top ? "Close tabs to the right" : "Close tabs below", () => CloseSet(TabCloseAction.Below, tab)),
-            ("Close other tabs", () => CloseSet(TabCloseAction.Others, tab)),
-            ("Close tab", () => CloseTab(tab))
+            ("Copy clean address", () => CopyTabAddresses(tab, true))
         ]);
         if (WindowMoveMenu(tab, picked) is { } windows) menu.Items.Insert(2, windows);
         AddTabPinCommands(menu, tab, picked);
@@ -870,13 +865,7 @@ internal sealed partial class BrowserWindow
             bookmark.Click += (_, _) => BookmarkTab(tab);
             menu.Items.Insert(1, bookmark);
         }
-        if (browser.ShouldPutAway(tab, force: true))
-        {
-            var putAway = new MenuItem { Header = "Put away" };
-            putAway.Click += (_, _) => PutAway(tab, force: true);
-            menu.Items.Insert(menu.Items.Count - 1, putAway);
-        }
-        if (tab.IsPin && menu.Items[^1] is MenuItem close) close.IsEnabled = CanCloseTab(tab);
+        AddTabCloseCommands(menu, tab, picked);
         if (tab.Pinned && picked.Length < 2)
         {
             void Add(string name, Action run)
@@ -1016,6 +1005,11 @@ internal sealed partial class BrowserWindow
     private void ShowProfiles(FrameworkElement anchor)
     {
         if (PrivateWindow) return;
+        Design.ShowMenu(anchor, MakeProfilesMenu());
+    }
+
+    internal ContextMenu MakeProfilesMenu()
+    {
         var choices = new List<(string, Action?)>();
         foreach (var group in app.ManagedProfileSpaces().GroupBy(space => App.ProfileName(space.Profile)))
         {
@@ -1030,12 +1024,18 @@ internal sealed partial class BrowserWindow
             }));
         }
         choices.Add(("", null));
-        choices.Add(("New profile…", () => CreateSpace(true)));
         choices.Add(("Download folder for this profile…", () => app.Fetches.SetDestination(this, false)));
         if (Prefs.ProfileDownloadFolders?.ContainsKey(CurrentProfile) == true)
             choices.Add(("Use the default download folder", () => app.Fetches.SetDestination(this, false, reset: true)));
-        choices.Add(("Manage spaces and profiles", () => ShowSettingsCategory("Spaces & Pins")));
-        Design.ShowMenu(anchor, Design.Menu(choices));
+        choices.Add(("", null));
+        choices.Add(("New Profile…", () => CreateSpace(true)));
+        choices.Add(("Manage Profiles…", () =>
+        {
+            const string page = "Spaces & Pins";
+            if (TakeBySpacesSpread(SpreadPlace.Settings)) spreadSettings?.SwitchTo(page);
+            else OpenSettingsTab(Address.Settings + Uri.EscapeDataString(page));
+        }));
+        return Design.Menu(choices);
     }
 
     private void ShowSpaces(FrameworkElement anchor)

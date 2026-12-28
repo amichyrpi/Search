@@ -378,7 +378,8 @@ internal sealed partial class BrowserWindow
         Command("Print…", () => target.Core?.ShowPrintUI(CoreWebView2PrintDialogKind.System), "print");
         AddZoomControls(panel, target, uri);
         var paused = Shield.Paused(Prefs.PausedShieldSites, uri.IdnHost);
-        SiteCardMenu.AddSwitch(panel, "Block Ads and Trackers", !paused && (site?.BlockAds ?? Prefs.Shield), toggle =>
+        var blocking = !paused && (site?.BlockAds ?? Prefs.Shield);
+        SiteCardMenu.AddSwitch(panel, "Block Ads and Trackers", blocking, toggle =>
             {
                 if (target.IsDisposed || target.Source?.IdnHost != uri.IdnHost ||
                     Shield.Paused(Prefs.PausedShieldSites, uri.IdnHost) || Site(target, uri, true) is not { } options) return;
@@ -386,7 +387,9 @@ internal sealed partial class BrowserWindow
                 app.Dirty();
                 target.Reload();
             },
-            help: paused ? "Shield is paused in Privacy settings." : "Turn off here if the site breaks. The page reloads.",
+            help: paused ? "Shield is paused in Privacy settings." :
+                blocking && Shield.MayShowAdWall(uri.IdnHost) ? "This site may ask you to turn off ad blocking. Changing this setting reloads the page." :
+                "Turn off here if the site breaks. The page reloads.",
             enabled: !paused);
         AddSharedSignInChoice(panel, target, uri);
         panel.Children.Add(SiteCardMenu.Command("Site Permissions", () =>
