@@ -1102,7 +1102,7 @@
     ],
     "Tests/SearchTests/BookmarksBarMenuTests.swift": [
       "Verified",
-      "The live menus exercise command availability for bookmarks, folders and the bar."
+      "The live menus exercise command availability for bookmarks, folders and the bar. BookmarksVisuals.WindowsTests.cs verifies that middle-clicking a bar folder opens its direct bookmarks in order in the background."
     ],
     "Tests/SearchTests/BookmarksBarUnderStripTests.swift": [
       "Verified",
@@ -2858,7 +2858,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourcesFormatting.swift": [
       "Partial",
-      "DeveloperSourcesFormatting.cs and DeveloperSources.WindowsTests.cs exercise formatting and mapped breakpoint positions. Syntax coverage remains partial."
+      "DeveloperSourcesFormatting.cs and DeveloperSources.WindowsTests.cs exercise formatting and mapped breakpoint positions. DeveloperSourcesFormattingFoldingTests.cs checks multiline HTML folding, closing tags and source offsets. Syntax coverage remains partial."
     ],
     "Sources/DevToolsFull/DeveloperSourcesTabs.swift": [
       "Partial",
@@ -3049,8 +3049,8 @@
       "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain."
     ],
     "Sources/DevToolsFull/DeveloperPerformanceFind.swift": [
-      "Partial",
-      "DeveloperPerformanceTests.cs and DeveloperSources.WindowsTests.cs exercise live target sampling, reload, heap and network timing, search, timeline navigation, annotations, links and trace import and export. Advanced tracks, full metadata and several views remain."
+      "Verified",
+      "DeveloperPerformanceTests.cs checks case and accent folding, source and trace fields, hidden entries, the 10,000-result cap and viewport panning. DeveloperSources.WindowsTests.cs exercises the Find bar in the dock, Enter and Shift+Enter wrapping, the match count, chart navigation and Escape and Cancel."
     ],
     "Sources/DevToolsFull/DeveloperPerformanceTracks.swift": [
       "Partial",
@@ -3390,11 +3390,11 @@
     ],
     "Sources/DevToolsFull/DeveloperToolsView.swift": [
       "Partial",
-      "Inspector.Windows.cs ToolStrip measures available room, keeps the selected panel visible, and provides an overflow menu plus three docking edges. Inspector.WindowsTests.cs exercises redocking and shortcuts. No panel reordering."
+      "Inspector.Windows.cs ToolStrip measures available room, keeps the selected panel visible, provides an overflow menu and supports dragging tabs to reorder them. Inspector.WindowsTests.cs exercises the order change, selection, redocking and shortcuts. Moving individual panels to the drawer and full extension panels remain."
     ],
     "Sources/DevToolsFull/DeveloperTabBar.swift": [
       "Partial",
-      "Inspector.Windows.cs ToolStrip measures available room, keeps the selected panel visible, and provides an overflow menu plus three docking edges. Inspector.WindowsTests.cs exercises redocking and shortcuts. No panel reordering."
+      "Inspector.Windows.cs ToolStrip measures available room, keeps the selected panel visible, and provides an overflow menu. Inspector.WindowsTests.cs exercises tab selection and window docking. The shared tab appearance and overflow behavior across secondary strips remain."
     ],
     "Sources/DevToolsFull/DeveloperChrome.swift": [
       "Partial",
@@ -3670,7 +3670,7 @@
     ],
     "Sources/DevToolsFull/DeveloperStorageValuePreview.swift": [
       "Partial",
-      "DeveloperApplication.Windows.cs ShowPreview and DecodeValue optionally percent-decode Web Storage and cookie values, preserving plus signs and malformed input. Bounded JSON objects and arrays are pretty-printed without changing editor data. No expandable JSON tree or persisted toggle."
+      "DeveloperApplication.Windows.cs renders expandable JSON for Web Storage and cookie values and persists URL decoding in regular windows. Inspector.WindowsTests.cs exercises nested expansion and decoded and raw previews. DeveloperSources.WindowsTests.cs checks preference serialization, private isolation policy, malformed escapes and input limits. The per-field layout and real cookie preview remain unverified."
     ],
     "Sources/Search/AI.swift": [
       "Partial",
@@ -3782,7 +3782,7 @@
     ],
     "Tests/pbguard.swift": [
       "Partial",
-      "CapturePageTests.cs and the private OLE transfer fixture validate clipboard payloads without overwriting the user's clipboard. Optional real clipboard checks require an empty clipboard on a dedicated test desktop. No copy of existing clipboard contents is taken."
+      "The isolated capture smoke verifies the transfer package advertises both PNG and bitmap formats, preserves the original PNG bytes and returns the same pixels as a native OLE bitmap. The optional system clipboard check requires an empty clipboard on a dedicated desktop."
     ],
     "Sources/Search/ExtensionCapture.swift": [
       "Partial",
@@ -5382,7 +5382,7 @@
     ],
     "Find in page and screenshots": [
       "Partial",
-      "WebView2 fixtures exercise hidden and cross-origin frames, selection, captures and screenshot watching. FindFallback.WindowsTests.cs checks PDF case-sensitive matching, misses, skips and wrapping. Cased searches require bounded, unencoded PDF data and matching native hit counts. CapturePageTests.cs verifies PNG and bitmap handoff through private OLE formats. The system clipboard is unverified."
+      "WebView2 fixtures exercise hidden and cross-origin frames, selection, captures and screenshot watching. FindFallback.WindowsTests.cs checks PDF case-sensitive matching, misses, skips and wrapping. Cased searches require bounded, unencoded PDF data and matching native hit counts. CapturePageTests.cs verifies PNG bytes and bitmap pixels through the isolated transfer package and private OLE formats. The system clipboard is unverified."
     ],
     "Docked Web Inspector entry point": [
       "Verified",
@@ -5390,7 +5390,7 @@
     ],
     "Developer Tools Lite, Full and their tests": [
       "Partial",
-      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, timeline search, trace exchange and history. Inspector.WindowsTests.cs covers undocking and redocking, Application storage, memory snapshots and JS and CSS coverage. DeveloperSources.WindowsTests.cs verifies the Performance sidebar, long-task capture and annotation navigation and removal."
+      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, the timeline Find bar and wrapping, trace exchange and history. Inspector.WindowsTests.cs covers undocking and redocking, Application storage, memory snapshots and JS and CSS coverage. DeveloperSources.WindowsTests.cs verifies the Performance sidebar, long-task capture and annotation navigation and removal."
     ],
     "Settings and spaces file transfer": [
       "Verified",

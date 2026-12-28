@@ -243,7 +243,7 @@ internal sealed partial class InspectorView
         }
     }
 
-    private TreeViewItem JsonItem(DeveloperJsonRow row)
+    private TreeViewItem JsonItem(DeveloperJsonRow row, TextBlock? copyStatus = null)
     {
         var item = new TreeViewItem { Header = row.Label, Tag = row };
         if (row.Expandable)
@@ -262,7 +262,7 @@ internal sealed partial class InspectorView
                 {
                     for (var index = 0; index < 200; index++)
                     {
-                        item.Items.Add(JsonItem(children.Current));
+                        item.Items.Add(JsonItem(children.Current, copyStatus));
                         if (children.MoveNext()) continue;
                         children.Dispose();
                         return;
@@ -276,12 +276,14 @@ internal sealed partial class InspectorView
         var menu = new ContextMenu();
         if (!row.Range)
         {
-            MenuAction(menu, "Copy value", () => CopyNetwork(row.CopyValue));
-            if (row.Path.Length > 0) MenuAction(menu, "Copy property path", () => CopyNetwork(() => row.Path));
-            if (row.Expandable) MenuAction(menu, "Copy object", () => CopyNetwork(row.Pretty));
+            MenuAction(menu, "Copy value", () => CopyNetwork(row.CopyValue, copyStatus));
+            if (row.Path.Length > 0) MenuAction(menu, "Copy property path", () => CopyNetwork(() => row.Path, copyStatus));
+            if (row.Kind is JsonValueKind.Object or JsonValueKind.Array)
+                MenuAction(menu, "Copy object", () => CopyNetwork(row.Pretty, copyStatus));
         }
         if (row.Expandable)
         {
+            if (menu.Items.Count > 0) menu.Items.Add(new Separator());
             MenuAction(menu, "Expand recursively", () => Expand(item, true));
             MenuAction(menu, "Collapse children", () => Expand(item, false));
         }
@@ -310,11 +312,11 @@ internal sealed partial class InspectorView
         menu.Items.Add(entry);
     }
 
-    private void CopyNetwork(Func<string> format)
+    private void CopyNetwork(Func<string> format, TextBlock? copyStatus = null)
     {
         try { Clipboard.SetText(format()); }
         catch (Exception error) when (error is COMException or InvalidDataException or ArgumentException)
-        { responseStatus.Text = "Could not copy."; }
+        { (copyStatus ?? responseStatus).Text = "Could not copy."; }
     }
 
     internal async Task<DeveloperNetworkRequest?> SelectedRequestForCopy()

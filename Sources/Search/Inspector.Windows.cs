@@ -559,6 +559,22 @@ internal sealed partial class InspectorView : Border
     private Border ToolTab(string label, InspectorTool part)
     {
         var button = Design.Button(label, label, () => SelectTool(part));
+        var dragStart = default(Point?);
+        button.PreviewMouseLeftButtonDown += (_, e) => dragStart = e.GetPosition(button);
+        button.PreviewMouseLeftButtonUp += (_, _) => dragStart = null;
+        button.MouseLeave += (_, _) =>
+        {
+            if (Mouse.LeftButton != MouseButtonState.Pressed) dragStart = null;
+        };
+        button.PreviewMouseMove += (_, e) =>
+        {
+            if (dragStart is not { } start || e.LeftButton != MouseButtonState.Pressed) return;
+            var point = e.GetPosition(button);
+            if (Math.Abs(point.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(point.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            dragStart = null;
+            DragDrop.DoDragDrop(button, new DataObject(typeof(InspectorTool), part), DragDropEffects.Move);
+        };
         return new Border { Child = button, Tag = part, BorderThickness = new Thickness(0, 0, 0, 2) };
     }
 
@@ -567,6 +583,10 @@ internal sealed partial class InspectorView : Border
         ShowTool(part);
         FocusTool();
     }
+
+    internal InspectorTool SelectedTool => tool;
+    internal InspectorTool[] ToolOrder => tabs.Order;
+    internal bool MoveToolTab(InspectorTool moving, InspectorTool destination) => tabs.Move(moving, destination);
 
     private static void SetEntry(TextBox entry, string id, string label)
     {
@@ -643,12 +663,50 @@ internal sealed partial class InspectorView : Border
         {
             this.select = select;
             ClipToBounds = true;
-            foreach (var panel in panels) Children.Add(panel);
+            foreach (var panel in panels)
+            {
+                panel.AllowDrop = true;
+                panel.PreviewDragOver += OnDragOver;
+                panel.Drop += OnDrop;
+                Children.Add(panel);
+            }
             overflow = Design.Button("»", "More developer tools", OpenMenu);
             overflow.ContextMenu = menu;
             AutomationProperties.SetAutomationId(overflow, "WebInspectorMoreTools");
             Children.Add(overflow);
             overflow.ContextMenuOpening += (_, _) => FillMenu();
+        }
+
+        internal InspectorTool[] Order => Children.OfType<Border>().Select(tab => (InspectorTool)tab.Tag).ToArray();
+
+        private static void OnDragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent(typeof(InspectorTool)) ? DragDropEffects.Move : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void OnDrop(object sender, DragEventArgs e)
+        {
+            if (sender is not Border target || !e.Data.GetDataPresent(typeof(InspectorTool)) ||
+                e.Data.GetData(typeof(InspectorTool)) is not InspectorTool moving || target.Tag is not InspectorTool destination)
+                return;
+            Move(moving, destination);
+            e.Effects = DragDropEffects.Move;
+            e.Handled = true;
+        }
+
+        internal bool Move(InspectorTool moving, InspectorTool destination)
+        {
+            if (moving == destination) return false;
+            var tabs = Children.OfType<Border>().ToArray();
+            var from = Array.FindIndex(tabs, tab => (InspectorTool)tab.Tag == moving);
+            var to = Array.FindIndex(tabs, tab => (InspectorTool)tab.Tag == destination);
+            if (from < 0 || to < 0) return false;
+            var tab = tabs[from];
+            Children.Remove(tab);
+            Children.Insert(to, tab);
+            InvalidateMeasure();
+            return true;
         }
 
         private void OpenMenu()

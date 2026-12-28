@@ -206,13 +206,49 @@ public sealed class DeveloperPerformanceTests
         Assert.Equal([0,1], DeveloperPerformanceFind.Matches("  CAFE ", events));
         Assert.Equal([2], DeveloperPerformanceFind.Matches("measure", events));
         Assert.Empty(DeveloperPerformanceFind.Matches("  ", events));
-        Assert.Equal(10000, DeveloperPerformanceFind.Matches("mark", Enumerable.Repeat(events[0],11000).ToArray()).Count());
+        var many = Enumerable.Repeat(events[0], 11_000).ToArray();
+        Assert.Equal(10_000, DeveloperPerformanceFind.Matches("mark", many).Count());
+        var visible = DeveloperPerformanceFind.Matches("mark", many, Enumerable.Range(0, 10_000).ToHashSet());
+        Assert.Equal(Enumerable.Range(10_000, 1_000), visible);
         Assert.Equal(-1, DeveloperPerformanceFind.Step(-1,0,false));
         Assert.Equal(1, DeveloperPerformanceFind.Step(-1,2,true));
         Assert.Equal(0, DeveloperPerformanceFind.Step(1,2,false));
         Assert.Equal(1, DeveloperPerformanceFind.Step(0,2,true));
         Assert.Equal("2 of 2", DeveloperPerformanceFind.Status(1,2));
         Assert.Equal("No matches", DeveloperPerformanceFind.Status(-1,0));
+    }
+
+    [Fact]
+    public void FindSearchesAdditionalImportedFieldsAndRetainsOnlySanitizedAddresses()
+    {
+        var trace = Load("""
+            [{"ph":"X","name":"FunctionCall","ts":1000,"dur":10,"args":{"data":{
+                "name":"callback","detail":"event listener","functionName":"caféHandler","type":"DOMContentLoaded",
+                "scriptName":"bundle.js","url":"https://user:pass@example.test/page?private-query#private-fragment","message":"from fixture"}}},
+             {"type":"Paint","startTime":0.001,"data":{"url":"file:///W:/private-folder/paint.js","scriptName":"painting.js"}}]
+            """);
+        foreach (var profile in new[] { trace, DeveloperPerformanceTrace.Import(DeveloperPerformanceTrace.Export(trace), "Saved") })
+        {
+            foreach (var query in new[] { "CAFEHANDLER", "DOMContentLoaded", "bundle.js", "example.test/page", "from fixture" })
+                Assert.Single(DeveloperPerformanceFind.Matches(query, profile.Events));
+            foreach (var query in new[] { "paint.js", "painting.js" })
+                Assert.Single(DeveloperPerformanceFind.Matches(query, profile.Events));
+            foreach (var query in new[] { "private-query", "private-fragment", "user:pass", "private-folder" })
+                Assert.Empty(DeveloperPerformanceFind.Matches(query, profile.Events));
+        }
+    }
+
+    [Fact]
+    public void FindKeepsTheZoomForAnOffscreenMatchAndExpandsForALongMatch()
+    {
+        var window = new PerformanceRange(20, 40);
+        Assert.Equal(window, DeveloperPerformanceFind.Reveal(window, 100, new("Mark", "visible", 22, 0)));
+        Assert.Equal(new PerformanceRange(60, 80),
+            DeveloperPerformanceFind.Reveal(window, 100, new("Layout", "later", 68, 4)));
+        Assert.Equal(new PerformanceRange(80, 100),
+            DeveloperPerformanceFind.Reveal(window, 100, new("Mark", "last", 100, 0)));
+        Assert.Equal(new PerformanceRange(38, 100),
+            DeveloperPerformanceFind.Reveal(window, 100, new("Measure", "long", 50, 40)));
     }
 
     [Fact]

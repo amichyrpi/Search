@@ -38,7 +38,9 @@ internal sealed partial class InspectorView
     private Button addNote = null!, linkEntry = null!, deleteNote = null!;
     private DeveloperPerformanceEvent? linkFrom;
     private PerformanceRange annotationRange;
+    private readonly WrapPanel performanceFindBar = new() { Visibility = Visibility.Collapsed };
     private readonly TextBox performanceQuery = new() { MinWidth = 84, Width = 152 };
+    private Button showPerformanceFind = null!, previousPerformanceMatch = null!, nextPerformanceMatch = null!;
     private readonly TextBlock performanceCount = Design.Text("", "Muted", 11);
     private readonly TextBlock performanceStatus = Design.Text("", "Muted", 12);
     private readonly TextBlock performanceDetail = Design.Text("", "Ink", 12);
@@ -116,22 +118,25 @@ internal sealed partial class InspectorView
         AutomationProperties.SetAutomationId(performanceMode, "WebInspectorPerformanceMode");
         performanceMode.SelectionChanged += (_, _) => RenderPerformanceList();
         find.Children.Add(performanceMode);
+        showPerformanceFind = Command("Find", "Find", "Find in timeline", () => FindPerformance(InspectorFind.Field), find);
+        AutomationProperties.SetAutomationId(performanceFindBar, "WebInspectorPerformanceFindBar");
+        AutomationProperties.SetName(performanceFindBar, "Timeline search");
         SetEntry(performanceQuery, "WebInspectorPerformanceQuery", "Find in timeline");
         var field = new Grid { Margin = new Thickness(6, 0, 0, 0) };
         field.Children.Add(performanceQuery);
         field.Children.Add(Design.Placeholder(performanceQuery, "Find in timeline"));
-        find.Children.Add(field);
-        performanceQuery.TextChanged += (_, _) => SearchPerformance();
-        performanceQuery.PreviewKeyDown += (_, args) =>
-        {
-            if (args.Key != Key.Enter) return;
-            args.Handled = true;
-            FindPerformance(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? InspectorFind.Previous : InspectorFind.Next);
-        };
-        Command("Previous", "↑", "Previous timeline match", () => FindPerformance(InspectorFind.Previous), find);
-        Command("Next", "↓", "Next timeline match", () => FindPerformance(InspectorFind.Next), find);
+        performanceFindBar.Children.Add(field);
+        performanceQuery.TextChanged += (_, _) => SearchPerformance(jump: true);
+        previousPerformanceMatch = Command("Previous", "↑", "Previous timeline match (Shift+Enter)",
+            () => FindPerformance(InspectorFind.Previous), performanceFindBar);
+        nextPerformanceMatch = Command("Next", "↓", "Next timeline match (Enter)",
+            () => FindPerformance(InspectorFind.Next), performanceFindBar);
         AutomationProperties.SetAutomationId(performanceCount, "WebInspectorPerformanceCount");
-        find.Children.Add(performanceCount);
+        AutomationProperties.SetLiveSetting(performanceCount, AutomationLiveSetting.Polite);
+        performanceCount.Margin = new Thickness(5, 0, 5, 0);
+        performanceCount.VerticalAlignment = VerticalAlignment.Center;
+        performanceFindBar.Children.Add(performanceCount);
+        Command("FindCancel", "Cancel", "Close timeline search", () => ClosePerformanceFind(), performanceFindBar);
         addNote = Command("Annotate", "Note", "Add annotation to the selected event or zoom range", BeginAnnotation, find);
         linkEntry = Command("Link", "Link", "Link two events", LinkPerformanceEvents, find);
         deleteNote = Command("DeleteNote", "Remove", "Delete selected annotation", DeleteAnnotation, find);
@@ -182,6 +187,7 @@ internal sealed partial class InspectorView
         performanceChart.Zoomed += range => { performanceWindow.Push(range); ShowPerformanceWindow(); };
         performanceChart.Reset += () => { performanceWindow.Select(0); ShowPerformanceWindow(); };
         var timeline = new Grid();
+        timeline.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         timeline.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 32 });
         timeline.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         timeline.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 28 });
@@ -190,8 +196,10 @@ internal sealed partial class InspectorView
         Design.Use(grip, Control.BackgroundProperty, "Hairline");
         AutomationProperties.SetName(grip, "Resize performance timeline");
         grip.SetBinding(VisibilityProperty, new System.Windows.Data.Binding(nameof(Visibility)) { Source = performanceChart });
-        Grid.SetRow(grip, 1);
-        Grid.SetRow(performanceList, 2);
+        Grid.SetRow(performanceChart, 1);
+        Grid.SetRow(grip, 2);
+        Grid.SetRow(performanceList, 3);
+        timeline.Children.Add(performanceFindBar);
         timeline.Children.Add(performanceChart);
         timeline.Children.Add(grip);
         StyleList(performanceList, "WebInspectorPerformanceEvents", "Recorded timeline events");
@@ -283,7 +291,9 @@ internal sealed partial class InspectorView
         reloadPerformance.IsEnabled = loadPerformance.IsEnabled = performanceMemory.IsEnabled = noSamples.IsEnabled = idle;
         performanceScreenshots.IsEnabled = idle;
         savePerformance.IsEnabled = idle && performanceProfile != null;
-        performanceMode.IsEnabled = performanceQuery.IsEnabled = idle && performanceProfile != null;
+        performanceMode.IsEnabled = idle && performanceProfile != null;
+        showPerformanceFind.IsEnabled = performanceQuery.IsEnabled = idle && CanFindPerformance;
+        UpdatePerformanceFindControls();
         UpdateAnnotationControls();
     }
 
@@ -380,6 +390,7 @@ internal sealed partial class InspectorView
         ResetPerformanceFilmstrip();
         CancelAnnotation();
         performanceList.ItemsSource = null;
+        ClosePerformanceFind(focusChart: false);
         performanceQuery.Clear();
         performanceChart.Visibility = Visibility.Collapsed;
         performanceChart.Update([], new PerformanceRange(0, 1), [], -1);
@@ -481,7 +492,8 @@ internal sealed partial class InspectorView
         UpdateThirdPartyDimming();
         performanceWindow.Reset(profile.Duration);
         performanceChart.Visibility = Visibility.Visible;
-        performanceQuery.Clear();
+        performanceHit = -1;
+        SearchPerformance();
         performanceMode.SelectedIndex = 0;
         var summary = new List<string> { $"{profile.Duration:N1} ms", $"{profile.Events.Length:N0} events" };
         if (profile.Screenshots.Frames.Count > 0)
@@ -633,29 +645,81 @@ internal sealed partial class InspectorView
                 ? (hoveredPerformanceInsight ?? openPerformanceInsight)?.Events : null);
     }
 
-    private void SearchPerformance()
+    private bool CanFindPerformance => performanceProfile is { Events.Length: > 0 } && !RecordingPerformance;
+
+    private void SearchPerformance(bool jump = false)
     {
-        performanceMatches = performanceProfile == null ? [] :
-            DeveloperPerformanceFind.Matches(performanceQuery.Text, performanceProfile.Events)
-                .Where(index => !performanceChart.Hidden.Contains(index)).ToArray();
+        var current = performanceHit >= 0 ? performanceMatches[performanceHit] : -1;
+        performanceMatches = performanceFindBar.Visibility != Visibility.Visible || performanceProfile == null ? [] :
+            DeveloperPerformanceFind.Matches(performanceQuery.Text, performanceProfile.Events, performanceChart.Hidden).ToArray();
         performanceHighlights = performanceMatches.ToHashSet();
-        performanceHit = -1;
-        if (!string.IsNullOrWhiteSpace(performanceQuery.Text)) FindPerformance(InspectorFind.Next);
-        else { performanceCount.Text = ""; RedrawPerformance(); }
+        performanceHit = jump && performanceMatches.Length > 0 ? 0 : Array.IndexOf(performanceMatches, current);
+        if (jump && performanceHit >= 0) RevealPerformanceMatch();
+        UpdatePerformanceFindControls();
+        RedrawPerformance();
+    }
+
+    private void UpdatePerformanceFindControls()
+    {
+        var canStep = !performanceBusy && CanFindPerformance && performanceMatches.Length > 0;
+        previousPerformanceMatch.IsEnabled = nextPerformanceMatch.IsEnabled = canStep;
+        var count = string.IsNullOrWhiteSpace(performanceQuery.Text) || performanceFindBar.Visibility != Visibility.Visible
+            ? "" : DeveloperPerformanceFind.Status(performanceHit, performanceMatches.Length);
+        if (performanceCount.Text != count) performanceCount.Text = count;
+    }
+
+    private void ClosePerformanceFind(bool focusChart = true)
+    {
+        if (performanceFindBar.Visibility != Visibility.Visible) return;
+        performanceFindBar.Visibility = Visibility.Collapsed;
+        SearchPerformance();
+        if (focusChart)
+        {
+            if (performanceChart.IsVisible) performanceChart.Focus();
+            else if (recordPerformance.IsEnabled) recordPerformance.Focus();
+        }
     }
 
     private void FindPerformance(InspectorFind find)
     {
+        if (!CanFindPerformance || performanceBusy) return;
         if (find == InspectorFind.Field)
         {
+            performanceFindBar.Visibility = Visibility.Visible;
+            SearchPerformance();
             performanceQuery.Focus();
+            // The first show may still be waiting for the chart to arrange.
+            if (!performanceQuery.IsKeyboardFocusWithin)
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                {
+                    if (tool == InspectorTool.Performance && performanceFindBar.IsVisible && performanceQuery.IsEnabled)
+                    {
+                        performanceQuery.Focus();
+                        performanceQuery.SelectAll();
+                    }
+                });
             performanceQuery.SelectAll();
             return;
         }
+        if (performanceFindBar.Visibility != Visibility.Visible || performanceMatches.Length == 0) return;
         performanceHit = DeveloperPerformanceFind.Step(performanceHit, performanceMatches.Length, find == InspectorFind.Previous);
-        performanceCount.Text = DeveloperPerformanceFind.Status(performanceHit, performanceMatches.Length);
-        if (performanceHit >= 0) SelectPerformanceEvent(performanceMatches[performanceHit]);
+        RevealPerformanceMatch();
+        UpdatePerformanceFindControls();
         RedrawPerformance();
+    }
+
+    private void RevealPerformanceMatch()
+    {
+        var index = performanceMatches[performanceHit];
+        var profile = performanceProfile!;
+        var visible = performanceWindow.Current;
+        var range = DeveloperPerformanceFind.Reveal(visible, profile.Duration, profile.Events[index]);
+        if (range != visible)
+        {
+            performanceWindow.Push(range);
+            ShowPerformanceWindow();
+        }
+        SelectPerformanceEvent(index);
     }
 
     private void SelectPerformanceEvent(int index)

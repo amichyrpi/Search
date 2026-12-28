@@ -179,6 +179,13 @@ internal static partial class SmokeTest
             var inspector = Element<InspectorView>("WebInspector")!;
             Check(inspector.Target == firstPage && inspector.Placement == InspectorDock.Bottom && Math.Abs(inspector.ActualHeight - 338) <= 1,
                 "The inspector opens below the selected page at the release height.");
+            var beforeReorder = inspector.ToolOrder;
+            Check(inspector.SelectedTool == InspectorTool.Elements &&
+                inspector.MoveToolTab(InspectorTool.Performance, InspectorTool.Sources) &&
+                inspector.ToolOrder.SequenceEqual(beforeReorder.Take(2).Concat([InspectorTool.Performance])
+                    .Concat(beforeReorder.Skip(2).Where(tool => tool != InspectorTool.Performance))) &&
+                inspector.SelectedTool == InspectorTool.Elements,
+                "Reordering inspector tabs moves the dropped tool and keeps the selected tool selected.");
             window.InspectWebElement(firstPage, firstPage.InspectorDocument, 25, 25);
             await Until(() => Element<TextBox>("WebInspectorNode")?.Text.Contains("inspector-target") == true,
                 "Inspect Element did not reveal the DOM node at the page location.");
@@ -472,10 +479,31 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(Window.GetWindow(inspector) == window && firstPage.Inspector == inspector,
                 "Redocking preserves the inspected page and session.");
-            await firstPage.Execute("localStorage.setItem('test.inspector','sample-value')");
+            await firstPage.Execute("localStorage.setItem('test.inspector','sample-value');" +
+                "localStorage.setItem('test.json', encodeURIComponent(JSON.stringify({items:[1, 2], empty:{}})))");
             inspector.ShowTool(InspectorTool.Application);
             await Until(() => Element<ListView>("ApplicationRows")?.Items.Cast<object>()
                 .Any(x => x.ToString()!.Contains("test.inspector")) == true, "Application could not read local storage.");
+            var storageRows = Element<ListView>("ApplicationRows")!;
+            storageRows.SelectedItem = storageRows.Items.Cast<object>().Single(row => row.ToString()!.Contains("test.json"));
+            Check(Element<TreeView>("ApplicationValueTree") == null, "Encoded JSON appears as text before decoding.");
+            var decodeStorage = VisualChildren(inspector).OfType<CheckBox>().Single(box =>
+                box.Content?.ToString() == "Show URL-decoded" || AutomationProperties.GetName(box) == "Show URL-decoded");
+            decodeStorage.IsChecked = true;
+            decodeStorage.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            await Idle(window, token);
+            var storageTree = Element<TreeView>("ApplicationValueTree");
+            Check(storageTree?.Items.Count == 1, "Decoding shows the JSON tree.");
+            var jsonRoot = (TreeViewItem)storageTree!.Items[0];
+            var nested = (TreeViewItem)jsonRoot.Items[0];
+            nested.IsExpanded = true;
+            Check(nested.Items.Count == 2, "Storage tree expands nested array values.");
+            var emptyObject = (TreeViewItem)jsonRoot.Items[1];
+            Check(emptyObject.ContextMenu.Items.OfType<MenuItem>().Any(item => item.Header?.ToString() == "Copy object"),
+                "Empty JSON objects keep the Copy object action.");
+            decodeStorage.IsChecked = false;
+            decodeStorage.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(storageTree.Items.Count == 0, "Turning off decoding restores the encoded text.");
             inspector.ShowTool(InspectorTool.Issues);
             Check(Element<ListBox>("IssuesList") is not null && Element<TextBox>("IssueDetails") is not null,
                 "The page owns its issue groups and affected resource details.");

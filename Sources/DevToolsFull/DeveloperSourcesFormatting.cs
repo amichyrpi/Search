@@ -163,12 +163,12 @@ public sealed class DeveloperSourcesFormatting
     // closing delimiter and the rest of that line visible when folded.
     public static IEnumerable<Token> Preview(string text, string language, bool fold)
     {
-        if (language is not ("js" or "json" or "css") || text.Length > 65536)
+        if (language is not ("js" or "json" or "css" or "html") || text.Length > 65536)
         {
             yield return new(text, 0, "plain");
             yield break;
         }
-        var tokens = Tokens(text, language).Take(5001).ToArray();
+        var tokens = (language == "html" ? HtmlParts(text) : Tokens(text, language)).Take(5001).ToArray();
         if (tokens.Length > 5000)
         {
             yield return new(text, 0, "plain");
@@ -177,15 +177,38 @@ public sealed class DeveloperSourcesFormatting
         var ends = new Dictionary<int, int>();
         if (fold)
         {
-            var stack = new Stack<int>();
-            for (var i = 0; i < tokens.Length; i++)
+            if (language == "html")
             {
-                var token = tokens[i];
-                if (token.Text is "{" or "[" or "(") stack.Push(i);
-                else if (token.Text is "}" or "]" or ")" && stack.TryPop(out var start) &&
-                    (tokens[start].Text, token.Text) is ("{", "}") or ("[", "]") or ("(", ")") &&
-                    text.IndexOf('\n', tokens[start].Start, token.Start - tokens[start].Start) >= 0)
-                    ends[start] = i;
+                var open = new List<(string Name, int Index)>();
+                for (var i = 0; i < tokens.Length; i++)
+                {
+                    var token = tokens[i];
+                    if (token.Kind == "open")
+                    {
+                        open.Add((HtmlName(token.Text), i));
+                        continue;
+                    }
+                    if (token.Kind != "close") continue;
+                    var name = HtmlName(token.Text);
+                    var start = open.FindLastIndex(item => item.Name == name);
+                    if (start < 0) continue;
+                    var opening = open[start].Index;
+                    if (HasLineBreak(text, tokens[opening].Start, token.Start)) ends[opening] = i;
+                    open.RemoveRange(start, open.Count - start);
+                }
+            }
+            else
+            {
+                var stack = new Stack<int>();
+                for (var i = 0; i < tokens.Length; i++)
+                {
+                    var token = tokens[i];
+                    if (token.Text is "{" or "[" or "(") stack.Push(i);
+                    else if (token.Text is "}" or "]" or ")" && stack.TryPop(out var start) &&
+                        (tokens[start].Text, token.Text) is ("{", "}") or ("[", "]") or ("(", ")") &&
+                        text.IndexOf('\n', tokens[start].Start, token.Start - tokens[start].Start) >= 0)
+                        ends[start] = i;
+                }
             }
         }
         var position = 0;
@@ -203,6 +226,17 @@ public sealed class DeveloperSourcesFormatting
             }
         }
         if (position < text.Length) yield return new(text[position..], position, "plain");
+    }
+
+    private static bool HasLineBreak(string source, int start, int end) =>
+        end > start && source.AsSpan(start, end - start).IndexOfAny('\r', '\n') >= 0;
+
+    private static string HtmlName(string tag)
+    {
+        var start = tag.StartsWith("</", StringComparison.Ordinal) ? 2 : 1;
+        var end = start;
+        while (end < tag.Length && (char.IsAsciiLetterOrDigit(tag[end]) || tag[end] is '-' or ':' or '_')) end++;
+        return tag[start..end].ToLowerInvariant();
     }
 
     public static string Indentation(string text, string fallback)
@@ -299,10 +333,22 @@ public sealed class DeveloperSourcesFormatting
                 "embed" or "hr" or "img" or "input" or "link" or "meta" or "param" or "source" or "track" or "wbr";
             yield return new Token(tag, start, closing ? "close" : single ? "tag" : "open");
             if (closing || single || name is not ("script" or "style" or "textarea" or "pre")) continue;
-            var stop = source.IndexOf("</" + name, i, StringComparison.OrdinalIgnoreCase);
+            var stop = ClosingTag(source, name, i);
             if (stop < 0) stop = source.Length;
             if (stop > i) yield return new Token(source[i..stop], i, name switch { "script" => "js", "style" => "css", _ => "text" });
             i = stop;
         }
+    }
+
+    private static int ClosingTag(string source, string name, int start)
+    {
+        var needle = "</" + name;
+        while ((start = source.IndexOf(needle, start, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            var after = start + needle.Length;
+            if (after < source.Length && (source[after] == '>' || source[after] == '/' || char.IsWhiteSpace(source[after]))) return start;
+            start = after;
+        }
+        return -1;
     }
 }

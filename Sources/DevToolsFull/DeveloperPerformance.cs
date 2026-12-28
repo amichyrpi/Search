@@ -21,6 +21,7 @@ public sealed record DeveloperPerformanceEvent(string Type, string Title, double
     string Detail = "", int Depth = 0, double? HeapBytes = null)
 {
     public DeveloperSourceLocation? Source { get; init; }
+    internal IReadOnlyDictionary<string, string>? FindFields { get; init; }
     public double End => Start + Duration;
     public string Category => Type switch
     {
@@ -43,7 +44,8 @@ public sealed record DeveloperPerformanceEvent(string Type, string Title, double
 
 public static class DeveloperPerformanceFind
 {
-    public static IEnumerable<int> Matches(string input, IReadOnlyList<DeveloperPerformanceEvent> events)
+    public static IEnumerable<int> Matches(string input, IReadOnlyList<DeveloperPerformanceEvent> events,
+        IReadOnlySet<int>? hidden = null)
     {
         var query = input.Trim();
         if (query.Length == 0) yield break;
@@ -52,11 +54,26 @@ public static class DeveloperPerformanceFind
         var count = 0;
         for (var index = 0; index < events.Count; index++)
         {
+            if (hidden?.Contains(index) == true) continue;
             var item = events[index];
-            if (!Found(item.Title) && !Found(item.Detail) && !Found(item.Type)) continue;
+            if (!Found(item.Title) && !Found(item.Detail) && !Found(item.Type) &&
+                !(item.Source is { Url: var url } && Found(url)) &&
+                !(item.FindFields?.Values.Any(Found) ?? false)) continue;
             yield return index;
             if (++count == 10_000) yield break;
         }
+    }
+
+    internal static PerformanceRange Reveal(PerformanceRange window, double duration, DeveloperPerformanceEvent item)
+    {
+        if (item.Duration > window.Span * .9)
+        {
+            var pad = Math.Max(12, item.Duration * .08);
+            return new(Math.Max(0, item.Start - pad), Math.Min(duration, item.End + pad));
+        }
+        if (item.Start >= window.Start && item.End <= window.End) return window;
+        var start = Math.Clamp(item.Start + (item.Duration - window.Span) / 2, 0, Math.Max(0, duration - window.Span));
+        return new(start, Math.Min(duration, start + window.Span));
     }
 
     public static int Step(int current, int count, bool backwards) => count <= 0 ? -1 :

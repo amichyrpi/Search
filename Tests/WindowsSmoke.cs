@@ -447,10 +447,11 @@ internal static partial class SmokeTest
         }
         var findCaptureOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_FIND_CAPTURE") == "1";
         var pageFindOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_PAGE_FIND") == "1";
-        if (findCaptureOnly || pageFindOnly)
+        var captureOnly = Environment.GetEnvironmentVariable("SEARCH_SMOKE_CAPTURE") == "1";
+        if (findCaptureOnly || pageFindOnly || captureOnly)
         {
             app.Prefs.Welcomed = true;
-            if (findCaptureOnly)
+            if (findCaptureOnly || captureOnly)
                 app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
         }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS") == "1")
@@ -732,20 +733,24 @@ internal static partial class SmokeTest
                 findSmokeCompleted = true;
                 return;
             }
-            if (findCaptureOnly)
+            if (findCaptureOnly || captureOnly)
             {
                 timeout.CancelAfter(TimeSpan.FromMinutes(3));
-                await ExerciseFind(window, baseUrl, timeout.Token);
-                await ExerciseFindBar(window, baseUrl, timeout.Token);
-                await ExerciseFindFallback(window, baseUrl, timeout.Token);
-                await ExercisePageFindHarness(window, baseUrl, timeout.Token);
+                if (!captureOnly)
+                {
+                    await ExerciseFind(window, baseUrl, timeout.Token);
+                    await ExerciseFindBar(window, baseUrl, timeout.Token);
+                    await ExerciseFindFallback(window, baseUrl, timeout.Token);
+                    await ExercisePageFindHarness(window, baseUrl, timeout.Token);
+                }
                 // Opt in from a desktop with an empty system clipboard.
                 var clipboard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SYSTEM_CLIPBOARD") == "1";
                 await ExercisePageCapture(app, baseUrl, timeout.Token, checkSystemClipboard: clipboard);
                 await ExercisePdfExport(app, baseUrl, timeout.Token);
                 await ExerciseScreenshotWatcher(app, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                    "PASS page Find, native fallback, capture selection, PNG output, PDF export and screenshot watching." +
+                    (captureOnly ? "PASS capture selection, PNG output, PDF export and screenshot watching." :
+                        "PASS page Find, native fallback, capture selection, PNG output, PDF export and screenshot watching.") +
                     (clipboard ? "\nPASS Windows clipboard bitmap round-trip." : ""));
                 findSmokeCompleted = true;
                 return;

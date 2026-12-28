@@ -6,6 +6,9 @@ public sealed partial class Preferences
 {
     [System.Text.Json.Serialization.JsonPropertyName("inspector.watches")]
     public string[] InspectorWatches { get; set; } = [];
+
+    [System.Text.Json.Serialization.JsonPropertyName("inspector.application.urlDecoded")]
+    public bool DeveloperStorageShowURLDecoded { get; set; }
 }
 
 /// One inspector session. Keep URL breakpoints across reloads, but never reuse a

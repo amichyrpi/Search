@@ -13,6 +13,7 @@ internal static partial class SmokeTest
 {
     private static void CheckSourceTools()
     {
+        CheckStorageValuePreview();
         const string js = "const a = {\n  s: '}', // }\n  v: [1,2]\n};";
         var normal = DeveloperSourcesFormatting.Preview(js, "js", false).ToArray();
         Check(string.Concat(normal.Select(part => part.Text)) == js && normal.Any(part => part.Kind == "string") &&
@@ -49,6 +50,29 @@ internal static partial class SmokeTest
         Check(copy.GetText() == "[warning] check" + Environment.NewLine + "> 2 + 2" &&
             copy.GetData(DataFormats.Rtf) is string rtf && rtf.StartsWith(@"{\rtf", StringComparison.Ordinal),
             "Styled copy carries both rich and plain text.");
+    }
+
+    private static void CheckStorageValuePreview()
+    {
+        var json = DeveloperStorageValuePreview.Json("  {\"name\":\"value\",\"items\":[1,2]}  ");
+        Check(json?.Children().SingleOrDefault(row => row.Name == "items") is { Expandable: true } items &&
+            items.Children().Select(row => row.CopyValue()).SequenceEqual(["1", "2"]),
+            "Storage object and array values expose nested tree nodes.");
+        Check(DeveloperStorageValuePreview.Json("\"text\"") is null &&
+            DeveloperStorageValuePreview.Json("{broken") is null &&
+            DeveloperStorageValuePreview.Json(new string(' ', DeveloperStorageValuePreview.MaximumJsonCharacters + 1) + "{}") is null,
+            "Storage JSON preview skips scalar, malformed and oversized values.");
+        Check(DeveloperStorageValuePreview.UrlDecoded("a+b%20caf%C3%A9") == "a+b café" &&
+            DeveloperStorageValuePreview.UrlDecoded("bad%2") == "bad%2" &&
+            DeveloperStorageValuePreview.UrlDecoded("bad%FF") == "bad%FF",
+            "Storage URL decoding preserves plus signs and malformed or invalid UTF-8 escapes.");
+        Check(DeveloperStorageValuePreview.ShouldPersist(false) && !DeveloperStorageValuePreview.ShouldPersist(true),
+            "Storage URL decode choice is saved for regular windows and remains private in private windows.");
+        var preferences = new Search.Core.Preferences { DeveloperStorageShowURLDecoded = true };
+        var restored = System.Text.Json.JsonSerializer.Deserialize<Search.Core.Preferences>(
+            System.Text.Json.JsonSerializer.Serialize(preferences));
+        Check(restored?.DeveloperStorageShowURLDecoded == true,
+            "Storage URL decode preference survives settings serialization.");
     }
 
     private static async Task ExerciseDeveloperSources(App app, CancellationToken token)
@@ -867,13 +891,44 @@ internal static partial class SmokeTest
                 Check(log.Items.Count >= 2 && log.Items.OfType<DeveloperPerformanceEvent>().All(row => row.HeapBytes > 0),
                     "The Memory view contains actual heap measurements from both ends of the recording.");
                 mode.SelectedIndex = 0;
+                var findBar = Find<WrapPanel>(inspector, "WebInspectorPerformanceFindBar");
+                var searchNext = Find<Button>(inspector, "WebInspectorPerformanceNext");
+                var searchPrevious = Find<Button>(inspector, "WebInspectorPerformancePrevious");
+                Check(!findBar.IsVisible, "The timeline starts without the Find bar.");
+                card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                viewportEvent.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var beforeSearch = AutomationProperties.GetHelpText(chart);
                 DockKey(Key.F, ModifierKeys.Control);
+                await Idle(window, token);
+                Check(findBar.IsVisible && search.IsKeyboardFocusWithin && !searchNext.IsEnabled && !searchPrevious.IsEnabled,
+                    "Ctrl+F opens and focuses the bar, with stepping unavailable until a match exists.");
+                search.Text = "made-up-timeline-entry";
+                Check(count.Text == "No matches" && !searchNext.IsEnabled, "An unmatched term disables stepping.");
                 search.Text = "FIXTURE-";
-                Check(count.Text == "1 of 2" && log.SelectedItem is DeveloperPerformanceEvent { Title: "fixture-begin" },
-                    "Timeline search selects the matching mark.");
-                inspector.Find(InspectorFind.Next);
+                Check(count.Text == "1 of 2" && log.SelectedItem is DeveloperPerformanceEvent { Title: "fixture-begin" } &&
+                    AutomationProperties.GetHelpText(chart) != beforeSearch, "Typing reveals the first match outside the old zoom.");
+                DockKey(Key.Enter);
                 Check(count.Text == "2 of 2" && log.SelectedItem is DeveloperPerformanceEvent { Title: "fixture-measure" },
-                    "Next match jumps to the matching measure.");
+                    "Enter reveals the next match.");
+                DockKey(Key.Enter);
+                Check(count.Text == "1 of 2", "Enter wraps at the end of the matches.");
+                DockKey(Key.Enter, ModifierKeys.Shift);
+                Check(count.Text == "2 of 2", "Shift+Enter wraps backwards.");
+                DockKey(Key.Escape);
+                await Idle(window, token);
+                Check(!findBar.IsVisible && chart.IsKeyboardFocusWithin && count.Text.Length == 0,
+                    "Escape closes Find and returns focus to the timeline.");
+                DockKey(Key.F, ModifierKeys.Control);
+                await Idle(window, token);
+                Check(search.Text == "FIXTURE-" && count.Text == "0 of 2" && search.SelectedText == "FIXTURE-",
+                    "Reopening Find keeps the query and resets the current match.");
+                Find<Button>(inspector, "WebInspectorPerformanceFindCancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!findBar.IsVisible, "Cancel closes the Find bar.");
+                DockKey(Key.F, ModifierKeys.Control);
+                await Idle(window, token);
+                searchPrevious.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(log.SelectedItem is DeveloperPerformanceEvent { Title: "fixture-measure" },
+                    "The previous-match button reveals the last result from a fresh search position.");
                 void ProfileCommand(string id) =>
                     Find<Button>(inspector, "WebInspectorPerformance" + id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 ProfileCommand("Annotate");
@@ -893,6 +948,10 @@ internal static partial class SmokeTest
                 mode.SelectedIndex = 2;
                 Check(log.Items.OfType<DeveloperPerformanceProfile.Activity>().Any(row => row.Name.Contains("fixtureWork")),
                     "Call tree shows the sampled function.");
+                DockKey(Key.Escape);
+                var resetRange = VisualChildren(inspector).OfType<Button>().Single(row =>
+                    AutomationProperties.GetName(row).StartsWith("Full range (", StringComparison.Ordinal));
+                resetRange.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var path = Path.Combine(fixture.FullName, "recording.json");
                 Check(await inspector.TransferPerformance(false, path) && await inspector.TransferPerformance(true, path) &&
                     history.Items.Count == 2 && entries.Length == log.Items.Count &&
