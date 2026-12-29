@@ -716,9 +716,7 @@ internal sealed partial class BrowserWindow
         if (Active is not { } target) return;
         if (browser.Space.Panes.Count > 1)
         {
-            browser.Separate();
-            Draw();
-            app.Dirty();
+            ChangeSplit(() => browser.SeparateSplit(target));
             return;
         }
         SplitWithNewPage(target);

@@ -24,7 +24,7 @@ internal static partial class SmokeTest
         var square = new Tab { Name = "Square sleep fixture", Url = origin + "/pin-sleep-square", Pinned = true, PinLetter = "S" };
         var row = new Tab { Name = "Row sleep fixture", Url = origin + "/pin-sleep-row", Pinned = true, PinnedAsRow = true };
         var shared = new SpacesExport.Pin("Shared sleep fixture", origin + "/pin-sleep-shared");
-        var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N"), Tabs = [front, square, row], ActiveId = front.Id };
+        var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N"), Tabs = [square, front, row], ActiveId = front.Id };
         app.Library(space.Profile).SharedPins.Add(shared);
         prefs.KeepAwake(square, true);
         var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id });
@@ -233,6 +233,81 @@ internal static partial class SmokeTest
             prefs.Layout = TabLayout.AcrossTop;
             await Refresh();
             Check(!SquareRing(shared.Title), "The across-top strip omits the sidebar's kept-awake ring.");
+
+            prefs.KeepAwake(sharedTab, false);
+            var sharedPage = window.GetPage(sharedTab);
+            var sleepShared = BrowserWindow.PrepareTabMenu(Tile(shared.Title))!.Items.OfType<MenuItem>()
+                .Single(item => Equals(item.Header, "Put Tab to Sleep"));
+            Check(sleepShared.IsEnabled, "An open shared pin exposes the same sleep command as a regular pin.");
+            sleepShared.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Poll(() => sharedPage.Core?.IsSuspended == true ? sharedPage : null, token,
+                "The first shared pin's menu did not suspend its live page.");
+
+            app.Library(space.Profile).SharedPins.Remove(shared);
+            prefs.Layout = TabLayout.Sidebar;
+            prefs.Sidebar = SidebarState.Full;
+            prefs.SiteIcons = false;
+            square.PinLetter = "S";
+            await Refresh();
+            prefs.KeepAwake(square, false);
+            window.Select(square);
+            var first = window.GetPage(square);
+            await WaitFor(first, "/pin-sleep-square", token);
+            await Idle(window, token);
+            await first.Execute("""
+                const thumbnail = document.createElement('video');
+                thumbnail.muted = true;
+                thumbnail.srcObject = document.createElement('canvas').captureStream();
+                document.body.append(thumbnail);
+                thumbnail.play();
+                """);
+            Check(await first.CheckSleep() is { Busy: "playing media" },
+                "The first pin has a silent autoplay preview that still blocks automatic sleep.");
+            async Task SleepFirst()
+            {
+                string? failure = null;
+                void Status(string text) => failure = text;
+                window.StatusAnnounced += Status;
+                try
+                {
+                    var command = BrowserWindow.PrepareTabMenu(window.VisibleTabButton(square)!)!.Items.OfType<MenuItem>()
+                        .Single(item => Equals(item.Header, "Put Tab to Sleep"));
+                    command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    await Poll(() => first.Core?.IsSuspended == true || failure != null ? first : null, token,
+                        "The first ordinary pin did not finish its sleep command.");
+                    Check(first.Core!.IsSuspended && window.Active != square, "The first ordinary pin must suspend. " + failure);
+                    await Idle(window, token);
+                    var tile = window.VisibleTabButton(square)!;
+                    Check(AutomationProperties.GetItemStatus(tile) == "Sleeping" &&
+                        VisualChildren(tile).OfType<Border>().Any(icon => icon.Child is TextBlock && icon.Opacity == .45),
+                        "The first sleeping pin should dim immediately.");
+                }
+                finally { window.StatusAnnounced -= Status; }
+            }
+            await SleepFirst();
+            window.Select(square);
+            await Idle(window, token);
+            await first.Execute("thumbnail.pause(); thumbnail.srcObject.getTracks().forEach(t => t.stop()); thumbnail.remove();");
+            var blank = window.OpenTab(focus: true);
+            await Idle(window, token);
+            await SleepFirst();
+            Check(window.Active == blank, "Sleeping a background pin must leave New Tab selected.");
+            window.Select(front);
+            app.Library(space.Profile).SharedPins.Add(shared);
+            await Refresh();
+            window.Select(square, focus: false);
+            var firstPane = window.GetPage(square);
+            await WaitFor(firstPane, "/pin-sleep-square", token);
+            window.Select(row, focus: false);
+            await WaitFor(window.GetPage(row), "/pin-sleep-row", token);
+            space.Splits.Add([square.Id, row.Id]);
+            window.Select(square, focus: false);
+            await Idle(window, token);
+            Check(space.Panes.Count == 2, "The first pinned page is active inside a split.");
+            var blocked = await window.PutToSleep(square, manual: true, leaveFront: true);
+            Check(blocked == null && firstPane.Core?.IsSuspended == true &&
+                window.Active != row && space.Splits.Any(split => split.SequenceEqual([square.Id, row.Id])),
+                "Sleeping the first pinned pane leaves its split intact and selects a tab outside it. " + blocked);
         }
         finally
         {

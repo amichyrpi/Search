@@ -44,7 +44,7 @@ internal sealed partial class BrowserWindow
     }
 
     private sealed record CardView(Border Frame, Button Pick, Button Close, Border Selection,
-        TextBlock Muted, TextBlock Recording);
+        TextBlock Muted, TextBlock Recording, Grid Visual, Dictionary<Tab, Border> Pictures);
 
     private sealed record SwitcherPicture(WeakReference<TabPage> Page, string Address, ulong Navigation, BitmapSource Image, long Time);
 
@@ -56,6 +56,7 @@ internal sealed partial class BrowserWindow
     private readonly DispatcherTimer revealSwitcher = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly DispatcherTimer pictureSwitcher = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private Grid? switcherSurface;
+    private Size switcherSize;
     private Border? switcherSelection;
     private TranslateTransform? switcherOffset;
     private FrameworkElement? switcherKeepHint;
@@ -370,11 +371,15 @@ internal sealed partial class BrowserWindow
         BuildSwitcher();
     }
 
-    private void ResizeSwitcher(object? sender, SizeChangedEventArgs args) => BuildSwitcher();
+    private void ResizeSwitcher(object? sender, SizeChangedEventArgs args)
+    {
+        if (switcherSize != root.RenderSize) BuildSwitcher();
+    }
 
     private void BuildSwitcher()
     {
         if (switcherSurface == null || !cyclingRecent) return;
+        switcherSize = root.RenderSize;
         var planet = cards.Where(card => !card.Moon).ToArray();
         var moons = cards.Where(card => card.Moon).ToArray();
         var columns = Math.Min(TabSwitcher.Columns, planet.Length);
@@ -530,12 +535,14 @@ internal sealed partial class BrowserWindow
             Grid.SetRow(panes, 1);
         }
         var members = card.Members.ToArray();
+        var pictures = new Dictionary<Tab, Border>();
         for (var i = 0; i < members.Length; i++)
         {
             if (i > 0) panes.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
             panes.ColumnDefinitions.Add(new ColumnDefinition());
             var tab = members[i];
             var cell = new Border { ClipToBounds = true };
+            pictures[tab] = cell;
             AutomationProperties.SetAutomationId(cell, "TabSwitcherPicture");
             Design.Use(cell, Border.BackgroundProperty, "Hover");
             cell.Child = card.Owner.SwitcherPreview(tab) is { } image
@@ -629,7 +636,7 @@ internal sealed partial class BrowserWindow
         AutomationProperties.SetAutomationId(frame, moon ? "TabSwitcherMoonCard" : "TabSwitcherCard");
         muted.Visibility = members.Any(tab => tab.Muted) ? Visibility.Visible : Visibility.Collapsed;
         recording.Visibility = switcherRecording.Contains(card) ? Visibility.Visible : Visibility.Collapsed;
-        switcherViews[card] = new(frame, pick, close, selection, muted, recording);
+        switcherViews[card] = new(frame, pick, close, selection, muted, recording, visual, pictures);
         return frame;
     }
 
@@ -654,46 +661,51 @@ internal sealed partial class BrowserWindow
         return mark;
     }
 
-    private readonly DispatcherTimer previewWarmup = new(DispatcherPriority.ApplicationIdle)
-        { Interval = TimeSpan.FromMilliseconds(450) };
-    private (TabPage Page, ulong Navigation, string Address, BitmapSource Image)? warmedPreview;
-    private bool warmingPreview;
+    private readonly DispatcherTimer previewWarmup = new(DispatcherPriority.ApplicationIdle);
+    private readonly HashSet<TabPage> warmingPreviews = [];
 
-    private void ScheduleSwitcherPreview(TabPage? target)
+    private void ScheduleSwitcherPreview()
     {
         previewWarmup.Stop();
-        if (closed || PrivateWindow || target is not { IsDisposed: false, Loading: false, Tab.Private: false } ||
-            target.SleepDocument == 0 || !IsVisible || target.Core == null) return;
-        if (warmedPreview is { } ready && ready.Page == target && ready.Navigation == target.SleepDocument &&
-            ready.Address == target.Tab.Url) return;
+        if (closed || PrivateWindow || !IsVisible || Active?.Private != false) return;
+        var panes = browser.Space.Panes;
+        if (panes.Count == 1 && ActivePage == null) return;
+        previewWarmup.Interval = TimeSpan.FromMilliseconds(panes.Count > 1 ? 120 : 450);
         previewWarmup.Start();
     }
 
     private async Task WarmSwitcherPreview()
     {
-        if (warmingPreview || closed || !IsVisible || ActivePage is not { Loading: false, Tab.Private: false } target) return;
-        warmingPreview = true;
-        try
+        if (closed || !IsVisible || PrivateWindow) return;
+        var space = browser.Space;
+        var panes = space.Panes;
+        // A faster pane can still be showing the initial frame while its
+        // neighbour starts. Warm the split together after both have painted.
+        if (panes.Count > 1 && panes.Any(id => web.GetValueOrDefault(id) is
+            { IsDisposed: false, Tab.Private: false } page && (page.Loading || page.SleepDocument == 0))) return;
+        await Task.WhenAll(panes.Select(Warm));
+
+        async Task Warm(Guid id)
         {
+            if (web.GetValueOrDefault(id) is not { IsDisposed: false, Loading: false, Tab.Private: false } target ||
+                target.SleepDocument == 0 || switcherPreviews.ContainsKey(id) || !warmingPreviews.Add(target)) return;
             var navigation = target.SleepDocument;
             var address = target.Tab.Url;
-            var capture = await target.PrepareSwitcherPreview();
-            if (!closed && capture != null && target == ActivePage &&
-                target.SleepDocument == navigation && target.Tab.Url == address)
-                warmedPreview = (target, navigation, address, capture);
-        }
-        finally
-        {
-            warmingPreview = false;
-            if (ActivePage != target) ScheduleSwitcherPreview(ActivePage);
+            try
+            {
+                var capture = await target.PrepareSwitcherPreview(refresh: panes.Count > 1);
+                if (!closed && !target.IsDisposed && browser.Space == space && web.GetValueOrDefault(id) == target &&
+                    target.SleepDocument == navigation && target.Tab.Url == address)
+                    RememberSwitcherDeparture(id, capture);
+            }
+            finally { warmingPreviews.Remove(target); }
         }
     }
 
-    internal void RememberSwitcherDeparture(Guid id, BitmapSource? captured = null, bool captureIfMissing = true)
+    internal void RememberSwitcherDeparture(Guid id, BitmapSource? image)
     {
-        if (PrivateWindow || web.GetValueOrDefault(id) is not { } page || page.Tab.Private ||
+        if (image == null || PrivateWindow || web.GetValueOrDefault(id) is not { } page || page.Tab.Private ||
             !browser.Space.Tabs.Contains(page.Tab)) return;
-        if ((captured ?? (captureIfMissing ? page.SwitcherCapture() : null)) is not { } image) return;
         switcherPreviews[id] = new(new(page), page.Tab.Url, page.SleepDocument, image, System.Diagnostics.Stopwatch.GetTimestamp());
         if (switcherPreviews.Count > TabSwitcher.Limit)
             switcherPreviews.Remove(switcherPreviews.MinBy(item => item.Value.Time).Key);
@@ -722,11 +734,24 @@ internal sealed partial class BrowserWindow
         switcherPicturesStarted = true;
         var selected = cards[pickedCard];
         var order = cards.OrderByDescending(card => card == selected).ToArray();
-        foreach (var card in order.Where(card => card.Available))
-            foreach (var tab in card.Members)
-                if (card.Owner.browser.Space.Panes.Contains(tab.Id) && (card.Owner == this || card.Owner.SwitcherPreview(tab) == null))
-                    card.Owner.RememberSwitcherDeparture(tab.Id);
-        BuildSwitcher();
+
+        // A preview arriving while the highlight is moving must not replace
+        // the panel, reset the animation or capture the whole WPF visual tree.
+        async Task Picture(Card card, Tab tab)
+        {
+            var owner = card.Owner;
+            if (owner.PrivateWindow || tab.Private || !owner.browser.Space.Panes.Contains(tab.Id) ||
+                owner.web.GetValueOrDefault(tab.Id) is not { } page) return;
+            var navigation = page.SleepDocument;
+            var url = tab.Url;
+            var image = owner.SwitcherPreview(tab) ?? await page.PrepareSwitcherPreview();
+            if (image == null || switcherSurface != surface || !card.Available || page.IsDisposed ||
+                page.SleepDocument != navigation || tab.Url != url || owner.web.GetValueOrDefault(tab.Id) != page ||
+                !switcherViews.TryGetValue(card, out var view) || !view.Pictures.TryGetValue(tab, out var cell)) return;
+            owner.RememberSwitcherDeparture(tab.Id, image);
+            if (cell.Child is not Image current || current.Source != image)
+                cell.Child = new Image { Source = image, Stretch = Stretch.UniformToFill };
+        }
 
         async Task Read(Card card)
         {
@@ -742,13 +767,20 @@ internal sealed partial class BrowserWindow
             if (card.Moon && states.FirstOrDefault().Screens is double screens)
             {
                 switcherScreens[card] = screens;
-                BuildSwitcher();
+                if (view.Frame.Parent is StackPanel column)
+                {
+                    var width = Math.Max(24, column.Width * TabSwitcher.MoonSize(screens));
+                    view.Frame.Width = width;
+                    view.Visual.Height = Math.Max(6, (width - 12) * .62);
+                }
             }
         }
         var reading = new List<Task>();
         foreach (var card in order)
         {
             if (switcherSurface != surface) break;
+            if (card.Available)
+                foreach (var tab in card.Members) reading.Add(Picture(card, tab));
             reading.Add(Read(card));
             await Task.Delay(40);
         }
@@ -758,8 +790,6 @@ internal sealed partial class BrowserWindow
 
 internal sealed partial class TabPage
 {
-    internal BitmapSource? SwitcherCapture() => owner.PrivateWindow ? null : CaptureVisiblePreview(180);
-
     internal async Task<(bool Recording, double? Screens)> ReadSwitcherState(bool moon)
     {
         if (disposed || Core is not { IsSuspended: false } core || Loading) return default;

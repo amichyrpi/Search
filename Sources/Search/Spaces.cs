@@ -176,7 +176,7 @@ internal sealed partial class BrowserWindow
             var board = new Storyboard();
             foreach (var axis in new[] { ScaleTransform.ScaleXProperty, ScaleTransform.ScaleYProperty })
             {
-                var scale = new DoubleAnimation { To = target, Duration = TimeSpan.FromSeconds(.35), EasingFunction = new SpaceSpringEase(.22, .72, .35) };
+                var scale = new DoubleAnimation { To = target, Duration = TimeSpan.FromSeconds(.35), EasingFunction = new Design.SpringEase(.22, .72, .35) };
                 Storyboard.SetTargetName(scale, "Surface");
                 Storyboard.SetTargetProperty(scale, new PropertyPath("(0).(1)", RenderTransformProperty, axis));
                 board.Children.Add(scale);
@@ -184,18 +184,6 @@ internal sealed partial class BrowserWindow
             return new BeginStoryboard { Storyboard = board };
         }
     });
-
-    private sealed class SpaceSpringEase(double response, double damping, double duration) : IEasingFunction
-    {
-        public double Ease(double normalizedTime)
-        {
-            if (normalizedTime >= 1) return 1;
-            var phase = normalizedTime * duration * Math.Tau / response;
-            var frequency = Math.Sqrt(1 - damping * damping);
-            return 1 - Math.Exp(-damping * phase) *
-                (Math.Cos(frequency * phase) + damping / frequency * Math.Sin(frequency * phase));
-        }
-    }
 
     private void ApplySpacePress(Button button)
     {
@@ -581,9 +569,7 @@ internal sealed partial class BrowserWindow
                 if (Bottom && animate && Design.Settle(start, end) is { } spring)
                 {
                     // A spring can overshoot. Opacity and blur must stay in range.
-                    if (spring is DoubleAnimationUsingKeyFrames frames)
-                        foreach (DoubleKeyFrame frame in frames.KeyFrames)
-                            frame.Value = Math.Clamp(frame.Value, Math.Min(start, end), Math.Max(start, end));
+                    if (spring.EasingFunction is Design.SpringEase) spring.EasingFunction = Design.ClampedSpring;
                     return spring;
                 }
                 return new DoubleAnimation(start, end, TimeSpan.FromSeconds(Bottom ? .2 : .14))
@@ -940,7 +926,7 @@ internal sealed partial class BrowserWindow
             if (animate && AddressMotion.Animates(Prefs) && previous != shift)
                 offset.BeginAnimation(axis, new DoubleAnimation(previous, shift, TimeSpan.FromSeconds(.40))
                 {
-                    EasingFunction = new SpaceSpringEase(.30, .86, .40), FillBehavior = FillBehavior.Stop
+                    EasingFunction = new Design.SpringEase(.30, .86, .40), FillBehavior = FillBehavior.Stop
                 });
             else offset.BeginAnimation(axis, null);
         }

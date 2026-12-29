@@ -21,7 +21,8 @@ internal sealed partial class WpfSettings
     {
         try
         {
-            if (await browser.BrowserProfile() is not { } profile) return;
+            if (await browser.BrowserProfile() is not { } profile || !host.IsDescendantOf(contentRows) || browser.IsClosed)
+                return;
             var saved = await profile.GetNonDefaultPermissionSettingsAsync();
             if (!host.IsDescendantOf(contentRows) || browser.IsClosed) return;
             host.Children.Clear();

@@ -167,6 +167,8 @@ internal static partial class SmokeTest
                     Parts<Border>(smallCards[^1], "TabSwitcherPicture").Any(picture => picture.Child is Image);
             }
             Check(previewReady, "A long page gets a larger moon and a live composition thumbnail.");
+            Check(ReferenceEquals(grid, Part<Border>(host, "TabSwitcherGrid")),
+                "Late thumbnails keep the original grid and its moving selection mounted.");
             host.RunShortcut(Key.Down, ctrl);
             Check(host.PickedCard == moons[0].Active, "Down stops at the last moon in its own column.");
             host.RunShortcut(Key.Up, ctrl);

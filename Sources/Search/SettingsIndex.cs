@@ -179,9 +179,49 @@ internal sealed partial class WpfSettings
         rows.Children.Add(new FrameworkElement { Tag = group });
     }
 
-    private int AddPageContent(string page, string query)
+    // Keep the entire match list and exact category counts, but don't inflate
+    // every control template on the input thread for a single-letter query.
+    private readonly Dictionary<Border, Func<FrameworkElement>> pendingGroups = [];
+    private DispatcherOperation? loadMatches;
+    private bool deferRows;
+    private Border ReserveResult(double height, Func<FrameworkElement> create)
     {
-        RenderCategory(page, query);
+        var slot = new Border { Height = height };
+        pendingGroups.Add(slot, create);
+        return slot;
+    }
+
+    private void QueueVisibleGroups()
+    {
+        if (loadMatches != null || pendingGroups.Count == 0) return;
+        loadMatches = Dispatcher.BeginInvoke(DispatcherPriority.Background, LoadVisibleGroups);
+    }
+
+    private void LoadVisibleGroups()
+    {
+        loadMatches = null;
+        if (!IsLoaded || renderedQuery != search.Text.Trim()) return;
+        var top = scroll.VerticalOffset;
+        var bottom = top + Math.Max(480, scroll.ViewportHeight) + 160;
+        foreach (var (slot, create) in pendingGroups)
+        {
+            var y = slot.TranslatePoint(new Point(), contentRows).Y;
+            if (y + slot.ActualHeight < top - 160 || y > bottom) continue;
+            pendingGroups.Remove(slot);
+            slot.Height = double.NaN;
+            slot.Child = create();
+            // Return to input and layout between groups. The real height
+            // can also change which of the next groups is in view.
+            QueueVisibleGroups();
+            return;
+        }
+    }
+
+    private int AddPageContent(string page, string query, bool pacedSearch = false)
+    {
+        deferRows = pacedSearch;
+        try { RenderCategory(page, query); }
+        finally { deferRows = false; }
         var entries = rows.Children.Cast<FrameworkElement>().ToArray();
         rows.Children.Clear();
         var searching = query.Length != 0;
@@ -209,6 +249,14 @@ internal sealed partial class WpfSettings
         return count;
 
         void AddGroup(SettingsGroup group, FrameworkElement[] groupRows)
+        {
+            var first = contentRows.Children.Count == 0;
+            FrameworkElement Create() => BuildGroup(group, groupRows, first);
+            contentRows.Children.Add(pacedSearch && !first
+                ? ReserveResult(46 + groupRows.Length * 54, Create) : Create());
+        }
+
+        FrameworkElement BuildGroup(SettingsGroup group, FrameworkElement[] groupRows, bool firstGroup)
         {
             var titled = group.Title.Length != 0;
             var widePanel = group.Advanced && (page == "Tabs" && group.Title is TabMarksTitle or TabClickTitle or TabCloseTitle ||
@@ -242,15 +290,18 @@ internal sealed partial class WpfSettings
                 header = open;
             }
             var items = new StackPanel();
-            foreach (var row in groupRows)
+            for (var i = 0; i < groupRows.Length; i++)
             {
+                var row = groupRows[i];
                 if (items.Children.Count != 0 && AutomationProperties.GetAutomationId(row) == "SettingsRow")
                 {
                     var divider = Design.Line();
                     divider.Margin = new Thickness(0);
                     items.Children.Add(divider);
                 }
-                items.Children.Add(row);
+                if (row.Tag is not Func<Grid> create) items.Children.Add(row);
+                else if (i < 6) items.Children.Add(create());
+                else items.Children.Add(ReserveResult(54, create));
             }
             var card = SettingsCard(items);
             // The theme gallery already has framed previews, swatches and segments.
@@ -261,13 +312,12 @@ internal sealed partial class WpfSettings
             }
             var block = new StackPanel
             {
-                Margin = new Thickness(0, contentRows.Children.Count == 0 ? 0 :
+                Margin = new Thickness(0, firstGroup ? 0 :
                     !titled ? (page == "Extensions" ? 14 : 0) : widePanel && !searching ? 8 : 22, 0, 0),
                 Children = { header, card }
             };
             AutomationProperties.SetAutomationId(block, "SettingsGroup");
             AutomationProperties.SetName(block, title);
-            contentRows.Children.Add(block);
             if (!searching && destination is { } target && target.Page == page &&
                 (target.Group == group || target.Group.Title == page))
             {
@@ -284,6 +334,7 @@ internal sealed partial class WpfSettings
                     row = groupRows.OfType<Grid>().FirstOrDefault(item => AutomationProperties.GetName(item) == GlassTitle);
                 Reveal(row, block, card);
             }
+            return block;
         }
     }
 
@@ -576,7 +627,7 @@ internal sealed partial class WpfSettings
                     Row(binding.Title, FixedShortcut(string.Join(" or ", binding.Keys)));
             foreach (var command in commands)
                 if (found(command.Title + " shortcut " + command.Default) || MatchesShortcutSearch(ShortcutValue(command), query))
-                    Row(command.Title, ShortcutButton(command));
+                    RowFrom(command.Title, () => ShortcutButton(command));
             if (found("Tab 1 to 9 pick tabs with numbers") || MatchesTabNumberSearch(query))
                 Row("Tab 1 to 9", FixedShortcut(TabNumberLabel));
             return;

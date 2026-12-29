@@ -380,7 +380,7 @@ internal static class Design
         Use(box, TextBox.CaretBrushProperty, "Ink");
     }
 
-    // Sample the response and damping used by Motion.settle and Motion.glide.
+    // Keep an interrupted slide continuous even during rapid keyboard repeats.
     // The base value is always the destination, even if an animation is interrupted.
     internal static void Slide(TranslateTransform offset, DependencyProperty axis, double destination,
         bool glide = false, bool animate = true)
@@ -394,7 +394,7 @@ internal static class Design
     internal static bool MotionAllowed => SystemParameters.ClientAreaAnimation &&
         Application.Current is not App { Prefs.InstantMotion: true };
 
-    internal static DoubleAnimationBase? Settle(double from, double destination, bool glide = false, bool? energySaver = null, bool liquid = false)
+    internal static DoubleAnimation? Settle(double from, double destination, bool glide = false, bool? energySaver = null, bool liquid = false)
     {
         if (Math.Abs(destination - from) < .01 || !MotionAllowed) return null;
         // An unplugged laptop can still run at full power. Read the actual
@@ -406,21 +406,33 @@ internal static class Design
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop
             };
         }
-        var response = glide ? .34 : .30;
-        // LiquidTab.swift's LensMotion uses spring stiffness 320 and damping 27.
-        var omega = liquid ? Math.Sqrt(320) : Math.Tau / response;
-        var damping = liquid ? 27 / (2 * omega) : glide ? .82 : .86;
-        var frequency = omega * Math.Sqrt(1 - damping * damping);
-        var animation = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
-        for (var frame = 0; frame <= 60; frame++)
+        return new DoubleAnimation(from, destination, TimeSpan.FromSeconds(.5))
         {
-            double t = frame / 120.0;
-            var x = Math.Exp(-damping * omega * t) *
-                (Math.Cos(frequency * t) + damping * omega / frequency * Math.Sin(frequency * t));
-            animation.KeyFrames.Add(new LinearDoubleKeyFrame(destination + (from - destination) * x,
-                KeyTime.FromTimeSpan(TimeSpan.FromSeconds(t))));
+            EasingFunction = liquid ? LensSpring : glide ? GlideSpring : SettleSpring,
+            FillBehavior = FillBehavior.Stop
+        };
+    }
+
+    // Evaluate the spring at the actual frame time. Sharing immutable curves
+    // avoids allocating and cloning 61 WPF keyframes for every animated axis.
+    private static readonly SpringEase SettleSpring = new(.30, .86);
+    private static readonly SpringEase GlideSpring = new(.34, .82);
+    private static readonly SpringEase LensSpring = new(Math.Tau / Math.Sqrt(320), 27 / (2 * Math.Sqrt(320)));
+    internal static readonly SpringEase ClampedSpring = new(.30, .86, clamp: true);
+
+    internal sealed class SpringEase(double response, double damping, double duration = .5, bool clamp = false) : IEasingFunction
+    {
+        private readonly double decay = damping * Math.Tau / response;
+        private readonly double frequency = Math.Tau / response * Math.Sqrt(1 - damping * damping);
+
+        public double Ease(double normalizedTime)
+        {
+            if (normalizedTime >= 1) return 1;
+            var t = normalizedTime * duration;
+            var (sin, cos) = Math.SinCos(frequency * t);
+            var value = 1 - Math.Exp(-decay * t) * (cos + decay / frequency * sin);
+            return clamp ? Math.Clamp(value, 0, 1) : value;
         }
-        return animation;
     }
 
     internal static Border Segmented(string name, string first, string second, bool useSecond, Action<bool> choose) =>

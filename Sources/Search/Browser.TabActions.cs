@@ -88,8 +88,9 @@ public sealed partial class Browser
     // use the same return path. Sleeping or unloaded tabs do not wake here.
     public Tab? TabToLeaveFor(Tab tab, bool sleeping = false)
     {
+        var currentPanes = Space.Panes;
         var candidates = DrawnTabs.Where(item => item != tab && IsAwakeTab(item) &&
-            (!sleeping || item.LinkOpener != tab.Id)).ToArray();
+            (!sleeping || item.LinkOpener != tab.Id && !currentPanes.Contains(item.Id))).ToArray();
         if (prefs.CloseToPreviousTab && PreviouslyLeft(tab, candidates.Contains) is { } previous) return previous;
         var loose = candidates.Where(item => !item.IsPin).MaxBy(item => item.LastUsed);
         return loose ?? candidates.MaxBy(item => item.LastUsed);

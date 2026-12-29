@@ -61,6 +61,7 @@ internal sealed partial class BrowserWindow
     {
         ClearHints();
         shortcutRows.Clear();
+        pinSleepUpdates.Clear();
         shortcutSpaces.Clear();
         spaceFaces.Clear();
     }

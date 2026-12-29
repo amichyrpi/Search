@@ -326,7 +326,7 @@ internal sealed partial class TabPage
                 if (el instanceof HTMLSelectElement || el instanceof HTMLInputElement &&
                     ["password","file","checkbox","radio"].includes(el.type)) extra.add(new WeakRef(el));
               }, true);
-              Object.defineProperty(globalThis, "{{probe}}", { value: (mayPause = false) => {
+              Object.defineProperty(globalThis, "{{probe}}", { value: (mayPause = false, skipSilent = false) => {
                 if (mayPause) return !activity() && !document.pictureInPictureElement &&
                   !globalThis.documentPictureInPicture?.window;
                 if (typeof draft !== "function") return null;
@@ -339,7 +339,8 @@ internal sealed partial class TabPage
                   else typed ||= !!el.value && el.value !== el.defaultValue;
                 }
                 const busy = activity() ?? (document.pictureInPictureElement ? "its video is out" :
-                  [...document.querySelectorAll("audio, video")].some(m => !m.paused && !m.ended) ? "playing media" : null);
+                  [...document.querySelectorAll("audio, video")].some(m => !m.paused && !m.ended &&
+                    (!skipSilent || (!m.muted && m.volume > 0))) ? "playing media" : null);
                 return [typed, busy, globalThis.Notification?.permission === "granted", scrollX, scrollY];
               } });
             })();
@@ -364,10 +365,10 @@ internal sealed partial class TabPage
     internal ulong SleepDocument => currentNavigationId;
     internal (ulong Navigation, ulong Activity) SleepState => (SleepDocument, sleepRevision);
 
-    internal async Task<SleepCheck?> CheckSleep()
+    internal async Task<SleepCheck?> CheckSleep(bool skipSilent = false)
     {
         if (Core is not { } core || disposed) return null;
-        var script = $"globalThis.{sleepProbe}?.()";
+        var script = $"globalThis.{sleepProbe}?.({(skipSilent ? "false,true" : "")})";
         var document = SleepState;
         try
         {
@@ -722,13 +723,12 @@ internal sealed partial class BrowserWindow
 
     internal void SleepFront()
     {
-        if (Active is { } tab && browser.Space.Panes.Count == 1) SleepByHand(tab);
+        if (Active is { } tab) SleepByHand(tab);
     }
 
     internal async void SleepByHand(Tab tab)
     {
-        if (tab == Active && browser.Space.Panes.Count > 1) return;
-        var reason = await PutToSleep(tab, manual: true, leaveFront: tab == Active, releaseReadOnly: true);
+        var reason = await PutToSleep(tab, manual: true, leaveFront: browser.Space.Panes.Contains(tab.Id), releaseReadOnly: true);
         if (!closed && reason != null && reason != "cancelled") Status("Stays awake — " + reason);
     }
 
@@ -741,7 +741,11 @@ internal sealed partial class BrowserWindow
         var touched = tab.LastLook;
         bool StillCurrent() => mayContinue?.Invoke() != false && !page.IsDisposed && page.SleepState == document &&
             tab.LastLook == touched && web.GetValueOrDefault(tab.Id) == page;
-        if (await page.CheckSleep() is not { } check) return "the page didn't answer";
+        // A looping muted thumbnail shouldn't veto an explicit sleep command.
+        // Automatic sleep still protects all media. Check audio, calls and PiP
+        // independently both before leaving the page and before suspension.
+        var skipSilent = manual && tab.IsPin;
+        if (await page.CheckSleep(skipSilent) is not { } check) return "the page didn't answer";
         if (!StillCurrent()) return "page changed";
         if (check.Busy != null) return check.Busy;
         if (AwakeReason(tab, manual, !leaveFront, check.MayNotify) is { } blocked) return blocked;
@@ -757,7 +761,7 @@ internal sealed partial class BrowserWindow
         if (!StillCurrent()) return "page changed";
         if (leaveFront)
         {
-            if (tab != Active || browser.Space.Panes.Count != 1) return "page changed";
+            if (!browser.Space.Panes.Contains(tab.Id)) return "page changed";
             var before = browser.TabToLeaveFor(tab, sleeping: true);
             if (before == null) OpenTab();
             else Select(before, focus: false);
@@ -765,11 +769,12 @@ internal sealed partial class BrowserWindow
         }
         var release = manual && releaseReadOnly && !check.Typed && !check.MayNotify &&
             MayReleasePage(tab) && await page.CanReleaseDocument();
-        if (await page.CheckSleep() is not { } last || !StillCurrent()) return "page changed";
+        if (await page.CheckSleep(skipSilent) is not { } last || !StillCurrent()) return "page changed";
         if (last.Busy != null) return last.Busy;
         if (last.Typed && !approved && !Prefs.AllowsTypedSleep(tab)) return "holding something typed";
         if (AwakeReason(tab, manual, true, last.MayNotify) is { } reason) return reason;
         if (!await page.SuspendChecked(last, StillCurrent)) return "the page is still busy";
+        if (tab.IsPin && tab.Suspended) pinSleepUpdates.GetValueOrDefault(tab.Id)?.Invoke();
         if (release && !last.Typed && !last.MayNotify && StillCurrent() && MayReleasePage(tab) &&
             page.Core is { IsSuspended: true } && !tab.Private && !tab.IsPin)
         {
