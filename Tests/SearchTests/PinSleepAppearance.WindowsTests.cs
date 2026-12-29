@@ -12,7 +12,7 @@ internal static partial class SmokeTest
         var previous = (prefs.Layout, prefs.Sidebar, prefs.Narrowed, prefs.ListPins, prefs.ListedPinTiles,
             prefs.PinColours, prefs.DimSleepingTabs, prefs.DimWaitingPins, prefs.RingsKeptAwakeTabs,
             prefs.KeepsSitesAwake, prefs.AwakeSites, prefs.SiteNotifications, prefs.InstantMotion, prefs.SiteIcons,
-            prefs.FoldToIcons, prefs.FoldStaysPut, prefs.HideSidebarUntilHover, prefs.OpenedIconPills, prefs.FloatingColumn, prefs.ArcSidebar);
+            prefs.FoldToIcons, prefs.FoldStaysPut, prefs.HideSidebarUntilHover, prefs.OpenedIconPills, prefs.FloatingColumn, prefs.ArcSidebar, prefs.PinFolders);
         prefs.Layout = TabLayout.Sidebar;
         prefs.Sidebar = SidebarState.Full;
         prefs.Narrowed = prefs.ListedPinTiles = prefs.PinColours = prefs.DimSleepingTabs = prefs.DimWaitingPins = false;
@@ -250,6 +250,75 @@ internal static partial class SmokeTest
             square.PinLetter = "S";
             await Refresh();
             prefs.KeepAwake(square, false);
+            // Folder rows must show a successful sleep even with both optional
+            // dimming preferences off. Use the actual menu and WebView2 controller.
+            prefs.PinFolders = true;
+            prefs.DimSleepingTabs = prefs.DimWaitingPins = false;
+            var folder = new TabGroup { PinFolder = true, Name = "Music" };
+            space.Groups.Add(folder);
+            row.GroupId = folder.Id;
+            await Refresh();
+            // Spotify has both responsive blank frames and a hidden,
+            // script-disabled sandbox. Exercise this offline on every run.
+            window.Select(row);
+            await Idle(window, token);
+            await rowPage.Execute("""
+                window.blankReady = 0;
+                for (const sandbox of [false, false, true]) {
+                  const frame = document.createElement('iframe');
+                  if (sandbox) frame.sandbox = 'allow-same-origin';
+                  frame.hidden = true;
+                  frame.onload = () => window.blankReady++;
+                  document.body.append(frame);
+                }
+                """);
+            await WaitForDocumentCheck(rowPage, "window.blankReady === 3", "The folder pin has mixed blank frames.", token);
+            await Idle(window, token);
+            Check(await rowPage.CheckSleep() == null, "Automatic sleep still requires answers from all frames.");
+            async Task SleepFolderPin()
+            {
+                string? failure = null;
+                void Status(string text) { if (text.StartsWith("Stays awake", StringComparison.Ordinal)) failure = text; }
+                window.StatusAnnounced += Status;
+                try
+                {
+                    var sleep = BrowserWindow.PrepareTabMenu(Tile(row.Label))!.Items.OfType<MenuItem>()
+                        .Single(item => Equals(item.Header, "Put Tab to Sleep"));
+                    sleep.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    await Poll(() => core.IsSuspended || failure != null ? rowPage : null, token,
+                        "A folder pin suspends from its menu.");
+                    Check(core.IsSuspended, "Folder pin failed to suspend. " + failure);
+                    await Idle(window, token);
+                }
+                finally { window.StatusAnnounced -= Status; }
+            }
+            void CheckSleepingRow()
+            {
+                var button = Tile(row.Label);
+                Check(window.Active != row && row.Suspended && row.GroupId == folder.Id &&
+                    AutomationProperties.GetItemStatus(button) == "Sleeping" && Letter(row.Label).Opacity == .45 &&
+                    VisualChildren(button).OfType<TextBlock>().Any(title => title.Text == row.Label && title.Opacity == .45),
+                    "A sleeping folder pin stays in its folder and dims its icon and title.");
+            }
+            foreach (var foreground in new[] { true, false })
+            {
+                if (!foreground)
+                {
+                    window.Select(front);
+                    await Idle(window, token);
+                }
+                await SleepFolderPin();
+                CheckSleepingRow();
+                await Refresh();
+                CheckSleepingRow();
+                window.Select(row);
+                await Idle(window, token);
+                Check(!core.IsSuspended && Letter(row.Label).Opacity == 1 && row.GroupId == folder.Id &&
+                    await rowPage.Execute("window.pinnedSleepState") == "\"same document\"",
+                    "Selecting a sleeping folder pin restores its original document and full-strength row.");
+            }
+            row.GroupId = null;
+            space.Groups.Remove(folder);
             window.Select(square);
             var first = window.GetPage(square);
             await WaitFor(first, "/pin-sleep-square", token);
@@ -365,13 +434,40 @@ internal static partial class SmokeTest
                 await Task.Delay(2500, token);
                 Check(first.Core.IsSuspended && square.Suspended, "YouTube woke up after leaving the pin.");
             }
+            if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SPOTIFY_PIN") == "1")
+            {
+                space.Splits.Clear();
+                space.Groups.Add(folder);
+                row.GroupId = folder.Id;
+                window.Select(row);
+                await Refresh();
+                core.Navigate("https://open.spotify.com/intl-fr/");
+                const string loaded = "location.hostname === 'open.spotify.com' && document.readyState === 'complete' && !!document.querySelector('main')";
+                for (var n = 0; n < 180 && (rowPage.Loading || await rowPage.Execute(loaded) != "true"); n++)
+                    await Task.Delay(150, token);
+                Check(!rowPage.Loading && await rowPage.Execute(loaded) == "true",
+                    "Expected the live Spotify web player. Host " + new Uri(core.Source).Host);
+                await Task.Delay(1000, token);
+                await SleepFolderPin();
+                await Task.Delay(2500, token);
+                CheckSleepingRow();
+                Check(core.IsSuspended, "Spotify woke up after leaving its folder pin.");
+                window.Select(row);
+                await Idle(window, token);
+                Check(!core.IsSuspended && await rowPage.Execute(loaded) == "true", "The Spotify player wakes in place.");
+                window.Select(front);
+                await Idle(window, token);
+                await SleepFolderPin();
+                CheckSleepingRow();
+                Check(window.Active == front, "Sleeping Spotify in the background leaves the active tab alone.");
+            }
         }
         finally
         {
             (prefs.Layout, prefs.Sidebar, prefs.Narrowed, prefs.ListPins, prefs.ListedPinTiles,
                 prefs.PinColours, prefs.DimSleepingTabs, prefs.DimWaitingPins, prefs.RingsKeptAwakeTabs,
                 prefs.KeepsSitesAwake, prefs.AwakeSites, prefs.SiteNotifications, prefs.InstantMotion, prefs.SiteIcons,
-                prefs.FoldToIcons, prefs.FoldStaysPut, prefs.HideSidebarUntilHover, prefs.OpenedIconPills, prefs.FloatingColumn, prefs.ArcSidebar) = previous;
+                prefs.FoldToIcons, prefs.FoldStaysPut, prefs.HideSidebarUntilHover, prefs.OpenedIconPills, prefs.FloatingColumn, prefs.ArcSidebar, prefs.PinFolders) = previous;
             window.CloseRequested();
         }
     }

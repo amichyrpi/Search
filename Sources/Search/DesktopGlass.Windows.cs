@@ -16,8 +16,10 @@ internal sealed class DesktopGlass : IDisposable
     private nint layer;
     private Compositor? compositor;
     private DesktopWindowTarget? target;
-    private global::Windows.UI.Composition.ContainerVisual? sheet;
-    private readonly List<SpriteVisual> panes = [];
+    private SpriteVisual? sheet;
+    private CompositionColorBrush? solid;
+    private CompositionNineGridBrush? frame;
+    private CompositionMaskBrush? masked;
     internal Rect? Hole { get; private set; }
 #if SEARCH_SMOKE_TESTS
     internal nint Handle => layer;
@@ -67,15 +69,15 @@ internal sealed class DesktopGlass : IDisposable
         effect = factory.CreateBrush();
         background = compositor.CreateBackdropBrush();
         effect.SetSourceParameter(DesktopBlur.Input, background);
-        sheet = compositor.CreateContainerVisual();
-        sheet.RelativeSizeAdjustment = new(1, 1);
-        for (var i = 0; i < 4; i++)
-        {
-            var pane = compositor.CreateSpriteVisual();
-            pane.Brush = effect;
-            panes.Add(pane);
-            sheet.Children.InsertAtTop(pane);
-        }
+        solid = compositor.CreateColorBrush(global::Windows.UI.Color.FromArgb(255, 255, 255, 255));
+        frame = compositor.CreateNineGridBrush();
+        frame.Source = solid;
+        frame.IsCenterHollow = true;
+        masked = compositor.CreateMaskBrush();
+        masked.Source = effect;
+        masked.Mask = frame;
+        sheet = compositor.CreateSpriteVisual();
+        sheet.Brush = effect;
         target.Root = sheet;
     }
 
@@ -126,8 +128,8 @@ internal sealed class DesktopGlass : IDisposable
 
     // Explicitly resize the sampling visual when the HWND changes extent.
     // A relative visual alone can keep sampling the pre-restore frame.
-    // Once still, four non-overlapping strips avoid sampling the desktop
-    // under opaque web content. Coordinates on this target are device pixels.
+    // Blur one continuous surface. Independent strips clamp the blur at
+    // their edges and leave visible seams across the sidebar and toolbar.
     internal void Whole()
     {
         if (Hole == null) return;
@@ -137,12 +139,8 @@ internal sealed class DesktopGlass : IDisposable
     private void LayoutWhole()
     {
         Hole = null;
-        panes[0].Size = new((float)client.Width, (float)client.Height);
-        for (var i = 1; i < panes.Count; i++)
-        {
-            panes[i].Size = default;
-            panes[i].Offset = default;
-        }
+        sheet!.Brush = effect;
+        sheet.Size = new((float)client.Width, (float)client.Height);
     }
 
     internal void Cut(Rect screen, double scale)
@@ -157,16 +155,12 @@ internal sealed class DesktopGlass : IDisposable
         var top = Math.Ceiling(screen.Top);
         var bottom = Math.Floor(screen.Bottom);
         Hole = new Rect(left, top, right - left, bottom - top);
-        PlacePane(0, 0, 0, client.Width, top);
-        PlacePane(1, 0, bottom, client.Width, client.Height - bottom);
-        PlacePane(2, 0, top, left, bottom - top);
-        PlacePane(3, right, top, client.Width - right, bottom - top);
-
-        void PlacePane(int index, double x, double y, double width, double height)
-        {
-            panes[index].Offset = new((float)x, (float)y, 0);
-            panes[index].Size = new((float)width, (float)height);
-        }
+        // Mask out the opaque page in device pixels, after the blur.
+        frame!.LeftInset = (float)left;
+        frame.TopInset = (float)top;
+        frame.RightInset = (float)(client.Width - right);
+        frame.BottomInset = (float)(client.Height - bottom);
+        sheet!.Brush = masked;
     }
 
     private int lastCorners;
@@ -189,9 +183,10 @@ internal sealed class DesktopGlass : IDisposable
         layer = 0;
         DestroyWindow(handle);
         target?.Dispose();
-        foreach (var pane in panes) pane.Dispose();
-        panes.Clear();
         sheet?.Dispose();
+        masked?.Dispose();
+        frame?.Dispose();
+        solid?.Dispose();
         effect?.Dispose();
         background?.Dispose();
         compositor?.Dispose();

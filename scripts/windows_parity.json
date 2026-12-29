@@ -722,7 +722,7 @@
     ],
     "Tests/SearchTests/GlassPanesTests.swift": [
       "Verified",
-      "DesktopGlass.Windows.cs and Glass.WindowsTests.cs verify four composition strips outside the stationary opaque page, whole blur on unfolding and no cutout for transparent pages. The strict glass run requires a live desktop compositor."
+      "DesktopGlass.Windows.cs uses one continuous blur with a cutout for the stationary opaque page. Glass.WindowsTests.cs compares both sidebar edges and the toolbar against the whole backdrop for Liquid and Frosted on a live Windows desktop. It also checks unfolding and transparent pages."
     ],
     "Tests/SearchTests/LiquidPinTests.swift": [
       "macOS only",
@@ -902,7 +902,7 @@
     ],
     "Tests/SearchTests/PinLooksAwakeTests.swift": [
       "Verified",
-      "PinLooksAwakeTests.cs verifies default and opt-in waiting rules. PinSleepAppearance.WindowsTests.cs tests actual WebView2 suspension, retained state, restoration and row, square and shared-pin rendering."
+      "PinLooksAwakeTests.cs verifies default and opt-in waiting rules. PinSleepAppearance.WindowsTests.cs checks WebView2 suspension, retained state and wake for rows, squares and shared pins. Folder pins cover foreground and background commands, mixed blank frames and an optional signed-out Spotify check."
     ],
     "Tests/SearchTests/TabKeysPinsTests.swift": [
       "Verified",
