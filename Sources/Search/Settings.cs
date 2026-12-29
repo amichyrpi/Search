@@ -382,8 +382,20 @@ internal sealed partial class WpfSettings : UserControl
 
     private void QueueSearch()
     {
-        if (pendingSearch != null || searchComplete && renderedQuery == search.Text.Trim()) return;
-        ContinueSearch(() => Render(pacedSearch: true));
+        if (searchComplete && renderedQuery == search.Text.Trim())
+        {
+            CancelPendingSearch();
+            return;
+        }
+        // Coalesce edits and include the first result in the same frame as the
+        // new text. A stale continuation shouldn't hold up the next query.
+        if (pendingSearch?.Priority == DispatcherPriority.DataBind) return;
+        CancelPendingSearch();
+        pendingSearch = Dispatcher.BeginInvoke(DispatcherPriority.DataBind, () =>
+        {
+            pendingSearch = null;
+            Render(pacedSearch: true);
+        });
     }
 
     private void ContinueSearch(Action next)
@@ -457,6 +469,7 @@ internal sealed partial class WpfSettings : UserControl
                     return;
                 }
                 var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                var first = contentRows.Children.Count == 0;
                 // Release notes sit first on the rail and last in search order.
                 while (page < Categories.Length)
                 {
@@ -464,7 +477,7 @@ internal sealed partial class WpfSettings : UserControl
                     counts[name] = AddPageContent(name, query, pacedSearch);
                     if (pacedSearch && counts[name] > 0) QueueVisibleGroups();
                     if (pacedSearch && page < Categories.Length &&
-                        System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 4)
+                        (first && counts[name] > 0 || System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 4))
                     {
                         ContinueSearch(AddSearchBatch);
                         return;
@@ -660,7 +673,7 @@ internal sealed partial class WpfSettings : UserControl
                 break;
             case "Appearance":
                 Section("Light and dark", "circle.lefthalf.filled");
-                if (Found("Appearance Look Light Dark Auto System theme mode")) AddLookCards();
+                if (Found("Appearance Look Light Dark Auto System theme mode")) RowFrom("Appearance", LookCards, wide: true);
                 var canDarken = Prefs.Look != Look.Light || Prefs.DarkenPages;
                 if (canDarken || query.Length != 0)
                     Toggle("Darken pages that stay light", Prefs.DarkenPages, value => { Prefs.DarkenPages = value; Render(); },
@@ -683,7 +696,7 @@ internal sealed partial class WpfSettings : UserControl
                 Toggle("Loading line along the page's top", Prefs.ShowLoadingLine, value => Prefs.ShowLoadingLine = value,
                     "progress bar spinner indicator load hidden sidebar folded arc");
                 if ((sideLayout || query.Length != 0) && MatchRow("The page as a card", "rounded edge to edge margin"))
-                    AddPageCards(sideLayout);
+                    RowFrom("The page as a card", () => PageCards(sideLayout), wide: true);
                 AddGlassSettings(query, Found);
                 Section("Tabs", "textformat.size");
                 AddLiquidTabs(query, Found);
@@ -1440,12 +1453,12 @@ internal sealed partial class WpfSettings : UserControl
         }
     }
 
-    private void AddPageCards(bool enabled)
+    private FrameworkElement PageCards(bool enabled)
     {
         var choices = new WrapPanel { IsEnabled = enabled };
         Preview("As a card", true);
         Preview("Edge to edge", false);
-        Row("The page as a card", choices, wide: true);
+        return choices;
 
         void Preview(string label, bool card)
         {
@@ -1483,7 +1496,7 @@ internal sealed partial class WpfSettings : UserControl
         }), primary: true);
     }
 
-    private void AddLookCards()
+    private FrameworkElement LookCards()
     {
         var choices = new WrapPanel();
         foreach (var look in new[] { Look.Light, Look.Dark, Look.System })
@@ -1518,7 +1531,7 @@ internal sealed partial class WpfSettings : UserControl
                 Mark(view, 30, 15.5, 28, 2.5, .18, ink);
             }
         }
-        Row("Appearance", choices, wide: true);
+        return choices;
     }
 
     // Settings.swift draws all three pickers at 76 by 50 inside a separate selection ring.
@@ -1724,8 +1737,8 @@ internal sealed partial class WpfSettings : UserControl
         AddRow(title, () => BuildRow(title, control, wide, primary, subrow, presentation, help, below));
     }
 
-    private void RowFrom(string title, Func<FrameworkElement> control, string? requirement = null) =>
-        AddRow(title, () => BuildRow(title, control(), false, false, null,
+    private void RowFrom(string title, Func<FrameworkElement> control, string? requirement = null, bool wide = false) =>
+        AddRow(title, () => BuildRow(title, control(), wide, false, null,
             requirement == null ? null : (RowPresentation(title).Symbol, requirement), null));
 
     private void AddRow(string title, Func<Grid> create)

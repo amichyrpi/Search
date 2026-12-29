@@ -6,7 +6,9 @@ A small, fast, quiet web browser for Windows. This is the Windows port of [Offic
 
 **[Download the Windows beta](https://github.com/amichyrpi/Search/releases)** · [Build for Windows](#building-it) · Windows 10 version 2004 or later and Windows 11 · x64 and ARM64
 
-Run `SearchInstall.exe` from the latest Windows prerelease. It selects x64 or ARM64 and installs Search for your account. Search uses the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) and [WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) installed on your PC. If either is missing, install the version for your processor.
+Check **Settings > System > About > System type** in Windows. From the latest Windows prerelease, run `SearchInstall-x64.exe` for an x64-based PC or `SearchInstall-arm64.exe` for an ARM64-based PC. The installer sets up Search for your account.
+
+Search uses the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) and [WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) installed on your PC. If either is missing, install the version for your processor.
 
 ---
 
@@ -134,16 +136,23 @@ dotnet run --project Sources/Search/Search.Windows.csproj -- --data-dir "$PWD\bu
 
 The second command opens a separate development profile. Omit the `--data-dir` argument to use the usual Search data folder.
 
-Run `.\build-windows.ps1` to create `build\windows\SearchInstall.exe` for both processors. The build downloads a pinned Inno Setup compiler from NuGet. Successful pushes to `main` publish numbered beta prereleases. Other branches only build and test. To customize a beta’s release notes, add `Installer/v<version>-betaN.md` with a bold summary and sections for changes. Otherwise the workflow groups commit titles since the previous beta.
+Run `.\build-windows.ps1` to build both architectures in parallel. The first run downloads a pinned Inno Setup compiler from NuGet. The files land in `build\windows\`.
 
-For a local portable ZIP, choose the command for your processor.
+| Processor | Installer | Portable app | Debug symbols |
+| --- | --- | --- | --- |
+| x64 | `SearchInstall-x64.exe` | `Search-<version>-win-x64.zip` | `Search-<version>-win-x64-PDB.zip` |
+| ARM64 | `SearchInstall-arm64.exe` | `Search-<version>-win-arm64.zip` | `Search-<version>-win-arm64-PDB.zip` |
+
+For a portable app, extract the whole ZIP and run `Search.exe`. To build just the portable app and symbols for one processor, choose one command.
 
 ```powershell
 .\build-windows.ps1 -Runtime win-x64
 .\build-windows.ps1 -Runtime win-arm64
 ```
 
-The archives are in `build\windows\`. Both ZIPs use the installed runtimes. They include the WebView2 loader and API libraries. Fonts come from Windows or your installed font collection.
+All builds use the installed runtimes and include the WebView2 loader and API libraries. Search downloads the matching `.update` file for in-app updates. The separate PDB ZIPs serve the same purpose as macOS dSYMs. They let a debugger map a crash back to source lines. Use the symbols from the exact build and processor that produced the crash.
+
+Run `python Tests/check-installer.py` after a full build to check both architectures and match the symbols to the packaged DLLs. Pushes to `next` and other branches provide downloadable artifacts in GitHub Actions. Successful pushes to `main` also publish numbered beta prereleases. To customize a beta’s release notes, add `Installer/v<version>-betaN.md` with a bold summary and sections for changes. Otherwise the workflow groups commit titles since the previous beta.
 
 ### How it's put together
 

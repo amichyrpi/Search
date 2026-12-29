@@ -107,21 +107,32 @@ internal sealed partial class BrowserWindow
         var size = tile ? 13 : 11;
         var surface = new Canvas { Width = mark.Width, Height = mark.Height, VerticalAlignment = VerticalAlignment.Center };
         surface.Children.Add(mark);
-        var dot = new Border
-        {
-            Width = 6, Height = 6, CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1),
-            IsHitTestVisible = false, Visibility = Visibility.Collapsed
-        };
-        Design.Use(dot, Border.BorderBrushProperty, "Ground");
-        AutomationProperties.SetAutomationId(dot, "TabCaptureIndicator-" + tab.Id);
-        Canvas.SetLeft(dot, mark.Width - 4);
-        Canvas.SetTop(dot, -2);
-        surface.Children.Add(dot);
+        // Most rows never record or play sound. Subscribe once the row is
+        // mounted and build these controls only on their first visible state.
+        Border? dot = null;
+        Button? button = null;
         void ShowCapture()
         {
             var devices = tab.Capture;
-            dot.Visibility = devices == CaptureDevices.None ? Visibility.Collapsed : Visibility.Visible;
-            if (devices == CaptureDevices.None) return;
+            if (devices == CaptureDevices.None)
+            {
+                if (dot != null) dot.Visibility = Visibility.Collapsed;
+                return;
+            }
+            if (dot == null)
+            {
+                dot = new Border
+                {
+                    Width = 6, Height = 6, CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1),
+                    IsHitTestVisible = false
+                };
+                Design.Use(dot, Border.BorderBrushProperty, "Ground");
+                AutomationProperties.SetAutomationId(dot, "TabCaptureIndicator-" + tab.Id);
+                Canvas.SetLeft(dot, mark.Width - 4);
+                Canvas.SetTop(dot, -2);
+                surface.Children.Add(dot);
+            }
+            dot.Visibility = Visibility.Visible;
             dot.Background = devices.HasFlag(CaptureDevices.Camera) ? Brushes.LimeGreen :
                 devices.HasFlag(CaptureDevices.Microphone) ? Brushes.Orange : Brushes.DeepSkyBlue;
             AutomationProperties.SetName(dot, "Live streams: " + devices);
@@ -130,21 +141,27 @@ internal sealed partial class BrowserWindow
         surface.Unloaded += (_, _) => tab.CaptureChanged -= ShowCapture;
         if (separateSpeaker) return surface;
 
-        var button = Design.Button("", "", () => ToggleMute(tab), "Wash");
-        button.DataContext = tileControl;
-        button.Tag = new CornerRadius(size / 2.0);
-        button.Focusable = false;
-        button.Padding = new Thickness(0);
-        button.MinHeight = button.Height = button.Width = size;
-        button.Click += (_, args) => args.Handled = true;
-        Canvas.SetLeft(button, mark.Width - size / 2.0 - 1);
-        Canvas.SetTop(button, mark.Height - size / 2.0 - 1);
-        surface.Children.Add(button);
-
         void Refresh()
         {
-            button.Visibility = tab.ShowsSpeaker && web.GetValueOrDefault(tab.Id)?.Loading != true
-                ? Visibility.Visible : Visibility.Collapsed;
+            if (!tab.ShowsSpeaker || web.GetValueOrDefault(tab.Id)?.Loading == true)
+            {
+                if (button != null) button.Visibility = Visibility.Collapsed;
+                return;
+            }
+            if (button == null)
+            {
+                button = Design.Button("", "", () => ToggleMute(tab), "Wash");
+                button.DataContext = tileControl;
+                button.Tag = new CornerRadius(size / 2.0);
+                button.Focusable = false;
+                button.Padding = new Thickness(0);
+                button.MinHeight = button.Height = button.Width = size;
+                button.Click += (_, args) => args.Handled = true;
+                Canvas.SetLeft(button, mark.Width - size / 2.0 - 1);
+                Canvas.SetTop(button, mark.Height - size / 2.0 - 1);
+                surface.Children.Add(button);
+            }
+            button.Visibility = Visibility.Visible;
             var text = tab.Muted ? "Unmute tab" : "Mute tab";
             button.ToolTip = text;
             AutomationProperties.SetName(button, text + " " + tab.Label);
@@ -152,7 +169,7 @@ internal sealed partial class BrowserWindow
         }
         surface.Loaded += (_, _) => { tab.SoundChanged += Refresh; Refresh(); };
         surface.Unloaded += (_, _) => tab.SoundChanged -= Refresh;
-        Refresh();
+        if (tab.ShowsSpeaker) Refresh();
         return surface;
     }
 }

@@ -20,22 +20,38 @@ internal static class AddressFieldMenu
 
     internal const string InternetShortcut = "UniformResourceLocatorW";
 
+    // Returning to Home via Ctrl+Tab opens a fresh editor. Avoid loading
+    // menu styles and subscribing commands until the menu is requested.
+    internal sealed class EditorMenu(TextBox field, Func<Uri?> target, Action<Uri> go) : ContextMenu
+    {
+        private MenuItem? pasteAndGo;
+
+        internal MenuItem Prepare()
+        {
+            if (pasteAndGo != null) return pasteAndGo;
+            SearchMenu.Apply(this, field);
+            pasteAndGo = new MenuItem { Header = "Paste and Go", Visibility = Visibility.Collapsed };
+            pasteAndGo.Click += (_, _) =>
+            {
+                if (target() is { } link) go(link);
+            };
+            foreach (var command in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
+                Items.Add(new MenuItem { Command = command, CommandTarget = field });
+            Items.Add(pasteAndGo);
+            Items.Add(new Separator());
+            Items.Add(new MenuItem { Command = ApplicationCommands.SelectAll, CommandTarget = field });
+            return pasteAndGo;
+        }
+    }
+
     internal static void Attach(TextBox field, Func<bool> isCurrent, Action<Uri> go, Func<IDataObject?>? read = null)
     {
-        var menu = SearchMenu.Create();
-        var pasteAndGo = new MenuItem { Header = "Paste and Go", Visibility = Visibility.Collapsed };
-        menu.Opened += (_, _) => pasteAndGo.Visibility =
-            Target() != null ? Visibility.Visible : Visibility.Collapsed;
-        pasteAndGo.Click += (_, _) =>
-        {
-            if (Target() is { } target) go(target);
-        };
-        foreach (var command in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
-            menu.Items.Add(new MenuItem { Command = command, CommandTarget = field });
-        menu.Items.Add(pasteAndGo);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(new MenuItem { Command = ApplicationCommands.SelectAll, CommandTarget = field });
+        var menu = new EditorMenu(field, Target, go) { FontFamily = Design.SmallText };
         field.ContextMenu = menu;
+        field.ContextMenuOpening += (_, _) => menu.Prepare();
+        // Recheck the clipboard on every open, including programmatic opens.
+        menu.Opened += (_, _) => menu.Prepare().Visibility =
+            Target() != null ? Visibility.Visible : Visibility.Collapsed;
 
         Uri? Target()
         {

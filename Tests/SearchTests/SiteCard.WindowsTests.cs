@@ -108,7 +108,8 @@ internal static partial class SmokeTest
             var cardStart = menu.TranslatePoint(new Point(), window);
             var expected = trailing ? lineStart.X + line.ActualWidth - menu.ActualWidth : Math.Max(8, lineStart.X - 12);
             Check(Math.Abs(cardStart.X - expected) < 2 && Math.Abs(cardStart.Y - lineStart.Y - line.ActualHeight - 12) < 2,
-                $"The visible site card follows its address line ({prefs.Layout}, above page: {prefs.AddressAbovePage}).");
+                $"The visible site card follows its address line ({prefs.Layout}, above page: {prefs.AddressAbovePage}). " +
+                $"Expected ({expected}, {lineStart.Y + line.ActualHeight + 12}), got {cardStart}, line at {lineStart}.");
             var oldWidth = window.Width;
             window.Width = Math.Max(window.MinWidth, oldWidth - 150);
             window.RefreshPreferences();

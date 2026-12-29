@@ -140,11 +140,22 @@ internal sealed class WindowsCaptivePortal
 
 internal sealed partial class App
 {
-    private WindowsCaptivePortal? windowsCaptivePortal;
-    internal WindowsCaptivePortal Portal => windowsCaptivePortal ??= new(Dispatcher);
+    internal WindowsCaptivePortal? Portal { get; private set; }
 
-    private void UpdateCaptivePortal() => Portal.SetEnabled(!IsTest && Prefs.DetectsCaptivePortals);
-    private void StopCaptivePortal() => windowsCaptivePortal?.SetEnabled(false);
+    private void UpdateCaptivePortal()
+    {
+        // Avoid loading Windows networking and constructing a banner in
+        // every window until Wi-Fi sign-in detection is actually enabled.
+        var enabled = !IsTest && Prefs.DetectsCaptivePortals;
+        if (enabled && Portal == null)
+        {
+            Portal = new(Dispatcher);
+            foreach (var window in windows) window.InstallCaptivePortalBar();
+        }
+        Portal?.SetEnabled(enabled);
+    }
+
+    private void StopCaptivePortal() => Portal?.SetEnabled(false);
 }
 
 internal sealed partial class BrowserWindow
@@ -372,7 +383,7 @@ internal sealed partial class TabPage
         {
             if (!Uri.TryCreate(args.RequestUri, UriKind.Absolute, out var url)) return;
             privacyNavigation.CertificateError(url);
-            if (CaptivePortal.MayBeIntercepted(url.IdnHost)) app.Portal.CheckNow();
+            if (CaptivePortal.MayBeIntercepted(url.IdnHost)) app.Portal?.CheckNow();
         };
     }
 
@@ -383,11 +394,11 @@ internal sealed partial class TabPage
         var fallback = privacyNavigation.Complete(args.NavigationId, navigationSite, args.HttpStatusCode, failure);
         if (args.IsSuccess)
         {
-            app.Portal.CheckSoon();
+            app.Portal?.CheckSoon();
             return false;
         }
 
-        if (CaptivePortal.LooksLikeGateway(failure)) app.Portal.CheckNow();
+        if (CaptivePortal.LooksLikeGateway(failure)) app.Portal?.CheckNow();
         if (fallback == null || Core is not { } core) return false;
 
         // The retry bypasses Go so the original HTTP URL cannot be upgraded again.

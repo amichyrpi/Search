@@ -1,3 +1,7 @@
+#ifndef TargetArch
+  #error Specify x64 or arm64 for TargetArch
+#endif
+
 [Setup]
 AppId=amichyrpi.Search.Windows
 AppName=Search
@@ -12,21 +16,30 @@ VersionInfoProductTextVersion={#DisplayVersion}
 DefaultDirName={localappdata}\Programs\Search
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-ArchitecturesAllowed=x64os or arm64
-ArchitecturesInstallIn64BitMode=x64os or arm64
+#if TargetArch == "x64"
+ArchitecturesAllowed=x64os
+ArchitecturesInstallIn64BitMode=x64os
+#elif TargetArch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
+  #error Unsupported architecture
+#endif
+OutputBaseFilename=SearchInstall-{#TargetArch}
 MinVersion=10.0.19041
 UninstallDisplayIcon={app}\Search.exe
 SetupIconFile=..\Icon\Search.ico
-OutputBaseFilename=SearchInstall
-Compression=lzma2/ultra64
+Compression=lzma2/fast
+LZMADictionarySize=2048
+LZMANumBlockThreads=2
+LZMABlockSize=17408
 SolidCompression=yes
 WizardStyle=modern
 CloseApplicationsFilter=Search.exe
 RestartApplications=no
 
 [Files]
-Source: "{#Payload}\win-x64\*"; DestDir: "{app}"; Check: not IsArm64; Flags: ignoreversion
-Source: "{#Payload}\win-arm64\*"; DestDir: "{app}"; Check: IsArm64; Flags: ignoreversion
+Source: "{#Payload}\win-{#TargetArch}\*"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Search"; Filename: "{app}\Search.exe"; AppUserModelID: "amichyrpi.Search.Windows"

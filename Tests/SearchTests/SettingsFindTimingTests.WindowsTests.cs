@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Threading;
 
 namespace Search.Windows;
@@ -44,6 +45,15 @@ internal static partial class SmokeTest
             search.Text = "a";
             await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background, token);
             Check(view.SearchInProgress, "A broad settings query leaves time for input before all controls are built.");
+            Check(VisualChildren(view).OfType<TextBlock>().Any(label =>
+                    label.IsVisible && label.Text == "Open links from other apps"),
+                "The first frame of a broad query already has a real matching setting.");
+            var firstGroup = VisualChildren(view).OfType<StackPanel>().First(panel =>
+                AutomationProperties.GetAutomationId(panel) == "SettingsGroup");
+            var resultPeer = UIElementAutomationPeer.CreatePeerForElement(firstGroup);
+            Check(resultPeer?.GetAutomationControlType() == AutomationControlType.Group &&
+                resultPeer.GetName().Contains("General") && resultPeer.GetChildren().OfType<ButtonAutomationPeer>().Any(),
+                "The first matching group exposes its category and buttons to assistive technology.");
             await window.Dispatcher.InvokeAsync(() =>
             {
                 search.Text = "privacy.gpc";

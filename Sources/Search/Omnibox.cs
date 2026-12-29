@@ -497,7 +497,7 @@ internal sealed partial class BrowserWindow
                 if (chip.Url(text) is { } query)
                     offers.Add(new Offer(text.Trim(), "", () => CommitAddress(query.AbsoluteUri), OfferKind.Search, query.AbsoluteUri));
                 if (visits != null)
-                    foreach (var past in SiteSearch.Past(chip, visits.History).Where(word =>
+                    foreach (var past in visits.PastSearches(chip).Where(word =>
                         word.StartsWith(text.Trim(), StringComparison.OrdinalIgnoreCase) &&
                         !word.Equals(text.Trim(), StringComparison.OrdinalIgnoreCase)).Take(text.Trim().Length == 0 ? 5 : 3))
                         if (chip.Url(past) is { } url)
@@ -595,7 +595,9 @@ internal sealed partial class BrowserWindow
             var searches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (visits != null)
                 foreach (var place in History.Places(Library, text, Prefs.BookmarksAfterHistory, visits))
-                    if (shown.Add(History.Identity(place.Url)))
+                {
+                    var key = History.Identity(place.Url);
+                    if (shown.Add(key))
                     {
                         var bookmark = Library.Bookmarks.Any(item => item.Url == place.Url);
                         if (!bookmark && PriorSearch(place.Url) is { } past)
@@ -606,9 +608,10 @@ internal sealed partial class BrowserWindow
                             continue;
                         }
                         candidates.Add((place.Url, bookmark || text.Length == 1 &&
-                            !visits.History.Any(visit => visit.Key == History.Identity(place.Url))));
+                            !visits.History.Exists(visit => visit.Key == key)));
                         matches.Add(Place(place.Label, place.Url, bookmark));
                     }
+                }
             if (complete && !hasTab && exact == null) SetCompletion(History.Completion(text, candidates));
             var isAddress = Address.TryNavigate(text.Trim(), out _);
             var pick = hasTab || Prefs.ReturnTakesTop && matches.Count > 0 && !isAddress && completion == null;
@@ -729,7 +732,7 @@ internal sealed partial class BrowserWindow
                 new SearchSite(name, SiteSearch.BareHost(keyword.Template) ?? name, keyword.Template);
             matches.Add(new Offer(words, site.Name, () => CommitAddress(destination.AbsoluteUri), OfferKind.Search, destination.AbsoluteUri));
             if (AddressIsPrivate) return;
-            foreach (var past in SiteSearch.Past(site, VisitLibrary.History).Where(word =>
+            foreach (var past in VisitLibrary.PastSearches(site).Where(word =>
                 word.StartsWith(keyword.Words, StringComparison.OrdinalIgnoreCase) &&
                 !word.Equals(keyword.Words, StringComparison.OrdinalIgnoreCase)).Take(3))
                 if (site.Url(past) is { } found)

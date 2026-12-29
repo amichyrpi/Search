@@ -51,9 +51,10 @@ internal sealed partial class BrowserWindow
 {
     private CaptivePortalBar? captivePortalBar;
 
-    private void InstallCaptivePortalBar()
+    internal void InstallCaptivePortalBar()
     {
-        captivePortalBar = new CaptivePortalBar(app.Portal.State, login => OpenTab(login.AbsoluteUri));
+        if (captivePortalBar != null || app.Portal is not { } portal) return;
+        captivePortalBar = new CaptivePortalBar(portal.State, login => OpenTab(login.AbsoluteUri));
         stageSurface.Children.Add(captivePortalBar);
     }
 

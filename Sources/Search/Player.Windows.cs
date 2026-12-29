@@ -321,6 +321,7 @@ internal sealed partial class TabPage
     {
         if (disposed || Tab.PlayingAudio == noisy) return;
         noisy = Tab.PlayingAudio;
+        if (noisy) RestoreMemoryTarget();
         lastHeard = DateTimeOffset.UtcNow;
         app.MediaSoundChanged(this, noisy);
         if (noisy)

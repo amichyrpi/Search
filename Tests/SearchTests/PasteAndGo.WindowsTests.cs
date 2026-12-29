@@ -71,11 +71,13 @@ internal static partial class SmokeTest
             return clipboard;
         });
         var menu = editor.ContextMenu;
-        var go = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Paste and Go"));
         void OpenMenu() => menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Check(!menu.HasItems && reads == 0, "Opening the field creates no commands and does not read the clipboard.");
+        var prepared = ((AddressFieldMenu.EditorMenu)menu).Prepare();
+        var go = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Paste and Go"));
         void InvokeGo() => go.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
-        Check(reads == 0 && ordinary.ContextMenu == null &&
+        Check(reads == 0 && go == prepared && go.Visibility == Visibility.Collapsed && ordinary.ContextMenu == null &&
             menu.Items.OfType<MenuItem>().Any(item => item.Command == ApplicationCommands.Paste &&
                 item.CommandTarget == editor), "Only the address editor adds Paste and Go and still offers ordinary Paste.");
 

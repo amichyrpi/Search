@@ -35,8 +35,9 @@ internal sealed partial class BrowserWindow
         looseTabRun = null;
         refreshBookmarkDoor = null;
         chromeRefreshPending = false;
-        pendingTitle = null;
-        backgroundTitle = null;
+        pendingRow = null;
+        backgroundRows.Clear();
+        refreshedRows.Clear();
         backgroundChromeTimer.Stop();
         RememberSidebarSelection();
         adjustHeader = null;
@@ -212,9 +213,11 @@ internal sealed partial class BrowserWindow
         ApplySpacesSpreadLayout();
     }
 
-    private bool StableColumn =>
-        !top && !icons && !barHidden && !OverPage && !fullScreen && !little &&
-        !EditingChrome && draggingWidth == null && !chromeRefreshPending && !backgroundChromeTimer.IsEnabled &&
+    private bool StableColumn => CanRefreshColumn && !chromeRefreshPending && !backgroundChromeTimer.IsEnabled;
+
+    private bool CanRefreshColumn =>
+        !top && !OpeningIcons && !barHidden && !OverPage && !fullScreen && !little &&
+        !EditingChrome && draggingWidth == null &&
         !ShowsInlineSpaceCreation && activeTabDrag == null && peek == null && browser.Selection.Count == 0 &&
         browser.Space.Panes.Count == 1;
 
@@ -230,7 +233,8 @@ internal sealed partial class BrowserWindow
         var wasHome = previous.Url == Address.Blank && !web.ContainsKey(previous.Id);
         var home = next.Url == Address.Blank && !web.ContainsKey(next.Id);
         if (wasHome != home && HomeChangesColumn) return false;
-        if (!run.Switch(previous, next, scroller)) return false;
+        // An address commit changes the existing row without moving selection.
+        if (previous == next ? !run.RefreshRow(next) : !run.Switch(previous, next, scroller)) return false;
         RefreshColumnPage();
         RestoreHints();
         return true;
@@ -252,19 +256,45 @@ internal sealed partial class BrowserWindow
     private bool HomeChangesColumn => !GlassActive && Prefs.HomeThemeBehindSidebar ||
         Prefs.BookmarksBarForTab(false, false) != Prefs.BookmarksBarForTab(false, true);
 
-    private bool CanInsertBlankRow(Tab previous) =>
-        looseTabRun is { IsLoaded: true } && tabScroller is { IsLoaded: true } && StableColumn &&
-        (previous.Url == Address.Blank && !web.ContainsKey(previous.Id) ||
-            web.GetValueOrDefault(previous.Id) is { IsDisposed: false, WebInspectorOpen: false } &&
-            !Prefs.Toolbar && websitePanel == null && !HomeChangesColumn);
-
-    private bool InsertBlankRow(Tab previous)
+    private bool CanInsertColumnRow(Tab previous, bool blank)
     {
-        if (Active is not { Url: Address.Blank, Private: false } next ||
+        if (looseTabRun is not { IsLoaded: true } || tabScroller is not { IsLoaded: true } || !StableColumn) return false;
+        var home = previous.Url == Address.Blank && !web.ContainsKey(previous.Id);
+        if (home && blank) return true;
+        if (Prefs.Toolbar || websitePanel != null || home != blank && HomeChangesColumn) return false;
+        // The first live address can add a divider or its Clear action.
+        // Look at the mounted rows, since OpenLink has already modified Tabs.
+        if (home && Prefs.ShowsPinRows && !looseTabRun.HasOtherWebPage(previous)) return false;
+        return home || web.GetValueOrDefault(previous.Id) is { IsDisposed: false, WebInspectorOpen: false };
+    }
+
+    private bool RemoveColumnRow(Tab removed)
+    {
+        if (!StableColumn || Prefs.Toolbar || websitePanel != null || removed.Private || removed.IsPin ||
+            Active is not { Private: false } next || paneBorders.Count != 1 || paneBorders[0].Tag is not Guid old ||
+            looseTabRun is not { IsLoaded: true } run || tabScroller is not { IsLoaded: true } scroller ||
+            web.GetValueOrDefault(next.Id)?.WebInspectorOpen == true) return false;
+        // A kept-items divider can disappear with the last real page.
+        if (removed.Url != Address.Blank && Prefs.ShowsPinRows && !run.HasOtherWebPage(removed)) return false;
+        if (old == removed.Id)
+        {
+            var home = next.Url == Address.Blank && !web.ContainsKey(next.Id);
+            if (home != (removed.Url == Address.Blank) && HomeChangesColumn) return false;
+        }
+        else if (old != next.Id) return false;
+        if (!run.RemoveTab(removed, next, scroller)) return false;
+        if (old == removed.Id) RefreshColumnPage();
+        RestoreHints();
+        return true;
+    }
+
+    private bool InsertColumnRow(Tab previous, Tab? background = null)
+    {
+        if ((background ?? Active) is not { Private: false, Pinned: false, GroupId: null } next || next.IsPin || next.SharedPinUrl != null ||
             paneBorders.Count != 1 || !Equals(paneBorders[0].Tag, previous.Id) ||
             looseTabRun is not { } run || tabScroller is not { } scroller ||
-            !run.Insert(browser.Space.Tabs, previous, next, scroller)) return false;
-        if (previous.Url != Address.Blank || web.ContainsKey(previous.Id))
+            !run.Insert(browser.Space.Tabs, previous, next, scroller, foreground: background == null)) return false;
+        if (background == null && (next.Url != Address.Blank || previous.Url != Address.Blank || web.ContainsKey(previous.Id)))
             RefreshColumnPage();
         RestoreHints();
         return true;
@@ -560,7 +590,7 @@ internal sealed partial class BrowserWindow
         var layout = Arrange(available);
         var (below, foldBelow, keyWidth, spreadUp, _, _) = layout;
         adjustHeader = width => Arrange(width) == layout;
-        if (columnNav != null)
+        if (columnNav is { Compact: false })
             columnNav.Place(spreadUp || below && Prefs.EvenNavigation && doors > 1, AddressMotion.Animates(Prefs));
         if (Prefs.ShowSidebarButton)
         {
@@ -841,8 +871,9 @@ internal sealed partial class BrowserWindow
 
     // Preserve button identity and the location of each glyph across the
     // stack/grid change. Moving a row never reattaches the web controller.
-    private sealed class ColumnNavigation(Button back, Button forward, Button reload)
+    private sealed class ColumnNavigation(Button back, Button forward, Button reload, bool compact)
     {
+        internal bool Compact => compact;
         internal readonly Button Back = back, Forward = forward, Reload = reload;
         private bool? spaced;
         private readonly Dictionary<Button, double> previous = [];
@@ -902,7 +933,7 @@ internal sealed partial class BrowserWindow
         RefreshPaneNavigation();
         var nav = new StackPanel { Orientation = compact ? Orientation.Vertical : Orientation.Horizontal };
         var state = NavigationFor();
-        if (column && (compact || Prefs.Toolbar)) columnNav = null;
+        if (column && (Prefs.Toolbar || columnNav?.Compact != compact)) columnNav = null;
         var reuse = column ? columnNav : null;
         reuse?.Detach();
         var back = reuse?.Back ?? Design.Button(Symbols.Draw("chevron.left", size: 14), "Back (Ctrl+[)", () => HistoryClick(true));
@@ -914,7 +945,7 @@ internal sealed partial class BrowserWindow
         {
             HookHistoryButton(back, back: true);
             HookHistoryButton(forward, back: false);
-            if (column && !compact && !Prefs.Toolbar) columnNav = new(back, forward, reload);
+            if (column && !Prefs.Toolbar) columnNav = new(back, forward, reload, compact);
         }
         RefreshNavigationButtons(back, forward, reload, state);
         if (Prefs.ShowBack) nav.Children.Add(back);
@@ -1173,7 +1204,7 @@ internal sealed partial class BrowserWindow
 
         void AddLooseRows(Tab[] loose)
         {
-            var reusable = !horizontal && !icons && !OpeningIcons && loose.Length > 0 &&
+            var reusable = !horizontal && !OpeningIcons && loose.Length > 0 &&
                 loose.All(tab => !tab.IsPin && tab.SharedPinUrl == null && tab.GroupId == null) &&
                 browser.Space.Splits.Count == 0 && !browser.HidesPins;
             if (horizontal || OpeningIcons || !reusable && loose.Length <= 10 || loose.Any(tab => Membership(tab) != null))
@@ -1395,15 +1426,18 @@ internal sealed partial class BrowserWindow
         var picked = browser.Selection.Contains(tab.Id);
         var selected = live || picked;
         var row = new DockPanel { LastChildFill = true };
-        var icon = MakeTabBadge(tab, pinned, listedTile);
-        if (!pinned && tab.IsPin && (icons || OpeningIcons)) IconRaster.AddPlate(icon, Design.IsDark(Prefs.Look));
-        var badge = WithUnreadBadge(tab, icon);
         var openedIcon = OpeningIcons && !splitMember;
+        // A text-only New Tab row has no icon slot. Avoid building a letter,
+        // unread badge, and media controls that would never enter the tree.
+        var plainNewTab = !compact && !openedIcon && !pinned && !top && !tab.Private && tab.Url == Address.Blank;
+        var icon = plainNewTab ? new Border() : MakeTabBadge(tab, pinned, listedTile);
+        if (!pinned && tab.IsPin && (icons || OpeningIcons)) IconRaster.AddPlate(icon, Design.IsDark(Prefs.Look));
+        var badge = plainNewTab ? icon : WithUnreadBadge(tab, icon);
         var sidebarRow = !compact && !openedIcon && !top && !splitMember;
         var liquidRow = sidebarRow && tab == Active && UseLiquidTab(pinned && !listedTile);
         var titleActive = sidebarRow ? live : selected;
         var iconPill = openedIcon && Prefs.OpenedIconPills;
-        var mark = WithActivity(tab, badge, pinned || compact || openedIcon, iconPill);
+        var mark = plainNewTab ? icon : WithActivity(tab, badge, pinned || compact || openedIcon, iconPill);
         var pageLoading = web.GetValueOrDefault(tab.Id)?.Loading == true;
         if (compact && icons && !pinned && pageLoading) mark = SidebarLoadingRing();
         if ((compact || openedIcon) && tab.Popups.Requests.Count > 0)
@@ -1417,7 +1451,6 @@ internal sealed partial class BrowserWindow
             tile.Children.Add(sign);
             mark = tile;
         }
-        var plainNewTab = !compact && !openedIcon && !pinned && !top && !tab.Private && tab.Url == Address.Blank;
         if (!plainNewTab)
         {
             DockPanel.SetDock(mark, Dock.Left);

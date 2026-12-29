@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -140,6 +141,8 @@ internal sealed partial class TabPage
     private bool sleepNeedsRefresh;
     private bool retryingWake;
     private bool wakeForActivity;
+    private bool reducedMemory;
+    private HashSet<object>? busyFrames;
     private ulong sleepRevision;
     private readonly Dictionary<object, CaptureDevices> captureSources = [];
     private readonly string sleepProbe = "__searchCanRest" + Guid.NewGuid().ToString("N");
@@ -166,8 +169,16 @@ internal sealed partial class TabPage
     {
         if (disposed) return;
         sleepRevision++;
-        if (frame == null) captureSources.Clear();
-        else if (!captureSources.Remove(frame)) return;
+        if (frame == null)
+        {
+            busyFrames?.Clear();
+            captureSources.Clear();
+        }
+        else
+        {
+            busyFrames?.Remove(frame);
+            if (!captureSources.Remove(frame)) return;
+        }
         RefreshCapture();
     }
 
@@ -176,6 +187,7 @@ internal sealed partial class TabPage
         var devices = CaptureDevices.None;
         foreach (var value in captureSources.Values) devices |= value;
         Tab.Capture = devices;
+        if (devices != CaptureDevices.None) RestoreMemoryTarget();
     }
 
     private void SleepActivityChanged(CoreWebView2Frame? frame, string message)
@@ -199,6 +211,9 @@ internal sealed partial class TabPage
         }
         var active = message == $"\"{sleepProbe}:busy\"";
         if (!active && message != $"\"{sleepProbe}:idle\"") return;
+        object sourceFrame = frame is null ? this : frame;
+        if (active) (busyFrames ??= []).Add(sourceFrame);
+        else busyFrames?.Remove(sourceFrame);
         // Revoke an earlier answer while another frame or split pane is answering.
         sleepRevision++;
         if (active && !(Tab.Waiting && Tab.SharedPinUrl != null)) WakeIfNeeded(keepRunning: true);
@@ -346,6 +361,44 @@ internal sealed partial class TabPage
     internal bool LeftLongEnough(DateTimeOffset now, TimeSpan wait, bool pressure) =>
         Player.LeftLongEnough(Tab.LastLook, lastHeard, now, wait, pressure);
 
+    internal bool HiddenLivePage => !visible && !disposed && !Tab.Suspended && Core != null;
+
+    // Let WebView2 reclaim memory while a hidden document is still live. The
+    // normal sleep interval, script execution and navigation history are unchanged.
+    internal void UpdateMemoryTarget(DateTimeOffset now, bool enabled, bool cold = false)
+    {
+        if (disposed || suspending || Tab.Suspended) return;
+        if (!enabled || visible || IsPeek || Loading || wakeForActivity || retryingWake ||
+            Tab.PlayingAudio || Tab.Capture != CaptureDevices.None || busyFrames is { Count: > 0 } ||
+            !LeftLongEnough(now, cold || reducedMemory ? TimeSpan.Zero : TimeSpan.FromSeconds(45), pressure: false) || WebInspectorOpen ||
+            PermissionPending || InPicture || owner.IsFloating(this) || owner.PageFillsScreen(this) ||
+            app.Prefs.KeepsAwake(Tab) || KeepPlayer)
+        {
+            RestoreMemoryTarget();
+            return;
+        }
+        if (reducedMemory) return;
+        try
+        {
+            if (Core is not { IsSuspended: false, IsDocumentPlayingAudio: false } core) return;
+            core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
+            reducedMemory = true;
+        }
+        catch (Exception error) when (IsSleepRuntimeError(error)) { }
+    }
+
+    private void RestoreMemoryTarget()
+    {
+        if (!reducedMemory || disposed || Core is not { } core) return;
+        try
+        {
+            // While suspended the runtime owns the target and restores it on Resume.
+            if (!core.IsSuspended) core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
+            reducedMemory = false;
+        }
+        catch (Exception error) when (IsSleepRuntimeError(error)) { }
+    }
+
     internal ulong SleepDocument => currentNavigationId;
     internal (ulong Navigation, ulong Activity) SleepState => (SleepDocument, sleepRevision);
 
@@ -455,6 +508,8 @@ internal sealed partial class TabPage
                 if (!Tab.Private) app.Dirty();
                 sleepHeldDraft = state.Typed;
             }
+            // Hand memory management back to the suspend/resume pair first.
+            RestoreMemoryTarget();
             var success = await core.TrySuspendAsync();
             if (disposed || !success || !core.IsSuspended) return false;
             Tab.Suspended = true;
@@ -490,6 +545,7 @@ internal sealed partial class TabPage
     private void WakeIfNeeded(bool keepRunning = false)
     {
         if (Core is not { } core) return;
+        RestoreMemoryTarget();
         wakeForActivity |= keepRunning;
         if (!TryWake(core) && !retryingWake) _ = RetryWake(core, currentNavigationId);
     }
@@ -587,8 +643,32 @@ internal sealed partial class BrowserWindow
     internal Action<Tab>? HiddenSleepStartedForTest { get; set; }
     internal TimeSpan? SleepAfterForTest { get; set; }
 
+    // Give the current page and the last three pages a quick return path.
+    // Wait until a burst of tab switches finishes before touching Chromium.
+    private const int WarmBackgroundPages = 3;
+    private readonly DispatcherTimer settlePages = new(DispatcherPriority.ContextIdle)
+        { Interval = TimeSpan.FromMilliseconds(650) };
+
+    internal void ScheduleMemoryBudget()
+    {
+        if (closed || web.Count <= WarmBackgroundPages + 1 || !Prefs.SleepTabs) return;
+        settlePages.Stop();
+        settlePages.Start();
+    }
+
+    private void ReduceColdPages()
+    {
+        settlePages.Stop();
+        if (closed || app.IsExiting || !Prefs.SleepTabs || web.Count <= WarmBackgroundPages + 1) return;
+        var now = DateTimeOffset.UtcNow;
+        foreach (var page in web.Values.Where(page => page.HiddenLivePage)
+            .OrderByDescending(page => page.Tab.LastLook).Skip(WarmBackgroundPages))
+            page.UpdateMemoryTarget(now, enabled: true, cold: true);
+    }
+
     private void SetupSleep()
     {
+        settlePages.Tick += (_, _) => ReduceColdPages();
         WatchCloseUndo();
         foreach (var tab in browser.Session.Spaces.SelectMany(space => space.Tabs).Where(tab => tab.Awake))
             Prefs.KeepAwake(tab, true);
@@ -708,7 +788,9 @@ internal sealed partial class BrowserWindow
                     catch (TimeoutException) { timedOut = true; }
                 }
             }
-            if (!closed && !app.IsExiting && Prefs.CloseAfterHours > 0) await CloseLeftAlone(now);
+            if (closed || app.IsExiting) return;
+            foreach (var page in web.Values) page.UpdateMemoryTarget(now, Prefs.SleepTabs);
+            if (Prefs.CloseAfterHours > 0) await CloseLeftAlone(now);
         }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
     }

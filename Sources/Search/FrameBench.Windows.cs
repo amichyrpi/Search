@@ -55,7 +55,8 @@ internal static class FrameBench
         var token = timeout.Token;
         var prefs = app.Prefs;
         prefs.Welcomed = true;
-        prefs.ChooseTabPlacement(TabLayout.Sidebar, SidebarState.Full, right: false);
+        var icons = Environment.GetEnvironmentVariable("SEARCH_PERF_ICONS") == "1";
+        prefs.ChooseTabPlacement(TabLayout.Sidebar, icons ? SidebarState.Icons : SidebarState.Full, right: false);
         prefs.HideSidebarUntilHover = prefs.FoldToIcons = prefs.InstantMotion = false;
         prefs.SlidesColumn = true;
         var tabs = Enumerable.Range(1, 100).Select(n => new Tab { Title = $"Row {n}" }).ToList();
@@ -76,6 +77,26 @@ internal static class FrameBench
         }
         window.Opacity = 1;
         Mark("window");
+        if (Environment.GetEnvironmentVariable("SEARCH_PERF_PAGES") == "1")
+        {
+            using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            var server = SmokeTest.Serve(listener, token);
+            try
+            {
+                var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+                var report = await window.MeasureLoadedPages($"http://127.0.0.1:{port}", token);
+                await File.WriteAllTextAsync(Path.Combine(app.DataPath, "pages.json"),
+                    JsonSerializer.Serialize(new { marks = Marks, report }, new JsonSerializerOptions { WriteIndented = true }), token);
+            }
+            finally
+            {
+                timeout.Cancel();
+                try { await server; } catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            }
+            app.Shutdown();
+            return true;
+        }
         // Keep local media inside a dedicated read root, never the profile root.
         var fixtureFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, $"frames-{Guid.NewGuid():N}"));
         var fixture = Path.Combine(fixtureFolder.FullName, "index.html");
@@ -116,7 +137,7 @@ internal static class FrameBench
                 Mark("column");
                 report["scrollframes"] = await MeasurePageScroll(page, token);
                 Mark("scrolled");
-                report["tabs"] = await MeasureTabs(window, tabs[0], page.Tab, token);
+                report["tabs"] = await MeasureTabs(window, space, tabs[0], page.Tab, token);
                 await window.VerifyLongColumn(token);
                 window.ShowSettingsCategory("General");
                 await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle, token);
@@ -199,13 +220,15 @@ internal static class FrameBench
         }
     }
 
-    private static async Task<object> MeasureTabs(BrowserWindow window, Tab home, Tab loaded, CancellationToken token)
+    private static async Task<object> MeasureTabs(BrowserWindow window, Workspace space, Tab home, Tab loaded, CancellationToken token)
     {
         var switches = new List<double>();
         var quick = new List<double>();
         var steps = new List<double>();
         var opens = new List<double>();
         var opensFromPage = new List<double>();
+        var closes = new List<double>();
+        var opened = new List<Tab>();
         for (var index = 0; index < 12; index++)
         {
             var target = index % 2 == 0 ? home : loaded;
@@ -244,10 +267,18 @@ internal static class FrameBench
         {
             window.Select(loaded, focus: false);
             await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background, token);
-            opensFromPage.Add(await Measure(() => window.OpenTab()));
+            opensFromPage.Add(await Measure(() => opened.Add(window.OpenTab())));
             if (window.Active?.Url != Address.Blank) throw new InvalidOperationException("The new tab did not become active.");
         }
-        return new { switchMedianMs = Median(switches), ctrlTabMedianMs = Median(quick), revealMs = Math.Round(reveal, 1),
+        window.Select(loaded, focus: false);
+        await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background, token);
+        foreach (var closing in opened)
+        {
+            closes.Add(await Measure(() => window.ClosePreparedTab(closing)));
+            if (window.Active != loaded || space.Tabs.Contains(closing))
+                throw new InvalidOperationException("Closing a background tab changed the selection or kept its row.");
+        }
+        return new { closeMedianMs = Median(closes), switchMedianMs = Median(switches), ctrlTabMedianMs = Median(quick), revealMs = Math.Round(reveal, 1),
             stepMedianMs = Median(steps), newTabMedianMs = Median(opens), newTabFromPageMedianMs = Median(opensFromPage) };
 
         async Task<double> Measure(Action action)
@@ -340,6 +371,127 @@ internal sealed partial class WpfSettings
 
 internal sealed partial class BrowserWindow
 {
+    // SEARCH_PERF_PAGES=1 measures live renderer costs as well as native UI.
+    // Keep a different draft and scroll offset on each page through two passes.
+    internal async Task<object> MeasureLoadedPages(string origin, CancellationToken token)
+    {
+        var tabs = new List<TabPage>();
+        var loads = new List<double>();
+        var switches = new List<double>();
+        var home = Active!;
+        for (var n = 0; n < 10; n++)
+        {
+            var url = $"{origin}/page-{n}";
+            var start = Stopwatch.GetTimestamp();
+            var page = GetPage(OpenTab(url));
+            await page.StartAsync().WaitAsync(token);
+            while (page.Loading || page.Core?.Source != url || await page.Execute("document.readyState").WaitAsync(token) != "\"complete\"")
+                await Task.Delay(10, token);
+            loads.Add(Elapsed(start));
+            tabs.Add(page);
+            await page.Execute($$"""
+                (() => {
+                    document.title = "Article {{n}}";
+                    const input = document.createElement('textarea');
+                    document.body.prepend(input);
+                    input.value = 'draft-{{n}}';
+                    const article = document.querySelector('article');
+                    for (let i = 0; i < 80; i++) document.body.append(article.cloneNode(true));
+                    scrollTo(0, {{100 + n * 10}});
+                })()
+                """).WaitAsync(token);
+            await Task.Delay(140, token);
+        }
+        var loaded = await Snapshot();
+        // Measure the time from the page changing its title to the mounted
+        // sidebar button reflecting it. Include a layout pass in the timing.
+        var titles = new List<double>();
+        foreach (var page in tabs.Where(p => p.Tab != Active && shortcutRows.ContainsKey(p.Tab.Id)).Take(3))
+        {
+            var title = $"Changed article {titles.Count}";
+            var start = Stopwatch.GetTimestamp();
+            await page.Execute($"document.title = '{title}'").WaitAsync(token);
+            while (!shortcutRows.TryGetValue(page.Tab.Id, out var button) ||
+                System.Windows.Automation.AutomationProperties.GetName(button) != title)
+                await Task.Delay(1, token);
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded, token);
+            titles.Add(Elapsed(start));
+        }
+        if (titles.Count == 0) throw new InvalidOperationException("Missing visible background tab.");
+        await VisitAll(switches);
+        await VisitAll(switches);
+        var switched = await Snapshot();
+        // Advance the same idle sweep the window runs each minute. This is well
+        // before the default sleep deadline. Each page must still answer in place.
+        await CheckInactive(DateTimeOffset.UtcNow.AddMinutes(2), false, MemoryPressure.Normal);
+        var idle = await Snapshot();
+        var returns = new List<double>();
+        await VisitAll(returns);
+
+        var navigations = new List<double>();
+        var dispatch = new List<double>();
+        for (var n = 0; n < 6; n++)
+        {
+            var url = $"{origin}/address-{n}";
+            var start = Stopwatch.GetTimestamp();
+            Navigate(url, typed: true);
+            dispatch.Add(Elapsed(start));
+            var current = ActivePage ?? throw new InvalidOperationException("Lost the active WebView.");
+            while (current.Loading || current.Core?.Source != url ||
+                await current.Execute("location.href + ' ' + document.readyState").WaitAsync(token) != $"\"{url} complete\"")
+                await Task.Delay(5, token);
+            navigations.Add(Elapsed(start));
+            await Task.Delay(140, token);
+        }
+        Select(home, focus: false);
+        foreach (var page in tabs) CloseTab(page.Tab, single: true, remember: false);
+        tabs.Clear();
+        var closed = await Snapshot();
+        return new { loads, titles, switches, returns, navigations, dispatch, loaded, switched, idle, closed };
+
+        async Task VisitAll(List<double> timings)
+        {
+            for (var n = 0; n < tabs.Count; n++)
+            {
+                var page = tabs[n];
+                var start = Stopwatch.GetTimestamp();
+                Select(page.Tab, focus: false);
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded, token);
+                if (Active != page.Tab || await page.Execute(
+                    $"document.querySelector('textarea').value === 'draft-{n}' && Math.abs(scrollY - {100 + n * 10}) <= 1").WaitAsync(token) != "true")
+                    throw new InvalidOperationException($"Page {n} lost state after switching.");
+                timings.Add(Elapsed(start));
+                await Task.Delay(65, token);
+            }
+        }
+
+        static double Elapsed(long start) => Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2);
+
+        async Task<object> Snapshot()
+        {
+            await Task.Delay(1500, token);
+            using var host = Process.GetCurrentProcess();
+            // Committed bytes include paged-out memory. Report resident bytes
+            // separately by process kind, as shared pages can appear in several.
+            var privateBytes = new Dictionary<string, long> { ["Host"] = host.PrivateMemorySize64 };
+            var workingSet = new Dictionary<string, long> { ["Host"] = host.WorkingSet64 };
+            foreach (var info in app.Runtime.GetProcessInfos())
+            {
+                try
+                {
+                    using var child = Process.GetProcessById(info.ProcessId);
+                    var kind = info.Kind.ToString();
+                    privateBytes[kind] = privateBytes.GetValueOrDefault(kind) + child.PrivateMemorySize64;
+                    workingSet[kind] = workingSet.GetValueOrDefault(kind) + child.WorkingSet64;
+                }
+                catch (Exception error) when (error is InvalidOperationException or ArgumentException) { }
+            }
+            return new { privateBytes, workingSet,
+                elapsedMs = Math.Round((DateTime.UtcNow - host.StartTime.ToUniversalTime()).TotalMilliseconds),
+                hostCpuMs = host.TotalProcessorTime.TotalMilliseconds, allocatedMiB = GC.GetTotalAllocatedBytes() >> 20 };
+        }
+    }
+
     internal Task<object> MeasureSettingsSearch(CancellationToken token) => settings!.MeasureSearch(token);
 
     internal async Task VerifyLongColumn(CancellationToken token)

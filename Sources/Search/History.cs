@@ -118,7 +118,30 @@ public static partial class History
     {
         if (isPrivate) return [];
         var open = tabs.Select(tab => Identity(tab.Url)).ToHashSet(StringComparer.Ordinal);
-        return Everything(history).Take(8).Where(visit => !open.Contains(visit.Key)).Take(3);
+        return LatestEight(history).Where(visit => !open.Contains(visit.Key)).Take(3);
+    }
+
+    // Most libraries are newest first, but imports and clock changes can
+    // reorder them. Keep the same stable top eight as Everything, validating
+    // only URLs that can still qualify. Exclude open tabs after this cutoff.
+    private static List<Visit> LatestEight(IEnumerable<Visit> history)
+    {
+        const int limit = 8;
+        var recent = new List<Visit>(limit);
+        foreach (var visit in history)
+        {
+            if (recent.Count == limit && visit.At <= recent[^1].At) continue;
+            if (Kept(visit.Url) is not { } link || visit.Title.Length == 0 && link.AbsolutePath == "/") continue;
+            var index = 0;
+            while (index < recent.Count && recent[index].At >= visit.At) index++;
+            var same = 0;
+            while (same < recent.Count && recent[same].Key != visit.Key) same++;
+            if (same < index) continue; // An earlier entry won, including on a tie.
+            if (same < recent.Count) recent.RemoveAt(same);
+            else if (recent.Count == limit) recent.RemoveAt(limit - 1);
+            recent.Insert(index, visit);
+        }
+        return recent;
     }
 
     public static IEnumerable<Tab> TabOffers(string typed, IEnumerable<Tab> tabs, Tab? active)
@@ -187,6 +210,14 @@ public static partial class History
         }
     }
 
+    internal static bool MatchesSnapshot(Visit[] snapshot, List<Visit> visits)
+    {
+        if (visits.Count != snapshot.Length) return false;
+        for (var i = 0; i < snapshot.Length; i++)
+            if (!ReferenceEquals(snapshot[i], visits[i])) return false;
+        return true;
+    }
+
     // Reuse the text of each visit across keystrokes, dropping the whole index
     // when the profile's history changes. The ordering is stable on score ties.
     internal sealed class SearchIndex
@@ -245,13 +276,7 @@ public static partial class History
                         Encoding.UTF8.GetByteCount(host), null));
         }
 
-        internal bool Current(List<Visit> visits)
-        {
-            if (visits.Count != snapshot.Length) return false;
-            for (var i = 0; i < snapshot.Length; i++)
-                if (!ReferenceEquals(snapshot[i], visits[i])) return false;
-            return true;
-        }
+        internal bool Current(List<Visit> visits) => MatchesSnapshot(snapshot, visits);
 
         internal List<(string Label, string Url)> Find(string typed, int limit, DateTimeOffset now)
         {
@@ -265,20 +290,36 @@ public static partial class History
             {
                 if (page.Address.StartsWith(query, StringComparison.Ordinal)) Offer(page, 4);
                 else if (Fuzzy.StartsWord(query, page.Host)) Offer(page, 3);
-                else if (canSearchText && words.All(word => page.Findable.Contains(word, StringComparison.Ordinal)))
-                    Offer(page, words.All(word => Fuzzy.StartsWord(word, page.Findable)) ? 2 : 1);
+                else if (canSearchText)
+                {
+                    var fit = 2;
+                    foreach (var word in words)
+                    {
+                        if (!page.Findable.Contains(word, StringComparison.Ordinal)) { fit = 0; break; }
+                        if (fit == 2 && !Fuzzy.StartsWord(word, page.Findable)) fit = 1;
+                    }
+                    if (fit != 0) Offer(page, fit);
+                }
             }
             if (best.Count < limit && query.Length is >= 4 and <= 80)
+            {
+                var ascii = Ascii.IsValid(query);
                 foreach (var page in pages)
-                    if (Fuzzy.Match(words, page.Findable) == 0) Offer(page, 1);
+                    if (Fuzzy.MatchLowercase(words, page.Findable, ascii) == 0) Offer(page, 1);
+            }
             return best.Select(item => (item.Page.Label, item.Page.Url)).ToList();
 
             void Offer(Page page, int fit)
             {
                 var score = fit * (page.Popularity is { } weight ? Math.Log(2 + weight * fade) : Math.Log(1.5));
-                var index = best.FindIndex(other => score > other.Score ||
-                    score == other.Score && page.Length < other.Page.Length);
-                if (index < 0) index = best.Count;
+                // Avoid a capturing predicate for every matching history item.
+                var index = 0;
+                while (index < best.Count)
+                {
+                    var other = best[index];
+                    if (score > other.Score || score == other.Score && page.Length < other.Page.Length) break;
+                    index++;
+                }
                 if (index >= limit) return;
                 best.Insert(index, (page, score));
                 if (best.Count > limit) best.RemoveAt(limit);
@@ -351,8 +392,22 @@ public sealed partial class Library
         return searchIndex.Find(query, 3, now);
     }
 
+    // Keep at most one site's fifty suggestions per visit library. A new
+    // keyword or a history change must never reuse another site's terms.
+    private (string Template, Visit[] Visits, string[] Terms)? siteSuggestions;
+
+    internal IReadOnlyList<string> PastSearches(SearchSite site)
+    {
+        if (siteSuggestions is { } cached && site.Template == cached.Template &&
+            PlacesHistory.MatchesSnapshot(cached.Visits, History)) return cached.Terms;
+        var terms = SiteSearch.Past(site, History).ToArray();
+        siteSuggestions = (site.Template, History.ToArray(), terms);
+        return terms;
+    }
+
     private void PublishHistory()
     {
+        siteSuggestions = null;
         searchIndex = null;
         HistoryChanged?.Invoke();
     }

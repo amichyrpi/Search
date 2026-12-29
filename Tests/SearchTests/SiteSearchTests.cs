@@ -129,6 +129,25 @@ public sealed class SiteSearchTests
     }
 
     [Fact]
+    public void PastSearchesAreScopedToTheTemplateAndCurrentHistory()
+    {
+        var library = new Library();
+        var site = new SearchSite("Docs", "docs.example", "https://docs.example/search?q=%s");
+        var other = new SearchSite("Docs", "docs.example", "https://docs.example/read?q=%s");
+        library.History.Add(new Visit("Docs", site.Url("first")!.AbsoluteUri, DateTimeOffset.UtcNow));
+        var words = library.PastSearches(site);
+        Assert.Equal(["first"], words);
+        Assert.Same(words, library.PastSearches(site));
+        Assert.Empty(library.HistoryFor(Guid.NewGuid()).PastSearches(site));
+        library.History[0] = new Visit("Docs", site.Url("second")!.AbsoluteUri, DateTimeOffset.UtcNow);
+        Assert.Equal(["second"], library.PastSearches(site));
+        Assert.Empty(library.PastSearches(other));
+        Assert.Equal(["second"], library.PastSearches(site));
+        library.ForgetVisitsSince(null);
+        Assert.Empty(library.PastSearches(site));
+    }
+
+    [Fact]
     public void PastSearchesReadTheReleaseRedditGoogleAndSpotifyExamples()
     {
         var reddit = SiteSearch.Match("reddit", [])!;

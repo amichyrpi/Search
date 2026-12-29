@@ -9,7 +9,7 @@ internal sealed partial class BrowserWindow
         private readonly BrowserWindow owner;
         private readonly List<Tab[]> rows;
         private readonly List<double> steps;
-        private readonly double gap;
+        private readonly double gap, rowHeight;
         private readonly Func<Tab[], FrameworkElement> build;
         private readonly Dictionary<int, FrameworkElement> shown = [];
         private int active;
@@ -27,10 +27,10 @@ internal sealed partial class BrowserWindow
                 .Where(item => item.Tab == item.Row[0]).Select(item => item.Row).ToList();
             build = row => row.Length == 1 ? single(row[0]) : owner.MakeSplitRow(row, group, depth);
             var across = !owner.icons && owner.Prefs.SplitsInOneLine;
-            var height = owner.icons ? Metrics.iconTile : owner.SidebarRowHeight;
+            rowHeight = owner.icons ? Metrics.iconTile : owner.SidebarRowHeight;
             gap = owner.icons ? 4 : Metrics.tabGap;
             // A split has a one-pixel shell at both edges around the UniformGrid.
-            steps = rows.Select(row => (across ? 1 : row.Length) * height +
+            steps = rows.Select(row => (across ? 1 : row.Length) * rowHeight +
                 (row.Length > 1 ? Metrics.tabGap + 2 : gap)).ToList();
             active = rows.FindIndex(row => row.Contains(owner.Active));
             activeTop = steps.Take(active).Sum();
@@ -43,9 +43,12 @@ internal sealed partial class BrowserWindow
             else if (active >= 0) Realize([new(active, activeTop)]);
         }
 
-        // Dynamic titles (media, unread counters) should not destroy the
+        internal bool HasOtherWebPage(Tab except) =>
+            rows.Any(row => row[0] != except && row[0].Url != Address.Blank && !Address.IsInternal(row[0].Url));
+
+        // Navigation, favicons and dynamic titles should not destroy the
         // sidebar, scroll position, pinned controls or player subscriptions.
-        internal bool RefreshTitle(Tab tab)
+        internal bool RefreshRow(Tab tab)
         {
             var index = active >= 0 && rows[active][0] == tab ? active : rows.FindIndex(item => item[0] == tab);
             if (index < 0) return false;
@@ -79,7 +82,7 @@ internal sealed partial class BrowserWindow
             return true;
         }
 
-        internal bool Insert(List<Tab> tabs, Tab former, Tab added, ScrollViewer scroller)
+        internal bool Insert(List<Tab> tabs, Tab former, Tab added, ScrollViewer scroller, bool foreground)
         {
             if (groupRun || active < 0 || rows[active][0] != former) return false;
             // Pinned tabs live in their own controls, even when interleaved
@@ -96,9 +99,10 @@ internal sealed partial class BrowserWindow
                 else return false;
             }
             if (matched != rows.Count) return false;
-            if (insertion < 0) return former == added || Switch(former, added, scroller);
+            if (insertion < 0) return foreground && (former == added || Switch(former, added, scroller));
 
-            Remove(active);
+            owner.ClearHints();
+            if (foreground) Remove(active);
             foreach (var index in shown.Keys.Where(index => index >= insertion).OrderDescending().ToArray())
             {
                 var row = shown[index];
@@ -106,10 +110,54 @@ internal sealed partial class BrowserWindow
                 shown.Add(index + 1, row);
             }
             rows.Insert(insertion, [added]);
-            var step = owner.SidebarRowHeight + gap;
+            var step = rowHeight + gap;
             steps.Insert(insertion, step);
             Height += step;
-            active = insertion;
+            if (foreground) active = insertion;
+            else if (insertion <= active) active++;
+            activeTop = steps.Take(active).Sum();
+            previous = null;
+            Refresh(scroller);
+            return true;
+        }
+
+        internal bool RemoveTab(Tab closed, Tab next, ScrollViewer scroller)
+        {
+            if (groupRun || active < 0 || rows.Count < 2) return false;
+            var index = rows.FindIndex(row => row[0] == closed);
+            var selection = rows.FindIndex(row => row[0] == next);
+            if (index < 0 || selection < 0 || index == selection || index != active && active != selection)
+                return false;
+
+            // Closing the last page can create a replacement Home or expose
+            // another group. Only splice the exact one-row removal.
+            var matched = 0;
+            foreach (var tab in owner.browser.Space.Tabs)
+            {
+                if (tab.Pinned) continue;
+                if (matched == index) matched++;
+                if (matched >= rows.Count || rows[matched++][0] != tab) return false;
+            }
+            if (matched == index) matched++;
+            if (matched != rows.Count) return false;
+
+            owner.ClearHints();
+            if (index == active)
+            {
+                owner.RememberSidebarSelection();
+                Remove(selection);
+            }
+            Remove(index);
+            foreach (var key in shown.Keys.Where(key => key > index).Order().ToArray())
+            {
+                var row = shown[key];
+                shown.Remove(key);
+                shown.Add(key - 1, row);
+            }
+            Height -= steps[index];
+            rows.RemoveAt(index);
+            steps.RemoveAt(index);
+            active = selection > index ? selection - 1 : selection;
             activeTop = steps.Take(active).Sum();
             previous = null;
             Refresh(scroller);

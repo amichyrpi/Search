@@ -90,6 +90,7 @@ internal static partial class SmokeTest
             var field = Visible<Border>(launcher, "LauncherField");
             var editor = VisualChildren(field).OfType<TextBox>().Single();
             var placeholder = VisualChildren(field).OfType<TextBlock>().Single();
+            ((AddressFieldMenu.EditorMenu)editor.ContextMenu).Prepare();
             Check(Near(field.ActualHeight, 50) && Near(field.ActualWidth, launcher.ActualWidth - 64) &&
                 field.CornerRadius.TopLeft == 14 && editor.FontSize == 15.5 && placeholder.IsVisible &&
                 placeholder.Opacity == 1 && TextOptions.GetTextFormattingMode(editor) == TextFormattingMode.Display &&

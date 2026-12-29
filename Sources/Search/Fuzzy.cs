@@ -32,6 +32,39 @@ public static class Fuzzy
         return rank;
     }
 
+    // The address index stores lowercase words and text. ASCII has a
+    // one-to-one case mapping, so edit distances are identical without
+    // allocating uppercase copies of every page for every keystroke.
+    internal static int? MatchLowercase(string[] words, string text, bool asciiQuery)
+    {
+        if (!asciiQuery || !Ascii.IsValid(text)) return Match(words, text);
+        var rank = 1;
+        foreach (var word in words)
+        {
+            if (text.Contains(word, StringComparison.Ordinal)) continue;
+            if (word.Length < 4 || !PossibleStart(word, text) ||
+                !Search<char>(word, text, InWord, abbreviate: false)) return null;
+            rank = 0;
+        }
+        return rank;
+    }
+
+    // Search accepts an exact initial or a transposition of the first
+    // pair. Skip the word scan when neither can occur at a boundary.
+    private static bool PossibleStart(string word, ReadOnlySpan<char> text)
+    {
+        for (var start = 0; start < text.Length;)
+        {
+            var offset = text[start..].IndexOf(word[0]);
+            if (offset < 0) break;
+            var hit = start + offset;
+            if (hit == 0 || !InWord(text[hit - 1]) ||
+                text[hit - 1] == word[1] && (hit == 1 || !InWord(text[hit - 2]))) return true;
+            start = hit + 1;
+        }
+        return false;
+    }
+
     public static bool StartsWord(string word, string text)
     {
         if (word.Length == 0) return false;
@@ -70,7 +103,7 @@ public static class Fuzzy
         if (typed.Length == 0 || text.Length == 0 || !abbreviate && typed.Length < 4) return false;
         if (Ascii.IsValid(typed))
         {
-            if (!text.Contains(typed[..1], StringComparison.OrdinalIgnoreCase)) return false;
+            if (!text.Contains(typed[0], StringComparison.OrdinalIgnoreCase)) return false;
             return Search<char>(typed.ToUpperInvariant(), text.ToUpperInvariant(), InWord, abbreviate);
         }
         return Search<string>(Letters(typed), Letters(text), IsLetter, abbreviate);
@@ -82,7 +115,7 @@ public static class Fuzzy
         var allowed = typed.Length < 4 ? 0 : typed.Length < 8 ? 1 : 2;
         if (typed.IsEmpty || allowed == 0 && !abbreviate) return false;
         var width = typed.Length + allowed + 1;
-        int[]? storage = null;
+        Span<int> storage = width <= 96 ? stackalloc int[width * 3] : default;
         for (var position = 0; position < text.Length;)
         {
             if (!inWord(text[position])) { position++; continue; }
@@ -92,7 +125,7 @@ public static class Fuzzy
             if (abbreviate && Abbreviation(typed, word)) return true;
             if (allowed == 0 || word.Length < typed.Length - allowed ||
                 !word[0].Equals(typed[0]) && !(word[0].Equals(typed[1]) && word[1].Equals(typed[0]))) continue;
-            storage ??= new int[checked(width * 3)];
+            if (storage.IsEmpty) storage = new int[checked(width * 3)];
             if (WithinDistance(typed, word[..Math.Min(width - 1, word.Length)], allowed, storage)) return true;
         }
         return false;

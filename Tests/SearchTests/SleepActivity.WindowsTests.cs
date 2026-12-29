@@ -1,4 +1,5 @@
 using System.Windows.Automation;
+using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
@@ -58,8 +59,9 @@ internal static partial class SmokeTest
             tab.LastUsed = old;
             tab.LeftScreen = null;
             await window.CheckInactive(DateTimeOffset.UtcNow, false, MemoryPressure.Critical);
-            Check(space.Tabs.Contains(tab) && page.Core?.IsSuspended == false,
-                "A silent call protects a background tab from both critical-pressure sleep and auto-close.");
+            Check(space.Tabs.Contains(tab) && page.Core is
+                { IsSuspended: false, MemoryUsageTargetLevel: CoreWebView2MemoryUsageTargetLevel.Normal },
+                "A silent child-frame call protects a background tab from reduced memory, sleep and auto-close.");
 
             var active = page.SleepState;
             await page.Execute("""

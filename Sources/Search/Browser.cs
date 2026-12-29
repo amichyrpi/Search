@@ -16,7 +16,7 @@ internal sealed partial class BrowserWindow : Window
     private readonly Grid root = new();
     private readonly WindowCorners windowCorners;
     private readonly Grid startingPages = new() { Visibility = Visibility.Hidden, IsHitTestVisible = false };
-    private readonly Grid chrome = new();
+    private readonly Grid chrome = new WindowLayer("Browser");
     private readonly DockPanel sidebar = new() { LastChildFill = true };
     private readonly Grid scene = new();
     private readonly DockPanel page = new();
@@ -26,7 +26,14 @@ internal sealed partial class BrowserWindow : Window
     private readonly Grid accessory = new();
     private readonly CardEdge stageCard = new();
     private readonly DockPanel cardBody = new();
-    private readonly Grid overlay = new();
+    private readonly Grid overlay = new WindowLayer("Search commands");
+
+    private sealed class WindowLayer : Grid
+    {
+        internal WindowLayer(string name) => AutomationProperties.SetName(this, name);
+        protected override AutomationPeer OnCreateAutomationPeer() => new PanelGroupPeer(this);
+    }
+
     private readonly Grid downloadEdge = new()
     {
         HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
@@ -40,7 +47,9 @@ internal sealed partial class BrowserWindow : Window
     private readonly DispatcherTimer behindTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer backgroundChromeTimer = new(DispatcherPriority.Background)
         { Interval = TimeSpan.FromMilliseconds(500) };
-    private Tab? backgroundTitle;
+    private readonly HashSet<Tab> backgroundRows = [];
+    private long backgroundDue, backgroundRefreshAfter;
+    private readonly HashSet<Guid> refreshedRows = [];
     private readonly List<Border> paneBorders = [];
     private readonly ConditionalWeakTable<Tab, WpfSettings> settingsViews = new();
     private WpfSettings? settings => Active is { } tab && Address.InternalRoot(tab.Url) == Address.Settings && settingsViews.TryGetValue(tab, out var view)
@@ -93,7 +102,30 @@ internal sealed partial class BrowserWindow : Window
         windowCorners = new WindowCorners(this, 6);
         FontFamily = Design.SmallText;
         Content = root;
-        SourceInitialized += (_, _) => { WatchGlass(); FrameRateWindows.Watch(this); };
+        SourceInitialized += (_, _) =>
+        {
+            // CenterScreen can choose a narrower monitor than the primary
+            // work area. Fit it before the first layout, leaving explicit
+            // placements (restored windows, popups and Little) alone.
+            if (WindowStartupLocation == WindowStartupLocation.CenterScreen && WindowState == WindowState.Normal)
+            {
+                var screen = OpenerWorkArea();
+                if (Width > screen.Width)
+                {
+                    MinWidth = Math.Min(MinWidth, screen.Width);
+                    Width = screen.Width;
+                    Left = screen.Left;
+                }
+                if (Height > screen.Height)
+                {
+                    MinHeight = Math.Min(MinHeight, screen.Height);
+                    Height = screen.Height;
+                    Top = screen.Top;
+                }
+            }
+            WatchGlass();
+            FrameRateWindows.Watch(this);
+        };
         Design.Use(root, Panel.BackgroundProperty, "Frame");
         Design.Use(this, BackgroundProperty, "Frame");
         Design.Use(this, ForegroundProperty, "Ink");
@@ -160,12 +192,7 @@ internal sealed partial class BrowserWindow : Window
         SetupSleep();
         SetupFloatingVideo();
         sleepTimer.Tick += async (_, _) => await SleepOldTabs();
-        backgroundChromeTimer.Tick += (_, _) =>
-        {
-            backgroundChromeTimer.Stop();
-            QueuePageChrome(backgroundTitle);
-            backgroundTitle = null;
-        };
+        backgroundChromeTimer.Tick += (_, _) => FlushBackgroundRows();
         previewWarmup.Tick += (_, _) =>
         {
             previewWarmup.Stop();
@@ -340,6 +367,7 @@ internal sealed partial class BrowserWindow : Window
         HideHoverCards();
         addressLookup?.Cancel();
         SystemParameters.StaticPropertyChanged -= OnContrastChanged;
+        settlePages.Stop();
         sleepTimer.Stop();
         feedTimer.Stop();
         feedRequests.Cancel();
@@ -439,8 +467,9 @@ internal sealed partial class BrowserWindow : Window
         isPrivate |= PrivateWindow || focus && Prefs.NewTabsPrivate;
         var carry = focus && isPrivate && previous is { Url: not Address.Blank } ? WordsToCarry() ?? "" : "";
         if (foreground) DismissOverlay();
-        var reuseColumn = foreground && !isPrivate && url == Address.Blank &&
-            previous is { Private: false } && CanInsertBlankRow(previous);
+        var reuseColumn = foreground && !isPrivate && previous is { Private: false } &&
+            (url == Address.Blank || Uri.TryCreate(url, UriKind.Absolute, out var webUrl) && webUrl.Scheme is "http" or "https") &&
+            CanInsertColumnRow(previous, url == Address.Blank);
         if (isPrivate && !PrivateWindow && Prefs.PrivateTabsInSeparateWindow)
             return app.OpenPrivateWindow(CurrentProfile, url, focus, carry, privateStoreId: privateStoreId).Active!;
         var tab = focus && foreground ? browser.LaunchTab(url, isPrivate) : browser.Open(url, isPrivate, foreground);
@@ -500,10 +529,14 @@ internal sealed partial class BrowserWindow : Window
         if (LittlePreview && !source.Private)
             return app.OpenLittle(Address.WithoutCredentials(address).AbsoluteUri, CurrentProfile, ChosenLinkSpace).Active!;
         var tab = browser.OpenLink(source, address, controlClick, foreground);
-        if (foreground) Draw();
+        // OpenLink can turn the source and child into a group. Only splice a
+        // single loose link into an otherwise unchanged run.
+        var reuse = address.Scheme is "http" or "https" && !source.Private &&
+            source.GroupId == null && tab.GroupId == null && CanInsertColumnRow(source, blank: false);
+        if (foreground) Draw(reuse ? source : null);
         else
         {
-            DrawChrome();
+            if (!reuse || Active != source || !InsertColumnRow(source, tab)) DrawChrome();
             OpenedInBackground(tab);
         }
         app.Dirty();
@@ -692,13 +725,16 @@ internal sealed partial class BrowserWindow : Window
         if (Active is { } current && NavigateMarkdown(current, target)) return;
         DismissOverlay();
         var tab = Active ?? browser.Open();
-        TakeLiveTwin(tab);
+        // Check Home visibility and pin separators before changing the URL.
+        var acquired = TakeLiveTwin(tab);
+        var reuse = !acquired && target.Scheme is "http" or "https" &&
+            !tab.Private && !tab.IsPin && tab.GroupId == null && CanInsertColumnRow(tab, blank: false);
         if (guess != null) MarkHTTPSGuess(tab, guess);
         tab.Draft = "";
         tab.Url = Address.ForCopy(target);
         tab.Title = MarkdownFileName(tab.Url);
         SetTypedAddress(tab, tab.Url, typed);
-        Draw();
+        Draw(switchFrom: reuse ? tab : null);
         if (ActivePage is { } engine) engine.Navigate(Address.WithoutCredentials(target), typed);
         app.Dirty();
     }
@@ -726,34 +762,87 @@ internal sealed partial class BrowserWindow : Window
         return true;
     }
 
+    private void QueueBackgroundRow(Tab tab)
+    {
+        backgroundRows.Add(tab);
+        var visibleRow = CanRefreshColumn && !Prefs.Toolbar && websitePanel == null &&
+            looseTabRun is { IsLoaded: true } && shortcutRows.ContainsKey(tab.Id) && !tab.IsPin && tab.GroupId == null;
+        // A visible row should not wait behind an offscreen update. Coalesce
+        // repeat changes to the same page within the current 100 ms batch.
+        var now = Environment.TickCount64;
+        var due = !visibleRow ? now + 500 : now < backgroundRefreshAfter && refreshedRows.Contains(tab.Id)
+            ? backgroundRefreshAfter : now + 1;
+        if (backgroundChromeTimer.IsEnabled && backgroundDue <= due) return;
+        backgroundDue = due;
+        backgroundChromeTimer.Interval = TimeSpan.FromMilliseconds(due - now);
+        backgroundChromeTimer.Start();
+    }
+
+    private void FlushBackgroundRows()
+    {
+        backgroundChromeTimer.Stop();
+        var rows = backgroundRows.ToArray();
+        backgroundRows.Clear();
+        if (closed || EditingChrome || rows.Length == 0) return;
+        if (!StableColumn || Prefs.Toolbar || websitePanel != null || looseTabRun is not { IsLoaded: true } run)
+        {
+            DrawChrome();
+            return;
+        }
+        var now = Environment.TickCount64;
+        if (now >= backgroundRefreshAfter)
+        {
+            refreshedRows.Clear();
+            backgroundRefreshAfter = now + 100;
+        }
+        foreach (var row in rows)
+        {
+            if (row == Active || !run.RefreshRow(row))
+            {
+                DrawChrome();
+                return;
+            }
+            refreshedRows.Add(row.Id);
+        }
+        RefreshPlayers();
+        RestoreHints();
+    }
+
     private bool chromeRefreshPending;
-    private Tab? pendingTitle;
+    private Tab? pendingRow;
+    private bool pendingTitleOnly;
 
     // WebView2 can report history, title, loading and icon changes in a single
     // turn. Rebuild once and leave an editor opened since the event intact.
-    private void QueuePageChrome(Tab? titleOnly = null)
+    private void QueuePageChrome(Tab? changed = null, bool titleOnly = false)
     {
         if (chromeRefreshPending)
         {
-            // A navigation, icon or history change supersedes a title update.
-            if (pendingTitle != titleOnly) pendingTitle = null;
+            // Changes to different rows still need a full refresh.
+            if (pendingRow != changed) pendingRow = null;
+            pendingTitleOnly &= titleOnly;
             return;
         }
         if (EditingChrome) return;
-        pendingTitle = titleOnly;
+        pendingRow = changed;
+        pendingTitleOnly = titleOnly;
         chromeRefreshPending = true;
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             if (!chromeRefreshPending) return;
             chromeRefreshPending = false;
-            var title = pendingTitle;
-            pendingTitle = null;
+            var row = pendingRow;
+            var title = pendingTitleOnly;
+            pendingRow = null;
             if (closed || EditingChrome) return;
-            if (title != null && StableColumn && !Prefs.Toolbar &&
-                looseTabRun is { IsLoaded: true } run && run.RefreshTitle(title))
+            if (row != null && StableColumn && !Prefs.Toolbar && (title || websitePanel == null &&
+                row is { Private: false, Url: not Address.Blank } && !Address.IsInternal(row.Url) &&
+                web.GetValueOrDefault(row.Id) is { IsDisposed: false, WebInspectorOpen: false }) &&
+                looseTabRun is { IsLoaded: true } run && run.RefreshRow(row))
             {
+                if (!title && row == Active) RefreshColumnPage();
+                else RefreshPlayers();
                 RestoreHints();
-                RefreshPlayers();
                 return;
             }
             DrawChrome();
@@ -789,16 +878,11 @@ internal sealed partial class BrowserWindow : Window
         {
             if (target.Tab == Active || browser.Space.Panes.Contains(target.Tab.Id))
             {
-                QueuePageChrome(titleOnly ? target.Tab : null);
+                QueuePageChrome(target.Tab, titleOnly);
                 UpdateTitle();
                 if (!target.Loading) ScheduleSwitcherPreview();
             }
-            else if (!backgroundChromeTimer.IsEnabled)
-            {
-                backgroundTitle = titleOnly ? target.Tab : null;
-                backgroundChromeTimer.Start();
-            }
-            else if (!titleOnly || backgroundTitle != target.Tab) backgroundTitle = null;
+            else QueueBackgroundRow(target.Tab);
             if (pendingSiteInformation == target.Tab) PresentSiteInformation(target);
         }
         if (firstTitle || (!titleOnly && space == browser.Space)) app.Dirty();
@@ -871,13 +955,15 @@ internal sealed partial class BrowserWindow : Window
         }
         else if (deletePin && tab.Pinned) browser.DeletePin(tab);
         else browser.CloseOne(tab, remember, goingBack);
+        var removeRow = !keepPin && !deletePin && !Address.IsInternal(tab.Url) &&
+            web.GetValueOrDefault(tab.Id)?.WebInspectorOpen != true;
         foreach (var item in candidates) ReleasePage(item);
         if (Active is null)
         {
             if (PrivateWindow || Transient || !browser.KeepsEmptyTab && tab.Url == Address.Blank) { CloseRequested(); return; }
             browser.Open();
         }
-        Draw();
+        Draw(removed: removeRow ? tab : null);
         if (findTerm is not null) _ = FindText();
         app.Dirty();
     }
@@ -980,7 +1066,7 @@ internal sealed partial class BrowserWindow : Window
         }
     }
 
-    private void Draw(Tab? insertBlankAfter = null, Tab? switchFrom = null)
+    private void Draw(Tab? insertAfter = null, Tab? switchFrom = null, Tab? removed = null)
     {
         if (closed || Welcoming) return;
         browser.LeaveHiddenPin();
@@ -996,11 +1082,17 @@ internal sealed partial class BrowserWindow : Window
         foreach (var pane in paneBorders)
             if (pane.Tag is Guid previous && !panes.Contains(previous) && web.TryGetValue(previous, out var leaving))
                 RememberSwitcherDeparture(previous, SwitcherPreview(leaving.Tab));
-        var reused = insertBlankAfter != null && InsertBlankRow(insertBlankAfter) ||
-            switchFrom != null && SwitchColumnRow(switchFrom);
+        var reused = insertAfter != null && InsertColumnRow(insertAfter) ||
+            switchFrom != null && SwitchColumnRow(switchFrom) ||
+            removed != null && RemoveColumnRow(removed);
         if (!reused) DrawChrome();
-        RenderPanes(reused);
-        ScheduleSwitcherPreview();
+        // Removing a background row leaves the displayed pane intact. In
+        // particular, avoid detaching and reattaching a local file or editor.
+        if (!reused || removed == null || !Equals(paneBorders[0].Tag, Active?.Id))
+        {
+            RenderPanes(reused);
+            ScheduleSwitcherPreview();
+        }
         UpdateTitle();
         RefreshSpaceAnnouncement();
     }

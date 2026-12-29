@@ -132,14 +132,18 @@ public static partial class SiteSearch
         return !exact && counts[busiest.Host] >= 10 && counts[busiest.Host] >= 3L * counts[first.Host] ? busiest : first;
     }
 
-    public static string? Words(Uri page, string template)
+    private const string SearchMarker = "SEARCHWORDS";
+
+    public static string? Words(Uri page, string template) =>
+        SearchEngine.Expand(template, SearchMarker) is { } link ? Words(page, link) : null;
+
+    private static string? Words(Uri page, Uri link)
     {
-        const string mark = "SEARCHWORDS";
-        if (page.Scheme is not ("http" or "https") || SearchEngine.Expand(template, mark) is not { } link ||
-            Bare(link.IdnHost) != Bare(page.IdnHost) || (link.IsDefaultPort ? 0 : link.Port) != (page.IsDefaultPort ? 0 : page.Port))
+        if (page.Scheme is not ("http" or "https") || Bare(link.IdnHost) != Bare(page.IdnHost) ||
+            (link.IsDefaultPort ? 0 : link.Port) != (page.IsDefaultPort ? 0 : page.Port))
             return null;
         string? result;
-        var key = Query(link).FirstOrDefault(pair => pair.Value == mark).Key;
+        var key = Query(link).FirstOrDefault(pair => pair.Value == SearchMarker).Key;
         if (key != null)
         {
             if (link.AbsolutePath != page.AbsolutePath && link.AbsolutePath + "/" != page.AbsolutePath &&
@@ -148,8 +152,8 @@ public static partial class SiteSearch
         }
         else
         {
-            if (!link.AbsolutePath.EndsWith(mark, StringComparison.Ordinal)) return null;
-            var path = link.AbsolutePath[..^mark.Length];
+            if (!link.AbsolutePath.EndsWith(SearchMarker, StringComparison.Ordinal)) return null;
+            var path = link.AbsolutePath[..^SearchMarker.Length];
             if (!page.AbsolutePath.StartsWith(path, StringComparison.Ordinal)) return null;
             var encoded = page.AbsolutePath[path.Length..];
             if (encoded.Contains('/')) return null;
@@ -169,7 +173,10 @@ public static partial class SiteSearch
         }
     }
 
-    public static IEnumerable<string> Past(SearchSite site, IEnumerable<Visit> history, int limit = 50) =>
-        history.OrderByDescending(visit => visit.At).Select(visit => Uri.TryCreate(visit.Url, UriKind.Absolute, out var page)
-            ? Words(page, site.Template) : null).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(limit);
+    public static IEnumerable<string> Past(SearchSite site, IEnumerable<Visit> history, int limit = 50)
+    {
+        if (limit <= 0 || SearchEngine.Expand(site.Template, SearchMarker) is not { } link) return [];
+        return history.OrderByDescending(visit => visit.At).Select(visit => Uri.TryCreate(visit.Url, UriKind.Absolute, out var page)
+            ? Words(page, link) : null).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(limit);
+    }
 }
