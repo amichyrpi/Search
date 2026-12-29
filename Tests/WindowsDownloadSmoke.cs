@@ -294,10 +294,10 @@ internal static partial class SmokeTest
         catch (OperationCanceledException error) { throw new InvalidOperationException(failure, error); }
     }
 
-    private static Task Idle(BrowserWindow window, CancellationToken token) =>
+    private static Task Idle(Window window, CancellationToken token) =>
         window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle, token).Task;
 
-    private static void Invoke(BrowserWindow window, string name)
+    private static void Invoke(Window window, string name)
     {
         var shown = VisualChildren(window).OfType<Button>().Where(button => button.IsVisible).ToArray();
         var target = shown.SingleOrDefault(button => AutomationProperties.GetName(button) == name)

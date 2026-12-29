@@ -116,6 +116,16 @@ internal static partial class SmokeTest
             Check(volume.IsEnabled && volume.Maximum == 1, "The expanded row exposes the video's volume slider.");
             volume.Value = .25;
             await WaitForDocumentCheck(page, "testMovie.volume === .25", "The sidebar changes the actual video volume.", token);
+            volume.Value = 0;
+            await WaitForDocumentCheck(page, "testMovie.volume === 0", "The sidebar can silence the video.", token);
+            tab.PlayingAudio = false;
+            await Idle(window, token);
+            Check(volume.IsVisible && volume.IsEnabled && (await page.ReadPlaybackPosition())?.Volume == 0,
+                "The silent video still has its original working sidebar volume control.");
+            volume.Value = .25;
+            await WaitForDocumentCheck(page, "testMovie.volume === .25 && !testMovie.muted",
+                "The same slider restores volume without selecting the tab.", token);
+            tab.PlayingAudio = true;
             scrubber.Value = 12;
             await WaitForDocumentCheck(page, "testMovie.currentTime >= 11.9 && testMovie.currentTime < 16",
                 "The sidebar slider seeks the actual video.", token);

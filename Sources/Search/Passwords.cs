@@ -83,7 +83,7 @@ internal sealed partial class TabPage
             passwordFillContexts.Clear();
         try
         {
-            await core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
+            await EnableRuntimeEvents(core);
             if (disposed) return;
             await core.CallDevToolsProtocolMethodAsync("Page.addScriptToEvaluateOnNewDocument",
                 JsonSerializer.Serialize(new { worldName = PasswordFillWorld, source = PasswordFillFields }));

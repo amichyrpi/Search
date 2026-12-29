@@ -152,26 +152,13 @@ internal sealed partial class TabPage
         Tab.Suspended = false;
         var drafts = PageDrafts.Script.Replace("window.webkit.messageHandlers.officeDrafts.postMessage(true);", "void 0;",
             StringComparison.Ordinal);
-        core.WebMessageReceived += SleepActivityChanged;
         core.ContentLoading += (_, _) => ResetCapture();
-        core.FrameCreated += WatchSleepFrame;
         // The native event is an immediate invalidation when a picker opens.
         // The probe tracks the resulting request and stream through their end.
         try { core.ScreenCaptureStarting += (_, _) => sleepRevision++; }
         catch (Exception error) when (IsSleepRuntimeError(error)) { }
         await core.AddScriptToExecuteOnDocumentCreatedAsync(drafts + "\n" + SleepProbeScript(sleepProbe) +
             "\n" + TabUndoScript(sleepProbe));
-    }
-
-    private void WatchSleepFrame(object? sender, CoreWebView2FrameCreatedEventArgs args)
-    {
-        var frame = args.Frame;
-        sleepRevision++;
-        frame.ContentLoading += (_, _) => ResetCapture(frame);
-        frame.Destroyed += (_, _) => ResetCapture(frame);
-        frame.WebMessageReceived += SleepActivityChanged;
-        try { frame.FrameCreated += WatchSleepFrame; }
-        catch (Exception error) when (error is COMException or InvalidOperationException or NotImplementedException) { }
     }
 
     // A child frame ending its stream must not clear a sibling's indicator.
@@ -191,11 +178,8 @@ internal sealed partial class TabPage
         Tab.Capture = devices;
     }
 
-    private void SleepActivityChanged(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
+    private void SleepActivityChanged(CoreWebView2Frame? frame, string message)
     {
-        if (disposed) return;
-        var message = args.WebMessageAsJson;
-        if (message.Length < 2 || message[0] != '"' || !message.AsSpan(1).StartsWith(sleepProbe, StringComparison.Ordinal)) return;
         if (message == $"\"{sleepProbe}:close-undo\"" || message == $"\"{sleepProbe}:close-undo-cancel\"")
         {
             owner.CloseUndoFromPage(this, message == $"\"{sleepProbe}:close-undo\"");
@@ -206,7 +190,7 @@ internal sealed partial class TabPage
         if (suffix.Length == prefix.Length + 2 && suffix.StartsWith(prefix, StringComparison.Ordinal) &&
             suffix[^2] is >= '0' and <= '7' && suffix[^1] == '"')
         {
-            object source = sender is CoreWebView2Frame frame ? frame : this;
+            object source = frame is null ? this : frame;
             var devices = (CaptureDevices)(suffix[^2] - '0');
             if (devices == CaptureDevices.None) captureSources.Remove(source);
             else captureSources[source] = devices;

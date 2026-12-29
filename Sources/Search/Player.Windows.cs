@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -83,25 +84,64 @@ internal sealed partial class TabPage
     {
         internal readonly Func<string, Task<string>> Run = Execute;
         internal MediaSnapshot? Snapshot;
+        internal int? CoverRequest;
+        internal BitmapSource? Cover;
         internal int Revision;
         internal int Started;
         internal bool Held;
+        internal bool SilencedHere;
         internal bool LoadedBlank;
 
         internal bool Reset()
         {
-            var changed = Snapshot != null || Held;
+            var changed = Snapshot != null || Held || SilencedHere;
             Revision++;
             Snapshot = null;
+            CoverRequest = null;
+            Cover = null;
             Held = false;
+            SilencedHere = false;
             Started = 0;
             return changed;
         }
     }
 
     private sealed record MediaSnapshot(string DocumentId, bool Playing, bool Ready, string Title, string Artist,
-        bool Previous, bool Next);
-    internal readonly record struct PlayerTrack(string Title, string Artist, bool Previous, bool Next);
+        bool Previous, bool Next, bool Video, string Artwork);
+    internal readonly record struct PlayerTrack(string Title, string Artist, bool Previous, bool Next, string Artwork = "");
+    private int coverSequence;
+
+    internal bool IsSpotifyWeb => IsSpotifyOrigin(Tab.Url);
+
+    private static bool IsSpotifyOrigin(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        uri is { Scheme: "https", Host: "open.spotify.com", IsDefaultPort: true };
+
+    internal BitmapSource? SpotifyWebCover()
+    {
+        if (mainMedia is not { Snapshot.Artwork.Length: > 0 } media || CurrentPlayer() != media) return null;
+        if (media.CoverRequest == null)
+        {
+            media.CoverRequest = ++coverSequence;
+            _ = RunMediaScript(media.Run, PlayerCommand("cover", media, value: coverSequence));
+        }
+        return media.Cover;
+    }
+
+    private void ReadCover(MediaDocument media, string source, ReadOnlySpan<char> payload)
+    {
+        if (media != mainMedia || media.CoverRequest == null || media.Cover != null ||
+            !IsSpotifyOrigin(source) || !IsSpotifyWeb) return;
+        var separator = payload.IndexOf(':');
+        if (separator <= 0 || !int.TryParse(payload[..separator], out var request) || request != media.CoverRequest) return;
+        const int side = 36;
+        var pixels = new byte[side * side * 4];
+        if (!Convert.TryFromBase64Chars(payload[(separator + 1)..], pixels, out var written) || written != pixels.Length) return;
+        for (var i = 0; i < pixels.Length; i += 4) (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
+        media.Cover = BitmapSource.Create(side, side, 96, 96, PixelFormats.Bgra32, null, pixels, side * 4);
+        media.Cover.Freeze();
+        owner.RefreshPlayers();
+    }
 
     private static readonly Lazy<string> PlayerScript = new(() =>
     {
@@ -128,7 +168,7 @@ internal sealed partial class TabPage
     private async Task InstallPlayer(CoreWebView2 core)
     {
         var main = mainMedia = new(core.ExecuteScriptAsync);
-        core.WebMessageReceived += (_, args) => ReadPlayer(main, args);
+        core.WebMessageReceived += (_, args) => ReceiveMessage(main, null, args);
         core.FrameCreated += MediaFrameCreated;
         await core.AddScriptToExecuteOnDocumentCreatedAsync(
             PlayerScript.Value.Replace("__SEARCH_PLAYER_KEY__", playerChannel, StringComparison.Ordinal));
@@ -152,13 +192,19 @@ internal sealed partial class TabPage
             frame.NavigationCompleted += (_, navigation) =>
                 media.LoadedBlank = navigation.IsSuccess && navigation.NavigationId == blankNavigation;
         }
-        frame.ContentLoading += (_, _) => ClearMediaDocument(media);
-        frame.Destroyed += (_, _) =>
+        // Frame event args can return distinct managed wrappers. Use the same
+        // identity for the capture messages, navigation reset and teardown.
+        if (!IsPeek) sleepRevision++;
+        frame.ContentLoading += (_, _) =>
         {
-            mediaFrames.Remove(frame);
+            if (!IsPeek) ResetCapture(frame);
             ClearMediaDocument(media);
         };
-        frame.WebMessageReceived += (_, message) => ReadPlayer(media, message);
+        frame.Destroyed += (_, _) =>
+        {
+            RemoveMediaFrame(frame);
+        };
+        frame.WebMessageReceived += (_, message) => ReceiveMessage(media, frame, message);
         try { frame.FrameCreated += MediaFrameCreated; }
         catch (Exception error) when (error is COMException or InvalidOperationException or NotImplementedException) { }
     }
@@ -167,30 +213,44 @@ internal sealed partial class TabPage
     private void PruneMediaFrames()
     {
         foreach (var frame in mediaFrames.Keys.Where(frame => frame.IsDestroyed() != 0).ToArray())
-            if (mediaFrames.Remove(frame, out var media)) ClearMediaDocument(media);
+            RemoveMediaFrame(frame);
+    }
+
+    private void RemoveMediaFrame(CoreWebView2Frame frame)
+    {
+        if (!mediaFrames.Remove(frame, out var media)) return;
+        if (!IsPeek) ResetCapture(frame);
+        ClearMediaDocument(media);
     }
 
     private void ClearMediaDocument(MediaDocument document)
     {
-        if (!document.Reset() || disposed || IsPeek) return;
+        var silenced = document.SilencedHere;
+        if (!document.Reset() || disposed) return;
+        RefreshVideoPacing();
+        if (IsPeek) return;
         if (pausedBeforeCommand == null && owner.Players.IsPaused(Tab.Id) && !MediaDocuments().Any(media => media.Held))
         {
             owner.Players.PutAway(Tab.Id);
-            owner.Players.Heard(Tab.Id, noisy);
+            owner.Players.Heard(Tab.Id, KeepPlayer);
         }
+        else if (silenced && !KeepPlayer) owner.Players.Heard(Tab.Id, false);
         owner.RefreshPlayers();
     }
 
-    private void ReadPlayer(MediaDocument media, CoreWebView2WebMessageReceivedEventArgs args)
+    private void ReadPlayer(MediaDocument media, CoreWebView2WebMessageReceivedEventArgs args, string message)
     {
-        if (disposed) return;
-        var message = args.WebMessageAsJson;
-        if (message.Length > 8192 || message.Length < playerChannel.Length + 3 || message[0] != '"' ||
-            message[playerChannel.Length + 1] != ':' || !message.AsSpan(1).StartsWith(playerChannel, StringComparison.Ordinal)) return;
+        if (message.Length > 8192 || message.Length < playerChannel.Length + 3 ||
+            message[playerChannel.Length + 1] != ':') return;
         try
         {
             var payload = JsonSerializer.Deserialize<string>(message);
             if (payload == null) return;
+            if (payload.AsSpan(playerChannel.Length + 1).StartsWith("cover:", StringComparison.Ordinal))
+            {
+                ReadCover(media, args.Source, payload.AsSpan(playerChannel.Length + 7));
+                return;
+            }
             if (payload.AsSpan(playerChannel.Length + 1).SequenceEqual("ambient"))
             {
                 if (media == mainMedia && Core is { } core && Uri.TryCreate(args.Source, UriKind.Absolute, out var address) &&
@@ -206,13 +266,26 @@ internal sealed partial class TabPage
             var data = json.RootElement;
             if (data.ValueKind != JsonValueKind.Object || Text("documentId") is not { Length: > 0 } id) return;
             var snapshot = new MediaSnapshot(id, Flag("playing"), Flag("ready"), Text("title"), Text("artist"),
-                Flag("previous"), Flag("next"));
+                Flag("previous"), Flag("next"), Flag("video"),
+                media == mainMedia && data.TryGetProperty("artwork", out _) && IsSpotifyOrigin(args.Source) ? Text("artwork") : "");
             if (media.Snapshot == snapshot) return;
-            var visible = !IsPeek && (noisy || owner.Players.IsPaused(Tab.Id));
+            var visible = !IsPeek && (KeepPlayer || owner.Players.IsPaused(Tab.Id));
             var before = visible ? CurrentPlayerTrack : default;
             if (snapshot.Playing && media.Snapshot?.Playing != true) media.Started = ++mediaOrder;
+            var videoChanged = (media.Snapshot?.Video == true) != snapshot.Video;
+            if (media.Snapshot?.Artwork != snapshot.Artwork || media.Snapshot?.DocumentId != snapshot.DocumentId)
+            {
+                media.CoverRequest = null;
+                media.Cover = null;
+            }
             media.Snapshot = snapshot;
-            if (visible && before != CurrentPlayerTrack)
+            if (media.SilencedHere && !snapshot.Playing && !media.Held && pausedBeforeCommand == null)
+            {
+                media.SilencedHere = false;
+                if (!KeepPlayer) owner.Players.Heard(Tab.Id, false);
+            }
+            if (videoChanged) RefreshVideoPacing();
+            if (visible && (before != CurrentPlayerTrack || !KeepPlayer))
                 owner.RefreshPlayers();
 
             bool Flag(string key) => data.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.True;
@@ -222,14 +295,27 @@ internal sealed partial class TabPage
         catch (JsonException) { }
     }
 
+    private bool videoPacing;
+    private void RefreshVideoPacing()
+    {
+        var playing = MediaDocuments().Any(media => media.Snapshot?.Video == true);
+        if (videoPacing == playing) return;
+        videoPacing = playing;
+        FrameRateWindows.SetVideoPlayback(control, playing);
+    }
+
     private MediaDocument? CurrentPlayer() => MediaDocuments()
         .Where(media => media.Snapshot is { } snapshot && (snapshot.Playing || media.Held || noisy && snapshot.Ready))
         .MaxBy(media => (media.Snapshot!.Playing || media.Held, media.Started));
 
     internal PlayerTrack CurrentPlayerTrack =>
         CurrentPlayer()?.Snapshot is { } snapshot
-            ? new(snapshot.Title, snapshot.Artist, snapshot.Previous, snapshot.Next)
+            ? new(snapshot.Title, snapshot.Artist, snapshot.Previous, snapshot.Next, snapshot.Artwork)
             : new("", "", false, false);
+
+    // Audibility drives media keys and sleep independently of the sidebar.
+    // Keep an existing row reachable when its own slider silences the tab.
+    private bool KeepPlayer => noisy || MediaDocuments().Any(media => media.SilencedHere);
 
     private void PlayerSoundChanged()
     {
@@ -237,7 +323,9 @@ internal sealed partial class TabPage
         noisy = Tab.PlayingAudio;
         lastHeard = DateTimeOffset.UtcNow;
         app.MediaSoundChanged(this, noisy);
-        owner.Players.Heard(Tab.Id, noisy);
+        if (noisy)
+            foreach (var media in MediaDocuments()) media.SilencedHere = false;
+        if (noisy || !KeepPlayer) owner.Players.Heard(Tab.Id, noisy);
         owner.RefreshPlayers();
     }
 
@@ -255,6 +343,7 @@ internal sealed partial class TabPage
         lastHeard = null;
         owner.Players.Forget(Tab.Id);
         foreach (var media in MediaDocuments()) media.Reset();
+        RefreshVideoPacing();
         owner.RefreshPlayers();
     }
 
@@ -267,6 +356,7 @@ internal sealed partial class TabPage
         foreach (var media in MediaDocuments().Where(media => media.Held))
         {
             media.Held = false;
+            media.SilencedHere = false;
             _ = RunMediaScript(media.Run, PlayerCommand("discard", media));
         }
         owner.RefreshPlayers();
@@ -300,7 +390,7 @@ internal sealed partial class TabPage
             if (resume || !MediaDocuments().Any(media => media.Held))
             {
                 owner.Players.PutAway(Tab.Id);
-                owner.Players.Heard(Tab.Id, noisy);
+                owner.Players.Heard(Tab.Id, KeepPlayer);
                 if (!results.Any(result => result.accepted))
                     owner.Status("Control this audio from its tab.");
             }
@@ -355,7 +445,16 @@ internal sealed partial class TabPage
             Tab.Muted = false;
             app.Dirty();
         }
-        await RunMediaScript(media.Run, PlayerCommand(volume ? "volume" : "seek", media, value: value));
+        // The WebView2 silence notification can precede the script result.
+        var silence = volume && value <= 0 && !media.SilencedHere;
+        if (silence) media.SilencedHere = true;
+        var result = await RunMediaScript(media.Run, PlayerCommand(volume ? "volume" : "seek", media, value: value));
+        if (silence && result != "1" && !disposed && media.SilencedHere)
+        {
+            media.SilencedHere = false;
+            if (!KeepPlayer) owner.Players.Heard(Tab.Id, false);
+            owner.RefreshPlayers();
+        }
     }
 
     private string PlayerCommand(string action, MediaDocument document, bool primary = false, double? value = null)

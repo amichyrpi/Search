@@ -7,7 +7,7 @@ namespace Search.Windows;
 
 internal static class FileReadRoot
 {
-    // Tracking already registers the all-resources filter. This handler only
+    // Tracking registers a file: filter for views using this handler. It only
     // narrows file: requests and never enables Chromium's file access flags.
     internal static Action<CoreWebView2WebResourceRequestedEventArgs, string> Observe(
         CoreWebView2 core, CoreWebView2Environment environment, string home)

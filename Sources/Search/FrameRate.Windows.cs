@@ -68,6 +68,16 @@ internal static class FrameRateWindows
         if (!Equals(window.Resources[DividerKey], divider)) window.Resources[DividerKey] = divider;
     }
 
+    // Dividing the capture cadence can discard video frames even when the
+    // decoder is keeping up. Override only this view, including when reparented
+    // into the floating player. Removing the override restores the live policy.
+    internal static void SetVideoPlayback(WebView2CompositionControl view, bool playing)
+    {
+        if (!Supported) return;
+        if (playing) view.Resources[DividerKey] = 1;
+        else view.Resources.Remove(DividerKey);
+    }
+
     internal static int? Divider(WebView2CompositionControl view) =>
         Supported ? (int)view.GetValue(DividerProperty!) : null;
 

@@ -12,7 +12,7 @@ internal sealed partial class BrowserWindow
     private readonly List<object> playerCards = [];
 
     private sealed record TabPlayerCard(BrowserWindow Owner, Tab Tab, TabPage Page, string Label,
-        bool Paused, bool Previous, bool Next, ImageSource? Icon);
+        bool Paused, bool Previous, bool Next, ImageSource? Icon, SpotifyPlayerCard? Spotify);
     private sealed record SpotifyPlayerCard(SpotifyTrack Track, bool Paused, bool Art, bool ShowsLabels, ImageSource? Cover);
 
     private void AddPlayerRows()
@@ -60,11 +60,16 @@ internal sealed partial class BrowserWindow
         var index = 0;
         foreach (var (owner, tab, target) in ProfilePlayerRows())
         {
+            var spotifyWeb = target.IsSpotifyWeb;
+            if (spotifyWeb && !Prefs.ShowsSpotifyPlayer) continue;
             var paused = target.PausedForDisplay;
             var track = target.CurrentPlayerTrack;
             var label = track.Title.Length == 0 ? tab.Label :
                 track.Artist.Length == 0 ? track.Title : $"{track.Title} · {track.Artist}";
-            var card = new TabPlayerCard(owner, tab, target, label, paused, track.Previous, track.Next, target.Favicon);
+            var art = Prefs.SpotifyRowStyle == SpotifyRowStyle.AlbumArt && LiveColumnWidth >= 192;
+            var web = spotifyWeb ? new SpotifyPlayerCard(new SpotifyTrack(track.Title.Length == 0 ? tab.Label : track.Title,
+                track.Artist), paused, art, LiveColumnWidth >= 165, art ? target.SpotifyWebCover() : null) : null;
+            var card = new TabPlayerCard(owner, tab, target, label, paused, track.Previous, track.Next, target.Favicon, web);
             if (Changed(card)) playerRows.Children.Insert(index, TabPlayerRow(card));
             index++;
         }
@@ -74,7 +79,7 @@ internal sealed partial class BrowserWindow
             var card = new SpotifyPlayerCard(spotify.Track!, spotify.PausedFromHere,
                 Prefs.SpotifyRowStyle == SpotifyRowStyle.AlbumArt && LiveColumnWidth >= 192,
                 LiveColumnWidth >= 165, app.Spotify.Cover);
-            if (Changed(card)) playerRows.Children.Insert(index, SpotifyRow());
+            if (Changed(card)) playerRows.Children.Insert(index, SpotifyRow(card));
             index++;
         }
         if (index < playerCards.Count)
@@ -99,13 +104,18 @@ internal sealed partial class BrowserWindow
 
     private FrameworkElement TabPlayerRow(TabPlayerCard state)
     {
-        var (owner, tab, target, label, paused, previous, next, _) = state;
-        var contents = new DockPanel();
+        var (owner, tab, target, label, paused, previous, next, _, spotify) = state;
         var badge = owner.MakeTabBadge(tab);
-        badge.Margin = new Thickness(0, 0, 8, 0);
-        DockPanel.SetDock(badge, Dock.Left);
-        contents.Children.Add(badge);
-        contents.Children.Add(Design.Text(label, "Muted", Prefs.RoomyTabs ? 14 : 12.5));
+        DockPanel contents;
+        if (spotify != null) contents = SpotifyContent(spotify, badge);
+        else
+        {
+            contents = new DockPanel();
+            badge.Margin = new Thickness(0, 0, 8, 0);
+            DockPanel.SetDock(badge, Dock.Left);
+            contents.Children.Add(badge);
+            contents.Children.Add(Design.Text(label, "Muted", Prefs.RoomyTabs ? 14 : 12.5));
+        }
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         Button? dismiss = null;
         if (paused)
@@ -119,8 +129,9 @@ internal sealed partial class BrowserWindow
             (paused ? "Play " : "Pause ") + label, () => _ = target.TogglePlayer(resume: paused)));
         if (next)
             buttons.Children.Add(TransportButton("\uE893", "Next track in " + label, () => _ = target.StepPlayer(true)));
+        var tall = spotify != null && Prefs.SpotifyRowStyle == SpotifyRowStyle.AlbumArt;
         var card = PlayerCard(contents, buttons, "Go to playing tab " + label, () => ShowProfilePlayer(owner, tab),
-            Prefs.RoomyTabs ? 36 : 30);
+            PlayerHeight(tall), tall);
         if (dismiss != null)
         {
             dismiss.Opacity = 0;
@@ -171,32 +182,40 @@ internal sealed partial class BrowserWindow
         return card;
     }
 
-    private FrameworkElement SpotifyRow()
+    private double PlayerHeight(bool tall) => tall ? Prefs.RoomyTabs ? 50 : 44 : Prefs.RoomyTabs ? 36 : 30;
+
+    private DockPanel SpotifyContent(SpotifyPlayerCard state, FrameworkElement fallback)
     {
-        var spotify = app.Spotify;
-        var player = spotify.Player;
-        var track = player.Track!;
-        var tall = Prefs.SpotifyRowStyle == SpotifyRowStyle.AlbumArt;
-        var art = tall && LiveColumnWidth >= 192;
+        var (track, _, art, showsLabels, cover) = state;
         var side = art ? Prefs.RoomyTabs ? 42 : 36 : 15;
         var content = new DockPanel();
         var icon = new Border
         {
             Height = side, Width = side, CornerRadius = new CornerRadius(4),
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0),
-            Child = art && spotify.Cover != null
-                ? new Image { Source = spotify.Cover, Stretch = Stretch.UniformToFill }
-                : Design.Icon("\uE8D6", "Muted", 13)
+            Child = art && cover != null
+                ? new Image { Source = cover, Stretch = Stretch.UniformToFill,
+                    Clip = new RectangleGeometry(new Rect(0, 0, side, side), 4, 4) }
+                : fallback
         };
         DockPanel.SetDock(icon, Dock.Left);
         content.Children.Add(icon);
         var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        if (LiveColumnWidth >= 165)
+        if (showsLabels)
         {
-            labels.Children.Add(Marquee(art ? track.Title : player.Label, Prefs.RoomyTabs ? 14 : 12.5));
+            labels.Children.Add(Marquee(art ? track.Title : track.Label, Prefs.RoomyTabs ? 14 : 12.5));
             if (art) labels.Children.Add(Marquee(track.Artist, Prefs.RoomyTabs ? 12.5 : 11));
         }
         content.Children.Add(labels);
+        return content;
+    }
+
+    private FrameworkElement SpotifyRow(SpotifyPlayerCard state)
+    {
+        var spotify = app.Spotify;
+        var player = spotify.Player;
+        var tall = Prefs.SpotifyRowStyle == SpotifyRowStyle.AlbumArt;
+        var content = SpotifyContent(state, Design.Icon("\uE8D6", "Muted", 13));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         void Add(string glyph, string text, SpotifyCommand command) =>
             buttons.Children.Add(TransportButton(glyph, text + " in Spotify", () => _ = spotify.Send(command)));
@@ -207,7 +226,7 @@ internal sealed partial class BrowserWindow
         var card = PlayerCard(content, buttons, "Go to Spotify", () =>
         {
             if (!spotify.Activate()) Status("Spotify is not available in a desktop window.");
-        }, tall ? Prefs.RoomyTabs ? 50 : 44 : Prefs.RoomyTabs ? 36 : 30, tall);
+        }, PlayerHeight(tall), tall);
         var container = new Grid();
         container.Children.Add(card);
         var dismiss = TransportButton("\uE711", "Put away Spotify", spotify.Hide);
@@ -275,7 +294,7 @@ internal sealed partial class BrowserWindow
             open = hovered || card.IsMouseCaptureWithin || detail.IsKeyboardFocusWithin;
             revision++;
             var from = detail.Height;
-            var height = open ? level == null ? 23 : 42 : 0;
+            var height = open ? level == null ? 23 : 46 : 0;
             detail.BeginAnimation(HeightProperty, null);
             detail.Height = height;
             detail.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
@@ -343,11 +362,9 @@ internal sealed partial class BrowserWindow
 
     private static Slider PlayerSlider(string label, Func<double, Task> commit)
     {
-        var slider = new Slider
-        {
-            Height = 19, IsMoveToPointEnabled = true, IsEnabled = false,
-            SmallChange = label == "Volume" ? .05 : 5, LargeChange = label == "Volume" ? .1 : 15
-        };
+        var slider = WpfSettings.MakeSlider(0, 1, label == "Volume" ? .05 : 5, label == "Volume" ? .1 : 15);
+        slider.Height = 22;
+        slider.IsEnabled = false;
         AutomationProperties.SetName(slider, label);
         slider.ToolTip = label;
         slider.ValueChanged += (_, _) =>

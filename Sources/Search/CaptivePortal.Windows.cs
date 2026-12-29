@@ -174,6 +174,7 @@ internal sealed class PrivacyNavigation(bool? panelStripTracking = null)
     private (ulong Id, Uri Address, bool TryHTTPS)? documentRequest;
     private (ulong Id, string Request)? observedTLS;
     private ulong? tlsProtocolFailure;
+    private Action<bool>? watchTLS;
 
     internal static void ApplySignal(CoreWebView2HttpRequestHeaders headers, bool enabled)
     {
@@ -191,6 +192,7 @@ internal sealed class PrivacyNavigation(bool? panelStripTracking = null)
         redirectToHTTPS = null;
         documentRequest = null;
         issued = (target, upgraded != null ? new(upgraded, clean) : guessed ? new(clean) : null);
+        watchTLS?.Invoke(issued.Value.Attempt != null);
         return target;
     }
 
@@ -200,7 +202,29 @@ internal sealed class PrivacyNavigation(bool? panelStripTracking = null)
         {
             using var frames = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Page.getFrameTree", "{}"));
             var mainFrame = frames.RootElement.GetProperty("frameTree").GetProperty("frame").GetProperty("id").GetString();
-            core.GetDevToolsProtocolEventReceiver("Network.requestWillBeSent").DevToolsProtocolEventReceived += (_, args) =>
+            var requests = core.GetDevToolsProtocolEventReceiver("Network.requestWillBeSent");
+            var failures = core.GetDevToolsProtocolEventReceiver("Network.loadingFailed");
+            bool watching = false;
+            watchTLS = needed =>
+            {
+                if (watching == needed) return;
+                try
+                {
+                    if (needed)
+                    {
+                        requests.DevToolsProtocolEventReceived += Request;
+                        failures.DevToolsProtocolEventReceived += Failed;
+                    }
+                    else
+                    {
+                        requests.DevToolsProtocolEventReceived -= Request;
+                        failures.DevToolsProtocolEventReceived -= Failed;
+                    }
+                    watching = needed;
+                }
+                catch (Exception error) when (error is COMException or InvalidOperationException) { }
+            };
+            void Request(object? sender, CoreWebView2DevToolsProtocolEventReceivedEventArgs args)
             {
                 if ((loadingHTTPS ?? redirectToHTTPS) is not { } loading) return;
                 using var message = JsonDocument.Parse(args.ParameterObjectAsJson);
@@ -210,8 +234,8 @@ internal sealed class PrivacyNavigation(bool? panelStripTracking = null)
                     Uri.TryCreate(request.GetProperty("request").GetProperty("url").GetString(), UriKind.Absolute, out var address) &&
                     SameRequest(loading.Attempt.Target, address))
                     observedTLS = (loading.Id, request.GetProperty("requestId").GetString()!);
-            };
-            core.GetDevToolsProtocolEventReceiver("Network.loadingFailed").DevToolsProtocolEventReceived += (_, args) =>
+            }
+            void Failed(object? sender, CoreWebView2DevToolsProtocolEventReceivedEventArgs args)
             {
                 if ((loadingHTTPS ?? redirectToHTTPS) is not { } loading ||
                     observedTLS is not { } observed || observed.Id != loading.Id) return;
@@ -220,10 +244,13 @@ internal sealed class PrivacyNavigation(bool? panelStripTracking = null)
                 if (failure.GetProperty("requestId").GetString() == observed.Request &&
                     failure.GetProperty("errorText").GetString() is "net::ERR_SSL_PROTOCOL_ERROR" or "net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH")
                     tlsProtocolFailure = loading.Id;
-            };
+            }
             // WebView2 reports these TLS failures as Unknown. Match only a main-frame
             // request made for our own HTTPS attempt, and leave all other errors alone.
-            await core.CallDevToolsProtocolMethodAsync("Network.enable", """{"maxPostDataSize":0}""");
+            // Only request IDs and failure metadata are needed. Don't retain a
+            // DevTools response-body buffer for every tab and streaming video.
+            await core.CallDevToolsProtocolMethodAsync("Network.enable",
+                """{"maxPostDataSize":0,"maxTotalBufferSize":0,"maxResourceBufferSize":0}""");
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or JsonException or KeyNotFoundException) { }
     }
@@ -244,6 +271,7 @@ internal sealed class PrivacyNavigation(bool? panelStripTracking = null)
             issued = null;
         }
         redirectToHTTPS = null;
+        watchTLS?.Invoke(loadingHTTPS != null);
         documentRequest = url.Scheme is "http" or "https"
             ? (id, url, !browserRequest && !redirected && newDocument)
             : null;
@@ -267,7 +295,11 @@ internal sealed class PrivacyNavigation(bool? panelStripTracking = null)
         // the cleaned target differs only in its query, so the body stays on the same origin.
         args.Response = runtime.CreateWebResourceResponse(null, TemporaryRedirect, "Temporary Redirect",
             $"Location: {Address.ForCopy(target)}\r\nCache-Control: no-store");
-        if (upgraded != null) redirectToHTTPS = (document.Id, new(upgraded, clean, SyntheticRedirect: true));
+        if (upgraded != null)
+        {
+            redirectToHTTPS = (document.Id, new(upgraded, clean, SyntheticRedirect: true));
+            watchTLS?.Invoke(true);
+        }
         return true;
     }
 
@@ -298,6 +330,7 @@ internal sealed class PrivacyNavigation(bool? panelStripTracking = null)
     internal void DocumentLoaded(ulong id)
     {
         if (documentRequest?.Id == id) documentRequest = null;
+        if (loadingHTTPS?.Id == id || redirectToHTTPS?.Id == id) watchTLS?.Invoke(false);
     }
 
     internal static bool IsMainDocument(CoreWebView2WebResourceRequestedEventArgs args, Uri url, Uri mainAddress)

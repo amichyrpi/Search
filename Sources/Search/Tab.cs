@@ -23,6 +23,11 @@ internal sealed partial class TabPage : IDisposable
     internal PopupGesture Gesture { get; } = new();
     private bool pointerLocked;
     private Task? initialization;
+    private Task? runtimeEvents;
+    // Login, link and MIDI bridges share one DevTools Runtime domain
+    // for the lifetime of this controller. Register their listeners separately.
+    private Task EnableRuntimeEvents(CoreWebView2 core) =>
+        runtimeEvents ??= core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
     private CancellationTokenSource? startingPage;
     private string? script;
     private string? currentScript;
@@ -207,9 +212,10 @@ internal sealed partial class TabPage : IDisposable
                     RendererExited(DateTimeOffset.UtcNow);
                 }
             };
-            core.Settings.AreHostObjectsAllowed = false;
+            var settings = core.Settings;
+            settings.AreHostObjectsAllowed = false;
             // Search handles inspection through the in-app dock.
-            core.Settings.AreDevToolsEnabled = false;
+            settings.AreDevToolsEnabled = false;
             if (!Tab.Private)
             {
                 if (!owner.Transient && !IsPeek) await app.RestoreSessionSignIn(core, runtimeProfile);
@@ -217,10 +223,8 @@ internal sealed partial class TabPage : IDisposable
                 await owner.PrepareSharedSignInsAsync(Profile, runtimeProfile);
             }
             if (disposed) return;
-            core.Settings.IsWebMessageEnabled = true;
-            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
-            await InstallLinkStatus(core);
-            if (disposed) return;
+            settings.IsWebMessageEnabled = true;
+            settings.AreBrowserAcceleratorKeysEnabled = false;
             core.IsMuted = heldPeek || Tab.Muted;
             core.ContextMenuRequested += (_, args) => owner.AddBookmarkMenu(this, core, args);
             core.ContextMenuRequested += (_, args) => owner.AddAddressMenu(this, core, args);
@@ -231,6 +235,7 @@ internal sealed partial class TabPage : IDisposable
             // Each bridge owns its own script and events. Keep ordered work
             // inside each bridge and wait for every registration before navigating.
             await Task.WhenAll(
+                InstallLinkStatus(core), privacyNavigation.ObserveTLS(core),
                 app.AttachScrollbars(core), app.AttachWebTyping(core), InstallStrongPasswordMenu(core),
                 InstallPasswordProof(core), ObserveConnection(core), InstallMessageCodesAsync(core),
                 InstallSwipe(core), InstallPlayer(core), InstallPagePrinting(core),
@@ -362,23 +367,17 @@ internal sealed partial class TabPage : IDisposable
             core.BasicAuthenticationRequested += SignInRequested;
             core.ClientCertificateRequested += CertificateRequested;
             core.DownloadStarting += DownloadStarting;
-            core.WebMessageReceived += Message;
-            core.WebMessageReceived += InputMessage;
             core.WindowCloseRequested += (_, _) => owner.PageAskedToClose(this);
             core.ContainsFullScreenElementChanged += (_, _) => owner.OnWebFullscreen(this, core.ContainsFullScreenElement);
             privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested, onFileRequest);
 #if SEARCH_SMOKE_TESTS
             if (app.IsTest) SmokeTest.AttachMediaShieldFixture(core, app.Runtime);
 #endif
-            await privacyNavigation.ObserveTLS(core);
-            if (disposed) return;
-            await InstallWebMIDI(core);
-            if (disposed) return;
             // Keep document-level bridges installed while preferences update their own script.
             var fixedScript = ImageBackdrop.DocumentStart;
             if (!IsPeek) fixedScript += PictureEvents();
             if (OffersStoreInstall) fixedScript += "\n" + ExtensionStore.DocumentStart(channel);
-            await core.AddScriptToExecuteOnDocumentCreatedAsync(fixedScript);
+            await Task.WhenAll(InstallWebMIDI(core), core.AddScriptToExecuteOnDocumentCreatedAsync(fixedScript));
             if (disposed) return;
             await UpdateDocumentScript();
             if (disposed) return;
@@ -424,16 +423,17 @@ internal sealed partial class TabPage : IDisposable
             else if (!Loading && Source is { Scheme: "https" or "http" }) _ = UpdateIcon();
         }
         UpdateWebCanvas();
-        core.Profile.PreferredColorScheme = prefs.Look switch
+        var profile = core.Profile;
+        profile.PreferredColorScheme = prefs.Look switch
         {
             Look.Dark => CoreWebView2PreferredColorScheme.Dark,
             Look.Light => CoreWebView2PreferredColorScheme.Light,
             _ => CoreWebView2PreferredColorScheme.Auto
         };
-        Tracking.Apply(core.Profile, prefs);
+        Tracking.Apply(profile, prefs);
         RefreshDusk();
-        app.ApplyPasswordSaving(core.Profile);
-        core.Profile.IsGeneralAutofillEnabled = !Tab.Private && prefs.NativeAutofill;
+        app.ApplyPasswordSaving(profile);
+        profile.IsGeneralAutofillEnabled = !Tab.Private && prefs.NativeAutofill;
         core.Settings.IsZoomControlEnabled = false;
         SetZoom();
         if (refreshScript)
@@ -849,13 +849,13 @@ internal sealed partial class TabPage : IDisposable
         await Execute(PageScripts.CustomFilterStyles(url, rules?.Selectors(url) ?? []));
     }
 
-    private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri)
+    private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri, CoreWebView2WebResourceContext context)
     {
-        if (disposed || privacyNavigation.Redirect(args, uri, app.Runtime, app.Prefs, Tab.Private)) return;
-        var context = args.ResourceContext;
+        if (disposed) return;
         var firstParty = navigationSite ?? Source;
         if (context == CoreWebView2WebResourceContext.Document)
         {
+            if (privacyNavigation.Redirect(args, uri, app.Runtime, app.Prefs, Tab.Private)) return;
             ObserveDownloadRequest(args);
             if (uri == firstParty) return;
         }
@@ -1042,12 +1042,23 @@ internal sealed partial class TabPage : IDisposable
         return true;
     }
 
-    private void Message(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
+    // Reading WebMessageAsJson crosses the WebView2 boundary. Read it once,
+    // including for frequent scroll updates, and keep frame messages isolated.
+    private void ReceiveMessage(MediaDocument document, CoreWebView2Frame? frame, CoreWebView2WebMessageReceivedEventArgs args)
     {
         if (disposed) return;
-        // Player, sleep and keyboard probes send strings. Only the page
-        // channel sends objects. Avoid parsing every probe as a document.
         var message = args.WebMessageAsJson;
+        if (message is ['"', ..])
+        {
+            var value = message.AsSpan(1);
+            if (value.StartsWith(playerChannel, StringComparison.Ordinal)) ReadPlayer(document, args, message);
+            else if (!IsPeek && value.StartsWith(sleepProbe, StringComparison.Ordinal)) SleepActivityChanged(frame, message);
+            else if (!IsPeek && !VideoSeen && value.StartsWith("video-", StringComparison.Ordinal) &&
+                message == $"\"video-{channel}\"") VideoSeen = true;
+            else if (frame == null) InputMessage(args, message);
+            return;
+        }
+        if (frame != null) return;
         if (message.Length > 8192 || !message.AsSpan().TrimStart().StartsWith("{") ||
             !Uri.TryCreate(args.Source, UriKind.Absolute, out var from) || !FormRelay.SameOrigin(from, Source)) return;
         try

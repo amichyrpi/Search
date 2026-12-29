@@ -48,22 +48,32 @@ internal static class RemoteMarkdown
     internal static void Observe(TabPage page, CoreWebView2 core)
     {
         var observation = Responses.GetOrCreateValue(page);
+        bool watching = false;
+        void Watch(bool needed)
+        {
+            if (watching == needed) return;
+            if (needed) core.WebResourceResponseReceived += Response;
+            else core.WebResourceResponseReceived -= Response;
+            watching = needed;
+        }
         core.NavigationStarting += (_, args) =>
         {
             observation.Current?.Render?.Cancel();
             observation.Current = Uri.TryCreate(args.Uri, UriKind.Absolute, out var address)
                 ? new Navigation(address, args.NavigationId) : null;
+            Watch(observation.Current?.Address.Scheme is "http" or "https");
         };
         core.NavigationCompleted += (_, args) =>
         {
             if (observation.Current is { } response && response.Id == args.NavigationId)
             {
+                Watch(false);
                 response.Ready = args.IsSuccess;
                 if (response.Ready && !response.Attachment)
                     _ = DataPages.Display(page, core, response.Id, response.Address, response.Mime);
             }
         };
-        core.WebResourceResponseReceived += (_, args) =>
+        void Response(object? sender, CoreWebView2WebResourceResponseReceivedEventArgs args)
         {
             if (page.IsDisposed || observation.Current is not { Ready: false, Mime: null } response) return;
             try
@@ -83,9 +93,12 @@ internal static class RemoteMarkdown
                 if (headers.Contains("Content-Disposition"))
                     response.Attachment = headers.GetHeader("Content-Disposition").Split(';', 2)[0].Trim()
                         .Equals("attachment", StringComparison.OrdinalIgnoreCase);
+                // No need to marshal every image, script and video segment after
+                // receiving the document's headers.
+                if (response.Mime != null) Watch(false);
             }
             catch (Exception error) when (error is COMException or InvalidOperationException) { }
-        };
+        }
     }
 
     internal static async Task Display(TabPage page, Uri address, bool dark, int statusCode = 200)

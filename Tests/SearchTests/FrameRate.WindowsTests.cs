@@ -45,6 +45,7 @@ internal static partial class SmokeTest
             window.Select(tab);
             CheckFramePolicy(window, page.FindView);
             await CheckPageRefresh(window, page.Core!, token);
+            await CheckVideoRefresh(window, page, token);
         }
         finally
         {
@@ -89,6 +90,38 @@ internal static partial class SmokeTest
             window.Prefs.FastPages = original;
             FrameRateWindows.RefreshAll();
         }
+    }
+
+    private static async Task CheckVideoRefresh(BrowserWindow window, TabPage page, CancellationToken token)
+    {
+        window.Prefs.FastPages = FastPages.Never;
+        FrameRateWindows.Apply(window, new(120, PagePowerSource.Battery, false));
+        Check(FrameRateWindows.Divider(page.FindView) == 2, "The page starts at reduced capture cadence.");
+        await page.Core!.ExecuteScriptAsync("""
+            (() => {
+                const canvas = document.createElement('canvas');
+                const video = document.createElement('video');
+                video.muted = true;
+                document.body.append(video);
+                video.srcObject = canvas.captureStream(10);
+                const timer = setInterval(() => canvas.getContext('2d').fillRect(0,0,20,20), 80);
+                video.play();
+                window.stopProbe = () => {
+                    clearInterval(timer);
+                    video.pause();
+                    video.srcObject.getTracks().forEach(track => track.stop());
+                    video.remove();
+                };
+            })()
+            """).WaitAsync(token);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(6));
+        while (FrameRateWindows.Divider(page.FindView) != 1) await Task.Delay(20, limit.Token);
+        Check(!page.Tab.PlayingAudio, "Muted video gets full capture cadence without claiming audio.");
+        FrameRateWindows.Apply(window, new(240, PagePowerSource.Battery, false));
+        Check(FrameRateWindows.Divider(page.FindView) == 1, "Playback keeps full cadence across display changes.");
+        await page.Core.ExecuteScriptAsync("window.stopProbe()").WaitAsync(token);
+        while (FrameRateWindows.Divider(page.FindView) != 4) await Task.Delay(20, limit.Token);
     }
 
     private static async Task CheckPageRefresh(BrowserWindow window, CoreWebView2 core, CancellationToken token)

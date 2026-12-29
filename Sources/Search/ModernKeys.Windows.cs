@@ -126,10 +126,8 @@ internal sealed partial class TabPage
         catch (Exception error) when (error is COMException or InvalidOperationException) { }
     }
 
-    private void InputMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
+    private void InputMessage(CoreWebView2WebMessageReceivedEventArgs args, string raw)
     {
-        if (disposed) return;
-        var raw = args.WebMessageAsJson;
         if (raw.Length is < 36 or > 96 || raw[0] != '"' || !raw.AsSpan(1).StartsWith(inputChannel, StringComparison.Ordinal) ||
             !Uri.TryCreate(args.Source, UriKind.Absolute, out var from) ||
             from != Source || from.Scheme is not ("http" or "https" or "file")) return;

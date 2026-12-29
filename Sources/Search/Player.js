@@ -10,6 +10,7 @@
   const sessionPrototype = globalThis.MediaSession?.prototype;
   const session = () => navigator.mediaSession;
   const actions = new Map(), playing = new Set(), watched = new WeakSet();
+  const silencedHere = new WeakSet();
   let held = [], heldSession = false, previous, queued = false;
 
   const available = el => !el.paused && !el.ended && !el.error;
@@ -17,13 +18,39 @@
   const sessionPlaying = () => session()?.playbackState === 'playing';
   const sessionReady = () => actions.has('pause') && session()?.playbackState !== 'paused';
   const clean = value => String(value ?? '').trim().slice(0, 256);
+  const spotify = window === window.top && location.origin === 'https://open.spotify.com';
+  let artwork = '';
+
+  // Keep the image request in the page's profile and security context. Never
+  // pass a page-supplied URL to a native downloader or an image decoder.
+  function sendCover(request) {
+    const src = artwork;
+    if (!src) return;
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.referrerPolicy = 'no-referrer';
+    image.onload = () => {
+      if (src !== artwork) return;
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 36;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0, 36, 36);
+        const pixels = ctx.getImageData(0, 0, 36, 36).data;
+        post(key + ':cover:' + request + ':' + btoa(String.fromCharCode(...pixels)));
+      } catch {} // No readable artwork. Keep the tab icon.
+    };
+    image.src = src;
+  }
 
   function changed() {
     if (queued) return;
     queued = true;
     queueMicrotask(() => {
       queued = false;
-      const current = active().find(el => !el.muted && el.volume > 0);
+      const elements = active();
+      const current = elements.find(el => !el.muted && el.volume > 0) ||
+        elements.find(el => silencedHere.has(el));
       const metadata = session()?.metadata;
       const snapshot = current || sessionPlaying() || sessionReady() || held.length || heldSession ? {
         documentId,
@@ -34,9 +61,19 @@
         previous: actions.has('previoustrack'),
         next: actions.has('nexttrack')
       } : { documentId, playing: false };
+      if (spotify && snapshot.title !== undefined) {
+        const images = metadata?.artwork || [];
+        const candidate = images.find(item => parseInt(item.sizes, 10) >= 72) || images[0];
+        const src = candidate?.src || document.querySelector('[data-testid="now-playing-widget"] img')?.src || '';
+        artwork = /^https:\/\/(?:i\.scdn\.co|image-cdn-[a-z0-9-]+\.spotifycdn\.com)\//i.test(src) &&
+          src.length <= 1024 ? src : '';
+        snapshot.artwork = artwork;
+      }
+      // Muted video also needs every frame, but must not claim audio controls.
+      if (elements.some(el => el instanceof HTMLVideoElement && el.videoWidth > 0)) snapshot.video = true;
       const value = JSON.stringify(snapshot);
       if (value === previous) return;
-      if (previous !== undefined || snapshot.playing || snapshot.ready) post(key + ':' + value);
+      if (previous !== undefined || snapshot.playing || snapshot.ready || snapshot.video) post(key + ':' + value);
       previous = value;
     });
   }
@@ -83,7 +120,7 @@
     observeSetter(sessionPrototype, 'metadata');
     observeSetter(sessionPrototype, 'playbackState');
     if (globalThis.MediaMetadata) {
-      for (const name of ['title', 'artist']) {
+      for (const name of spotify ? ['title', 'artist', 'artwork'] : ['title', 'artist']) {
         observeSetter(MediaMetadata.prototype, name, metadata => {
           if (session()?.metadata === metadata) changed();
         });
@@ -102,8 +139,14 @@
 
   Object.defineProperty(globalThis, key, { value(action, expected, primary, value) {
     if (expected && expected !== documentId) return 0;
+    if (action === 'cover' && spotify) {
+      sendCover(value);
+      return 1;
+    }
     if (action === 'position' || action === 'seek' || action === 'volume') {
-      const el = active().find(item => !item.muted && item.volume > 0) || held[0]?.el || active()[0];
+      const elements = active();
+      const el = elements.find(item => !item.muted && item.volume > 0) ||
+        elements.find(item => silencedHere.has(item)) || held[0]?.el || elements[0];
       if (!el || el.ended || el.error) return null;
       const duration = Number.isFinite(el.duration) && el.seekable.length ? el.duration : 0;
       if (action === 'position')
@@ -113,11 +156,16 @@
         el.currentTime = Math.max(0, Math.min(duration, value));
       if (action === 'volume') {
         el.volume = Math.max(0, Math.min(1, value));
-        if (value > 0) el.muted = false;
+        if (value > 0) {
+          silencedHere.delete(el);
+          el.muted = false;
+        } else silencedHere.add(el);
+        changed();
       }
       return 1;
     }
     if (action === 'discard') {
+      for (const { el } of held) silencedHere.delete(el);
       held = [];
       heldSession = false;
     } else if (action === 'pause' || action === 'hush') {

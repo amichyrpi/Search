@@ -39,7 +39,7 @@ internal sealed class PrivacySignal
     private (bool Top, bool Frame)? scriptSignal;
 
     internal void Attach(CoreWebView2 core, Func<bool> enabled,
-        Action<CoreWebView2WebResourceRequestedEventArgs, Uri> onDocumentRequest,
+        Action<CoreWebView2WebResourceRequestedEventArgs, Uri, CoreWebView2WebResourceContext> onDocumentRequest,
         Action<CoreWebView2WebResourceRequestedEventArgs, string>? onFileRequest = null)
     {
         _ = ObserveWorkerStartup(core, enabled);
@@ -64,8 +64,13 @@ internal sealed class PrivacySignal
         };
         // WebView2 waits on the UI thread for every matching request. Share the
         // request and parsed URL between the privacy header and content filters.
-        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
-            CoreWebView2WebResourceRequestSourceKinds.All);
+        // All HTTP(S) contexts need privacy headers and may match custom rules.
+        // Don't stall unrelated blob, data or extension loads on the dispatcher.
+        Watch("https:*");
+        Watch("http:*");
+        if (onFileRequest != null) Watch("file:*");
+        void Watch(string pattern) => core.AddWebResourceRequestedFilter(pattern,
+            CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += (_, args) =>
         {
             var request = args.Request;
@@ -75,20 +80,22 @@ internal sealed class PrivacySignal
                 onFileRequest?.Invoke(args, address);
                 return;
             }
-            if (!Uri.TryCreate(address, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")) return;
             var headers = request.Headers;
             if (args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document)
             {
                 PrivacyNavigation.ApplySignal(headers, enabled());
                 return;
             }
-            var signal = navigation is { } current && PrivacyNavigation.IsMainDocument(args, url, current.Address)
+            if (!Uri.TryCreate(address, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")) return;
+            var context = args.ResourceContext;
+            var signal = context == CoreWebView2WebResourceContext.Document &&
+                navigation is { } current && PrivacyNavigation.IsMainDocument(args, url, current.Address)
                 ? current.Enabled : documentSignal ?? enabled();
             PrivacyNavigation.ApplySignal(headers, signal);
-            onDocumentRequest(args, url);
+            onDocumentRequest(args, url, context);
             // WebView2 classifies the shared worker's entry script as a document
             // request of type Other. Ordinary scripts and fetches need no deferral.
-            if (args.ResourceContext == CoreWebView2WebResourceContext.Other &&
+            if (context == CoreWebView2WebResourceContext.Other &&
                 headers.Contains("Accept") && headers.GetHeader("Accept") == "*/*" && args.Response == null)
                 _ = StartSharedWorker(core, args.GetDeferral(), url, signal);
         };

@@ -94,22 +94,6 @@ internal sealed partial class TabPage
 
     private async Task InstallFloatObserver(CoreWebView2 core)
     {
-        var played = JsonSerializer.Serialize("video-" + channel);
-        void Played(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
-        {
-            if (!disposed && !VideoSeen && e.WebMessageAsJson == played) VideoSeen = true;
-        }
-        void Frame(object? sender, CoreWebView2FrameCreatedEventArgs args)
-        {
-            try
-            {
-                args.Frame.WebMessageReceived += Played;
-                args.Frame.FrameCreated += Frame;
-            }
-            catch (Exception error) when (VideoError(error) || error is NotImplementedException) { }
-        }
-        core.WebMessageReceived += Played;
-        core.FrameCreated += Frame;
         core.SourceChanged += (_, e) => { if (e.IsNewDocument) VideoSeen = false; };
         try
         {

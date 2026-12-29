@@ -370,20 +370,18 @@ internal sealed partial class BrowserWindow
                 await control.EnsureCoreWebView2Async(app.Runtime, options);
                 if (Core is not { } core) return;
 
-                core.Settings.AreHostObjectsAllowed = false;
-                core.Settings.IsWebMessageEnabled = false;
-                core.Settings.AreBrowserAcceleratorKeysEnabled = false;
-                core.Settings.AreDevToolsEnabled = false;
-                await app.AttachScrollbars(core);
-                if (disposed) return;
-                await app.AttachWebTyping(core);
-                if (disposed) return;
-                await WebMIDIWindows.HideNative(core);
+                var settings = core.Settings;
+                settings.AreHostObjectsAllowed = false;
+                settings.IsWebMessageEnabled = false;
+                settings.AreBrowserAcceleratorKeysEnabled = false;
+                settings.AreDevToolsEnabled = false;
+                await Task.WhenAll(app.AttachScrollbars(core), app.AttachWebTyping(core), WebMIDIWindows.HideNative(core));
                 if (disposed) return;
                 core.IsMuted = !presented;
-                Tracking.Apply(core.Profile, app.Prefs);
-                app.ApplyPasswordSaving(core.Profile);
-                core.Profile.IsGeneralAutofillEnabled = app.Prefs.NativeAutofill;
+                var profile = core.Profile;
+                Tracking.Apply(profile, app.Prefs);
+                app.ApplyPasswordSaving(profile);
+                profile.IsGeneralAutofillEnabled = app.Prefs.NativeAutofill;
                 core.PermissionRequested += (_, args) =>
                 {
                     args.SavesInProfile = false;
@@ -594,13 +592,13 @@ internal sealed partial class BrowserWindow
             notice.Visibility = Visibility.Collapsed;
         }
 
-        private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri)
+        private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri, CoreWebView2WebResourceContext context)
         {
             if (disposed || !WebPanelSites.Allowed(uri)) return;
             var url = Address.WithoutCredentials(uri);
             var prefs = owner.Prefs;
-            if (privacyNavigation.Redirect(args, url, owner.app.Runtime, prefs)) return;
-            var context = args.ResourceContext;
+            if (context == CoreWebView2WebResourceContext.Document &&
+                privacyNavigation.Redirect(args, url, owner.app.Runtime, prefs)) return;
             if ((pending ?? Arrived) is not { } firstParty || context == CoreWebView2WebResourceContext.Document && url == firstParty ||
                 !ShieldEnabled(firstParty)) return;
             var blocked = WebShield.Blocks(args, context, url, firstParty);
