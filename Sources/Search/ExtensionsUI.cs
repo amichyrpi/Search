@@ -12,8 +12,22 @@ internal sealed partial class App
 {
     internal ExtensionCatalog ExtensionLibrary(string profile, string store) => Library(profile).ExtensionsFor(profile, store);
 
+    internal async Task SetExtensionEnabled(ExtensionCatalog library, CoreWebView2BrowserExtension extension,
+        ExtensionEntry? entry, bool enabled)
+    {
+        var id = extension.Id;
+        if (!ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry)) return;
+        // A switch in another window may be stale. Apply the user's explicit
+        // choice and never invert the runtime state or change a replacement.
+        await extension.EnableAsync(enabled);
+        if (!ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry)) return;
+        if (entry != null) entry.Enabled = enabled;
+        ExtensionsChanged(library);
+    }
+
     internal void ExtensionsChanged(ExtensionCatalog library)
     {
+        SyncExtensionCopies(library);
         foreach (var entry in library.ExtensionPages.Values)
             if (!entry.Enabled) BrowserWindow.ClearExtensionActions(entry);
         foreach (var window in windows.Where(window => !window.IsClosed && window.CurrentExtensions == library).ToArray())
@@ -291,6 +305,8 @@ internal sealed partial class BrowserWindow
                 () => OpenExtension(id, entry, anchor));
             AutomationProperties.SetAutomationId(button, "ExtensionPin:" + id);
             ExtensionTip(button, entry);
+            if (entry.BackgroundWorker != null)
+                button.MouseEnter += (_, _) => RefreshHoveredWorker(id);
             button.Loaded += (_, _) => extensionPinAnchors[id] = button;
             button.Unloaded += (_, _) =>
             {
@@ -525,6 +541,11 @@ internal sealed partial class BrowserWindow
                 }
                 var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
                 row.ContextMenu = ExtensionActions(library, id, entry, row);
+                var access = Design.Button(Design.Icon("\uE72E", "Muted", 12), "Site access for " + entry.Name,
+                    () => ShowExtensionSiteAccess(id, anchor));
+                AutomationProperties.SetAutomationId(access, "ExtensionAccess-" + id);
+                DockPanel.SetDock(access, Dock.Right);
+                row.Children.Add(access);
                 var pin = Design.Button(Design.Icon(entry.Pinned ? "\uE77A" : "\uE718", "Muted", 12),
                     (entry.Pinned ? "Unpin " : "Pin ") + entry.Name, () => PinExtension(id, entry, !entry.Pinned));
                 DockPanel.SetDock(pin, Dock.Right);
@@ -555,7 +576,8 @@ internal sealed partial class BrowserWindow
             }));
             list.Children.Add(Design.Button("Manage extensions", "Manage extensions", ManageExtensions));
             extensionMenu = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 420 };
-            ShowExtensionCard(extensionMenu, anchor, 322);
+            ShowExtensionCard(extensionMenu, anchor, 350);
+            _ = RefreshWorkerActions();
         }
         catch (Exception error) when (error is InvalidOperationException or COMException or NotImplementedException)
         {

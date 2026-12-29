@@ -28,10 +28,19 @@ internal sealed partial class TabPage
             {
                 using var notification = JsonDocument.Parse(args.ParameterObjectAsJson);
                 var message = notification.RootElement;
-                if (message.GetProperty("name").GetString() != binding ||
-                    !passwordFillContexts.TryGetValue(message.GetProperty("executionContextId").GetInt32(), out var context))
-                    return;
+                if (message.GetProperty("name").GetString() != binding) return;
+                var numericId = message.GetProperty("executionContextId").GetInt32();
                 var payload = message.GetProperty("payload").GetString();
+                PaymentSession? provider = null;
+                string? context;
+                if (args.SessionId.Length != 0)
+                {
+                    if (!paymentSessions.TryGetValue(args.SessionId, out provider) || provider.ContextId != numericId ||
+                        provider.Context == null || payload == null ||
+                        (payload.Length != 0 && !payload.StartsWith("[\"contact:", StringComparison.Ordinal))) return;
+                    context = provider.Context;
+                }
+                else if (!passwordFillContexts.TryGetValue(numericId, out context)) return;
                 if (payload is { Length: < 2048 } && payload.StartsWith("filter:", StringComparison.Ordinal))
                 {
                     using var change = JsonDocument.Parse(payload[7..]);
@@ -81,7 +90,10 @@ internal sealed partial class TabPage
                 if (contact)
                 {
                     if (contactRevision != app.Prefs.AddressFillRevision) return;
-                    await OfferContact(target, context, id, revision, left, top, bottom, width);
+                    if (provider != null)
+                        await OfferPaymentCard(target, context, id, revision, left, top, bottom, width, provider);
+                    else
+                        await OfferContact(target, context, id, revision, left, top, bottom, width);
                     return;
                 }
                 if (id == "generate")

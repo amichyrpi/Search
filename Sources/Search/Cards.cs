@@ -1,3 +1,4 @@
+using Microsoft.Web.WebView2.Core;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -378,6 +379,9 @@ internal sealed partial class TabPage
     // The smoke fixture may supply only its synthetic vault and approved proof
     // callback. The normal chooser, target checks, field recheck, and fill script
     // still run through this production path.
+    internal bool TestPaymentProviderReady(string address) => paymentSessions.Values.Any(provider =>
+        provider.Ready && provider.Address.AbsoluteUri == address);
+    internal bool TestPaymentFillPending => fillingSavedLogin;
     internal SavedCards? TestPaymentCardStore { get; set; }
     internal PasswordProof? TestPaymentCardProof { get; set; }
     internal Func<SavedCard, SavedLoginSite, Func<bool>, Task<bool>>? TestPaymentCardVerify { get; set; }
@@ -474,8 +478,205 @@ internal sealed partial class TabPage
         }
         """;
 
+    // Numeric execution context IDs are renderer-local. Keep the child session,
+    // unique isolated world and committed document together for the entire choice.
+    private sealed class PaymentSession(string session, string frame, string parent, Uri address)
+    {
+        internal readonly string Id = session, Frame = frame, Parent = parent;
+        internal readonly Uri Address = address;
+        internal readonly TaskCompletionSource ContextCreated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal string? Loader, Context;
+        internal int ContextId;
+        internal bool Ready;
+
+        internal void Created(JsonElement context)
+        {
+            if (Context != null || context.GetProperty("name").GetString() != PasswordFillWorld ||
+                !context.TryGetProperty("auxData", out var aux) ||
+                !aux.TryGetProperty("frameId", out var frameId) || frameId.GetString() != Frame ||
+                !aux.TryGetProperty("type", out var type) || type.GetString() != "isolated" ||
+                !context.TryGetProperty("uniqueId", out var unique) || unique.GetString() is not { Length: > 0 } id ||
+                !SameOrigin(Address, context.GetProperty("origin").GetString())) return;
+            ContextId = context.GetProperty("id").GetInt32();
+            Context = id;
+            ContextCreated.TrySetResult();
+        }
+
+        internal static bool SameOrigin(Uri expected, string? value) =>
+            Uri.TryCreate(value, UriKind.Absolute, out var actual) && actual.Scheme == "https" &&
+            actual.UserInfo.Length == 0 && actual.IdnHost == expected.IdnHost && actual.Port == expected.Port;
+    }
+
+    private readonly Dictionary<string, PaymentSession> paymentSessions = [];
+    private long paymentFrameRevision;
+    private bool findingPaymentFrames, repeatPaymentScan;
+
+    private void ObservePaymentFrames(CoreWebView2 core)
+    {
+        core.NavigationStarting += (_, _) =>
+        {
+            paymentFrameRevision++;
+            foreach (var provider in paymentSessions.Values.ToArray()) RemovePaymentSession(core, provider);
+        };
+        core.FrameNavigationStarting += (_, _) => paymentFrameRevision++;
+        core.FrameNavigationCompleted += (_, args) =>
+        {
+            if (args.IsSuccess && !disposed) _ = FindPaymentFrames();
+        };
+        core.GetDevToolsProtocolEventReceiver("Target.detachedFromTarget").DevToolsProtocolEventReceived += (_, args) =>
+        {
+            using var json = JsonDocument.Parse(args.ParameterObjectAsJson);
+            if (json.RootElement.GetProperty("sessionId").GetString() is { } id &&
+                paymentSessions.Remove(id, out var provider)) provider.ContextCreated.TrySetCanceled();
+        };
+    }
+
+    private void RemovePaymentSession(CoreWebView2 core, PaymentSession provider)
+    {
+        if (!paymentSessions.Remove(provider.Id)) return;
+        provider.ContextCreated.TrySetCanceled();
+        _ = DetachPaymentSession(core, provider.Id);
+    }
+
+    private static async Task DetachPaymentSession(CoreWebView2 core, string sessionId)
+    {
+        try { await PaymentCall(core, null, "Target.detachFromTarget", new { sessionId }); }
+        catch (Exception error) when (SavedLoginUnavailable(error)) { }
+    }
+
+    private static async Task<string?> AttachPaymentSession(CoreWebView2 core, string frame)
+    {
+        var call = core.CallDevToolsProtocolMethodAsync("Target.attachToTarget",
+            JsonSerializer.Serialize(new { targetId = frame, flatten = true }));
+        try { return Session(await call.WaitAsync(TimeSpan.FromSeconds(2))); }
+        catch (TimeoutException)
+        {
+            // Timing out the wait does not cancel the underlying WebView2 call.
+            // A late session must be detached without ever enabling bindings.
+            _ = DetachLate();
+            return null;
+        }
+
+        static string? Session(string reply)
+        {
+            using var json = JsonDocument.Parse(reply);
+            return json.RootElement.GetProperty("sessionId").GetString();
+        }
+
+        async Task DetachLate()
+        {
+            try
+            {
+                if (Session(await call) is { Length: > 0 } id) await DetachPaymentSession(core, id);
+            }
+            catch (Exception error) when (SavedLoginUnavailable(error)) { }
+        }
+    }
+
+    private static async Task<JsonElement> PaymentCall(CoreWebView2 core, string? session, string method, object request)
+    {
+        var json = JsonSerializer.Serialize(request);
+        var call = session == null ? core.CallDevToolsProtocolMethodAsync(method, json) :
+            core.CallDevToolsProtocolMethodForSessionAsync(session, method, json);
+        using var result = JsonDocument.Parse(await call.WaitAsync(TimeSpan.FromSeconds(2)));
+        return result.RootElement.Clone();
+    }
+
+    // Target discovery spans tabs. Only attach to a direct child of this
+    // document, and never replace the worker observer's auto-attach filter.
+    private async Task FindPaymentFrames()
+    {
+        if (findingPaymentFrames) { repeatPaymentScan = true; return; }
+        if (!app.Prefs.FillsSavedAddresses || app.AgentFor(owner) != null ||
+            PasswordDocument() is not { } target) return;
+        findingPaymentFrames = true;
+        var core = target.Core;
+        var page = new Uri(target.Address);
+        var setting = app.Prefs.AddressFillRevision;
+        bool Current() => app.Prefs.FillsSavedAddresses && app.Prefs.AddressFillRevision == setting &&
+            app.AgentFor(owner) == null && PasswordDocument() == target;
+        try
+        {
+            var tree = await PaymentCall(core, null, "Page.getFrameTree", new { });
+            var root = tree.GetProperty("frameTree").GetProperty("frame");
+            if (root.GetProperty("id").GetString() is not { Length: > 0 } parent ||
+                !PaymentSession.SameOrigin(page, root.GetProperty("url").GetString()) || !Current()) return;
+            var targets = await PaymentCall(core, null, "Target.getTargets", new { filter = new[] { new { type = "iframe" } } });
+            foreach (var info in targets.GetProperty("targetInfos").EnumerateArray())
+            {
+                if (!Current()) return;
+                if (info.GetProperty("type").GetString() != "iframe" ||
+                    !info.TryGetProperty("parentFrameId", out var ownerFrame) || ownerFrame.GetString() != parent ||
+                    info.GetProperty("targetId").GetString() is not { Length: > 0 } frame ||
+                    !Uri.TryCreate(info.GetProperty("url").GetString(), UriKind.Absolute, out var uri) ||
+                    !PaymentOriginAllowed(page, uri)) continue;
+                try
+                {
+                    // A frame can keep its target ID through a new document.
+                    // Completion can precede the old context's destruction event.
+                    if (paymentSessions.Values.FirstOrDefault(item => item.Frame == frame) is { } existing)
+                    {
+                        if (await VerifyPaymentFrame(target, existing) && paymentSessions.ContainsKey(existing.Id)) continue;
+                        RemovePaymentSession(core, existing);
+                    }
+                    if (!Current() || await AttachPaymentSession(core, frame) is not { Length: > 0 } session) continue;
+                    var provider = new PaymentSession(session, frame, parent, uri);
+                    paymentSessions.Add(session, provider);
+                    try
+                    {
+                        if (!Current() || !await VerifyPaymentFrame(target, provider)) continue;
+                        await PaymentCall(core, session, "Runtime.enable", new { });
+                        await PaymentCall(core, session, "Runtime.addBinding",
+                            new { name = "__searchLoginOffer", executionContextName = PasswordFillWorld });
+                        var world = await PaymentCall(core, session, "Page.createIsolatedWorld",
+                            new { frameId = frame, worldName = PasswordFillWorld });
+                        // WebView2 can deliver the reply before its executionContextCreated event.
+                        await provider.ContextCreated.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                        if (provider.Context is not { } context || world.GetProperty("executionContextId").GetInt32() != provider.ContextId ||
+                            !Current() || !paymentSessions.ContainsKey(session)) continue;
+                        var result = await PaymentCall(core, session, "Runtime.evaluate", new
+                        {
+                            uniqueContextId = context, expression = PasswordFillFields, silent = true
+                        });
+                        provider.Ready = !result.TryGetProperty("exceptionDetails", out _) && Current() &&
+                            await VerifyPaymentFrame(target, provider) && Current() && paymentSessions.ContainsKey(session);
+                    }
+                    finally { if (!provider.Ready) RemovePaymentSession(core, provider); }
+                }
+                catch (Exception error) when (SavedLoginUnavailable(error)) { }
+            }
+        }
+        catch (Exception error) when (SavedLoginUnavailable(error)) { }
+        finally
+        {
+            findingPaymentFrames = false;
+            if (repeatPaymentScan) { repeatPaymentScan = false; _ = FindPaymentFrames(); }
+        }
+    }
+
+    private static async Task<bool> VerifyPaymentFrame(SavedLoginDocument target, PaymentSession provider)
+    {
+        var page = new Uri(target.Address);
+        if (!PaymentOriginAllowed(page, provider.Address)) return false;
+        var details = await PaymentCall(target.Core, provider.Id, "Target.getTargetInfo", new { });
+        var info = details.GetProperty("targetInfo");
+        if (info.GetProperty("type").GetString() != "iframe" ||
+            info.GetProperty("targetId").GetString() != provider.Frame ||
+            info.GetProperty("parentFrameId").GetString() != provider.Parent ||
+            !PaymentSession.SameOrigin(provider.Address, info.GetProperty("url").GetString())) return false;
+        var tree = await PaymentCall(target.Core, provider.Id, "Page.getFrameTree", new { });
+        var frame = tree.GetProperty("frameTree").GetProperty("frame");
+        if (frame.GetProperty("id").GetString() != provider.Frame ||
+            (frame.TryGetProperty("parentId", out var parent) && parent.GetString() != provider.Parent) ||
+            !PaymentSession.SameOrigin(provider.Address, frame.GetProperty("url").GetString()) ||
+            !PaymentSession.SameOrigin(provider.Address, frame.GetProperty("securityOrigin").GetString()) ||
+            frame.GetProperty("loaderId").GetString() is not { Length: > 0 } loader) return false;
+        provider.Loader ??= loader;
+        return provider.Loader == loader;
+    }
+
     private async Task<bool> OfferPaymentCard(SavedLoginDocument target, string context, string id, int revision,
-        double left, double top, double bottom, double width)
+        double left, double top, double bottom, double width, PaymentSession? provider = null)
     {
         if (!app.Prefs.FillsSavedAddresses || app.AgentFor(owner) != null) return false;
 #if SEARCH_SMOKE_TESTS
@@ -484,17 +685,20 @@ internal sealed partial class TabPage
 #else
         if (app.IsTest) return false;
 #endif
-        if (await PaymentFrameOffset(target, context) is not { } offset) return false;
+        var frameRevision = paymentFrameRevision;
+        var setting = app.Prefs.AddressFillRevision;
+        bool FrameCurrent() => provider == null || (provider.Ready && paymentFrameRevision == frameRevision &&
+            paymentSessions.GetValueOrDefault(provider.Id) == provider && provider.Context == context);
+        if (!FrameCurrent() || await PaymentFrameOffset(target, context, provider) is not { } offset) return false;
         left += offset.X;
         top += offset.Y;
         bottom += offset.Y;
         if (left >= container.ActualWidth || top >= container.ActualHeight ||
             bottom <= 0 || left + width <= 0 || !owner.IsActive || revision != loginOfferRevision ||
             PasswordDocument() != target) return false;
-        var setting = app.Prefs.AddressFillRevision;
-        bool Current() => owner.IsActive && app.AgentFor(owner) == null && PasswordDocument() == target && app.Prefs.FillsSavedAddresses &&
+        bool Current() => FrameCurrent() && owner.IsActive && app.AgentFor(owner) == null && PasswordDocument() == target && app.Prefs.FillsSavedAddresses &&
             app.Prefs.AddressFillRevision == setting;
-        if (!await PasswordFillCall(target.Core, context, PreparePaymentCard, id).WaitAsync(TimeSpan.FromSeconds(2))) return false;
+        if (!Current() || !await CallFillWorld(target.Core, provider?.Id, context, PreparePaymentCard, id).WaitAsync(TimeSpan.FromSeconds(2))) return false;
         if (!Current() || revision != loginOfferRevision) return true;
 #if SEARCH_SMOKE_TESTS
         var store = app.IsTest ? TestPaymentCardStore! : new SavedCards(app.DataPath);
@@ -521,15 +725,14 @@ internal sealed partial class TabPage
                 string[] kinds = [];
                 async Task<bool> CheckFields()
                 {
-                    if (!Current() || await PaymentFrameOffset(target, context) != offset || !Current()) return false;
-                    using var response = JsonDocument.Parse(await target.Core.CallDevToolsProtocolMethodAsync(
-                        "Runtime.callFunctionOn", JsonSerializer.Serialize(new
+                    if (!Current() || await PaymentFrameOffset(target, context, provider) != offset || !Current()) return false;
+                    var response = await PaymentCall(target.Core, provider?.Id, "Runtime.callFunctionOn", new
                         {
                             uniqueContextId = context,
                             functionDeclaration = "function(id) { return globalThis.searchPaymentPick?.kinds(id); }",
                             arguments = new[] { new { value = id } }, returnByValue = true, silent = true
-                        })).WaitAsync(TimeSpan.FromSeconds(2)));
-                    if (response.RootElement.GetProperty("result").TryGetProperty("value", out var value))
+                        });
+                    if (response.GetProperty("result").TryGetProperty("value", out var value))
                         kinds = value.Deserialize<string[]>() ?? [];
                     return kinds.Length > 0;
                 }
@@ -543,9 +746,11 @@ internal sealed partial class TabPage
 #endif
                     (owner, target.Site, CheckFields));
                 if (!Current()) return;
-                if (secret == null || !await PasswordFillCall(target.Core, context,
-                    "function(id, data) { return globalThis.searchPaymentPick?.fill(id, data) === true; }",
-                    id, JsonSerializer.Serialize(secret.Fields(kinds))).WaitAsync(TimeSpan.FromSeconds(2)))
+                if (secret == null || !await CallFillWorld(target.Core, provider?.Id, context,
+                    "function(id, data, sentAt) { return Math.abs(Date.now() - Number(sentAt)) < 2000 && " +
+                    "globalThis.searchPaymentPick?.fill(id, data) === true; }",
+                    id, JsonSerializer.Serialize(secret.Fields(kinds)), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                        .ToString(CultureInfo.InvariantCulture)).WaitAsync(TimeSpan.FromSeconds(2)))
                     owner.Status("Search couldn’t verify and fill this card.");
             }
             catch (Exception error) when (SavedLoginUnavailable(error))
@@ -572,12 +777,12 @@ internal sealed partial class TabPage
     }
 
     // Recheck the exact isolated world and the complete frame chain after proof.
-    // Unknown or remote frames missing from the inspected tree cannot receive a card.
-    private async Task<Point?> PaymentFrameOffset(SavedLoginDocument target, string context)
+    private async Task<Point?> PaymentFrameOffset(SavedLoginDocument target, string context, PaymentSession? provider)
     {
         if (!Uri.TryCreate(target.Address, UriKind.Absolute, out var page)) return null;
-        var frame = passwordFillFrameContexts.FirstOrDefault(entry =>
-            passwordFillContexts.GetValueOrDefault(entry.Key) == context).Value;
+        var frame = provider == null ? passwordFillFrameContexts.FirstOrDefault(entry =>
+            passwordFillContexts.GetValueOrDefault(entry.Key) == context).Value :
+            (FrameId: provider.Frame, Origin: provider.Address.AbsoluteUri);
         if (string.IsNullOrEmpty(frame.FrameId) || !Uri.TryCreate(frame.Origin, UriKind.Absolute, out var source) ||
             !PaymentOriginAllowed(page, source)) return null;
 
@@ -598,7 +803,14 @@ internal sealed partial class TabPage
                     return uri.IdnHost == source.IdnHost && uri.Port == source.Port;
                 return node.TryGetProperty("childFrames", out var children) && children.EnumerateArray().Any(Allowed);
             }
-            if (!Allowed(root)) return null;
+            if (provider != null)
+            {
+                var main = root.GetProperty("frame");
+                if (main.GetProperty("id").GetString() != provider.Parent ||
+                    !PaymentSession.SameOrigin(page, main.GetProperty("url").GetString()) ||
+                    !await VerifyPaymentFrame(target, provider)) return null;
+            }
+            else if (!Allowed(root)) return null;
             if (root.GetProperty("frame").GetProperty("id").GetString() == frame.FrameId) return new Point();
             // The input's rectangle is relative to the frame's content box.
             using var element = await Call("DOM.getFrameOwner", new { frameId = frame.FrameId });

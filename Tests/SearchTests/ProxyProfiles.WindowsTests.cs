@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using System.Windows.Interop;
 using Microsoft.Web.WebView2.Core;
@@ -38,7 +40,9 @@ internal static partial class SmokeTest
             var core = owner.CoreWebView2;
             var directory = Directory.CreateDirectory(Path.Combine(root, "extension")).FullName;
             File.WriteAllText(Path.Combine(directory, "manifest.json"), """
-                {"manifest_version":3,"name":"Search PAC fixture","version":"1.0","permissions":["proxy"]}
+                {"manifest_version":3,"name":"Search PAC fixture","version":"1.0",
+                 "permissions":["proxy","webRequest","webRequestAuthProvider"],
+                 "host_permissions":["http://pac.search.test/*"]}
                 """);
             File.WriteAllText(Path.Combine(directory, "proxy.html"), "<!doctype html>");
             var extension = await core.Profile.AddBrowserExtensionAsync(directory).WaitAsync(token);
@@ -64,10 +68,26 @@ internal static partial class SmokeTest
                     "Search suggestions follow the profile's extension PAC script.");
             }
 
+            await CheckProxyChallenges(core);
+            using (var reserved = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+            {
+                reserved.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+                await SetPac(core, $$"""
+                    function FindProxyForURL(url, host) {
+                        if (host !== '{{mappedHost}}') return 'DIRECT';
+                        var first = 'PROXY {{reserved.LocalEndPoint}}';
+                        return shExpMatch(url, '*/ordered') ? first + '; PROXY 127.0.0.1:{{proxy.Port}}' : first;
+                    }
+                    """, dataUrl: true);
+                await CheckRoute(environment, profile, pacTarget, "/ordered", throughProxy: true);
+                await CheckRoute(environment, profile, pacTarget, "/no-direct", throughProxy: null);
+            }
             await SetPac(core, "function FindProxyForURL(url, host) {");
             await CheckRoute(environment, profile, pacTarget, "/mandatory", throughProxy: null);
             await extension.RemoveAsync().WaitAsync(token);
             await CheckRoute(environment, profile, pacTarget, "/released", throughProxy: false);
+            Check(origin.Requests.All(request => !request.Headers.ContainsKey("Proxy-Authorization") &&
+                !request.Headers.ContainsKey("Authorization")), "Direct requests never carry proxy credentials.");
         }
         finally { owner.Close(); }
 
@@ -110,6 +130,138 @@ internal static partial class SmokeTest
             "The isolated managed transport uses the manual route without changing the app's default.");
         proxy.Stop();
         await CheckRoute(fixedEnvironment, privateProfile, target, "/manual-unavailable", throughProxy: null, inPrivate: true);
+
+        async Task CheckProxyChallenges(CoreWebView2 core)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            var pending = timeout.Token;
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var endpoint = new Uri($"http://{listener.LocalEndpoint}/");
+            var login = new NetworkCredential("fixture", Guid.NewGuid().ToString("N"));
+            var expected = "Basic " + Convert.ToBase64String(Encoding.ASCII.GetBytes(login.UserName + ":" + login.Password));
+            var destination = new Uri(origin.Address + "managed-auth");
+            var credentials = new ProxyWindows.SessionCredentials(endpoint);
+            using var client = new HttpClient(new HttpClientHandler
+            {
+                Proxy = new WebProxy(endpoint, false) { Credentials = credentials }
+            });
+            credentials.Set(destination, login);
+            Check(credentials.GetCredential(endpoint, "Basic") == null, "Reject a sign-in for another endpoint.");
+            credentials.Set(endpoint, login);
+            Check(credentials.GetCredential(destination, "Basic") == null && credentials.GetCredential(endpoint, "NTLM") == null,
+                "The session sign-in is scoped to Basic and to the configured proxy.");
+            var managedRequest = client.GetAsync(destination, pending);
+            await Challenge(destination);
+            using var result = await managedRequest;
+            Check(result.IsSuccessStatusCode, "The managed proxy answers a 407 challenge.");
+            credentials.Set(endpoint, null);
+            Check(credentials.GetCredential(endpoint, "Basic") == null, "Clear a session sign-in.");
+
+            var settings = new ProxySettingsValue(ProxyMode.Http, endpoint.Host,
+                endpoint.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var manualRuntime = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(root, "manual-auth"),
+                options: ProxyWindows.BrowserOptions(settings, ProxyWindows.ConfigureAtStartup(settings, flags, null, _ => { })))
+                .WaitAsync(pending);
+            var manualBrowser = await Open(manualRuntime, profile);
+            try
+            {
+                var manualTarget = new Uri(origin.Address + "manual-auth");
+                var answered = false;
+                manualBrowser.CoreWebView2.BasicAuthenticationRequested += (_, args) =>
+                {
+                    if (answered || !ProxyWindows.IsProxyAuthentication(endpoint, args.Uri) ||
+                        !Uri.TryCreate(args.Uri, UriKind.Absolute, out var server) ||
+                        HttpAuthSpace.Parse(server, args.Challenge) is not { Realm: "fixture" } space ||
+                        !ProxyWindows.CanAskForProxyLogin(server, manualTarget, space))
+                    {
+                        args.Cancel = true;
+                        return;
+                    }
+                    args.Response.UserName = login.UserName;
+                    args.Response.Password = login.Password;
+                    answered = true;
+                };
+                var manualNavigation = Navigate(manualBrowser.CoreWebView2, manualTarget.AbsoluteUri);
+                await Challenge(manualTarget);
+                await manualNavigation;
+                Check(answered, "WebView2 identifies the manual proxy in its challenge.");
+            }
+            finally { manualBrowser.Close(); }
+
+            // The manual profile may still open speculative connections.
+            // Use a separate port for the extension's authentication cache.
+            using var pacListener = new TcpListener(IPAddress.Loopback, 0);
+            pacListener.Start();
+            var pacPort = ((IPEndPoint)pacListener.LocalEndpoint).Port;
+            var address = new Uri(pacTarget + "/pac-auth");
+            await SetPac(core, $$"""
+                function FindProxyForURL(url, host) {
+                    if (dnsDomainIs(host, '.search.test') && shExpMatch(url, '*/pac-auth'))
+                        return 'PROXY 127.0.0.1:{{pacPort}}';
+                    return 'DIRECT';
+                }
+                """);
+            var installed = await core.ExecuteScriptAsync($$"""
+                (() => {
+                    chrome.webRequest.onAuthRequired.addListener((details, answer) => {
+                        if (!details.isProxy || details.statusCode !== 407 || details.scheme !== 'basic' ||
+                            details.challenger.host !== '127.0.0.1' || details.challenger.port !== {{pacPort}} ||
+                            details.realm !== 'fixture' || details.url !== '{{address.AbsoluteUri}}')
+                            return answer({cancel:true});
+                        answer({authCredentials:{username:'fixture',password:'{{login.Password}}'} });
+                    }, {urls:['http://pac.search.test/pac-auth']}, ['asyncBlocking']);
+                    return true;
+                })()
+                """).WaitAsync(pending);
+            Check(installed == "true", "The local PAC extension listens for its proxy challenge.");
+            var browser = await Open(environment, profile);
+            try
+            {
+                browser.CoreWebView2.BasicAuthenticationRequested += (_, args) => args.Cancel = true;
+                var navigation = Navigate(browser.CoreWebView2, address.AbsoluteUri);
+                await Challenge(address, pacListener);
+                Check(await navigation, "The extension answers a real PAC proxy challenge.");
+            }
+            finally { browser.Close(); }
+            Check(!origin.Requests.Any(request => request.Line.Contains("-auth HTTP/", StringComparison.Ordinal)),
+                "Neither proxy challenge retried directly.");
+
+            async Task Challenge(Uri target, TcpListener? proxyListener = null)
+            {
+                var attempt = 0;
+                while (attempt < 2)
+                {
+                    using var socket = await (proxyListener ?? listener).AcceptTcpClientAsync(pending);
+                    using var stream = socket.GetStream();
+                    using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                    // WebView2 can preconnect or make unrelated runtime requests.
+                    // Close them without issuing a challenge or forwarding traffic.
+                    using var firstLine = CancellationTokenSource.CreateLinkedTokenSource(pending);
+                    firstLine.CancelAfter(TimeSpan.FromSeconds(1));
+                    try
+                    {
+                        if (await reader.ReadLineAsync(firstLine.Token) != $"GET {target.AbsoluteUri} HTTP/1.1") continue;
+                    }
+                    catch (OperationCanceledException) when (!pending.IsCancellationRequested) { continue; }
+                    catch (IOException) { continue; }
+                    string? authorization = null;
+                    while (await reader.ReadLineAsync(pending) is { Length: > 0 } header)
+                    {
+                        Check(!header.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase),
+                            "A proxy response never uses an origin credential.");
+                        if (header.StartsWith("Proxy-Authorization:", StringComparison.OrdinalIgnoreCase))
+                            authorization = header[(header.IndexOf(':') + 1)..].Trim();
+                    }
+                    Check(authorization == (attempt == 0 ? null : expected),
+                        "The proxy receives its synthetic credential only after a challenge.");
+                    var status = attempt == 0 ? "407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"fixture\"" : "200 OK";
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), pending);
+                    attempt++;
+                }
+            }
+        }
 
         async Task<CoreWebView2Controller> Open(CoreWebView2Environment runtime, string name, bool inPrivate = false)
         {
@@ -154,8 +306,10 @@ internal static partial class SmokeTest
             finally { core.NavigationCompleted -= Finished; }
         }
 
-        async Task SetPac(CoreWebView2 core, string script)
+        async Task SetPac(CoreWebView2 core, string script, bool dataUrl = false)
         {
+            var source = dataUrl ? "data:application/x-ns-proxy-autoconfig;base64," +
+                Convert.ToBase64String(Encoding.UTF8.GetBytes(script)) : script;
             var stamp = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", JsonSerializer.Serialize(new
             {
                 awaitPromise = true,
@@ -163,7 +317,7 @@ internal static partial class SmokeTest
                 expression = $$"""
                     (async () => {
                       await chrome.proxy.settings.set({ value: {
-                        mode: 'pac_script', pacScript: { data: {{JsonSerializer.Serialize(script)}}, mandatory: true }
+                        mode: 'pac_script', pacScript: { {{(dataUrl ? "url" : "data")}}: {{JsonSerializer.Serialize(source)}}, mandatory: true }
                       }, scope: 'regular' });
                       return (await chrome.proxy.settings.get({})).levelOfControl;
                     })()

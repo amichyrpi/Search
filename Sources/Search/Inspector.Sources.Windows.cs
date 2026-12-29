@@ -185,6 +185,9 @@ internal sealed partial class InspectorView
         sourcesPane.Children.Add(sourceSearchStatus);
 
         StyleList(sourceTree, "WebInspectorSourcesTree", "Page resources");
+        VirtualizingPanel.SetIsVirtualizing(sourceTree, true);
+        VirtualizingPanel.SetScrollUnit(sourceTree, ScrollUnit.Pixel);
+        ScrollViewer.SetCanContentScroll(sourceTree, true);
         groupSources = Target.GroupSourcesByAuthored;
         var group = new MenuItem { Header = "Group by Authored/Deployed", IsCheckable = true, IsChecked = groupSources };
         group.Click += (_, _) =>
@@ -270,12 +273,7 @@ internal sealed partial class InspectorView
         split.Children.Add(viewer);
         BuildWatchPane(split);
         sourcesPane.Children.Add(WithSnippets(split));
-        sourcesPane.IsVisibleChanged += (_, _) =>
-        {
-            MonitorSourceResponses();
-            if (!sourcesPane.IsVisible && !SearchingDrawer) sourceMapScan?.Cancel();
-            ScheduleSourceRefresh();
-        };
+        sourcesPane.IsVisibleChanged += (_, _) => ScheduleSourceRefresh();
         sourceRefresh.Tick += (_, _) =>
         {
             sourceRefresh.Stop();
@@ -300,15 +298,19 @@ internal sealed partial class InspectorView
 
     private void MonitorSourceResponses()
     {
-        var next = sourcesPane.IsVisible && !dead ? inspectedCore : null;
+        // The dock can be detached and reattached during navigation. Tying
+        // response lifetime to WPF visibility drops in-flight script bodies.
+        var next = !dead && (tool == InspectorTool.Sources || SearchingDrawer) ? inspectedCore : null;
         if (sourceResponseCore == next) return;
         try
         {
             if (sourceResponseCore != null) sourceResponseCore.WebResourceResponseReceived -= OnSourceResponse;
             sourceResponseCore = next;
             if (next != null) next.WebResourceResponseReceived += OnSourceResponse;
-            // WPF can hide Sources briefly while rebuilding its dock. Keep
-            // this document's responses until navigation or inspector close.
+            if (next == null) sourceMapScan?.Cancel();
+            // Apply the Network buffer limits after the response listener
+            // changes, before navigation starts delivering new resources.
+            if (!dead && inspectedCore is { } core) _ = EnableNetwork(core);
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
     }
@@ -331,7 +333,8 @@ internal sealed partial class InspectorView
             if (!headers.Contains("Content-Length") || !long.TryParse(headers.GetHeader("Content-Length"), out var length) ||
                 length is <= SourceTextLimit or > DeveloperSourcesGrouping.MapByteLimit || !headers.Contains("Content-Type")) return;
             var type = headers.GetHeader("Content-Type");
-            if (!type.Contains("javascript", StringComparison.OrdinalIgnoreCase) && !type.StartsWith("text/css", StringComparison.OrdinalIgnoreCase)) return;
+            if (!(type.Contains("javascript", StringComparison.OrdinalIgnoreCase) && SourceMapsEnabled("js")) &&
+                !(type.StartsWith("text/css", StringComparison.OrdinalIgnoreCase) && SourceMapsEnabled("css"))) return;
             var address = args.Request.Uri;
             if (address.Length > 8192) return;
             if (largeScripts.ContainsKey(address)) return;
@@ -361,7 +364,15 @@ internal sealed partial class InspectorView
         try
         {
             token.ThrowIfCancellationRequested();
-            var stream = await response.GetContentAsync();
+            Stream? stream;
+            try { stream = await response.GetContentAsync(); }
+            catch (System.Runtime.InteropServices.COMException error) when (error.HResult == unchecked((int)0xFFFF8300))
+            {
+                // A body can still be arriving when WebView2 reports the
+                // headers. Retry this same response once, never the request.
+                await Task.Delay(150, token);
+                stream = await response.GetContentAsync();
+            }
             if (stream == null) return default;
             return await Task.Run(() =>
             {
@@ -714,10 +725,41 @@ internal sealed partial class InspectorView
     {
         if (!sourceItems.ContainsKey(file) && authored.ContainsKey(file)) RenderSourceTree();
         if (!sourceItems.TryGetValue(file, out var item)) return;
-        for (var parent = ItemsControl.ItemsControlFromItemContainer(item); parent is TreeViewItem ancestor;
-            parent = ItemsControl.ItemsControlFromItemContainer(ancestor)) ancestor.IsExpanded = true;
+        // Off-screen rows have a logical parent but may have no visual
+        // container yet. Expand first, then realize just the requested path.
+        for (var parent = item.Parent; parent is TreeViewItem ancestor; parent = ancestor.Parent)
+            ancestor.IsExpanded = true;
         item.IsSelected = true;
-        if (sourceTree.IsVisible) item.BringIntoView();
+        if (!sourceTree.IsVisible) return;
+        if (item.IsVisible) item.BringIntoView();
+        else Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (dead || !autoRevealSources || selectedSource != file || !sourceTree.IsVisible ||
+                sourceItems.GetValueOrDefault(file) != item) return;
+            Realize(item);
+            item.BringIntoView();
+        });
+
+        static void Realize(TreeViewItem row)
+        {
+            if (row.IsVisible || row.Parent is not ItemsControl owner) return;
+            if (owner is TreeViewItem branch) Realize(branch);
+            owner.UpdateLayout();
+            if (row.IsVisible) return;
+            var index = owner.Items.IndexOf(row);
+            if (index >= 0) ItemsHost(owner)?.BringIndexIntoViewPublic(index);
+        }
+
+        static VirtualizingPanel? ItemsHost(DependencyObject node)
+        {
+            if (node is VirtualizingPanel { IsItemsHost: true } host) return host;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+            {
+                var child = VisualTreeHelper.GetChild(node, i);
+                if (child is not TreeViewItem && ItemsHost(child) is { } panel) return panel;
+            }
+            return null;
+        }
     }
 
     private async Task OpenSource(SourceFile file, int offset = -1, int length = 0)

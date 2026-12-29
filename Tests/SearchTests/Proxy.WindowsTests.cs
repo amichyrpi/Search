@@ -31,7 +31,17 @@ internal static partial class SmokeTest
         Check(ProxyWindows.IsProxyAuthentication(http.Endpoint, "http://127.0.0.1/") &&
             !ProxyWindows.IsProxyAuthentication(http.Endpoint, "https://127.0.0.1/") &&
             !ProxyWindows.IsProxyAuthentication(http.Endpoint, "http://127.0.0.1:81/"),
-            "Only a challenge from the active HTTP proxy endpoint is canceled.");
+            "The HTTP proxy challenge must match the configured endpoint.");
+        var endpoint = http.Endpoint!;
+        var page = new Uri("http://127.0.0.1:8080/");
+        var basic = HttpAuthSpace.Parse(endpoint, "Basic realm=\"fixture\"")!;
+        Check(ProxyWindows.CanAskForProxyLogin(endpoint, page, basic) &&
+            !ProxyWindows.CanAskForProxyLogin(endpoint, endpoint, basic) &&
+            !ProxyWindows.CanAskForProxyLogin(new Uri(endpoint, "/site"), page, basic) &&
+            !ProxyWindows.CanAskForProxyLogin(new Uri(endpoint, "/?site"), page, basic) &&
+            !ProxyWindows.CanAskForProxyLogin(endpoint, null, basic) &&
+            !ProxyWindows.CanAskForProxyLogin(endpoint, page, basic with { Method = "NTLM" }),
+            "Only a Basic challenge at the proxy root for another destination may ask for a proxy sign-in.");
 
         var socks = new ProxySettingsValue(ProxyMode.Socks5, "[::1]", "1080");
         var socksArgs = ProxyWindows.ConfigureAtStartup(socks, "", null, value => proxy = value);

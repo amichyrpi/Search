@@ -44,7 +44,7 @@ internal sealed partial class TabPage
         if (disposed) return;
         core.GetDevToolsProtocolEventReceiver("Runtime.bindingCalled").DevToolsProtocolEventReceived += (_, args) =>
         {
-            if (disposed) return;
+            if (disposed || args.SessionId.Length != 0) return;
             try
             {
                 using var notification = JsonDocument.Parse(args.ParameterObjectAsJson);
@@ -115,6 +115,7 @@ internal sealed partial class TabPage
 
     private void RefreshCheckoutCardSetting()
     {
+        _ = FindPaymentFrames();
         var enabled = CanOfferCheckoutCard() && (Source is not { } address ||
             owner.Site(this, address)?.NoCheckoutCardOffers != true);
         if (!enabled) DismissCheckoutCard();

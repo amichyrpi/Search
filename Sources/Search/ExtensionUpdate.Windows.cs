@@ -104,6 +104,7 @@ internal sealed partial class App
                     IsTest ? ExtensionUpdateFixture : null, timeout.Token);
                 if (!Current()) return "The installed extension changed.";
                 update.Succeeded(DateTimeOffset.UtcNow, available);
+                if (available != null) SyncExtensionCopies(catalog);
                 Dirty();
                 return available == null ? "This extension is up to date." : $"Version {available} is ready for review.";
             }

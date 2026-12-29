@@ -7,20 +7,20 @@ namespace Search.Windows;
 internal sealed partial class WpfSettings
 {
     private const string ProfileExtensionsTitle = "Separate extensions by profile";
-    private bool MultipleExtensionProfiles => app.ManagedProfileSpaces().Select(space => App.ProfileName(space.Profile))
-        .Any(profile => profile != "Default");
+    private bool MultipleExtensionProfiles => app.ManagedProfileSpaces()
+        .Any(space => space.SeparateSignIns || App.ProfileName(space.Profile) != "Default");
 
     private string ProfileExtensionsDetail(bool available)
     {
-        if (!available) return "Available with more than one profile.";
+        if (!available) return "Available with another profile or a space with separate sign-ins.";
         var personal = app.PersonalProfileName;
         if (Prefs.ProfileExtensions != app.SeparateProfileExtensions)
             return Prefs.ProfileExtensions
-                ? $"Restart Search to stop offering copies of extensions from {personal} in other profiles. WebView2 keeps each profile's extension runtime separate."
-                : $"Restart Search to offer copies of extensions from {personal} in other profiles. WebView2 keeps each profile's extension runtime separate.";
+                ? $"Restart Search to stop offering copies from {personal} and pause shared pins and update notices. WebView2 keeps each profile's extension runtime separate."
+                : $"Restart Search to offer copies from {personal} and resume shared pins and update notices. WebView2 keeps each profile's extension runtime separate.";
         return app.SeparateProfileExtensions
             ? "WebView2 keeps each profile's extension runtime separate. Install extensions in each profile; each installation keeps its own data and permissions. Changes take effect after restart."
-            : $"WebView2 keeps each profile's extension runtime separate. Other profiles can install copies of extensions from {personal} with your approval. Each copy has its own data and permissions. Changes take effect after restart.";
+            : $"WebView2 keeps each profile's extension runtime separate. Approve copies from {personal} in other profiles or spaces with separate sign-ins. New copies share toolbar pin changes and update notices. Data and permissions stay separate. Changes take effect after restart.";
     }
 
     private FrameworkElement ProfileExtensionsToggle(bool available)

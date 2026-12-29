@@ -170,9 +170,10 @@ internal static partial class SmokeTest
         }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DESKTOP_UPDATE") == "1")
         {
+            await ExerciseUpdater();
             await ExerciseDesktopUpdate(app);
             File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                "PASS desktop update activation, interrupted switch, retry and changed payload rejection.");
+                "PASS desktop update activation, interrupted switch, startup rollback, manual retry and changed payload rejection.");
             app.Shutdown();
             return;
         }

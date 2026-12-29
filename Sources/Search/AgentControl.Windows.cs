@@ -13,18 +13,30 @@ internal sealed partial class App
 {
     // Only the Settings gesture creates this listener. Neither a changed preferences
     // file, a folder sync, nor an MCP launch can turn on access in a later session.
-    private NamedPipeServerStream? agentListener;
-    private CancellationTokenSource? agentConnection;
-    private AgentBanner? agentBanner;
-    internal bool AgentsEnabled => agentListener != null;
-    internal bool HasAgent => agentBanner != null;
+    private const int MaxAgents = 16;
+    private readonly HashSet<NamedPipeServerStream> agentListeners = [];
+    // The dispatcher owns this map. A new connection always gets a new identity,
+    // even when a pipe is reused or two launchers report the same name.
+    private readonly Dictionary<CancellationTokenSource, AgentBanner?> agents = [];
+    private long nextAgentNumber;
+    internal bool AgentsEnabled => agentListeners.Count != 0;
+    internal bool HasAgent => agents.Values.Any(banner => banner != null);
     internal event Action? AgentChanged;
-    internal AgentBanner? AgentFor(BrowserWindow owner) => agentBanner?.Owner == owner ? agentBanner : null;
+    internal IEnumerable<AgentBanner> AgentsFor(BrowserWindow owner) =>
+        agents.Values.OfType<AgentBanner>().Where(banner => banner.Owner == owner);
+    internal AgentBanner? AgentFor(BrowserWindow owner) => AgentsFor(owner).FirstOrDefault();
 
-    private void SetAgent(AgentBanner? banner)
+    private void CloseAgent(CancellationTokenSource connection, bool disconnect)
     {
-        if (agentBanner == banner) return;
-        agentBanner = banner;
+        if (!agents.TryGetValue(connection, out var banner)) return;
+        if (disconnect)
+        {
+            agents.Remove(connection);
+            connection.Cancel();
+        }
+        else agents[connection] = null;
+        if (banner == null) return;
+        banner.Close();
         AgentChanged?.Invoke();
     }
 
@@ -116,41 +128,50 @@ internal sealed partial class App
         if (enabled == AgentsEnabled) return true;
         if (!enabled)
         {
-            var listener = agentListener;
-            agentListener = null;
+            var listeners = agentListeners.ToArray();
+            agentListeners.Clear();
             StopAgent();
-            listener?.Dispose();
+            foreach (var listener in listeners) listener.Dispose();
             return true;
         }
         if (exiting) return false;
         try
         {
-            agentListener = new NamedPipeServerStream(AgentPipe(DataPath), PipeDirection.InOut, 1,
-                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance | PipeOptions.CurrentUserOnly);
-            _ = AcceptAgentsAsync(agentListener);
+            // Claim the name first, then reserve every slot before serving any
+            // client. Keep these instances open across connections.
+            var name = AgentPipe(DataPath);
+            for (var i = 0; i < MaxAgents; i++)
+            {
+                var options = PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly;
+                if (i == 0) options |= PipeOptions.FirstPipeInstance;
+                agentListeners.Add(new NamedPipeServerStream(name, PipeDirection.InOut, MaxAgents,
+                    PipeTransmissionMode.Byte, options));
+            }
+            foreach (var listener in agentListeners.ToArray()) _ = AcceptAgentsAsync(listener);
             return AgentsEnabled;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            SetAgentsEnabled(false);
+            return false;
+        }
     }
 
     internal void StopAgent()
     {
-        var banner = agentBanner;
-        SetAgent(null);
-        agentConnection?.Cancel();
-        banner?.Close();
+        foreach (var connection in agents.Keys.ToArray()) CloseAgent(connection, disconnect: true);
     }
 
     private async Task AcceptAgentsAsync(NamedPipeServerStream listener)
     {
         try
         {
-            while (listener == agentListener)
+            while (agentListeners.Contains(listener))
             {
                 await listener.WaitForConnectionAsync(stop.Token);
-                if (listener != agentListener) break;
+                if (!agentListeners.Contains(listener)) break;
                 using var connection = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                agentConnection = connection;
+                agents.Add(connection, null);
                 try
                 {
                     if (SameSearchProcess(listener, server: true, out var launcher))
@@ -163,20 +184,18 @@ internal sealed partial class App
                 catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
                 finally
                 {
-                    if (connection == agentConnection)
-                    {
-                        agentConnection = null;
-                        StopAgent();
-                    }
+                    CloseAgent(connection, disconnect: true);
                 }
-                if (listener == agentListener && listener.IsConnected) listener.Disconnect();
+                // A peer that closed its end can leave the pipe in Broken state,
+                // which also requires Disconnect before the next accept.
+                if (agentListeners.Contains(listener)) listener.Disconnect();
             }
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or OperationCanceledException or
             UnauthorizedAccessException) { }
         finally
         {
-            if (listener == agentListener) agentListener = null;
+            agentListeners.Remove(listener);
             listener.Dispose();
         }
     }
@@ -184,18 +203,17 @@ internal sealed partial class App
     private Task<AgentReply> AgentAction(CancellationTokenSource connection, AgentRequest request, string client,
         string? launcher, CancellationToken token)
     {
-        if (connection != agentConnection || connection.IsCancellationRequested || token.IsCancellationRequested || !AgentsEnabled)
+        if (!agents.TryGetValue(connection, out var banner) || connection.IsCancellationRequested ||
+            token.IsCancellationRequested || !AgentsEnabled)
             return Task.FromResult(new AgentReply(false, "Search is disconnected."));
         if (request.Action == "stop")
         {
             // A protocol stop should still receive its response. A subsequent
             // open starts from an empty browser with a new approval prompt.
-            var banner = agentBanner;
-            SetAgent(null);
-            banner?.Close();
+            CloseAgent(connection, disconnect: false);
             return Task.FromResult(new AgentReply(true, "Agent session stopped."));
         }
-        if (agentBanner == null)
+        if (banner == null)
         {
             if (request.Action != "open")
                 return Task.FromResult(new AgentReply(false, "Open an agent tab first."));
@@ -205,10 +223,12 @@ internal sealed partial class App
             AgentBanner? created = null;
             created = new AgentBanner(this, owner, () =>
             {
-                if (agentBanner != created) return;
-                SetAgent(null);
+                if (!agents.TryGetValue(connection, out var current) || current != created) return;
+                agents.Remove(connection);
                 connection.Cancel();
-            }, fixture: null, clientName: client, program: launcher, askedFor: request.AskedFor);
+                AgentChanged?.Invoke();
+            }, fixture: null, clientName: client, program: launcher, askedFor: request.AskedFor,
+                number: ++nextAgentNumber);
             created.PreviewKeyDown += (_, args) =>
             {
                 if (!IsStopAgentKey(args.Key == Key.System ? args.SystemKey : args.Key, Keyboard.Modifiers)) return;
@@ -216,11 +236,13 @@ internal sealed partial class App
                 StopAgent();
             };
             if (IsTest) created.ShowActivated = false;
-            SetAgent(created);
+            agents[connection] = created;
             created.Show();
+            AgentChanged?.Invoke();
         }
-        return agentBanner?.HandleAsync(request, token)
-            ?? Task.FromResult(new AgentReply(false, "The agent session ended."));
+        return agents.TryGetValue(connection, out var currentBanner) && currentBanner != null
+            ? currentBanner.HandleAsync(request, token)
+            : Task.FromResult(new AgentReply(false, "The agent session ended."));
     }
 }
 
@@ -237,13 +259,51 @@ internal sealed partial class BrowserWindow
         parent.Children.Add(host);
         void Refresh()
         {
-            host.Child = Active?.Private != true && app.AgentFor(this) is { } banner
-                ? AgentNotice(banner, strip, tile) : null;
+            host.Child = Active?.Private == true ? null : app.AgentsFor(this).ToArray() switch
+            {
+                [] => null,
+                [var banner] => AgentNotice(banner, strip, tile),
+                var banners => AgentMenu(banners, strip, tile)
+            };
             host.Visibility = host.Child == null ? Visibility.Collapsed : Visibility.Visible;
         }
         host.Loaded += (_, _) => { app.AgentChanged += Refresh; Refresh(); };
         host.Unloaded += (_, _) => app.AgentChanged -= Refresh;
         Refresh();
+    }
+
+    // Keep the tab strip usable even with all 16 clients connected. Session
+    // numbers come from Search and remain stable across changes to this list.
+    private Button AgentMenu(AgentBanner[] banners, bool strip, bool tile)
+    {
+        var items = new List<(string, Action?)>();
+        foreach (var banner in banners.OrderBy(b => b.Number))
+        {
+            var label = $"#{banner.Number} “{banner.ClientName}”";
+            items.Add(($"Show {label}", () =>
+            {
+                if (!app.AgentsFor(this).Contains(banner)) return;
+                if (banner.WindowState == WindowState.Minimized) banner.WindowState = WindowState.Normal;
+                banner.Activate();
+            }));
+            items.Add(($"Stop {label}", () =>
+            {
+                if (app.AgentsFor(this).Contains(banner)) banner.Close();
+            }));
+        }
+        items.Add(("", null));
+        items.Add(("Stop all agents in Search", app.StopAgent));
+        var menu = Design.Menu(items);
+        var button = Design.Button(tile ? banners.Length.ToString() : $"{banners.Length} agents ▾",
+            "Show or stop unverified coding agents. Ctrl+Alt+Shift+. stops all agents.", () => { }, "Wash");
+        button.Name = "AgentSessionMenu";
+        button.Click += (_, _) => Design.ShowMenu(button, menu);
+        button.ContextMenu = menu;
+        button.Margin = strip ? new Thickness(5, 0, 0, 0) : new Thickness(0, 0, 0, 6);
+        button.MinHeight = 0;
+        button.Height = strip ? 24 : tile ? Metrics.iconTile : SidebarRowHeight;
+        button.Padding = tile ? new Thickness(0) : new Thickness(7, 0, 7, 0);
+        return button;
     }
 
     private Border AgentNotice(AgentBanner banner, bool strip, bool tile)
@@ -262,9 +322,9 @@ internal sealed partial class BrowserWindow
         Design.Use(frame, Border.BorderBrushProperty, "Hairline");
         Design.Use(frame, Border.BackgroundProperty, "Wash");
         var stop = Design.Button(tile ? Design.Icon("\uE71A", "Ink", 13) : Design.Text("Stop", "Ink", 11),
-            $"Stop {description} (Ctrl+Alt+Shift+.)", () =>
+            $"Stop {description}. Ctrl+Alt+Shift+. stops all agents.", () =>
             {
-                if (app.AgentFor(this) == banner) app.StopAgent();
+                if (app.AgentsFor(this).Contains(banner)) banner.Close();
             }, "Ground");
         stop.Name = "AgentCardStop";
         stop.Tag = new CornerRadius(10);

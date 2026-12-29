@@ -106,4 +106,32 @@ public sealed class ShieldMediaTests
     public void TheYouTubeCheckUsesTheFrameAndOnlyAllowsTheCheckScript(string page, string? frame, string resource, bool blocked) =>
         Assert.Equal(blocked, Shield.Blocks(new Uri("https://static.doubleclick.net/instream/" + resource),
             new Uri(page), frame is null ? null : new Uri(frame)));
+
+    [Theory]
+    [InlineData(null, "https://www.youtube-nocookie.com", false)]
+    [InlineData(null, "https://music.youtube.com:8443", false)]
+    [InlineData("https://www.youtube.com/watch", "https://www.youtube.com", false)]
+    [InlineData("https://www.youtube.com/watch", null, false)]
+    [InlineData("https://publisher.test/frame", "https://www.youtube.com", true)]
+    [InlineData("https://www.youtube.com/watch", "https://publisher.test", true)]
+    [InlineData("not a URL", "https://www.youtube.com", true)]
+    [InlineData(null, null, true)]
+    [InlineData(null, "null", true)]
+    [InlineData(null, "https://youtube.com.evil.test", true)]
+    [InlineData(null, "https://notyoutube.com", true)]
+    [InlineData(null, "https://user@youtube.com", true)]
+    [InlineData(null, "https://youtube.com/embed/abc", true)]
+    [InlineData(null, "https://youtube.com?other.test", true)]
+    [InlineData(null, "https://youtube.com#fragment", true)]
+    [InlineData(null, "https://youtube.com https://publisher.test", true)]
+    [InlineData(null, "ftp://www.youtube.com", true)]
+    public void StatusScriptRequiresAnUnambiguousYouTubeFrame(string? referer, string? origin, bool blocked)
+    {
+        var frame = Shield.StatusScriptFrame(referer, origin);
+        var page = new Uri("https://www.youtube.com/watch");
+        Assert.Equal(blocked, Shield.Blocks(new Uri("https://static.doubleclick.net/instream/ad_status.js?v=1"), page, frame));
+        Assert.True(Shield.Blocks(new Uri("https://static.doubleclick.net/instream/ad_status.js.bak"), page, frame));
+        Assert.True(Shield.Blocks(new Uri("https://static.doubleclick.net:8443/instream/ad_status.js"), page, frame));
+        Assert.True(Shield.Blocks(new Uri("https://ads.doubleclick.net/instream/ad_status.js"), page, frame));
+    }
 }

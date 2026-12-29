@@ -40,6 +40,8 @@ internal sealed class AgentBanner : Window
     private Uri? resourceOrigin;
     private string? loadedSource;
     internal string ClientName { get; }
+    internal long Number { get; }
+    private int askedAt;
     private TaskCompletionSource<bool>? decision;
     private TaskCompletionSource<bool>? pressedDecision;
     private PendingNavigation? navigation;
@@ -48,15 +50,17 @@ internal sealed class AgentBanner : Window
 
     internal AgentBanner(App app, Window owner, Action stop,
         Func<Uri, (int Status, string Headers, string Body)?>? fixture, string? clientName = null,
-        string? program = null, string? askedFor = null)
+        string? program = null, string? askedFor = null, long number = 0)
     {
         if (fixture is not null && !app.IsTest)
             throw new InvalidOperationException("Agent fixtures require the smoke-test app.");
         this.fixture = fixture;
         ClientName = clientName ?? "A program";
+        Number = number;
         offline = app.IsTest;
         Owner = owner;
-        Title = "Search — Coding Agent";
+        var suffix = number == 0 ? "" : $" #{number}";
+        Title = "Search — Coding Agent" + suffix;
         Width = 820;
         Height = 680;
         MinWidth = 480;
@@ -79,7 +83,7 @@ internal sealed class AgentBanner : Window
         heading.Children.Add(stopButton);
         var labels = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
         heading.Children.Add(labels);
-        labels.Children.Add(Design.Text("Isolated agent browser", "Ink", 19));
+        labels.Children.Add(Design.Text("Isolated agent browser" + suffix, "Ink", 19));
         if (clientName != null)
         {
             var client = Design.Text($"Unverified client name “{clientName}”");
@@ -126,7 +130,12 @@ internal sealed class AgentBanner : Window
         // Return and Space already in flight must never approve a new prompt.
         allow.Focusable = false;
         // An automation invocation of the button's Click cannot approve a live request.
-        allow.PreviewMouseLeftButtonDown += (_, _) => pressedDecision = IsActive ? decision : null;
+        // A second client's prompt can appear under a click meant for the first.
+        // Require a fresh press on this decision, using the input event's clock.
+        allow.PreviewMouseLeftButtonDown += (_, args) =>
+            pressedDecision = IsActive && unchecked(args.Timestamp - askedAt) >= 500 ? decision : null;
+        Activated += (_, _) => askedAt = Environment.TickCount;
+        Deactivated += (_, _) => pressedDecision = null;
         allow.PreviewMouseLeftButtonUp += (_, _) =>
         {
             if (IsActive && allow.IsPressed && allow.IsMouseOver && pressedDecision == decision)
@@ -334,6 +343,7 @@ internal sealed class AgentBanner : Window
         allow.ToolTip = action;
         System.Windows.Automation.AutomationProperties.SetName(allow, action);
         approval.Visibility = Visibility.Visible;
+        askedAt = Environment.TickCount;
         if (!offline)
         {
             if (!IsActive) Activate();

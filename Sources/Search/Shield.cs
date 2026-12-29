@@ -104,8 +104,25 @@ public static class Shield
     }
 
     public static bool IsYouTubeStatusScript(Uri request) =>
+        request is { Scheme: "http" or "https", UserInfo: "", IsDefaultPort: true } &&
         request.IdnHost.TrimEnd('.').Equals("static.doubleclick.net", StringComparison.OrdinalIgnoreCase) &&
         request.AbsolutePath.Equals("/instream/ad_status.js", StringComparison.OrdinalIgnoreCase);
+
+    // A cross-origin script fetched in CORS mode may still carry an Origin
+    // when referrer policy suppresses Referer. Accept only a serialized web
+    // origin and reject conflicting evidence, opaque origins and URL lists.
+    internal static Uri? StatusScriptFrame(string? referer, string? origin)
+    {
+        Uri? frame = null;
+        if (referer != null && (!Uri.TryCreate(referer, UriKind.Absolute, out frame) ||
+            frame is not { Scheme: "http" or "https", UserInfo: "" })) return null;
+        if (origin == null) return frame;
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var source) ||
+            source is not { Scheme: "http" or "https", UserInfo: "" } ||
+            source.GetLeftPart(UriPartial.Authority) != origin ||
+            frame != null && frame.GetLeftPart(UriPartial.Authority) != origin) return null;
+        return source;
+    }
 
     public static bool Blocks(Uri request, Uri? page) => Blocks(request, page, null);
 

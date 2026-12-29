@@ -8,7 +8,61 @@ namespace Search.Windows;
 internal static class ExtensionSiteAccessView
 {
     internal const string Title = "Site access and compatibility";
-    internal const string ProfileControl = "WebView2 lets Search enable or disable this extension for the entire profile. It does not expose controls for granting or revoking this extension's access to individual sites. Required site access comes from the extension manifest; optional site access can only be changed by the extension through its own permission requests.";
+    internal const string ProfileControl = "WebView2 lets Search enable or disable this extension for the entire profile. Required site access comes from the extension manifest. Only the extension can request optional sites. Search cannot change access for individual sites.";
+
+    // These decisions belong to the extension's own origin. They say nothing
+    // about which sites its scripts can reach. Some runtimes only return web
+    // origins, so offer a reset only for decisions WebView2 actually reports.
+    internal static async Task SavedPermissions(StackPanel host, CoreWebView2Profile profile, string id, Func<bool> current)
+    {
+        try
+        {
+            if (!current() || profile.IsInPrivateModeEnabled) return;
+            var saved = await profile.GetNonDefaultPermissionSettingsAsync();
+            if (!current()) return;
+            host.Children.Clear();
+            foreach (var item in saved)
+            {
+                if (item.PermissionState == CoreWebView2PermissionState.Default ||
+                    !Uri.TryCreate(item.PermissionOrigin, UriKind.Absolute, out var origin) ||
+                    !ExtensionEntry.Owns(id, origin) || WpfSettings.PermissionName(item.PermissionKind) is not { } name) continue;
+
+                if (host.Children.Count == 0) host.Children.Add(Design.Text("Saved permissions for extension pages", "Ink", 12));
+                var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
+                var state = item.PermissionState == CoreWebView2PermissionState.Allow ? "Allowed" : "Denied";
+                var reset = Design.ActionPill("Reset", $"Reset {name} for this extension", async () =>
+                {
+                    if (!current() || !row.IsVisible || !host.IsEnabled) return;
+                    host.IsEnabled = false;
+                    try
+                    {
+                        await profile.SetPermissionStateAsync(item.PermissionKind, item.PermissionOrigin, CoreWebView2PermissionState.Default);
+                        await SavedPermissions(host, profile, id, current);
+                    }
+                    catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or NotImplementedException)
+                    {
+                        if (current()) Failed();
+                    }
+                    finally { host.IsEnabled = true; }
+                });
+                AutomationProperties.SetAutomationId(reset, $"ExtensionReset-{id}-{item.PermissionKind}");
+                DockPanel.SetDock(reset, Dock.Right);
+                row.Children.Add(reset);
+                row.Children.Add(Design.Text($"{name} · {state}", "Muted", 12));
+                host.Children.Add(row);
+            }
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException or NotImplementedException)
+        {
+            if (current()) Failed();
+        }
+
+        void Failed()
+        {
+            host.Children.Clear();
+            host.Children.Add(Design.Text("Saved extension permissions are unavailable.", "Muted", 12));
+        }
+    }
 
     internal static ExtensionSiteAccess? Manifest(ExtensionCatalog library, string id)
     {
@@ -29,12 +83,25 @@ internal static class ExtensionSiteAccessView
     {
         var details = new StackPanel();
         AddText(enabled ? "Enabled in this profile" : "Disabled in this profile", "Ink");
-        AddText(ProfileControl);
         if (manifest is null)
         {
+            AddText(ProfileControl);
             AddText("Manifest details are unavailable for this installation.");
             return details;
         }
+
+        if (page is { IsAbsoluteUri: true, Scheme: "http" or "https" })
+        {
+            var requests = manifest.RequestsFor(page);
+            var matches = new List<string>();
+            if (requests.HasFlag(ExtensionSiteRequests.RequiredHost)) matches.Add("requested host access");
+            if (requests.HasFlag(ExtensionSiteRequests.OptionalHost)) matches.Add("optional host access");
+            if (requests.HasFlag(ExtensionSiteRequests.ContentScript)) matches.Add("a content script declaration");
+            if (requests.HasFlag(ExtensionSiteRequests.ExternalMessaging)) matches.Add("external messaging");
+            AddText(matches.Count == 0 ? "No listed website pattern matches this page."
+                : "This page matches " + string.Join(", ", matches) + ".", "Ink");
+        }
+        AddText(ProfileControl);
 
         if (Declares("nativeMessaging"))
         {
@@ -49,18 +116,6 @@ internal static class ExtensionSiteAccessView
         }
 
         foreach (var notice in manifest.CompatibilityNotices()) AddText(notice);
-
-        if (page is { IsAbsoluteUri: true, Scheme: "http" or "https" })
-        {
-            var requests = manifest.RequestsFor(page);
-            var matches = new List<string>();
-            if (requests.HasFlag(ExtensionSiteRequests.RequiredHost)) matches.Add("requested host access");
-            if (requests.HasFlag(ExtensionSiteRequests.OptionalHost)) matches.Add("optional host access");
-            if (requests.HasFlag(ExtensionSiteRequests.ContentScript)) matches.Add("a content script declaration");
-            if (requests.HasFlag(ExtensionSiteRequests.ExternalMessaging)) matches.Add("external messaging");
-            AddText(matches.Count == 0 ? "No listed website pattern matches this page."
-                : "This page matches " + string.Join(", ", matches) + ".", "Ink");
-        }
 
         if (manifest.RequiredHosts.Count + manifest.OptionalHosts.Count + manifest.ContentScripts.Count + manifest.ExternalSites.Count == 0)
             AddText("No website patterns are declared in the manifest.");
@@ -145,7 +200,16 @@ internal sealed partial class WpfSettings
         {
             if (!Current()) return;
             enabled.IsEnabled = false;
-            try { await ChangeExtension(extension, false, host, library); }
+            try
+            {
+                await app.SetExtensionEnabled(library, extension, entry, enabled.IsChecked == true);
+                await FillExtensions(host, library);
+            }
+            catch (Exception error) when (error is InvalidOperationException or COMException or NotImplementedException or
+                IOException or UnauthorizedAccessException)
+            {
+                message.Text = error.Message;
+            }
             finally
             {
                 // A successful refresh replaces the entire row. Undo a failed switch in place.
@@ -248,11 +312,26 @@ internal sealed partial class WpfSettings
                     actions.Add(("Options", () => { if (Current()) _ = browser.ShowExtension(id, true, options: true); }));
                 if (browser.CanReloadExtension(library, id, entry)) actions.Add(("Reload", Reload));
             }
-            actions.Add((ExtensionSiteAccessView.Title, () =>
+            actions.Add((ExtensionSiteAccessView.Title, async () =>
             {
                 if (!Current()) return;
-                details.Content ??= ExtensionSiteAccessView.Details(ExtensionSiteAccessView.Manifest(library, id), extension.IsEnabled);
-                details.Visibility = details.IsVisible ? Visibility.Collapsed : Visibility.Visible;
+                if (details.IsVisible) { details.Visibility = Visibility.Collapsed; return; }
+                var panel = ExtensionSiteAccessView.Details(ExtensionSiteAccessView.Manifest(library, id), extension.IsEnabled);
+                var saved = new StackPanel();
+                panel.Children.Insert(1, saved);
+                details.Content = panel;
+                details.Visibility = Visibility.Visible;
+                bool StillOpen() => Current() && details.IsVisible && details.Content == panel &&
+                    ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry);
+                try
+                {
+                    if (await browser.BrowserProfile() is { } profile)
+                        await ExtensionSiteAccessView.SavedPermissions(saved, profile, id, StillOpen);
+                }
+                catch (Exception error) when (error is COMException or InvalidOperationException or NotImplementedException)
+                {
+                    if (StillOpen()) message.Text = error.Message;
+                }
             }));
             if (managed && entry != null)
             {
@@ -267,7 +346,7 @@ internal sealed partial class WpfSettings
                 }));
             }
             actions.Add(("", null));
-            actions.Add(("Remove", () => { if (Current()) _ = ChangeExtension(extension, true, host, library); }));
+            actions.Add(("Remove", () => { if (Current()) _ = RemoveExtension(extension, host, library); }));
             row.ContextMenu = Design.Menu(actions);
             Design.ShowMenu(anchor, row.ContextMenu);
         }
@@ -279,37 +358,79 @@ internal sealed partial class BrowserWindow
     internal async void ShowExtensionSiteAccess(string id, FrameworkElement? anchor = null)
     {
         if (!ExtensionButtonsVisible) return;
+        var request = ++extensionRequest;
         var library = CurrentExtensions;
+        var entry = library.ExtensionPages.GetValueOrDefault(id);
         var tab = Active;
-        var url = tab?.Url;
+        var target = peek ?? ActivePage;
+        var page = target?.Source;
+        var before = overlay.Children.Cast<UIElement>().FirstOrDefault();
+        bool Current() => request == extensionRequest && ExtensionButtonsVisible && CurrentExtensions == library &&
+            Active == tab && (peek ?? ActivePage) == target && target?.Source?.AbsoluteUri == page?.AbsoluteUri &&
+            ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry);
+        bool Opening() => Current() && overlay.Children.Cast<UIElement>().FirstOrDefault() == before;
         try
         {
-            if (await BrowserProfile() is not { } profile) return;
+            if (await BrowserProfile() is not { IsInPrivateModeEnabled: false } profile || !Opening()) return;
             var installed = await profile.GetBrowserExtensionsAsync();
-            if (closed || !ExtensionButtonsVisible || CurrentExtensions != library || Active != tab || tab?.Url != url) return;
+            if (!Opening()) return;
             if (installed.FirstOrDefault(extension => extension.Id == id) is not { } extension) return;
 
-            Uri.TryCreate(url, UriKind.Absolute, out var page);
             var card = new StackPanel();
+            bool StillOpen() => Current() && card.IsVisible && card.IsDescendantOf(overlay);
             AutomationProperties.SetAutomationId(card, "ExtensionSiteAccessCard");
             var title = Design.Text(Address.Clean(extension.Name), "Ink", 15);
             title.Margin = new Thickness(0, 0, 0, 6);
             card.Children.Add(title);
-            card.Children.Add(ExtensionSiteAccessView.Details(ExtensionSiteAccessView.Manifest(library, id), extension.IsEnabled, page));
-            card.Children.Add(Design.Button("Manage extensions", "Manage extensions", () =>
+            if (page is { Scheme: "http" or "https", UserInfo: "" })
             {
-                DismissOverlay();
-                ShowSettingsCategory("Extensions");
-            }));
-            ShowCard(new ScrollViewer
+                var site = Design.Text(page.GetLeftPart(UriPartial.Authority), "Muted", 12);
+                site.TextTrimming = TextTrimming.CharacterEllipsis;
+                card.Children.Add(site);
+                var open = Design.Button("Open in a private tab without extensions", "Open in a private tab without extensions", () =>
+                {
+                    if (StillOpen()) OpenTab(page.AbsoluteUri, isPrivate: true);
+                });
+                AutomationProperties.SetAutomationId(open, "ExtensionPrivatePage-" + id);
+                card.Children.Add(open);
+            }
+            if (extension.IsEnabled)
+            {
+                var disable = Design.Button("Disable in this profile", "Disable in this profile", Disable);
+                AutomationProperties.SetAutomationId(disable, "ExtensionDisable-" + id);
+                card.Children.Add(disable);
+            }
+            var saved = new StackPanel();
+            saved.Loaded += async (_, _) => await ExtensionSiteAccessView.SavedPermissions(saved, profile, id, StillOpen);
+            card.Children.Add(saved);
+            card.Children.Add(ExtensionSiteAccessView.Details(ExtensionSiteAccessView.Manifest(library, id), extension.IsEnabled, page));
+            card.Children.Add(Design.Button("Manage extensions", "Manage extensions", ManageExtensions));
+            ShowExtensionCard(new ScrollViewer
             {
                 Content = card, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 MaxHeight = Math.Min(420, Math.Max(120, ActualHeight - 185))
-            }, anchor, width: 365);
+            }, anchor, width: 365, id: id);
+
+            async void Disable()
+            {
+                if (!StillOpen() || !card.IsEnabled) return;
+                card.IsEnabled = false;
+                try
+                {
+                    await app.SetExtensionEnabled(library, extension, entry, false);
+                    if (StillOpen()) DismissOverlay();
+                    if (Current()) Status("Extension disabled in this profile. Reload open pages to clear earlier changes.");
+                }
+                catch (Exception error) when (error is COMException or InvalidOperationException or NotImplementedException)
+                {
+                    if (StillOpen()) Status(error.Message);
+                }
+                finally { card.IsEnabled = true; }
+            }
         }
         catch (Exception error) when (error is InvalidOperationException or COMException or NotImplementedException)
         {
-            Status(error.Message);
+            if (Current()) Status(error.Message);
         }
     }
 }

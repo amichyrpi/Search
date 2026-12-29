@@ -2038,7 +2038,7 @@
     ],
     "Sources/Search/AgentControl.swift": [
       "Partial",
-      "AgentControl.cs, AgentControlTests.cs and AgentBridge.WindowsTests.cs exercise MCP discovery, bounded client labels, timeouts, request pacing, approval, isolation, redaction and cancellation. The complete tool set and multi-client support remain open."
+      "AgentControl.cs, AgentControlTests.cs and AgentBridge.WindowsTests.cs exercise MCP discovery, bounded client labels, timeouts, request pacing, approval, isolation, redaction and cancellation. Concurrent clients have separate consent and temporary profiles. The complete tool set remains open."
     ],
     "Sources/Search/AgentBanner.swift": [
       "Partial",
@@ -2058,7 +2058,7 @@
     ],
     "Tests/SearchTests/AgentControlTests.swift": [
       "Partial",
-      "AgentControl.cs, AgentControlTests.cs and AgentBridge.WindowsTests.cs exercise MCP discovery, bounded client labels, timeouts, request pacing, approval, isolation, redaction and cancellation. The complete tool set and multi-client support remain open."
+      "AgentControl.cs, AgentControlTests.cs and AgentBridge.WindowsTests.cs exercise MCP discovery, bounded client labels, timeouts, request pacing, approval, isolation, redaction and cancellation. Concurrent clients have separate consent and temporary profiles. The complete tool set remains open."
     ],
     "Tests/SearchTests/SharedSignInsTests.swift": [
       "Verified",
@@ -2206,7 +2206,7 @@
     ],
     "Sources/DevToolsFull/DeveloperNetworkTools.swift": [
       "Partial",
-      "DeveloperNetworkTools.cs, DevToolsFullTests.cs and DeveloperNetwork.WindowsTests.cs cover redirects, early and late header events, caching, failed requests, clearing and bounded live WebSocket and EventSource recordings. The full Network panel remains incomplete."
+      "DeveloperNetworkTools.cs, DevToolsFullTests.cs and DeveloperNetwork.WindowsTests.cs cover redirects, early and late header events, caching, failed requests, clearing and bounded live WebSocket and EventSource recordings. The full Network panel remains incomplete. DeveloperConditions.WindowsTests.cs checks real request latency and offline mode. DeveloperBlocking.WindowsTests.cs checks selective blocking, individual switches, global pause and cleanup on close."
     ],
     "Sources/DevToolsFull/DeveloperNetworkView.swift": [
       "Partial",
@@ -3114,7 +3114,7 @@
     ],
     "Sources/DevToolsFull/DeveloperSourceMaps.swift": [
       "Partial",
-      "DeveloperSourcesGrouping.cs and DeveloperSources.WindowsTests.cs decode embedded and same-origin fetched maps with 5,000 originals, validate malformed offsets and bound the mapping index. DeveloperSources.WindowsTests.cs also uses a loopback page to disable and re-enable JavaScript and CSS maps independently while preserving deployed sources. One concurrent inline load failed in an earlier run. Both passed in isolation, with dispatcher stalls remaining."
+      "DeveloperSourcesGrouping.cs and DeveloperSources.WindowsTests.cs decode embedded and same-origin fetched maps with 5,000 originals, validate malformed offsets and bound the mapping index. DeveloperSources.WindowsTests.cs also uses a loopback page to disable and re-enable JavaScript and CSS maps independently while preserving deployed sources. Two consecutive full inspector runs passed direct response streaming with one script request and visible selection of module4999.js. Large-map dispatcher pauses still reached 158 ms."
     ],
     "Tests/SearchTests/CloseClickTests.swift": [
       "Verified",
@@ -3202,11 +3202,11 @@
     ],
     "Sources/DevToolsFull/DeveloperCommandMenu.swift": [
       "Partial",
-      "DeveloperSources.WindowsTests.cs and the dock tests exercise command search, zoom, lower console and search, and profile-scoped snippets. Additional release panels and shortcuts remain."
+      "DeveloperSources.WindowsTests.cs and the dock tests exercise command search, zoom, lower console and search, and profile-scoped snippets. DeveloperSources.WindowsTests.cs checks the Rendering drawer, overlay commands, color scheme and reduced motion. Additional release panels and shortcuts remain."
     ],
     "Sources/DevToolsFull/DeveloperDrawer.swift": [
       "Partial",
-      "DeveloperSources.WindowsTests.cs and the dock tests exercise command search, zoom, lower console and search, and profile-scoped snippets. Additional release panels and shortcuts remain."
+      "DeveloperSources.WindowsTests.cs and the dock tests exercise command search, zoom, lower console and search, and profile-scoped snippets. DeveloperSources.WindowsTests.cs checks the Rendering drawer, overlay commands, color scheme and reduced motion. Additional release panels and shortcuts remain. The dock also hosts Sensors, Network conditions and Request blocking. The loopback fixture verifies network access after reopening."
     ],
     "Sources/DevToolsFull/DeveloperToolsShell.swift": [
       "Partial",
@@ -3429,8 +3429,8 @@
       "DevToolsFullTests.cs verifies ordinary source maps, cumulative VLQ column/line overflow and invalid section offsets."
     ],
     "Tests/SearchTests/DevTools/SourceMapStallTests.swift": [
-      "Partial",
-      "DeveloperSources.WindowsTests.cs indexes 5,000 originals from inline and same-origin fetched maps of about 15 MB, rejects invalid and missing maps, and measures dispatcher gaps. In the verified run the inline map used the CDP fallback and the longest gap was about 1.34 seconds. Direct response streaming and responsiveness remain open."
+      "Verified",
+      "DeveloperSources.WindowsTests.cs exercised the no-map baseline, missing and malformed maps and separate 5,000-file fetched and inline maps in two consecutive desktop runs. It measured dispatcher gaps up to 152 ms fetched and 158 ms inline, required a single script request and a direct WebView2 response for the inline map, and revealed the last original. The Swift regression measures pauses and asserts loading without a frame-time threshold."
     ],
     "Sources/DevToolsFull/DeveloperScreenshots.swift": [
       "Partial",
@@ -4732,7 +4732,7 @@
     ],
     "profiles.extensions": [
       "Partial",
-      "The Windows profile-extension smoke passed shared, separate and restored startup phases in the same disposable profile. It checks both Settings entry points, approved copies, isolation and removal. Windows starts each copy with fresh extension data. Shared extension state across profiles remains unimplemented."
+      "The Windows profile-extension smoke passed shared, separate and restored startup phases in the same disposable profile. It checks both Settings entry points, approved copies, isolation and removal. Windows starts each copy with fresh extension data. ProfileExtensions.WindowsTests.cs covers opt-in linking, unlinking and pin propagation. ExtensionUpdate.WindowsTests.cs covers signed version notices. Storage, permissions, activation and update approval stay separate."
     ],
     "spaces.links": [
       "Verified",
@@ -4768,7 +4768,7 @@
     ],
     "cards.fill": [
       "Partial",
-      "SignInSettings.WindowsTests.cs checks the switch and manager. ContactFillTests.WindowsTests.cs uses a synthetic card in HTTPS WebView2, checks provider origins, same-origin frame fills, disabled settings, blocking unrelated frames, moved frames and stale inputs, and leaves the security code empty. CardSave.WindowsTests.cs checks proof, consent and site opt-outs. The fixtures use test proof. Separate-process provider frames and live payment sites remain unverified."
+      "SignInSettings.WindowsTests.cs checks the switch and manager. ContactFillTests.WindowsTests.cs uses a synthetic card in HTTPS WebView2, checks provider origins, same-origin frame fills, disabled settings, blocking unrelated frames, moved frames and stale inputs, and leaves the security code empty. CardSave.WindowsTests.cs checks proof, consent and site opt-outs. The fixtures use test proof. The intercepted HTTPS checkout also passed three repeated runs with the provider isolated in a separate renderer, including replacement during proof. Live providers and nested remote frames remain open."
     ],
     "passkeys": [
       "Excluded on Windows",
@@ -4820,7 +4820,7 @@
     ],
     "devtools": [
       "Partial",
-      "Settings verifies the About switch and Lite and Full controls through live inspector sessions. Switching Full closes existing sessions and controls advanced panels. The inline map indexed 5,000 sources, but WebView2 failed to provide the direct response stream and the test observed a CDP fallback. Separate signed package install, update and removal remain unimplemented."
+      "Settings verifies the About switch and Lite and Full controls through live inspector sessions. Switching Full closes existing sessions and controls advanced panels. The Sources smoke now verifies a single request, a direct WebView2 stream, 5,000 originals and visibility of the final selected item. It also checks rendering overlays, color scheme and reduced motion. Separate signed package install, update and removal remain unimplemented."
     ],
     "updates.version": [
       "Verified",
@@ -5500,7 +5500,7 @@
     ],
     "extensions.sites": [
       "Partial",
-      "The Windows extension smoke checks the Settings card, manifest requests and exclusions, and the effect of profile-wide disable and re-enable on live WebView2 content scripts. Search v1.0.30's editable All, Some and On click site grants remain unimplemented."
+      "The Windows extension smoke checks the Settings card, manifest requests and exclusions, and the effect of profile-wide disable and re-enable on live WebView2 content scripts. It also checks stale switches, private browsing and website permission isolation. Resetting extension-origin decisions depends on runtime support. Search v1.0.30's editable All, Some and On click site grants remain unimplemented."
     ],
     "window.menuBarOver": [
       "Verified",
@@ -5544,7 +5544,7 @@
     ],
     "agents": [
       "Partial",
-      "SignInSettings.WindowsTests.cs clicks the session-only connection switch and checks the connection controls. AgentBridge.WindowsTests.cs exercises discovery, consent prompts and Stop with a local stdio client. Windows requires fresh consent and does not provide the release's remembered-trust option. An approved external client session remains unverified."
+      "SignInSettings.WindowsTests.cs clicks the session-only connection switch and checks the connection controls. AgentBridge.WindowsTests.cs exercises discovery, consent prompts and Stop with concurrent local stdio clients and independent approvals. The test also checks individual and global shutdown. Windows requires fresh consent and does not provide the release's remembered-trust option. An approved external client session remains unverified."
     ]
   },
   "features": {
@@ -5650,7 +5650,7 @@
     ],
     "Ad and tracker blocking": [
       "Partial",
-      "WebShield.cs, Shield.cs and YouTubeShield.js implement media policies. ShieldMedia.WindowsTests.cs and FilterListHttpsTests.cs verify media fixtures, subscription redirects and failures. Missing referrers limit status script handling. Blocking and playback on live sites still need verification."
+      "WebShield.cs, Shield.cs and YouTubeShield.js implement media policies. ShieldMedia.WindowsTests.cs and FilterListHttpsTests.cs verify media fixtures, subscription redirects and failures. ShieldMedia.WindowsTests.cs checks referrerless CORS script requests from YouTube and publisher frames. Requests without either header still lack frame attribution. Blocking and playback on live sites still need verification."
     ],
     "Site permissions and connection information": [
       "Verified",
@@ -5674,7 +5674,7 @@
     ],
     "Extension toolbar, popup and side panel": [
       "Partial",
-      "ExtensionPopupSizingTests.cs checks per-tab and shared popup, badge, title, icon and enabled state, command search and per-tab panel restoration. Closed background updates and click-only action dispatch remain."
+      "ExtensionPopupSizingTests.cs checks per-tab and shared popup, badge, title, icon and enabled state, command search and per-tab panel restoration. ExtensionWorkerLink.WindowsTests.cs checks classic and module workers changing the badge, popup and panel after popup closure. Refresh is on demand. Worker-only icon changes and click-only actions remain unsupported."
     ],
     "Extension APIs and native host integration": [
       "Partial",
@@ -5690,7 +5690,7 @@
     ],
     "Developer Tools Lite, Full and their tests": [
       "Partial",
-      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, the timeline Find bar and wrapping, trace exchange and history. Inspector.WindowsTests.cs covers undocking and redocking, Application storage, memory snapshots and JS and CSS coverage. DeveloperSources.WindowsTests.cs verifies the Performance sidebar, long-task capture and annotation navigation and removal."
+      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, the timeline Find bar and wrapping, trace exchange and history. Inspector.WindowsTests.cs covers undocking and redocking, Application storage, memory snapshots and JS and CSS coverage. DeveloperSources.WindowsTests.cs verifies the Performance sidebar, long-task capture and annotation navigation and removal. It checks virtualized source reveal and inline map streaming, the Rendering drawer with five live overlay commands, and desktop CSS emulation without touch changes. The Sensors drawer shares device presets. DeveloperConditions.WindowsTests.cs exercises offline and online transitions and three throttling presets. DeveloperBlocking.WindowsTests.cs verifies selective blocking and removal, including teardown."
     ],
     "Settings and spaces file transfer": [
       "Verified",
@@ -5702,11 +5702,11 @@
     ],
     "Network proxy, private proxy routes, and PAC": [
       "Partial",
-      "ProxyProfiles.WindowsTests.cs verifies WebView2 HTTP, per-profile extension PAC, inheritance in private tabs, a separate private HTTP route and failed connections without direct fallback. Proxy.WindowsTests.cs covers SOCKS5 and HTTP CONNECT with loopback fixtures. Full PAC policy and proxy credentials remain incomplete."
+      "ProxyProfiles.WindowsTests.cs verifies WebView2 HTTP, per-profile extension PAC, inheritance in private tabs, a separate private HTTP route and failed connections without direct fallback. Proxy.WindowsTests.cs covers SOCKS5 and HTTP CONNECT with loopback fixtures. Loopback tests cover proxy authentication challenges in WebView2, managed requests and extension PAC, ordered fallback and data URLs. The interactive proxy prompt, remote PAC restrictions, evaluation budgets and authenticated SOCKS remain open."
     ],
     "Standalone benches and user-approved automation tools": [
       "Partial",
-      "Local test plans and a user-approved stdio MCP bridge run in isolated windows. Tests cover confirmation and Stop. The full command set, multiple agents and remembered trust remain."
+      "Local test plans and a user-approved stdio MCP bridge run in isolated windows. AgentBridge.WindowsTests.cs verifies concurrent approvals, isolated profiles, individual disconnects and global Stop. The full command set and remembered trust remain open."
     ],
     "Background audio and system media controls": [
       "Partial",
@@ -5718,7 +5718,7 @@
     ],
     "Signed Windows update distribution": [
       "Partial",
-      "GitHubUpdatesTests.cs checks beta selection, architecture, asset URL, size and SHA-256. DESKTOP_UPDATE used a staged x64 publish in a disposable directory. An interrupted pointer replacement preserved the original launch choice, retry activated the payload, and a changed file prevented activation. A signed upgrade and rollback after launch remain unverified."
+      "GitHubUpdatesTests.cs checks beta selection, architecture, asset URL, size and SHA-256. DESKTOP_UPDATE used a staged x64 publish in a disposable directory. An interrupted pointer replacement preserved the original launch choice, retry activated the payload, and a changed file prevented activation. Updater.WindowsTests.cs checks a real early child exit, rollback to a validated previous version or original launcher, stale monitor protection and manual retry. A signed production upgrade remains unverified."
     ],
     "Clipboard, sharing and quick-window workflows": [
       "Partial",

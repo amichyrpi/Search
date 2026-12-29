@@ -67,6 +67,7 @@ internal sealed partial class App : Application
     public static int Main(string[] args)
     {
         if (StartUpdatedCopy(args) is { } result) return result;
+        ReadStartupTicket();
         var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Search");
         if (args is ["--mcp"]) return RunAgentBridge(data);
         if (args is ["--mcp", "--data-dir", var directory]) return RunAgentBridge(directory);
@@ -213,6 +214,7 @@ internal sealed partial class App : Application
                     Prefs.EmailLinks != Webmail.WindowsDefault && MailDraft.IsMailto(initialUrl)));
             if (!showWindows) CreateTray();
             if (RestoreOneWindowSessions(restored, showWindows) == null) OpenWindow(show: showWindows);
+            ConfirmStartup();
             Activated += (_, _) =>
             {
                 if (!exiting && !saveTimer.IsEnabled && store.FollowAppearance(Prefs))
@@ -262,6 +264,7 @@ internal sealed partial class App : Application
         if (!libraries.TryGetValue(profile, out var library))
         {
             libraries[profile] = library = store.Read("library-" + ProfileName(profile), () => new Library());
+            RestoreExtensionCopies(library);
             library.LoadHistory();
             var savedSearches = library.LearnedSearches;
             library.LearnedSearches = [];

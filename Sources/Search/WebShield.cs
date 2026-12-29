@@ -7,12 +7,15 @@ internal static class WebShield
     internal static bool Blocks(CoreWebView2WebResourceRequestedEventArgs args, CoreWebView2WebResourceContext context,
         Uri request, Uri page)
     {
-        // WebView2 gives us no initiating frame ID here. The top-level page
-        // cannot vouch for a script loaded by one of its subframes.
         Uri? frame = null;
-        if (context == CoreWebView2WebResourceContext.Script && Shield.IsYouTubeStatusScript(request) &&
-            args.Request.Headers.Contains("Referer"))
-            Uri.TryCreate(args.Request.Headers.GetHeader("Referer"), UriKind.Absolute, out frame);
+        if (context == CoreWebView2WebResourceContext.Script && Shield.IsYouTubeStatusScript(request))
+        {
+            // WebView2 gives us no initiating frame ID here. Never infer the
+            // requesting frame from the top-level page, even on YouTube.
+            var headers = args.Request.Headers;
+            frame = Shield.StatusScriptFrame(headers.Contains("Referer") ? headers.GetHeader("Referer") : null,
+                headers.Contains("Origin") ? headers.GetHeader("Origin") : null);
+        }
         return Shield.Blocks(request, page, frame);
     }
 

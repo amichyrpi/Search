@@ -42,21 +42,24 @@ internal static partial class SmokeTest
                 "The 1.0.30 AI add-on stays out of settings, search and shortcuts.");
             CheckWindowTabsJson(window);
             Check(app.SetAgentsEnabled(true), "Enabling agents starts the local listener.");
-            for (var pass = 0; pass < 3; pass++)
+            for (var pass = 0; pass < 4; pass++)
             {
                 using var process = Process.Start(start)!;
+                using var peer = new Process { StartInfo = start };
+                var started = false;
                 try
                 {
                     using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
                     limit.CancelAfter(TimeSpan.FromSeconds(30));
-                    async Task Send(string line)
+                    async Task Send(string line, Process? target = null)
                     {
-                        await process.StandardInput.WriteLineAsync(line.AsMemory(), limit.Token);
-                        await process.StandardInput.FlushAsync(limit.Token);
+                        var input = (target ?? process).StandardInput;
+                        await input.WriteLineAsync(line.AsMemory(), limit.Token);
+                        await input.FlushAsync(limit.Token);
                     }
-                    async Task<JsonElement> Response()
+                    async Task<JsonElement> Response(Process? target = null)
                     {
-                        var reply = await process.StandardOutput.ReadLineAsync(limit.Token);
+                        var reply = await (target ?? process).StandardOutput.ReadLineAsync(limit.Token);
                         if (reply == null) throw new InvalidOperationException("The Search agent bridge disconnected during discovery.");
                         using var json = JsonDocument.Parse(reply);
                         return json.RootElement.GetProperty("result").Clone();
@@ -88,27 +91,74 @@ internal static partial class SmokeTest
                     await Idle(window, limit.Token);
                     Check(approve.IsVisible && !approve.Focusable && app.HasAgent && banner.Owner == window,
                         "A synthetic click, even in a test app, cannot approve requests on the real bridge.");
+                    if (pass == 0) await ExerciseAgentCard(window, app, clientName, limit.Token);
+
+                    // Same self-reported name and request IDs on independent pipes.
+                    // The first decision must remain pending throughout discovery and
+                    // the second client's decline, protocol stop and new open.
+                    started = peer.Start();
+                    await Send(greeting, peer);
+                    Check((await Response(peer)).GetProperty("protocolVersion").GetString() == "2025-03-26",
+                        "A pending decision does not block another handshake.");
+                    async Task<AgentBanner> OpenPeer()
+                    {
+                        await Send("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"open","arguments":{"url":"https://agent.example/other"}}}""", peer);
+                        while (app.AgentsFor(window).Count() < 2 && !peer.HasExited) await Task.Delay(20, limit.Token);
+                        await Idle(window, limit.Token);
+                        var other = app.AgentsFor(window).Single(item => item != banner);
+                        Check(other.ClientName == banner.ClientName && other.Number != banner.Number &&
+                            other.Title != banner.Title && approve.IsVisible &&
+                            VisualChildren(other).OfType<TextBlock>().Single(t => t.Name == "AgentApprovalPreview").Text ==
+                                "https://agent.example/other" &&
+                            VisualChildren(banner).OfType<TextBlock>().Single(t => t.Name == "AgentApprovalPreview").Text ==
+                                "https://agent.example/approval", "Same-name clients have distinct prompts and stable identities.");
+                        return other;
+                    }
+                    var second = await OpenPeer();
                     if (pass == 0)
                     {
-                        await ExerciseAgentCard(window, app, clientName, limit.Token);
+                        var decline = VisualChildren(second).OfType<Button>().Single(b => b.Name == "AgentDecline");
+                        decline.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, decline));
+                        Check((await Response(peer)).GetProperty("isError").GetBoolean() && approve.IsVisible,
+                            "Decline answers only the second client.");
+                        await Send("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"stop"}}""", peer);
+                        Check(!(await Response(peer)).GetProperty("isError").GetBoolean() &&
+                            !second.IsVisible && app.AgentsFor(window).Single() == banner && approve.IsVisible,
+                            "Protocol stop replies and leaves the other decision intact.");
+                        Check((await OpenPeer()).Number != second.Number, "Reopening requires a separate new decision.");
                         Check(window.RunShortcut(Key.OemPeriod, ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Shift),
-                            "The Stop Agent shortcut cancels a pending decision.");
+                            "The Stop Agent shortcut cancels both pending decisions.");
                     }
-                    else if (pass == 1)
+                    else if (pass is 1 or 2)
                     {
+                        if (pass == 1)
+                        {
+                            var menu = VisualChildren(window).OfType<Button>().Single(b => b.Name == "AgentSessionMenu").ContextMenu!;
+                            var stopSecond = menu.Items.OfType<MenuItem>().Single(item =>
+                                item.Header is string title && title.StartsWith($"Stop #{second.Number} ", StringComparison.Ordinal));
+                            stopSecond.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, stopSecond));
+                        }
+                        else peer.StandardInput.Close();
+                        await peer.WaitForExitAsync(limit.Token);
+                        while (second.IsVisible) await Task.Delay(20, limit.Token);
+                        await Idle(window, limit.Token);
+                        Check(!process.HasExited && app.AgentsFor(window).Single() == banner && approve.IsVisible,
+                            "Stop or EOF leaves the other client pending and restores its individual card.");
                         var stop = VisualChildren(window).OfType<Button>().Single(button => button.Name == "AgentCardStop");
                         stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, stop));
                     }
                     else app.SetAgentsEnabled(false);
+                    await peer.WaitForExitAsync(limit.Token);
                     await process.WaitForExitAsync(limit.Token);
                     await Idle(window, limit.Token);
-                    Check(!app.HasAgent && app.AgentsEnabled == (pass != 2) &&
+                    Check(!app.HasAgent && app.AgentsEnabled == (pass != 3) &&
                         !VisualChildren(window).OfType<Button>().Any(b => b.Name == "AgentCardStop" && b.IsVisible),
                         "Stop disconnects the bridge and removes the notice. Disabling also removes the listener.");
                     Check(App.AgentLauncherName(process) == null, "A departed client has no launcher identity.");
                 }
                 finally
                 {
+                    if (started && !peer.HasExited) peer.Kill();
                     if (!process.HasExited) process.Kill();
                 }
             }

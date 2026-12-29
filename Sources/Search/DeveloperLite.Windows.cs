@@ -116,13 +116,15 @@ internal sealed partial class TabPage
 
 internal sealed class DeveloperLiteSession : IDisposable
 {
-    private sealed record Preview(LiteEmulation Device, double Scale);
+    private sealed record Preview(LiteEmulation Device, double Scale, bool Resize = true);
 
     private readonly CoreWebView2 core;
     private readonly Task previousReset;
     private readonly Action toggleDevice;
     private readonly HashSet<string> unavailableOptions = new(StringComparer.Ordinal);
     private LiteEmulation device = new();
+    private LiteEmulation? desktopRendering;
+    internal LiteEmulation RenderingState => Toolbar != null ? device : desktopRendering ?? new(MobileTouch: false);
     private Preview? requested, applied;
     private bool attached, applying, disposed;
     private long auditVersion;
@@ -147,8 +149,20 @@ internal sealed class DeveloperLiteSession : IDisposable
 
     internal void ToggleDevice()
     {
+        desktopRendering = null;
         Toolbar = Toolbar is null ? new LiteDeviceBar(device, ChangeDevice, toggleDevice) : null;
         UpdatePreview();
+        Target.Inspector?.RefreshRenderingChoices();
+    }
+
+    // The command menu can emulate media features on a normal desktop page.
+    // Share the toolbar's protocol queue without changing viewport or touch input.
+    internal void RenderAs(Func<LiteEmulation, LiteEmulation> change)
+    {
+        if (disposed || !Target.IsDeveloperLiteTarget) return;
+        if (Toolbar == null)
+            desktopRendering = change(desktopRendering ?? new LiteEmulation(MobileTouch: false));
+        ChangeDevice(change(device));
     }
 
     internal LiteAuditPanel OpenAudit() => audit ??= new LiteAuditPanel(RunAudit);
@@ -186,6 +200,7 @@ internal sealed class DeveloperLiteSession : IDisposable
         device = value;
         Toolbar?.Present(value);
         UpdatePreview();
+        Target.Inspector?.RefreshRenderingChoices();
     }
 
     private void NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args) => ResetReport();
@@ -218,9 +233,11 @@ internal sealed class DeveloperLiteSession : IDisposable
             var scale = device.Fit(Math.Max(1, surface.ActualWidth - 16), Math.Max(1, surface.ActualHeight - 16));
             next = new(device, scale);
         }
+        else if (attached && !disposed && desktopRendering != null && Target.IsDeveloperLiteTarget)
+            next = new(desktopRendering, 1, Resize: false);
         if (next == requested) return;
         requested = next;
-        Target.SizeDeveloperLiteViewport(next?.Device, next?.Scale ?? 1);
+        Target.SizeDeveloperLiteViewport(next is { Resize: true } ? next.Device : null, next?.Scale ?? 1);
         if (!applying) PreviewIdle = ApplyPreview();
     }
 
@@ -251,7 +268,7 @@ internal sealed class DeveloperLiteSession : IDisposable
                     }
                 }
 
-                if (next is { Device: var current } && (previous?.Scale != next.Scale ||
+                if (next is { Resize: true, Device: var current } && (previous?.Resize != true || previous.Scale != next.Scale ||
                     before?.Viewport != current.Viewport || before?.EffectivePixelRatio != current.EffectivePixelRatio ||
                     before?.MobileTouch != current.MobileTouch || before?.Landscape != current.Landscape))
                 {
@@ -263,7 +280,7 @@ internal sealed class DeveloperLiteSession : IDisposable
                         screenOrientation = new { type = current.Landscape ? "landscapePrimary" : "portraitPrimary", angle = current.Landscape ? 90 : 0 }
                     });
                 }
-                else if (next is null) await Command("Emulation.clearDeviceMetricsOverride");
+                else if (previous?.Resize == true && next?.Resize != true) await Command("Emulation.clearDeviceMetricsOverride");
 
                 if ((before?.MobileTouch == true) != (after?.MobileTouch == true))
                 {

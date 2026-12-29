@@ -428,8 +428,8 @@ internal sealed partial class InspectorView : Border
         {
             ("Run command", DeveloperShortcutAction.CommandMenu, () => ShowQuickOpen(">")),
             ("Open file", DeveloperShortcutAction.OpenFile, () => ShowQuickOpen("")),
-            ("Toggle drawer", DeveloperShortcutAction.ToggleDrawer, () => ShowDrawer(DrawerOpen ? null : drawerSearch)),
-            ("Search in all files", DeveloperShortcutAction.SearchAllFiles, () => ShowDrawer(true)),
+            ("Toggle drawer", DeveloperShortcutAction.ToggleDrawer, () => ShowDrawer(DrawerOpen ? null : drawerTab)),
+            ("Search in all files", DeveloperShortcutAction.SearchAllFiles, () => ShowDrawer(DrawerTab.Search)),
             ("Settings › Shortcuts", DeveloperShortcutAction.Settings, OpenShortcutSettings)
         })
         {
@@ -842,6 +842,16 @@ internal sealed partial class InspectorView : Border
         var supported = Target.SupportsDeveloperLite;
         var liteTabsAvailable = lighthouseTab.Visibility != Visibility.Collapsed;
         deviceToggle.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
+        if (drawerTabs.TryGetValue(DrawerTab.Sensors, out var sensors))
+        {
+            sensors.Visibility = deviceToggle.Visibility;
+            if (!supported && drawerTab == DrawerTab.Sensors)
+            {
+                drawerTab = DrawerTab.Console;
+                if (DrawerOpen) ShowDrawer(drawerTab, focus: false);
+            }
+            RefreshRenderingChoices();
+        }
         if (supported != liteTabsAvailable)
             lighthouseTab.Visibility = recorderTab.Visibility = deviceToggle.Visibility;
         if (!supported)

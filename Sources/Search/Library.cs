@@ -37,6 +37,10 @@ public class ExtensionCatalog
     public Dictionary<string, string> ExtensionFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, ExtensionEntry> ExtensionPages { get; set; } = new(StringComparer.Ordinal);
     public string[] ExtensionPinOrder { get; set; } = [];
+    // Both ends receive the same generation only after an approved copy.
+    // A separate installation of the same ID must never join implicitly.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, Guid>? ExtensionCopyGroups { get; set; }
 
     public string[] PinnedExtensionIds() => ExtensionPins.Ordered(
         ExtensionPages.Where(pair => pair.Value.Pinned).Select(pair => pair.Key).ToArray(), ExtensionPinOrder);
@@ -50,6 +54,7 @@ public class ExtensionCatalog
 
     public void ForgetExtension(string id)
     {
+        ExtensionCopyGroups?.Remove(id);
         ExtensionPages.Remove(id);
         ExtensionPinOrder = PinnedExtensionIds();
     }

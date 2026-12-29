@@ -14,6 +14,7 @@ internal static class ProxyWindows
     ];
     private static Uri? activeEndpoint;
     private static Uri? privateEndpoint;
+    private static SessionCredentials? regularCredentials;
     internal static bool Active => activeEndpoint is not null;
 
     // A configured manual route wins over an extension's chrome.proxy
@@ -55,6 +56,8 @@ internal static class ProxyWindows
     internal static string ConfigureAtStartup(ProxySettingsValue? settings, string existingArguments) =>
         ConfigureAtStartup(settings, existingArguments, Environment.GetEnvironmentVariable(EnvironmentArguments), proxy =>
         {
+            if (proxy.Address is { Scheme: "http" } endpoint)
+                proxy.Credentials = regularCredentials = new SessionCredentials(endpoint);
             HttpClient.DefaultProxy = proxy;
             activeEndpoint = proxy.Address;
         });
@@ -93,6 +96,37 @@ internal static class ProxyWindows
         endpoint?.Scheme == Uri.UriSchemeHttp && Uri.TryCreate(address, UriKind.Absolute, out var challenge) &&
         challenge.Scheme == endpoint.Scheme && challenge.Port == endpoint.Port &&
         string.Equals(challenge.IdnHost.TrimEnd('.'), endpoint.IdnHost.TrimEnd('.'), StringComparison.OrdinalIgnoreCase);
+
+    // WebView2 reports the proxy's URI for a 407. It doesn't expose an
+    // IsProxy bit, so never autofill a browser challenge, even at this URI.
+    // Reject site URLs on the proxy itself and schemes other than Basic.
+    internal static bool CanAskForProxyLogin(Uri server, Uri? page, HttpAuthSpace space) =>
+        space.Method == "BASIC" && server.Scheme == "http" && server.UserInfo.Length == 0 &&
+        server.AbsolutePath == "/" && server.Query.Length == 0 && server.Fragment.Length == 0 &&
+        page is { IsAbsoluteUri: true, Scheme: "http" or "https" } &&
+        !IsProxyAuthentication(server, page.AbsoluteUri);
+
+    // HttpClient captures its credentials provider when the handler starts.
+    // Give only the regular manual proxy a session provider. A private window
+    // never publishes its sign-in here, even when it inherits the same server.
+    internal sealed class SessionCredentials(Uri endpoint) : ICredentials
+    {
+        private volatile NetworkCredential? login;
+
+        private bool Matches(Uri uri) => uri == endpoint && uri.Scheme == "http" &&
+            uri.UserInfo.Length == 0 && uri.Fragment.Length == 0;
+
+        internal void Set(Uri server, NetworkCredential? value)
+        {
+            if (Matches(server)) login = value;
+        }
+
+        public NetworkCredential? GetCredential(Uri uri, string authType) =>
+            Matches(uri) && authType.Equals("Basic", StringComparison.OrdinalIgnoreCase) ? login : null;
+    }
+
+    internal static void SetRegularLogin(Uri server, NetworkCredential? login) =>
+        regularCredentials?.Set(server, login);
 
     private static bool OverridesRouting(string? arguments)
     {

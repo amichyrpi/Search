@@ -24,10 +24,12 @@ internal static partial class SmokeTest
             var manifest = $$"""
                 {"manifest_version":3,"name":"Worker {{kind}}","version":"1",
                  "action":{"default_popup":"popup.html"},
+                 "permissions":["sidePanel"],"side_panel":{"default_path":"popup.html"},
                  "background":{"service_worker":"linked/worker.js"{{settings}}} }
                 """;
             File.WriteAllText(Path.Combine(package.FullName, "manifest.json"), manifest);
             File.WriteAllText(Path.Combine(package.FullName, "popup.html"), "<!doctype html><body><script src='popup.js'></script>");
+            File.WriteAllText(Path.Combine(package.FullName, "worker-panel.html"), "<!doctype html><title>Worker panel</title>");
             File.WriteAllText(Path.Combine(package.FullName, "popup.js"), """
                 chrome.runtime.sendMessage('test').then(
                   reply => document.body.textContent = reply,
@@ -36,6 +38,16 @@ internal static partial class SmokeTest
             File.WriteAllText(Path.Combine(source, "dep.js"), $"self.workerKind = '{kind}';");
             worker += """
                 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+                    if (message === 'after-close' && sender.id === chrome.runtime.id) {
+                        setTimeout(async () => {
+                            await chrome.action.setTitle({title:'Closed worker'});
+                            await chrome.action.setPopup({popup:'worker-panel.html'});
+                            await chrome.sidePanel?.setOptions({enabled:true, path:'worker-panel.html'});
+                            await chrome.action.setBadgeText({text:'42'});
+                        }, 250);
+                        respond(true);
+                        return;
+                    }
                     if (message !== 'test' || sender.id !== chrome.runtime.id) return;
                     roundTrip().then(respond, error => respond('Error ' + error.message));
                     return true;
@@ -92,7 +104,17 @@ internal static partial class SmokeTest
                         "Native worker communication requires no browser bridge.");
                     await Poll(() => window.OpenExtensionPopup is { WorkerReady: true } view ? view : null, token,
                         "WebView2 did not confirm the requested worker start in this package scope.");
+                    await core.ExecuteScriptAsync("void chrome.runtime.sendMessage('after-close')").WaitAsync(token);
                     window.RunShortcut(Key.Escape, ModifierKeys.None);
+                    using var workerUpdate = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    workerUpdate.CancelAfter(TimeSpan.FromSeconds(10));
+                    await Poll(() => catalog.ExtensionPages[id].LiveAction is { Title: "Closed worker", Badge: "42" } state
+                        ? state : null, workerUpdate.Token, "A running worker did not update its action after the popup closed.");
+                    var action = catalog.ExtensionPages[id].LiveAction!;
+                    Check(window.OpenExtensionPopup == null && window.OpenExtensionPanel == null &&
+                        ExtensionEntry.Page(id, action.Popup)?.AbsolutePath == "/worker-panel.html" &&
+                        ExtensionEntry.Page(id, action.Panel)?.AbsolutePath == "/worker-panel.html",
+                        "A closed popup can receive worker popup and panel changes without opening a new view.");
                 }
                 finally
                 {

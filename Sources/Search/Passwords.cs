@@ -67,6 +67,11 @@ internal sealed partial class TabPage
         {
             using var json = JsonDocument.Parse(args.ParameterObjectAsJson);
             var context = json.RootElement.GetProperty("context");
+            if (args.SessionId.Length != 0)
+            {
+                if (paymentSessions.TryGetValue(args.SessionId, out var provider)) provider.Created(context);
+                return;
+            }
             if (context.GetProperty("name").GetString() == PasswordFillWorld &&
                 context.TryGetProperty("uniqueId", out var unique) && unique.GetString() is { Length: > 0 } id)
             {
@@ -82,6 +87,12 @@ internal sealed partial class TabPage
             using var json = JsonDocument.Parse(args.ParameterObjectAsJson);
             var root = json.RootElement;
             var context = root.GetProperty("executionContextId").GetInt32();
+            if (args.SessionId.Length != 0)
+            {
+                if (paymentSessions.TryGetValue(args.SessionId, out var provider) && provider.ContextId == context)
+                    RemovePaymentSession(core, provider);
+                return;
+            }
             if (passwordFillContexts.TryGetValue(context, out var saved) &&
                 (!root.TryGetProperty("executionContextUniqueId", out var unique) || unique.GetString() == saved))
             {
@@ -89,8 +100,14 @@ internal sealed partial class TabPage
                 passwordFillFrameContexts.Remove(context);
             }
         };
-        core.GetDevToolsProtocolEventReceiver("Runtime.executionContextsCleared").DevToolsProtocolEventReceived += (_, _) =>
+        core.GetDevToolsProtocolEventReceiver("Runtime.executionContextsCleared").DevToolsProtocolEventReceived += (_, args) =>
         {
+            if (args.SessionId.Length != 0)
+            {
+                if (paymentSessions.TryGetValue(args.SessionId, out var provider) && provider.Context != null)
+                    RemovePaymentSession(core, provider);
+                return;
+            }
             passwordFillContexts.Clear();
             passwordFillFrameContexts.Clear();
         };
@@ -123,6 +140,7 @@ internal sealed partial class TabPage
                     passwordLoadedNavigation = args.IsSuccess && !passwordCertificateError ? args.NavigationId : null;
             };
             await InstallLoginOffers(core);
+            if (!disposed) ObservePaymentFrames(core);
             if (!disposed) await InstallCardSubmissionWatcher(core);
         }
         catch (Exception error) when (SavedLoginUnavailable(error)) { }
@@ -242,14 +260,22 @@ internal sealed partial class TabPage
     private static async Task<bool> PasswordFillCall(CoreWebView2 core, string uniqueContextId,
         string functionDeclaration, params string[] arguments)
     {
-        var reply = await core.CallDevToolsProtocolMethodAsync("Runtime.callFunctionOn", JsonSerializer.Serialize(new
+        return await CallFillWorld(core, null, uniqueContextId, functionDeclaration, arguments);
+    }
+
+    private static async Task<bool> CallFillWorld(CoreWebView2 core, string? session, string uniqueContextId,
+        string functionDeclaration, params string[] arguments)
+    {
+        var request = JsonSerializer.Serialize(new
         {
             uniqueContextId,
             functionDeclaration,
             arguments = arguments.Select(value => new { value }).ToArray(),
             returnByValue = true,
             silent = true
-        }));
+        });
+        var reply = session == null ? await core.CallDevToolsProtocolMethodAsync("Runtime.callFunctionOn", request)
+            : await core.CallDevToolsProtocolMethodForSessionAsync(session, "Runtime.callFunctionOn", request);
         using var json = JsonDocument.Parse(reply);
         return !json.RootElement.TryGetProperty("exceptionDetails", out _) &&
             json.RootElement.TryGetProperty("result", out var result) && result.TryGetProperty("value", out var value) &&
@@ -258,7 +284,8 @@ internal sealed partial class TabPage
 
     private static bool SavedLoginUnavailable(Exception error) =>
         error is IOException or UnauthorizedAccessException or ExternalException or InvalidOperationException or
-            ArgumentException or KeyNotFoundException or JsonException or TimeoutException or CryptographicException;
+            ArgumentException or KeyNotFoundException or JsonException or TimeoutException or CryptographicException or
+            OperationCanceledException or NotImplementedException or NotSupportedException;
 
     private const string PasswordFillFields = """
         (() => {

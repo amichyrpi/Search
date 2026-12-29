@@ -56,6 +56,35 @@ internal static partial class SmokeTest
                 !core.Settings.IsScriptEnabled && !web.IsHitTestVisible && !web.AllowExternalDrop,
                 "The agent uses a dedicated InPrivate WebView with page scripts and pointer input disabled.");
 
+            var other = new AgentBanner(app, owner, () => { }, Fixture) { ShowActivated = false };
+            other.Show();
+            try
+            {
+                var otherOpen = other.HandleAsync(new("open", second), token);
+                Check(!otherOpen.IsCompleted && !requests.Contains(second), "A second browser needs its own approval.");
+                Click(Descendants(other).OfType<Button>().Single(b => b.Name == "AgentApprove"));
+                Check((await otherOpen).Success, "The second approved fixture opens independently.");
+                var otherWeb = Descendants(other).OfType<WebView2CompositionControl>().Single().CoreWebView2!;
+                var firstFolder = web.CoreWebView2!.Environment.UserDataFolder;
+                var otherFolder = otherWeb.Environment.UserDataFolder;
+                Check(otherWeb.Profile.IsInPrivateModeEnabled && !otherWeb.Settings.IsScriptEnabled &&
+                    !firstFolder.Equals(otherFolder, StringComparison.OrdinalIgnoreCase) &&
+                    web.CoreWebView2.Source == first && otherWeb.Source == second &&
+                    !(await other.HandleAsync(new("back"), token)).Success,
+                    "Concurrent agents have different temporary profiles, current pages and navigation histories.");
+                var otherPending = other.HandleAsync(new("open", first), token);
+                other.Close();
+                Check(!(await otherPending).Success, "Closing one browser cancels only its own pending request.");
+                await other.Cleanup.WaitAsync(TimeSpan.FromSeconds(10), token);
+                Check(!Directory.Exists(otherFolder) && Directory.Exists(firstFolder),
+                    "Closing an agent removes only its own temporary profile.");
+            }
+            finally
+            {
+                if (other.IsVisible) other.Close();
+                await other.Cleanup.WaitAsync(TimeSpan.FromSeconds(10), token);
+            }
+
             var declinedRead = await Review();
             Check(declinedRead.Preview.Contains("First approved fixture") && declinedRead.Preview.Contains("[web address removed]") &&
                 !declinedRead.Preview.Contains("https://") && !declinedRead.Preview.Contains("PRIVATE"),

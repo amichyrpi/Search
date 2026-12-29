@@ -353,12 +353,21 @@ internal sealed partial class InspectorView
         }
     }
 
-    private async Task EnableNetwork(CoreWebView2 core)
+    private async Task EnableNetwork(CoreWebView2 core, bool closing = false)
     {
-        try { await InspectorProtocol.Call(core, "Network.enable", new { maxPostDataSize = 0 }); }
-        catch (Exception error) when (InspectorProtocol.Unavailable(error))
+        // GetContentAsync needs WebView2 to retain the response until its
+        // stream is available. Match the two pending script slots in Sources.
+        // On close restore the page's metadata-only HTTPS fallback observer.
+        object options = closing ? new { maxPostDataSize = 0, maxTotalBufferSize = 0, maxResourceBufferSize = 0 }
+            : sourceResponseCore != null ? new
+            {
+                maxPostDataSize = 0,
+                maxTotalBufferSize = 2 * DeveloperSourcesGrouping.MapByteLimit,
+                maxResourceBufferSize = DeveloperSourcesGrouping.MapByteLimit
+            }
+            : new { maxPostDataSize = 0 };
+        if (!await Target.ApplyInspectorProtocolSetting(this, core, "Network.enable", options, closing) && !dead)
         {
-            if (dead) return;
             networkUnavailable = true;
             ShowNetworkDetails();
         }
@@ -377,6 +386,9 @@ internal sealed partial class InspectorView
         StopOverrides();
         CloseDiagnostics();
         ClosePerformance();
+        CloseRendering();
+        CloseConditions();
+        CloseBlocking();
         CancelPick();
         CloseDebugger();
         ReleaseNetworkCache();
@@ -393,7 +405,7 @@ internal sealed partial class InspectorView
             catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
         }
         subscriptions.Clear();
-        // Leave the Network domain enabled for the page's HTTPS fallback.
+        if (inspectedCore is { } core) _ = EnableNetwork(core, closing: true);
         inspectedCore = null;
     }
 
@@ -603,8 +615,9 @@ internal sealed partial class InspectorView
                 }
                 else
                 {
-                    await InspectorProtocol.Call(core, "Overlay.disable");
-                    hoverOverlayEnabledCore = null;
+                    // The rendering drawer and element hover share the same domain.
+                    await InspectorProtocol.Call(core, "Overlay.setInspectMode", new { mode = "none" });
+                    await InspectorProtocol.Call(core, "Overlay.hideHighlight");
                 }
                 overlayPicking = enable;
             }

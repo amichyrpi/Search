@@ -85,7 +85,7 @@ internal static class DesktopUpdate
         }
     }
 
-    internal static void Install(string root, GitHubUpdates.Release release, byte[] bytes, CancellationToken token)
+    internal static Activation Install(string root, GitHubUpdates.Release release, byte[] bytes, CancellationToken token)
     {
         var version = $"{release.Version}-beta{release.Beta}";
         if (!IsBuild(version) || release.Tag != "v" + version) throw new InvalidDataException("Invalid update version.");
@@ -103,14 +103,18 @@ internal static class DesktopUpdate
             File.WriteAllLines(stage + ".tmp", [version, fingerprint]);
             token.ThrowIfCancellationRequested();
             using var gate = new FileStream(Path.Combine(store, "lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
-            if (File.Exists(pointer) && File.ReadLines(pointer).FirstOrDefault() is { } active &&
-                GitHubUpdates.Parse(active) is { } installed && installed.CompareTo((release.Version, release.Beta)) > 0)
+            var previous = ReadPointer(pointer);
+            if (previous is [var active, _] && GitHubUpdates.Parse(active) is { } installed &&
+                installed.CompareTo((release.Version, release.Beta)) > 0)
                 throw new InvalidDataException("A newer build is already installed.");
             // A previous shutdown can interrupt the tiny interval between the two moves.
             if (!Directory.Exists(destination)) Directory.Move(stage, destination);
             else if (Fingerprint(destination) != fingerprint) throw new InvalidDataException("Conflicting update files.");
             File.Move(stage + ".tmp", pointer, overwrite: true);
-            RetireOldBuilds(store, version);
+            var prior = previous is [var priorVersion, _] && IsBuild(priorVersion) && priorVersion != version
+                ? previous : null;
+            RetireOldBuilds(store, version, prior?[0]);
+            return new Activation(root, version, fingerprint, prior);
         }
         finally
         {
@@ -119,9 +123,70 @@ internal static class DesktopUpdate
         }
     }
 
-    // Keep the installed launcher and the build currently running. Remove only
+    private static string[]? ReadPointer(string path)
+    {
+        if (!File.Exists(path)) return null;
+        RejectLink(path);
+        return new FileInfo(path).Length <= 256 ? File.ReadAllLines(path) : null;
+    }
+
+    internal static bool FailedStartup(string root, string version)
+    {
+        var store = Path.Combine(root, Updates);
+        if (!Directory.Exists(store)) return false;
+        RejectLink(store);
+        return ReadPointer(Path.Combine(store, "failed-start")) is [var failed] && failed == version;
+    }
+
+    private static bool Intact(string folder, string expected)
+    {
+        try { return Fingerprint(folder) == expected; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            // A damaged or missing previous version must not keep the failed release selected.
+            return false;
+        }
+    }
+
+    // Only the process that staged a build can undo its switch. Verify the
+    // selected pointer under the installer lock before restoring the old one.
+    internal sealed class Activation(string root, string version, string fingerprint, string[]? previous)
+    {
+        internal string? LaunchTarget(string running)
+        {
+            var selected = NextExecutable(root, running);
+            return selected == Path.Combine(root, Updates, version, "Search.exe") ? selected : null;
+        }
+
+        internal bool Rollback()
+        {
+            var store = Path.Combine(root, Updates);
+            RejectLink(store);
+            using var gate = new FileStream(Path.Combine(store, "lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+            var pointer = Path.Combine(store, Current);
+            if (ReadPointer(pointer) is not [var current, var digest] || current != version || digest != fingerprint)
+                return false;
+            var temp = Path.Combine(store, Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                if (previous is [var build, var hash] && IsBuild(build) &&
+                    Intact(Path.Combine(store, build), hash))
+                {
+                    File.WriteAllLines(temp, previous);
+                    File.Move(temp, pointer, overwrite: true);
+                }
+                else File.Delete(pointer); // fall back to the original installed launcher
+                File.WriteAllText(temp, version);
+                File.Move(temp, Path.Combine(store, "failed-start"), overwrite: true);
+                return true;
+            }
+            finally { File.Delete(temp); }
+        }
+    }
+
+    // Keep the original launcher, last selection and running build. Remove only
     // obsolete application files, never a profile or an unfamiliar directory.
-    private static void RetireOldBuilds(string store, string version)
+    private static void RetireOldBuilds(string store, string version, string? previous)
     {
         try
         {
@@ -129,7 +194,7 @@ internal static class DesktopUpdate
             foreach (var folder in Directory.EnumerateDirectories(store))
             {
                 var name = Path.GetFileName(folder);
-                if (!IsBuild(name) || name == version || folder.Equals(running, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!IsBuild(name) || name == version || name == previous || folder.Equals(running, StringComparison.OrdinalIgnoreCase)) continue;
                 RejectLink(folder);
                 // Another process may still be using this release.
                 using (File.Open(Path.Combine(folder, "Search.exe"), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
@@ -146,8 +211,7 @@ internal static class DesktopUpdate
         var pointer = Path.Combine(store, Current);
         if (!File.Exists(pointer)) return null;
         RejectLink(store);
-        RejectLink(pointer);
-        if (new FileInfo(pointer).Length > 256 || File.ReadAllLines(pointer) is not [var version, var fingerprint] ||
+        if (ReadPointer(pointer) is not [var version, var fingerprint] ||
             !IsBuild(version) || GitHubUpdates.Parse(running.Replace(" beta", "-beta", StringComparison.Ordinal)) is not { } current ||
             GitHubUpdates.Parse(version) is not { } next || next.CompareTo(current) <= 0) return null;
         var folder = Path.Combine(store, version);

@@ -39,7 +39,7 @@ internal static partial class SmokeTest
 
         var window = app.OpenWindow(new WindowSession { Width = 1080, Height = 720 });
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
-        limit.CancelAfter(TimeSpan.FromSeconds(30));
+        limit.CancelAfter(TimeSpan.FromSeconds(45));
         var testToken = limit.Token;
         try
         {
@@ -70,6 +70,22 @@ internal static partial class SmokeTest
                 var card = await WaitElement<StackPanel>("ExtensionSiteAccessCard");
                 Check(Contains(card, "This page matches requested host access, a content script declaration."),
                     "The extension card describes why the current page matches the manifest.");
+
+                var separate = app.Prefs.PrivateTabsInSeparateWindow;
+                try
+                {
+                    app.Prefs.PrivateTabsInSeparateWindow = false;
+                    (await WaitElement<Button>("ExtensionPrivatePage-" + id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var copy = window.GetPage(window.Active!);
+                    await WaitFor(copy, allowed, testToken);
+                    Check(copy.Tab.Private && copy.Core!.Profile.IsInPrivateModeEnabled && copy.Source == matching.Source &&
+                        await copy.Execute(marker) == "null" && await matching.Execute(marker) == "\"loaded\"" &&
+                        (await profile.GetBrowserExtensionsAsync().WaitAsync(testToken)).Single(item => item.Id == id).IsEnabled,
+                        "A private copy gets no content script while the regular tab and extension remain intact.");
+                    window.ExecuteCommand("closeTab");
+                    await Idle(window, testToken);
+                }
+                finally { app.Prefs.PrivateTabsInSeparateWindow = separate; }
 
                 window.ShowSettingsCategory("Extensions");
                 async Task<ContentControl> OpenAccess()
@@ -109,13 +125,19 @@ internal static partial class SmokeTest
                         element is CheckBox or RadioButton or ComboBox or ButtonBase),
                     "No site grant editor is shown because WebView2 exposes no native per-site permission operation.");
 
+                // Simulate another window disabling the same extension after
+                // Settings has drawn its checked switch.
+                await extension.EnableAsync(false).WaitAsync(testToken);
+                Check((await WaitElement<CheckBox>("ExtensionEnabled-" + id)).IsChecked == true,
+                    "The settings window still displays its earlier switch value.");
                 await ToggleEnabled();
                 while ((await profile.GetBrowserExtensionsAsync().WaitAsync(testToken)).Single(item => item.Id == id).IsEnabled ||
                        ReferenceEquals(Find<ContentControl>(accessId), details))
                     await Task.Delay(30, testToken);
                 details = await OpenAccess();
                 await Idle(window, testToken);
-                Check(Contains(details, "Disabled in this profile"), "Extension settings reflects the native disable operation.");
+                Check(Contains(details, "Disabled in this profile"),
+                    "Unchecking a stale switch keeps the extension disabled in the native profile.");
 
                 Check(await (await Load(allowed + "-after-disable")).Execute(marker) == "null",
                     "A matching page receives no content script while the extension is disabled in this profile.");
@@ -126,6 +148,51 @@ internal static partial class SmokeTest
                     await Task.Delay(30, testToken);
                 Check(await (await Load(allowed + "-after-enable")).Execute(marker) == "\"loaded\"",
                     "WebView2 runs the declared content script again after the extension is enabled.");
+
+                // Some WebView2 builds accept only website origins. Never grant
+                // access in order to exercise the reset on a supported build.
+                const CoreWebView2PermissionKind camera = CoreWebView2PermissionKind.Camera;
+                var extensionOrigin = "chrome-extension://" + id;
+                var websiteOrigin = "https://" + id;
+                var acceptsOrigin = false;
+                await profile.SetPermissionStateAsync(camera, websiteOrigin, CoreWebView2PermissionState.Deny).WaitAsync(testToken);
+                try
+                {
+                    try
+                    {
+                        await profile.SetPermissionStateAsync(camera, extensionOrigin, CoreWebView2PermissionState.Deny).WaitAsync(testToken);
+                        acceptsOrigin = true;
+                    }
+                    catch (ArgumentException) { }
+                    window.RunShortcut(Key.E, ModifierKeys.Control | ModifierKeys.Alt);
+                    (await WaitElement<Button>("ExtensionAccess-" + id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    card = await WaitElement<StackPanel>("ExtensionSiteAccessCard");
+                    if (acceptsOrigin)
+                    {
+                        var reset = await WaitElement<Button>("ExtensionReset-" + id + "-Camera");
+                        Check(Contains(card, "Camera · Denied"), "The extension's own camera decision appears separately from host access.");
+                        reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        while (reset.IsVisible || (await profile.GetNonDefaultPermissionSettingsAsync().WaitAsync(testToken)).Any(setting =>
+                            setting.PermissionKind == camera && setting.PermissionOrigin.TrimEnd('/') == extensionOrigin))
+                            await Task.Delay(30, testToken);
+                    }
+                    await Idle(window, testToken);
+                    Check((await profile.GetNonDefaultPermissionSettingsAsync().WaitAsync(testToken)).Any(setting =>
+                        setting.PermissionKind == camera && setting.PermissionState == CoreWebView2PermissionState.Deny &&
+                        setting.PermissionOrigin.TrimEnd('/') == websiteOrigin) && !Contains(card, "Camera · Denied"),
+                        "A website with the same host as the extension keeps its own separate camera decision.");
+                    (await WaitElement<Button>("ExtensionDisable-" + id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    while (library.ExtensionPages[id].Enabled) await Task.Delay(30, testToken);
+                    Check(!(await profile.GetBrowserExtensionsAsync().WaitAsync(testToken)).Single(item => item.Id == id).IsEnabled &&
+                        await (await Load(allowed + "-after-card-disable")).Execute(marker) == "null",
+                        "The launcher disables the extension across the profile and subsequent matching pages stay untouched.");
+                }
+                finally
+                {
+                    await profile.SetPermissionStateAsync(camera, websiteOrigin, CoreWebView2PermissionState.Default);
+                    if (acceptsOrigin)
+                        await profile.SetPermissionStateAsync(camera, extensionOrigin, CoreWebView2PermissionState.Default);
+                }
             }
             finally
             {
