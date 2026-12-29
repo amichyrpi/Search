@@ -1,5 +1,6 @@
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -31,7 +32,7 @@ internal sealed partial class TabPage : IDisposable
         runtimeEvents ??= core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
     private CancellationTokenSource? startingPage;
     private string? script;
-    private string? currentScript;
+    private byte[]? currentScriptDigest;
     private readonly SemaphoreSlim documentScriptUpdate = new(1, 1);
     private Uri? pending;
     private string? requestedOptions;
@@ -49,7 +50,7 @@ internal sealed partial class TabPage : IDisposable
     private bool picking;
     private bool navigateWhenReady;
     private bool pendingRestore;
-    private string? pinMode;
+    private (string Mode, bool Reading, bool Peek, bool PeekWindow, string Modifier, bool Split)? pinMode;
     private BitmapSource? lastPreview;
     private Task? browserCapture;
     private FilterRules? appliedRules;
@@ -508,19 +509,20 @@ internal sealed partial class TabPage : IDisposable
             var location = pending ?? navigationSite ?? Source;
             var privateHost = Tab.Private ? location?.IdnHost ?? "" : "";
             var privateSite = Tab.Private && location is not null ? owner.Site(this, location) : null;
-            var config = PageScripts.DocumentStart(app.Prefs, app.Library(Profile), privateHost, privateSite, channel, IsPeek);
             var media = DocumentMediaSettings(location);
-            config += MediaScript(media);
-            config += InputDocumentStart();
-            config += WebMIDIDocumentStart();
-            if (!IsPeek) config += WatchMediaKeys();
-            if (config == currentScript) return;
+            // WebView2 owns the installed copy. Build the combined script once
+            // and keep only a fingerprint for future preference refreshes.
+            var config = string.Concat(
+                PageScripts.DocumentStart(app.Prefs, app.Library(Profile), privateHost, privateSite, channel, IsPeek),
+                MediaScript(media), InputDocumentStart(), WebMIDIDocumentStart(), IsPeek ? "" : WatchMediaKeys());
+            var digest = SHA256.HashData(MemoryMarshal.AsBytes(config.AsSpan()));
+            if (digest.AsSpan().SequenceEqual(currentScriptDigest)) return;
 
             var next = await core.AddScriptToExecuteOnDocumentCreatedAsync(config);
             if (disposed) return;
             if (script is not null) core.RemoveScriptToExecuteOnDocumentCreated(script);
             script = next;
-            currentScript = config;
+            currentScriptDigest = digest;
             installedMedia = media;
         }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
@@ -530,7 +532,12 @@ internal sealed partial class TabPage : IDisposable
     internal void SetVisible(bool show)
     {
         if (owner.PageFillsScreen(this)) show = true;
-        if (visible && !show) Tab.LeftScreen = DateTimeOffset.UtcNow;
+        if (visible && !show)
+        {
+            Tab.LeftScreen = DateTimeOffset.UtcNow;
+            ClearLinkDestination();
+            StopWheelGlide();
+        }
         if (!visible && show)
         {
             owner.ForgetSwitcherPreview(this);
@@ -544,14 +551,13 @@ internal sealed partial class TabPage : IDisposable
         // until InitializeAsync releases the startup host.
         else if (initialization is { IsCompleted: false } && Core == null && !disposed)
             owner.AttachForStartup(View);
-        if (!show) ClearLinkDestination();
-        if (!show) StopWheelGlide();
         if (show && !IsPeek) PutAwayPlayer();
         if (!show || owner.Active != Tab) ReleasePointer();
         if (!show || !IsPeek && owner.Active != Tab) CancelPermission();
         if (!show || !IsPeek && owner.Active != Tab) CancelPicker();
         if (show) UpdatePinMode();
-        control.Visibility = show || owner.IsFloating(this) ? Visibility.Visible : Visibility.Hidden;
+        var target = show || owner.IsFloating(this) ? Visibility.Visible : Visibility.Hidden;
+        if (control.Visibility != target) control.Visibility = target;
         UpdatePageDialog();
         UpdateAuthenticationVisibility();
         if (show) WakeIfNeeded();
@@ -564,14 +570,14 @@ internal sealed partial class TabPage : IDisposable
         if (Core is not { } core) return;
         var mode = IsPeek || !Tab.IsPin ? "off" : app.Prefs.PinLinksOpenTabs ? "tab" : app.Prefs.PinsPeek ? "peek" : "off";
         var prefs = app.Prefs;
-        var options = JsonSerializer.Serialize(new { type = "searchPinMode", mode, reading = prefs.ShowsReading,
-            peek = prefs.PeekLinks, peekWindow = IsPeek, modifier = PageScripts.LinkModifier(prefs.PeekModifier),
-            split = !IsPeek && prefs.AltClickSplits });
-        if (options == pinMode) return;
+        var state = (mode, reading: prefs.ShowsReading, peek: prefs.PeekLinks, peekWindow: IsPeek,
+            modifier: PageScripts.LinkModifier(prefs.PeekModifier), split: !IsPeek && prefs.AltClickSplits);
+        if (state == pinMode) return;
         try
         {
-            core.PostWebMessageAsJson(options);
-            pinMode = options;
+            core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "searchPinMode", state.mode,
+                state.reading, state.peek, state.peekWindow, state.modifier, state.split }));
+            pinMode = state;
         }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
     }
@@ -772,6 +778,7 @@ internal sealed partial class TabPage : IDisposable
         if (args.NavigationId == currentNavigationId)
         {
             Loading = false;
+            owner.NavigationFinished(this);
             app.BackgroundLoads.Finish(this);
         }
         if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad(null);
@@ -1338,22 +1345,39 @@ internal sealed partial class TabPage : IDisposable
             NotSupportedException or ArgumentException) { }
     }
 
-    private static async Task<BitmapImage?> ReadPreview(CoreWebView2 core, int width)
+    // BitmapImage keeps its StreamSource even with OnLoad. MemoryStream.Dispose
+    // alone leaves the full-resolution buffer reachable from each thumbnail.
+    private sealed class PreviewStream : MemoryStream
     {
-        using var png = new MemoryStream();
-        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, png);
-        if (png.Length == 0) return null;
-        // The controller needs the UI thread, but decoding its PNG does not.
-        // OnLoad and Freeze detach the result from both stream and worker.
-        return await Task.Run(() => DecodePreview(png, width));
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && CanWrite)
+            {
+                SetLength(0);
+                Capacity = 0;
+            }
+            base.Dispose(disposing);
+        }
     }
 
-    private static BitmapImage DecodePreview(Stream png, int width)
+    private static async Task<BitmapImage?> ReadPreview(CoreWebView2 core, int width)
     {
-        png.Position = 0;
+        // These are downscaled switcher and hover thumbnails. Keep lossless
+        // captures for user screenshots and avoid full-size PNG encoding here.
+        using var buffer = new PreviewStream();
+        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, buffer);
+        if (buffer.Length == 0) return null;
+        // The controller needs the UI thread, but decoding does not.
+        // OnLoad finishes reading pixels before the buffer is released.
+        return await Task.Run(() => DecodePreview(buffer, width));
+    }
+
+    private static BitmapImage DecodePreview(Stream buffer, int width)
+    {
+        buffer.Position = 0;
         var image = new BitmapImage();
         image.BeginInit();
-        image.StreamSource = png;
+        image.StreamSource = buffer;
         image.DecodePixelWidth = width;
         image.CacheOption = BitmapCacheOption.OnLoad;
         image.EndInit();

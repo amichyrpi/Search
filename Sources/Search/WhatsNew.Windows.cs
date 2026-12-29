@@ -182,11 +182,11 @@ internal sealed partial class WpfSettings
         Heading($"Search {release.Version} for Windows");
         var summary = WhatsNewPresentation.Paragraph(release.Summary);
         summary.Margin = new Thickness(0, 0, 0, 8);
-        rows.Children.Add(summary);
+        rows.Add(summary);
         foreach (var highlight in release.Highlights)
         {
             Heading(highlight.Title);
-            rows.Children.Add(WhatsNewPresentation.Paragraph(highlight.Detail));
+            rows.Add(WhatsNewPresentation.Paragraph(highlight.Detail));
         }
         Heading("Settings");
 

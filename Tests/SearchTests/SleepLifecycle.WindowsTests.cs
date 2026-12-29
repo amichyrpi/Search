@@ -362,6 +362,9 @@ internal static partial class SmokeTest
                 starts.Select(item => item.Tab).Distinct().Count() == tabs.Count &&
                 tabs.All(tab => window.GetPage(tab).Core!.IsSuspended),
                 "Each hidden page starts once, only after the previous one suspended.");
+            starts.Clear();
+            await window.CheckInactive(DateTimeOffset.UtcNow, false, MemoryPressure.Normal).WaitAsync(token);
+            Check(starts.Count == 0, "A later idle pass skips the already suspended pages.");
             window.Show();
             Check(!page.Core!.IsSuspended && tabs.Take(2).All(tab => window.GetPage(tab).Core!.IsSuspended),
                 "Only the page on screen wakes on return from the tray.");

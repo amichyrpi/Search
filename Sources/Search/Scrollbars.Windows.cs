@@ -148,6 +148,7 @@ internal sealed class WebScrollbars
             appearance.replaceSync(`
                 i {
                     position: fixed; box-sizing: border-box; z-index: 2147483647;
+                    left: 0; top: 0; will-change: transform;
                     background: rgba(128, 128, 128, .7); border: none;
                     border-radius: 999px; touch-action: none; user-select: none;
                 }
@@ -159,18 +160,29 @@ internal sealed class WebScrollbars
             const thickness = {{Scrollbars.Thickness}};
             let render = 0;
 
-            function apply(thumb, x, y, width, height) {
-                Object.assign(thumb.node.style, {
-                    width: width + 'px', height: height + 'px',
-                    left: x + 'px', top: y + 'px',
-                    display: width > 0 && height > 0 ? '' : 'none'
-                });
+            function apply(thumb) {
+                const style = thumb.node.style;
+                if (thumb.visible !== thumb.show) {
+                    style.display = thumb.show ? '' : 'none';
+                    thumb.visible = thumb.show;
+                }
+                if (!thumb.show) return;
+                if (thumb.size !== thumb.length) {
+                    style.width = (thumb.vertical ? thickness : thumb.size) + 'px';
+                    style.height = (thumb.vertical ? thumb.size : thickness) + 'px';
+                    thumb.length = thumb.size;
+                }
+                if (thumb.left !== thumb.x || thumb.top !== thumb.y) {
+                    style.transform = 'translate(' + thumb.x + 'px,' + thumb.y + 'px)';
+                    thumb.left = thumb.x;
+                    thumb.top = thumb.y;
+                }
             }
 
             function bar(target, vertical, entry) {
                 const node = document.createElement('i');
                 node.dataset.axis = vertical ? 'vertical' : 'horizontal';
-                const thumb = {node, travel: 0, range: 0, drag: null};
+                const thumb = {node, vertical, travel: 0, range: 0, drag: null};
                 const coordinate = event => vertical ? event.clientY : event.clientX;
                 node.addEventListener('pointerdown', event => {
                     if (event.button !== 0 || !thumb.travel) return;
@@ -191,40 +203,42 @@ internal sealed class WebScrollbars
                 return thumb;
             }
 
-            function position(target, entry) {
+            function measure(target, entry) {
                 const root = target === document.scrollingElement;
-                if (!target.isConnected) { discard(target, entry); return; }
                 const bounds = root ? {left: 0, top: 0} : target.getBoundingClientRect();
                 const scaleX = root ? 1 : bounds.width / Math.max(1, target.offsetWidth);
                 const scaleY = root ? 1 : bounds.height / Math.max(1, target.offsetHeight);
-                const width = root ? innerWidth : target.clientWidth * scaleX;
-                const height = root ? innerHeight : target.clientHeight * scaleY;
+                const clientWidth = root ? innerWidth : target.clientWidth;
+                const clientHeight = root ? innerHeight : target.clientHeight;
+                const width = clientWidth * scaleX, height = clientHeight * scaleY;
                 const x = bounds.left + (root ? 0 : target.clientLeft * scaleX);
                 const y = bounds.top + (root ? 0 : target.clientTop * scaleY);
                 const style = getComputedStyle(target);
                 const rtl = style.direction === 'rtl';
                 const scrollable = (mode, range) => range > 0 &&
                     (mode === 'auto' || mode === 'scroll' || mode === 'overlay' || (root && mode === 'visible'));
-                const rangeX = target.scrollWidth - (root ? innerWidth : target.clientWidth);
-                const rangeY = target.scrollHeight - (root ? innerHeight : target.clientHeight);
+                const extentX = target.scrollWidth, extentY = target.scrollHeight;
+                const rangeX = extentX - clientWidth, rangeY = extentY - clientHeight;
                 const showX = scrollable(style.overflowX, rangeX);
                 const showY = scrollable(style.overflowY, rangeY);
                 const visible = x < innerWidth && y < innerHeight && x + width > 0 && y + height > 0;
-                update(entry.vertical, true, visible && showY, rangeY, target.scrollTop,
-                    height - (showX ? thickness : 0), target.scrollHeight, height);
-                update(entry.horizontal, false, visible && showX, rangeX, target.scrollLeft + (rtl ? rangeX : 0),
-                    width - (showY ? thickness : 0), target.scrollWidth, width);
+                update(entry.vertical, visible && showY, rangeY, height - (showX ? thickness : 0), extentY, height);
+                update(entry.horizontal, visible && showX, rangeX, width - (showY ? thickness : 0), extentX, width);
 
-                function update(thumb, vertical, show, range, offset, track, extent, viewport) {
-                    if (!show || track < thickness) { thumb.node.style.display = 'none'; return; }
-                    const size = Math.min(track, Math.max({{Scrollbars.MinimumThumb}}, track * viewport / extent));
-                    const travel = thumb.travel = track - size;
+                function update(thumb, show, range, track, extent, viewport) {
+                    thumb.show = show && track >= thickness;
+                    if (!thumb.show) return;
+                    const offset = thumb.vertical ? target.scrollTop : target.scrollLeft + (rtl ? range : 0);
+                    thumb.size = Math.min(track, Math.max({{Scrollbars.MinimumThumb}}, track * viewport / extent));
+                    const travel = thumb.travel = track - thumb.size;
                     thumb.range = range;
                     const at = travel * Math.max(0, Math.min(1, offset / range));
-                    if (vertical) {
-                        apply(thumb, rtl ? x : x + width - thickness, y + at, thickness, size);
+                    if (thumb.vertical) {
+                        thumb.x = rtl ? x : x + width - thickness;
+                        thumb.y = y + at;
                     } else {
-                        apply(thumb, x + at + (showY && rtl ? thickness : 0), y + height - thickness, size, thickness);
+                        thumb.x = x + at + (showY && rtl ? thickness : 0);
+                        thumb.y = y + height - thickness;
                     }
                 }
             }
@@ -246,21 +260,35 @@ internal sealed class WebScrollbars
             }
 
             function reveal(entry) {
-                stopFade(entry);
-                entry.timer = setTimeout(() => {
+                entry.until = performance.now() + {{Scrollbars.IdleMilliseconds}};
+                if (entry.timer) return;
+                if (entry.fade) stopFade(entry);
+                entry.timer = setTimeout(function fade() {
+                    const remaining = entry.until - performance.now();
+                    if (remaining > 0) { entry.timer = setTimeout(fade, remaining); return; }
+                    entry.timer = 0;
                     if (entry.vertical.drag || entry.horizontal.drag) return;
-                    if (globalThis[key]?.instant) { discard(entry.target, entry); return; }
-                    entry.fade = [entry.vertical, entry.horizontal].map(thumb =>
+                    const visible = [entry.vertical, entry.horizontal].filter(thumb => thumb.visible);
+                    if (!visible.length || globalThis[key]?.instant) { discard(entry.target, entry); return; }
+                    entry.fade = visible.map(thumb =>
                         thumb.node.animate({opacity: [1, 0]}, {duration: {{Scrollbars.FadeMilliseconds}}, fill: 'forwards'}));
                     entry.fade[0].onfinish = () => discard(entry.target, entry);
                 }, {{Scrollbars.IdleMilliseconds}});
             }
 
             function layout() {
-                if (render) return;
+                if (render || !active.size) return;
                 render = requestAnimationFrame(() => {
                     render = 0;
-                    for (const [target, entry] of active) position(target, entry);
+                    // Finish all layout reads before touching even the first thumb.
+                    // Nested scrollers can move together in a single frame.
+                    for (const entry of active.values())
+                        if (entry.target.isConnected) measure(entry.target, entry);
+                    for (const entry of active.values()) {
+                        if (!entry.target.isConnected) { discard(entry.target, entry); continue; }
+                        apply(entry.vertical);
+                        apply(entry.horizontal);
+                    }
                 });
             }
 

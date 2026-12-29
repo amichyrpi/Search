@@ -6,6 +6,33 @@ namespace Search.Tests;
 public sealed class TabSwitcherTests
 {
     [Fact]
+    public void SelectionFollowsLiveTabOrderAndPaneChanges()
+    {
+        var first = new Tab();
+        var second = new Tab();
+        var space = new Workspace { Tabs = [first, second], ActiveId = second.Id };
+        Assert.Same(second, space.Active);
+        var original = space.Panes;
+        space.Tabs.Reverse();
+        Assert.Same(second, space.Active);
+        space.Tabs.Remove(second);
+        Assert.Null(space.Active);
+        var replacement = new Tab { Id = second.Id };
+        space.Tabs = [first, replacement];
+        Assert.Same(replacement, space.Active);
+        space.Splits.Add([first.Id, replacement.Id]);
+        Assert.Equal(new[] { first.Id, replacement.Id }, space.Panes);
+        space.Splits.Clear();
+        space.ActiveId = first.Id;
+        Assert.Same(first, space.Active);
+        Assert.Equal(first.Id, Assert.Single(space.Panes));
+        Assert.Equal(second.Id, Assert.Single(original));
+        space.ActiveId = null;
+        Assert.Null(space.Active);
+        Assert.Empty(space.Panes);
+    }
+
+    [Fact]
     public void TenDistinctCardsRespectBackAndBehindPreference()
     {
         var switcher = new TabSwitcher();

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -148,7 +149,72 @@ public sealed class Store(string directory)
         File.Delete(Path.Combine(DirectoryPath, name + ".json.bak"));
     }
 
-    public void Write<T>(string name, T value, bool keepBackup = true)
+    // A tab switch schedules a save of every profile. Skip the durable write
+    // only if rotating the primary would also leave the backup unchanged.
+    // Large histories still stream straight to disk, even after a bulk import.
+    public void Autosave<T>(string name, T value, bool keepBackup = true)
+    {
+        const int limit = 64 * 1024;
+        var path = Path.Combine(DirectoryPath, name + ".json");
+        if (keepBackup && !recoveredFiles.Contains(path) && CanCompare(path, limit))
+        {
+            var bytes = ArrayPool<byte>.Shared.Rent(limit);
+            try
+            {
+                using var buffer = new MemoryStream(bytes, 0, limit, writable: true);
+                buffer.SetLength(0);
+                try { JsonSerializer.Serialize(buffer, value, Options); }
+                catch (NotSupportedException)
+                {
+                    // A fixed-size MemoryStream cannot expand. Retry using the
+                    // normal streaming writer, which also reports serializer errors.
+                    Write(name, value);
+                    return;
+                }
+                var data = bytes.AsSpan(0, (int)buffer.Length);
+                if (!Matches(path, data) || !Matches(path + ".bak", data))
+                    WriteCore(name, value, true, data);
+                return;
+            }
+            finally { ArrayPool<byte>.Shared.Return(bytes, clearArray: true); }
+        }
+        Write(name, value, keepBackup);
+    }
+
+    private static bool CanCompare(string path, int limit)
+    {
+        try
+        {
+            var file = new FileInfo(path);
+            var backup = new FileInfo(path + ".bak");
+            return file.Exists && file.Length <= limit && backup.Exists && backup.Length == file.Length &&
+                ((file.Attributes | backup.Attributes) & FileAttributes.ReparsePoint) == 0;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static bool Matches(string path, ReadOnlySpan<byte> data)
+    {
+        try
+        {
+            using var file = File.OpenRead(path);
+            if (file.Length != data.Length) return false;
+            Span<byte> block = stackalloc byte[4096];
+            while (!data.IsEmpty)
+            {
+                var part = block[..Math.Min(block.Length, data.Length)];
+                file.ReadExactly(part);
+                if (!data.StartsWith(part)) return false;
+                data = data[part.Length..];
+            }
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    public void Write<T>(string name, T value, bool keepBackup = true) => WriteCore(name, value, keepBackup, default);
+
+    private void WriteCore<T>(string name, T value, bool keepBackup, ReadOnlySpan<byte> serialized)
     {
         Directory.CreateDirectory(DirectoryPath);
         var path = Path.Combine(DirectoryPath, name + ".json");
@@ -157,7 +223,8 @@ public sealed class Store(string directory)
         {
             using (var stream = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(stream, value, Options);
+                if (serialized.IsEmpty) JsonSerializer.Serialize(stream, value, Options);
+                else stream.Write(serialized);
                 stream.Flush(flushToDisk: true);
             }
             if (!keepBackup) PurgeRecoveryFiles(name);

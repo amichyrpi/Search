@@ -17,12 +17,11 @@ internal static class PageScripts
             new Dictionary<string, SitePreferences> { [privateHost] = privateSite };
         var options = JsonSerializer.Serialize(new
         {
-            channel, reading = prefs.ShowsReading, sites = siteMap.ToDictionary(entry => entry.Key, entry => new
-            {
-                shield = entry.Value.BlockAds
-            }),
-            shield = prefs.Shield, paused = prefs.PausedShieldSites, slots = Shield.Cosmetics,
-            youtubeSlots = Shield.YouTubeCosmetics, youtubeAdFreeRequests = prefs.YouTubeAdFreeRequests,
+            channel, reading = prefs.ShowsReading,
+            // Zoom, styles and other site preferences need no entry in the page script.
+            exceptions = siteMap.Where(entry => entry.Value.BlockAds is bool block && block != prefs.Shield)
+                .ToDictionary(entry => entry.Key, entry => entry.Value.BlockAds),
+            shield = prefs.Shield, paused = prefs.PausedShieldSites, youtubeAdFreeRequests = prefs.YouTubeAdFreeRequests,
             peek = prefs.PeekLinks, modifier = LinkModifier(prefs.PeekModifier), peekWindow,
             split = !peekWindow && prefs.AltClickSplits
         });
@@ -51,7 +50,14 @@ internal static class PageScripts
         })()
         """;
 
+    // Compile trusted, built-in selectors once. Keep independent rules so Chromium
+    // can discard an unsupported selector without losing the rest of the sheet.
+    private static string BuiltInRules(IReadOnlyList<string> selectors) =>
+        JsonSerializer.Serialize(string.Concat(selectors.Select(selector => selector + "{display:none!important}")));
+
     private static readonly string StartWithScroll = Start.Replace("__SEARCH_BROWSER_SHEET__", BrowserSheetMarker, StringComparison.Ordinal)
+        .Replace("__SEARCH_COSMETICS__", BuiltInRules(Shield.Cosmetics), StringComparison.Ordinal)
+        .Replace("__SEARCH_YOUTUBE_COSMETICS__", BuiltInRules(Shield.YouTubeCosmetics), StringComparison.Ordinal)
         .Replace("__SEARCH_YOUTUBE_SHIELD__", WebShield.YouTubePlayer, StringComparison.Ordinal)
         .Replace("__SEARCH_KEPT_SCROLL__", KeptScroll.Script, StringComparison.Ordinal)
         .Replace("__SEARCH_READING_PROGRESS__", ReadingProgress, StringComparison.Ordinal)
@@ -83,7 +89,16 @@ internal static class PageScripts
           if (readingTimer !== null || config.peekWindow) return;
           readingTimer = setTimeout(measureReading, Math.max(0, 100 - (performance.now() - lastRead)));
         }
+        let readingSize;
         function setReading(enabled) {
+          // A preview or side panel has no switcher card. A preview can later
+          // become a regular tab without reloading its document.
+          if (!config.peekWindow && !readingSize) {
+            readingSize = new ResizeObserver(scheduleReading);
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchReadingSize, { once: true });
+            else watchReadingSize();
+            addEventListener('resize', scheduleReading);
+          }
           enabled = enabled && !config.peekWindow;
           if (enabled === reading) return;
           reading = enabled;
@@ -92,18 +107,16 @@ internal static class PageScripts
           addEventListener('scroll', scheduleReading, { passive: true });
           scheduleReading();
         }
-        const readingSize = new ResizeObserver(scheduleReading);
         function watchReadingSize() {
           if (document.documentElement) readingSize.observe(document.documentElement);
           if (document.body) readingSize.observe(document.body);
           scheduleReading();
         }
-        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchReadingSize, { once: true });
-        else watchReadingSize();
-        addEventListener('resize', scheduleReading);
         addEventListener('pageshow', event => {
-          lastHeight = lastPercent = -1;
-          if (event.persisted) send({ channel: config.channel, kind: 'readingRestored', value: '' });
+          if (event.persisted) {
+            lastHeight = lastPercent = -1;
+            send({ channel: config.channel, kind: 'readingRestored', value: '' });
+          }
           scheduleReading();
         });
         setReading(config.reading);
@@ -112,34 +125,32 @@ internal static class PageScripts
     private const string Start = """
         (() => {
           "use strict";
-          const config = __SEARCH_OPTIONS__;
           if (!/^https?:$/.test(location.protocol)) return;
           const host = location.hostname.toLowerCase();
           const mainFrame = window === window.top;
+          const youtubeHosts = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com',
+            'youtube-nocookie.com', 'www.youtube-nocookie.com'];
+          const youtube = youtubeHosts.includes(host);
+          if (!mainFrame && !youtube) return;
+          const config = __SEARCH_OPTIONS__;
           function shieldEnabled(siteHost) {
             const cleanHost = siteHost.replace(/^\.+|\.+$/g, '');
             const paused = config.paused.some(s => s === cleanHost || (s.includes('.') && cleanHost.endsWith('.' + s)));
-            const site = Object.hasOwn(config.sites, siteHost) ? config.sites[siteHost] : null;
-            return !paused && (site?.shield ?? config.shield);
+            return !paused && (Object.hasOwn(config.exceptions, siteHost) ? config.exceptions[siteHost] : config.shield);
           }
-          const youtubeHosts = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com',
-            'youtube-nocookie.com', 'www.youtube-nocookie.com'];
-          if (youtubeHosts.includes(host)) {
-            const outerOrigin = location.ancestorOrigins[location.ancestorOrigins.length - 1];
-            const topHost = mainFrame ? host : /^https?:\/\//.test(outerOrigin) ? new URL(outerOrigin).hostname : null;
-            if (topHost && shieldEnabled(topHost)) {
-              __SEARCH_YOUTUBE_SHIELD__
-            }
+          const outerOrigin = !mainFrame && location.ancestorOrigins[location.ancestorOrigins.length - 1];
+          const topHost = mainFrame ? host : /^https?:\/\//.test(outerOrigin) ? new URL(outerOrigin).hostname : null;
+          const shield = topHost && shieldEnabled(topHost);
+          if (youtube && shield) {
+            __SEARCH_YOUTUBE_SHIELD__
           }
           if (!mainFrame) return;
           __SEARCH_KEPT_SCROLL__
           const sheet = new CSSStyleSheet();
-          sheet.insertRule('__SEARCH_BROWSER_SHEET__');
-          const hide = selector => {
-            try { sheet.insertRule(selector + '{display:none!important}', sheet.cssRules.length); } catch { }
-          };
-          if (shieldEnabled(host)) {
-            for (const selector of config.slots) hide(selector);
+          let css = '__SEARCH_BROWSER_SHEET__';
+          if (shield) {
+            css += __SEARCH_COSMETICS__;
+            const hide = selector => { css += selector + '{display:none!important}'; };
             const matches = domain => host === domain || host.endsWith('.' + domain);
             if (matches('reddit.com')) hide('shreddit-ad-post, shreddit-comments-page-ad, shreddit-sidebar-ad, shreddit-dynamic-ad-link, comment-tree-ad, .promotedlink');
             if (matches('as.com') || matches('elpais.com')) hide('.ad');
@@ -148,8 +159,9 @@ internal static class PageScripts
             if (matches('cnn.com')) hide('.ad-slot-header__wrapper');
             if (matches('albumoftheyear.org')) hide('.headerAd, .homePageAdSquare');
             if (matches('soundcloud.com')) hide('.bannerAd');
-            if (matches('youtube.com')) for (const selector of config.youtubeSlots) hide(selector);
+            if (matches('youtube.com')) css += __SEARCH_YOUTUBE_COSMETICS__;
           }
+          sheet.replaceSync(css);
           document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
           const send = chrome.webview.postMessage.bind(chrome.webview);
           __SEARCH_READING_PROGRESS__

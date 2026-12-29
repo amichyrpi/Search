@@ -146,10 +146,13 @@ internal sealed partial class App
 
     private readonly Dictionary<string, StoredProfile> profileLayouts = new(StringComparer.OrdinalIgnoreCase);
 
-    internal void LoadProfileLayouts(IEnumerable<WindowSession> sessions)
+    internal void LoadProfileLayouts(IEnumerable<WindowSession> sessions) =>
+        LoadProfileLayouts(sessions, store.Read<List<StoredProfile>>("profiles", () => []));
+
+    private void LoadProfileLayouts(IEnumerable<WindowSession> sessions, IEnumerable<StoredProfile> profiles)
     {
         profileLayouts.Clear();
-        foreach (var layout in store.Read<List<StoredProfile>>("profiles", () => []))
+        foreach (var layout in profiles)
             if (layout?.Open(true) != null && !IsRetiredProfile(layout.Profile))
                 profileLayouts.TryAdd(layout.Profile, layout);
 
@@ -172,7 +175,7 @@ internal sealed partial class App
     {
         foreach (var window in windows.OrderBy(window => window == front))
             RememberProfileLayout(window);
-        store.Write("profiles", profileLayouts.Values.ToArray(), keepBackup: pendingProfileRemovals.Count == 0);
+        store.Autosave("profiles", profileLayouts.Values.ToArray(), keepBackup: pendingProfileRemovals.Count == 0);
     }
 
     internal IEnumerable<Workspace> ManagedProfileSpaces()
@@ -188,9 +191,9 @@ internal sealed partial class App
         });
     }
 
-    private void RestoreProfileRemovals(List<WindowSession> session)
+    private void RestoreProfileRemovals(List<WindowSession> session, IEnumerable<ProfileRemoval> removals)
     {
-        pendingProfileRemovals.AddRange(store.Read<List<ProfileRemoval>>(ProfileRemovalsFile, () => [])
+        pendingProfileRemovals.AddRange(removals
             .Where(item => item != null && ProfileRemoval.CanRemove(item.Profile) && item.Spaces != null && item.ObservedStores != null));
         foreach (var removal in pendingProfileRemovals)
         {

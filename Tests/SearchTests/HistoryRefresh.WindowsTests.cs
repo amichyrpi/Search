@@ -267,6 +267,10 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(apart.Tabs.Contains(independent),
                 "Clearing a space's visits keeps its closed tab available in Recently Closed.");
+            // Dispatcher idle can precede WebView2's visit on a reopened page.
+            // Finish that navigation before starting the next clear operation.
+            await WaitFor(window.GetPage(independent), new Uri(independentPage).AbsolutePath, token);
+            await Idle(window, token);
 
             app.VisitLibrary(apart).ImportHistory([new Visit("Independent again", independentPage, now)]);
             window.ShowClearHistory();

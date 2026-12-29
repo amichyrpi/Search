@@ -54,30 +54,55 @@ internal static class ProcessHealth
         });
     }
 
-    // Request the association snapshot before the caller drops the controller.
-    // Missing associations (including races with destruction) are inconclusive.
+    // Closing a group retires many frames on the same dispatcher turn. One
+    // in-flight snapshot covers the whole browser, including all its profiles.
+    private static readonly Dictionary<uint, HashSet<uint>> retiring = [];
+
     internal static void Watch(CoreWebView2 core)
     {
         try
         {
             var id = core.FrameId;
-            if (id != 0 && Uri.TryCreate(core.Source, UriKind.Absolute, out var source) &&
-                source.Scheme is "http" or "https")
-                _ = CheckRenderer(core.Environment, id);
+            if (id == 0 || !Uri.TryCreate(core.Source, UriKind.Absolute, out var source) ||
+                source.Scheme is not ("http" or "https")) return;
+            var browser = core.BrowserProcessId;
+            if (retiring.TryGetValue(browser, out var frames))
+            {
+                frames.Add(id);
+                return;
+            }
+            var environment = core.Environment;
+            frames = [id];
+            retiring.Add(browser, frames);
+            _ = FindRenderers(environment, browser, frames);
         }
         catch (Exception error) when (Unavailable(error)) { }
     }
 
-    private static async Task CheckRenderer(CoreWebView2Environment environment, ulong frameId)
+    // Request the snapshot before the first controller is dropped. Missing
+    // associations (including races with destruction) are inconclusive.
+    private static async Task FindRenderers(CoreWebView2Environment environment, uint browser, HashSet<uint> frames)
     {
         try
         {
-            var before = await environment.GetProcessExtendedInfosAsync();
-            var candidate = before.FirstOrDefault(entry =>
-                entry.ProcessInfo.Kind == CoreWebView2ProcessKind.Renderer &&
-                entry.AssociatedFrameInfos.Any(frame => frame.FrameId == frameId));
-            if (candidate == null) return;
-            var pid = candidate.ProcessInfo.ProcessId;
+            var before = await environment.GetProcessExtendedInfosAsync().WaitAsync(TimeSpan.FromSeconds(4));
+            foreach (var entry in before)
+            {
+                if (entry.ProcessInfo.Kind != CoreWebView2ProcessKind.Renderer) continue;
+                var matched = false;
+                foreach (var frame in entry.AssociatedFrameInfos) matched |= frames.Remove(frame.FrameId);
+                if (matched) _ = CheckRenderer(environment, entry.ProcessInfo.ProcessId);
+                if (frames.Count == 0) break;
+            }
+        }
+        catch (Exception error) when (Unavailable(error) || error is TimeoutException) { }
+        finally { retiring.Remove(browser); }
+    }
+
+    private static async Task CheckRenderer(CoreWebView2Environment environment, int pid)
+    {
+        try
+        {
             DateTime born;
             TimeSpan cpu;
             using (var renderer = Process.GetProcessById(pid))

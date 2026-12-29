@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 namespace Search.Windows;
@@ -12,6 +13,7 @@ internal sealed partial class App : Application
 {
     private readonly Store store;
     private readonly string? initialUrl;
+    private readonly Queue<string> startupRequests = new();
     private readonly List<BrowserWindow> windows = [];
     private readonly Dictionary<string, Library> libraries = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> purgeLibraryBackups = new(StringComparer.OrdinalIgnoreCase);
@@ -24,7 +26,7 @@ internal sealed partial class App : Application
     private bool exiting;
     private BrowserWindow? front;
     private List<WindowSession> closedWindows = [];
-    internal ClosedWindows RecentlyClosedWindows { get; }
+    internal ClosedWindows RecentlyClosedWindows { get; private set; } = new();
     private string? dataFailure;
 
     internal Preferences Prefs { get; private set; }
@@ -39,16 +41,13 @@ internal sealed partial class App : Application
     internal bool SeparateProfileExtensions { get; }
     internal bool HasLaunchTarget => initialUrl is not null;
 
-    private App(Store store, string? initialUrl, bool test)
+    private App(Store store, string? initialUrl, bool test, Task<Preferences> preferences)
     {
         this.store = store;
         this.initialUrl = initialUrl;
         IsTest = test;
-        Prefs = store.ReadPreferences();
+        Prefs = preferences.GetAwaiter().GetResult();
         SeparateProfileExtensions = Prefs.ProfileExtensions;
-        InitializeWhatsNew();
-        RecentlyClosedWindows = Prefs.SaveHistory ? store.Read("closed-windows", () => new ClosedWindows()) : new();
-        if (!Prefs.SaveHistory) RecentlyClosedWindows.Clear();
         if (Prefs.GlobalLauncher && Prefs.LauncherShortcut == null) Prefs.LauncherShortcut = "Ctrl+Alt+Space";
         if (LauncherKey.Parse(Prefs.LauncherShortcut) == null && Prefs.LauncherShortcut != null)
             Prefs.LauncherShortcut = "";
@@ -126,7 +125,9 @@ internal sealed partial class App : Application
             // Set the same identity as the Start shortcut before creating
             // any windows, even when running from a versioned update folder.
             if (!test && DesktopBrowser) SetCurrentProcessExplicitAppUserModelID(DesktopAppId);
-            var app = new App(store, target, test);
+            // Deserialize preferences while WPF constructs Application on the STA.
+            // Only the process owning this profile's mutex reads its store.
+            var app = new App(store, target, test, Task.Run(store.ReadPreferences));
             _ = app.ListenAsync(pipe);
             var exitCode = app.Run();
             if (exitCode == 0 && !app.RestartAfterShutdown(instance.Dispose, explicitData))
@@ -167,14 +168,23 @@ internal sealed partial class App : Application
         }
     }
 
+    private sealed record StartupSession(ClosedWindows Closed, List<WindowSession> Windows,
+        List<ProfileRemoval> Removals, List<StoredProfile> Profiles);
+
+    private static StartupSession ReadStartupSession(Store store, bool saveHistory, bool test)
+    {
+        ClosedWindows closed = saveHistory ? store.Read("closed-windows", () => new ClosedWindows()) : new();
+        if (!saveHistory) closed.Clear();
+        if (test) return new(closed, [], [], []);
+        return new(closed, store.Read<List<WindowSession>>("session", () => []),
+            store.Read<List<ProfileRemoval>>(ProfileRemovalsFile, () => []),
+            store.Read<List<StoredProfile>>("profiles", () => []));
+    }
+
     protected override async void OnStartup(StartupEventArgs args)
     {
         base.OnStartup(args);
         ProcessHealth.Install(this);
-        InstallScrollbars();
-        appliedRate = Prefs.FastPages;
-        FrameRateWindows.Install(this);
-        SearchMenu.Install();
         try
         {
             Directory.CreateDirectory(DataPath);
@@ -187,9 +197,21 @@ internal sealed partial class App : Application
 #endif
             var runtime = CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(DataPath, "WebView2"),
                 options: ProxyWindows.BrowserOptions(Prefs.Proxy, browserArguments));
+            InitializeWhatsNew();
+            // Store tracks backup recovery across reads. Give it one reader until
+            // the files are ready, while the STA sets up WPF and WebView2 starts.
+            var saveHistory = Prefs.SaveHistory;
+            var session = Task.Run(() => ReadStartupSession(store, saveHistory, IsTest));
             var scripts = ReloadPageScripts();
             var cachedFilters = IsTest ? Task.CompletedTask : Filters.Update(Prefs, cacheOnly: true);
-            await Task.WhenAll(runtime, scripts, cachedFilters);
+            InstallScrollbars();
+            appliedRate = Prefs.FastPages;
+            FrameRateWindows.Install(this);
+            SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
+            SearchMenu.Install();
+            await Task.WhenAll(runtime, scripts, cachedFilters, session);
+            var startup = await session;
+            RecentlyClosedWindows = startup.Closed;
             environment = await runtime;
 #if SEARCH_SMOKE_TESTS
             if (IsTest)
@@ -200,9 +222,9 @@ internal sealed partial class App : Application
             }
 #endif
 
-            var savedSession = store.Read("session", () => new List<WindowSession>());
-            RestoreProfileRemovals(savedSession);
-            LoadProfileLayouts(savedSession);
+            var savedSession = startup.Windows;
+            RestoreProfileRemovals(savedSession, startup.Removals);
+            LoadProfileLayouts(savedSession, startup.Profiles);
             StartSessionSignIns(savedSession.Count != 0);
             SeedLegacySpaceHistories(savedSession);
             UpdateCaptivePortal();
@@ -223,6 +245,8 @@ internal sealed partial class App : Application
             };
             if (initialUrl is not null && !TryReviewLocalTestPlan(initialUrl))
                 OpenExternal(initialUrl);
+            while (!exiting && startupRequests.TryDequeue(out var request))
+                OpenForwarded(request);
             if (store.ReadWarning is { } warning)
                 front?.Status(warning);
 
@@ -479,7 +503,7 @@ internal sealed partial class App : Application
         try
         {
             SaveProfileLayouts();
-            store.Write("preferences", Prefs, keepBackup: !purgeSessionBackup && pendingProfileRemovals.Count == 0);
+            store.Autosave("preferences", Prefs, keepBackup: !purgeSessionBackup && pendingProfileRemovals.Count == 0);
             SaveSiteStyles();
             SaveHiddenElements();
             if (RecentlyClosedWindows.Dirty)
@@ -491,7 +515,7 @@ internal sealed partial class App : Application
             purgeSessionBackup = false;
             foreach (var (profile, library) in libraries)
             {
-                store.Write("library-" + profile, library, keepBackup: !purgeLibraryBackups.Contains(profile));
+                store.Autosave("library-" + profile, library, keepBackup: !purgeLibraryBackups.Contains(profile));
                 purgeLibraryBackups.Remove(profile);
             }
             dataFailure = null;
@@ -562,8 +586,19 @@ internal sealed partial class App : Application
         Shutdown();
     }
 
+    // Keep the shared palette current even when only the tray icon is left.
+    private void OnSystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs args)
+        => Dispatcher.BeginInvoke(() =>
+        {
+            Design.InvalidateSystemLook();
+            if (exiting || Prefs.Look != Look.System) return;
+            foreach (var window in windows.ToArray())
+                if (!window.IsClosed) window.RefreshPreferences();
+        });
+
     protected override void OnExit(ExitEventArgs e)
     {
+        SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
         // Release popup capture before WPF tears down tablet input. A late
         // WM_CAPTURECHANGED during HWND disposal can otherwise wait on a stopped pen thread.
         if (Mouse.Captured != null) Mouse.Capture(null);
@@ -606,7 +641,14 @@ internal sealed partial class App : Application
                 var text = new string(buffer, 0, length).TrimEnd('\r', '\n');
                 _ = Dispatcher.BeginInvoke(() =>
                 {
-                    if (environment is null) return;
+                    if (exiting) return;
+                    if (environment is null)
+                    {
+                        // The pipe can accept a second launch while the session is
+                        // still loading. Route it once the restored windows exist.
+                        if (!IsTest) startupRequests.Enqueue(text);
+                        return;
+                    }
                     if (IsTest)
                     {
 #if SEARCH_SMOKE_TESTS
@@ -614,15 +656,20 @@ internal sealed partial class App : Application
 #endif
                         return;
                     }
-                    if (text.Length == 0) ShowFront();
-                    else if (TryReviewLocalTestPlan(text)) return;
-                    else if (MailDraft.IsMailto(text)) OpenExternal(text);
-                    else if (Address.TryNavigate(text, out var url)) OpenExternal(url.AbsoluteUri);
+                    OpenForwarded(text);
                 });
             }
             catch (OperationCanceledException) { }
             catch (IOException) when (!stop.IsCancellationRequested) { }
         }
+    }
+
+    private void OpenForwarded(string text)
+    {
+        if (text.Length == 0) ShowFront();
+        else if (TryReviewLocalTestPlan(text)) return;
+        else if (MailDraft.IsMailto(text)) OpenExternal(text);
+        else if (Address.TryNavigate(text, out var url)) OpenExternal(url.AbsoluteUri);
     }
 
     internal static async Task<bool> OpenTypedProtocol(Uri link)

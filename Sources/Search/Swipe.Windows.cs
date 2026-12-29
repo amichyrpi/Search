@@ -362,8 +362,8 @@ internal sealed partial class TabPage
           const holds = value => value === 'contain' || value === 'none';
           const watch = event => {
             const element = event.target === document ? document.scrollingElement : event.target;
-            if (!element || typeof element.scrollLeft !== 'number') return;
-            const x = element.scrollLeft;
+            const x = element?.scrollLeft;
+            if (typeof x !== 'number') return;
             const last = movement.get(element);
             if (x !== (last?.x ?? 0)) movement.set(element, { x, time: Date.now() });
           };

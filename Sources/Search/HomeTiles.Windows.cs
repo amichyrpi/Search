@@ -213,7 +213,8 @@ internal sealed partial class BrowserWindow
         return new ControlTemplate(typeof(Button)) { VisualTree = layers };
     });
 
-    private Button MakeSiteChip(SitesPanel sites, string name, ImageSource? icon, Action click, Grid? frame = null)
+    private Button MakeSiteChip(SitesPanel sites, string name, ImageSource? icon, Action click,
+        Grid? frame = null, (Brush Backing, Brush Outline)? backing = null)
     {
         var add = frame == null;
         var ink = (Brush)FindResource("Ink");
@@ -281,7 +282,7 @@ internal sealed partial class BrowserWindow
             button.SetBinding(Control.BackgroundProperty, new Binding(nameof(Background)) { Source = sites.Surface });
             Design.Use(button, Control.BorderBrushProperty, "FieldEdge");
         }
-        else (button.Background, button.BorderBrush) = HomeSiteBacking(launching && sites.Field != null);
+        else if (backing is { } paint) (button.Background, button.BorderBrush) = paint;
         FrameworkElement hoverArea = frame is null ? button : frame;
         void Paint()
         {
@@ -342,6 +343,9 @@ internal sealed partial class BrowserWindow
         AutomationProperties.SetName(row, "Sites");
         var editable = HomeTiles.Editable(Prefs, PrivateWindow || sites.Tab.Private || Active?.Private == true);
         var tiles = Library.Tiles();
+        // Resolving an image theme checks the wallpaper on disk. All chips on
+        // this surface share the same paint for the lifetime of the row.
+        var backing = tiles.Count > 0 ? HomeSiteBacking(launching && sites.Field != null) : default;
         var library = Library;
         var drag = new HomeTileDrag(library, tiles);
         var dragging = false;
@@ -374,9 +378,10 @@ internal sealed partial class BrowserWindow
             var icon = Prefs.SiteIcons ? app.TileIcons.Cached(CurrentProfile, url, library) : null;
             var frame = new Grid();
             void Open(bool behind) => OpenHomeTile(sites, library, url, behind);
-            var open = MakeSiteChip(sites, name, icon, () => Open(Keyboard.Modifiers.HasFlag(Ctrl)), frame);
-            open.ToolTip = TileAddress.Shown(url);
-            AutomationProperties.SetHelpText(open, TileAddress.Shown(url));
+            var open = MakeSiteChip(sites, name, icon, () => Open(Keyboard.Modifiers.HasFlag(Ctrl)), frame, backing);
+            var shown = TileAddress.Shown(url);
+            open.ToolTip = shown;
+            AutomationProperties.SetHelpText(open, shown);
             frame.Children.Add(open);
             sites.Stops.Add(open);
             row.Children.Add(frame);

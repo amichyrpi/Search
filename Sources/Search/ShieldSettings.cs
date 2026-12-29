@@ -67,11 +67,11 @@ internal sealed partial class WpfSettings
                 save.IsEnabled = editor.Text != Prefs.CustomFilters;
             };
             Row("My filters", save);
-            rows.Children.Add(editor);
+            rows.Add(editor);
             var help = Design.Text("Enter one filter per line. Exceptions apply to custom filters only. Use Sites it's off for to turn off all Shield blocking for a site.", "Muted", 12);
             help.TextWrapping = TextWrapping.Wrap;
             help.Margin = new Thickness(12, 2, 12, 8);
-            rows.Children.Add(help);
+            rows.Add(help);
         }
         if (found("Filter subscriptions HTTPS uBlock Origin Adblock Plus custom rules"))
             Row("Filter subscriptions", ShieldEntry("Filter list URL", "Add list", subscriptionDraft,

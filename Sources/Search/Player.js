@@ -48,14 +48,27 @@
     queued = true;
     queueMicrotask(() => {
       queued = false;
-      const elements = active();
-      const current = elements.find(el => !el.muted && el.volume > 0) ||
-        elements.find(el => silencedHere.has(el));
-      const metadata = session()?.metadata;
-      const snapshot = current || sessionPlaying() || sessionReady() || held.length || heldSession ? {
+      // Check audibility and video pacing together, including muted videos
+      // without claiming audio controls for them.
+      let audible, silenced, video = false;
+      for (const el of playing) {
+        if (!available(el)) continue;
+        if (!audible && !el.muted && el.volume > 0) audible = el;
+        if (!audible && !silenced && silencedHere.has(el)) silenced = el;
+        if (el instanceof HTMLVideoElement && el.videoWidth > 0) video = true;
+        if (audible && video) break;
+      }
+      const current = audible || silenced;
+      const transport = session(), state = transport?.playbackState;
+      const running = Boolean(current || state === 'playing');
+      const ready = actions.has('pause') && state !== 'paused';
+      const details = running || ready || held.length || heldSession;
+      if (!details && !video && previous === undefined) return;
+      const metadata = details && transport?.metadata;
+      const snapshot = details ? {
         documentId,
-        playing: Boolean(current || sessionPlaying()),
-        ready: sessionReady(),
+        playing: running,
+        ready,
         title: clean(metadata?.title) || clean((current || held[0]?.el)?.title),
         artist: clean(metadata?.artist),
         previous: actions.has('previoustrack'),
@@ -69,8 +82,7 @@
           src.length <= 1024 ? src : '';
         snapshot.artwork = artwork;
       }
-      // Muted video also needs every frame, but must not claim audio controls.
-      if (elements.some(el => el instanceof HTMLVideoElement && el.videoWidth > 0)) snapshot.video = true;
+      if (video) snapshot.video = true;
       const value = JSON.stringify(snapshot);
       if (value === previous) return;
       if (previous !== undefined || snapshot.playing || snapshot.ready || snapshot.video) post(key + ':' + value);
@@ -78,11 +90,17 @@
     });
   }
 
+  // play() also installs an element listener for detached and shadow media.
+  // The same native event can reach both listeners across a microtask checkpoint.
+  const observed = new WeakSet();
   function observe(event) {
     const el = event.target;
-    if (!event.isTrusted || !(el instanceof HTMLMediaElement)) return;
+    if (!event.isTrusted || !(el instanceof HTMLMediaElement) || observed.has(event)) return;
+    observed.add(event);
     if (event.type === 'playing') playing.add(el);
-    if (['emptied', 'ended', 'error', 'loadstart', 'pause'].includes(event.type)) playing.delete(el);
+    else if (event.type === 'volumechange') {
+      if (!playing.has(el)) return;
+    } else if (!playing.delete(el)) return;
     changed();
   }
 

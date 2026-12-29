@@ -43,6 +43,25 @@ internal sealed partial class BrowserWindow
             else if (active >= 0) Realize([new(active, activeTop)]);
         }
 
+        // Dynamic titles (media, unread counters) should not destroy the
+        // sidebar, scroll position, pinned controls or player subscriptions.
+        internal bool RefreshTitle(Tab tab)
+        {
+            var index = active >= 0 && rows[active][0] == tab ? active : rows.FindIndex(item => item[0] == tab);
+            if (index < 0) return false;
+            // Virtualized rows read the current title when they enter the viewport.
+            if (!shown.TryGetValue(index, out var row)) return true;
+            if (row.IsKeyboardFocusWithin || row.IsMouseCaptureWithin) return false;
+            var slot = Children.IndexOf(row);
+            owner.ClearHints();
+            if (index == active) owner.previousSelection = null;
+            Remove(index);
+            var replacement = shown[index] = build(rows[index]);
+            replacement.Margin = row.Margin;
+            Children.Insert(slot, replacement);
+            return true;
+        }
+
         internal bool Switch(Tab former, Tab next, ScrollViewer scroller)
         {
             if (groupRun || active < 0 || rows[active][0] != former) return false;
@@ -62,13 +81,22 @@ internal sealed partial class BrowserWindow
 
         internal bool Insert(List<Tab> tabs, Tab former, Tab added, ScrollViewer scroller)
         {
-            if (groupRun || active < 0 || rows[active][0] != former || tabs.Count != rows.Count + 1)
-                return false;
-            var insertion = tabs.IndexOf(added);
-            if (insertion < 0) return false;
-            for (var index = 0; index < rows.Count; index++)
-                if (rows[index].Length != 1 || rows[index][0] != tabs[index + (index >= insertion ? 1 : 0)])
-                    return false;
+            if (groupRun || active < 0 || rows[active][0] != former) return false;
+            // Pinned tabs live in their own controls, even when interleaved
+            // with ordinary tabs in the session. Validate the projected order
+            // before touching any rows. LaunchTab can reuse an existing blank.
+            var insertion = -1;
+            var matched = 0;
+            foreach (var tab in tabs)
+            {
+                if (tab.Pinned) continue;
+                if (matched < rows.Count && rows[matched].Length == 1 && rows[matched][0] == tab)
+                    matched++;
+                else if (tab == added && insertion < 0) insertion = matched;
+                else return false;
+            }
+            if (matched != rows.Count) return false;
+            if (insertion < 0) return former == added || Switch(former, added, scroller);
 
             Remove(active);
             foreach (var index in shown.Keys.Where(index => index >= insertion).OrderDescending().ToArray())
@@ -132,7 +160,8 @@ internal sealed partial class BrowserWindow
                     Children.Insert(position, row);
                 }
                 var inset = row.Margin;
-                row.Margin = new Thickness(inset.Left, slot.Above, inset.Right, inset.Bottom);
+                if (inset.Top != slot.Above)
+                    row.Margin = new Thickness(inset.Left, slot.Above, inset.Right, inset.Bottom);
                 position++;
             }
         }

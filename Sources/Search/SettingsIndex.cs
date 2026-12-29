@@ -53,6 +53,16 @@ internal sealed partial class WpfSettings
     // Section names and ordering follow SettingsIndex.swift. A heading only appears
     // when at least one of its rows passes the current search.
     private sealed record SettingsGroup(string Title, string Icon, bool Advanced);
+    // Collect matches without mounting each one on a temporary WPF panel.
+    // A deferred row needs only its title for counts, dividers and navigation.
+    private readonly record struct SettingsPart(FrameworkElement? Element = null, SettingsGroup? Group = null,
+        string? Title = null, Func<Grid>? Create = null)
+    {
+        public static implicit operator SettingsPart(FrameworkElement element) =>
+            new(element, Title: AutomationProperties.GetAutomationId(element) == "SettingsRow"
+                ? AutomationProperties.GetName(element) : null);
+    }
+
     private sealed record SettingsDestination(string Page, SettingsGroup Group, string? FirstRow);
     private static readonly object Standalone = new();
     private SettingsGroup? pendingSection;
@@ -183,7 +193,7 @@ internal sealed partial class WpfSettings
     {
         if (pendingSection is not { } group) return;
         pendingSection = null;
-        rows.Children.Add(new FrameworkElement { Tag = group });
+        rows.Add(new SettingsPart(Group: group));
     }
 
     // Keep the entire match list and exact category counts, but don't inflate
@@ -229,16 +239,16 @@ internal sealed partial class WpfSettings
         deferRows = pacedSearch;
         try { RenderCategory(page, query); }
         finally { deferRows = false; }
-        var entries = rows.Children.Cast<FrameworkElement>().ToArray();
-        rows.Children.Clear();
+        var entries = rows.ToArray();
+        rows.Clear();
         var searching = query.Length != 0;
         var count = 0;
         for (var index = 0; index < entries.Length;)
         {
             var entry = entries[index++];
-            if (entry.Tag is not SettingsGroup group)
+            if (entry.Group is not { } group)
             {
-                if (!searching) contentRows.Children.Add(entry);
+                if (!searching) contentRows.Children.Add(entry.Element!);
                 else
                 {
                     AddGroup(new SettingsGroup(page, sectionIcon, false), [entry]);
@@ -247,15 +257,15 @@ internal sealed partial class WpfSettings
                 continue;
             }
             var start = index;
-            while (index < entries.Length && entries[index].Tag is not SettingsGroup && entries[index].Tag != Standalone) index++;
+            while (index < entries.Length && entries[index].Group == null && entries[index].Element?.Tag != Standalone) index++;
             if (index == start) continue;
             var groupRows = entries[start..index];
-            count += Math.Max(1, groupRows.Count(row => AutomationProperties.GetAutomationId(row) == "SettingsRow"));
+            count += Math.Max(1, groupRows.Count(row => row.Title != null));
             AddGroup(group, groupRows);
         }
         return count;
 
-        void AddGroup(SettingsGroup group, FrameworkElement[] groupRows)
+        void AddGroup(SettingsGroup group, SettingsPart[] groupRows)
         {
             var first = contentRows.Children.Count == 0;
             FrameworkElement Create() => BuildGroup(group, groupRows, first);
@@ -263,7 +273,7 @@ internal sealed partial class WpfSettings
                 ? ReserveResult(46 + groupRows.Length * 54, Create) : Create());
         }
 
-        FrameworkElement BuildGroup(SettingsGroup group, FrameworkElement[] groupRows, bool firstGroup)
+        FrameworkElement BuildGroup(SettingsGroup group, SettingsPart[] groupRows, bool firstGroup)
         {
             var titled = group.Title.Length != 0;
             var widePanel = group.Advanced && (page == "Tabs" && group.Title is TabMarksTitle or TabClickTitle or TabCloseTitle ||
@@ -285,8 +295,8 @@ internal sealed partial class WpfSettings
                 caption.Margin = new Thickness(0);
                 var open = Design.Button(caption, name, () =>
                 {
-                    var first = groupRows.FirstOrDefault(row => AutomationProperties.GetAutomationId(row) == "SettingsRow");
-                    destination = new SettingsDestination(page, group, first == null ? null : AutomationProperties.GetName(first));
+                    var first = groupRows.FirstOrDefault(row => row.Title != null);
+                    destination = new SettingsDestination(page, group, first.Title);
                     if (group.Advanced) expanded.Add(page);
                     SwitchTo(page);
                 });
@@ -300,13 +310,13 @@ internal sealed partial class WpfSettings
             for (var i = 0; i < groupRows.Length; i++)
             {
                 var row = groupRows[i];
-                if (items.Children.Count != 0 && AutomationProperties.GetAutomationId(row) == "SettingsRow")
+                if (items.Children.Count != 0 && row.Title != null)
                 {
                     var divider = Design.Line();
                     divider.Margin = new Thickness(0);
                     items.Children.Add(divider);
                 }
-                if (row.Tag is not Func<Grid> create) items.Children.Add(row);
+                if (row.Create is not { } create) items.Children.Add(row.Element!);
                 else if (i < 6) items.Children.Add(create());
                 else items.Children.Add(ReserveResult(54, create));
             }
@@ -329,16 +339,16 @@ internal sealed partial class WpfSettings
                 (target.Group == group || target.Group.Title == page))
             {
                 destination = null;
-                var row = groupRows.OfType<Grid>().FirstOrDefault(item =>
+                var row = items.Children.OfType<Grid>().FirstOrDefault(item =>
                     AutomationProperties.GetAutomationId(item) == "SettingsRow" &&
                     AutomationProperties.GetName(item) == target.FirstRow);
                 if (row == null && widePanel)
-                    row = groupRows.OfType<Grid>().FirstOrDefault(item => AutomationProperties.GetName(item) == group.Title);
+                    row = items.Children.OfType<Grid>().FirstOrDefault(item => AutomationProperties.GetName(item) == group.Title);
                 if (row == null && group.Title == "Window" && target.FirstRow is "Close button on every tab" or "Close button in the middle of the icon")
-                    row = groupRows.OfType<Grid>().FirstOrDefault(item => AutomationProperties.GetName(item) == "Tabs");
+                    row = items.Children.OfType<Grid>().FirstOrDefault(item => AutomationProperties.GetName(item) == "Tabs");
                 if (row == null && page == "Appearance" && group.Title == "Window" &&
                     target.FirstRow is GlassPagesTitle or GlassDarkTitle or GlassStyleTitle or GlassClearTitle)
-                    row = groupRows.OfType<Grid>().FirstOrDefault(item => AutomationProperties.GetName(item) == GlassTitle);
+                    row = items.Children.OfType<Grid>().FirstOrDefault(item => AutomationProperties.GetName(item) == GlassTitle);
                 Reveal(row, block, card);
             }
             return block;
@@ -565,16 +575,16 @@ internal sealed partial class WpfSettings
 
     private void Advanced(string page, string query, Action render)
     {
-        var start = rows.Children.Count;
+        var start = rows.Count;
         renderingAdvanced = true;
         render();
         renderingAdvanced = false;
         if (query.Length != 0) return;
-        var count = rows.Children.Count - start - rows.Children.Cast<FrameworkElement>().Skip(start)
-            .Count(item => item.Tag is SettingsGroup);
+        var count = rows.Count - start - rows.Skip(start)
+            .Count(item => item.Group != null);
         if (count == 0) return;
         var open = expanded.Contains(page);
-        if (!open) rows.Children.RemoveRange(start, rows.Children.Count - start);
+        if (!open) rows.RemoveRange(start, rows.Count - start);
         var line = Caption("Advanced", "chevron.right", 9);
         var arrow = line.Children[0];
         arrow.RenderTransformOrigin = new Point(.5, .5);
@@ -605,7 +615,7 @@ internal sealed partial class WpfSettings
         button.MinHeight = 16;
         AutomationProperties.SetItemStatus(button, open ? "Expanded" : "Collapsed");
         advancedDisclosure = button;
-        rows.Children.Insert(start, new ContentPresenter { Tag = Standalone, Content = button,
+        rows.Insert(start, new ContentPresenter { Tag = Standalone, Content = button,
             Margin = new Thickness(0, 22, 0, 0) });
     }
 
@@ -672,7 +682,7 @@ internal sealed partial class WpfSettings
         Design.Use(searchFrame, Border.BackgroundProperty, "Wash");
         editor.Children.Add(searchFrame);
         editor.Children.Add(results);
-        rows.Children.Add(editor);
+        rows.Add(editor);
         hunt.TextChanged += (_, _) => Fill();
         Fill();
 

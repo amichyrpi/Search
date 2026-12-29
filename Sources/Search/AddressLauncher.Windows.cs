@@ -549,7 +549,7 @@ internal sealed partial class BrowserWindow
         PanelGround(suggestions);
         suggestions.Margin = new Thickness(0, Omnibox.SuggestionGap, 0, 0);
         var layers = new Grid();
-        if (!switchMode && !SystemParameters.HighContrast && HomeWall() == null)
+        if (!switchMode && !SystemParameters.HighContrast && CurrentTheme == HomeTheme.Off)
             layers.Children.Add(AddressMotion.FieldGlow(Prefs));
         var shadow = AddressMotion.AddShadow(layers, field, 24, .06, 8);
         AddressMotion.HoverField(field, shadow: shadow);

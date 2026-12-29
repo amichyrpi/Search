@@ -44,9 +44,18 @@ internal static class Design
     private static readonly Lazy<ControlTemplate> StandardButton = new(() => ButtonTemplate(false));
     private static readonly Lazy<ControlTemplate> CloseButton = new(() => ButtonTemplate(true));
 
+    // Avoid a registry open per glyph, tile and hover animation. Invalidate
+    // before the windows refresh their resources on a Windows theme change.
+    private static bool? systemDark;
+    internal static void InvalidateSystemLook() => systemDark = null;
     internal static bool IsDark(Look look) => look == Look.Dark || look == Look.System &&
-        (Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        (systemDark ??= Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
             "AppsUseLightTheme", 1) is 0);
+
+    private static readonly Lazy<ResourceDictionary> Templates = new(() =>
+        (ResourceDictionary)Application.LoadComponent(new Uri("/Search;component/ChromeTemplates.xaml", UriKind.Relative)));
+
+    internal static ControlTemplate Template(string key) => (ControlTemplate)Templates.Value[key];
 
     // The neutral, unthemed dark surfaces in the reference captures are sRGB
     // 25 and 16. Rounding the AppKit white components directly gave 28 and 19.
@@ -318,25 +327,7 @@ internal static class Design
     // Keep WPF's text host (caret, composition, selection and scrolling) but
     // remove the square system border and its blue hover/focus overlays.
     private static readonly Lazy<ControlTemplate> Field = new(() =>
-        (ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
-        <ControlTemplate TargetType="TextBox"
-          xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-          <Border x:Name="Field" CornerRadius="7" Background="{TemplateBinding Background}"
-            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
-            <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
-              Padding="{TemplateBinding Padding}" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource Faint}" />
-            </Trigger>
-            <Trigger Property="IsEnabled" Value="False">
-              <Setter TargetName="Field" Property="Opacity" Value=".55" />
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-        """));
+        Template("Field"));
 
     // WPF's text host adds a two-DIP inset. Leave room for the Windows
     // caret width even while the caret blinks off, so hints stay still.
@@ -675,14 +666,22 @@ internal static class Design
         return line;
     }
 
-    internal static BitmapImage? ImageFile(string file)
+    internal static BitmapImage? ImageFile(string file, System.Drawing.Size desktop)
     {
         try
         {
             if (!File.Exists(file)) return null;
             var image = new BitmapImage();
             using var stream = File.OpenRead(file);
+            // Read dimensions before decoding. UniformToFill must cover both
+            // axes, even for a portrait picture or a window spanning screens.
+            var frame = BitmapFrame.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            var width = frame.PixelWidth;
+            var height = frame.PixelHeight;
+            stream.Position = 0;
             image.BeginInit();
+            if (desktop.Width > 0 && desktop.Height > 0 && width > desktop.Width && height > desktop.Height)
+                image.DecodePixelWidth = Math.Max(desktop.Width, (int)Math.Ceiling((double)width * desktop.Height / height));
             image.StreamSource = stream;
             image.CacheOption = BitmapCacheOption.OnLoad;
             image.EndInit();

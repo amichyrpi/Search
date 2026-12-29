@@ -83,6 +83,9 @@ internal sealed partial class TabPage
         ReleaseSleepingPreview();
         sleepingPreview = result;
         lastPreview = null;
+        // The switcher can hold another strong reference to this exact frame.
+        // It can now read the same preview through PreviewImage when needed.
+        owner.ForgetSwitcherPreview(this);
     }
 
     private void ReleaseSleepingPreview()

@@ -64,6 +64,19 @@ internal static partial class SmokeTest
                             bar.getBoundingClientRect().top >= scrollerTop).length === 2;
                 })()
                 """, "A nested WebView2 scroller should show horizontal and vertical overlay thumbs.", token);
+            await page.Execute("document.getElementById('scroller').scrollTo(10000, 10000)");
+            await WaitForDocumentCheck(page, """
+                (() => {
+                    const box = document.getElementById('scroller').getBoundingClientRect();
+                    const shadow = document.querySelector('[data-search-scrollbars]').shadowRoot;
+                    const bars = [...shadow.children].map(bar => bar.getBoundingClientRect());
+                    const vertical = bars.find(r => Math.abs(r.right - box.right) < 1);
+                    const horizontal = bars.find(r => Math.abs(r.bottom - box.bottom) < 1);
+                    return vertical && horizontal && vertical !== horizontal &&
+                        Math.abs(vertical.bottom - horizontal.top) < 1 &&
+                        Math.abs(horizontal.right - vertical.left) < 1;
+                })()
+                """, "Both moving thumbs reach their own track ends at the nested scroller's bottom right.", token);
             app.Prefs.InstantMotion = true;
             await SetFade(true);
             Check(await page.Execute("""

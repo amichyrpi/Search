@@ -84,7 +84,7 @@ internal sealed partial class TabPage
           if (window !== window.top || !/^https?:$/.test(location.protocol) || window.__searchScrolledVideo ||
               typeof __searchScrolledPast !== 'function') return;
           const send = __searchScrolledPast, abort = new AbortController();
-          let video, seen, out, told, timer, pageY = scrollY;
+          let video, seen, out, told, timer, pageY;
           let scrolled = -Infinity, input = -Infinity;
           const observer = new IntersectionObserver(entries => {
             const last = entries.at(-1);
@@ -95,6 +95,7 @@ internal sealed partial class TabPage
           }, {threshold:.55});
           function settle() {
             clearTimeout(timer);
+            if ((out && seen) === told) return;
             timer = setTimeout(() => {
               const past = out && seen;
               if (!video || past === told || document.hidden) return;
@@ -104,33 +105,42 @@ internal sealed partial class TabPage
               send(past ? 'past' : 'visible');
             }, 250);
           }
-          function pick() {
+          function pick(event) {
+            if (event && !(event.target instanceof HTMLVideoElement)) return;
             if (video && document.pictureInPictureElement === video) return;
             const candidate = window.__searchFloat.candidate(true);
             if (!candidate || candidate === video) return;
             clearTimeout(timer);
             observer.disconnect();
+            if (!video) watchScroll();
             video = candidate;
             seen = out = told = false;
             observer.observe(video);
           }
-          const record = event => {
-            if (event.isTrusted && !event.defaultPrevented) input = performance.now();
-          };
-          addEventListener('wheel', event => {
-            if (event.deltaY > Math.abs(event.deltaX) && !event.ctrlKey && !event.shiftKey &&
-                scrollY + innerHeight < document.scrollingElement?.scrollHeight - 1) record(event);
-          }, {passive:true, signal:abort.signal});
-          addEventListener('touchmove', record, {passive:true, signal:abort.signal});
-          addEventListener('keydown', event => {
-            if (!event.shiftKey && ['PageDown','ArrowDown','End',' ','Spacebar'].includes(event.key) &&
-                !event.composedPath().some(el => el.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName ?? '')))
-              record(event);
-          }, {signal:abort.signal});
-          addEventListener('scroll', () => {
-            if (scrollY > pageY && performance.now() - input < 800) { scrolled = performance.now(); settle(); }
+          // Pages without an eligible player need no scroll or wheel measurements.
+          function watchScroll() {
             pageY = scrollY;
-          }, {passive:true, signal:abort.signal});
+            const record = event => {
+              if (event.isTrusted && !event.defaultPrevented) input = performance.now();
+            };
+            const passive = {passive:true, signal:abort.signal};
+            addEventListener('wheel', event => {
+              if (event.deltaY > Math.abs(event.deltaX) && !event.ctrlKey && !event.shiftKey &&
+                  !event.defaultPrevented && event.isTrusted && video.isConnected && !video.paused &&
+                  scrollY + innerHeight < document.scrollingElement?.scrollHeight - 1) record(event);
+            }, passive);
+            addEventListener('touchmove', record, passive);
+            addEventListener('keydown', event => {
+              if (!event.shiftKey && ['PageDown','ArrowDown','End',' ','Spacebar'].includes(event.key) &&
+                  !event.composedPath().some(el => el.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName ?? '')))
+                record(event);
+            }, {signal:abort.signal});
+            addEventListener('scroll', () => {
+              const y = scrollY;
+              if (y > pageY && performance.now() - input < 800) { scrolled = performance.now(); settle(); }
+              pageY = y;
+            }, passive);
+          }
           for (const event of ['playing','volumechange'])
             document.addEventListener(event, pick, {capture:true, signal:abort.signal});
           document.addEventListener('leavepictureinpicture', () => {

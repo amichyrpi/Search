@@ -209,14 +209,14 @@ internal sealed partial class WpfSettings
         var card = new Border { Child = group, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8) };
         Design.Use(card, Border.BackgroundProperty, "Ground");
         Design.Use(card, Border.BorderBrushProperty, "Hairline");
-        if (rows.Children.Count > 0 && rows.Children[^1] is Border previous)
+        if (rows.Count > 0 && rows[^1].Element is Border previous)
         {
             var top = previous.CornerRadius.TopLeft;
             previous.CornerRadius = new CornerRadius(top, top, 0, 0);
             previous.BorderThickness = new Thickness(1, 1, 1, 0);
             card.CornerRadius = new CornerRadius(0, 0, 8, 8);
         }
-        rows.Children.Add(card);
+        rows.Add(card);
 
         void AddRow(FrameworkElement row)
         {

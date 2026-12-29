@@ -217,7 +217,7 @@ internal sealed class WebTyping
                     if (candidate.shadowRoot) observe(candidate.shadowRoot);
                 }
                 if (node instanceof Element) element(node);
-                node.querySelectorAll?.('*').forEach(element);
+                if (node.firstElementChild) node.querySelectorAll('*').forEach(element);
             }
 
             function editable(field) {
@@ -258,16 +258,9 @@ internal sealed class WebTyping
 
             function changed(records) {
                 const affected = new Set();
+                const roots = new Set();
                 let removedElement = false;
-                const forms = new Set();
                 for (const change of records) {
-                    if (predictions && change.target instanceof Element && change.attributeName !== attribute) {
-                        const form = change.target.form || change.target.closest('form');
-                        if (form && (change.attributeName === 'type' || change.attributeName === 'autocomplete' ||
-                            change.type === 'childList' && [...change.addedNodes, ...change.removedNodes]
-                                .some(n => n instanceof Element && (n.matches('input') || n.querySelector('input')))))
-                            forms.add(form);
-                    }
                     if (change.type === 'attributes') {
                         const field = change.target;
                         // A write of the existing disabled value is the site's own
@@ -280,16 +273,42 @@ internal sealed class WebTyping
                         // eligibility of an editor without mutating that editor.
                         if (predictions && [attribute, 'spellcheck', 'disabled', 'autocomplete'].includes(change.attributeName))
                             field.querySelectorAll(fields).forEach(child => affected.add(child));
+                        if (predictions && (change.attributeName === 'type' || change.attributeName === 'autocomplete')) {
+                            const form = field.form || field.closest('form');
+                            if (form) roots.add(form);
+                        }
                     } else {
-                        for (const node of change.addedNodes) visit(node, field => affected.add(field));
-                        for (const node of change.removedNodes) removedElement ||= node instanceof Element;
+                        let elements = false;
+                        for (const node of change.addedNodes) {
+                            if (!(node instanceof Element)) continue;
+                            elements = true;
+                            roots.add(node);
+                        }
+                        for (const node of change.removedNodes) {
+                            if (node instanceof Element) { removedElement = elements = true; break; }
+                        }
+                        if (elements && predictions && change.target instanceof Element) {
+                            const form = change.target.form || change.target.closest('form');
+                            if (form && !roots.has(form) &&
+                                (Array.prototype.some.call(change.addedNodes, containsInput) ||
+                                 Array.prototype.some.call(change.removedNodes, containsInput))) roots.add(form);
+                        }
                     }
                 }
                 if (removedElement) {
                     for (const field of original.keys()) if (!field.isConnected) restore(field);
                 }
-                for (const form of forms) visit(form, field => affected.add(field));
+                // A renderer often appends a container and then fills it in the
+                // same task. Scan the finished subtree once, including shadow hosts.
+                const collect = field => affected.add(field);
+                for (const root of roots) {
+                    if (root.isConnected && !roots.has(root.parentElement)) visit(root, collect);
+                }
                 for (const field of affected) suppress(field);
+            }
+
+            function containsInput(node) {
+                return node instanceof Element && (node.matches('input') || node.querySelector('input'));
             }
 
             const observer = new MutationObserver(changed);

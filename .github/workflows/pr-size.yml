@@ -4,8 +4,9 @@ on:
   push:
     branches: [main]
     paths: [.github/workflows/pr-size.yml, .github/pr-labels.cjs]
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_run:
+    workflows: [PR Label Tests]
+    types: [completed]
 
 permissions:
   contents: read
@@ -14,9 +15,11 @@ permissions:
 
 jobs:
   label:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
     concurrency:
-      group: pr-size-${{ github.event.pull_request.number || github.run_id }}
+      # An older test run finishing late must not cancel a newer revision.
+      group: pr-size-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.head_sha || github.run_id }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v6

@@ -11,6 +11,7 @@ internal sealed class CardEdge : Border
     private static readonly Pen[] ShadowPens = CreateShadowPens();
     private readonly EdgeVisual edge = new();
     private StreamGeometry? outline;
+    private (Size Size, double Radius, double Pixel, Brush? Ink)? lastEdge;
     private bool softShadow;
     internal bool UseHairline { get; init; }
 
@@ -64,15 +65,24 @@ internal sealed class CardEdge : Border
     {
         var arranged = base.ArrangeOverride(size);
         var bounds = new Rect(arranged);
-        var radius = CornerRadius.TopLeft;
-        outline = HasCard && bounds.Width > 0 && bounds.Height > 0 ? Outline(bounds, radius) : null;
+        // Descendants can request layout many times without changing the card.
+        // Assigning a fresh Clip each time also invalidates the WebView surface.
+        var radius = HasCard && bounds.Width > 0 && bounds.Height > 0 ? CornerRadius.TopLeft : 0;
+        var pixel = UseHairline ? 1 : 1 / VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var key = (arranged, radius, pixel, BorderBrush);
+        if (lastEdge == key)
+        {
+            if (Child is { } child && child.Clip != outline) child.Clip = outline;
+            return arranged;
+        }
+        lastEdge = key;
+        outline = radius > 0 ? Outline(bounds, radius) : null;
         if (Child is { } content) content.Clip = outline;
 
         using var drawing = edge.RenderOpen();
         if (outline is not null && BorderBrush is { } ink)
         {
             // Stroke inside the clipping path so it changes no layout or WebView2 viewport size.
-            var pixel = UseHairline ? 1 : 1 / VisualTreeHelper.GetDpi(this).DpiScaleX;
             var keyline = new StreamGeometry();
             using (var path = keyline.Open())
             {
