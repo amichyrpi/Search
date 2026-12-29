@@ -118,7 +118,8 @@ internal static partial class SmokeTest
                 var consentAsked = false;
                 Check(!await Copy(source, question =>
                 {
-                    consentAsked = question.Contains("in Work") && question.Contains("http://127.0.0.1/*") && question.Contains("storage");
+                    consentAsked = question.Contains("in Work") && question.Contains("http://127.0.0.1/*") &&
+                        question.Contains("storage") && question.Contains("toolbar pin changes and update notices");
                     return false;
                 }) && consentAsked && (await workRuntime.GetBrowserExtensionsAsync().WaitAsync(token)).All(item => item.Id != id),
                     "The prompt identifies Work and the declared permissions. Declining leaves it uninstalled.");
@@ -131,8 +132,22 @@ internal static partial class SmokeTest
                     "An existing destination installation is left alone.");
                 await Visit(work, "/work", "work");
                 await Visit(host, "/personal-again", "personal");
-                Check(homeCatalog.ExtensionPages[id].Pinned && !workCatalog.ExtensionPages[id].Pinned,
-                    "Work's fresh install has its own pin metadata.");
+                Check(homeCatalog.ExtensionPages[id].Pinned && workCatalog.ExtensionPages[id].Pinned &&
+                    workCatalog.PinnedExtensionIds().Contains(id), "Approval also links the toolbar pin.");
+                work.PinExtension(id, workCatalog.ExtensionPages[id], false);
+                Check(!homeCatalog.ExtensionPages[id].Pinned && !workCatalog.ExtensionPages[id].Pinned,
+                    "Unpinning an approved copy updates Personal too.");
+                host.PinExtension(id, homeCatalog.ExtensionPages[id], true);
+                Check(workCatalog.ExtensionPages[id].Pinned, "Personal can pin the copy again.");
+                Check(work.ChangePersonalExtensionLink(source, false, () => true, _ => false) &&
+                    work.PersonalExtensionLinked(source) == false, "Unlinking keeps the installation.");
+                work.PinExtension(id, workCatalog.ExtensionPages[id], false);
+                Check(homeCatalog.ExtensionPages[id].Pinned &&
+                    !work.ChangePersonalExtensionLink(source, true, () => true, _ => false) && !workCatalog.ExtensionPages[id].Pinned,
+                    "Independent copies stay independent after a declined link.");
+                Check(work.ChangePersonalExtensionLink(source, true, () => true, question => question.Contains("in Work")) &&
+                    workCatalog.ExtensionPages[id].Pinned, "An existing installation can link without reinstalling.");
+                await Visit(work, "/work-after-relink", "work");
                 await work.ShowExtension(id, false).WaitAsync(token);
                 Check(work.OpenExtensionPopup?.Control.CoreWebView2?.Profile.ProfileName == workRuntime.ProfileName,
                     "The extension popup uses the destination profile.");
@@ -143,9 +158,24 @@ internal static partial class SmokeTest
 
                 work.ChangeSpace(workSignIns);
                 Check((await work.BrowserProfile().WaitAsync(token))?.ProfileName == workSignIns.SignInStore(account.Profile) &&
-                    !work.CanInstallFromPersonal && !work.CurrentExtensions.ExtensionPages.ContainsKey(id),
-                    "A space with separate sign-ins retains its own extension store.");
+                    work.CanInstallFromPersonal && !work.CurrentExtensions.ExtensionPages.ContainsKey(id),
+                    "A space with separate sign-ins needs its own approval.");
                 await Visit(work, "/separate-sign-ins", null);
+                var separateCatalog = work.CurrentExtensions;
+                Check(!await Copy(source, _ => { work.ChangeSpace(account); return true; }) &&
+                    !separateCatalog.ExtensionPages.ContainsKey(id), "Switching stores in one profile invalidates approval.");
+                work.ChangeSpace(workSignIns);
+                Check(await Copy(source, question => question.Contains("Other sign-ins") && question.Contains("separate sign-ins")) &&
+                    separateCatalog.ExtensionPages[id] is { Enabled: true, Pinned: true } && !workCatalog.ExtensionPages[id].Enabled,
+                    "An approved space has linked pins and independent enablement.");
+                await Visit(work, "/space-owner", "space-owner");
+                work.PinExtension(id, separateCatalog.ExtensionPages[id], false);
+                Check(!workCatalog.ExtensionPages[id].Pinned && !homeCatalog.ExtensionPages[id].Pinned,
+                    "A space can unpin the approved group even when another copy is disabled.");
+                await RemoveFixtures(work, "Profile witness");
+                host.PinExtension(id, homeCatalog.ExtensionPages[id], true);
+                Check(!separateCatalog.ExtensionPages.ContainsKey(id) && separateCatalog.ExtensionCopyGroups?.ContainsKey(id) != true,
+                    "Removing the space copy also removes its link.");
                 work.ChangeSpace(account);
                 await SetWorkEnabled(true);
                 await Visit(work, "/private", null, isPrivate: true);
@@ -159,16 +189,20 @@ internal static partial class SmokeTest
                 {
                     Check(!await Copy(source, _ => throw new InvalidOperationException("Separation should prevent prompting.")),
                         "Separation blocks the Personal installation entry point.");
-                    Check(!workCatalog.ExtensionPages[id].Enabled && !workCatalog.ExtensionPages[id].Pinned &&
+                    Check(!workCatalog.ExtensionPages[id].Enabled && workCatalog.ExtensionPages[id].Pinned &&
                         homeCatalog.ExtensionPages[id] is { Enabled: true, Pinned: true },
-                        "The destination and Personal saved choices survive restart independently.");
+                        "The last shared pin and local enablement survive restart.");
                     await Visit(work, "/still-disabled", null);
                     await SetWorkEnabled(true);
+                    work.PinExtension(id, workCatalog.ExtensionPages[id], false);
+                    Check(!workCatalog.ExtensionPages[id].Pinned && homeCatalog.ExtensionPages[id].Pinned,
+                        "When separated, changes to linked pins stay local.");
                 }
                 await Visit(work, "/work-after-restart", "work");
                 await Visit(host, "/personal-after-restart", "personal");
                 if (phase == "restored")
                 {
+                    Check(workCatalog.ExtensionPages[id].Pinned, "Resuming sharing restores Personal's pin after restart.");
                     await RemoveFixtures(work, "Profile witness");
                     await Visit(work, "/work-removed", null);
                     await Visit(host, "/personal-after-work-removal", "personal");

@@ -55,6 +55,7 @@ public sealed record ExtensionSiteAccess
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool HasDevToolsPage { get; init; }
+    public string? DevToolsPage { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool InvalidDevToolsPage { get; init; }
@@ -79,7 +80,7 @@ public sealed record ExtensionSiteAccess
         if (InvalidDevToolsPage)
             yield return "The developer tools page must be an HTML file inside the extension.";
         else if (HasDevToolsPage)
-            yield return "This extension includes a developer tools page. Extension panels are unavailable in Search’s developer tools.";
+            yield return "Extension panels can run in Developer Tools when you open them for a site the extension can access.";
         if (RequiredApis.Concat(OptionalApis).Contains("webRequestBlocking"))
             yield return "This extension requests webRequestBlocking. Some requests may go unblocked because WebView2 controls blocking permissions.";
         if (OptionalHosts.Contains("<all_urls>") && RequiredHosts.Any(pattern =>
@@ -121,6 +122,21 @@ public sealed record ExtensionSiteAccess
         : HostPatterns.Any(MayReachFiles) ? "WebView2 may let this extension access local files." : null;
 
     private static bool MayReachFiles(string pattern) => pattern == "<all_urls>" || ExtensionSitePatterns.IsFilePattern(pattern);
+
+    // getAll includes required and script patterns too. Restrict removal to
+    // one exact optional host already present in the runtime's active set.
+    // Removing a wildcard can also remove narrower grants on other sites.
+    internal bool CanRemoveHost(string pattern, IReadOnlyList<string> origins)
+    {
+        if (pattern.Length > 300 || !pattern.EndsWith("/*", StringComparison.Ordinal) ||
+            !Uri.TryCreate(pattern, UriKind.Absolute, out var site) ||
+            site is not { Scheme: "http" or "https", UserInfo: "", IsDefaultPort: true } ||
+            site.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4) ||
+            pattern != site.Scheme + "://" + site.IdnHost + "/*" || !origins.Contains(pattern)) return false;
+        bool Covers(string candidate) => ExtensionSitePatterns.Matches(candidate, site, usePath: false);
+        return OptionalHosts.Any(Covers) && !RequiredHosts.Any(Covers) && !ScriptPatterns.Any(Covers) &&
+            !origins.Any(other => other != pattern && Covers(other));
+    }
 
     // A changed script may cover more pages even when its match list is
     // unchanged, for example when it drops an exclusion. Only skip review
@@ -205,6 +221,7 @@ public sealed record ExtensionSiteAccess
             HasDevToolsPage = manifest.TryGetProperty("devtools_page", out var tools) &&
                 tools.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tools.GetString()),
             InvalidDevToolsPage = tools.ValueKind == JsonValueKind.String && !OwnToolsPage(tools.GetString()!),
+            DevToolsPage = tools.ValueKind == JsonValueKind.String && OwnToolsPage(tools.GetString()!) ? tools.GetString()!.Trim() : null,
             RequiredHosts = Values(manifest, "host_permissions").Concat(permissions.Where(IsPattern)).Distinct(StringComparer.Ordinal).ToArray(),
             OptionalHosts = Values(manifest, "optional_host_permissions").Concat(optional.Where(IsPattern)).Distinct(StringComparer.Ordinal).ToArray(),
             ExternalSites = manifest.TryGetProperty("externally_connectable", out var external) &&

@@ -12,8 +12,22 @@ internal sealed partial class App
 {
     internal ExtensionCatalog ExtensionLibrary(string profile, string store) => Library(profile).ExtensionsFor(profile, store);
 
+    internal async Task SetExtensionEnabled(ExtensionCatalog library, CoreWebView2BrowserExtension extension,
+        ExtensionEntry? entry, bool enabled)
+    {
+        var id = extension.Id;
+        if (!ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry)) return;
+        // A switch in another window may be stale. Apply the user's explicit
+        // choice and never invert the runtime state or change a replacement.
+        await extension.EnableAsync(enabled);
+        if (!ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry)) return;
+        if (entry != null) entry.Enabled = enabled;
+        ExtensionsChanged(library);
+    }
+
     internal void ExtensionsChanged(ExtensionCatalog library)
     {
+        SyncExtensionCopies(library);
         foreach (var entry in library.ExtensionPages.Values)
             if (!entry.Enabled) BrowserWindow.ClearExtensionActions(entry);
         foreach (var window in windows.Where(window => !window.IsClosed && window.CurrentExtensions == library).ToArray())
@@ -250,29 +264,32 @@ internal sealed partial class BrowserWindow
         {
             using var manifest = new StreamReader(new MemoryStream(ImportFile.Read(Path.Combine(folder, "manifest.json"), limit)), Encoding.UTF8);
             foreach (var icon in ExtensionEntry.IconPaths(manifest.ReadToEnd(), pixels, actionArtwork))
-            {
-                if (ExtensionEntry.IconParts(icon) is not { } parts ||
-                    Path.GetExtension(parts[^1]).ToLowerInvariant() is not (".png" or ".ico" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".webp")) continue;
-                try
-                {
-                    using var stream = new MemoryStream(ImportFile.Read(Path.Combine(folder, Path.Combine(parts)), limit), writable: false);
-                    var image = new BitmapImage();
-                    image.BeginInit();
-                    image.StreamSource = stream;
-                    image.CacheOption = BitmapCacheOption.OnLoad;
-                    image.DecodePixelWidth = pixels;
-                    image.DecodePixelHeight = pixels;
-                    image.EndInit();
-                    image.Freeze();
-                    return image;
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
-                    ArgumentException or NotSupportedException or COMException or InvalidOperationException or FormatException) { }
-            }
+                if (ReadExtensionArtwork(folder, icon, pixels) is { } image) return image;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or
             ArgumentException or NotSupportedException) { }
         return null;
+    }
+
+    internal static BitmapSource? ReadExtensionArtwork(string folder, string icon, int pixels)
+    {
+        if (!Path.IsPathFullyQualified(folder) || ExtensionEntry.IconParts(icon) is not { } parts ||
+            Path.GetExtension(parts[^1]).ToLowerInvariant() is not (".png" or ".ico" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".webp")) return null;
+        try
+        {
+            using var stream = new MemoryStream(ImportFile.Read(Path.Combine(folder, Path.Combine(parts)), 1024 * 1024), writable: false);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.StreamSource = stream;
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.DecodePixelWidth = pixels;
+            image.DecodePixelHeight = pixels;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
+            ArgumentException or NotSupportedException or COMException or InvalidOperationException or FormatException) { return null; }
     }
 
     private Button[] PinnedExtensions(int limit = int.MaxValue)
@@ -291,6 +308,8 @@ internal sealed partial class BrowserWindow
                 () => OpenExtension(id, entry, anchor));
             AutomationProperties.SetAutomationId(button, "ExtensionPin:" + id);
             ExtensionTip(button, entry);
+            if (entry.BackgroundWorker != null)
+                button.MouseEnter += (_, _) => RefreshHoveredWorker(id);
             button.Loaded += (_, _) => extensionPinAnchors[id] = button;
             button.Unloaded += (_, _) =>
             {
@@ -465,14 +484,42 @@ internal sealed partial class BrowserWindow
         }
     }
 
-    private void OpenExtension(string id, ExtensionEntry entry, FrameworkElement? anchor, Func<bool>? stillHere = null)
+    private async void OpenExtension(string id, ExtensionEntry entry, FrameworkElement? anchor, Func<bool>? stillHere = null)
     {
         if (!ExtensionButtonsVisible || !entry.Enabled || !ActionFor(entry).Enabled ||
-            !ReferenceEquals(CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry)) return;
+            !ReferenceEquals(CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry) || stillHere?.Invoke() == false) return;
+        var page = peek ?? ActivePage;
+        var revision = page?.StoreLocationRevision;
+        var target = ActionTarget;
+        var library = CurrentExtensions;
+        var tab = Active;
+        bool SameDocument() => ExtensionButtonsVisible && Active == tab && (peek ?? ActivePage) == page &&
+            page?.StoreLocationRevision == revision && ActionTarget == target && library == CurrentExtensions &&
+            entry.Enabled && ReferenceEquals(library.ExtensionPages.GetValueOrDefault(id), entry) && stillHere?.Invoke() != false;
+
+        if (entry.HasAction && entry.Popup == null && ExtensionEntry.Page(id, entry.BackgroundWorker) != null &&
+            extensionPopup?.Id != id && extensionPanel?.Id != id)
+        {
+            var request = ++extensionRequest;
+            var overlayBefore = overlay.Children.Cast<UIElement>().FirstOrDefault();
+            bool Current() => SameDocument() && request == extensionRequest &&
+                overlay.Children.Cast<UIElement>().FirstOrDefault() == overlayBefore;
+            // A hover or menu refresh may still be reading a different action.
+            await readingWorkerActions;
+            if (!Current()) return;
+            await RefreshWorkerActions([id], Current);
+            if (!Current()) return;
+        }
         var state = ActionFor(entry);
-        if (ExtensionEntry.Page(id, state.Popup) != null) _ = ShowExtension(id, false, anchor, stillHere: stillHere);
-        else if (ExtensionEntry.Page(id, state.Panel) != null && (!entry.HasAction || state.OpenPanelOnClick != false))
-            _ = ShowExtension(id, true, stillHere: stillHere);
+        if (!state.Enabled) return;
+        var popup = ExtensionEntry.Page(id, state.Popup);
+        var panel = ExtensionEntry.Page(id, state.Panel);
+        var panelOpen = extensionPanel is { AppliesHere: true } view && view.Id == id && view.Address == panel;
+        if (panel != null && state.OpenPanelOnClick == true && !(panelOpen && popup != null))
+            _ = ShowExtension(id, true, stillHere: SameDocument);
+        else if (popup != null) _ = ShowExtension(id, false, anchor, stillHere: SameDocument);
+        else if (panel != null && (!entry.HasAction || state.OpenPanelOnClick != false))
+            _ = ShowExtension(id, true, stillHere: SameDocument);
         else if (entry.HasAction)
         {
             DismissOverlay();
@@ -485,11 +532,17 @@ internal sealed partial class BrowserWindow
             var card = new StackPanel();
             card.Children.Add(Design.Text(entry.Name, "Ink", 14));
             card.Children.Add(message);
+            if (panel != null)
+                card.Children.Add(Design.Button("Open side panel", "Open side panel for " + entry.Name,
+                    () => _ = ShowExtension(id, true, stillHere: SameDocument)));
+            if (ExtensionEntry.Page(id, entry.Options) != null)
+                card.Children.Add(Design.Button("Options", "Options for " + entry.Name,
+                    () => _ = ShowExtension(id, true, options: true, stillHere: SameDocument)));
             card.Children.Add(Design.Button("Manage extensions", "Manage extensions", ManageExtensions));
             ShowExtensionCard(card, anchor, 280, id: id);
             Status(reason);
         }
-        else if (ExtensionEntry.Page(id, entry.Options) != null) _ = ShowExtension(id, true, options: true, stillHere: stillHere);
+        else if (ExtensionEntry.Page(id, entry.Options) != null) _ = ShowExtension(id, true, options: true, stillHere: SameDocument);
         else ShowSettingsCategory("Extensions");
     }
 
@@ -525,6 +578,11 @@ internal sealed partial class BrowserWindow
                 }
                 var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
                 row.ContextMenu = ExtensionActions(library, id, entry, row);
+                var access = Design.Button(Design.Icon("\uE72E", "Muted", 12), "Site access for " + entry.Name,
+                    () => ShowExtensionSiteAccess(id, anchor));
+                AutomationProperties.SetAutomationId(access, "ExtensionAccess-" + id);
+                DockPanel.SetDock(access, Dock.Right);
+                row.Children.Add(access);
                 var pin = Design.Button(Design.Icon(entry.Pinned ? "\uE77A" : "\uE718", "Muted", 12),
                     (entry.Pinned ? "Unpin " : "Pin ") + entry.Name, () => PinExtension(id, entry, !entry.Pinned));
                 DockPanel.SetDock(pin, Dock.Right);
@@ -555,7 +613,8 @@ internal sealed partial class BrowserWindow
             }));
             list.Children.Add(Design.Button("Manage extensions", "Manage extensions", ManageExtensions));
             extensionMenu = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 420 };
-            ShowExtensionCard(extensionMenu, anchor, 322);
+            ShowExtensionCard(extensionMenu, anchor, 350);
+            _ = RefreshWorkerActions();
         }
         catch (Exception error) when (error is InvalidOperationException or COMException or NotImplementedException)
         {

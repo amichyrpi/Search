@@ -45,10 +45,12 @@ internal sealed class AuthenticationDialog : Window
         actions.Children.Add(accept);
     }
 
-    internal AuthenticationDialog(Window owner, HttpAuthSpace space, bool retry, bool canRemember)
-        : this(owner, "Sign in to a website", space.Origin)
+    internal AuthenticationDialog(Window owner, HttpAuthSpace space, bool retry, bool canRemember,
+        bool proxy = false, bool shareWithBackground = false)
+        : this(owner, proxy ? "Sign in to your HTTP proxy" : "Sign in to a website", space.Origin)
     {
-        if (space.Realm != null) Note("Site message: “" + space.Realm + "”");
+        if (proxy) Note("Use your proxy credentials only. Search won’t save them to disk.");
+        else if (space.Realm != null) Note("Site message: “" + space.Realm + "”");
         if (space.Origin.StartsWith("http://", StringComparison.Ordinal))
             Note("This connection is not secure. Others may be able to read your sign-in.");
         if (retry) Note("That wasn't accepted. Try again.");
@@ -61,7 +63,13 @@ internal sealed class AuthenticationDialog : Window
         Remember.Margin = new Thickness(0, 12, 0, 0);
         Remember.IsEnabled = canRemember;
         Remember.ToolTip = canRemember ? "Save in Search Passwords for this website and realm." : "This sign-in is for this session only.";
-        body.Children.Add(Remember);
+        if (proxy && shareWithBackground)
+        {
+            Remember.Content = "Also use for Search’s background requests until exit";
+            Remember.ToolTip = "Only for this regular HTTP proxy.";
+            Remember.IsEnabled = true;
+        }
+        if (!proxy || shareWithBackground) body.Children.Add(Remember);
         Actions("Sign In");
         Loaded += (_, _) => NameField.Focus();
     }
@@ -83,6 +91,7 @@ internal sealed partial class TabPage
     private static readonly ClientCertificateChoices RegularCertificates = new();
     private readonly ClientCertificateChoices privateCertificates = new();
     private readonly Dictionary<HttpAuthSpace, int> signInAttempts = [];
+    private int proxyAttempts;
     private TaskCompletionSource<bool>? authenticationReady;
     private AuthenticationDialog? authenticationDialog;
     private bool declinedCertificate;
@@ -114,6 +123,7 @@ internal sealed partial class TabPage
     {
         CancelAuthentication();
         signInAttempts.Clear();
+        proxyAttempts = 0;
         if (userNavigation) declinedCertificate = false;
     }
 
@@ -146,25 +156,32 @@ internal sealed partial class TabPage
 
     private async void SignInRequested(object? sender, CoreWebView2BasicAuthenticationRequestedEventArgs args)
     {
-        if (disposed || authenticationReady != null || ProxyWindows.IsProxyAuthentication(args.Uri) ||
+        var privateRoute = Tab.Private || owner.PrivateWindow;
+        var proxy = ProxyWindows.IsProxyAuthentication(args.Uri, privateRoute);
+        if (disposed || authenticationReady != null ||
             !Uri.TryCreate(args.Uri, UriKind.Absolute, out var server) || app.IsTest && !server.IsLoopback ||
             HttpAuthSpace.Parse(server, args.Challenge) is not { } space ||
+            proxy && (!CanAskForAuthentication || !ProxyWindows.CanAskForProxyLogin(server, navigationSite ?? Source, space)) ||
             !visible && !HTTPAuthentication.forPage((navigationSite ?? Source)?.IdnHost, server.IdnHost))
         {
             args.Cancel = true;
             return;
         }
-        var attempts = signInAttempts.GetValueOrDefault(space);
-        if (attempts >= 2) { args.Cancel = true; return; }
+        var attempts = proxy ? proxyAttempts : signInAttempts.GetValueOrDefault(space);
         using var deferral = args.GetDeferral();
         var submitted = false;
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         AuthenticationDialog? dialog = null;
         try
         {
-            if (!await WaitToAsk(ready)) return;
+            var shareWithBackground = proxy && !privateRoute && !owner.Transient && !IsPeek &&
+                Core?.Profile.IsInPrivateModeEnabled == false;
+            // A repeat challenge can reject a credential the user also offered
+            // for regular background requests. Forget it even on cancellation.
+            if (shareWithBackground && attempts > 0) ProxyWindows.SetRegularLogin(server, null);
+            if (attempts >= 2 || !await WaitToAsk(ready)) return;
             var window = owner;
-            var site = SavedLoginSite.ForHttp(Profile, space, navigationSite ?? Source,
+            var site = proxy ? null : SavedLoginSite.ForHttp(Profile, space, navigationSite ?? Source,
                 !app.IsTest && !Tab.Private && !owner.PrivateWindow && !owner.Transient && !IsPeek && !passwordCertificateError &&
                 Profile == owner.CurrentProfile && !app.IsRetiredProfile(Profile) && Core?.Profile.IsInPrivateModeEnabled == false);
             bool Current() => authenticationReady == ready && CanAskForAuthentication && owner == window &&
@@ -173,7 +190,8 @@ internal sealed partial class TabPage
 
             var store = site == null ? null : new WindowsSavedLoginStore(app.DataPath);
             var entries = site == null ? [] : store!.ListSignIns(site);
-            dialog = authenticationDialog = new AuthenticationDialog(window, space, attempts > 0, site != null);
+            dialog = authenticationDialog = new AuthenticationDialog(window, space, attempts > 0, site != null,
+                proxy, shareWithBackground);
             if (entries.FirstOrDefault() is { } kept)
             {
                 dialog.NameField.Text = kept.UserName ?? "";
@@ -188,6 +206,8 @@ internal sealed partial class TabPage
             if (!Current() || dialog.ShowDialog() != true || !Current()) return;
             var login = new SavedLogin(dialog.NameField.Text, dialog.Secret.Password);
             if (login.UserName.Length == 0 && login.Password.Length == 0) return;
+            if (proxy && (login.UserName.Length == 0 || login.UserName.Contains(':') ||
+                login.UserName.Any(char.IsControl) || login.Password.Any(char.IsControl))) return;
             if (store != null && site != null)
             {
                 try
@@ -204,7 +224,14 @@ internal sealed partial class TabPage
             args.Response.UserName = login.UserName;
             args.Response.Password = login.Password;
             submitted = true;
-            signInAttempts[space] = attempts + 1;
+            if (proxy)
+            {
+                proxyAttempts++;
+                if (shareWithBackground)
+                    ProxyWindows.SetRegularLogin(server, dialog.Remember.IsChecked == true
+                        ? new System.Net.NetworkCredential(login.UserName, login.Password) : null);
+            }
+            else signInAttempts[space] = attempts + 1;
         }
         catch (Exception error) when (AuthenticationUnavailable(error)) { }
         finally

@@ -95,22 +95,33 @@ public sealed class AgentControlTests
         var listed = await session.CallAsync("""{"jsonrpc":"2.0","id":42,"method":"tools/list"}""");
         Assert.Equal(42, listed.GetProperty("id").GetInt32());
         var tools = listed.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
-        Assert.Equal(new[] { "open", "read", "outline_page", "find_in_page", "scroll", "back", "forward", "stop" },
+        Assert.Equal(new[] { "open", "read", "outline_page", "find_in_page", "read_section", "wait_for",
+            "scroll", "back", "forward", "run", "stop" },
             tools.Select(tool => tool.GetProperty("name").GetString()));
         foreach (var tool in tools)
         {
             var schema = tool.GetProperty("inputSchema");
             Assert.False(schema.GetProperty("additionalProperties").GetBoolean());
-            var required = schema.GetProperty("required").EnumerateArray().Select(property => property.GetString());
-            var arguments = tool.GetProperty("name").GetString() switch
+            var name = tool.GetProperty("name").GetString();
+            var required = schema.TryGetProperty("required", out var keys)
+                ? keys.EnumerateArray().Select(property => property.GetString()).ToArray() : [];
+            var arguments = name switch
             {
                 "open" => new[] { "url" },
                 "find_in_page" => new[] { "words" },
-                "scroll" => new[] { "to" },
+                "read_section" => new[] { "section" },
+                "wait_for" => new[] { "text" },
+                "run" => new[] { "steps" },
                 _ => Array.Empty<string>()
             };
             Assert.Equal(arguments, required);
-            Assert.Equal(arguments, schema.GetProperty("properties").EnumerateObject().Select(property => property.Name));
+            var fields = name switch
+            {
+                "wait_for" => new[] { "text", "gone", "timeout" },
+                "scroll" => new[] { "to", "dx", "dy" },
+                _ => arguments
+            };
+            Assert.Equal(fields, schema.GetProperty("properties").EnumerateObject().Select(property => property.Name));
         }
         Assert.Equal(29, (await session.CallAsync(Ping)).GetProperty("id").GetInt32());
         Assert.Empty(session.Requests);
@@ -129,17 +140,66 @@ public sealed class AgentControlTests
             Call("find_in_page", new { words = "word\nword" }),
             Call("find_in_page", new { words = "ok", selector = "input" }),
             Call("scroll"), Call("scroll", new { to = "bottom", script = "1" }),
-            Call("scroll", new { to = "bottom);alert(1)" })
+            Call("scroll", new { to = "bottom);alert(1)" }), Call("scroll", new { to = "top", dx = 1 }),
+            Call("scroll", new { dy = 0 }), Call("scroll", new { dx = -10001 }), Call("scroll", new { dx = 0.1 }),
+            Call("scroll", new { dy = "1" }), Call("scroll", new { dx = 42, page = "another" }),
+            Call("wait_for", new { text = " " }), Call("wait_for", new { text = "x\u202ey" }),
+            Call("wait_for", new { text = "x", timeout = 0 }), Call("wait_for", new { text = "x", timeout = 11 }),
+            Call("wait_for", new { text = "x", gone = 1 }), Call("wait_for", new { text = "x", selector = "input" }),
+            Call("read_section", new { section = "" }), Call("read_section", new { section = "x", page = "another" })
         }) AssertError(await session.CallAsync(invalid), -32602);
         Assert.Empty(session.Requests);
 
         await session.CallAsync(Call("outline_page"));
         await session.CallAsync(Call("find_in_page", new { words = " two words " }));
         await session.CallAsync(Call("scroll", new { to = "bottom" }));
+        await session.CallAsync(Call("scroll", new { dx = -10000, dy = 22 }));
+        await session.CallAsync(Call("wait_for", new { text = "  word  ", gone = true, timeout = 2 }));
+        await session.CallAsync(Call("read_section", new { section = "Heading" }));
         Assert.Equal(new AgentRequest[]
         {
-            new("outline_page"), new("find_in_page") { Words = "two words" }, new("scroll") { ScrollTo = "bottom" }
+            new("outline_page"), new("find_in_page") { Words = "two words" }, new("scroll") { ScrollTo = "bottom" },
+            new("scroll") { ScrollX = -10000, ScrollY = 22 },
+            new("wait_for") { Words = "word", Gone = true, TimeoutSeconds = 2 },
+            new("read_section") { Words = "Heading" }
         }, session.Requests);
+    }
+
+    [Fact]
+    public async Task RunValidatesAllStepsThenUsesOrdinaryRequestsAndStopsOnDecline()
+    {
+        await using var session = new Session(item => item.Action == "back" ? new(false, "Declined.") : new(true, item.Action));
+        await session.CallAsync(Initialize);
+        const string url = "https://example.test/";
+        var open = new { open = url };
+        foreach (var invalid in new object[][]
+        {
+            [], [open, new { go = "file:///private" }], [open, new { read = "page", back = true }],
+            [open, new { wait = "\t" }], [open, new { read = "css:input" }], [open, new { scroll = 10001 }],
+            [open, new { run = new[] { open } }], [open, new { stop = true }], Enumerable.Repeat<object>(open, 17).ToArray()
+        }) AssertError(await session.CallAsync(Call("run", new { steps = invalid })), -32602);
+        Assert.Empty(session.Requests);
+        var successful = await session.CallAsync(Call("run", new { steps = new object[]
+            { open, new { wait = "Ready" }, new { scroll = 90 }, new { read = "outline" }, new { read = "page" } } }));
+        Assert.Equal("outline_page\nread", ToolText(successful));
+        var failure = await session.CallAsync(Call("run", new { steps = new object[]
+            { new { go = url }, new { back = true }, new { forward = true } } }));
+        Assert.True(failure.GetProperty("result").GetProperty("isError").GetBoolean());
+        Assert.Equal("Step 2 failed. Declined.", ToolText(failure));
+        Assert.Equal(new AgentRequest[]
+        {
+            new("open", url), new("wait_for") { Words = "Ready" }, new("scroll") { ScrollY = 90 },
+            new("outline_page"), new("read"), new("open", url), new("back")
+        }, session.Requests);
+    }
+
+    [Fact]
+    public async Task MultipleReadsShareOneBoundedReply()
+    {
+        await using var session = new Session(_ => new(true, new string('x', 8192)));
+        await session.CallAsync(Initialize);
+        var response = await session.CallAsync(Call("run", new { steps = Enumerable.Repeat(new { read = "text" }, 3) }));
+        Assert.Equal(new string('x', 8191) + "…", ToolText(response));
     }
 
     [Fact]

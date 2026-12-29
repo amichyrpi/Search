@@ -40,6 +40,8 @@ internal sealed class AgentBanner : Window
     private Uri? resourceOrigin;
     private string? loadedSource;
     internal string ClientName { get; }
+    internal long Number { get; }
+    private int askedAt;
     private TaskCompletionSource<bool>? decision;
     private TaskCompletionSource<bool>? pressedDecision;
     private PendingNavigation? navigation;
@@ -48,15 +50,17 @@ internal sealed class AgentBanner : Window
 
     internal AgentBanner(App app, Window owner, Action stop,
         Func<Uri, (int Status, string Headers, string Body)?>? fixture, string? clientName = null,
-        string? program = null, string? askedFor = null)
+        string? program = null, string? askedFor = null, long number = 0)
     {
         if (fixture is not null && !app.IsTest)
             throw new InvalidOperationException("Agent fixtures require the smoke-test app.");
         this.fixture = fixture;
         ClientName = clientName ?? "A program";
+        Number = number;
         offline = app.IsTest;
         Owner = owner;
-        Title = "Search — Coding Agent";
+        var suffix = number == 0 ? "" : $" #{number}";
+        Title = "Search — Coding Agent" + suffix;
         Width = 820;
         Height = 680;
         MinWidth = 480;
@@ -79,7 +83,7 @@ internal sealed class AgentBanner : Window
         heading.Children.Add(stopButton);
         var labels = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
         heading.Children.Add(labels);
-        labels.Children.Add(Design.Text("Isolated agent browser", "Ink", 19));
+        labels.Children.Add(Design.Text("Isolated agent browser" + suffix, "Ink", 19));
         if (clientName != null)
         {
             var client = Design.Text($"Unverified client name “{clientName}”");
@@ -126,7 +130,12 @@ internal sealed class AgentBanner : Window
         // Return and Space already in flight must never approve a new prompt.
         allow.Focusable = false;
         // An automation invocation of the button's Click cannot approve a live request.
-        allow.PreviewMouseLeftButtonDown += (_, _) => pressedDecision = IsActive ? decision : null;
+        // A second client's prompt can appear under a click meant for the first.
+        // Require a fresh press on this decision, using the input event's clock.
+        allow.PreviewMouseLeftButtonDown += (_, args) =>
+            pressedDecision = IsActive && unchecked(args.Timestamp - askedAt) >= 500 ? decision : null;
+        Activated += (_, _) => askedAt = Environment.TickCount;
+        Deactivated += (_, _) => pressedDecision = null;
         allow.PreviewMouseLeftButtonUp += (_, _) =>
         {
             if (IsActive && allow.IsPressed && allow.IsMouseOver && pressedDecision == decision)
@@ -192,8 +201,9 @@ internal sealed class AgentBanner : Window
             return request.Action switch
             {
                 "open" => await OpenAsync(request.Url, token),
-                "read" or "outline_page" or "find_in_page" => await ReadAsync(request, token),
-                "scroll" => await ScrollAsync(request.ScrollTo, token),
+                "read" or "outline_page" or "find_in_page" or "read_section" => await ReadAsync(request, token),
+                "wait_for" => await WaitForAsync(request, token),
+                "scroll" => await ScrollAsync(request, token),
                 "back" => await StepAsync(-1, token),
                 "forward" => await StepAsync(1, token),
                 _ => new(false, "Unknown agent action.")
@@ -245,17 +255,28 @@ internal sealed class AgentBanner : Window
         return new(true, "Opened a previously approved page.");
     }
 
-    private async Task<AgentReply> ScrollAsync(string? end, CancellationToken token)
+    private async Task<AgentReply> ScrollAsync(AgentRequest request, CancellationToken token)
     {
-        if (end is not ("top" or "bottom")) return new(false, "Choose the top or bottom of the page.");
+        var (end, x, y) = (request.ScrollTo, request.ScrollX, request.ScrollY);
+        if (end is not (null or "top" or "bottom") || (end == null) == (x == 0 && y == 0) ||
+            x is < -AgentControl.MaxScroll or > AgentControl.MaxScroll ||
+            y is < -AgentControl.MaxScroll or > AgentControl.MaxScroll)
+            return new(false, "Choose the top, bottom or a pixel offset.");
         if (core is not { } web || loadedSource is not { } source || web.Source != source)
             return new(false, "Open a page before scrolling.");
+        var preview = end != null ? $"Scroll to the {end} of the page." :
+            $"Scroll horizontally by {x} and vertically by {y} CSS pixels.";
         if (!await ReviewAsync("An unverified local coding agent wants to scroll this page.",
-            $"Scroll to the {end} of the page.", "Scroll", token))
+            preview, "Scroll", token))
             return new(false, "Scrolling was declined.");
         if (web.Source != source) return new(false, "The page changed before scrolling.");
-        var script = end == "top" ? "window.scrollTo({top:0,behavior:'instant'})"
-            : "window.scrollTo({top:document.scrollingElement.scrollHeight,behavior:'instant'})";
+        // Only bounded integers reach the offset expression, never raw request text.
+        var script = end switch
+        {
+            "top" => "window.scrollTo({top:0,behavior:'instant'})",
+            "bottom" => "window.scrollTo({top:document.scrollingElement.scrollHeight,behavior:'instant'})",
+            _ => FormattableString.Invariant($"window.scrollBy({{left:{x},top:{y},behavior:'instant'}})")
+        };
         await web.ExecuteScriptAsync(script).WaitAsync(LoadTimeout, token);
         return new(true, "Scrolled the approved page.");
     }
@@ -294,18 +315,66 @@ internal sealed class AgentBanner : Window
         return string.Join("\n", result);
     }
 
+    private static async Task<VisibleLine[]> VisibleLinesAsync(CoreWebView2 web, CancellationToken token)
+    {
+        var json = await web.ExecuteScriptAsync(ReadVisibleText).WaitAsync(LoadTimeout, token);
+        var visible = JsonSerializer.Deserialize<VisibleLine[]>(json) ??
+            throw new InvalidOperationException("The page could not be read.");
+        return visible.Select(line => line with { Text = CleanLine(line.Text) })
+            .Where(line => line.Text.Length != 0).ToArray();
+    }
+
+    private async Task<AgentReply> WaitForAsync(AgentRequest request, CancellationToken token)
+    {
+        if (core is not { } web || loadedSource is not { } source || web.Source != source)
+            return new(false, "Open a page before waiting.");
+        if (string.IsNullOrWhiteSpace(request.Words) || request.TimeoutSeconds is < 1 or > AgentControl.MaxWaitSeconds)
+            return new(false, "Supply words and a valid time limit.");
+        // Timing and a timeout are both answers. Ask before the first check,
+        // and only test redacted text eligible for an ordinary read.
+        var condition = request.Gone ? "disappear" : "appear";
+        if (!await ReviewAsync("Share whether these words are visible with the unverified local coding agent?",
+            $"Wait up to {request.TimeoutSeconds} s for these words to {condition} in the visible text.\n{request.Words}",
+            "Allow check", token)) return new(false, "The check was declined.");
+        status.Text = "Waiting for the approved text condition…";
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds));
+        try
+        {
+            while (web.Source == source)
+            {
+                var lines = await VisibleLinesAsync(web, limit.Token);
+                limit.Token.ThrowIfCancellationRequested();
+                if (web.Source != source) break;
+                var found = lines.Any(line => line.Text.Contains(request.Words, StringComparison.OrdinalIgnoreCase));
+                if (found != request.Gone) return new(true, "The approved text condition was met.");
+                await Task.Delay(300, limit.Token);
+            }
+            return new(false, "The page changed while waiting.");
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            return new(false, "The approved text condition timed out.");
+        }
+    }
+
     private async Task<AgentReply> ReadAsync(AgentRequest request, CancellationToken token)
     {
         if (core is not { } web || loadedSource is not { } source || web.Source != source)
             return new(false, "Open a page before requesting its text.");
-        var json = await web.ExecuteScriptAsync(ReadVisibleText).WaitAsync(LoadTimeout, token);
-        var visible = JsonSerializer.Deserialize<VisibleLine[]>(json) ?? [];
         // Never search the unfiltered document. Even an empty search result must
         // go through review, so a client cannot probe the page without consent.
-        var lines = visible.Select(line => line with { Text = CleanLine(line.Text) })
-            .Where(line => line.Text.Length != 0).ToArray();
+        var lines = await VisibleLinesAsync(web, token);
         string shared;
-        if (request.Action == "find_in_page")
+        if (request.Action == "read_section")
+        {
+            var start = Array.FindIndex(lines, line => line.Level > 0 &&
+                line.Text.Equals(request.Words, StringComparison.OrdinalIgnoreCase));
+            shared = start < 0 ? "No matching visible heading." : string.Join("\n", lines.Skip(start)
+                .TakeWhile((line, index) => index == 0 || line.Level == 0 || line.Level > lines[start].Level)
+                .Select(line => line.Text));
+        }
+        else if (request.Action == "find_in_page")
         {
             var words = request.Words;
             if (string.IsNullOrWhiteSpace(words)) return new(false, "Supply words to find.");
@@ -334,6 +403,7 @@ internal sealed class AgentBanner : Window
         allow.ToolTip = action;
         System.Windows.Automation.AutomationProperties.SetName(allow, action);
         approval.Visibility = Visibility.Visible;
+        askedAt = Environment.TickCount;
         if (!offline)
         {
             if (!IsActive) Activate();

@@ -775,19 +775,33 @@ internal sealed partial class BrowserWindow
     {
         if (room == 0 || !CanOfferAddressExtensions || addressOffers is not { } list) return;
         var library = CurrentExtensions;
-        var matches = AddressCommands.Extensions(text, library.ExtensionPages, int.MaxValue, includeDisabled: true,
-            actionFor: ActionFor).ToArray();
-        if (matches.Length == 0) return;
-
         var tab = Active;
         var page = peek ?? ActivePage;
         var source = page?.Source;
+        var revision = page?.StoreLocationRevision;
         var draft = addressDraft;
         bool InContext() => CanOfferAddressExtensions && CurrentExtensions == library && Active == tab &&
-            (peek ?? ActivePage) == page && page?.Source == source;
+            (peek ?? ActivePage) == page && page?.Source == source && page?.StoreLocationRevision == revision;
         bool InField() => !token.IsCancellationRequested && addressOffers == list && addressDraft == draft && InContext();
         try
         {
+            // Only explicit palette searches inspect already running workers.
+            // Never send the query to an extension or wake one while typing.
+            if (draft.TrimStart().StartsWith('>') && InField())
+            {
+                var ids = AddressCommands.WorkerCandidates(text, library.ExtensionPages).ToArray();
+                if (ids.Length > 0)
+                {
+                    await Task.Delay(120, token);
+                    await readingWorkerActions.WaitAsync(token);
+                    if (!InField()) return;
+                    await RefreshWorkerActions(ids).WaitAsync(token);
+                    if (!InField()) return;
+                }
+            }
+            var matches = AddressCommands.Extensions(text, library.ExtensionPages, int.MaxValue, includeDisabled: true,
+                actionFor: ActionFor).ToArray();
+            if (matches.Length == 0) return;
             if (await BrowserProfile() is not { IsInPrivateModeEnabled: false } profile || !InField()) return;
             var installed = await profile.GetBrowserExtensionsAsync();
             if (!InField()) return;
@@ -813,7 +827,7 @@ internal sealed partial class BrowserWindow
             list.Visibility = Visibility.Visible;
             if (selectFirst) list.SelectedIndex = 0;
         }
-        catch (Exception error) when (error is InvalidOperationException or COMException or NotImplementedException) { }
+        catch (Exception error) when (error is InvalidOperationException or COMException or NotImplementedException or OperationCanceledException) { }
     }
 
     private Offer AddressCommandOffer(AddressMenuEntry command) => new(command.Title, command.Shortcut, () =>

@@ -617,8 +617,9 @@ internal sealed partial class BrowserWindow
         if (sidebar && Prefs.SidebarBookmarksReuseTab && !newTab && !little && !PrivateWindow &&
             Uri.TryCreate(site.Url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https" &&
             CurrentTabs.OrderByDescending(tab => tab == Active).FirstOrDefault(tab => !tab.Private &&
-                ((Uri.TryCreate(tab.Url, UriKind.Absolute, out var current) && SameBookmarkAddress(address, current)) ||
-                    (web.TryGetValue(tab.Id, out var page) && page.WasRedirectedFrom(address)))) is { } existing)
+                Uri.TryCreate(tab.Url, UriKind.Absolute, out var current) &&
+                (SameBookmarkAddress(address, current) || tab.BookmarkRedirectKey is { } key &&
+                    key == BookmarkRedirectKey(address, current))) is { } existing)
         {
             Select(existing);
             if (address.Fragment.Length > 0 && Uri.TryCreate(existing.Url, UriKind.Absolute, out var current) &&
@@ -631,8 +632,13 @@ internal sealed partial class BrowserWindow
         else OpenTab(site.Url, Active?.Private == true, foreground: !behind);
     }
 
-    internal static bool SameBookmarkAddress(Uri first, Uri second) =>
-        History.Identity(Shield.CleanLink(first).AbsoluteUri) == History.Identity(Shield.CleanLink(second).AbsoluteUri);
+    private static string BookmarkIdentity(Uri url) => History.Identity(Shield.CleanLink(url).AbsoluteUri);
+
+    internal static bool SameBookmarkAddress(Uri first, Uri second) => BookmarkIdentity(first) == BookmarkIdentity(second);
+
+    internal static string BookmarkRedirectKey(Uri start, Uri destination) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            BookmarkIdentity(start) + "\n" + BookmarkIdentity(destination))));
 
     private void OpenFolder(BookmarkNode node, bool group = false)
     {

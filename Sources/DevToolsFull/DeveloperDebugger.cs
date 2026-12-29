@@ -83,6 +83,14 @@ public sealed class DeveloperDebugger
                 "exception" => "Paused on exception",
                 "promiseRejection" => "Paused on promise rejection",
                 "step" => "Paused after step",
+                "XHR" => "Paused on XHR/fetch",
+                "DOM" => message.Field("data").Text("type") switch
+                {
+                    "subtree-modified" => "Paused on subtree modification",
+                    "attribute-modified" => "Paused on attribute modification",
+                    "node-removed" => "Paused on node removal",
+                    _ => "Paused on DOM breakpoint"
+                },
                 _ => "Paused"
             };
     }

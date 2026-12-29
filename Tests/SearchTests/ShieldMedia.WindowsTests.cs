@@ -94,11 +94,16 @@ internal static partial class SmokeTest
 
             var publisher = window.GetPage(window.OpenTab("https://publisher.test/shield-publisher"));
             await WaitFor(publisher, "/shield-publisher", token);
-            await WaitForDocumentCheck(publisher, $"initialAds && !adStatus && !({adSlot}) && " +
+            await Expect(publisher.Core!, $"initialAds && !adStatus && !({adSlot}) && " +
                 """JSON.stringify(framesSeen['www.youtube-nocookie.com']) === '[false,true]' && """ +
                 """JSON.stringify(framesSeen['www.youtube-nocookie.com?no-referrer']) === '[false,false]' && """ +
+                """JSON.stringify(framesSeen['www.youtube-nocookie.com?cors']) === '[false,true]' && """ +
+                """JSON.stringify(framesSeen['publisher.test?cors']) === '[true,false]' && """ +
                 """JSON.stringify(framesSeen['publisher.test']) === '[true,false]'""",
-                "Only the embedded YouTube frames strip ads, and the status script also needs a YouTube referrer.", token);
+                "Only a YouTube frame with a referrer or CORS origin receives the status script.");
+            Check(fixture.StatusOrigins.Contains("https://www.youtube-nocookie.com") &&
+                fixture.StatusOrigins.Contains("https://publisher.test"),
+                "The two anonymous CORS scripts send frame origins without a referrer.");
 
             var soundcloud = window.GetPage(window.OpenTab("https://soundcloud.com/shield-media"));
             await WaitFor(soundcloud, "/shield-media", token);
@@ -208,10 +213,10 @@ internal static partial class SmokeTest
             }
             var state = await core.ExecuteScriptAsync("""
                 ({url: location.href, initialAds: window.initialAds, adStatus: window.adStatus, mediaRequests: window.mediaRequests,
-                    scriptLoads: window.scriptLoads,
+                    scriptLoads: window.scriptLoads, framesSeen: window.framesSeen,
                     sponsored: document.querySelector('#sponsored')?.checkVisibility()})
                 """).WaitAsync(token);
-            throw new InvalidOperationException($"{description} Page state: {state}. Status script referrers: {string.Join(", ", fixture.StatusReferrers)}");
+            throw new InvalidOperationException($"{description} Page state: {state}. Status script referrers: {string.Join(", ", fixture.StatusReferrers)}. Origins without referrers: {string.Join(", ", fixture.StatusOrigins)}");
         }
     }
 
@@ -219,6 +224,7 @@ internal static partial class SmokeTest
     {
         internal List<string> Posts { get; } = [];
         internal List<string> StatusReferrers { get; } = [];
+        internal List<string> StatusOrigins { get; } = [];
 
         // Run after the production handler and supply only the responses it
         // lets through. The real origins exercise frame scope without DNS or
@@ -231,7 +237,11 @@ internal static partial class SmokeTest
                     "notads.invalid" or "ads.invalid.evil.invalid" or "good.ads.invalid" or "included.invalid" or "excluded.invalid" or
                     "soundcloud.com" or "api-v2.soundcloud.com" or "delivery.adswizz.com" or "htlbid.com")) return;
             if (url.AbsolutePath == "/instream/ad_status.js")
+            {
                 StatusReferrers.Add(args.Request.Headers.Contains("Referer") ? args.Request.Headers.GetHeader("Referer") : "(missing)");
+                if (!args.Request.Headers.Contains("Referer") && args.Request.Headers.Contains("Origin"))
+                    StatusOrigins.Add(args.Request.Headers.GetHeader("Origin"));
+            }
             if (args.Response is not null) return;
             var status = 200;
             var script = args.ResourceContext == CoreWebView2WebResourceContext.Script;
@@ -243,7 +253,12 @@ internal static partial class SmokeTest
                 case "/shield-publisher":
                 case "/shield-frame":
                     type = "text/html";
-                    var referrerPolicy = url.Query == "?no-referrer" ? " referrerpolicy=\"no-referrer\"" : "";
+                    var referrerPolicy = url.Query switch
+                    {
+                        "?no-referrer" => " referrerpolicy=\"no-referrer\"",
+                        "?cors" => " referrerpolicy=\"no-referrer\" crossorigin=\"anonymous\"",
+                        _ => ""
+                    };
                     body = $$"""
                             <!doctype html><meta charset="utf-8"><title>Local media policy test</title>
                             <script>
@@ -265,6 +280,8 @@ internal static partial class SmokeTest
                         body += """
                             <iframe src="https://www.youtube-nocookie.com/shield-frame"></iframe>
                             <iframe src="https://www.youtube-nocookie.com/shield-frame?no-referrer"></iframe>
+                            <iframe src="https://www.youtube-nocookie.com/shield-frame?cors"></iframe>
+                            <iframe src="https://publisher.test/shield-frame?cors"></iframe>
                             <iframe src="https://publisher.test/shield-frame"></iframe>
                             """;
                     break;
@@ -283,8 +300,9 @@ internal static partial class SmokeTest
                     body = """{"playerResponse":{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"demo"},"adSlots":[{}]}}""";
                     break;
             }
+            var cors = url.AbsolutePath == "/instream/ad_status.js" ? "\r\nAccess-Control-Allow-Origin: *" : "";
             args.Response = runtime.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(body), writable: false),
-                status, status == 200 ? "OK" : "Service Unavailable", $"Content-Type: {type}\r\nCache-Control: no-store");
+                status, status == 200 ? "OK" : "Service Unavailable", $"Content-Type: {type}\r\nCache-Control: no-store{cors}");
         }
     }
 }

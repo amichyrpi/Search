@@ -9,6 +9,10 @@ public sealed partial class Preferences
 {
     [JsonPropertyName("translate.target")] public string TranslateTarget { get; set; } = "";
     [JsonPropertyName("translate.always")] public string TranslateAlways { get; set; } = "";
+    // Null means a profile from before the switch existed. Keep the Swift
+    // behavior for those profiles: a configured language list enables it.
+    [JsonPropertyName("translate.automatic")] public bool? AutomaticTranslation { get; set; }
+    [JsonIgnore] public bool AutomaticTranslationEnabled => AutomaticTranslation ?? !string.IsNullOrWhiteSpace(TranslateAlways);
 }
 
 public enum TranslationPhase { Working, Done, Failed }

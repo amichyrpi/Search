@@ -22,7 +22,7 @@ internal static partial class SmokeTest
             var habits = WithId<StackPanel>(view, "mouse.habits");
             Check(VisualChildren(habits).OfType<CheckBox>().Select(AutomationProperties.GetAutomationId).SequenceEqual(
                 ["keys.backspaceBack", "keys.tabLinks", "keys.escapeStops", "media.keepKeys", Swipe.TapsKey,
-                 "autoscroll", "wheel.smooth", "wheel.zoom", "menu.bookmark", "menu.goToSelection", "menu.otherBrowsers"]) &&
+                 "autoscroll", "wheel.smooth", "pages.bounce", "wheel.zoom", "menu.bookmark", "menu.goToSelection", "menu.otherBrowsers"]) &&
                 WithId<StackPanel>(habits, "bookmarks.fromMenu").IsVisible,
                 "Mouse and key habits shows the release controls and its right-click menu options in order.");
             await Find("Firefox");

@@ -22,7 +22,7 @@ internal static partial class SmokeTest
         var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
         var prefs = app.Prefs;
         var saved = (prefs.AppSites, prefs.PrivateTabsInSeparateWindow, prefs.SettingsPage,
-            app.DefaultAssociationForTest, app.OpenAppForTest);
+            prefs.CloseTabAfterApp, app.DefaultAssociationForTest, app.OpenAppForTest);
         // WebView2 raises LaunchingExternalUriScheme only for a registered
         // protocol. Intercept the Calculator protocol before Windows sees it.
         const string link = "calculator://join/session";
@@ -90,11 +90,26 @@ internal static partial class SmokeTest
             await Click(another, prompt: true);
             await Answer(another, open: false);
             Check(deliveries.Count == 4 && prefs.AppSites.Count == 0, "A private allowance stays in the initiating tab.");
+
+            prefs.CloseTabAfterApp = true;
+            var linked = window.OpenPageLink(regular.Tab, new Uri(origin + "/regular"), foreground: true, controlClick: false);
+            var linkedPage = window.GetPage(linked);
+            await Click(linkedPage, prompt: true);
+            await Answer(linkedPage, open: true, remember: false);
+            for (var n = 0; n < 100 && window.CurrentTabs.Contains(linked); n++) await Task.Delay(20, token);
+            Check(!window.CurrentTabs.Contains(linked), "A successful app handoff closes its link-opened leftover tab when enabled.");
+
+            prefs.CloseTabAfterApp = false;
+            var kept = window.OpenPageLink(regular.Tab, new Uri(origin + "/regular"), foreground: true, controlClick: false);
+            var keptPage = window.GetPage(kept);
+            await Click(keptPage, prompt: true);
+            await Answer(keptPage, open: true, remember: false);
+            Check(window.CurrentTabs.Contains(kept), "Turning off close-after-app leaves the link-opened tab in place.");
         }
         finally
         {
             limit.Cancel();
-            (prefs.AppSites, prefs.PrivateTabsInSeparateWindow, prefs.SettingsPage,
+            (prefs.AppSites, prefs.PrivateTabsInSeparateWindow, prefs.SettingsPage, prefs.CloseTabAfterApp,
                 app.DefaultAssociationForTest, app.OpenAppForTest) = saved;
             window.CloseRequested();
             try { await serving; }

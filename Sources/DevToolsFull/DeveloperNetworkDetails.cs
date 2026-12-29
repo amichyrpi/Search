@@ -28,6 +28,10 @@ public static class DeveloperNetworkDetails
         if (!string.IsNullOrEmpty(policy)) text.AppendLine("Referrer policy: " + policy);
         if (!string.IsNullOrEmpty(request.RemoteAddress)) text.AppendLine("Remote address: " + request.RemoteAddress);
         if (!string.IsNullOrEmpty(request.Protocol)) text.AppendLine("Protocol: " + request.Protocol);
+        if (request.ConnectionId is { } connection) text.AppendLine("Connection ID: " + connection);
+        if (!string.IsNullOrEmpty(request.Priority)) text.AppendLine("Priority: " + request.Priority);
+        if (request.OverriddenContent || request.OverriddenHeaders)
+            text.AppendLine("Local overrides: " + DeveloperNetworkColumns.Value(request, DeveloperNetworkColumn.HasOverrides));
         if (!string.IsNullOrEmpty(request.Initiator)) text.AppendLine("Initiator: " + request.Initiator);
         if (request.Cached) text.AppendLine("Served from cache");
         if (request.FromServiceWorker) text.AppendLine("Served by a service worker");

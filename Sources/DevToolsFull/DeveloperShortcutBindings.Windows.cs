@@ -295,7 +295,7 @@ internal sealed partial class InspectorView
             case ShortcutAction.CommandMenu: ShowQuickOpen(">"); return true;
             case ShortcutAction.OpenFile: ShowQuickOpen(""); return true;
             case ShortcutAction.GoToSymbol: ShowQuickOpen("@"); return true;
-            case ShortcutAction.SearchAllFiles: ShowDrawer(true); return true;
+            case ShortcutAction.SearchAllFiles: ShowDrawer(DrawerTab.Search); return true;
             case ShortcutAction.FocusConsole: FocusConsole(); return true;
             case ShortcutAction.ZoomIn: ZoomInspector(1); return true;
             case ShortcutAction.ZoomOut: ZoomInspector(-1); return true;
@@ -313,7 +313,7 @@ internal sealed partial class InspectorView
             case ShortcutAction.SaveProfile: _ = TransferPerformance(false); return true;
             case ShortcutAction.LoadProfile: _ = TransferPerformance(true); return true;
             case ShortcutAction.SearchPerformance: FindPerformance(InspectorFind.Field); return true;
-            case ShortcutAction.ToggleDrawer: ShowDrawer(DrawerOpen ? null : drawerSearch); return true;
+            case ShortcutAction.ToggleDrawer: ShowDrawer(DrawerOpen ? null : drawerTab); return true;
             case ShortcutAction.ToggleDockSide: moveDock(Placement == InspectorDock.Bottom ? InspectorDock.Right : InspectorDock.Bottom); return true;
             case ShortcutAction.ToggleDeviceToolbar:
                 if (deviceToggle.Visibility != Visibility.Visible) return false;

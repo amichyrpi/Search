@@ -10,6 +10,8 @@ public sealed class TypingTests
     public void AutocorrectDefaultsToTheSiteAndWindowsBehavior()
     {
         Assert.True(Preferences.FreshInstall().Autocorrect);
+        Assert.False(Preferences.FreshInstall().UseWindowsCorrections);
+        Assert.False(JsonSerializer.Deserialize<Preferences>("""{"autocorrect":true}""")!.UseWindowsCorrections);
         Assert.True(JsonSerializer.Deserialize<Preferences>("{}")!.Autocorrect);
     }
 
@@ -38,6 +40,11 @@ public sealed class TypingTests
                 Assert.False(prefs.Autocorrect);
                 Assert.Equal(choice, prefs.InlinePredictions);
             }
+            prefs.Autocorrect = prefs.UseWindowsCorrections = true;
+            profile.Write("preferences", prefs);
+            var reopened = new Store(directory.FullName).ReadPreferences();
+            Assert.True(reopened.UseWindowsCorrections);
+            Assert.True(reopened.Autocorrect);
         }
         finally
         {

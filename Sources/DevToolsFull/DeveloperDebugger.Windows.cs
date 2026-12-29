@@ -94,6 +94,7 @@ internal sealed partial class InspectorView
             toggle.IsEnabled = condition.IsEnabled = lineNumbers.IsHitTestVisible = selectedSource is { Script: true } && sourceText.Text.Length != 0;
         debuggerClear = Command("Clear", "Clear breakpoints", ClearSourceBreakpoints);
         debuggerClear.IsEnabled = false;
+        BuildBreakpointsPane(Command("Breakpoints", "Breakpoints", ToggleBreakpointsPane));
         Command("Watch", "Watch", ToggleWatchPane);
         AutomationProperties.SetAutomationId(debuggerStatus, "WebInspectorDebuggerStatus");
         Design.Use(debuggerStatus, TextBlock.ForegroundProperty, "Ink");
@@ -314,13 +315,15 @@ internal sealed partial class InspectorView
 
     private void ShowBreakpointCount()
     {
-        var count = debugger.Breakpoints.Count;
+        var count = debugger.Breakpoints.Count + domBreakpoints.Count + requestBreakpoints.Count;
         debuggerClear.IsEnabled = count > 0;
         debuggerStatus.Text = debugger.PauseReason ?? (!activeBreakpoints ? "Breakpoints disabled" :
             count == 0 ? "" : count == 1 ? "1 breakpoint" : $"{count} breakpoints");
         debuggerClear.ToolTip = count == 0 ? "Clear breakpoints" :
             string.Join(Environment.NewLine, debugger.Breakpoints.Select(point => $"{point.Url}:{point.Line}" +
-                (debugger.ConditionAt(point) is { Length: > 0 } test ? $" if {test}" : "")));
+                (debugger.ConditionAt(point) is { Length: > 0 } test ? $" if {test}" : ""))
+                .Concat(domBreakpoints.Keys.Select(point => point.Caption))
+                .Concat(requestBreakpoints.Keys.Select(RequestLabel)));
     }
 
     private void UpdateSourceMarkers()
@@ -683,6 +686,8 @@ internal sealed partial class InspectorView
 
     private void ClearSourceBreakpoints()
     {
+        foreach (var url in requestBreakpoints.Keys.ToArray()) _ = SetRequestBreakpoint(url, null);
+        foreach (var point in domBreakpoints.Keys.ToArray()) _ = SetDOMBreakpoint(point, null, Target.InspectorDocument);
         foreach (var location in debugger.Breakpoints.ToArray()) _ = ChangeBreakpoint(location);
     }
 
@@ -777,12 +782,16 @@ internal sealed partial class InspectorView
                 new { enabled = false }, closing: true);
         if (debuggerActivation is null) return;
         // Queue teardown immediately, before the tab can reopen its inspector.
+        if (breakOnException != "none" || changingExceptionPolicy)
+            _ = Stop(core, "Debugger.setPauseOnExceptions", new { state = "none" });
+        foreach (var url in requestBreakpoints.Keys.Concat(changingRequestBreakpoints).Distinct())
+            _ = Stop(core, "DOMDebugger.removeXHRBreakpoint", new { url });
         if (debugger.PauseReason is not null) _ = Stop(core, "Debugger.resume");
         _ = Stop(core, "Debugger.disable");
 
-        static async Task Stop(CoreWebView2 core, string command)
+        static async Task Stop(CoreWebView2 core, string command, object? arguments = null)
         {
-            try { await InspectorProtocol.Call(core, command); }
+            try { await InspectorProtocol.Call(core, command, arguments); }
             catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
         }
     }

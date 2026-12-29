@@ -13,6 +13,9 @@ internal sealed class SearchRequestsWindows : IDisposable
         string Scheme, CoreWebView2Environment Environment, IntPtr Parent);
     private Helper? idle;
     private readonly System.Windows.Threading.DispatcherTimer expiry = new() { Interval = TimeSpan.FromSeconds(15) };
+    // This bounds Search's own fetch, including proxy resolution. Chromium
+    // schedules and runs extension PAC internally, outside the host process.
+    private static readonly TimeSpan FetchDeadline = TimeSpan.FromSeconds(5);
     private CancellationTokenSource lifetime = new();
     private bool disposed;
     internal int ControllersCreated { get; private set; }
@@ -81,8 +84,21 @@ internal sealed class SearchRequestsWindows : IDisposable
 
         async Task<SearchResponse?> Query(CoreWebView2Controller current)
         {
-            var result = await Read(current.CoreWebView2, target, accept, limit, token, isCurrent);
-            if (result?.Status == 200 && !token.IsCancellationRequested && idle == null && !disposed)
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+            budget.CancelAfter(FetchDeadline);
+            SearchResponse? result;
+            try
+            {
+                result = await Read(current.CoreWebView2, target, accept, limit, budget.Token, isCurrent);
+                budget.Token.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && budget.IsCancellationRequested)
+            {
+                // Discard the controller in finally. Never reuse a stalled
+                // request or retry it outside the profile's network context.
+                return null;
+            }
+            if (result?.Status == 200 && idle == null && !disposed)
             {
                 idle = new(current, profile, target.Authority, target.Scheme, environment, parent);
                 controller = null;

@@ -51,6 +51,7 @@ internal sealed partial class TabPage
 {
     private const string PasswordFillWorld = "Search Saved Logins";
     private readonly Dictionary<int, string> passwordFillContexts = [];
+    private readonly Dictionary<int, (string FrameId, string Origin)> passwordFillFrameContexts = [];
     private long passwordDocumentRevision;
     private ulong? passwordLoadedNavigation;
     private bool passwordCertificateError;
@@ -66,21 +67,60 @@ internal sealed partial class TabPage
         {
             using var json = JsonDocument.Parse(args.ParameterObjectAsJson);
             var context = json.RootElement.GetProperty("context");
+            if (args.SessionId.Length != 0)
+            {
+                if (paymentSessions.TryGetValue(args.SessionId, out var provider)) provider.Created(context);
+                return;
+            }
             if (context.GetProperty("name").GetString() == PasswordFillWorld &&
                 context.TryGetProperty("uniqueId", out var unique) && unique.GetString() is { Length: > 0 } id)
+            {
                 passwordFillContexts[context.GetProperty("id").GetInt32()] = id;
+                if (!context.TryGetProperty("auxData", out var aux)) return;
+                passwordFillFrameContexts[context.GetProperty("id").GetInt32()] =
+                    (aux.TryGetProperty("frameId", out var frame) ? frame.GetString() ?? "" : "",
+                     context.TryGetProperty("origin", out var origin) ? origin.GetString() ?? "" : "");
+            }
         };
         core.GetDevToolsProtocolEventReceiver("Runtime.executionContextDestroyed").DevToolsProtocolEventReceived += (_, args) =>
         {
             using var json = JsonDocument.Parse(args.ParameterObjectAsJson);
             var root = json.RootElement;
             var context = root.GetProperty("executionContextId").GetInt32();
+            if (args.SessionId.Length != 0)
+            {
+                if (paymentSessions.TryGetValue(args.SessionId, out var provider) &&
+                    provider.Contexts.TryGetValue(context, out var descriptor) &&
+                    (!root.TryGetProperty("executionContextUniqueId", out var destroyed) || destroyed.GetString() == descriptor.Unique))
+                {
+                    provider.Contexts.Remove(context);
+                    if (provider.WorldFor(context) is not { } world) return;
+                    if (world.Owner.Frame == provider.Frame) RemovePaymentSession(core, provider);
+                    else provider.Forget(world);
+                }
+                return;
+            }
             if (passwordFillContexts.TryGetValue(context, out var saved) &&
                 (!root.TryGetProperty("executionContextUniqueId", out var unique) || unique.GetString() == saved))
+            {
                 passwordFillContexts.Remove(context);
+                passwordFillFrameContexts.Remove(context);
+            }
         };
-        core.GetDevToolsProtocolEventReceiver("Runtime.executionContextsCleared").DevToolsProtocolEventReceived += (_, _) =>
+        core.GetDevToolsProtocolEventReceiver("Runtime.executionContextsCleared").DevToolsProtocolEventReceived += (_, args) =>
+        {
+            if (args.SessionId.Length != 0)
+            {
+                if (paymentSessions.TryGetValue(args.SessionId, out var provider))
+                {
+                    provider.Contexts.Clear();
+                    if (provider.Worlds.Values.Any(world => world.Context != null)) RemovePaymentSession(core, provider);
+                }
+                return;
+            }
             passwordFillContexts.Clear();
+            passwordFillFrameContexts.Clear();
+        };
         try
         {
             await EnableRuntimeEvents(core);
@@ -110,6 +150,7 @@ internal sealed partial class TabPage
                     passwordLoadedNavigation = args.IsSuccess && !passwordCertificateError ? args.NavigationId : null;
             };
             await InstallLoginOffers(core);
+            if (!disposed) ObservePaymentFrames(core);
             if (!disposed) await InstallCardSubmissionWatcher(core);
         }
         catch (Exception error) when (SavedLoginUnavailable(error)) { }
@@ -229,14 +270,22 @@ internal sealed partial class TabPage
     private static async Task<bool> PasswordFillCall(CoreWebView2 core, string uniqueContextId,
         string functionDeclaration, params string[] arguments)
     {
-        var reply = await core.CallDevToolsProtocolMethodAsync("Runtime.callFunctionOn", JsonSerializer.Serialize(new
+        return await CallFillWorld(core, null, uniqueContextId, functionDeclaration, arguments);
+    }
+
+    private static async Task<bool> CallFillWorld(CoreWebView2 core, string? session, string uniqueContextId,
+        string functionDeclaration, params string[] arguments)
+    {
+        var request = JsonSerializer.Serialize(new
         {
             uniqueContextId,
             functionDeclaration,
             arguments = arguments.Select(value => new { value }).ToArray(),
             returnByValue = true,
             silent = true
-        }));
+        });
+        var reply = session == null ? await core.CallDevToolsProtocolMethodAsync("Runtime.callFunctionOn", request)
+            : await core.CallDevToolsProtocolMethodForSessionAsync(session, "Runtime.callFunctionOn", request);
         using var json = JsonDocument.Parse(reply);
         return !json.RootElement.TryGetProperty("exceptionDetails", out _) &&
             json.RootElement.TryGetProperty("result", out var result) && result.TryGetProperty("value", out var value) &&
@@ -245,11 +294,12 @@ internal sealed partial class TabPage
 
     private static bool SavedLoginUnavailable(Exception error) =>
         error is IOException or UnauthorizedAccessException or ExternalException or InvalidOperationException or
-            ArgumentException or KeyNotFoundException or JsonException or TimeoutException or CryptographicException;
+            ArgumentException or KeyNotFoundException or JsonException or TimeoutException or CryptographicException or
+            OperationCanceledException or NotImplementedException or NotSupportedException;
 
     private const string PasswordFillFields = """
         (() => {
-          if (window !== window.top || location.protocol !== 'https:' || !isSecureContext) return;
+          if (location.protocol !== 'https:' || !isSecureContext) return;
           const formElements = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get;
           const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
           let selected;
@@ -289,7 +339,7 @@ internal sealed partial class TabPage
           }
 
           function signIn(password, focused) {
-            if (!(password instanceof HTMLInputElement) || focused !== document.activeElement ||
+            if (window !== window.top || !(password instanceof HTMLInputElement) || focused !== document.activeElement ||
                 password.type !== 'password' || !['', 'on', 'off', 'current-password'].includes(autocomplete(password)) ||
                 !canFill(password) || !password.form) return null;
             const form = password.form;
@@ -340,7 +390,7 @@ internal sealed partial class TabPage
                 !(focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) ||
                 !globalThis.__searchLoginOffer) return;
             const rect = focused.getBoundingClientRect();
-            if (focused.type === 'password' && /(?:^|\s)new-password$/i.test(focused.autocomplete)) {
+            if (window === window.top && focused.type === 'password' && /(?:^|\s)new-password$/i.test(focused.autocomplete)) {
               offered = { id: 'generate', focused };
               globalThis.__searchLoginOffer(JSON.stringify([offered.id, rect.left, rect.top, rect.bottom, rect.width]));
               return;
@@ -383,7 +433,7 @@ internal sealed partial class TabPage
               offered.focused.form === offered.form && canFill(offered.focused);
           }
           function contactKind(id) {
-            if (!cardTarget(id) || !contacts.seen(offered.focused)) return null;
+            if (window !== window.top || !cardTarget(id) || !contacts.seen(offered.focused)) return null;
             // A field can change from shipping to billing without losing
             // focus, its form owner or its autocomplete kind.
             const field = contacts.contactKind(offered.focused);

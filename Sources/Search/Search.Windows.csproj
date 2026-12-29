@@ -41,6 +41,7 @@
     <Compile Include="LinkChooserPanel.cs;Tracking.Windows.cs" />
     <Compile Include="InWindowFullScreen.cs;FullScreenReturn.cs;FullScreenLights.cs;Tab.Zoom.Windows.cs;TabShortcutHint.cs" />
     <Compile Include="StatusLine.cs" />
+    <Compile Include="Writing.Windows.cs" />
     <Compile Include="Fold.Windows.cs" />
     <Compile Include="Sleep.Windows.cs;KeptPicture.Windows.cs;Closing.Windows.cs;Archive.Windows.cs;TabMemory.cs;Reader.Windows.cs" />
     <Compile Include="Curtain.Windows.cs;Hidden.Windows.cs" />
@@ -61,9 +62,14 @@
     <Compile Include="../DevToolsFull/DeveloperIssues.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperApplication.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperDebugger.Windows.cs;../DevToolsFull/DeveloperConsolePresentation.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperDOMBreakpoints.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperRequestBreakpoints.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesTabs.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesFolding.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperCommandMenu.Windows.cs;../DevToolsFull/DeveloperScreenshots.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperConditions.Windows.cs;../DevToolsFull/DeveloperBlocking.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperExtensions.Windows.cs" />
+    <EmbeddedResource Include="../DevToolsFull/DeveloperExtensions.js" LogicalName="Search.Windows.Assets.DeveloperExtensions.js" />
     <Compile Include="../DevToolsFull/DeveloperShortcutBindings.Windows.cs;../DevToolsFull/DeveloperPreferences.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesCopies.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperPerformanceCapture.Windows.cs;../DevToolsFull/DeveloperPerformanceView.Windows.cs;../DevToolsFull/DeveloperPerformanceSidebar.Windows.cs;../DevToolsFull/DeveloperPerformanceChart.Windows.cs" />
@@ -99,6 +105,8 @@
     <Compile Include="../../Tests/SearchTests/AddressLineLaunchTests.cs" Link="AddressLineLaunchTests.cs" />
     <Compile Include="../../Tests/SearchTests/ReturnTakesTopTests.cs" Link="ReturnTakesTopTests.cs" />
     <Compile Include="../../Tests/SearchTests/DevTools/DeveloperNetwork.WindowsTests.cs" Link="DeveloperNetwork.WindowsTests.cs" />
+    <Compile Include="../../Tests/SearchTests/DevTools/DeveloperConditions.WindowsTests.cs" Link="DeveloperConditions.WindowsTests.cs" />
+    <Compile Include="../../Tests/SearchTests/DevTools/DeveloperBlocking.WindowsTests.cs" Link="DeveloperBlocking.WindowsTests.cs" />
     <Compile Include="../../Tests/SearchTests/DevTools/DeveloperSources.WindowsTests.cs" Link="DeveloperSources.WindowsTests.cs" />
     <EmbeddedResource Include="../../Tests/FieldFixtures/*.html" LogicalName="Search.Windows.FieldFixtures.%(Filename)%(Extension)" />
     <Compile Include="../../Tests/SearchTests/*.WindowsTests.cs" Link="%(Filename)%(Extension)" />

@@ -250,7 +250,8 @@ internal static partial class SmokeTest
             async Task InstallSignedPackage()
             {
                 var package = Bundle("1");
-                using var store = new HttpClient(new UpdateStoreFixture(id) { Package = package });
+                var copies = new UpdateStoreFixture(id) { Package = package };
+                using var store = new HttpClient(copies);
                 var personal = app.Library("Default");
                 var source = ChromeExtensionPackage.Verify(package, id).Unpack(root);
                 personal.ExtensionFolders[id] = source;
@@ -274,6 +275,18 @@ internal static partial class SmokeTest
                     Check(await Install(question => question.Contains("Search update fixture")) &&
                         catalog.ExtensionPages[id].Version == "1" && catalog.ExtensionFolders[id] != source,
                         "A fresh review installs an independent signed copy. " + status);
+                    var downloads = copies.Downloads;
+                    await app.CheckExtensionUpdate("Default", personal, id, personal.ExtensionPages[id]).WaitAsync(token);
+                    Check(copies.Checks == 1 && copies.Downloads == downloads &&
+                        catalog.ExtensionPages[id] is { Version: "1", Update: { Available: "2", Automatic: false, Checked: null } } &&
+                        !ReferenceEquals(catalog.ExtensionPages[id].Update, personal.ExtensionPages[id].Update),
+                        "One check offers a linked copy the same review without downloading, enabling checks or installing.");
+                    catalog.ExtensionPages[id].Update = null;
+                    personal.ForgetExtension(id);
+                    personal.ExtensionPages[id] = ExtensionEntry.Read("Search update fixture", ExtensionStore.ReadManifest(source));
+                    personal.PinExtension(id, true);
+                    app.ExtensionsChanged(personal);
+                    Check(!catalog.ExtensionPages[id].Pinned, "Reinstalling the same ID does not inherit a previous copy link.");
                 }
                 finally
                 {

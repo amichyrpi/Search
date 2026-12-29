@@ -83,6 +83,27 @@ public sealed class SpaceRoutesTests
     }
 
     [Fact]
+    public void RoutesKeepTheSelectedSpaceAcrossProfilesAndIgnoreProfileOrdering()
+    {
+        var personal = new Workspace { Profile = "Personal" };
+        var work = new Workspace { Profile = "Work" };
+        var prefs = new Preferences
+        {
+            UsesSpaces = true,
+            SendsLinksToSpaces = true,
+            SpaceRoutes = [new("docs.example", work.Id)],
+            SpaceForOtherLinks = personal.Id
+        };
+        var spaces = new[] { personal, work };
+
+        Assert.Same(work, SpaceRoutes.Destination(new Uri("https://docs.example/page"), prefs, spaces, outside: true));
+        Assert.Same(personal, SpaceRoutes.Destination(new Uri("https://elsewhere.example/"), prefs, spaces, outside: true));
+        Assert.Null(SpaceRoutes.Destination(new Uri("https://elsewhere.example/"), prefs, spaces, outside: false));
+        Assert.Same(personal, SpaceRoutes.Destination(new Uri("https://docs.example/page"), prefs, [personal], outside: true));
+        Assert.Null(SpaceRoutes.Destination(new Uri("https://docs.example/page"), prefs, [personal], outside: false));
+    }
+
+    [Fact]
     public void LegacySessionRulesMoveToPortablePreferencesAndSurviveRestart()
     {
         var directory = Directory.CreateTempSubdirectory("Search-Routes-");

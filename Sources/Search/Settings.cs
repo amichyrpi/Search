@@ -1122,7 +1122,8 @@ internal sealed partial class WpfSettings : UserControl
                     Row(pair.Site, remove, presentation: ("link", $"Opens {pair.Name} without asking"));
                 }
                 Section("Network", "\uE774");
-                if (Found("Proxy HTTP SOCKS5 network.proxy server port")) AddProxySettings();
+                AddProxySettings(Found("Proxy HTTP SOCKS5 network.proxy server port"),
+                    Found("Private proxy HTTP SOCKS5 network.privateProxy server port"));
                 Section("Privacy and history", "\uEA18");
                 Toggle("Remember browsing history", Prefs.SaveHistory, value => Prefs.SaveHistory = value);
                 Section("Clear", "trash");
@@ -2049,9 +2050,19 @@ internal sealed partial class WpfSettings : UserControl
                 var installed = (await profile.GetBrowserExtensionsAsync()).Select(extension => extension.Id).ToHashSet();
                 if (!StillHere()) return;
                 choices.Children.Clear();
-                foreach (var source in browser.PersonalExtensions().Where(item => !installed.Contains(item.Id))
-                    .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
+                foreach (var source in browser.PersonalExtensions().OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
                 {
+                    if (installed.Contains(source.Id))
+                    {
+                        if (browser.PersonalExtensionLinked(source) is not { } linked) continue;
+                        var verb = linked ? "Unlink" : "Link";
+                        var change = Design.ActionPill(linked ? verb : verb + "…", verb + " " + source.Name, () =>
+                        {
+                            if (browser.ChangePersonalExtensionLink(source, !linked, StillHere, Confirm)) Render();
+                        });
+                        choices.Children.Add(LabeledSettingLine(source.Name, change));
+                        continue;
+                    }
                     var add = Design.ActionPill("Install…", "Install " + source.Name, () => _ = Install(source));
                     choices.Children.Add(LabeledSettingLine(source.Name, add));
                 }
@@ -2063,7 +2074,8 @@ internal sealed partial class WpfSettings : UserControl
                 if (StillHere()) message.Text = error.Message;
             }
         };
-        Row(title, list, wide: true, presentation: ("puzzlepiece.extension", "Each copy has its own data and permissions."));
+        Row(title, list, wide: true, presentation: ("puzzlepiece.extension",
+            "Linked copies share toolbar pin changes and update notices. Unlink to keep a copy independent. Data and permissions stay separate."));
 
         async Task Install(BrowserWindow.PersonalExtension source)
         {
@@ -2215,23 +2227,13 @@ internal sealed partial class WpfSettings : UserControl
         catch (Exception error) when (error is InvalidOperationException or COMException) { message.Text = error.Message; }
     }
 
-    private async Task ChangeExtension(CoreWebView2BrowserExtension extension, bool remove, StackPanel host, ExtensionCatalog library)
+    private async Task RemoveExtension(CoreWebView2BrowserExtension extension, StackPanel host, ExtensionCatalog library)
     {
         try
         {
             if (!browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
-            if (remove)
-            {
-                if (!Confirm($"Remove {extension.Name}?") || !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
-                await app.RemoveProfileExtension(extension, library);
-            }
-            else
-            {
-                var enabled = !extension.IsEnabled;
-                await extension.EnableAsync(enabled);
-                if (library.ExtensionPages.TryGetValue(extension.Id, out var saved)) saved.Enabled = enabled;
-                app.ExtensionsChanged(library);
-            }
+            if (!Confirm($"Remove {extension.Name}?") || !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
+            await app.RemoveProfileExtension(extension, library);
             await FillExtensions(host, library);
         }
         catch (Exception error) when (error is InvalidOperationException or COMException or IOException or UnauthorizedAccessException)

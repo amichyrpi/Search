@@ -10,6 +10,31 @@ namespace Search.Windows;
 internal sealed partial class App
 {
     private WindowsUpdater? updates;
+    private DesktopUpdate.Activation? pendingActivation;
+    private const string StartupSignal = "SEARCH_UPDATE_STARTUP";
+    private static Guid startupTicket;
+
+    private static void ReadStartupTicket()
+    {
+        var value = Environment.GetEnvironmentVariable(StartupSignal);
+        if (value == null) return;
+        Environment.SetEnvironmentVariable(StartupSignal, null);
+        Guid.TryParseExact(value, "N", out startupTicket);
+    }
+
+    private static string StartupEvent(Guid ticket) => @"Local\Search-Update-" + ticket.ToString("N");
+
+    private static void ConfirmStartup()
+    {
+        if (startupTicket == Guid.Empty) return;
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(StartupEvent(startupTicket), out var ready))
+                using (ready) ready.Set();
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or WaitHandleCannotBeOpenedException) { }
+        startupTicket = Guid.Empty;
+    }
     private string? restartTarget;
     internal const string DesktopAppId = "amichyrpi.Search.Windows";
 
@@ -41,11 +66,43 @@ internal sealed partial class App
         {
             var start = DesktopRestart(explicitData ? DataPath : null);
             releaseInstance();
+            if (pendingActivation is { } activation && activation.LaunchTarget(WindowsUpdater.RunningVersion) is { } target)
+            {
+                var trial = new ProcessStartInfo(target) { UseShellExecute = false };
+                foreach (var argument in start.ArgumentList) trial.ArgumentList.Add(argument);
+                if (TryUpdatedStart(trial)) return true;
+                // Never replay an external URL, or start a second copy while
+                // a slow first launch is still working.
+                if (!activation.Rollback()) return false;
+            }
             using var child = Process.Start(start);
             return child != null;
         }
         catch (Exception error) when (WindowsUpdateSources.IsProviderError(error) || error is System.ComponentModel.Win32Exception)
         { return false; }
+    }
+
+    internal static bool TryUpdatedStart(ProcessStartInfo trial)
+    {
+        var ticket = Guid.NewGuid();
+        using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, StartupEvent(ticket));
+        trial.Environment[StartupSignal] = ticket.ToString("N");
+        Process? child;
+        try { child = Process.Start(trial); }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+        if (child == null) return false;
+        using (child)
+        {
+            // Only a definitive failure before the first window (or tray)
+            // is grounds for rollback. A slow launch or normal exit is fine.
+            var elapsed = Stopwatch.StartNew();
+            while (elapsed.Elapsed < TimeSpan.FromSeconds(15))
+            {
+                if (ready.WaitOne(0)) return true;
+                if (child.WaitForExit(100)) return child.ExitCode == 0 || ready.WaitOne(0);
+            }
+            return true;
+        }
     }
 
     internal static string DesktopEntry => string.Equals(Path.GetFileName(Environment.ProcessPath), "Search.exe",
@@ -79,14 +136,18 @@ internal sealed partial class App
     {
         var release = await GitHubUpdates.CheckAsync(WindowsUpdater.RunningVersion, token);
         if (release == null) return new(UpdateStage.UpToDate, "No newer Windows beta on GitHub.");
-        return new(UpdateStage.Available, $"Search {release.Name} is available on GitHub.", release.Name,
+        var root = DesktopUpdate.InstallRoot(AppContext.BaseDirectory);
+        var failed = DesktopUpdate.FailedStartup(root, release.Tag[1..]);
+        var message = failed ? $"Search {release.Name} couldn't start. Choose Update Search to retry."
+            : $"Search {release.Name} is available on GitHub.";
+        return new(UpdateStage.Available, message, release.Name,
             async (_, _, cancellation) =>
             {
                 var bytes = await GitHubUpdates.DownloadAsync(release, cancellation).ConfigureAwait(false);
-                await Task.Run(() => DesktopUpdate.Install(DesktopUpdate.InstallRoot(AppContext.BaseDirectory),
+                pendingActivation = await Task.Run(() => DesktopUpdate.Install(root,
                     release, bytes, cancellation), cancellation).ConfigureAwait(false);
                 return WindowsUpdateInstall.Completed;
-            });
+            }, ManualRetry: failed);
     }
 
     internal void ActOnUpdate()
@@ -174,7 +235,7 @@ internal sealed record WindowsUpdateProvider(string Description, bool SupportsIn
     Func<CancellationToken, Task<WindowsUpdateCheck>> Check, bool GitHub = false);
 
 internal sealed record WindowsUpdateCheck(UpdateStage Stage, string Message, string? Version = null,
-    Func<bool, IntPtr, CancellationToken, Task<WindowsUpdateInstall>>? Install = null);
+    Func<bool, IntPtr, CancellationToken, Task<WindowsUpdateInstall>>? Install = null, bool ManualRetry = false);
 
 internal enum WindowsUpdateInstall { Completed, Deferred, Canceled, Failed }
 
@@ -232,7 +293,7 @@ internal sealed class WindowsUpdater(Func<Preferences> preferences, WindowsUpdat
         var checkedAt = result.Stage == UpdateStage.Failed ? State.LastChecked : DateTimeOffset.UtcNow;
         offer = result.Install is not null && result.Stage == UpdateStage.Available ? result : null;
         Set(new(result.Stage, result.Message, checkedAt, result.Version, offer is not null));
-        if (preferences().InstallsUpdates && (manual || RetryDue(result.Version, DateTimeOffset.UtcNow)))
+        if (!result.ManualRetry && preferences().InstallsUpdates && (manual || RetryDue(result.Version, DateTimeOffset.UtcNow)))
             await InstallAsync(silent: true);
     }
 

@@ -17,6 +17,10 @@ public sealed partial class Tab
 
     public Guid Id { get; set; } = Guid.NewGuid();
     public string? Title { get; set; }
+    // Bind a redirect to this exact destination without saving the original
+    // request (which could contain private query parameters) in the session.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BookmarkRedirectKey { get; set; }
     [JsonIgnore] public bool Private { get; set; }
     // Private duplicates share the source's in-memory store. Unrelated
     // private tabs retain their own WebView2 profiles.

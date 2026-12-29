@@ -7,6 +7,33 @@ namespace Search.Tests;
 public sealed class DevToolsFullTests
 {
     [Fact]
+    public void NetworkPreferencesRoundTripAndRejectUnsafeOrDuplicateChoices()
+    {
+        var profile = new DeveloperNetworkProfile(Guid.NewGuid().ToString("N"), "Commute", 120, 450, 300);
+        var header = new DeveloperNetworkHeaderColumn("x-example", true);
+        var preferences = new Preferences
+        {
+            InspectorThrottleProfiles =
+            [
+                null!, profile with { Id = "offline" }, profile with { DownKbps = -1 }, profile with { UpKbps = 10_000_001 },
+                profile with { Label = "Offline" }, profile with { Label = " " }, profile with { Latency = 5001 },
+                profile, profile with { Label = "Duplicate ID" }, profile with { Label = "commute", Id = Guid.NewGuid().ToString("N") }
+            ],
+            InspectorNetworkColumns = new([DeveloperNetworkColumn.Size], [DeveloperNetworkColumn.Domain],
+                [null!, header, new("X-Example", true), new("x-example", false), new("invalid: value", false), new("", true)],
+                new() { ["Domain"] = 173 }, true)
+        };
+        var loaded = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(preferences))!;
+        Assert.Equal(profile, Assert.Single(DeveloperNetworkProfile.Valid(loaded.InspectorThrottleProfiles, ["Offline"])));
+        var columns = loaded.InspectorNetworkColumns!;
+        Assert.Equal(DeveloperNetworkColumn.Size, Assert.Single(columns.Hidden));
+        Assert.Equal(DeveloperNetworkColumn.Domain, Assert.Single(columns.Fields));
+        Assert.Equal([header, header with { IsRequest = false }], columns.HeaderColumns());
+        Assert.Equal(173, columns.Widths["Domain"]);
+        Assert.True(columns.GroupByFrame);
+    }
+
+    [Fact]
     public async Task ScriptReadsRetryMissingBytesButNeverAnEmptyOrCompletedScript()
     {
         var reads = new DeveloperSourcesGrouping.ScriptReads();
@@ -631,6 +658,8 @@ public sealed class DevToolsFullTests
         Assert.Equal(200, request.Status);
         Assert.Equal("no-referrer", request.ReferrerPolicy);
         Assert.Equal(250, request.Duration);
+        Assert.Equal(150, DeveloperNetworkColumns.Latency(request)!.Value, precision: 6);
+        Assert.Equal("example.test", DeveloperNetworkColumns.Folder(request));
         Assert.Equal(2000, request.Bytes);
         Assert.Contains(new DeveloperNetworkHeader("X-Parity-Fixture", "column-value"), request.RequestHeaders);
         Assert.Contains(new DeveloperNetworkHeader("Content-Type", "text/css"), request.ResponseHeaders);
@@ -638,6 +667,12 @@ public sealed class DevToolsFullTests
         var requestColumn = Assert.Single(DeveloperNetworkHeaderColumn.Choices(log.Requests, isRequest: true),
             column => column.Name == "x-parity-fixture");
         Assert.Equal("column-value", requestColumn.Value(request));
+        Assert.Equal("/app.css?network-parity", DeveloperNetworkColumns.Value(request, DeveloperNetworkColumn.Path));
+        Assert.Equal("example.test", DeveloperNetworkColumns.Value(request, DeveloperNetworkColumn.Domain));
+        Assert.Equal("h2", DeveloperNetworkColumns.Value(request, DeveloperNetworkColumn.Protocol));
+        Assert.Equal("1", DeveloperNetworkColumns.Value(request, DeveloperNetworkColumn.Cookies));
+        Assert.Equal("3", DeveloperNetworkColumns.Value(request, DeveloperNetworkColumn.SetCookies));
+        Assert.Empty(DeveloperNetworkColumns.Value(request, DeveloperNetworkColumn.RenderBlocking));
         Assert.Contains("X-Parity-Fixture: column-value", DeveloperNetworkDetails.Describe(request));
         Assert.Contains("Referrer policy: no-referrer", DeveloperNetworkDetails.Describe(request));
         Assert.Same(request, Assert.Single(Query(log, """
@@ -651,6 +686,87 @@ public sealed class DevToolsFullTests
         Assert.Empty(Query(log, "larger-than:2.1k"));
         Assert.Empty(Query(log, "status-code:200 -method:POST", invert: true));
         Assert.Same(request, Assert.Single(Query(log, "status-code:404 -method:GET", invert: true)));
+        string[] Choices(string query) => DeveloperNetworkFilter.Suggestions(query, log.Requests);
+        Assert.Equal(["method:GET"], Choices("method:g"));
+        Assert.Equal(["-has-request-header:x-parity-fixture"], Choices("method:GET -has-request-header:x-"));
+        Assert.Equal(["has-response-header:content-type"], Choices("has-response-header:cont"));
+        Assert.Equal(["cookie-domain:.example.test"], Choices("cookie-domain:"));
+        Assert.Equal(["cookie-name:session"], Choices("cookie-name:"));
+        Assert.Equal(["cookie-path:/"], Choices("cookie-path:"));
+        Assert.Equal(["cookie-value:sample"], Choices("cookie-value:"));
+        Assert.Equal(["set-cookie-value:one"], Choices("set-cookie-value:o"));
+        Assert.Equal(["set-cookie-name:flag", "set-cookie-name:folded"], Choices("set-cookie-name:f"));
+        Assert.Equal(["set-cookie-domain:.example.test"], Choices("set-cookie-domain:"));
+        Assert.Equal(["resource-type:fetch"], Choices("resource-type:"));
+        Assert.Equal(["mime-type:text/css"], Choices("mime-type:t"));
+        Assert.Equal(["priority:High"], Choices("priority:h"));
+        Assert.Equal(["status-code:200"], Choices("status-code:2"));
+        Assert.Equal(["scheme:https"], Choices("scheme:"));
+    }
+
+    [Fact]
+    public void NetworkSuggestionsReplaceOnlyTheLastWordAndSkipRegexAndUnknownFields()
+    {
+        var log = new DeveloperNetworkLog();
+        Start(log, "1", "https://cdn.site.test:8443/path%20items/file?name=value");
+        Start(log, "2", "http://127.0.0.1:8123/");
+        Start(log, "3", "https://cdn.site.test/other");
+        Assert.Equal("cdn.site.test:8443/path%20items", DeveloperNetworkColumns.Folder(log.Requests.First()));
+        Assert.Null(DeveloperNetworkColumns.Latency(log.Requests.First()));
+        string[] Choices(string query) => DeveloperNetworkFilter.Suggestions(query, log.Requests);
+        Assert.Equal(["-method:", "-mime-type:", "-mixed-content:"], Choices("text -m"));
+        Assert.Equal(["domain:*.site.test"], Choices("domain:*"));
+        Assert.Equal(["domain:cdn.site.test"], Choices("domain:cdn"));
+        Assert.Equal(["is:from-cache", "is:running", "is:service-worker-intercepted"], Choices("is:"));
+        Assert.Equal(["larger-than:100", "larger-than:10k", "larger-than:1M"], Choices("larger-than:"));
+        Assert.Equal(["has-overrides:headers"], Choices("has-overrides:h"));
+        Assert.Equal(["mixed-content:displayed"], Choices("mixed-content:d"));
+        Assert.Equal(["domain:127.0.0.1"], Choices("domain:127"));
+        Assert.Single(DeveloperNetworkFilter.Suggestions("domain:", log.Requests, 1));
+        foreach (var query in new[] { "method:GET", "a ", "-", "/method", "unknown:", "url:" })
+            Assert.Empty(Choices(query));
+        Assert.Equal("text  -method:GET", DeveloperNetworkFilter.Complete("text  -meth", "-method:GET"));
+        Assert.Equal("text method:", DeveloperNetworkFilter.Complete("text ", "method:"));
+    }
+
+    [Fact]
+    public void NetworkCustomHeaderChoicesSurviveColumnResetsWithoutDuplicatingDefaults()
+    {
+        var layout = new DeveloperNetworkLayout([], [], [], new(), false,
+            [" X-Trace ", "x-trace", "ETag", "No Spaces", "missing:", "", "X-Next"]);
+        var loaded = JsonSerializer.Deserialize<DeveloperNetworkLayout>(JsonSerializer.Serialize(layout))!;
+        Assert.Equal(["x-trace", "x-next"], loaded.CustomHeaderNames());
+        Assert.Empty(loaded.HeaderColumns());
+        Assert.Equal("x-trace", DeveloperNetworkHeaderColumn.HeaderName("  X-Trace\n"));
+        Assert.Null(DeveloperNetworkHeaderColumn.HeaderName("bad name"));
+        Assert.Null(DeveloperNetworkHeaderColumn.HeaderName(":method"));
+    }
+
+    [Fact]
+    public void NetworkOverridesFollowOnlyTheFulfilledRequestAndNeverALaterCapture()
+    {
+        var log = new DeveloperNetworkLog();
+        const string url = "https://example.test/script.js";
+        Event(log, "requestWillBeSent", """
+            {"requestId":"main","request":{"url":"https://example.test/script.js","method":"GET"},
+             "type":"Script","initiator":{"type":"parser"}}
+            """);
+        Start(log, "subframe", url);
+        log.MarkOverride("main", url + "?other", headers: true);
+        Assert.Empty(Query(log, "has-overrides:yes"));
+        log.MarkOverride("main", url, headers: true);
+        var changed = Assert.Single(Query(log, "has-overrides:headers has-overrides:content"));
+        Assert.Equal(1, changed.Number);
+        Assert.Equal("Potentially blocking", DeveloperNetworkColumns.Value(changed, DeveloperNetworkColumn.RenderBlocking));
+        Assert.Equal("content, headers", DeveloperNetworkColumns.Value(changed, DeveloperNetworkColumn.HasOverrides));
+        Assert.Equal(2, Assert.Single(Query(log, "has-overrides:no")).Number);
+        Assert.Equal(2, Assert.Single(Query(log, "-has-overrides:yes")).Number);
+        log.Clear();
+        Start(log, "next", url);
+        log.MarkOverride("main", url, headers: true);
+        Assert.Empty(Query(log, "has-overrides:yes"));
+        Event(log, "loadingFailed", """{"requestId":"next","blockedReason":"inspector","errorText":"blocked"}""");
+        Assert.Equal("(blocked:devtools)", DeveloperNetworkColumns.Status(Assert.Single(log.Requests)));
     }
 
     [Fact]
@@ -1063,7 +1179,55 @@ public sealed class DevToolsFullTests
         Assert.Null(DeveloperJsonRow.Parse("1", "text/plain"));
         Assert.Equal("1", DeveloperJsonRow.Parse("1", "application/problem+json")?.CopyValue());
         Assert.Null(DeveloperJsonRow.Parse("[] trailing", null));
-        Assert.Null(DeveloperJsonRow.Parse("[\"\\ud800\"]", null));
+        Assert.Equal("�", DeveloperJsonRow.Parse("[\"\\ud800\"]", null)!.Children().Single().CopyValue());
+    }
+
+    [Fact]
+    public void NetworkJsonPreservesPairsAndLiteralEscapesAndReplacesIsolatedUnits()
+    {
+        var root = DeveloperJsonRow.Parse("""{"\ud800x":"\ud83d\ude00\udc00\ud800\u0041","raw":"\\ud800"}""", null)!;
+        var members = root.Children().ToArray();
+        Assert.Equal("�x", members[0].Name);
+        Assert.Equal("😀��A", members[0].CopyValue());
+        Assert.Equal(@"\ud800", members[1].CopyValue());
+        Assert.NotNull(DeveloperJsonRow.Parse(new string('[', 1000) + new string(']', 1000), null));
+        Assert.Null(DeveloperJsonRow.Parse(new string('[', 1001) + new string(']', 1001), null));
+    }
+
+    [Theory]
+    [InlineData("[\"\\ud800\\u12x4\"]")]
+    [InlineData("{\"\\u12\":true}")]
+    [InlineData("[01]")]
+    [InlineData("[1.]")]
+    [InlineData("[1e+]")]
+    [InlineData("[1,]")]
+    [InlineData("[/*ignored*/1]")]
+    [InlineData("\uFEFF\uFEFF[]")]
+    public void NetworkJsonRejectsMalformedDocuments(string input)
+    {
+        Assert.Null(DeveloperJsonRow.Parse(input, "application/json"));
+    }
+
+    [Fact]
+    public void NetworkJsonCopiesUnicodePathsAndTheEntireUntruncatedValue()
+    {
+        var root = DeveloperJsonRow.Parse("""{"𐐀":{"🧭\u001b\"":"𝄞\t\""}}""", null)!;
+        var leaf = root.Children().Single().Children().Single();
+        Assert.Equal("𐐀[\"🧭\\u001b\\\"\"]", leaf.Path);
+        Assert.Equal("𝄞\t\"", leaf.CopyValue());
+        Assert.Equal("{\n  \"🧭\\u001b\\\"\": \"𝄞\\t\\\"\"\n}", root.Children().Single().Pretty());
+        var text = new string('a', 9999) + "🙂tail";
+        var row = DeveloperJsonRow.Parse(JsonSerializer.Serialize(text), "application/json")!;
+        Assert.EndsWith("a…\"", row.Label);
+        Assert.Equal(text, row.CopyValue());
+    }
+
+    [Fact]
+    public void NetworkCopyResponseUsesUtf8OrLosslessBase64()
+    {
+        Assert.Equal("é", new DeveloperNetworkBody("w6k=", true).CopyResponse());
+        Assert.Equal("/w==", new DeveloperNetworkBody("/w==", true).CopyResponse());
+        Assert.Equal("QQBC", new DeveloperNetworkBody("A\0B", false).CopyResponse());
     }
 
     [Fact]
@@ -1122,6 +1286,36 @@ public sealed class DevToolsFullTests
         Assert.Contains("body-on-demand", DeveloperRequestCopy.Fetch(copy));
         Assert.DoesNotContain("body-on-demand", System.Text.Encoding.UTF8.GetString(DeveloperHar.Export([copy])));
         Assert.Null(Assert.Single(DeveloperHar.Import(DeveloperHar.Export(log.Requests, sensitive: true))).ImportedPostData);
+    }
+
+    [Fact]
+    public void ExtensionPanelNetworkLogIsScopedToTheCurrentFrameLoaderAndOrigin()
+    {
+        var log = new DeveloperNetworkLog();
+        Event(log, "requestWillBeSent", """
+            {"requestId":"x","loaderId":"page","frameId":"top","timestamp":1,
+             "request":{"method":"POST","url":"https://example.test/test?q=private#private",
+             "headers":{"X-Token":"private"},"hasPostData":true}}
+            """);
+        var page = new Uri("https://example.test/");
+        Assert.Null(log.Finished("x"));
+        Event(log, "responseReceived", """
+            {"requestId":"x","timestamp":2,"response":{"status":200,"remoteIPAddress":"private",
+              "headers":{"X-Private":"private"}}}
+            """);
+        Event(log, "loadingFinished", """{"requestId":"x","timestamp":3}""");
+        var row = Assert.IsType<DeveloperNetworkRequest>(log.Finished("x"));
+        Assert.Null(row.PanelMetadata(page, "child", "page"));
+        Assert.Null(row.PanelMetadata(page, "top", "old"));
+        Assert.Null(row.PanelMetadata(new Uri("http://example.test/"), "top", "page"));
+        Assert.Null(row.PanelMetadata(new Uri("https://example.test:444/"), "top", "page"));
+        var metadata = Assert.IsType<DeveloperNetworkRequest>(row.ForCopy("private").PanelMetadata(page, "top", "page"));
+        Assert.Equal("https://example.test/test", metadata.Url);
+        Assert.Equal(200, metadata.Status);
+        Assert.Equal(2000, metadata.Duration);
+        Assert.DoesNotContain("private", System.Text.Encoding.UTF8.GetString(DeveloperHar.Export([metadata], sensitive: true)));
+        log.Clear();
+        Assert.Null(log.Finished("x"));
     }
 
     [Fact]

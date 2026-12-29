@@ -7,6 +7,30 @@ public sealed class ExtensionPagesTests
 {
     private const string Id = "abcdefghijklmnopabcdefghijklmnop";
 
+    [Theory]
+    [InlineData("chrome://extensions")]
+    [InlineData("chrome://extensions/")]
+    [InlineData("CHROME://Extensions/?id=bhfeceecialgilpedkoflminjgcjljll")]
+    [InlineData("search://settings/extensions")]
+    public async Task ExtensionsSettingsStayOutOfSidePanelsAndAgentRequests(string address)
+    {
+        Assert.False(Address.TryNavigate("chrome://flags", out _));
+        Assert.False(Address.TryNavigate("chrome://settings", out _));
+        Assert.False(WebPanelSites.Allowed(new Uri(address)));
+        Assert.Null(WebPanelSites.OpenAddress(address));
+        Assert.Null(WebPanelSites.Target(address));
+        await using var agent = new AgentControlTests.Session();
+        await agent.CallAsync("""
+            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}}
+            """);
+        var response = await agent.CallAsync(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0", id = 2, method = "tools/call", @params = new { name = "open", arguments = new { url = address } }
+        }));
+        Assert.Equal(-32602, response.GetProperty("error").GetProperty("code").GetInt32());
+        Assert.Empty(agent.Requests);
+    }
+
     [Fact]
     public void LiveActionsMustBelongToTheirOwnExtensionAndStayOutOfSavedSettings()
     {

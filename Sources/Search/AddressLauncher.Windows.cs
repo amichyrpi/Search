@@ -562,7 +562,7 @@ internal sealed partial class BrowserWindow
         overlay.Background = null;
         overlay.MouseDown -= OutsideCard;
         overlay.Visibility = Visibility.Visible;
-        var cover = new Border { Opacity = .74, IsHitTestVisible = false };
+        var cover = new Border { Opacity = Prefs.FieldHidesPage ? 1 : .74, IsHitTestVisible = false };
         Design.Use(cover, Border.BackgroundProperty, "Ground");
         AutomationProperties.SetAutomationId(cover, "AddressPageCover");
         overlay.Children.Add(cover);

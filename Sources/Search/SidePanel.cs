@@ -19,6 +19,142 @@ internal sealed partial class BrowserWindow
     internal ExtensionView? OpenExtensionPopup => extensionPopup;
     internal ExtensionView? OpenExtensionPanel => extensionPanel;
 
+    // Sample already-running MV3 workers on demand. A persistent debugger
+    // would prevent normal worker eviction. Never start a worker for a badge.
+    private Task readingWorkerActions = Task.CompletedTask;
+    private long nextWorkerHover;
+
+    private void RefreshHoveredWorker(string id)
+    {
+        var now = Environment.TickCount64;
+        if (!readingWorkerActions.IsCompleted || now < nextWorkerHover) return;
+        nextWorkerHover = now + 1500;
+        _ = RefreshWorkerActions([id]);
+    }
+
+    private Task RefreshWorkerActions(string[]? ids = null, Func<bool>? pressed = null)
+    {
+        if (!readingWorkerActions.IsCompleted) return readingWorkerActions;
+        return readingWorkerActions = ReadWorkerActions(ids, pressed);
+    }
+
+    private async Task ReadWorkerActions(string[]? ids, Func<bool>? pressed)
+    {
+        if (!ExtensionButtonsVisible || app.IsExiting) return;
+        var catalog = CurrentExtensions;
+        var store = CurrentSignInStore;
+        var tab = Active;
+        var target = ActionTarget;
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        bool Current() => !lifetime.IsCancellationRequested && ExtensionButtonsVisible && !app.IsExiting && CurrentSignInStore == store &&
+            CurrentExtensions == catalog && Active == tab && ActionTarget == target && pressed?.Invoke() != false;
+        bool Closed(string id) => extensionPopup?.Id != id && extensionPanel?.Id != id && ExtensionWindow?.Id != id;
+        var candidates = catalog.ExtensionPages.Where(pair => (ids == null || ids.Contains(pair.Key)) && Closed(pair.Key) &&
+            pair.Value.Enabled && pair.Value.BackgroundWorker != null && (pair.Value.HasAction || pair.Value.Panel != null))
+            .ToDictionary(pair => pair.Key, pair => pair.Value);
+        if (candidates.Count == 0) return;
+        try
+        {
+            var timeout = TimeSpan.FromSeconds(2);
+            var core = target ?? await StoreCoreAsync(store).WaitAsync(timeout);
+            if (!Current() || core.Profile.IsInPrivateModeEnabled ||
+                !core.Profile.ProfileName.Equals(store, StringComparison.OrdinalIgnoreCase)) return;
+            // Only a deliberate press may wake a dormant worker. It may
+            // register a popup or side panel absent from its manifest.
+            if (pressed != null && ids is [var only] && candidates.TryGetValue(only, out var selected))
+            {
+                var installed = await core.Profile.GetBrowserExtensionsAsync().WaitAsync(timeout);
+                if (!Current() || !installed.Any(item => item.Id == only && item.IsEnabled)) return;
+                if (ExtensionEntry.Page(only, selected.BackgroundWorker) != null &&
+                    workerRestarts.GetOrCreateValue(selected).CanWake)
+                    await StartExtensionWorker(core, only, Current, timeout, lifetime.Token);
+                if (!Current()) return;
+            }
+            using var page = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Target.getTargetInfo", "{}").WaitAsync(timeout));
+            var browser = page.RootElement.GetProperty("targetInfo").GetProperty("browserContextId").GetString();
+            if (string.IsNullOrEmpty(browser)) return;
+            // A just-installed worker can appear in getTargets before it has a
+            // renderer or chrome.action bindings. Re-discover that target only
+            // for a pending first press. Never wake it twice or keep it attached.
+            var fresh = pressed != null && ids is [var first] && candidates.TryGetValue(first, out var itemToRead)
+                && itemToRead.LiveAction == null ? itemToRead : null;
+            for (var attempt = 0; Current(); attempt++)
+            {
+                using var targets = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Target.getTargets",
+                    """{"filter":[{"type":"service_worker"}]}""").WaitAsync(timeout, lifetime.Token));
+                var pending = new List<Task>();
+                var seen = new HashSet<string>();
+                foreach (var item in targets.RootElement.GetProperty("targetInfos").EnumerateArray())
+                {
+                    if (item.GetProperty("type").GetString() != "service_worker" ||
+                        !item.TryGetProperty("browserContextId", out var scope) || scope.GetString() != browser ||
+                        !Uri.TryCreate(item.GetProperty("url").GetString(), UriKind.Absolute, out var script) ||
+                        script.Scheme != "chrome-extension" || !candidates.TryGetValue(script.Host, out var entry) ||
+                        ExtensionEntry.Page(script.Host, entry.BackgroundWorker)?.AbsoluteUri != script.AbsoluteUri ||
+                        item.GetProperty("targetId").GetString() is not { Length: > 0 } targetId || !seen.Add(script.Host)) continue;
+                    var id = script.Host;
+                    bool Eligible() => Current() && Closed(id) && entry.Enabled &&
+                        ReferenceEquals(catalog.ExtensionPages.GetValueOrDefault(id), entry);
+                    if (Eligible()) pending.Add(ReadWorker(targetId, id, entry, Eligible));
+                    if (pending.Count == 8) break;
+                }
+                await Task.WhenAll(pending).WaitAsync(lifetime.Token);
+                if (fresh == null || fresh.LiveAction != null || attempt >= 3 || !Current()) break;
+                await Task.Delay(35 << attempt, lifetime.Token);
+            }
+
+            async Task ReadWorker(string targetId, string id, ExtensionEntry entry, Func<bool> eligible)
+            {
+                string? session = null;
+                try
+                {
+                    // Await attachment itself so a late session is always released.
+                    using var reply = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Target.attachToTarget",
+                        JsonSerializer.Serialize(new { targetId, flatten = true })));
+                    session = reply.RootElement.GetProperty("sessionId").GetString();
+                    if (session != null && eligible())
+                        await ExtensionView.ReadAction(this, store, id, entry, core, target, eligible, session);
+                }
+                finally
+                {
+                    if (session != null) await core.CallDevToolsProtocolMethodAsync("Target.detachFromTarget",
+                        JsonSerializer.Serialize(new { sessionId = session })).WaitAsync(timeout);
+                }
+            }
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or COMException or TimeoutException or
+            NotImplementedException or ArgumentException or KeyNotFoundException or NotSupportedException or OperationCanceledException) { }
+    }
+
+    private static async Task<bool> StartExtensionWorker(CoreWebView2 core, string id, Func<bool> current,
+        TimeSpan timeout, CancellationToken token)
+    {
+        if (!current()) return false;
+        try
+        {
+            await core.CallDevToolsProtocolMethodAsync("ServiceWorker.enable", "{}").WaitAsync(timeout, token);
+            if (!current()) return false;
+            var args = JsonSerializer.Serialize(new { scopeURL = "chrome-extension://" + id + "/" });
+            await core.CallDevToolsProtocolMethodAsync("ServiceWorker.startWorker", args).WaitAsync(timeout, token);
+            return current();
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or TimeoutException)
+        { return false; }
+        finally
+        {
+            try { await core.CallDevToolsProtocolMethodAsync("ServiceWorker.disable", "{}").WaitAsync(timeout); }
+            catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or TimeoutException) { }
+        }
+    }
+
+    private async Task RefreshAfterExtensionClose(string id, ExtensionEntry entry)
+    {
+        if (entry.BackgroundWorker == null) return;
+        await Task.Delay(750);
+        if (ExtensionButtonsVisible && ReferenceEquals(CurrentExtensions.ExtensionPages.GetValueOrDefault(id), entry))
+            await RefreshWorkerActions([id]);
+    }
+
     private void CloseExtensionPopup()
     {
         var current = extensionPopup;
@@ -191,6 +327,7 @@ internal sealed partial class BrowserWindow
 
     internal void RefreshExtensionViews()
     {
+        WebInspectorTarget?.Inspector?.RefreshExtensionPanels();
         UpdateExtensionPanel();
         if (extensionPopup is { } card && !card.StillEnabled) DismissOverlay();
         if (ActivePage is { } page) _ = page.RefreshStoreListing();
@@ -295,6 +432,7 @@ internal sealed partial class BrowserWindow
         private readonly DispatcherTimer action = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
         private bool disposed;
         private bool measuring;
+        private bool choosingDownload;
         internal string Id => id;
         internal Window? Host { get; set; }
         internal Uri Address => address;
@@ -353,7 +491,48 @@ internal sealed partial class BrowserWindow
                 args.Cancel = true;
                 if (args.IsUserInitiated) Follow(url);
             };
-            core.DownloadStarting += (_, args) => { args.Handled = true; args.Cancel = true; };
+            core.DownloadStarting += (_, args) =>
+            {
+                args.Handled = true;
+                args.Cancel = true;
+                bool Eligible() => StillEnabled && AppliesHere && Control.IsVisible &&
+                    (owner.app.IsTest || (Host ?? owner).IsActive) && !core.Profile.IsInPrivateModeEnabled &&
+                    entry.SiteAccess?.RequiredApis.Contains("downloads") == true &&
+                    Uri.TryCreate(core.Source, UriKind.Absolute, out var current) && ExtensionEntry.Owns(id, current);
+                if (choosingDownload) return;
+                // WebView2 also raises this event for ordinary links in a popup.
+                // Require a separate choice for each file, even with saveAs:false.
+                CoreWebView2Deferral deferral;
+                Uri? from;
+                try
+                {
+                    if (!Eligible() || !Uri.TryCreate(args.DownloadOperation.Uri, UriKind.Absolute, out from) ||
+                        !(from.Scheme == "https" || from.Scheme == "http" && from.IsLoopback)) return;
+                    deferral = args.GetDeferral();
+                }
+                catch (Exception error) when (error is COMException or InvalidOperationException) { return; }
+                choosingDownload = true;
+                _ = owner.Dispatcher.BeginInvoke(() =>
+                {
+                    try
+                    {
+                        if (!Eligible()) return;
+                        var path = owner.app.Fetches.PickExtensionFile(owner, entry.Name, from, args.ResultFilePath,
+                            core.Profile.DefaultDownloadFolderPath);
+                        if (path == null || !Eligible()) return;
+                        args.ResultFilePath = path;
+                        args.Cancel = false;
+                    }
+                    catch (Exception error) when (error is COMException or InvalidOperationException or
+                        ArgumentException or IOException or UnauthorizedAccessException) { }
+                    finally
+                    {
+                        choosingDownload = false;
+                        try { deferral.Complete(); }
+                        catch (Exception error) when (error is COMException or InvalidOperationException) { }
+                    }
+                });
+            };
             core.NewWindowRequested += (_, args) =>
             {
                 args.Handled = true;
@@ -415,32 +594,13 @@ internal sealed partial class BrowserWindow
             var state = workerRestarts.GetOrCreateValue(entry);
             bool Current() => !token.IsCancellationRequested && StillEnabled && AppliesHere && owner.ExtensionButtonsVisible &&
                 core.Source == Address.AbsoluteUri && ExtensionEntry.Owns(id, Address);
-            var scopeURL = "chrome-extension://" + id + "/";
-            var args = JsonSerializer.Serialize(new { scopeURL });
             var timeout = TimeSpan.FromSeconds(4);
             async Task<bool> Start()
             {
-                try
-                {
-                    if (!Current()) return false;
-                    await core.CallDevToolsProtocolMethodAsync("ServiceWorker.enable", "{}").WaitAsync(timeout, token);
-                    if (!Current()) return false;
-                    await core.CallDevToolsProtocolMethodAsync("ServiceWorker.startWorker", args).WaitAsync(timeout, token);
-                    if (!Current()) return false;
-                    state.Started(DateTimeOffset.UtcNow);
-                    WorkerReady = true;
-                    return true;
-                }
-                catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or TimeoutException)
-                { return false; }
-                finally
-                {
-                    if (!token.IsCancellationRequested)
-                    {
-                        try { await core.CallDevToolsProtocolMethodAsync("ServiceWorker.disable", "{}").WaitAsync(timeout, token); }
-                        catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or TimeoutException) { }
-                    }
-                }
+                if (!await StartExtensionWorker(core, id, Current, timeout, token) || !Current()) return false;
+                state.Started(DateTimeOffset.UtcNow);
+                WorkerReady = true;
+                return true;
             }
 
             try
@@ -482,8 +642,8 @@ internal sealed partial class BrowserWindow
         // Resource resolution and decoding stay inside the extension sandbox.
         private static string ObserveIcons(string id) => $$"""
             (() => {
-              if (window !== top || location.origin !== 'chrome-extension://{{id}}' ||
-                  globalThis.chrome?.runtime?.id !== '{{id}}') return;
+              if ((typeof window !== 'undefined' && window !== top) || location.origin !== 'chrome-extension://{{id}}' ||
+                  globalThis.chrome?.runtime?.id !== '{{id}}' || globalThis.__searchActionIcons) return;
               const action = chrome.action;
               if (typeof action?.setIcon !== 'function') return;
               const original = action.setIcon, pending = new Map();
@@ -553,6 +713,16 @@ internal sealed partial class BrowserWindow
             try
             {
                 action.Start();
+                await ReadAction(owner, profile, id, entry, core, target, Current);
+            }
+            finally { readingAction = false; }
+        }
+
+        internal static async Task ReadAction(BrowserWindow owner, string profile, string id, ExtensionEntry entry,
+            CoreWebView2 core, CoreWebView2? target, Func<bool> Current, string? session = null)
+        {
+            try
+            {
                 int? windowId = null;
                 TabActions? actions = null;
                 if (target != null)
@@ -571,6 +741,8 @@ internal sealed partial class BrowserWindow
                 var entries = actions?.Entries;
                 var expression = $$"""
                     (async () => {
+                      if (globalThis.chrome?.runtime?.id !== '{{id}}') return null;
+                      {{(session == null ? "" : "try { " + ObserveIcons(id) + "; } catch {}")}}
                       const action = globalThis.chrome?.action;
                       if (typeof action?.getTitle !== 'function' || typeof action.getPopup !== 'function' ||
                           typeof action.getBadgeText !== 'function') return null;
@@ -605,10 +777,12 @@ internal sealed partial class BrowserWindow
                       return {Sender:chrome.runtime.id, Global, Scoped, DefaultIcon:icons?.[0], TabIcon:icons?.[1]};
                     })()
                     """;
-                var result = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", JsonSerializer.Serialize(new
+                var request = JsonSerializer.Serialize(new
                 {
                     expression, returnByValue = true, awaitPromise = true, silent = true
-                })).WaitAsync(TimeSpan.FromSeconds(2));
+                });
+                var result = await (session == null ? core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", request) :
+                    core.CallDevToolsProtocolMethodForSessionAsync(session, "Runtime.evaluate", request)).WaitAsync(TimeSpan.FromSeconds(2));
                 if (!Current() || actions?.Entries != entries || result.Length > 48000) return;
                 using var json = JsonDocument.Parse(result);
                 if (!json.RootElement.TryGetProperty("result", out var reply) || !reply.TryGetProperty("value", out var value) ||
@@ -631,7 +805,6 @@ internal sealed partial class BrowserWindow
                     owner.app.RefreshExtensionBadge(owner.CurrentExtensions, id, entry);
             }
             catch (Exception error) when (error is JsonException or InvalidOperationException or COMException or TimeoutException) { }
-            finally { readingAction = false; }
 
             ExtensionAction? Read(string[]? values) =>
                 values is [string label, string badge, string popup, string enabled, string panel, string behavior] ?
@@ -706,6 +879,7 @@ internal sealed partial class BrowserWindow
             action.Stop();
             OnSize = null;
             Control.Dispose();
+            _ = owner.RefreshAfterExtensionClose(id, entry);
         }
     }
 }

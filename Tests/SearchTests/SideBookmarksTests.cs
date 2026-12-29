@@ -30,6 +30,17 @@ public sealed class SideBookmarksTests
     }
 
     [Fact]
+    public void ExistingSidebarSettingsSurviveRelaunch()
+    {
+        var prefs = JsonSerializer.Deserialize<Preferences>(
+            """{"LiveColumnReflow":true,"SidebarBookmarksReuseTab":true}""")!;
+        var json = JsonSerializer.Serialize(prefs);
+        var loaded = JsonSerializer.Deserialize<Preferences>(json)!;
+        Assert.True(loaded.LiveColumnReflow);
+        Assert.True(loaded.SidebarBookmarksReuseTab);
+    }
+
+    [Fact]
     public void FoldersOpenInlineIndependentlyAndRetainTheInnerChoice()
     {
         var library = new Library();

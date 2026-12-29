@@ -20,17 +20,8 @@ internal sealed partial class InspectorView
 
     private void ObserveDiagnostics(CoreWebView2 core)
     {
-        Subscribe("CSS.styleSheetAdded", e =>
-        {
-            var h = e.GetProperty("header");
-            if (h.GetProperty("styleSheetId").GetString() is { } id && sheetUrls.Count < 4096)
-                sheetUrls[id] = h.GetProperty("sourceURL").GetString() is { Length: > 0 } url ? url : "Inline style";
-        });
-        Subscribe("CSS.styleSheetRemoved", e =>
-        {
-            if (e.GetProperty("styleSheetId").GetString() is { } id) sheetUrls.Remove(id);
-        });
         if (!FullToolsEnabled) return;
+        ObserveCoverageSheets();
         Subscribe("Audits.issueAdded", e =>
         {
             var issue = e.GetProperty("issue");
@@ -51,7 +42,7 @@ internal sealed partial class InspectorView
         if (inspectedCore is not { } core) return;
         EndCoverage(core);
         if (FullToolsEnabled) _ = DiagnosticCall(core, "Audits.disable");
-        sheetUrls.Clear();
+        coverageSheets.Clear();
         ClearIssues();
     }
 

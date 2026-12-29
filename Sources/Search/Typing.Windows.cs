@@ -12,9 +12,15 @@ internal sealed partial class App
     private Typing? typing;
     internal Typing TypingControls => typing ??= new(this);
 
-    internal async Task AttachWebTyping(CoreWebView2 core)
+    internal async Task AttachWebTyping(CoreWebView2 core, TabPage? page = null)
     {
         await AttachSubstitutions(core);
+        if (page != null && !core.Profile.IsInPrivateModeEnabled)
+        {
+            writingPages.RemoveAll(item => !item.TryGetTarget(out _));
+            writingPages.Add(new(page));
+            await page.ApplyWriting(core);
+        }
         var correction = new WebTyping(core, () => Prefs.Autocorrect, predictions: false);
         var suggestions = new WebTyping(core, () => Prefs.InlinePredictions != false, predictions: true);
         webTyping.RemoveAll(reference => !reference.TryGetTarget(out _));
@@ -30,10 +36,18 @@ internal sealed partial class App
         await Task.WhenAll(correction.ApplyPreference(), suggestions.ApplyPreference());
     }
 
+    private readonly List<WeakReference<TabPage>> writingPages = [];
+
     internal Task ApplyWebTypingPreference()
     {
         typing?.Refresh();
         var updates = new List<Task>();
+        writingPages.RemoveAll(reference =>
+        {
+            if (!reference.TryGetTarget(out var page) || page.Core is not { } core) return true;
+            updates.Add(page.ApplyWriting(core));
+            return false;
+        });
         webTyping.RemoveAll(reference =>
         {
             if (!reference.TryGetTarget(out var target)) return true;
@@ -52,7 +66,7 @@ internal sealed class Typing(App app) : INotifyPropertyChanged
     public bool Autocorrect
     {
         get => app.Prefs.Autocorrect;
-        set { app.Prefs.Autocorrect = value; Apply(); }
+        set { app.Prefs.Autocorrect = app.Prefs.UseWindowsCorrections = value; Apply(); }
     }
 
     public bool InlinePredictions

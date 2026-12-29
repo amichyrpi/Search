@@ -131,6 +131,43 @@ internal static partial class SmokeTest
                 Check(Find(puzzleTitle) != null, "A fresh profile can open the extension store before it has any pins.");
             app.RegisterExtension(library, extension, folder);
             await Idle(window, token);
+            var commandLayout = (prefs.Layout, prefs.Sidebar, prefs.HideExtensionsButton, prefs.InstantMotion);
+            try
+            {
+                prefs.InstantMotion = true;
+                var active = window.Active;
+                foreach (var layout in new[] { TabLayout.Sidebar, TabLayout.AcrossTop })
+                foreach (var hidden in new[] { false, true })
+                foreach (var folded in new[] { false, true })
+                {
+                    var state = $"{layout}, hidden button={hidden}, folded={folded}";
+                    prefs.Layout = layout;
+                    prefs.Sidebar = folded ? SidebarState.Hidden : SidebarState.Full;
+                    prefs.HideExtensionsButton = hidden;
+                    window.RefreshPreferences();
+                    await Idle(window, token);
+                    if (hidden) Check(Find(puzzleTitle) == null, "A hidden puzzle stays hidden in " + state);
+                    Check(window.RunShortcut(Key.E, ModifierKeys.Control | ModifierKeys.Alt),
+                        "The Extensions shortcut is handled in " + state);
+                    await Until(() => Find("Pin " + name) != null, "The shortcut opens the installed list in " + state);
+                    Check(VisualChildren(window).OfType<Button>().Count(button => button.IsVisible &&
+                        AutomationProperties.GetName(button) == "Manage extensions") == 1,
+                        "Exactly one Extensions menu opens in " + state);
+                    Check(window.RunShortcut(Key.E, ModifierKeys.Control | ModifierKeys.Alt),
+                        "The same Extensions shortcut is handled again in " + state);
+                    await Until(() => Find("Manage extensions") == null && Find("Pin " + name) == null,
+                        "The same shortcut dismisses the list in " + state);
+                    Check(window.Active == active && prefs.Layout == layout && prefs.HideExtensionsButton == hidden &&
+                        prefs.Sidebar == (folded ? SidebarState.Hidden : SidebarState.Full),
+                        "Opening and closing the menu preserves the tab and layout in " + state);
+                }
+            }
+            finally
+            {
+                (prefs.Layout, prefs.Sidebar, prefs.HideExtensionsButton, prefs.InstantMotion) = commandLayout;
+                window.RefreshPreferences();
+                await Idle(window, token);
+            }
             window.FocusAddress(true);
             await Idle(window, token);
             AddressEditor(window).Text = "viol fixt";
@@ -571,13 +608,23 @@ internal static partial class SmokeTest
             for (var index = 2; index <= 4; index++)
             {
                 var extra = Directory.CreateDirectory(Path.Combine(fixture, "pin-" + index)).FullName;
-                var permission = index == 2 ? "\"optional_permissions\":[\"nativeMessaging\"]," : "";
+                var permission = index switch
+                {
+                    2 => "\"optional_permissions\":[\"nativeMessaging\"],",
+                    4 => "\"background\":{\"service_worker\":\"worker.js\"},\"options_page\":\"popup.html\",",
+                    _ => ""
+                };
                 var button = index == 4 ? "\"default_title\":\"Click only\"" : "\"default_popup\":\"popup.html\"";
                 File.WriteAllText(Path.Combine(extra, "manifest.json"), $$"""
                     {"manifest_version":3,"name":"Search smoke pin {{index}}","version":"1",
                      {{permission}}"action":{ {{button}} } }
                     """);
                 File.WriteAllText(Path.Combine(extra, "popup.html"), "<!doctype html><title>Permissions</title>");
+                if (index == 4)
+                    File.WriteAllText(Path.Combine(extra, "worker.js"), """
+                        chrome.action.onClicked.addListener(() => chrome.action.setBadgeText({text:'bad'}));
+                        chrome.action.setTitle({title:'Click only worker'});
+                        """);
                 var installed = await profile.AddBrowserExtensionAsync(extra).WaitAsync(token);
                 extraPins.Add(installed);
                 app.RegisterExtension(library, installed, extra);
@@ -605,6 +652,14 @@ internal static partial class SmokeTest
                 window.OpenExtensionPopup == null && window.OpenExtensionPanel == null &&
                 VisualChildren(window).OfType<TextBlock>().Any(label => label.Text.Contains("click-only action")),
                 "A click-only action explains the WebView2 limitation without opening an unrelated page.");
+            var clickId = extraPins[^1].Id;
+            Check(library.ExtensionPages[clickId].LiveAction is { Title: "Click only worker", Badge: "" },
+                "The native worker was queried without synthesizing a click. Observed " +
+                (library.ExtensionPages[clickId].LiveAction?.ToString() ?? "no worker result"));
+            Invoke(window, "Options for Search smoke pin 4");
+            await Until(() => window.OpenExtensionPanel?.Control.CoreWebView2?.Source ==
+                $"chrome-extension://{clickId}/popup.html", "An explicit choice opens the extension's own options page.");
+            Invoke(window, "Close extension panel");
             window.RunShortcut(Key.Escape, ModifierKeys.None);
             prefs.Sidebar = SidebarState.Icons;
             window.RefreshPreferences();

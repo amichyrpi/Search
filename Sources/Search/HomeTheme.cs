@@ -12,6 +12,10 @@ public enum GradientPreset { Dusk, Sea, Peach, Mint, Mono }
 [JsonConverter(typeof(HomeTuningConverter))]
 public sealed record HomeTuning
 {
+    // Retain portable sticker choices for settings files exchanged with Search on Mac.
+    public double StickerDensity { get; init; } = .5;
+    public double StickerScale { get; init; } = .5;
+    public string StickerPack { get; init; } = "space";
     public double Intensity { get; init; } = 1;
     public string Solid { get; init; } = "#E8DFD0";
     public string GradientA { get; init; } = "#E9B8A0";
@@ -43,17 +47,31 @@ public sealed class HomeTuningConverter : JsonConverter<HomeTuning>
 {
     public override bool HandleNull => true;
     public override HomeTuning Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => Decode(ref reader, importing: false) ?? new HomeTuning();
+
+    // Preference recovery can clamp corrupt fields. A portable import must
+    // instead leave the user's current theme alone if the tuning is invalid.
+    internal static HomeTuning? Decode(ref Utf8JsonReader reader, bool importing)
     {
         using var doc = JsonDocument.ParseValue(ref reader);
         var value = new HomeTuning();
-        if (doc.RootElement.ValueKind != JsonValueKind.Object) return value;
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+        var recognized = false;
         foreach (var item in doc.RootElement.EnumerateObject())
         {
             var text = item.Value.ValueKind == JsonValueKind.String ? item.Value.GetString() : null;
             var number = item.Value.ValueKind == JsonValueKind.Number &&
                 item.Value.TryGetDouble(out var raw) && double.IsFinite(raw) ? raw : (double?)null;
-            value = item.Name.ToLowerInvariant() switch
+            var name = item.Name.ToLowerInvariant();
+            if (importing && name is "angle" or "intensity" or "fieldclarity" or "density" or "scale" &&
+                (number == null || number < 0 || number > (name == "angle" ? 360 : 1))) return null;
+            var previous = value;
+            value = name switch
             {
+                "density" when number is double density => value with { StickerDensity = density },
+                "scale" when number is double scale => value with { StickerScale = scale },
+                "pack" when text is "space" or "roadTrip" or "ocean" or "jungle" or "streetFood" or
+                    "retroTech" or "weather" or "music" or "wonders" or "search" => value with { StickerPack = text },
                 "intensity" when number is double amount => value with { Intensity = Math.Clamp(amount, 0, 1) },
                 "solid" when text != null => value with { Solid = text },
                 "gradienta" when text != null => value with { GradientA = text },
@@ -64,16 +82,22 @@ public sealed class HomeTuningConverter : JsonConverter<HomeTuning>
                 "fieldsize" when Enum.TryParse<FieldSize>(text, true, out var size) && Enum.IsDefined(size)
                     => value with { FieldSize = size },
                 "fieldclarity" when number is double clarity => value with { FieldClarity = Math.Clamp(clarity, 0, 1) },
+                "solid" or "gradienta" or "gradientb" or "fieldposition" or "fieldsize" or "pack" when importing => null,
                 _ => value
             };
+            if (value == null) return null;
+            recognized |= !ReferenceEquals(previous, value);
         }
-        return value;
+        return recognized ? value : null;
     }
 
     public override void Write(Utf8JsonWriter writer, HomeTuning value, JsonSerializerOptions options)
     {
         value ??= new HomeTuning();
         writer.WriteStartObject();
+        writer.WriteNumber("density", value.StickerDensity);
+        writer.WriteNumber("scale", value.StickerScale);
+        writer.WriteString("pack", value.StickerPack);
         writer.WriteNumber("intensity", value.Intensity);
         writer.WriteString("solid", value.Solid);
         writer.WriteString("gradientA", value.GradientA);

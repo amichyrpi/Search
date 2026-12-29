@@ -104,5 +104,24 @@ public sealed class TranslateTests
         Assert.False(TranslationLanguage.Same("sr-Latn", "sr-Cyrl"));
     }
 
+    [Fact]
+    public void AutomaticTranslationSwitchDefaultsOffAndKeepsLegacyLanguageListsWorking()
+    {
+        var fresh = Preferences.FreshInstall();
+        Assert.Null(fresh.AutomaticTranslation);
+        Assert.False(fresh.AutomaticTranslationEnabled);
+
+        var legacy = JsonSerializer.Deserialize<Preferences>("{\"translate.always\":\"fr, de\"}")!;
+        Assert.Null(legacy.AutomaticTranslation);
+        Assert.True(legacy.AutomaticTranslationEnabled);
+
+        legacy.AutomaticTranslation = false;
+        Assert.False(legacy.AutomaticTranslationEnabled);
+        var saved = JsonSerializer.SerializeToElement(legacy);
+        Assert.False(saved.GetProperty("translate.automatic").GetBoolean());
+        Assert.Equal("fr, de", saved.GetProperty("translate.always").GetString());
+        Assert.True(saved.Deserialize<Preferences>()!.AutomaticTranslation is false);
+    }
+
     private static CancellationToken TestContextToken => CancellationToken.None;
 }

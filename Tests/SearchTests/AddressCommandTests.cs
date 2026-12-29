@@ -113,15 +113,40 @@ public sealed class AddressCommandTests
             [new string('c', 32)] = new("Dark Theme", null, "panel.html", null),
             [new string('d', 32)] = new("Dark Off", "popup.html", null, null) { Enabled = false },
             [new string('e', 32)] = new("Dark Options", null, null, "options.html"),
-            [new string('f', 32)] = new("A Dark Page", "action.html", null, null)
+            [new string('f', 32)] = new("A Dark Page", "action.html", null, null),
+            [new string('g', 32)] = ExtensionEntry.Read("Dark Click", """{"action":{"default_title":"Toggle dark mode"}}""")
         };
         string[] Names(string typed) => AddressCommands.Extensions(typed, entries).Select(item => item.Value.Name).ToArray();
         Assert.Equal(["Dark Reader", "Dark Theme", "A Dark Tool"], Names("da"));
+        Assert.Empty(Names("dark cli"));
         Assert.Equal(["Dark Reader"], Names("Dark re"));
         Assert.Equal(["Dark Reader"], Names("mod dar"));
         foreach (var phrase in new[] { "", "d", "dark.com", "https://dark.com", "reader.org" })
             Assert.Empty(Names(phrase));
         Assert.Empty(AddressCommands.Extensions("bit", new Dictionary<string, ExtensionEntry>()));
+    }
+
+    [Fact]
+    public void WorkerActionMatchesNeedAValidLiveRouteBeforeTheyBecomeCommands()
+    {
+        var id = new string('a', 32);
+        var entry = ExtensionEntry.Read("Worker tool", """
+            {"background":{"service_worker":"worker.js"},"action":{"default_title":"River lamp"}}
+            """);
+        var entries = new Dictionary<string, ExtensionEntry>
+        {
+            [id] = entry,
+            [new string('b', 32)] = entry with { Enabled = false },
+            [new string('c', 32)] = entry with { BackgroundWorker = "../outside.js" },
+            [new string('d', 32)] = entry with { HasAction = false },
+            [new string('e', 32)] = entry with { Popup = "popup.html", Enabled = false }
+        };
+        Assert.Equal([id], AddressCommands.WorkerCandidates("riv tool", entries));
+        Assert.Empty(AddressCommands.WorkerCandidates("r", entries));
+        Assert.Empty(AddressCommands.WorkerCandidates("river.com", entries));
+        Assert.Empty(AddressCommands.Extensions("river", entries));
+        entry.LiveAction = new("River lamp", "", "popup.html", true);
+        Assert.Equal(id, Assert.Single(AddressCommands.Extensions("riv tool", entries)).Key);
     }
 
     [Fact]

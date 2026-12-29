@@ -84,6 +84,53 @@ public sealed class SettingsTransferTests
     }
 
     [Fact]
+    public void SwiftLayoutChoicesRoundTripAndPreviewUsesTheSameAllowlist()
+    {
+        var source = new Preferences
+        {
+            FieldHidesPage = true, ShowFullAddress = true, ButtonsAtTop = true, EvenNavigation = true, ColumnStill = true, ExtensionsAtAddress = true,
+            IconCloseInMiddle = true, NarrowsToIcons = false, SidebarBookmarksReuseTab = true,
+            SidebarWidth = 278, SidePanelWidth = 420, PinSize = PinSize.Large, PinCorner = PinCorner.Round,
+            AddressWidth = AddressWidth.Medium, GlassStyle = GlassStyle.Liquid, GlassGrain = .7, GlassClear = .8,
+            HomeTheme = HomeTheme.Gradient, HomeTuning = new HomeTuning { GradientA = "#112233", Angle = 210, StickerDensity = .2, StickerScale = .9, StickerPack = "ocean" }
+        };
+        var bytes = SettingsTransfer.Capture(source).Encode();
+        using var json = System.Text.Json.JsonDocument.Parse(bytes);
+        var layout = json.RootElement.GetProperty("layout");
+        Assert.False(layout.GetProperty("switches").GetProperty("siteOnlyAddress").GetBoolean());
+        Assert.True(layout.GetProperty("switches").GetProperty("fieldHidesPage").GetBoolean());
+        Assert.True(layout.GetProperty("switches").GetProperty("doorsUp").GetBoolean());
+        Assert.Equal(278, layout.GetProperty("sideWidth").GetDouble());
+        Assert.Equal("medium", layout.GetProperty("addressWidth").GetString());
+
+        var target = new Preferences();
+        var transfer = SettingsTransfer.Read(bytes);
+        var before = SettingsTransfer.Capture(target).Encode();
+        var preview = transfer.Preview(target);
+        Assert.Contains(preview, item => item.StartsWith("Column buttons at the top   ", StringComparison.Ordinal));
+        Assert.Contains("Column width", preview);
+        Assert.Contains("Glass style", preview);
+        Assert.Contains("Replace Home colours and theme adjustments", preview);
+        Assert.Equal(before, SettingsTransfer.Capture(target).Encode());
+        transfer.Apply(target);
+        Assert.Equal(SettingsTransfer.Capture(source).Encode(), SettingsTransfer.Capture(target).Encode());
+    }
+
+    [Fact]
+    public void LayoutImportIgnoresUnknownKeysAndInvalidScalarChoices()
+    {
+        var prefs = new Preferences { SidebarWidth = 240, PinCorner = PinCorner.Sharp, GlassGrain = .25 };
+        var before = SettingsTransfer.Capture(prefs).Encode();
+        var transfer = SettingsTransfer.Read("""
+            {"format":"search-settings","version":1,"layout":{"switches":{"bench":true},
+             "sideWidth":900,"pinCorner":"unknown","glassGrain":2,"homeTheme":"image"}}
+            """u8);
+        Assert.Empty(transfer.Preview(prefs));
+        transfer.Apply(prefs);
+        Assert.Equal(before, SettingsTransfer.Capture(prefs).Encode());
+    }
+
+    [Fact]
     public void LargeUnicodeRuleListsUseTheUtf8ByteLimit()
     {
         var fits = new SettingsTransfer { CustomFilters = new string('é', 300000) };
@@ -228,6 +275,24 @@ public sealed class SettingsTransferTests
             """u8);
         Assert.Equal(new[] { "Block ads and trackers", "Remove click trackers from links", "Send Global Privacy Control" },
             settings.ProtectionsTurnedOff(new Preferences { GlobalPrivacyControl = true }));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("""{"intensity":1.1}""")]
+    [InlineData("""{"angle":-45}""")]
+    [InlineData("""{"pack":"unknown"}""")]
+    [InlineData("""{"fieldClarity":"0.2"}""")]
+    public void InvalidHomeTuningCannotResetTheTheme(string value)
+    {
+        var json = $$$"""{"format":"search-settings","version":1,"layout":{"homeTuning":{{{value}}}}}""";
+        var file = SettingsTransfer.Read(System.Text.Encoding.UTF8.GetBytes(json));
+        var prior = new HomeTuning { Angle = 72, Solid = "#123456" };
+        var prefs = new Preferences { HomeTuning = prior };
+        Assert.Empty(file.Preview(prefs));
+        file.Apply(prefs);
+        Assert.Same(prior, prefs.HomeTuning);
     }
 
     [Theory]

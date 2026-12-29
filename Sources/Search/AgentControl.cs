@@ -13,6 +13,11 @@ public sealed record AgentRequest(string Action, string? Url = null)
     internal string? AskedFor { get; init; }
     internal string? Words { get; init; }
     internal string? ScrollTo { get; init; }
+    internal int ScrollX { get; init; }
+    internal int ScrollY { get; init; }
+    internal bool Gone { get; init; }
+    internal int TimeoutSeconds { get; init; } = 5;
+    internal AgentRequest[]? Steps { get; init; }
 }
 
 internal static class AgentQuestion
@@ -36,6 +41,9 @@ public static class AgentControl
     private const int MaxQueuedRequests = 16;
     private const int MaxUrlLength = 2048;
     private const int MaxWordsLength = 200;
+    private const int MaxSteps = 16;
+    internal const int MaxWaitSeconds = 10;
+    internal const int MaxScroll = 10000;
     private const int MaxReplyLength = 8192;
     private const string LatestVersion = "2025-11-25";
 
@@ -74,18 +82,54 @@ public static class AgentControl
         }
     }
 
+    private static readonly object Words = new { type = "string", minLength = 1, maxLength = MaxWordsLength };
+    private static readonly object Url = new { type = "string", maxLength = MaxUrlLength };
+    private static readonly object ScrollEnd = new { type = "string", @enum = new[] { "top", "bottom" } };
+    private static readonly object Offset = new { type = "integer", minimum = -MaxScroll, maximum = MaxScroll };
+
+    private static object Argument(string key, object schema) => new
+    {
+        type = "object", properties = new Dictionary<string, object> { [key] = schema },
+        required = new[] { key }, additionalProperties = false
+    };
+
     private static readonly Tool[] Tools =
     [
         new("open", "Open an absolute HTTPS URL in the isolated agent tab.",
-            "url", new { type = "string", maxLength = MaxUrlLength }),
+            Argument("url", Url)),
         new("read", "Read text from the isolated agent tab after the person approves the read in Search."),
         new("outline_page", "Summarize visible headings and text sections in the isolated viewport after approval."),
         new("find_in_page", "Find literal words in visible, shareable lines after approval.",
-            "words", new { type = "string", minLength = 1, maxLength = MaxWordsLength }),
-        new("scroll", "Scroll the isolated page to the top or bottom after approval.",
-            "to", new { type = "string", @enum = new[] { "top", "bottom" } }),
+            Argument("words", Words)),
+        new("read_section", "Read a visible section by its exact heading from outline_page, without the # prefix, after approval.",
+            Argument("section", Words)),
+        new("wait_for", "After approval, wait up to 5 seconds by default for literal visible text to appear or disappear (gone).", new
+        {
+            type = "object", additionalProperties = false, required = new[] { "text" },
+            properties = new { text = Words, gone = new { type = "boolean" },
+                timeout = new { type = "integer", minimum = 1, maximum = MaxWaitSeconds } }
+        }),
+        new("scroll", "After approval, scroll to the top or bottom, or by a nonzero offset in CSS pixels.", new
+        {
+            type = "object", additionalProperties = false,
+            properties = new { to = ScrollEnd, dx = Offset, dy = Offset },
+            oneOf = new object[] { new { required = new[] { "to" }, maxProperties = 1 },
+                new { @not = new { required = new[] { "to" } }, minProperties = 1 } }
+        }),
         new("back", "Go back in the isolated agent tab after approval."),
         new("forward", "Go forward in the isolated agent tab after approval."),
+        new("run", "Perform ordered steps in one isolated tab. Each step needs its own approval. Stops on failure. Only reads return page content.",
+            Argument("steps", new
+            {
+                type = "array", minItems = 1, maxItems = MaxSteps,
+                items = new { oneOf = new[]
+                {
+                    Argument("open", Url), Argument("go", Url), Argument("back", new { @const = true }),
+                    Argument("forward", new { @const = true }), Argument("wait", Words),
+                    Argument("scroll", new { oneOf = new[] { ScrollEnd, Offset } }),
+                    Argument("read", new { type = "string", @enum = new[] { "page", "text", "outline" } })
+                } }
+            })),
         new("stop", "Stop using the isolated agent tab.")
     ];
 
@@ -95,15 +139,8 @@ public static class AgentControl
         {
             name = tool.Name,
             description = tool.Description,
-            inputSchema = new
-            {
-                type = "object",
-                properties = tool.Argument is { } argument
-                    ? new Dictionary<string, object> { [argument] = tool.Schema! }
-                    : new Dictionary<string, object>(),
-                required = tool.Argument is { } key ? new[] { key } : Array.Empty<string>(),
-                additionalProperties = false
-            }
+            inputSchema = tool.Schema ?? new { type = "object", properties = EmptyResult,
+                required = Array.Empty<string>(), additionalProperties = false }
         }).ToArray()
     };
 
@@ -152,11 +189,15 @@ public static class AgentControl
                         response = Error(request.Id, -32002, "Search has not been initialized.");
                     else
                     {
-                        session.CancelAfter(idle);
-                        var wait = pace.Delay(clock.Elapsed);
-                        if (wait > TimeSpan.Zero) await Task.Delay(wait, session.Token).ConfigureAwait(false);
-                        response = Result(request.Id, await InvokeAsync((item, cancellation) =>
-                            handle(item with { AskedFor = askedFor }, client, cancellation), action, session.Token).ConfigureAwait(false));
+                        async Task<AgentReply> Step(AgentRequest item, CancellationToken cancellation)
+                        {
+                            session.CancelAfter(idle);
+                            var wait = pace.Delay(clock.Elapsed);
+                            if (wait > TimeSpan.Zero) await Task.Delay(wait, cancellation).ConfigureAwait(false);
+                            cancellation.ThrowIfCancellationRequested();
+                            return await handle(item with { AskedFor = askedFor }, client, cancellation).ConfigureAwait(false);
+                        }
+                        response = Result(request.Id, await InvokeAsync(Step, action, session.Token).ConfigureAwait(false));
                         session.CancelAfter(idle);
                     }
                 }
@@ -351,14 +392,49 @@ public static class AgentControl
             return InvalidParams(id);
 
         var arguments = Property(parameters, "arguments");
-        if (name == "find_in_page")
-            return HasOnly(arguments, "words") &&
-                String(Property(arguments, "words")) is { Length: > 0 and <= MaxWordsLength } words &&
-                !string.IsNullOrWhiteSpace(words) && !words.Any(char.IsControl)
-                ? new(id, Action: new(name) { Words = words.Trim() }) : InvalidParams(id);
+        if (name is "find_in_page" or "read_section")
+        {
+            var key = name == "find_in_page" ? "words" : "section";
+            return HasOnly(arguments, key) && Literal(Property(arguments, key)) is { } words
+                ? new(id, Action: new(name) { Words = words }) : InvalidParams(id);
+        }
+        if (name == "wait_for")
+        {
+            var gone = Property(arguments, "gone").ValueKind;
+            var timeout = Property(arguments, "timeout");
+            var seconds = 5;
+            if (!HasOnly(arguments, "text", "gone", "timeout") ||
+                Literal(Property(arguments, "text")) is not { } words ||
+                gone is not (JsonValueKind.Undefined or JsonValueKind.True or JsonValueKind.False) ||
+                timeout.ValueKind != JsonValueKind.Undefined &&
+                (timeout.ValueKind != JsonValueKind.Number || !timeout.TryGetInt32(out seconds) ||
+                 seconds is < 1 or > MaxWaitSeconds)) return InvalidParams(id);
+            return new(id, Action: new(name) { Words = words, Gone = gone == JsonValueKind.True, TimeoutSeconds = seconds });
+        }
         if (name == "scroll")
-            return HasOnly(arguments, "to") && String(Property(arguments, "to")) is { } to && to is "top" or "bottom"
-                ? new(id, Action: new(name) { ScrollTo = to }) : InvalidParams(id);
+        {
+            if (HasOnly(arguments, "to") && String(Property(arguments, "to")) is { } to && to is "top" or "bottom")
+                return new(id, Action: new(name) { ScrollTo = to });
+            return HasOnly(arguments, "dx", "dy") && Pixels(Property(arguments, "dx")) is int dx &&
+                Pixels(Property(arguments, "dy")) is int dy && (dx != 0 || dy != 0)
+                ? new(id, Action: new(name) { ScrollX = dx, ScrollY = dy }) : InvalidParams(id);
+        }
+        if (name == "run")
+        {
+            var steps = Property(arguments, "steps");
+            if (!HasOnly(arguments, "steps") || steps.ValueKind != JsonValueKind.Array ||
+                steps.GetArrayLength() is < 1 or > MaxSteps) return InvalidParams(id);
+            // Validate every step before the first prompt. No recursive runs,
+            // unreviewed operations or tab selection through a batch.
+            var actions = new List<AgentRequest>();
+            foreach (var item in steps.EnumerateArray())
+            {
+                if (!ValidObject(item) || item.EnumerateObject().Count() != 1 ||
+                    ParseStep(item.EnumerateObject().First()) is not { } step) return InvalidParams(id);
+                actions.Add(step);
+            }
+            return new(id, Action: new(name) { Steps = actions.ToArray() });
+        }
         if (name == "open")
             return HasOnly(arguments, "url") && String(Property(arguments, "url")) is { } url && ValidUrl(url)
                 ? new(id, Action: new(name, url)) : InvalidParams(id);
@@ -366,6 +442,27 @@ public static class AgentControl
         return arguments.ValueKind == JsonValueKind.Undefined || HasOnly(arguments)
             ? new(id, Action: new(name)) : InvalidParams(id);
     }
+
+    private static string? Literal(JsonElement value) =>
+        String(value) is { Length: > 0 and <= MaxWordsLength } words && !string.IsNullOrWhiteSpace(words) &&
+        !words.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) is UnicodeCategory.Format or
+            UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator) ? words.Trim() : null;
+
+    private static int? Pixels(JsonElement value) => value.ValueKind == JsonValueKind.Undefined ? 0 :
+        value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var pixels) &&
+        pixels is >= -MaxScroll and <= MaxScroll ? pixels : null;
+
+    private static AgentRequest? ParseStep(JsonProperty step) => step.Name switch
+    {
+        "open" or "go" when String(step.Value) is { } url && ValidUrl(url) => new("open", url),
+        "back" or "forward" when step.Value.ValueKind == JsonValueKind.True => new(step.Name),
+        "read" when String(step.Value) is "page" or "text" => new("read"),
+        "read" when String(step.Value) == "outline" => new("outline_page"),
+        "wait" when Literal(step.Value) is { } words => new("wait_for") { Words = words },
+        "scroll" when String(step.Value) is { } to && to is "top" or "bottom" => new("scroll") { ScrollTo = to },
+        "scroll" when Pixels(step.Value) is int dy && dy != 0 => new("scroll") { ScrollY = dy },
+        _ => null
+    };
 
     private static bool ValidUrl(string text)
     {
@@ -422,7 +519,9 @@ public static class AgentControl
         try
         {
             token.ThrowIfCancellationRequested();
-            var handled = await handle(request, token).ConfigureAwait(false);
+            var handled = request.Steps is { } steps
+                ? await RunAsync(handle, steps, token).ConfigureAwait(false)
+                : await handle(request, token).ConfigureAwait(false);
             reply = handled?.Text is null ? fallback : handled;
         }
         catch (Exception) when (!token.IsCancellationRequested)
@@ -440,6 +539,21 @@ public static class AgentControl
         return new { content = new[] { new { type = "text", text = message } }, isError = !reply.Success };
     }
 
+    private static async Task<AgentReply> RunAsync(Func<AgentRequest, CancellationToken, Task<AgentReply>> handle,
+        AgentRequest[] steps, CancellationToken token)
+    {
+        var output = new StringBuilder();
+        for (var index = 0; index < steps.Length; index++)
+        {
+            var reply = await handle(steps[index], token).ConfigureAwait(false);
+            if (!reply.Success) return new(false, $"Step {index + 1} failed. {reply.Text}");
+            if (steps[index].Action is not ("read" or "outline_page") || output.Length > MaxReplyLength) continue;
+            if (output.Length != 0) output.Append('\n');
+            output.Append(reply.Text.AsSpan(0, Math.Min(reply.Text.Length, MaxReplyLength + 1 - output.Length)));
+        }
+        return new(true, output.Length == 0 ? $"Completed {steps.Length} steps." : output.ToString());
+    }
+
     private static async Task WriteAsync(Stream output, object response, CancellationToken token)
     {
         await output.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(response), token).ConfigureAwait(false);
@@ -451,7 +565,7 @@ public static class AgentControl
     private static object Error(JsonElement id, int code, string message) => new { jsonrpc = "2.0", id, error = new { code, message } };
     private static Request InvalidParams(JsonElement id) => new(id, Error: new(-32602, "Invalid params."));
 
-    private sealed record Tool(string Name, string Description, string? Argument = null, object? Schema = null);
+    private sealed record Tool(string Name, string Description, object? Schema = null);
     private sealed record RpcError(int Code, string Message);
     private sealed record Request(JsonElement Id, string? Client = null, object? Result = null,
         AgentRequest? Action = null, RpcError? Error = null, string? AskedFor = null);

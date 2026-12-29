@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
+using System.Windows.Automation;
 using Microsoft.Win32;
 
 namespace Search.Windows;
@@ -11,10 +13,13 @@ internal sealed partial class InspectorView
     private readonly TextBlock responseStatus = new() { Margin = new Thickness(5, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly TreeView responseTree = new() { Visibility = Visibility.Collapsed };
     private readonly Button responseMore = new();
+    private Button responsePretty = null!;
+    private DeveloperSourcesFormatting? formattedResponse;
     private DeveloperNetworkRequest? responseRequest;
     private DeveloperNetworkBody? responseBody;
     private int responseLimit = DeveloperNetworkBody.RenderLimit;
     private int responseRevision;
+    private int networkCopyRevision;
     private bool responsePending;
     private Button harButton = null!;
     private IReadOnlyList<DeveloperNetworkRequest>? importedRequests;
@@ -52,6 +57,10 @@ internal sealed partial class InspectorView
         };
         controls.Children.Add(responseSelector);
         controls.Children.Add(Design.Button("Copy", "Copy network data", OpenCopyMenu));
+        responsePretty = Design.Button("{ }", "Pretty-print response", () => _ = ToggleResponseFormatting());
+        AutomationProperties.SetAutomationId(responsePretty, "WebInspectorResponsePretty");
+        responsePretty.Visibility = Visibility.Collapsed;
+        controls.Children.Add(responsePretty);
         controls.Children.Add(responseMore);
         controls.Children.Add(responseSearch);
         var scroll = new ScrollViewer
@@ -121,6 +130,8 @@ internal sealed partial class InspectorView
     {
         responseRevision++;
         responseBody = null;
+        formattedResponse = null;
+        responsePretty.Visibility = Visibility.Collapsed;
         responseRequest = null;
         ResetMessages();
         ResetRequestPanels();
@@ -165,6 +176,76 @@ internal sealed partial class InspectorView
         _ => DeveloperBinaryMode.Utf8
     };
 
+    private static string? ResponseLanguage(DeveloperNetworkRequest request)
+    {
+        if (request.MimeType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true) return "json";
+        var type = DeveloperNetworkBody.ResourceType(request.MimeType);
+        if (type == "Document") return "html";
+        if (type == "Script") return "js";
+        if (type == "Stylesheet") return "css";
+        if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var address)) return null;
+        return Path.GetExtension(address.AbsolutePath).ToLowerInvariant() switch
+        {
+            ".js" or ".mjs" or ".cjs" => "js", ".css" => "css", ".json" => "json",
+            ".html" or ".htm" or ".svg" or ".xml" => "html", _ => null
+        };
+    }
+
+    private void UpdateResponseFormatButton()
+    {
+        var raw = formattedResponse == null;
+        responsePretty.Content = raw ? "{ }" : "Raw";
+        var label = raw ? "Pretty-print response" : "Show original response";
+        responsePretty.ToolTip = label;
+        AutomationProperties.SetName(responsePretty, label);
+        responsePretty.IsEnabled = true;
+        responsePretty.Visibility = Visibility.Visible;
+    }
+
+    private async Task ToggleResponseFormatting()
+    {
+        if (dead || !responsePretty.IsEnabled || responseSelector.SelectedItem is not "Response" ||
+            responseRequest is not { } request || ResponseLanguage(request) is not { } language) return;
+        var revision = ++responseRevision;
+        var original = formattedResponse;
+        var start = networkDetails.SelectionStart;
+        var end = start + networkDetails.SelectionLength;
+        responsePretty.IsEnabled = false;
+        try
+        {
+            if (original == null)
+            {
+                var text = networkDetails.Text;
+                var formatted = await Task.Run(() => new DeveloperSourcesFormatting(text, language));
+                if (dead || revision != responseRevision) return;
+                formattedResponse = formatted;
+                networkDetails.Text = formatted.Text;
+                // Map the last selected character, not the following space
+                // that the formatter may have removed or inserted.
+                end = end > start ? formatted.ToFormatted(end - 1) + 1 : formatted.ToFormatted(start);
+                start = formatted.ToFormatted(start);
+            }
+            else
+            {
+                formattedResponse = null;
+                networkDetails.Text = original.Original;
+                end = end > start ? original.ToOriginal(end - 1) + 1 : original.ToOriginal(start);
+                start = original.ToOriginal(start);
+            }
+            networkDetails.Select(start, Math.Max(0, end - start));
+            var line = networkDetails.GetLineIndexFromCharacterIndex(start);
+            if (line >= 0) networkDetails.ScrollToLine(line);
+        }
+        catch (InvalidOperationException)
+        {
+            if (!dead && revision == responseRevision) responseStatus.Text = "Response exceeds the formatting limit.";
+        }
+        finally
+        {
+            if (!dead && revision == responseRevision) UpdateResponseFormatButton();
+        }
+    }
+
     private async Task RenderResponse()
     {
         if (responseRequest is not { } request) return;
@@ -174,13 +255,8 @@ internal sealed partial class InspectorView
             (request.ImportedBody != null || CurrentDocument(document));
         try
         {
-            var body = responseBody ?? request.ImportedBody;
-            if (body == null && request.ResponseId is string requestId && inspectedCore is { } core)
-            {
-                var response = await InspectorProtocol.Call(core, "Network.getResponseBody", new { requestId });
-                if (!Current()) return;
-                body = new DeveloperNetworkBody(response.GetProperty("body").GetString()!, response.GetProperty("base64Encoded").GetBoolean());
-            }
+            var body = await ReadResponseBody(request);
+            if (!Current()) return;
             if (body == null) { networkDetails.Text = "Response body unavailable for this request."; return; }
             if (responseSelector.SelectedItem is "Media preview")
             {
@@ -231,6 +307,8 @@ internal sealed partial class InspectorView
             {
                 networkDetails.Text = display.text;
                 networkDetails.ScrollToHome();
+                if (format == 1 && body.Length is > 0 and <= SourceTextLimit && ResponseLanguage(request) != null)
+                    UpdateResponseFormatButton();
                 responseSearch.Visibility = Visibility.Visible;
                 responseStatus.Text = body.Length > limit ? $"{limit:N0} of {body.Length:N0} bytes" :
                     format is 2 or 3 && display.json == null ? "Showing original" : $"{body.Length:N0} bytes";
@@ -243,12 +321,36 @@ internal sealed partial class InspectorView
         }
     }
 
+    private async Task<DeveloperNetworkBody?> ReadResponseBody(DeveloperNetworkRequest request)
+    {
+        if (responseRequest == request && responseBody != null) return responseBody;
+        if (request.ImportedBody != null) return request.ImportedBody;
+        if (request.ResponseId is not string requestId || inspectedCore is not { } core) return null;
+        var response = await InspectorProtocol.Call(core, "Network.getResponseBody", new { requestId });
+        return new DeveloperNetworkBody(response.GetProperty("body").GetString()!, response.GetProperty("base64Encoded").GetBoolean());
+    }
+
     private TreeViewItem JsonItem(DeveloperJsonRow row, TextBlock? copyStatus = null)
     {
         var item = new TreeViewItem { Header = row.Label, Tag = row };
         if (row.Expandable)
         {
             item.Items.Add("…");
+            item.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                for (var hit = e.OriginalSource as Visual; hit != null; hit = VisualTreeHelper.GetParent(hit) as Visual)
+                {
+                    if (hit is System.Windows.Controls.Primitives.ButtonBase) return;
+                    if (hit is not TreeViewItem target) continue;
+                    if (target != item) return;
+                    e.Handled = true;
+                    item.IsSelected = true;
+                    item.Focus();
+                    if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) Expand(item, !item.IsExpanded, includeRoot: true);
+                    else item.IsExpanded = !item.IsExpanded;
+                    break;
+                }
+            };
             item.Expanded += (_, args) =>
             {
                 if (args.OriginalSource != item || item.Items.Count != 1 || item.Items[0] is not string) return;
@@ -268,7 +370,14 @@ internal sealed partial class InspectorView
                         return;
                     }
                     var more = new Button { Content = "Show more properties" };
-                    more.Click += (_, _) => { item.Items.Remove(more); AppendPage(); };
+                    more.Click += (_, e) =>
+                    {
+                        e.Handled = true;
+                        if (!more.IsEnabled || item.Items[^1] != more) return;
+                        more.IsEnabled = false;
+                        item.Items.Remove(more);
+                        AppendPage();
+                    };
                     item.Items.Add(more);
                 }
             };
@@ -290,14 +399,14 @@ internal sealed partial class InspectorView
         item.ContextMenu = menu;
         return item;
 
-        static void Expand(TreeViewItem root, bool open)
+        static void Expand(TreeViewItem root, bool open, bool includeRoot = false)
         {
             var stack = new Stack<TreeViewItem>();
             stack.Push(root);
             var remaining = 10_000;
             while (remaining > 0 && stack.TryPop(out var current))
             {
-                if (current != root || open) current.IsExpanded = open;
+                if (current != root || open || includeRoot) current.IsExpanded = open;
                 remaining -= Math.Max(1, current.Items.Count);
                 foreach (var child in current.Items.OfType<TreeViewItem>())
                     if (child.HasItems) stack.Push(child);
@@ -305,16 +414,28 @@ internal sealed partial class InspectorView
         }
     }
 
-    private static void MenuAction(ContextMenu menu, string title, Action run)
+    private static void MenuAction(ItemsControl menu, string title, Action run)
     {
         var entry = new MenuItem { Header = title };
         entry.Click += (_, _) => run();
         menu.Items.Add(entry);
     }
 
+#if SEARCH_SMOKE_TESTS
+    internal Action<string>? NetworkCopySink { get; set; }
+#endif
+
     private void CopyNetwork(Func<string> format, TextBlock? copyStatus = null)
     {
-        try { Clipboard.SetText(format()); }
+        networkCopyRevision++;
+        try
+        {
+            var text = format();
+#if SEARCH_SMOKE_TESTS
+            if (NetworkCopySink != null) { NetworkCopySink(text); return; }
+#endif
+            Clipboard.SetText(text);
+        }
         catch (Exception error) when (error is COMException or InvalidDataException or ArgumentException)
         { (copyStatus ?? responseStatus).Text = "Could not copy."; }
     }
@@ -322,24 +443,29 @@ internal sealed partial class InspectorView
     internal async Task<DeveloperNetworkRequest?> SelectedRequestForCopy()
     {
         if (networkList.SelectedItem is not NetworkRow { Group: null } selected) return null;
-        var request = selected.Request;
+        return await RequestForCopy(selected.Request);
+    }
+
+    private async Task<DeveloperNetworkRequest?> RequestForCopy(DeveloperNetworkRequest request, bool listed = false)
+    {
         if (request.ImportedFields.Count > 0 && request.ImportedPostData == null) return null;
         if (!request.HasPostData || request.ImportedPostData != null) return request;
         // The protocol omits files from multipart uploads. Don't generate a
         // replay command with a partial upload or a different redirect's body.
         if (request.Multipart) return null;
-        return await ReadNetworkPostData(request) is string body ? request.ForCopy(body) : null;
+        return await ReadNetworkPostData(request, listed) is string body ? request.ForCopy(body) : null;
     }
 
-    private async Task<string?> ReadNetworkPostData(DeveloperNetworkRequest request)
+    private async Task<string?> ReadNetworkPostData(DeveloperNetworkRequest request, bool listed = false)
     {
         if (request.ResponseId is not string requestId || inspectedCore is not { } core) return null;
         var document = Target.InspectorDocument;
         try
         {
             var result = await InspectorProtocol.Call(core, "Network.getRequestPostData", new { requestId });
-            return !dead && CurrentDocument(document) && networkList.SelectedItem is NetworkRow row &&
-                row.Request == request && result.GetProperty("postData").GetString() is string body
+            return !dead && CurrentDocument(document) && request.ResponseId == requestId &&
+                (listed || networkList.SelectedItem is NetworkRow row && row.Request == request) &&
+                result.GetProperty("postData").GetString() is string body
                 ? body : null;
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error)) { return null; }
@@ -347,32 +473,85 @@ internal sealed partial class InspectorView
 
     private void OpenCopyMenu()
     {
-        if (networkList.SelectedItem is not NetworkRow { Group: null } selected) return;
+        if (NetworkCopyMenu() is { } menu) menu.IsOpen = true;
+    }
+
+    internal ContextMenu? NetworkCopyMenu()
+    {
+        if (networkList.SelectedItem is not NetworkRow { Group: null } selected) return null;
         var request = selected.Request;
+        var document = Target.InspectorDocument;
+        var recording = importedRequests;
+        var listed = ListedRequests(NetworkRequests).ToArray();
+        bool Current() => !dead && recording == importedRequests && (recording != null || CurrentDocument(document)) &&
+            networkList.SelectedItem is NetworkRow { Group: null } current && current.Request == request;
         var menu = new ContextMenu { PlacementTarget = responseSelector };
-        void Add(string name, Func<string> value) => MenuAction(menu, name, () => CopyNetwork(value));
+        void Add(string name, Func<string> value) => MenuAction(menu, name, () => { if (Current()) CopyNetwork(value); });
         Add("Copy URL", () => request.Url);
         Add("Copy request headers", () => DeveloperRequestCopy.Headers(request, false));
         Add("Copy response headers", () => DeveloperRequestCopy.Headers(request, true));
+        if (request.ImportedBody != null || request.ResponseId != null)
+            MenuAction(menu, "Copy response", async () =>
+            {
+                if (!Current()) return;
+                var revision = ++networkCopyRevision;
+                try
+                {
+                    var body = await ReadResponseBody(request);
+                    if (body != null && Current() && revision == networkCopyRevision)
+                    {
+                        CopyNetwork(body.CopyResponse);
+                        return;
+                    }
+                }
+                catch (Exception error) when (InspectorProtocol.Unavailable(error) || error is FormatException) { }
+                if (Current() && revision == networkCopyRevision) responseStatus.Text = "Response body unavailable.";
+            });
         if (request.CallStack.Count != 0)
             Add("Copy stack trace", () => string.Join(Environment.NewLine, request.CallStack.Select(frame => frame.Text)));
-        void Command(string name, Func<DeveloperNetworkRequest, string> format) => MenuAction(menu, name, async () =>
+        void Command(string name, Func<DeveloperNetworkRequest, string> format, string? separator = null) => MenuAction(menu, name, async () =>
         {
-            if (networkList.SelectedItem is not NetworkRow current || current.Request != request) return;
-            if (await SelectedRequestForCopy() is { } copy) CopyNetwork(() => format(copy));
-            else if (!dead) responseStatus.Text = "Complete request body unavailable.";
+            if (!Current()) return;
+            var revision = ++networkCopyRevision;
+            var text = new StringBuilder();
+            foreach (var row in separator == null ? new[] { request } : listed)
+            {
+                if (separator != null && row.Url.StartsWith("blob:", StringComparison.OrdinalIgnoreCase)) continue;
+                var copy = await RequestForCopy(row, listed: separator != null);
+                if (!Current() || revision != networkCopyRevision) return;
+                if (copy == null) { responseStatus.Text = "Complete request body unavailable."; return; }
+                if (text.Length != 0) text.Append(separator);
+                text.Append(format(copy));
+                if (text.Length > 16 * DeveloperNetworkBody.RenderLimit)
+                {
+                    responseStatus.Text = "Requests are too large to copy.";
+                    return;
+                }
+            }
+            if (text.Length > 0) CopyNetwork(text.ToString);
+            else responseStatus.Text = "No requests can be copied.";
         });
         Command("Copy as cURL (bash)", DeveloperRequestCopy.Curl);
         Command("Copy as PowerShell", DeveloperRequestCopy.PowerShell);
         Command("Copy as fetch", row => DeveloperRequestCopy.Fetch(row));
         Command("Copy as fetch (Node.js)", row => DeveloperRequestCopy.Fetch(row, true));
-        if (responseBody is { } body)
+        if (responseRequest == request && responseBody is { } body)
         {
             Add("Copy as Base64", () => body.Format(DeveloperBinaryMode.Base64));
             Add("Copy as Hex", () => body.Format(DeveloperBinaryMode.Hex));
             Add("Copy as UTF-8", () => body.Format(DeveloperBinaryMode.Utf8));
         }
-        menu.IsOpen = true;
+        menu.Items.Add(new Separator());
+        var prefix = !string.IsNullOrWhiteSpace(networkQuery.Text) || networkOverview.Selection != null
+            ? "Copy all listed " : "Copy all ";
+        Add(prefix + "URLs", () => string.Join("\n", listed.Select(row => row.Url)));
+        Command(prefix + "as cURL (bash)", DeveloperRequestCopy.Curl, " ;\n");
+        Command(prefix + "as PowerShell", DeveloperRequestCopy.PowerShell, ";\r\n");
+        Command(prefix + "as fetch", row => DeveloperRequestCopy.Fetch(row), "\n");
+        Command(prefix + "as fetch (Node.js)", row => DeveloperRequestCopy.Fetch(row, true), "\n");
+        Add(prefix + "as HAR (sanitized)", () => Encoding.UTF8.GetString(DeveloperHar.Export(listed)));
+        Add(prefix + "as HAR (with sensitive data)", () => Encoding.UTF8.GetString(DeveloperHar.Export(listed, sensitive: true)));
+        return menu;
     }
 
     private void OpenHarMenu()

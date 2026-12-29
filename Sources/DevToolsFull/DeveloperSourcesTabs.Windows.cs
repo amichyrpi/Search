@@ -294,13 +294,26 @@ internal sealed partial class InspectorView
         else
         {
             var location = DeveloperSourcesQuickOpen.Location(query.Trim());
-            rows = AllSources.Select(file => (choice: new SourceChoice(SourceName(file.Url) + "   " + file.Url,
-                    file, location.Line, location.Column), score: DeveloperSourcesQuickOpen.Score(location.Name, SourceName(file.Url)) ??
-                    DeveloperSourcesQuickOpen.Score(location.Name, file.Url) / 2))
-                .Concat(snippets.Items.Select(item => (choice: new SourceChoice(item.Name, Run: () => EditSnippet(item), Category: "Snippets"),
-                    score: DeveloperSourcesQuickOpen.Score(location.Name, item.Name))))
-                .Where(item => item.score != null).OrderByDescending(item => item.score)
-                .Select(item => item.choice);
+            // An empty query has no ranking. Let Take stop after one page
+            // instead of parsing and sorting every URL in a large map.
+            var matches = FileChoices();
+            if (location.Name.Length != 0) matches = matches.OrderByDescending(item => item.Score);
+            rows = matches.Select(item => item.Choice);
+
+            IEnumerable<(SourceChoice Choice, int Score)> FileChoices()
+            {
+                foreach (var file in AllSources)
+                {
+                    var name = SourceName(file.Url);
+                    var score = DeveloperSourcesQuickOpen.Score(location.Name, name) ??
+                        DeveloperSourcesQuickOpen.Score(location.Name, file.Url) / 2;
+                    if (score is int rank)
+                        yield return (new SourceChoice(name + "   " + file.Url, file, location.Line, location.Column), rank);
+                }
+                foreach (var snippet in snippets.Items)
+                    if (DeveloperSourcesQuickOpen.Score(location.Name, snippet.Name) is int rank)
+                        yield return (new SourceChoice(snippet.Name, Run: () => EditSnippet(snippet), Category: "Snippets"), rank);
+            }
         }
         quickList.ItemsSource = rows.Take(500).DefaultIfEmpty(new SourceChoice("No results found")).ToArray();
         quickList.SelectedIndex = 0;

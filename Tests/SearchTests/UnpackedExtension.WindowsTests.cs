@@ -78,14 +78,28 @@ internal static partial class SmokeTest
             listener.Start();
             var serving = Serve(listener, timeout.Token, addressHistoryAndCard: true);
             var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+            var oldPicker = app.Fetches.ChooseForTest;
             try
             {
                 foreach (var (route, name, expected) in new[] {
+                    ("/refused.html", "refused.html", "refused.html"),
                     ("/typed-redirect", "Invoices/march.html", "Invoices/march.html"),
                     ("/direct", "report.html", "report.html"), ("/ordinary.html", "", "ordinary.html") })
                 {
                     var request = name == "" ? JsonSerializer.Serialize(new { url = origin + route, saveAs = false }) :
                         JsonSerializer.Serialize(new { url = origin + route, filename = name, saveAs = false });
+                    var path = Path.Combine(destination, expected.Replace('/', Path.DirectorySeparatorChar));
+                    var prompted = false;
+                    app.Fetches.ChooseForTest = dialog =>
+                    {
+                        Check(!prompted && dialog.FileName == Path.GetFileName(path) &&
+                            dialog.Title.Contains("Download witness") && dialog.Title.Contains(expected),
+                            "The chooser names the extension and the proposed file and subfolder.");
+                        prompted = true;
+                        if (route == "/refused.html") return null;
+                        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                        return path;
+                    };
                     await core.ExecuteScriptAsync($$"""
                         window.result = '';
                         chrome.downloads.download({{request}}, id => {
@@ -100,21 +114,27 @@ internal static partial class SmokeTest
                           }
                         });
                         """).WaitAsync(timeout.Token);
-                    var path = Path.Combine(destination, expected.Replace('/', Path.DirectorySeparatorChar));
                     var result = "";
                     for (var i = 0; i < 90 && result == ""; i++)
                     {
                         await Task.Delay(30, timeout.Token);
                         result = JsonSerializer.Deserialize<string>(await core.ExecuteScriptAsync("window.result")) ?? "";
                     }
+                    if (route == "/refused.html")
+                    {
+                        Check(prompted && result == "USER_CANCELED" && !File.Exists(path),
+                            $"Declining an extension download must leave no file. Got {result}.");
+                        continue;
+                    }
                     var final = route == "/typed-redirect" ? "/typed-final" : route;
-                    Check(result.StartsWith("done:") && result.EndsWith(final) &&
+                    Check(prompted && result.StartsWith("done:") && result.EndsWith(final) &&
                         File.Exists(path) && File.ReadAllText(path).Contains("Local test page"),
-                        $"Expected extension download {expected}, got {result} and {string.Join(", ", Directory.GetFiles(destination, "*", SearchOption.AllDirectories))}.");
+                        $"Expected extension download {expected}, got {result} (prompted={prompted}) and {string.Join(", ", Directory.GetFiles(destination, "*", SearchOption.AllDirectories))}.");
                 }
             }
             finally
             {
+                app.Fetches.ChooseForTest = oldPicker;
                 timeout.Cancel();
                 try { await serving; }
                 catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }

@@ -7,6 +7,28 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowPos")]
+    private static extern bool PlaceDragWindow(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
+
+    // Keep the user's cursor untouched. Route OLE events to the real destination
+    // HWND using the same physical screen coordinates reported by Windows.
+    private static async Task MoveDragTarget(BrowserWindow window, Forms.Screen screen, CancellationToken token)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        var area = screen.WorkingArea;
+        const uint noSizeZOrderOrActivation = 0x0001 | 0x0004 | 0x0010;
+        Check(PlaceDragWindow(hwnd, 0, area.Left + 12, area.Top + 12, 0, 0, noSizeZOrderOrActivation),
+            "The drag target can be placed on the chosen monitor.");
+        await Idle(window, token);
+        Check(Forms.Screen.FromHandle(hwnd).DeviceName == screen.DeviceName, "The target is on the chosen monitor.");
+    }
+
+    private static IEnumerable<Forms.Screen> OtherDisplays(BrowserWindow window)
+    {
+        var home = Forms.Screen.FromHandle(new WindowInteropHelper(window).Handle);
+        return Forms.Screen.AllScreens.Where(screen => screen.DeviceName != home.DeviceName);
+    }
+
     // The dedicated drag desktop retains the attached displays. WPF receives
     // screen coordinates from this OLE route without moving the system cursor.
     private static async Task ExerciseTabMonitor(App app, string origin, Func<Workspace, BrowserWindow> present,
@@ -133,5 +155,23 @@ internal static partial class SmokeTest
             new Pixels(-738, 431, 225, 38), "The scaled drag chip keeps its title under the pointer.");
         Check(BrowserWindow.TabDropBounds(below, new(1919, 2159), chip, new DpiScale(2, 2), hold) ==
             new Pixels(1560, 2100, 360, 60), "The chip stays wholly on the destination display at its outer corner.");
+
+        // A routed drag reports physical desktop coordinates throughout the
+        // crossing. Recompute the frame at the destination DPI without scaling
+        // the cursor or the display's (possibly negative) desktop origin.
+        var left = new Pixels(-2560, -180, 2560, 1440);
+        var cursor = new ScreenPoint(-1, 1250);
+        var lowDpi = BrowserWindow.TabDropBounds(left, cursor, window, new DpiScale(1, 1), grip, right: true);
+        var highDpi = BrowserWindow.TabDropBounds(left, cursor, window, new DpiScale(1.75, 1.75), grip, right: true);
+        Check(lowDpi.Bottom == left.Bottom && highDpi.Bottom == left.Bottom,
+            $"A pointer held at the lower edge stays there as the destination scale changes ({lowDpi} to {highDpi}).");
+        Check(lowDpi.Contains(cursor) && highDpi.Contains(cursor),
+            "Both monitor-scale frames keep the unscaled physical pointer inside the window.");
+
+        var tall = new Pixels(-1080, -1920, 1080, 1920);
+        var tallDrop = new ScreenPoint(-1079, -1);
+        var tallFrame = BrowserWindow.TabDropBounds(tall, tallDrop, window, new DpiScale(1.5, 1.5), grip);
+        Check(tallFrame.Left == tall.Left && tallFrame.Bottom == tall.Bottom && tallFrame.Contains(tallDrop),
+            $"A portrait monitor with negative origin clamps the scaled window while retaining the drop point ({tallFrame}).");
     }
 }

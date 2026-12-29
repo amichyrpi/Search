@@ -4,6 +4,65 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseBookmarkRedirect(App app, string origin, CancellationToken token)
+    {
+        var p = app.Prefs;
+        var before = (p.Layout, p.Sidebar, p.ShowBookmarksBar, p.BookmarksInSidebar,
+            p.BookmarksNewTabOnly, p.HideSidebarUntilHover, p.SidebarBookmarksReuseTab);
+        p.Layout = TabLayout.Sidebar;
+        p.Sidebar = SidebarState.Full;
+        p.ShowBookmarksBar = p.BookmarksInSidebar = p.SidebarBookmarksReuseTab = true;
+        p.BookmarksNewTabOnly = p.HideSidebarUntilHover = false;
+        var tab = new Tab { Url = origin + "/bookmark-start" };
+        var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N"), Tabs = [tab], ActiveId = tab.Id };
+        app.Library(space.Profile).AddBookmark("Redirect fixture", tab.Url);
+        var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
+        try
+        {
+            PresentTwinWindow(window);
+            await WaitFor(window.GetPage(tab), "/bookmark-end", token);
+            Check(tab.BookmarkRedirectKey != null, "A successful redirect records the bookmark alias.");
+            window.OpenTab();
+            await Idle(window, token);
+            var reason = await window.PutToSleep(tab, manual: true);
+            Check(reason == null, $"The redirected page sleeps before the bookmark is used ({reason}).");
+            await PickExisting();
+            window.OpenTab();
+            var json = System.Text.Json.JsonSerializer.Serialize(window.Capture());
+            Check(!json.Contains("/bookmark-start"), "Restoring a redirect does not require saving its original URL.");
+            var session = System.Text.Json.JsonSerializer.Deserialize<WindowSession>(json)!;
+            session.WindowId = Guid.NewGuid();
+            var restored = app.OpenWindow(session, show: false);
+            window.CloseRequested();
+            window = restored;
+            PresentTwinWindow(window);
+            await PickExisting();
+            var page = window.GetPage(window.Active!);
+            await WaitFor(page, "/bookmark-end", token);
+            page.Navigate(new Uri(origin + "/bookmark-other"));
+            await WaitFor(page, "/bookmark-other", token);
+            Check(window.Active!.BookmarkRedirectKey == null, "Navigation away drops the alias.");
+
+            async Task PickExisting()
+            {
+                await Idle(window, token);
+                var count = window.CurrentTabs.Count();
+                var button = VisualChildren(window).OfType<Button>().Single(item =>
+                    item.IsVisible && AutomationProperties.GetName(item) == "Redirect fixture");
+                PlainInput(() => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+                await Idle(window, token);
+                Check(window.Active?.Id == tab.Id && window.CurrentTabs.Count() == count,
+                    "The sidebar selects the redirected tab instead of creating a duplicate.");
+            }
+        }
+        finally
+        {
+            window.CloseRequested();
+            (p.Layout, p.Sidebar, p.ShowBookmarksBar, p.BookmarksInSidebar,
+                p.BookmarksNewTabOnly, p.HideSidebarUntilHover, p.SidebarBookmarksReuseTab) = before;
+        }
+    }
+
     private static async Task ExerciseSideBookmarks(App app, CancellationToken token)
     {
         Check(app.IsTest, "Sidebar bookmark layout uses an isolated profile.");
@@ -176,6 +235,14 @@ internal static partial class SmokeTest
             Click(Mark("Site 0"));
             await Layout();
             Check(window.Active == existing, "Clicking again keeps the existing tab selected.");
+            var beforeDisabledReuse = window.CurrentTabs.Count();
+            prefs.SidebarBookmarksReuseTab = false;
+            await Layout(refresh: true);
+            Click(Mark("Site 0"));
+            await Layout();
+            Check(window.CurrentTabs.Count() == beforeDisabledReuse + 1 && window.Active != existing,
+                "Turning off sidebar bookmark reuse opens a new tab even when the bookmark is already open.");
+            prefs.SidebarBookmarksReuseTab = true;
             prefs.NewTabPosition = NewTabPlacement.End;
             prefs.NewTabRowOnTop = true;
             var newTab = window.OpenTab(foreground: false);

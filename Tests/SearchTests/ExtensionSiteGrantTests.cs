@@ -11,7 +11,7 @@ public sealed class ExtensionSiteGrantTests
         var access = ExtensionSiteAccessTests.Parse("""
             {"host_permissions":["http://127.0.0.1/one/*"],
              "optional_host_permissions":["http://localhost/*"],
-             "permissions":["activeTab"],
+             "permissions":["activeTab","storage"],
              "content_scripts":[{"matches":["http://127.0.0.1/one/*"],
                                  "exclude_matches":["http://127.0.0.1/one/excluded/*"]}]}
             """);
@@ -22,6 +22,9 @@ public sealed class ExtensionSiteGrantTests
         Assert.Equal(ExtensionSiteRequests.RequiredHost, access.RequestsFor(new Uri("http://127.0.0.1/two/page")));
         Assert.Equal(ExtensionSiteRequests.OptionalHost, access.RequestsFor(new Uri("http://localhost/two/page")));
         Assert.Equal(ExtensionSiteRequests.None, access.RequestsFor(new Uri("https://127.0.0.1/one/page")));
+        Assert.DoesNotContain("activeTab", access.RequiredHosts);
+        Assert.DoesNotContain("storage", access.RequiredHosts);
+        Assert.Equal(["activeTab", "storage"], access.RequiredApis);
     }
 
     [Fact]

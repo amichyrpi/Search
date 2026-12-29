@@ -218,6 +218,18 @@ internal sealed class Fetches(App app) : IDisposable
         return picker.ShowDialog(owner) == true ? picker.FileName : null;
     }
 
+    internal string? PickExtensionFile(BrowserWindow owner, string extension, Uri from, string suggested, string defaultFolder)
+    {
+        // Show the requested subfolder without creating anything until the
+        // user chooses a destination. The picker always starts in this space.
+        var leaf = Loot.FileName(suggested);
+        var relative = Path.GetRelativePath(defaultFolder, suggested);
+        var hint = string.Join("/", Loot.DownloadFolders(relative).Append(leaf));
+        var path = Pick(owner, leaf, FolderFor(owner),
+            $"Save {hint} from {from.IdnHost} requested by {extension}");
+        return path == null || ReservedPath(path) ? null : path;
+    }
+
     private void SelectDestination(BrowserWindow owner, TabPage source, Guid space,
         CoreWebView2DownloadStartingEventArgs args, DownloadRequest? request, string? repeatAddress, bool mayResume,
         DownloadPermission permission)

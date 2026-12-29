@@ -33,6 +33,7 @@ internal static partial class SmokeTest
         {
             manifest_version = 3, name = "Native access fixture", version = "1",
             action = new { default_popup = "popup.html" },
+            content_security_policy = new { extension_pages = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
             commands = new { fixture = new { description = "Synthetic command", suggested_key = new { @default = "Ctrl+Shift+Y" } } },
             permissions = new[] { "scripting", "tabs", "offscreen", "idle", "tabGroups", "identity",
                 "declarativeNetRequestWithHostAccess", "webRequest", "webRequestAuthProvider" },
@@ -49,7 +50,15 @@ internal static partial class SmokeTest
                 js = new[] { "mark.js" }, run_at = "document_end"
             } }
         }));
-        File.WriteAllText(Path.Combine(folder, "popup.html"), "<!doctype html><title>Native access</title>");
+        File.WriteAllText(Path.Combine(folder, "popup.html"), """
+            <!doctype html><title>Native access</title><script src="module-check.js"></script>
+            """);
+        // Run under the installed page's own CSP, without a debugger evaluation.
+        File.WriteAllText(Path.Combine(folder, "module-check.js"), """
+            const bytes = new Uint8Array([0,97,115,109,1,0,0,0]);
+            const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+            document.documentElement.dataset.moduleReady = String(instance instanceof WebAssembly.Instance);
+            """);
         File.WriteAllText(Path.Combine(folder, "dynamic-a.js"), "document.documentElement.dataset.dynamicA = 'yes';");
         File.WriteAllText(Path.Combine(folder, "dynamic-b.js"), "document.documentElement.dataset.dynamicB = 'yes';");
         WriteExtensionNetworkCases(folder, origin);
@@ -211,6 +220,9 @@ internal static partial class SmokeTest
                 await Task.Delay(25, token);
             }
             var native = await Run(ExtensionApiCases(origin, route));
+            Check(await core.ExecuteScriptAsync("document.documentElement.dataset.moduleReady === 'true'").WaitAsync(token) == "true" &&
+                !review.Contains("WebAssembly") && !manifest.CompatibilityNotices().Any(line => line.Contains("WebAssembly")),
+                "The installed MV3 page can use WebAssembly when its own CSP permits it, as the Windows review indicates.");
             var runs = await target.Execute("document.documentElement.dataset.runs");
             var report = JsonSerializer.Serialize(new { webMark, fileMark, script, extensionDecision, initial, denied, reset, http, native, runs, pageCases });
             File.WriteAllText(Path.Combine(app.DataPath, "extension-access.json"), report);
@@ -254,6 +266,22 @@ internal static partial class SmokeTest
                 network.GetProperty("group").GetString() == "redirected" && network.GetProperty("exposed").GetString() == "exposed",
                 "The page sees only public scripts, and native header and redirect rules apply. " + report);
             window.RunShortcut(Key.Escape, ModifierKeys.None);
+            window.Select(target.Tab, focus: false);
+            await Idle(window, token);
+            var originalTabs = window.TwinSpace.Tabs.ToArray();
+            foreach (var address in new[] { "chrome://extensions", "search://settings/extensions" })
+            {
+                var destination = JsonSerializer.Serialize(address);
+                await target.Execute($$"""
+                    window.settingsProbe = true;
+                    try { window.open({{destination}}); } catch {}
+                    try { location.assign({{destination}}); } catch {}
+                    """);
+                await Task.Delay(350, token);
+                Check(window.Active == target.Tab && window.TwinSpace.Tabs.SequenceEqual(originalTabs) &&
+                    target.Core?.Source == origin + route && await target.Execute("window.settingsProbe === true") == "true",
+                    $"A website cannot navigate itself or open a settings tab using {address}.");
+            }
         }
         finally
         {

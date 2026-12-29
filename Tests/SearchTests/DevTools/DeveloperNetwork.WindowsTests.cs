@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 
 namespace Search.Windows;
@@ -24,6 +25,7 @@ internal static partial class SmokeTest
         var server = ServeDeveloperNetwork(listener, releaseSlow.Task, token);
         var prefs = app.Prefs;
         var saved = (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.PrivateTabsInSeparateWindow);
+        var savedNetwork = (prefs.InspectorThrottleProfiles, prefs.InspectorNetworkColumns, prefs.DeveloperToolsLite);
         prefs.EnableDeveloperTools = prefs.Welcomed = true;
         prefs.PrivateTabsInSeparateWindow = false;
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
@@ -37,6 +39,17 @@ internal static partial class SmokeTest
             var page = window.GetPage(regular);
             await WaitFor(page, "/developer-start", token);
             var inspector = Dock(page, InspectorTool.Network);
+            // Let the new dock attach before opening Settings. Its first
+            // visibility change selects Shortcuts and can replace Preferences.
+            await Idle(window, token);
+            string? copied = null;
+            inspector.NetworkCopySink = value => copied = value;
+            void CopyItem(ContextMenu menu, string title)
+            {
+                copied = null;
+                var action = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, title));
+                action.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, action));
+            }
             var list = Element<ListView>(inspector, "WebInspectorNetworkRequests");
             var query = Element<TextBox>(inspector, "WebInspectorNetworkFilter");
             var details = Element<TextBox>(inspector, "WebInspectorNetworkDetails");
@@ -89,6 +102,20 @@ internal static partial class SmokeTest
             find.Text = "fixture";
             KeyDown(find, Key.Enter);
             Check(details.SelectedText == "fixture", "Enter in the response search selects the match.");
+            await page.Execute("fetch('/developer-code.js').then(r=>r.text()); void 0");
+            query.Text = "developer-code.js -is:running";
+            await Until(() => list.Items.Count == 1, "The script response did not complete.");
+            list.SelectedIndex = 0;
+            var pretty = Element<Button>(inspector, "WebInspectorResponsePretty");
+            await Until(() => pretty.IsVisible && details.Text.StartsWith("function fixture()"),
+                "The script response does not offer pretty printing.");
+            var unformatted = details.Text;
+            details.Select(unformatted.IndexOf("return", StringComparison.Ordinal), 6);
+            pretty.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => pretty.IsEnabled && details.Text.Contains("\n    return") && details.SelectedText == "return",
+                "Pretty printing must format JavaScript and retain the selection.");
+            pretty.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(details.Text == unformatted && details.SelectedText == "return", "Raw restores the original response and selection.");
             await page.Execute("fetch('/developer-json').then(r=>r.json()); fetch('/developer-binary').then(r=>r.arrayBuffer()); void 0");
             query.Text = "developer-json -is:running";
             await Until(() => list.Items.Count == 1, "The JSON response did not complete.");
@@ -97,12 +124,38 @@ internal static partial class SmokeTest
             var tree = Element<TreeView>(inspector, "WebInspectorResponseJson");
             await Until(() => tree.Items.Count == 1 && ((TreeViewItem)tree.Items[0]).Items.Count == 2,
                 "The JSON preview did not open the root object.");
-            var largeObject = (TreeViewItem)((TreeViewItem)tree.Items[0]).Items[1];
+            var jsonRoot = (TreeViewItem)tree.Items[0];
+            var dataRow = (TreeViewItem)jsonRoot.Items[0];
+            CopyItem(dataRow.ContextMenu, "Copy object");
+            Check(copied == "[\n  true,\n  42,\n  \"one\\ntwo\"\n]", "A collapsed array copies its full pretty JSON.");
+            dataRow.IsExpanded = true;
+            var stringRow = (TreeViewItem)dataRow.Items[2];
+            CopyItem(stringRow.ContextMenu, "Copy value");
+            Check(copied == "one\ntwo", "A JSON string copies its original line break.");
+            CopyItem(stringRow.ContextMenu, "Copy property path");
+            Check(copied == "data[2]", "A JSON child has its own property path.");
+            var largeObject = (TreeViewItem)jsonRoot.Items[1];
             largeObject.IsExpanded = true;
             Check(largeObject.Items.Count == 201 && largeObject.Items[^1] is Button, "Large JSON objects are expanded a page at a time.");
-            ((Button)largeObject.Items[^1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(largeObject.Items.Count == 205 && largeObject.Items[^1] is TreeViewItem,
-                "The second page contains the remaining JSON properties.");
+            var pager = (Button)largeObject.Items[^1];
+            pager.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            pager.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            largeObject.IsExpanded = false;
+            largeObject.IsExpanded = true;
+            Check(largeObject.Items.Count == 400 && largeObject.Items.OfType<TreeViewItem>()
+                .Select(child => ((DeveloperJsonRow)child.Tag).Name).SequenceEqual(Enumerable.Range(0, 400).Select(i => "key" + i)),
+                "A full final page has no stale pager, repeated key or skipped property after reopening.");
+            CopyItem(((TreeViewItem)largeObject.Items[200]).ContextMenu, "Copy property path");
+            Check(copied == "values.key200", "The first property of the second page keeps its complete path.");
+            var copyMenu = inspector.NetworkCopyMenu()!;
+            CopyItem(copyMenu, "Copy response");
+            Check(copied?.Contains("\"key399\":399") == true && !copied.Contains('\n'),
+                "Copy response uses the whole original response, independent of the tree and displayed pages.");
+            CopyItem(copyMenu, "Copy all listed URLs");
+            Check(copied?.EndsWith("/developer-json") == true && !copied.Contains('\n'), "Copy respects the active filter.");
+            CopyItem(copyMenu, "Copy all listed as HAR (sanitized)");
+            Check(copied != null && DeveloperHar.Import(Encoding.UTF8.GetBytes(copied)).Count == 1,
+                "Copy as HAR exports only filtered requests.");
             mode.SelectedItem = "Pretty JSON";
             await Until(() => details.Text.Contains("  \"data\": ["), "The JSON response did not pretty-print.");
             query.Text = "developer-binary -is:running";
@@ -115,6 +168,18 @@ internal static partial class SmokeTest
             mode.SelectedItem = "UTF-8";
             await Until(() => details.Text.EndsWith("\uFFFDA"), "The UTF-8 view did not replace malformed bytes.");
             mode.SelectedItem = "Details";
+
+            CopyItem(inspector.NetworkCopyMenu()!, "Copy response");
+            await Until(() => copied == "AP9B", "Copy response retrieves binary bytes as base64 from Details.");
+            query.Text = "/developer-(json|binary)$/ -is:running";
+            await Until(() => list.Items.Count == 2, "Two network requests should match the copy filter.");
+            list.SelectedIndex = 0;
+            foreach (var format in new[] { "cURL (bash)", "PowerShell", "fetch", "fetch (Node.js)" })
+            {
+                CopyItem(inspector.NetworkCopyMenu()!, "Copy all listed as " + format);
+                Check(copied?.Contains("/developer-json") == true && copied.Contains("/developer-binary") &&
+                    !copied.Contains("developer-code.js"), "Bulk " + format + " respects the active list.");
+            }
 
             await page.Execute("""
                 window.devSocket = new WebSocket("ws://" + location.host + "/developer-socket");
@@ -245,6 +310,8 @@ internal static partial class SmokeTest
             await Until(() => list.Items.Count == 1, "The upload did not complete.");
             list.SelectedIndex = 0;
             Check(await inspector.SelectedRequestForCopy() == null, "A partial multipart upload never becomes a copied command.");
+            CopyItem(inspector.NetworkCopyMenu()!, "Copy all listed as fetch");
+            Check(copied == null, "Bulk copies also refuse incomplete multipart uploads.");
             await Until(() => VisualChildren(inspector).OfType<TextBlock>().Any(label => label.Text.Contains("WebView2 omits uploaded")),
                 "The payload panel did not explain omitted upload data.");
             query.Text = "developer-request-json -is:running";
@@ -253,6 +320,9 @@ internal static partial class SmokeTest
             await Until(() => VisualChildren(inspector).OfType<TreeView>().Any(view =>
                 AutomationProperties.GetAutomationId(view) == "WebInspectorPayloadJson" && view.Items.Count == 1),
                 "The JSON request did not render as a tree.");
+            var payloadTree = Element<TreeView>(inspector, "WebInspectorPayloadJson");
+            CopyItem(((TreeViewItem)((TreeViewItem)payloadTree.Items[0]).Items[0]).ContextMenu, "Copy object");
+            Check(copied == "{\n  \"hello\": 1\n}", "Request JSON shares the response tree's copy actions.");
             Element<ComboBox>(inspector, "WebInspectorPayloadBodyFormat").SelectedItem = "Source";
             Check(PayloadText() == """{"data":{"hello":1}}""", "The JSON request source remains available.");
             mode.SelectedItem = "Details";
@@ -269,6 +339,19 @@ internal static partial class SmokeTest
             list.SelectedIndex = 0;
             Check(details.Text.Contains("net::ERR_EMPTY_RESPONSE"), "The failed row shows WebView2's network error.");
 
+            query.Focus();
+            query.Text = "has-request-header:x-request-fix";
+            var suggestions = Element<ListBox>(inspector, "NetworkFilterSuggestions");
+            Check(suggestions.IsVisible && Equals(suggestions.SelectedItem, "has-request-header:x-request-fixture"),
+                "The filter offers live header names from the current recording.");
+            KeyDown(query, Key.Tab);
+            Check(query.Text == "has-request-header:x-request-fixture" && !suggestions.IsVisible,
+                "Tab completes the filter word.");
+            query.Text += " -is:";
+            KeyDown(query, Key.Down);
+            Check(Equals(suggestions.SelectedItem, "-is:running") && inspector.TryInspectorKey(Key.Escape, ModifierKeys.None)
+                && !suggestions.IsVisible, "Keyboard selection and Escape operate on the suggestions first.");
+            list.Focus();
             query.Text = "has-request-header:x-request-fixture";
             Check(list.Items.Count == 3, "The header filter matches both redirect hops and the POST.");
             var invert = VisualChildren(inspector).OfType<CheckBox>().Single(box => AutomationProperties.GetName(box) == "Invert");
@@ -282,6 +365,11 @@ internal static partial class SmokeTest
             ToggleOption("Color-code resource types", false);
             Check(!overview.ColorByType, "Resource colors can be turned off.");
             ToggleOption("Color-code resource types", true);
+            ToggleOption("Big request rows", true);
+            Check(NetworkCell(list.Items[^1], "Name").EndsWith("\n" + new Uri(origin).Authority, StringComparison.Ordinal) &&
+                NetworkCell(list.Items[^1], "Time").Contains('\n') && prefs.InspectorNetworkColumns?.BigRows == true,
+                "Big request rows show the folder and time to first byte.");
+            ToggleOption("Big request rows", false);
             KeyDown(list, Key.End);
             await Until(() => list.SelectedIndex == 2 && details.Text.Contains("developer-post"),
                 "End selects the last matching request and updates its details.");
@@ -298,6 +386,64 @@ internal static partial class SmokeTest
             Check(NetworkCell(list.Items[0], "x-request-fixture") == "alpha", "The header column sorts and displays wire values.");
             header.RaiseEvent(new RoutedEventArgs(GridViewColumnHeader.ClickEvent));
             Check(NetworkCell(list.Items[^1], "x-request-fixture") == "alpha", "Clicking the header reverses its sort.");
+            var metadata = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Columns"));
+            foreach (var label in new[] { "Path", "Domain", "Connection ID", "Set cookies" })
+            {
+                var choice = metadata.Items.OfType<MenuItem>().Single(item => Equals(item.Header, label));
+                choice.IsChecked = true;
+                choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            }
+            Check(NetworkCell(list.Items[^1], "Path") == "/developer-post" &&
+                NetworkCell(list.Items[^1], "Domain") == "127.0.0.1" &&
+                NetworkCell(list.Items[^1], "Connection ID").Length > 0,
+                "Optional request columns use the recorded address and connection ID.");
+            var setCookies = columns.Columns.Select(column => (GridViewColumnHeader)column.Header)
+                .Single(item => Equals(item.Content, "Set cookies"));
+            setCookies.RaiseEvent(new RoutedEventArgs(GridViewColumnHeader.ClickEvent));
+            Check(NetworkCell(list.Items[^1], "Set cookies") == "1" && NetworkCell(list.Items[0], "Set cookies") == "0",
+                "Cookie counts sort numerically.");
+            menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Reset columns"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(columns.Columns.Count == 8 && NetworkCell(list.Items[0], "Name") == "developer-redirect",
+                "Reset columns removes metadata and custom headers and restores capture order.");
+            await Idle(window, token);
+            var rowMenu = ((ListViewItem)list.ItemContainerGenerator.ContainerFromIndex(0)).ContextMenu;
+            rowMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            var headerOptions = rowMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Header Options"));
+            var waterfall = headerOptions.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Waterfall"));
+            Check(waterfall.Items.Count == 5, "Row header options include all five waterfall sorts.");
+            waterfall.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Latency"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var responses = headerOptions.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Response headers"));
+            responses.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Manage Header Columns…"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var headerName = Element<TextBox>(inspector, "NetworkHeaderName");
+            headerName.Text = "not a:header";
+            Check(!VisualChildren(inspector).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == "Add custom header").IsEnabled, "Invalid header names are rejected.");
+            headerName.Text = "  X-Future  ";
+            Click(inspector, "Add custom header");
+            Check(Equals(((GridViewColumnHeader)columns.Columns[^1].Header).Content, "x-future") &&
+                prefs.InspectorNetworkColumns?.CustomHeaderNames().SequenceEqual(["x-future"]) == true,
+                "A custom response header is normalized and added before first use.");
+            headerName.Text = "x-future";
+            Click(inspector, "Add custom header");
+            Check(columns.Columns.Count == 9, "Adding the same header twice keeps one column.");
+            // The refreshed choices are hosted in a ScrollViewer. Wait for
+            // its content presenter to attach before inspecting the row.
+            await Idle(window, token);
+            var future = VisualChildren(inspector).OfType<CheckBox>().Single(box =>
+                AutomationProperties.GetName(box) == "x-future");
+            future.IsChecked = false;
+            future.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Check(columns.Columns.Count == 8 && prefs.InspectorNetworkColumns?.CustomHeaderNames().Single() == "x-future",
+                "Hiding a custom header preserves the saved choice.");
+            Click(inspector, "Remove x-future");
+            Check(prefs.InspectorNetworkColumns?.CustomHeaderNames().Any() == false,
+                "Deleting a custom header removes the saved choice.");
+            Click(inspector, "Close header columns");
+            menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Reset columns"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
             query.Text = "";
             Click(inspector, "Clear network requests");
@@ -609,6 +755,168 @@ internal static partial class SmokeTest
                 """);
             afterCacheQuery.Text = "developer-fresh-cache is:from-cache";
             await Until(() => afterCacheList.Items.Count > 0, "Closing DevTools restores caching on the page.");
+            await ExerciseConditionHeaders();
+
+            async Task OpenConditions(InspectorView view)
+            {
+                Check(view.TryInspectorKey(Key.Escape, ModifierKeys.None), "Open Network drawer.");
+                await Idle(window, token);
+                Element<Button>(view, "WebInspectorConditions").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(window, token);
+            }
+
+            async Task ConfigureNetwork(InspectorView view, string title)
+            {
+                var requests = Element<ListView>(view, "WebInspectorNetworkRequests");
+                var grid = (GridView)requests.View;
+                var choices = grid.ColumnHeaderContextMenu;
+                choices.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+                void ToggleColumn(string group, string column, bool selected)
+                {
+                    var submenu = choices.Items.OfType<MenuItem>().Single(item => Equals(item.Header, group));
+                    var choice = submenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, column));
+                    choice.IsChecked = selected;
+                    choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                }
+                ToggleColumn("Columns", "Status", false);
+                ToggleColumn("Columns", "Domain", true);
+                ToggleColumn("Request headers", "user-agent", true);
+                requests.UpdateLayout();
+                var name = grid.Columns.Single(column => Equals(((GridViewColumnHeader)column.Header).Content, "Name"));
+                name.Width = 177;
+                var grip = VisualChildren((GridViewColumnHeader)name.Header).OfType<Thumb>()
+                    .Single(thumb => thumb.TemplatedParent == name.Header);
+                grip.RaiseEvent(new DragCompletedEventArgs(45, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+                var picker = Element<ComboBox>(view, "WebInspectorNetworkPreset");
+                var editor = Element<Expander>(view, "WebInspectorCustomProfiles");
+                editor.IsExpanded = true;
+                editor.UpdateLayout();
+                Element<TextBox>(view, "WebInspectorProfileName").Text = title;
+                Element<TextBox>(view, "WebInspectorProfileLatency").Text = "25";
+                Element<Button>(view, "WebInspectorProfileAdd").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => picker.IsEnabled && picker.SelectedItem is InspectorNetworkPreset item && item.Label == title,
+                    "Custom profile did not apply.");
+            }
+
+            async Task CheckNetworkPreferences(InspectorView view, bool persisted)
+            {
+                await Idle(window, token);
+                var grid = (GridView)Element<ListView>(view, "WebInspectorNetworkRequests").View;
+                var names = grid.Columns.ToDictionary(column => (string)((GridViewColumnHeader)column.Header).Content);
+                Check(names.ContainsKey("Domain") == persisted && names.ContainsKey("user-agent") == persisted &&
+                    names.ContainsKey("Status") != persisted && names["Name"].Width == (persisted ? 177 : 132),
+                    "Reopening should restore only saved column choices and widths.");
+                await OpenConditions(view);
+                var picker = Element<ComboBox>(view, "WebInspectorNetworkPreset");
+                Check(picker.SelectedValue as string == "unrestricted" &&
+                    picker.Items.Cast<InspectorNetworkPreset>().Any(item => item.Label == "Saved test") == persisted &&
+                    !picker.Items.Cast<InspectorNetworkPreset>().Any(item => item.Label == "Private test"),
+                    "Only regular profiles survive close. Reopening must never reactivate throttling.");
+            }
+
+            async Task ExerciseConditionHeaders()
+            {
+                async Task<(string Agent, string Encoding, string Images)> Headers(TabPage target)
+                {
+                    var result = await InspectorProtocol.Call(target.Core!, "Runtime.evaluate", new
+                    {
+                        expression = """
+                            (async () => {
+                                await new Promise(resolve => {
+                                    const image = new Image();
+                                    image.onload = image.onerror = resolve;
+                                    image.src = '/developer-image-probe?' + Math.random();
+                                });
+                                return (await fetch('/developer-client-headers', {cache:'no-store'})).json();
+                            })()
+                            """,
+                        awaitPromise = true, returnByValue = true
+                    }).WaitAsync(TimeSpan.FromSeconds(5), token);
+                    var values = result.GetProperty("result").GetProperty("value");
+                    return (values[0].GetString()!, values[1].GetString()!, values[2].GetString()!);
+                }
+
+                var before = await Headers(secretPage);
+                var regularAgent = await page.Execute("navigator.userAgent");
+                await OpenConditions(afterCache);
+                var agents = Element<ComboBox>(afterCache, "WebInspectorUserAgent");
+                agents.SelectedItem = "Firefox — Windows";
+                await Until(() => agents.IsEnabled, "User agent selection did not finish.");
+                Check((await Headers(secretPage)).Agent.Contains("Firefox/132.0"), "The server receives the preset user agent.");
+                agents.SelectedItem = "Custom…";
+                var field = Element<TextBox>(afterCache, "WebInspectorUserAgentText");
+                field.Text = "Invalid\u0001Agent";
+                Element<Button>(afterCache, "WebInspectorUserAgentApply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(afterCache.NetworkUserAgentOverride?.Contains("Firefox/132.0") == true,
+                    "Invalid header characters must leave the existing agent in place.");
+                field.Text = "SearchTestBrowser/4.2";
+                Element<Button>(afterCache, "WebInspectorUserAgentApply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => agents.IsEnabled, "Custom user agent application did not finish.");
+
+                async Task Toggle(string key, bool value)
+                {
+                    var box = Element<CheckBox>(afterCache, "WebInspector" + key);
+                    box.IsChecked = value;
+                    box.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                    await Until(() => box.IsEnabled && box.IsChecked == value, $"Network setting {key} did not apply.");
+                }
+                await Toggle("DefaultEncodings", false);
+                foreach (var name in new[] { "deflate", "br", "zstd" }) await Toggle("Encoding" + name, false);
+                await Toggle("DisableImagewebp", true);
+                var custom = await Headers(secretPage);
+                Check(custom.Agent == field.Text && await secretPage.Execute("navigator.userAgent") == JsonSerializer.Serialize(field.Text) &&
+                    await page.Execute("navigator.userAgent") == regularAgent, "User agent overrides are local to the inspected tab.");
+                Check(custom.Encoding == "gzip", $"Expected a gzip-only request, received {custom.Encoding}.");
+                Check(before.Images.Contains("image/webp") && !custom.Images.Contains("image/webp"),
+                    "Disabling WebP changes the image request's Accept header.");
+                await Toggle("Encodinggzip", false);
+                Check((await Headers(secretPage)).Encoding == "identity", "Empty encodings request uncompressed content.");
+                await Toggle("ConditionsDisableCache", true);
+                var previousLayout = prefs.InspectorNetworkColumns;
+                var previousProfiles = prefs.InspectorThrottleProfiles;
+                await ConfigureNetwork(afterCache, "Private test");
+                Check(previousLayout == prefs.InspectorNetworkColumns && previousProfiles == prefs.InspectorThrottleProfiles,
+                    "Private layout and profile changes must stay out of regular settings.");
+                Check(window.CloseWebInspector(), "Close DevTools with network overrides active.");
+                await CheckNetworkPreferences(Dock(secretPage, InspectorTool.Network), persisted: false);
+                Check(await Headers(secretPage) == before, "Closing the inspector restores the agent, encodings and image types.");
+
+                window.Select(regular, focus: false);
+                await Idle(window, token);
+                Check(window.CloseWebInspector(), "Close the regular inspector before the settings test.");
+                var active = Dock(page, InspectorTool.Network);
+                await Idle(window, token);
+                await OpenConditions(active);
+                await ConfigureNetwork(active, "Saved test");
+                var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(prefs))!;
+                Check(window.CloseWebInspector(), "Close with an active regular profile.");
+                prefs.InspectorNetworkColumns = restored.InspectorNetworkColumns;
+                prefs.InspectorThrottleProfiles = restored.InspectorThrottleProfiles;
+                active = Dock(page, InspectorTool.Network);
+                await CheckNetworkPreferences(active, persisted: true);
+
+                prefs.DeveloperToolsLite = true;
+                var userAgents = Element<ComboBox>(active, "WebInspectorUserAgent");
+                userAgents.SelectedItem = "Firefox — Windows";
+                window.ToggleDeviceToolbar();
+                await Idle(window, token);
+                var session = page.DeveloperLite!;
+                VisualChildren(session.Toolbar!).OfType<ComboBox>().Single(box =>
+                    AutomationProperties.GetAutomationId(box) == "DevicePreset").SelectedItem = "iPhone 16";
+                await session.PreviewIdle.WaitAsync(token);
+                await Until(() => userAgents.IsEnabled, "The agent override did not finish.");
+                Check((await Headers(page)).Agent.Contains("Firefox/132.0"), "Explicit agent overrides take priority over device changes.");
+                userAgents.SelectedIndex = 0;
+                await Until(() => userAgents.IsEnabled, "Restoring the device agent did not finish.");
+                Check((await Headers(page)).Agent.Contains("iPhone"), "Removing an override restores the active device agent.");
+                userAgents.SelectedItem = "Firefox — Windows";
+                Check(window.CloseWebInspector(), "Close during a competing user agent update.");
+                Dock(page, InspectorTool.Network);
+                await session.PreviewIdle.WaitAsync(token);
+                await Idle(window, token);
+                Check(await page.Execute("navigator.userAgent") == regularAgent,
+                    "Closing with both overrides in flight restores the browser agent.");
+            }
 
             InspectorView Dock(TabPage target, InspectorTool tool)
             {
@@ -630,6 +938,7 @@ internal static partial class SmokeTest
         finally
         {
             window.Close();
+            (prefs.InspectorThrottleProfiles, prefs.InspectorNetworkColumns, prefs.DeveloperToolsLite) = savedNetwork;
             (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.PrivateTabsInSeparateWindow) = saved;
             lifetime.Cancel();
             await server;
@@ -664,6 +973,7 @@ internal static partial class SmokeTest
     private static async Task ServeDeveloperNetwork(TcpListener listener, Task releaseSlow, CancellationToken token)
     {
         var connections = new List<Task>();
+        var imageAccept = "";
         try
         {
             while (!token.IsCancellationRequested)
@@ -699,6 +1009,8 @@ internal static partial class SmokeTest
                         payload = new string(buffer, 0, count);
                     }
                     if (path == "/developer-failed") return;
+                    if (path.StartsWith("/developer-image-probe?", StringComparison.Ordinal))
+                        Volatile.Write(ref imageAccept, headers.GetValueOrDefault("Accept", ""));
                     if (path == "/developer-events")
                     {
                         var data = "retry: 60000\nid: event-27\nevent: fixture-ready\ndata: fixture-data\n\n";
@@ -742,6 +1054,10 @@ internal static partial class SmokeTest
                         _ => ("200 OK", "")
                     };
                     var body = status.StartsWith("304", StringComparison.Ordinal) ? "" : "<!doctype html><title>Developer Tools fixture</title>";
+                    if (path == "/developer-client-headers")
+                        body = JsonSerializer.Serialize(new[] { headers.GetValueOrDefault("User-Agent", ""),
+                            headers.GetValueOrDefault("Accept-Encoding", ""), Volatile.Read(ref imageAccept) });
+                    if (path == "/developer-code.js") body = "function fixture(){return 123;}";
                     if (path == "/developer-start") body += """
                         <script>
                         async function postExamples() {
@@ -759,10 +1075,14 @@ internal static partial class SmokeTest
                         """;
                     if (path == "/developer-json") body = System.Text.Json.JsonSerializer.Serialize(new
                     {
-                        data = new object[] { true, 42 },
-                        values = Enumerable.Range(0, 205).ToDictionary(index => "key" + index, index => index)
+                        data = new object[] { true, 42, "one\ntwo" },
+                        values = Enumerable.Range(0, 400).ToDictionary(index => "key" + index, index => index)
                     });
-                    var mime = path == "/developer-json" ? "application/json" : "text/html";
+                    var mime = path switch
+                    {
+                        "/developer-json" or "/developer-client-headers" => "application/json",
+                        "/developer-code.js" => "text/javascript", _ => "text/html"
+                    };
                     var cache = path switch
                     {
                         "/developer-cache" => "Cache-Control: no-cache\r\nETag: \"fixture\"\r\n",

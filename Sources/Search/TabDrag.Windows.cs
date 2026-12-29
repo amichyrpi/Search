@@ -84,6 +84,14 @@ internal sealed partial class BrowserWindow
 
         void Receive(DragEventArgs args, bool commit)
         {
+            // Only the source window can authorize a cross-window transfer.
+            // WPF otherwise advertises Move even for a pin that cannot leave.
+            if (activeTabDrag == null && args.Data.GetDataPresent(TabDragFormat, false))
+            {
+                args.Effects = DragDropEffects.None;
+                args.Handled = true;
+                return;
+            }
             if (args.Data.GetDataPresent(GroupDragFormat, false))
             {
                 args.Handled = true;

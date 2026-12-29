@@ -646,7 +646,9 @@ internal sealed partial class BrowserWindow
     private async Task SleepOldTabs()
     {
         var now = DateTimeOffset.UtcNow;
-        await CheckInactive(now, SleepResources.Saving, SleepResources.Pressure());
+        var pressure = SleepResources.Pressure();
+        app.ReleaseKeptPanelsForMemoryPressure(pressure);
+        await CheckInactive(now, SleepResources.Saving, pressure);
         await app.CheckPageMemoryBudget(now);
     }
 
@@ -840,45 +842,64 @@ internal sealed partial class App
 {
     private DateTimeOffset nextMemoryBudget;
 
+    internal void ReleaseKeptPanelsForMemoryPressure(MemoryPressure pressure)
+    {
+        if (!Prefs.SleepTabs || pressure != MemoryPressure.Critical) return;
+        foreach (var window in windows.Where(window => !window.IsClosed && !window.Transient))
+            window.ReleaseKeptWebPanelForMemoryPressure();
+    }
+
     internal async Task CheckPageMemoryBudget(DateTimeOffset now)
     {
         var choice = Prefs.OpenPageMemoryBudget;
         if (exiting || !Prefs.SleepTabs || choice == PageMemoryBudget.Off || now < nextMemoryBudget) return;
         nextMemoryBudget = now.AddMinutes(1);
         var limit = SleepResources.PhysicalMemory() / (choice == PageMemoryBudget.Quarter ? 4ul : 2ul);
-        if (limit == 0) return;
+        await EnforcePageMemoryBudget(now, choice, limit);
+    }
+
+    internal async Task EnforcePageMemoryBudget(DateTimeOffset now, PageMemoryBudget choice, ulong limit)
+    {
+        if (limit == 0 || choice == PageMemoryBudget.Off) return;
         try
         {
-            var processes = await Runtime.GetProcessExtendedInfosAsync().WaitAsync(TimeSpan.FromSeconds(4));
-            if (exiting || !Prefs.SleepTabs || Prefs.OpenPageMemoryBudget != choice) return;
-            var frames = windows.Where(window => !window.IsClosed && !window.Transient)
-                .SelectMany(window => window.ResidentMainFrames().Select(frame => (Window: window, frame.Page, frame.Frame)))
-                .ToLookup(frame => frame.Frame);
-            var candidates = new List<(DateTimeOffset Touched, (BrowserWindow Window, Tab Tab)[] Tabs)>();
-            ulong used = 0;
-            foreach (var renderer in processes.Where(process => process.ProcessInfo.Kind == CoreWebView2ProcessKind.Renderer))
+            while (!exiting && Prefs.SleepTabs && Prefs.OpenPageMemoryBudget == choice)
             {
-                var matchingTabs = renderer.AssociatedFrameInfos.SelectMany(info => frames[info.FrameId])
-                    .Select(frame => (frame.Window, frame.Page.Tab)).Distinct().ToArray();
-                if (matchingTabs.Length == 0) continue;
-                try
+                var processes = await Runtime.GetProcessExtendedInfosAsync().WaitAsync(TimeSpan.FromSeconds(4));
+                if (exiting || !Prefs.SleepTabs || Prefs.OpenPageMemoryBudget != choice) return;
+                var frames = windows.Where(window => !window.IsClosed && !window.Transient)
+                    .SelectMany(window => window.ResidentMainFrames().Select(frame => (Window: window, frame.Page, frame.Frame)))
+                    .ToLookup(frame => frame.Frame);
+                var candidates = new List<(DateTimeOffset Touched, (BrowserWindow Window, Tab Tab)[] Tabs)>();
+                ulong used = 0;
+                foreach (var renderer in processes.Where(process => process.ProcessInfo.Kind == CoreWebView2ProcessKind.Renderer))
                 {
-                    using var process = System.Diagnostics.Process.GetProcessById(renderer.ProcessInfo.ProcessId);
-                    used += (ulong)Math.Max(process.WorkingSet64, 0);
+                    var matchingTabs = renderer.AssociatedFrameInfos.SelectMany(info => frames[info.FrameId])
+                        .Select(frame => (frame.Window, frame.Page.Tab)).Distinct().ToArray();
+                    if (matchingTabs.Length == 0) continue;
+                    try
+                    {
+                        using var process = System.Diagnostics.Process.GetProcessById(renderer.ProcessInfo.ProcessId);
+                        used += (ulong)Math.Max(process.WorkingSet64, 0);
+                    }
+                    catch (Exception error) when (error is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
+                    { continue; }
+                    if (matchingTabs.All(member => member.Window.CanSleepForBudget(member.Tab, now)))
+                        candidates.Add((matchingTabs.Max(member => member.Tab.LastLook), matchingTabs));
                 }
-                catch (Exception error) when (error is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
-                { continue; }
-                if (matchingTabs.All(member => member.Window.CanSleepForBudget(member.Tab, now)))
-                    candidates.Add((matchingTabs.Max(member => member.Tab.LastLook), matchingTabs));
-            }
-            if (used <= limit || candidates.Count == 0) return;
-            var (_, tabs) = candidates.MinBy(group => group.Touched);
-            // Measure again on the next pass. Suspending a WebView can reduce
-            // Windows' memory commitment without an immediate working-set drop.
-            foreach (var (window, tab) in tabs)
-            {
-                if (exiting || Prefs.OpenPageMemoryBudget != choice || !window.CanSleepForBudget(tab, now)) break;
-                if (await window.PutToSleep(tab) != null) break;
+                if (used <= limit || candidates.Count == 0) return;
+                var (_, tabs) = candidates.MinBy(group => group.Touched);
+                var slept = false;
+                foreach (var (window, tab) in tabs)
+                {
+                    if (exiting || Prefs.OpenPageMemoryBudget != choice || !window.CanSleepForBudget(tab, now)) break;
+                    if (await window.PutToSleep(tab) != null) break;
+                    slept = true;
+                }
+                // A renderer can retain its working set after suspension. Re-read
+                // frame ownership and keep going only while a new candidate went
+                // to sleep, so one pass cannot spin on the same live page.
+                if (!slept) return;
             }
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or NotSupportedException or TimeoutException) { }

@@ -76,6 +76,7 @@ internal sealed partial class InspectorView
     private SourceFile[] sourceFiles = [];
     private SourceFile? selectedSource;
     private string originalSourceText = "";
+    private readonly List<int> originalNewlines = [];
     private DeveloperSourcesFoldProjection sourceProjection = DeveloperSourcesFoldProjection.Create("", "", new HashSet<int>());
     private readonly HashSet<int> foldedSourceLines = [];
     private (string DocumentUrl, string FrameId, string Url)? sourceToRestore;
@@ -185,6 +186,9 @@ internal sealed partial class InspectorView
         sourcesPane.Children.Add(sourceSearchStatus);
 
         StyleList(sourceTree, "WebInspectorSourcesTree", "Page resources");
+        VirtualizingPanel.SetIsVirtualizing(sourceTree, true);
+        VirtualizingPanel.SetScrollUnit(sourceTree, ScrollUnit.Pixel);
+        ScrollViewer.SetCanContentScroll(sourceTree, true);
         groupSources = Target.GroupSourcesByAuthored;
         var group = new MenuItem { Header = "Group by Authored/Deployed", IsCheckable = true, IsChecked = groupSources };
         group.Click += (_, _) =>
@@ -270,12 +274,7 @@ internal sealed partial class InspectorView
         split.Children.Add(viewer);
         BuildWatchPane(split);
         sourcesPane.Children.Add(WithSnippets(split));
-        sourcesPane.IsVisibleChanged += (_, _) =>
-        {
-            MonitorSourceResponses();
-            if (!sourcesPane.IsVisible && !SearchingDrawer) sourceMapScan?.Cancel();
-            ScheduleSourceRefresh();
-        };
+        sourcesPane.IsVisibleChanged += (_, _) => ScheduleSourceRefresh();
         sourceRefresh.Tick += (_, _) =>
         {
             sourceRefresh.Stop();
@@ -300,15 +299,19 @@ internal sealed partial class InspectorView
 
     private void MonitorSourceResponses()
     {
-        var next = sourcesPane.IsVisible && !dead ? inspectedCore : null;
+        // The dock can be detached and reattached during navigation. Tying
+        // response lifetime to WPF visibility drops in-flight script bodies.
+        var next = !dead && (tool == InspectorTool.Sources || SearchingDrawer) ? inspectedCore : null;
         if (sourceResponseCore == next) return;
         try
         {
             if (sourceResponseCore != null) sourceResponseCore.WebResourceResponseReceived -= OnSourceResponse;
             sourceResponseCore = next;
             if (next != null) next.WebResourceResponseReceived += OnSourceResponse;
-            // WPF can hide Sources briefly while rebuilding its dock. Keep
-            // this document's responses until navigation or inspector close.
+            if (next == null) sourceMapScan?.Cancel();
+            // Apply the Network buffer limits after the response listener
+            // changes, before navigation starts delivering new resources.
+            if (!dead && inspectedCore is { } core) _ = EnableNetwork(core);
         }
         catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
     }
@@ -331,7 +334,8 @@ internal sealed partial class InspectorView
             if (!headers.Contains("Content-Length") || !long.TryParse(headers.GetHeader("Content-Length"), out var length) ||
                 length is <= SourceTextLimit or > DeveloperSourcesGrouping.MapByteLimit || !headers.Contains("Content-Type")) return;
             var type = headers.GetHeader("Content-Type");
-            if (!type.Contains("javascript", StringComparison.OrdinalIgnoreCase) && !type.StartsWith("text/css", StringComparison.OrdinalIgnoreCase)) return;
+            if (!(type.Contains("javascript", StringComparison.OrdinalIgnoreCase) && SourceMapsEnabled("js")) &&
+                !(type.StartsWith("text/css", StringComparison.OrdinalIgnoreCase) && SourceMapsEnabled("css"))) return;
             var address = args.Request.Uri;
             if (address.Length > 8192) return;
             if (largeScripts.ContainsKey(address)) return;
@@ -361,7 +365,15 @@ internal sealed partial class InspectorView
         try
         {
             token.ThrowIfCancellationRequested();
-            var stream = await response.GetContentAsync();
+            Stream? stream;
+            try { stream = await response.GetContentAsync(); }
+            catch (System.Runtime.InteropServices.COMException error) when (error.HResult == unchecked((int)0xFFFF8300))
+            {
+                // A body can still be arriving when WebView2 reports the
+                // headers. Retry this same response once, never the request.
+                await Task.Delay(150, token);
+                stream = await response.GetContentAsync();
+            }
             if (stream == null) return default;
             return await Task.Run(() =>
             {
@@ -421,6 +433,7 @@ internal sealed partial class InspectorView
         sourceItems.Clear();
         sourceFrames = [];
         sourceFiles = [];
+        coverageSourceFiles.Clear();
         inspectedScripts.Clear();
         pendingSearchScripts.Clear();
         authored.Clear();
@@ -484,6 +497,7 @@ internal sealed partial class InspectorView
             var frames = new List<SourceFrame>();
             var files = new List<SourceFile>();
             ReadSourceFrame(result.GetProperty("frameTree"), null, frames, files);
+            files.AddRange(coverageSourceFiles.Values);
             if (sourceFrames.SequenceEqual(frames) && sourceFiles.SequenceEqual(files))
             {
                 if (MaterializeSearchScripts())
@@ -526,7 +540,8 @@ internal sealed partial class InspectorView
         }
     }
 
-    private static void ReadSourceFrame(JsonElement tree, string? parent, List<SourceFrame> frames, List<SourceFile> files)
+    private static void ReadSourceFrame(JsonElement tree, string? parent, List<SourceFrame> frames, List<SourceFile> files,
+        bool includeChildren = true)
     {
         var frame = tree.GetProperty("frame");
         var id = frame.GetProperty("id").GetString()!;
@@ -549,7 +564,7 @@ internal sealed partial class InspectorView
                 }));
             }
         files.AddRange(assets.Values.OrderBy(file => file.Url, StringComparer.Ordinal));
-        if (tree.TryGetProperty("childFrames", out var children))
+        if (includeChildren && tree.TryGetProperty("childFrames", out var children))
             foreach (var child in children.EnumerateArray()) ReadSourceFrame(child, id, frames, files);
     }
 
@@ -714,13 +729,44 @@ internal sealed partial class InspectorView
     {
         if (!sourceItems.ContainsKey(file) && authored.ContainsKey(file)) RenderSourceTree();
         if (!sourceItems.TryGetValue(file, out var item)) return;
-        for (var parent = ItemsControl.ItemsControlFromItemContainer(item); parent is TreeViewItem ancestor;
-            parent = ItemsControl.ItemsControlFromItemContainer(ancestor)) ancestor.IsExpanded = true;
+        // Off-screen rows have a logical parent but may have no visual
+        // container yet. Expand first, then realize just the requested path.
+        for (var parent = item.Parent; parent is TreeViewItem ancestor; parent = ancestor.Parent)
+            ancestor.IsExpanded = true;
         item.IsSelected = true;
-        if (sourceTree.IsVisible) item.BringIntoView();
+        if (!sourceTree.IsVisible) return;
+        if (item.IsVisible) item.BringIntoView();
+        else Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (dead || !autoRevealSources || selectedSource != file || !sourceTree.IsVisible ||
+                sourceItems.GetValueOrDefault(file) != item) return;
+            Realize(item);
+            item.BringIntoView();
+        });
+
+        static void Realize(TreeViewItem row)
+        {
+            if (row.IsVisible || row.Parent is not ItemsControl owner) return;
+            if (owner is TreeViewItem branch) Realize(branch);
+            owner.UpdateLayout();
+            if (row.IsVisible) return;
+            var index = owner.Items.IndexOf(row);
+            if (index >= 0) ItemsHost(owner)?.BringIndexIntoViewPublic(index);
+        }
+
+        static VirtualizingPanel? ItemsHost(DependencyObject node)
+        {
+            if (node is VirtualizingPanel { IsItemsHost: true } host) return host;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+            {
+                var child = VisualTreeHelper.GetChild(node, i);
+                if (child is not TreeViewItem && ItemsHost(child) is { } panel) return panel;
+            }
+            return null;
+        }
     }
 
-    private async Task OpenSource(SourceFile file, int offset = -1, int length = 0)
+    private async Task OpenSource(SourceFile file, int offset = -1, int length = 0, string? coverageSheetId = null)
     {
         if (dead || inspectedCore is not { } core) return;
         CloseConditionEditor();
@@ -730,11 +776,12 @@ internal sealed partial class InspectorView
         ActivateSourceTab(file);
         var tab = currentFile!;
         selectedSource = file;
+        extensionSession?.SelectionChanged("sources");
         if (autoRevealSources) RevealSourceItem(file);
         UpdateSourceMarkers();
         sourceText.Clear();
         sourceStatus.Text = "Loading source…";
-        var content = await ReadSource(core, file);
+        var content = await ReadSource(core, file, coverageSheetId);
         if (!CurrentDocument(document) || revision != sourceTextRevision) return;
         if (content is not { } loaded)
         {
@@ -742,7 +789,8 @@ internal sealed partial class InspectorView
                 "Source text is unavailable.";
             return;
         }
-        if (file.Language is "js" or "css" && SourceMapsEnabled(file.Language) && !authored.ContainsKey(file)) ScanSourceMaps(file);
+        if (file.SheetId == null && file.Language is "js" or "css" && SourceMapsEnabled(file.Language) && !authored.ContainsKey(file))
+            ScanSourceMaps(file);
         if (tab.Pretty)
         {
             try
@@ -758,6 +806,12 @@ internal sealed partial class InspectorView
             }
         }
         originalSourceText = loaded.Text;
+        // Paint and fold lookups run once per visible line. Index the source
+        // once instead of copying and rescanning a prefix for every lookup.
+        originalNewlines.Clear();
+        for (var pos = originalSourceText.IndexOf('\n'); pos >= 0; pos = originalSourceText.IndexOf('\n', pos + 1))
+            originalNewlines.Add(pos);
+        UpdateCoverageMarks(file);
         foldedSourceLines.Clear();
         var editorText = formattedSource?.Text ?? loaded.Text;
         sourceProjection = DeveloperSourcesFoldProjection.Create(editorText, file.Language, foldedSourceLines);
@@ -981,11 +1035,14 @@ internal sealed partial class InspectorView
         }
     }
 
-    private async Task<(string Text, bool Truncated)?> ReadSource(CoreWebView2 core, SourceFile file)
+    private async Task<(string Text, bool Truncated)?> ReadSource(CoreWebView2 core, SourceFile file,
+        string? coverageSheetId = null)
     {
         try
         {
-            var text = authored.TryGetValue(file, out var original) ? original.Text : file.ScriptId is { } scriptId
+            var text = (coverageSheetId ?? file.SheetId) is { } styleSheetId
+                ? (await InspectorProtocol.Call(core, "CSS.getStyleSheetText", new { styleSheetId })).GetProperty("text").GetString()
+                : authored.TryGetValue(file, out var original) ? original.Text : file.ScriptId is { } scriptId
                 ? (await InspectorProtocol.Call(core, "Debugger.getScriptSource", new { scriptId }))
                     .GetProperty("scriptSource").GetString()
                 : await ResourceText(core, file, CancellationToken.None);
@@ -1173,7 +1230,8 @@ internal sealed partial class InspectorView
     private int SourceLineForFormattedOffset(int offset)
     {
         var original = formattedSource?.ToOriginal(offset) ?? offset;
-        return 1 + originalSourceText[..Math.Clamp(original, 0, originalSourceText.Length)].Count(character => character == '\n');
+        var index = originalNewlines.BinarySearch(original);
+        return 1 + (index < 0 ? ~index : index);
     }
     private int SourceLineForDisplayLine(int line)
     {
@@ -1258,7 +1316,7 @@ internal sealed partial class InspectorView
 
     private sealed record SourceFrame(string Id, string? Parent, string Url, string Name);
     private sealed record SourceFile(string FrameId, string Loader, string Url, string Language = "html",
-        string? ScriptId = null, int? ContextId = null)
+        string? ScriptId = null, int? ContextId = null, string? SheetId = null)
     {
         internal bool Script => Language == "js";
     }
@@ -1381,6 +1439,7 @@ internal sealed class SourceLineNumbers : FrameworkElement
     private readonly Func<int, int> sourceLine;
     private HashSet<int> foldLines = [];
     private Dictionary<int, string> breakpoints = [];
+    private byte[] usage = [];
     private int? executionLine;
     private int lineCount;
 
@@ -1411,6 +1470,14 @@ internal sealed class SourceLineNumbers : FrameworkElement
         executionLine = current;
         InvalidateVisual();
     }
+
+    internal void SetUsage(byte[] marks)
+    {
+        usage = marks;
+        InvalidateVisual();
+    }
+
+    internal byte UsageAt(int line) => line > 0 && line <= usage.Length ? usage[line - 1] : (byte)0;
 
     protected override HitTestResult HitTestCore(PointHitTestParameters hit) => new PointHitTestResult(this, hit.HitPoint);
 
@@ -1475,6 +1542,10 @@ internal sealed class SourceLineNumbers : FrameworkElement
             }
             if (originalLine == executionLine)
                 drawing.DrawRectangle(SystemColors.HighlightBrush, null, new Rect(11, caret.Y, Math.Max(0, ActualWidth - 11), caret.Height));
+            var mark = UsageAt(originalLine);
+            if (mark != 0)
+                drawing.DrawRectangle(mark == 2 ? Brushes.DodgerBlue : Brushes.IndianRed, null,
+                    new Rect(0, caret.Y, 2, caret.Height));
             if (breakpoints.TryGetValue(originalLine, out var condition))
             {
                 var middle = caret.Y + caret.Height / 2;

@@ -8,7 +8,7 @@ public sealed class DeveloperNetworkFilter
     private static readonly HashSet<string> Fields = new(StringComparer.Ordinal)
     {
         "cookie-domain", "cookie-name", "cookie-path", "cookie-value", "domain", "has-request-header",
-        "has-response-header", "is", "larger-than", "method", "mime-type", "mixed-content", "priority",
+        "has-response-header", "has-overrides", "is", "larger-than", "method", "mime-type", "mixed-content", "priority",
         "resource-type", "scheme", "set-cookie-domain", "set-cookie-name", "set-cookie-value", "status-code", "url"
     };
 
@@ -20,6 +20,72 @@ public sealed class DeveloperNetworkFilter
     {
         clauses = Parse(query).ToArray();
         this.invert = invert;
+    }
+
+    private static int LastWord(string query)
+    {
+        var index = query.Length;
+        while (index > 0 && !char.IsWhiteSpace(query[index - 1])) index--;
+        return index;
+    }
+
+    public static string Complete(string query, string suggestion) => query[..LastWord(query)] + suggestion;
+
+    public static string[] Suggestions(string query, IEnumerable<DeveloperNetworkRequest> requests, int limit = 50)
+    {
+        var word = query[LastWord(query)..];
+        var sign = word.StartsWith('-') ? "-" : "";
+        word = word[sign.Length..];
+        if (word.Length == 0 || word.StartsWith('/')) return [];
+        var colon = word.IndexOf(':');
+        if (colon < 0)
+            return Fields.Where(field => field.StartsWith(word, StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal)
+                .Select(field => sign + field + ":").ToArray();
+        var key = word[..colon];
+        var typed = word[(colon + 1)..];
+        IEnumerable<string> values = key switch
+        {
+            "is" => ["from-cache", "running", "service-worker-intercepted"],
+            "larger-than" => ["100", "10k", "1M"],
+            "mixed-content" => ["all", "displayed"],
+            "has-overrides" => ["yes", "no", "content", "headers"],
+            "url" => [],
+            _ when Fields.Contains(key) => requests.SelectMany(request => Values(request, key))
+                .Where(value => value.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.CurrentCultureIgnoreCase),
+            _ => []
+        };
+        return values.Where(value => value != typed && value.StartsWith(typed, StringComparison.OrdinalIgnoreCase))
+            .Take(limit).Select(value => sign + key + ":" + value).ToArray();
+    }
+
+    private static IEnumerable<string> Values(DeveloperNetworkRequest request, string key)
+    {
+        if (key == "domain")
+        {
+            var host = request.Address?.Host ?? "";
+            var labels = host.Split('.', StringSplitOptions.RemoveEmptyEntries);
+            return labels.Length > 2 && !int.TryParse(labels[^1], out _)
+                ? [host, "*." + labels[^2] + "." + labels[^1]] : [host];
+        }
+        return key switch
+        {
+            "method" => [request.Method],
+            "mime-type" => [request.MimeType ?? ""],
+            "scheme" => [request.Address?.Scheme ?? ""],
+            "status-code" => [request.Status?.ToString(CultureInfo.InvariantCulture) ?? ""],
+            "resource-type" => [request.Type.ToLowerInvariant()],
+            "priority" => [request.Priority ?? ""],
+            "has-request-header" => request.RequestHeaders.Select(header => header.Name.ToLowerInvariant()),
+            "has-response-header" => request.ResponseHeaders.Select(header => header.Name.ToLowerInvariant()),
+            "cookie-domain" => DeveloperNetworkCookie.ForRequest(request).Select(cookie => cookie.Domain),
+            "cookie-name" => DeveloperNetworkCookie.ForRequest(request).Select(cookie => cookie.Name),
+            "cookie-path" => DeveloperNetworkCookie.ForRequest(request).Select(cookie => cookie.Path),
+            "cookie-value" => DeveloperNetworkCookie.ForRequest(request).Select(cookie => cookie.Value),
+            "set-cookie-domain" => DeveloperNetworkCookie.ForResponse(request).Select(cookie => cookie.Domain),
+            "set-cookie-name" => DeveloperNetworkCookie.ForResponse(request).Select(cookie => cookie.Name),
+            "set-cookie-value" => DeveloperNetworkCookie.ForResponse(request).Select(cookie => cookie.Value),
+            _ => []
+        };
     }
 
     public IEnumerable<DeveloperNetworkRequest> Apply(IEnumerable<DeveloperNetworkRequest> requests)
@@ -93,6 +159,14 @@ public sealed class DeveloperNetworkFilter
             "domain" => clause.Pattern?.IsMatch(request.Address?.Host ?? "") == true,
             "has-request-header" => HasHeader(request.RequestHeaders, text),
             "has-response-header" => HasHeader(request.ResponseHeaders, text),
+            "has-overrides" => text.ToLowerInvariant() switch
+            {
+                "yes" => request.OverriddenContent || request.OverriddenHeaders,
+                "no" => !request.OverriddenContent && !request.OverriddenHeaders,
+                "content" => request.OverriddenContent,
+                "headers" => request.OverriddenHeaders,
+                _ => Literal()
+            },
             "is" => text.ToLowerInvariant() switch
             {
                 "running" => request.IsRunning,

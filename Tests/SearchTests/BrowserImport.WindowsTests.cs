@@ -292,6 +292,32 @@ internal static partial class SmokeTest
         {
             window.ShowSettingsCategory("General");
             await Idle(window, token);
+            var original = app.Prefs.ButtonsAtTop;
+            var transfer = new SettingsTransfer
+            {
+                Layout = new() { Switches = new() { ["doorsUp"] = !original, ["unrecognized"] = true } }
+            };
+            try
+            {
+                foreach (var accept in new[] { false, true })
+                {
+                    var decision = window.Dispatcher.InvokeAsync(() => window.ApplyImportedSettings(transfer, window, () => true));
+                    while ((dialog = app.Windows.OfType<Window>().FirstOrDefault(candidate => candidate.Owner == window &&
+                        candidate.Title == "Import Search settings")) == null) await Task.Delay(20, token);
+                    await Idle(dialog, token);
+                    var preview = VisualChildren(dialog).OfType<TextBlock>().Single(item => item.Text.Contains("Review the changes"));
+                    Check(preview.Text.Contains("Column buttons at the top") && !preview.Text.Contains("unrecognized") &&
+                        app.Prefs.ButtonsAtTop == original, "The preview lists only applicable changes and waits for consent.");
+                    var button = VisualChildren(dialog).OfType<Button>().Single(item =>
+                        AutomationProperties.GetName(item) == (accept ? "Apply settings" : "Cancel import"));
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(await decision.Task.WaitAsync(token) == accept && app.Prefs.ButtonsAtTop == (accept ? !original : original),
+                        "Only accepting the preview changes the stored preference.");
+                    dialog = null;
+                }
+            }
+            finally { app.Prefs.ButtonsAtTop = original; app.PreferencesChanged(); }
+            await Idle(window, token);
             var general = VisualChildren(window).OfType<Button>().Single(item => AutomationProperties.GetAutomationId(item) == "general.import");
             _ = window.Dispatcher.BeginInvoke(() => general.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
             while ((dialog = app.Windows.OfType<Window>().FirstOrDefault(candidate => candidate.Owner == window &&

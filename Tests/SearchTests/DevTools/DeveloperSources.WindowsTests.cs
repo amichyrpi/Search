@@ -126,7 +126,7 @@ internal static partial class SmokeTest
         var prefs = app.Prefs;
         var saved = (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored,
             prefs.DeveloperJavaScriptSourceMaps, prefs.DeveloperCSSSourceMaps, prefs.InspectorAutoRevealSources,
-            prefs.InspectorSourceScrollPastEnd, prefs.InspectorSearchContentScripts);
+            prefs.InspectorSourceScrollPastEnd, prefs.InspectorSearchContentScripts, prefs.DeveloperToolsLite);
         var fixtureFolder = Path.Combine(app.DataPath, "devtools-content-search-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(fixtureFolder);
         File.WriteAllText(Path.Combine(fixtureFolder, "manifest.json"), """
@@ -142,7 +142,7 @@ internal static partial class SmokeTest
         prefs.DeveloperJavaScriptSourceMaps = prefs.DeveloperCSSSourceMaps = true;
         prefs.GroupSourcesByAuthored = false;
         prefs.InspectorWatches = [];
-        prefs.EnableDeveloperTools = prefs.Welcomed = true;
+        prefs.EnableDeveloperTools = prefs.Welcomed = prefs.DeveloperToolsLite = true;
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 1080, Height = 720, SpaceId = space.Id, Spaces = [space] }, show: false);
         try
@@ -164,6 +164,27 @@ internal static partial class SmokeTest
             window.ShowWebInspector(loopbackPage);
             var searchInspector = loopbackPage.Inspector!;
             await Idle(window, token);
+            async Task Render(string command)
+            {
+                Check(searchInspector.TryInspectorKey(Key.P, ModifierKeys.Control | ModifierKeys.Shift),
+                    "The rendering command menu opens for the inspected page.");
+                Find<TextBox>(searchInspector, "WebInspectorQuickInput").Text = ">" + command;
+                Check(searchInspector.TryInspectorKey(Key.Enter, ModifierKeys.None), "Run the rendering command.");
+                Check(loopbackPage.DeveloperLite is { Toolbar: null }, "Rendering keeps the desktop viewport.");
+                await loopbackPage.DeveloperLite!.PreviewIdle.WaitAsync(token);
+            }
+            const string colorMatch = "matchMedia('(prefers-color-scheme: dark)').matches";
+            var originalDark = await loopbackPage.Execute(colorMatch);
+            var originalTouch = await loopbackPage.Execute("navigator.maxTouchPoints");
+            await Render("Emulate CSS prefers-color-scheme: " + (originalDark == "true" ? "light" : "dark"));
+            await Render("Emulate CSS prefers-reduced-motion: reduce");
+            Check(await loopbackPage.Execute(colorMatch) != originalDark &&
+                await loopbackPage.Execute("matchMedia('(prefers-reduced-motion: reduce)').matches") == "true" &&
+                await loopbackPage.Execute("navigator.maxTouchPoints") == originalTouch,
+                "Color and motion emulation coexist without switching the desktop page to touch emulation.");
+            await Render("Do not emulate CSS prefers-color-scheme");
+            await Render("Do not emulate CSS prefers-reduced-motion");
+            Check(await loopbackPage.Execute(colorMatch) == originalDark, "Rendering releases the color override.");
             ClickInspectorTab(searchInspector, "Sources");
             var searchAll = Find<CheckBox>(searchInspector, "WebInspectorSourcesSearchAll");
             var searchTree = Find<TreeView>(searchInspector, "WebInspectorSourcesTree");
@@ -208,10 +229,48 @@ internal static partial class SmokeTest
             await Until(() => Equals(debuggerPause.Content, "Pause"),
                 "The explicit debugger resume did not resume the loopback page.");
             await loopbackPage.Execute("clearInterval(window.searchPauseTicker); void 0;");
+            await ExerciseDOMStops(searchInspector, loopbackPage, token);
             Check(searchInspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Reopen Sources preferences to disable script search.");
             await ShowInspectorPreferences(searchInspector, window, token);
             SetInspectorPreference(searchInspector, "SearchContentScripts", false);
             Check(searchInspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Return after disabling script search.");
+            async Task OpenDrawer(string key)
+            {
+                if (!Find<DockPanel>(searchInspector, "WebInspectorDrawer").IsVisible)
+                {
+                    Check(searchInspector.TryInspectorKey(Key.Escape, ModifierKeys.None), "Open the Tools drawer.");
+                    await Idle(window, token);
+                }
+                Find<Button>(searchInspector, "WebInspector" + key).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(window, token);
+            }
+            await OpenDrawer("Sensors");
+            var locationOverride = Find<ComboBox>(searchInspector, "WebInspectorEmulateLocation");
+            var orientationOverride = Find<ComboBox>(searchInspector, "WebInspectorEmulateOrientation");
+            Check(locationOverride.IsVisible && orientationOverride.IsVisible, "Sensors are in the drawer.");
+            locationOverride.SelectedIndex = 2;
+            orientationOverride.SelectedIndex = 1;
+            await loopbackPage.DeveloperLite!.PreviewIdle.WaitAsync(token);
+            Check(loopbackPage.DeveloperLite.RenderingState is { Location.Name: "Berlin", Orientation.Name: "Portrait" },
+                "Both sensor overrides target the desktop page.");
+            locationOverride.SelectedIndex = orientationOverride.SelectedIndex = 0;
+            await loopbackPage.DeveloperLite.PreviewIdle.WaitAsync(token);
+            Check(loopbackPage.DeveloperLite.RenderingState is { Location: null, Orientation: null }, "Clear sensor overrides.");
+            await OpenDrawer("Conditions");
+            await ExerciseNetworkConditions(searchInspector, loopbackPage, token);
+            await OpenDrawer("Blocking");
+            await ExerciseRequestBlocking(searchInspector, loopbackPage, token);
+            await OpenDrawer("Conditions");
+            var preset = Find<ComboBox>(searchInspector, "WebInspectorNetworkPreset");
+            preset.SelectedValue = "offline";
+            await Until(() => preset.IsEnabled && preset.SelectedValue as string == "offline",
+                "Both blocking and offline mode are active before closing the inspector.");
+            window.ToggleWebInspector();
+            Check(!loopbackPage.WebInspectorOpen, "Close the inspector with a blocking rule in effect.");
+            window.ShowWebInspector(loopbackPage);
+            await Idle(window, token);
+            await AssertBlockingCleared(loopbackPage, token);
+            Check(await loopbackPage.Execute("navigator.onLine") == "true", "Closing DevTools restores network availability.");
             window.Select(first);
             await Idle(window, token);
             ClickInspectorTab(inspector, "Sources");
@@ -535,6 +594,26 @@ internal static partial class SmokeTest
             Check(drawer.IsVisible && console.IsDescendantOf(drawer) &&
                 Find<ListView>(inspector, "WebInspectorNetworkRequests").IsVisible,
                 "Escape opens the same console beneath Network without switching the panel.");
+            if (inspector.FullToolsEnabled)
+            {
+                await Idle(window, token);
+                var rendering = Find<Button>(inspector, "WebInspectorRendering");
+                rendering.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(window, token);
+                foreach (var diagnostic in new[] { "PaintRects", "LayoutShiftRegions", "FPSCounter", "DebugBorders", "ScrollBottleneckRects" })
+                {
+                    var option = Find<CheckBox>(inspector, "WebInspectorRendering" + diagnostic);
+                    Check(option.IsVisible && option.IsChecked == false, "Rendering starts disabled for " + diagnostic);
+                    foreach (var enabled in new[] { true, false })
+                    {
+                        option.IsChecked = enabled;
+                        option.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        await Until(() => option.IsEnabled, "Rendering command stalled for " + diagnostic);
+                        Check(option.IsChecked == enabled, "WebView2 accepted the Rendering command for " + diagnostic);
+                    }
+                }
+                Check(!console.IsDescendantOf(drawer), "Rendering releases the drawer console.");
+            }
             DockKey(Key.F, ModifierKeys.Control | ModifierKeys.Shift);
             Check(query.IsDescendantOf(drawer) && allFiles.IsChecked == true,
                 "Search across all files uses the drawer from another panel.");
@@ -651,7 +730,9 @@ internal static partial class SmokeTest
                 responses["/different"] = OverridePage(otherQuery: true);
                 responses["/foreign"] = OverridePage(origin);
                 var secondServer = Task.Run(() => ServeMapFixtures(secondListener, responses, projectScript, serverToken), serverToken);
-                var serving = Task.Run(() => ServeMapFixtures(listener, responses, projectScript, serverToken), serverToken);
+                var inlineRequests = 0;
+                var serving = Task.Run(() => ServeMapFixtures(listener, responses, projectScript, serverToken,
+                    path => { if (path == "/inline.js") Interlocked.Increment(ref inlineRequests); }), serverToken);
                 var measurements = new List<string>();
                 try
                 {
@@ -773,15 +854,20 @@ internal static partial class SmokeTest
                                     item.ToolTip?.ToString() == origin + "/src/" + route + "/module0.js"),
                                     $"The {route} map did not index its 5,000 sources. Found {dock.AuthoredSourceCount}.");
                                 if (route == "inline")
+                                {
                                     Check(dock.SourceMapTransport == "WebView response",
                                         $"The inline map must read the already loaded script response without a CDP byte fallback; observed {dock.SourceMapTransport ?? "unknown"}.");
+                                    Check(Volatile.Read(ref inlineRequests) == 1,
+                                        "Indexing an inline map must not request the page's script again.");
+                                }
                                 Check(dock.TryInspectorKey(Key.P, ModifierKeys.Control), "Open the full authored file list.");
                                 Find<TextBox>(dock, "WebInspectorQuickInput").Text = "module4999.js";
                                 var lastChoice = Find<ListBox>(dock, "WebInspectorQuickResults").SelectedItem?.ToString();
                                 Check(lastChoice?.Contains("/src/" + route + "/module4999.js") == true,
                                     "Quick open must index originals beyond the first navigator page.");
                                 dock.TryInspectorKey(Key.Enter, ModifierKeys.None);
-                                await Until(() => Items(navigator, "module4999.js").Any(), "The selected original was not revealed.");
+                                await Until(() => Items(navigator, "module4999.js").Any(item => item.IsSelected && item.IsVisible),
+                                    "The selected original was not revealed.");
                             }
                             else
                             {
@@ -870,6 +956,20 @@ internal static partial class SmokeTest
                         await Visit(origin + "/override?both", "9", "Both active overrides apply independently.", "29");
                         Check(await target.Execute("frames[0].marker === 7 && Number(getComputedStyle(frames[0].document.documentElement).getPropertyValue('--fixture')) === 21") == "true",
                             "Neither script nor stylesheet overrides apply inside a same-origin child frame.");
+                        dock.ShowTool(InspectorTool.Network);
+                        var requests = Find<ListView>(dock, "WebInspectorNetworkRequests");
+                        var networkFilter = Find<TextBox>(dock, "WebInspectorNetworkFilter");
+                        networkFilter.Text = "has-overrides:content";
+                        await Until(() => requests.Items.Count == 2, "Network must mark only the two fulfilled main-frame overrides.");
+                        networkFilter.Text = "has-overrides:headers";
+                        await Until(() => requests.Items.Count == 1, "Only the script has an explicit metadata override.");
+                        requests.SelectedIndex = 0;
+                        Check(Find<TextBox>(dock, "WebInspectorNetworkDetails").Text.Contains("Local overrides: content, headers"),
+                            "Network details identify modified headers and content.");
+                        networkFilter.Text = "has-overrides:no ov.js?v=1";
+                        Check(requests.Items.Count == 1, "The child script with the same URL is an unmodified response.");
+                        networkFilter.Clear();
+                        dock.ShowTool(InspectorTool.Sources);
                         await Visit(origin + "/different", "7", "The original URL query is required.");
                         await Visit(otherOrigin + "/foreign", "7", "A different top-level origin cannot receive the edited script.");
                         var separate = window.OpenTab(origin + "/override?other");
@@ -1273,7 +1373,7 @@ internal static partial class SmokeTest
             if (!window.IsClosed) window.Close();
             (prefs.EnableDeveloperTools, prefs.Welcomed, prefs.InspectorWatches, prefs.GroupSourcesByAuthored,
                 prefs.DeveloperJavaScriptSourceMaps, prefs.DeveloperCSSSourceMaps, prefs.InspectorAutoRevealSources,
-                prefs.InspectorSourceScrollPastEnd, prefs.InspectorSearchContentScripts) = saved;
+                prefs.InspectorSourceScrollPastEnd, prefs.InspectorSearchContentScripts, prefs.DeveloperToolsLite) = saved;
         }
 
         Uri Fixture(string path) => new(Path.Combine(fixture.FullName, path));
@@ -1328,7 +1428,8 @@ internal static partial class SmokeTest
         return files;
     }
 
-    private static async Task ServeMapFixtures(TcpListener listener, Dictionary<string, byte[]> files, string projectScript, CancellationToken token)
+    private static async Task ServeMapFixtures(TcpListener listener, Dictionary<string, byte[]> files, string projectScript,
+        CancellationToken token, Action<string>? requested = null)
     {
         var pending = new List<Task>();
         try
@@ -1349,6 +1450,7 @@ internal static partial class SmokeTest
                 {
                     var line = await reader.ReadLineAsync(token);
                     if (line?.Split(' ') is not ["GET", var path, _]) return;
+                    requested?.Invoke(path);
                     while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
                     var content = path == "/project.js" ? await File.ReadAllBytesAsync(projectScript, token) : files.GetValueOrDefault(path) ?? [];
                     if (path.StartsWith("/override?", StringComparison.Ordinal)) content = files["/override"];

@@ -7,6 +7,39 @@ namespace Search.Tests;
 public sealed class ExtensionSiteAccessTests
 {
     [Theory]
+    [InlineData("https://news.example.org/*", true)]
+    [InlineData("http://127.0.0.1/*", true)]
+    [InlineData("https://*.example.org/*", false)]
+    [InlineData("*://example.org/*", false)]
+    [InlineData("<all_urls>", false)]
+    [InlineData("file:///*", false)]
+    [InlineData("https://example.org:443/*", false)]
+    [InlineData("https://user@example.org/*", false)]
+    [InlineData("https://example.org/private/*", false)]
+    [InlineData("https://example.org/*?part=1", false)]
+    public void OnlyExactActiveOptionalWebGrantsCanBeRemoved(string pattern, bool permitted)
+    {
+        var access = new ExtensionSiteAccess { OptionalHosts = ["<all_urls>"] };
+        Assert.Equal(permitted, access.CanRemoveHost(pattern, [pattern]));
+        Assert.False(access.CanRemoveHost(pattern, []));
+        Assert.False(new ExtensionSiteAccess().CanRemoveHost(pattern, [pattern]));
+    }
+
+    [Fact]
+    public void RemovingOptionalHostNeverChangesRequiredScriptOrBroaderAccess()
+    {
+        const string pattern = "https://news.example.org/*";
+        var access = new ExtensionSiteAccess { OptionalHosts = ["*://*.example.org/*"] };
+        Assert.True(access.CanRemoveHost(pattern, [pattern, "https://other.example.org/*"]));
+        Assert.False(access.CanRemoveHost(pattern, [pattern, "https://*.example.org/*"]));
+        Assert.False(access.CanRemoveHost(pattern, [pattern, "<all_urls>"]));
+        Assert.False((access with { RequiredHosts = ["*://*.example.org/*"] }).CanRemoveHost(pattern, [pattern]));
+        Assert.False((access with { ContentScripts = [new(["https://news.example.org/articles/*"], [], [], [])] })
+            .CanRemoveHost(pattern, [pattern]));
+        Assert.False(access.CanRemoveHost("https://notexample.org/*", ["https://notexample.org/*"]));
+    }
+
+    [Theory]
     [InlineData("""{"permissions":["storage","tabs"]}""")]
     [InlineData("""{"optional_permissions":["nativeMessaging"]}""")]
     [InlineData("""{"host_permissions":["https://example.test/*"]}""")]

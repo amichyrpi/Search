@@ -168,6 +168,15 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DESKTOP_UPDATE") == "1")
+        {
+            await ExerciseUpdater();
+            await ExerciseDesktopUpdate(app);
+            File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                "PASS desktop update activation, interrupted switch, startup rollback, manual retry and changed payload rejection.");
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_PASSWORD_PROOF") == "1")
         {
             using var proof = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -176,6 +185,19 @@ internal static partial class SmokeTest
             var mode = Environment.GetEnvironmentVariable("SEARCH_SMOKE_LIVE_HELLO") == "1" ? "Windows Hello" : "fixture proof";
             File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), $"PASS saved login checks with {mode}.");
             app.Shutdown();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_NATIVE_PASSWORD_SAVE") == "1")
+        {
+            using var timeoutSave = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            app.Prefs.Welcomed = true;
+            try
+            {
+                await ExerciseNativePasswordSave(app, timeoutSave.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS WebView2 native save and autofill of the synthetic login on a fresh page.");
+            }
+            finally { timeoutSave.Cancel(); app.Shutdown(); }
             return;
         }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_STRONG_PASSWORDS") == "1")
@@ -267,6 +289,30 @@ internal static partial class SmokeTest
                 await ExerciseDownloadsVisuals(app, timeout.Token);
                 await ExerciseBookmarksVisuals(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS History, Downloads and Bookmarks layouts.");
+            }
+            finally { timeout.Cancel(); app.Shutdown(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_BOOKMARK_REUSE") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseBookmarkRedirect(app, baseUrl, timeout.Token);
+                await ExerciseSideBookmarks(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS sidebar bookmark reuse after redirect, suspension and session restore.");
+            }
+            finally { timeout.Cancel(); app.Shutdown(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_TRANSLATE") == "1")
+        {
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                app.Prefs.Welcomed = true;
+                await ExerciseTranslate(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS page translation, restoration and automatic language settings.");
             }
             finally { timeout.Cancel(); app.Shutdown(); }
             return;
@@ -643,12 +689,36 @@ internal static partial class SmokeTest
             if (findCaptureOnly || captureOnly)
                 app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS_EXTENSIONS") == "1")
+        {
+            try
+            {
+                await ExerciseInspectorExtensions(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS extension DevTools panels.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS_NETWORK") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseDeveloperNetwork(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS Developer Tools Network.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS") == "1")
         {
             try
             {
                 app.Prefs.Welcomed = true;
                 await ExerciseDeveloperSources(app, baseUrl, timeout.Token);
+                await ExerciseInspectorExtensions(app, baseUrl, timeout.Token);
                 await ExerciseDeveloperMode(app, baseUrl, timeout.Token);
                 await ExerciseWebInspector(app, baseUrl, timeout.Token);
                 await ExerciseDeveloperLite(app, baseUrl, timeout.Token);
@@ -765,6 +835,7 @@ internal static partial class SmokeTest
                 app.Prefs.Welcomed = true;
                 await ExerciseFloatingVideo(app, baseUrl, timeout.Token);
                 await ExerciseFloatControls(app, baseUrl, timeout.Token);
+                await ExerciseNativePiP(app, baseUrl, timeout.Token);
                 await ExerciseMeetMiniWindow(app, baseUrl, timeout.Token);
                 await ExerciseYouTubeFloatingSetting(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS floating video, controls, the Meet mini window and the Skip Ad setting.");
@@ -951,12 +1022,13 @@ internal static partial class SmokeTest
                 // Opt in from a desktop with an empty system clipboard.
                 var clipboard = Environment.GetEnvironmentVariable("SEARCH_SMOKE_SYSTEM_CLIPBOARD") == "1";
                 await ExercisePageCapture(app, baseUrl, timeout.Token, checkSystemClipboard: clipboard);
+                if (clipboard) await ExerciseStartTabPaste(app, baseUrl, timeout.Token, systemClipboard: true);
                 await ExercisePdfExport(app, baseUrl, timeout.Token);
                 await ExerciseScreenshotWatcher(app, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
                     (captureOnly ? "PASS capture selection, PNG output, PDF export and screenshot watching." :
                         "PASS page Find, native fallback, capture selection, PNG output, PDF export and screenshot watching.") +
-                    (clipboard ? "\nPASS Windows clipboard bitmap round-trip." : ""));
+                    (clipboard ? "\nPASS Windows clipboard bitmap round-trip and native URL Paste and Go." : ""));
                 findSmokeCompleted = true;
                 return;
             }
@@ -1059,6 +1131,7 @@ internal static partial class SmokeTest
             await ExerciseBookmarkIconArrival(app, timeout.Token);
             await ExerciseBookmarksBarUnderStrip(app, timeout.Token);
             await ExerciseSideBookmarks(app, timeout.Token);
+            await ExerciseBookmarkRedirect(app, baseUrl, timeout.Token);
             await ExerciseHomeTiles(app, baseUrl, timeout.Token);
             await ExerciseFaviconMemory(app, baseUrl, timeout.Token);
             await ExerciseSidebarVisuals(app, timeout.Token);
@@ -1621,6 +1694,11 @@ internal static partial class SmokeTest
                 {
                     await stream.WriteAsync("HTTP/1.1 204 No Content\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), token)
                         .ConfigureAwait(false);
+                    return;
+                }
+                if (route == "/bookmark-start")
+                {
+                    await stream.WriteAsync("HTTP/1.1 302 Found\r\nLocation: /bookmark-end\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), token).ConfigureAwait(false);
                     return;
                 }
                 if (addressHistoryAndCard && route == "/typed-failure") return;

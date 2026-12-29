@@ -235,6 +235,16 @@ internal static partial class SmokeTest
             Check(await page.PictureInPicture().WaitAsync(token) && window.FloatingVideoWindow is FloatingVideo,
                 "The explicit command opens the Search floating video window.");
             var panel = (FloatingVideo)window.FloatingVideoWindow!;
+            var still = VisualChildren(panel).OfType<Image>().SingleOrDefault(item =>
+                item.Source is System.Windows.Media.Imaging.BitmapSource { PixelWidth: 64, PixelHeight: 36 });
+            Check(still is { Stretch: Stretch.Uniform } && still.Parent is Border { IsHitTestVisible: false },
+                "The opening cover fits a still of just the silent movie, without a page screenshot.");
+            var sample = new byte[4];
+            var preview = new System.Windows.Media.Imaging.FormatConvertedBitmap(
+                (System.Windows.Media.Imaging.BitmapSource)still!.Source, PixelFormats.Bgra32, null, 0);
+            preview.CopyPixels(new Int32Rect(32, 18, 1, 1), sample, 4, 0);
+            Check(sample[0] > 90 && sample[2] < 35 && sample[3] == 255,
+                "The cover contains a teal or navy frame of the video, not a black placeholder.");
             await Idle(window, token);
             panel.UpdateLayout();
             var layer = (Grid)panel.Content;
@@ -305,6 +315,7 @@ internal static partial class SmokeTest
             await Task.Delay(250, token);
             Check(Math.Abs(panel.Frame.X - (right - 20)) < .01 && panel.Left == -30000,
                 "An earlier off choice moves the logical frame without snapping or moving the fixture onto the desktop.");
+            Check(still.Parent == null, "The opening still is released once the live player is visible.");
             panel.Close();
             Check(window.FloatingVideoWindow == null && !page.InPicture && prefs.FloatFrame == null,
                 "Closing the native window returns the original video and leaves the test frame out of preferences.");

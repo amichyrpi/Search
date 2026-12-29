@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -238,17 +240,43 @@ internal static partial class SmokeTest
                     $"The fixture adds exactly one {category} selector across three selector compounds.");
             SelectOverview("Colors", "#123456");
             Check(Element<ListBox>("OverviewNodes")?.Items.Count == 1, "Four equal border colors count once per element.");
+            var overviewNodes = Element<ListBox>("OverviewNodes")!;
+            async Task HoverOverviewNode()
+            {
+                await Idle(window, token);
+                var row = (ListBoxItem)overviewNodes.ItemContainerGenerator.ContainerFromIndex(0);
+                row.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
+                    { RoutedEvent = UIElement.MouseMoveEvent });
+                await Until(() => inspector.DOMHighlight != null, "CSS overview did not highlight the hovered node.");
+                var highlight = inspector.DOMHighlight!.Value;
+                var description = await InspectorProtocol.Call(core, "DOM.describeNode", new { backendNodeId = highlight.NodeId });
+                Check(description.GetProperty("node").GetProperty("attributes").EnumerateArray()
+                        .Any(attribute => attribute.GetString() == "contrast-probe") &&
+                    highlight.Rulers == prefs.InspectorShowRulersOnHover && highlight.Tooltip == prefs.InspectorDetailedInspectTooltip &&
+                    inspector.SelectedTool == InspectorTool.CSSOverview && overviewNodes.SelectedIndex == -1,
+                    "Hover should highlight the original CSS element with the Elements preferences without selecting it.");
+            }
+            await HoverOverviewNode();
+            overviewNodes.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
+                { RoutedEvent = UIElement.MouseLeaveEvent });
+            Check(inspector.DOMHighlight == null, "Leaving the CSS node list clears the highlight.");
+            await HoverOverviewNode();
             SelectOverview("Font info", "Arial");
+            Check(inspector.DOMHighlight == null, "Changing the CSS results clears the previous highlight.");
             SelectOverview("Unused declarations", "left: 31px");
             SelectOverview("Media queries", "min-width");
             SelectOverview("Contrast issues", "#777777 on #888888");
+            await HoverOverviewNode();
             Element<ListBox>("OverviewNodes")!.SelectedIndex = 0;
             await Until(() => Element<TextBox>("WebInspectorNode")?.Text.Contains("contrast-probe") == true,
                 "The contrast issue did not reveal the original span in Elements.");
+            Check(inspector.DOMHighlight == null, "Revealing the CSS node clears its hover highlight.");
             ClickInspectorTab(inspector, "CSS overview");
+            SelectOverview("Colors", "#123456");
+            await HoverOverviewNode();
             VisualChildren(inspector).OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Clear CSS overview")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(rows.Items.Count == 0, "Clear releases the previous capture.");
+            Check(rows.Items.Count == 0 && inspector.DOMHighlight == null, "Clear releases the previous capture and highlight.");
             await firstPage.Execute("document.getElementById('overview-fixture').remove();document.getElementById('contrast-probe').remove()");
             ClickInspectorTab(inspector, "Elements");
 
@@ -519,12 +547,20 @@ internal static partial class SmokeTest
             Check(Element<ListBox>("IssuesList") is not null && Element<TextBox>("IssueDetails") is not null,
                 "The page owns its issue groups and affected resource details.");
             inspector.ShowTool(InspectorTool.Coverage);
-            Check(InspectorView.CountBlocks([(0, 100, true), (15, 75, false), (30, 40, true)]) == (100, 50, 15),
+            var usedSpans = new List<InspectorView.UsedRange>();
+            Check(InspectorView.CountBlocks([(0, 100, true), (15, 75, false), (30, 40, true)], usedSpans) == (100, 50, 15) &&
+                usedSpans.SequenceEqual([new(0, 15), new(30, 40), new(75, 100)]),
                 "Nested executed blocks inside an unused region restore only their own length.");
+            Check(InspectorView.CountCSSUsage(100, [(30, 62), (0, 45), (34, 45), (80, 120)]) == (82, 62) &&
+                InspectorView.CountCSSUsage(100, [(0, 80), (0, 80)]) == (80, 80) &&
+                InspectorView.CountCSSUsage(100, []) == (0, 0),
+                "CSS spans merge without double counting and retain unused tails and totally unused sheets.");
             Button? RecordingButton(string label) => VisualChildren(inspector).OfType<Button>()
                 .FirstOrDefault(b => AutomationProperties.GetName(b) == label && b.IsEnabled);
             var reloaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             void Reloaded(object? sender, CoreWebView2NavigationCompletedEventArgs args) => reloaded.TrySetResult(args.IsSuccess);
+            var coverageMode = Element<ComboBox>("CoverageMode")!;
+            coverageMode.SelectedItem = "Per block";
             core.NavigationCompleted += Reloaded;
             try
             {
@@ -532,19 +568,167 @@ internal static partial class SmokeTest
                 await Until(() => RecordingButton("Stop coverage") != null || RecordingButton("Reload and start coverage") != null,
                     "Coverage did not start.");
                 Check(RecordingButton("Stop coverage") != null, "Recording unavailable: " + Element<TextBlock>("CoverageStatus")?.Text);
+                Check(!coverageMode.IsEnabled && coverageMode.SelectedIndex == 1, "The active recording locks block granularity.");
                 Check(await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(8), token), "Coverage reload failed.");
+                reloaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                RecordingButton("Restart coverage and reload")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(8), token) &&
+                    RecordingButton("Stop coverage") != null, "Restart coverage while recording.");
             }
             finally { core.NavigationCompleted -= Reloaded; }
             await WaitFor(firstPage, "/inspector-first", token);
-            await firstPage.Execute("const probeStyle=document.createElement('style');probeStyle.textContent='body{color:navy}.unusedRule{margin:9px}';document.head.append(probeStyle);getComputedStyle(document.body).color;");
-            await firstPage.Execute("function neverUsedProbe(){return 18;} window.ranProbe=true;\n//# sourceURL=https://example.test/coverage-fixture.js");
-            RecordingButton("Stop coverage")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            const string initialCSS = "body{color:navy}";
+            const string laterCSS = ".later{outline:2px solid red}";
+            const string probeCSS = initialCSS + laterCSS + ".unusedRule{margin:9px}";
+            const string unusedCSS = ".completelyUnused{border:3px solid lime}";
+            const string linkedRule = "body{padding:1px}";
+            const string linkedCSS = linkedRule + ".linkedUnused{color:purple}";
+            string linkedUrl;
+            using (var cssServer = new TcpListener(IPAddress.Loopback, 0))
+            using (var cssLifetime = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                cssServer.Start();
+                linkedUrl = $"http://127.0.0.1:{((IPEndPoint)cssServer.LocalEndpoint).Port}/usage.css";
+                var server = ServeMapFixtures(cssServer, new() { ["/usage.css"] = Encoding.UTF8.GetBytes(linkedCSS) },
+                    "", cssLifetime.Token);
+                try
+                {
+                    var loaded = await InspectorProtocol.Call(core, "Runtime.evaluate", new
+                    {
+                        awaitPromise = true, returnByValue = true,
+                        expression = $$"""
+                            new Promise(resolve => {
+                                const link = document.createElement('link');
+                                link.rel = 'stylesheet';
+                                link.href = '{{linkedUrl}}';
+                                link.onload = () => resolve(getComputedStyle(document.body).paddingTop === '1px');
+                                link.onerror = () => resolve(false);
+                                document.head.append(link);
+                            })
+                            """
+                    }).WaitAsync(TimeSpan.FromSeconds(5), token);
+                    Check(loaded.GetProperty("result").GetProperty("value").GetBoolean(), "The linked CSS fixture must load.");
+                }
+                finally { cssLifetime.Cancel(); await server; }
+            }
+            await firstPage.Execute($$"""
+                for (const text of ['{{probeCSS}}', '{{unusedCSS}}']) {
+                    const style = document.createElement('style');
+                    style.textContent = text;
+                    document.head.append(style);
+                }
+                getComputedStyle(document.body).color;
+                """);
             var coverage = Element<ListBox>("CoverageResults")!;
+            var coverageType = Element<ComboBox>("CoverageType")!;
+            coverageType.SelectedItem = "CSS";
+            RecordingButton("Update CSS coverage")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => RecordingButton("Update CSS coverage") != null || RecordingButton("Reload and start coverage") != null,
+                "Live CSS coverage did not finish.");
+            InspectorView.CoverageEntry? Sheet(string text) => coverage.Items.Cast<InspectorView.CoverageEntry>()
+                .FirstOrDefault(entry => entry.Kind == "CSS" && entry.Total == text.Length && entry.Url.Contains("/inspector-first"));
+            string Report() => Element<TextBlock>("CoverageStatus")?.Text + " " + string.Join(" | ", coverage.Items.Cast<object>().Take(8));
+            Check(Sheet(probeCSS)?.Used == initialCSS.Length && Sheet(unusedCSS)?.Used == 0 &&
+                RecordingButton("Stop coverage") != null, "Missing live CSS usage or entirely unused sheet. " + Report());
+            await firstPage.Execute("document.body.classList.add('later');getComputedStyle(document.body).outline;");
+            await firstPage.Execute("function neverUsedProbe(){return 18;}\n\nwindow.ranProbe=true;\n//# sourceURL=https://example.test/coverage-fixture.js");
+            coverageType.SelectedIndex = 0;
+            RecordingButton("Stop coverage")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => coverage.Items.Cast<object>().Any(row => row.ToString()!.Contains("coverage-fixture.js")) &&
                 coverage.Items.Cast<object>().Any(row => row.ToString()!.StartsWith("CSS")), "Missing live script or stylesheet coverage.");
-            Element<TextBox>("CoverageFilter")!.Text = "coverage-FIXTURE";
+            Check(Sheet(probeCSS)?.Used == initialCSS.Length + laterCSS.Length && Sheet(unusedCSS)?.Used == 0,
+                "Stopping must merge later CSS usage with earlier deltas. " + Report());
+            var linkedSheet = coverage.Items.Cast<InspectorView.CoverageEntry>().Single(entry => entry.Url == linkedUrl);
+            Check(linkedSheet.Used == linkedRule.Length && linkedSheet.Total == linkedCSS.Length,
+                "A linked stylesheet retains its URL and unused tail.");
+            var allRows = coverage.Items.Cast<InspectorView.CoverageEntry>().ToArray();
+            Check(coverageMode.IsEnabled && allRows.SequenceEqual(allRows.OrderByDescending(row => row.Total - row.Used)
+                .ThenBy(row => row.Url, StringComparer.Ordinal)), "Stop unlocks the picker and sorts ties by URL.");
+            coverageType.SelectedItem = "CSS";
+            Check(coverage.Items.Count == allRows.Count(row => row.Kind == "CSS") &&
+                coverage.Items.Cast<InspectorView.CoverageEntry>().All(row => row.Kind == "CSS") &&
+                Sheet(unusedCSS)?.UnusedLabel.EndsWith("(100%)") == true, "CSS results include fully unused sheets.");
+            coverageType.SelectedIndex = 0;
+            Element<TextBox>("CoverageFilter")!.Text = "missing-coverage-fixture-12345";
+            Check(coverage.Items.Count == 0 && Element<TextBlock>("CoverageStatus")!.Text == "No files match the filter.",
+                "Empty filters are distinct from an empty recording.");
+            Element<TextBox>("CoverageFilter")!.Text = "  coverage-FIXTURE  ";
             Check(coverage.Items.Count == 1, "The coverage filter selects a single script regardless of case.");
+            var filtered = (InspectorView.CoverageEntry)coverage.Items[0];
+            Check(Element<TextBlock>("CoverageStatus")!.Text.Contains($"{filtered.Used:N0} of {filtered.Total:N0} characters used ({100d * filtered.Used / filtered.Total:F1}%)"),
+                "Only the filtered script contributes to the usage summary.");
+            coverage.ScrollIntoView(coverage.Items[0]);
+            await Until(() => VisualChildren(coverage).OfType<CoverageBar>().Any(bar => bar.ActualWidth > 0 &&
+                bar.DataContext is InspectorView.CoverageEntry row && row.Total == (int)bar.GetValue(CoverageBar.MaximumProperty)),
+                "The usage bar rescales to the filtered script.");
+            coverage.SelectedIndex = 0;
+            string? copiedUrl = null;
+            inspector.NetworkCopySink = value => copiedUrl = value;
+            try { ((MenuItem)coverage.ContextMenu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); }
+            finally { inspector.NetworkCopySink = null; }
+            Check(copiedUrl == "https://example.test/coverage-fixture.js", "Copy only the selected coverage URL.");
+            var coveragePath = Path.Combine(app.DataPath, "coverage-probe.json");
+            Check(await inspector.ExportCoverage(coveragePath), "Export live script coverage.");
+            using (var coverageFile = JsonDocument.Parse(await File.ReadAllBytesAsync(coveragePath, token)))
+            {
+                var entry = coverageFile.RootElement.EnumerateArray().Single(item =>
+                    item.GetProperty("url").GetString() == "https://example.test/coverage-fixture.js");
+                var script = entry.GetProperty("text").GetString()!;
+                var spans = entry.GetProperty("ranges").EnumerateArray().Select(range =>
+                    (Start: range.GetProperty("start").GetInt32(), End: range.GetProperty("end").GetInt32())).ToArray();
+                var executed = script.IndexOf("ranProbe", StringComparison.Ordinal);
+                var unused = script.IndexOf("return 18", StringComparison.Ordinal);
+                Check(executed >= 0 && unused >= 0 && spans.All(span => span.Start >= 0 && span.Start < span.End && span.End <= script.Length) &&
+                    spans.Any(span => span.Start <= executed && executed < span.End) &&
+                    !spans.Any(span => span.Start <= unused && unused < span.End),
+                    "Saved coverage contains source and executed ranges, excluding the uncalled function.");
+            }
+            coverage.SelectedIndex = 0;
+            coverage.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
+                Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+            await Until(() => inspector.SelectedTool == InspectorTool.Sources &&
+                Element<TextBox>("WebInspectorSourceText")?.Text.Contains("neverUsedProbe") == true,
+                "Open recorded inline script at its sourceURL.");
+            var gutter = VisualChildren(inspector).OfType<SourceLineNumbers>().Single();
+            Check(gutter.UsageAt(1) == 1 && gutter.UsageAt(2) == 0 && gutter.UsageAt(3) == 2,
+                "Coverage marks unused, blank and executed lines.");
+            inspector.ShowTool(InspectorTool.Coverage);
+            Element<TextBox>("CoverageFilter")!.Clear();
+            async Task OpenCSS(InspectorView.CoverageEntry entry, string expected, int offset)
+            {
+                coverage.SelectedItem = entry;
+                coverage.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!,
+                    Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+                await Until(() => inspector.SelectedTool == InspectorTool.Sources &&
+                    Element<TextBox>("WebInspectorSourceText")?.Text.Length > 0,
+                    $"Opening CSS coverage must show source text for {entry.Url}.");
+                var source = Element<TextBox>("WebInspectorSourceText")!;
+                Check(source.Text == expected && source.SelectedText == "." && source.SelectionStart == offset,
+                    $"Expected first unused selector in {entry.Url} at {offset}, got {source.SelectionStart} " +
+                    $"(recorded {entry.First}, selected '{source.SelectedText}', source '{source.Text}').");
+            }
+            await OpenCSS(linkedSheet, linkedCSS, linkedRule.Length);
+            inspector.ShowTool(InspectorTool.Coverage);
+            await OpenCSS(Sheet(probeCSS)!, probeCSS, initialCSS.Length + laterCSS.Length);
+            inspector.ShowTool(InspectorTool.Coverage);
+            RecordingButton("Clear coverage")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(coverage.Items.Count == 0 && RecordingButton("Export JavaScript coverage with source text") == null &&
+                RecordingButton("Clear coverage") == null, "Clear coverage removes export data and results.");
+            async Task HoverBeforeLeaving()
+            {
+                inspector.ShowTool(InspectorTool.CSSOverview);
+                await firstPage.Execute("document.body.innerHTML='<span id=contrast-probe style=\"border:2px solid #123456\">CSS</span>'");
+                await CaptureOverview();
+                SelectOverview("Colors", "#123456");
+                await HoverOverviewNode();
+            }
+            await HoverBeforeLeaving();
+            window.Navigate(origin + "/inspector-css-cleanup");
+            await WaitFor(firstPage, "/inspector-css-cleanup", token);
+            Check(inspector.DOMHighlight == null && rows.Items.Count == 0, "Navigation clears the CSS capture and hover.");
+            await HoverBeforeLeaving();
             window.ToggleWebInspector();
+            Check(inspector.DOMHighlight == null, "Closing the inspector clears its CSS highlight.");
             Check(!firstPage.WebInspectorOpen && secondPage.WebInspectorOpen && Element<InspectorView>("WebInspector") is null,
                 "Toggling the inspector closes the selected page's dock.");
             for (var round = 0; round < 2; round++)

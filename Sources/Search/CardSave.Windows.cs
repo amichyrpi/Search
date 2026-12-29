@@ -26,7 +26,7 @@ internal sealed partial class TabPage
 
     private bool CanOfferCheckoutCard()
     {
-        if (disposed || !app.Prefs.FillsSavedAddresses) return false;
+        if (disposed || !app.Prefs.FillsSavedAddresses || app.AgentFor(owner) != null) return false;
         if (!app.IsTest) return true;
 #if SEARCH_SMOKE_TESTS
         return TestCheckoutCards != null && TestCheckoutCardProof != null && TestCheckoutCardVerification != null;
@@ -44,7 +44,7 @@ internal sealed partial class TabPage
         if (disposed) return;
         core.GetDevToolsProtocolEventReceiver("Runtime.bindingCalled").DevToolsProtocolEventReceived += (_, args) =>
         {
-            if (disposed) return;
+            if (disposed || args.SessionId.Length != 0) return;
             try
             {
                 using var notification = JsonDocument.Parse(args.ParameterObjectAsJson);
@@ -115,6 +115,7 @@ internal sealed partial class TabPage
 
     private void RefreshCheckoutCardSetting()
     {
+        _ = FindPaymentFrames();
         var enabled = CanOfferCheckoutCard() && (Source is not { } address ||
             owner.Site(this, address)?.NoCheckoutCardOffers != true);
         if (!enabled) DismissCheckoutCard();
@@ -142,8 +143,14 @@ internal sealed partial class TabPage
             values[2].GetString() is not { Length: <= 128 } holder) return;
         var expiryText = values[3].GetString();
         if (string.IsNullOrEmpty(expiryText)) expiryText = values[4].GetString() + "/" + values[5].GetString();
-        if (expiryText.Length > 16 || CardExpiry.Parse(expiryText) is not { } expiry || expiry.Expired(DateTime.UtcNow))
+        if (expiryText.Length > 16 || CardExpiry.Parse(expiryText) is not { } expiry || expiry.Expired(DateTime.Now))
             return;
+#if SEARCH_SMOKE_TESTS
+        var store = app.IsTest ? TestCheckoutCards! : new SavedCards(app.DataPath);
+#else
+        var store = new SavedCards(app.DataPath);
+#endif
+        if (store.Known(number, expiry)) return;
 
         checkoutCard = new(target.Site, new(number, holder.Trim(), expiry), app.Prefs.AddressFillRevision);
         cardSaveTimeout = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
@@ -243,8 +250,28 @@ internal sealed partial class TabPage
     private const string WatchCardSubmissions = """
         (() => {
           if (window !== window.top || location.protocol !== 'https:' || !isSecureContext) return;
-          let enabled = false;
-          globalThis.searchWatchCards = value => { enabled = value; };
+          const limits = { 'cc-number': 32, 'cc-name': 128, 'cc-exp': 16, 'cc-exp-month': 2, 'cc-exp-year': 4 };
+          const kind = field => field.getAttribute('autocomplete')?.trim().toLowerCase().split(/\s+/).pop();
+          const normalized = (role, value) => role === 'cc-number' ? value.replace(/[ -]/g, '') : value;
+          const eligible = (field, role) => Object.hasOwn(limits, role) &&
+            (field instanceof HTMLInputElement && ['text', 'tel', 'number', 'month'].includes(field.type) ||
+             field instanceof HTMLSelectElement && ['cc-exp-month', 'cc-exp-year'].includes(role));
+          let enabled = false, typed = new WeakMap();
+          globalThis.searchWatchCards = value => {
+            enabled = value;
+            if (!enabled) typed = new WeakMap();
+          };
+          // A trusted click on Pay does not prove that the user entered a
+          // card. Match each submitted value to a trusted edit of that field.
+          addEventListener('input', event => {
+            if (!enabled || !event.isTrusted) return;
+            const field = event.target;
+            if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement)) return;
+            typed.delete(field);
+            const role = kind(field);
+            if (!eligible(field, role) || field.value.length > limits[role]) return;
+            typed.set(field, {role, value:normalized(role, field.value.trim())});
+          }, true);
           addEventListener('submit', event => {
             if (!enabled || !event.isTrusted || !navigator.userActivation.isActive ||
                 !(event.target instanceof HTMLFormElement) || !event.submitter) return;
@@ -254,17 +281,16 @@ internal sealed partial class TabPage
             const action = event.submitter.getAttribute('formaction') ?? form.action;
             if (new URL(action || location.href, document.baseURI).origin !== location.origin ||
                 form.elements.length > 128) return;
-            const limits = { 'cc-number': 32, 'cc-name': 128, 'cc-exp': 16, 'cc-exp-month': 2, 'cc-exp-year': 4 };
             const fields = Object.create(null);
             for (const field of form.elements) {
-              const role = field.getAttribute('autocomplete')?.trim().toLowerCase().split(/\s+/).pop();
-              if (!Object.hasOwn(limits, role) || field.matches(':disabled') ||
+              const role = kind(field);
+              if (!eligible(field, role) || field.matches(':disabled') ||
                   !field.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-              if (!(field instanceof HTMLInputElement && ['text', 'tel', 'number', 'month'].includes(field.type)) &&
-                  !(field instanceof HTMLSelectElement && ['cc-exp-month', 'cc-exp-year'].includes(role))) continue;
               if (Object.hasOwn(fields, role)) return;
               const value = field.value.trim();
               if (value.length > limits[role]) return;
+              const edit = typed.get(field);
+              if (!edit || edit.role !== role || edit.value !== normalized(role, value)) continue;
               fields[role] = value;
             }
             if (!fields['cc-number'] || !(fields['cc-exp'] || fields['cc-exp-month'] && fields['cc-exp-year'])) return;

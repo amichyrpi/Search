@@ -18,6 +18,7 @@ internal sealed partial class TabPage : IDisposable
     private readonly bool popup;
     private readonly Grid container = new();
     private readonly WebView2CompositionControl control = new();
+    private int viewportChange;
     private readonly Trouble notice = new();
     private readonly CrashCount rendererFailures = new();
     internal PopupGesture Gesture { get; } = new();
@@ -39,7 +40,6 @@ internal sealed partial class TabPage : IDisposable
     private long issuedNavigation;
     private Uri? navigationSite;
     private Uri? bookmarkNavigationStart;
-    private Uri? bookmarkRedirectDestination;
     private (Uri Source, Uri? Frame, Uri Target)? provisionalPopup;
     private ulong currentNavigationId;
     private ulong readingNavigation;
@@ -154,6 +154,51 @@ internal sealed partial class TabPage : IDisposable
         };
     }
 
+    // On maximize/restore, the renderer can resize successfully while WPF's
+    // captured Direct3D image stays at the old dimensions. Let normal frames
+    // settle first. Only request a fresh capture for a persistent mismatch.
+    internal async void CheckRestoredViewport()
+    {
+        var revision = ++viewportChange;
+        if (!control.IsVisible || disposed || Core == null) return;
+        await Task.Delay(350);
+        if (!Stale()) return;
+        await Task.Delay(150);
+        if (!Stale() || control.ReadLocalValue(FrameworkElement.MaxWidthProperty) != DependencyProperty.UnsetValue ||
+            !double.IsPositiveInfinity(control.MaxWidth)) return;
+
+        // Ask the SDK to resize the existing capture pool, without detaching
+        // the controller, changing focus, navigating or recreating the page.
+        try
+        {
+            control.MaxWidth = control.ActualWidth - 1;
+            control.UpdateLayout();
+        }
+        finally
+        {
+            control.ClearValue(FrameworkElement.MaxWidthProperty);
+            control.UpdateLayout();
+        }
+
+        bool Stale()
+        {
+            if (disposed || revision != viewportChange || !control.IsVisible || !control.IsArrangeValid ||
+                control.ActualWidth < 32 || control.ActualHeight < 32 || owner.WindowState == WindowState.Minimized ||
+                Window.GetWindow(control) != owner || Surface(control) is not { } surface) return false;
+            var dpi = VisualTreeHelper.GetDpi(control);
+            return Math.Abs(surface.PixelWidth - control.ActualWidth * dpi.DpiScaleX) > 2 ||
+                Math.Abs(surface.PixelHeight - control.ActualHeight * dpi.DpiScaleY) > 2;
+        }
+
+        static System.Windows.Interop.D3DImage? Surface(DependencyObject parent)
+        {
+            if (parent is Image { Source: System.Windows.Interop.D3DImage image }) return image;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                if (Surface(VisualTreeHelper.GetChild(parent, i)) is { } child) return child;
+            return null;
+        }
+    }
+
     internal void WaitForReload()
     {
         AwaitingReload = true;
@@ -195,10 +240,11 @@ internal sealed partial class TabPage : IDisposable
             await Dispatcher.Yield(DispatcherPriority.Loaded);
             if (disposed) return;
             owner.AttachForStartup(View);
-            var options = app.Runtime.CreateCoreWebView2ControllerOptions();
+            var runtime = await app.RuntimeFor(Tab.Private);
+            var options = runtime.CreateCoreWebView2ControllerOptions();
             options.ProfileName = runtimeProfile;
             options.IsInPrivateModeEnabled = Tab.Private;
-            await control.EnsureCoreWebView2Async(app.Runtime, options);
+            await control.EnsureCoreWebView2Async(runtime, options);
             if (disposed || Core is not { } core) return;
             BrowserProcess = core.BrowserProcessId;
             core.ProcessFailed += (_, args) =>
@@ -236,7 +282,7 @@ internal sealed partial class TabPage : IDisposable
             // inside each bridge and wait for every registration before navigating.
             await Task.WhenAll(
                 InstallLinkStatus(core), privacyNavigation.ObserveTLS(core),
-                app.AttachScrollbars(core), app.AttachWebTyping(core), InstallStrongPasswordMenu(core),
+                app.AttachScrollbars(core), app.AttachWebTyping(core, this), InstallStrongPasswordMenu(core),
                 InstallPasswordProof(core), ObserveConnection(core), InstallMessageCodesAsync(core),
                 InstallSwipe(core), InstallPlayer(core), InstallPagePrinting(core),
                 IsPeek ? Task.CompletedTask : InstallSleepGuard(core),
@@ -248,7 +294,7 @@ internal sealed partial class TabPage : IDisposable
             RemoteMarkdown.Observe(this, core);
             ObserveZoom(core);
             core.NavigationStarting += NavigationStarting;
-            var onFileRequest = FileReadRoot.Observe(core, app.Runtime, app.IsTest ? app.DataPath :
+            var onFileRequest = FileReadRoot.Observe(core, core.Environment, app.IsTest ? app.DataPath :
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
             core.FrameNavigationStarting += (_, args) =>
             {
@@ -371,7 +417,7 @@ internal sealed partial class TabPage : IDisposable
             core.ContainsFullScreenElementChanged += (_, _) => owner.OnWebFullscreen(this, core.ContainsFullScreenElement);
             privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested, onFileRequest);
 #if SEARCH_SMOKE_TESTS
-            if (app.IsTest) SmokeTest.AttachMediaShieldFixture(core, app.Runtime);
+            if (app.IsTest) SmokeTest.AttachMediaShieldFixture(core, core.Environment);
 #endif
             // Keep document-level bridges installed while preferences update their own script.
             var fixedScript = ImageBackdrop.DocumentStart;
@@ -686,7 +732,9 @@ internal sealed partial class TabPage : IDisposable
         if (args.NavigationId != currentNavigationId)
         {
             bookmarkNavigationStart = url;
-            bookmarkRedirectDestination = null;
+            if (Tab.BookmarkRedirectKey != null && (!Uri.TryCreate(Tab.Url, UriKind.Absolute, out var previous) ||
+                !BrowserWindow.SameBookmarkAddress(previous, url)))
+                Tab.BookmarkRedirectKey = null;
         }
         navigationSite = url;
         siteDiscovery?.Cancel();
@@ -706,11 +754,12 @@ internal sealed partial class TabPage : IDisposable
 
     private async void NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
     {
-        if (args.NavigationId == currentNavigationId && args.IsSuccess &&
+        if (!disposed && !Tab.Private && args.NavigationId == currentNavigationId && args.IsSuccess &&
             bookmarkNavigationStart is { Scheme: "http" or "https" } start &&
             navigationSite is { Scheme: "http" or "https" } destination &&
-            !BrowserWindow.SameBookmarkAddress(start, destination) && !RedirectedToSignIn(start, destination))
-            bookmarkRedirectDestination = destination;
+            !BrowserWindow.SameBookmarkAddress(start, destination))
+            Tab.BookmarkRedirectKey = RedirectedToSignIn(start, destination) ? null :
+                BrowserWindow.BookmarkRedirectKey(start, destination);
         if (args.NavigationId == currentNavigationId && args.IsSuccess && navigationSite?.Scheme is "http" or "https")
         {
             provisionalPopup = null;
@@ -790,11 +839,6 @@ internal sealed partial class TabPage : IDisposable
         owner.PageChanged(this);
     }
 
-    internal bool WasRedirectedFrom(Uri address) =>
-        bookmarkNavigationStart is { } start && BrowserWindow.SameBookmarkAddress(start, address) &&
-        bookmarkRedirectDestination is { } destination && Source is { } current &&
-        BrowserWindow.SameBookmarkAddress(destination, current);
-
     private static bool RedirectedToSignIn(Uri origin, Uri destination)
     {
         var route = destination.IdnHost + "/" + destination.AbsolutePath;
@@ -851,11 +895,11 @@ internal sealed partial class TabPage : IDisposable
 
     private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri, CoreWebView2WebResourceContext context)
     {
-        if (disposed) return;
+        if (Core is not { } core) return;
         var firstParty = navigationSite ?? Source;
         if (context == CoreWebView2WebResourceContext.Document)
         {
-            if (privacyNavigation.Redirect(args, uri, app.Runtime, app.Prefs, Tab.Private)) return;
+            if (privacyNavigation.Redirect(args, uri, core.Environment, app.Prefs, Tab.Private)) return;
             ObserveDownloadRequest(args);
             if (uri == firstParty) return;
         }
@@ -880,14 +924,14 @@ internal sealed partial class TabPage : IDisposable
             if (decision.Response is { } response)
             {
                 var bytes = System.Text.Encoding.UTF8.GetBytes(args.Request.Method == "HEAD" ? "" : response.Body);
-                args.Response = app.Runtime.CreateWebResourceResponse(new MemoryStream(bytes, writable: false),
+                args.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false),
                     200, "OK", $"Content-Type: {response.Mime}\r\nCache-Control: no-store");
                 return;
             }
             blocked = decision.Blocked;
         }
         if (blocked)
-            args.Response = app.Runtime.CreateWebResourceResponse(null, 403, "Blocked by Search", "Cache-Control: no-store");
+            args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Blocked by Search", "Cache-Control: no-store");
     }
 
     private void FollowEmailLink(string raw, bool userInitiated) =>

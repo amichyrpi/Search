@@ -76,7 +76,6 @@ internal sealed class DesktopGlass : IDisposable
             panes.Add(pane);
             sheet.Children.InsertAtTop(pane);
         }
-        panes[0].RelativeSizeAdjustment = new(1, 1);
         target.Root = sheet;
     }
 
@@ -115,8 +114,8 @@ internal sealed class DesktopGlass : IDisposable
             var size = new Size(rect.Right, rect.Bottom);
             if (size != client)
             {
-                Whole();
                 client = size;
+                LayoutWhole();
             }
             UpdateCorners(square);
             const uint noActivate = 0x10, show = 0x40, noOwnerZOrder = 0x200;
@@ -125,19 +124,25 @@ internal sealed class DesktopGlass : IDisposable
         finally { placing = false; }
     }
 
-    // A single, relatively sized visual follows the HWND during a resize.
+    // Explicitly resize the sampling visual when the HWND changes extent.
+    // A relative visual alone can keep sampling the pre-restore frame.
     // Once still, four non-overlapping strips avoid sampling the desktop
     // under opaque web content. Coordinates on this target are device pixels.
     internal void Whole()
     {
         if (Hole == null) return;
+        LayoutWhole();
+    }
+
+    private void LayoutWhole()
+    {
         Hole = null;
-        foreach (var pane in panes)
+        panes[0].Size = new((float)client.Width, (float)client.Height);
+        for (var i = 1; i < panes.Count; i++)
         {
-            pane.Size = default;
-            pane.Offset = default;
+            panes[i].Size = default;
+            panes[i].Offset = default;
         }
-        panes[0].RelativeSizeAdjustment = new(1, 1);
     }
 
     internal void Cut(Rect screen, double scale)
@@ -152,7 +157,6 @@ internal sealed class DesktopGlass : IDisposable
         var top = Math.Ceiling(screen.Top);
         var bottom = Math.Floor(screen.Bottom);
         Hole = new Rect(left, top, right - left, bottom - top);
-        panes[0].RelativeSizeAdjustment = default;
         PlacePane(0, 0, 0, client.Width, top);
         PlacePane(1, 0, bottom, client.Width, client.Height - bottom);
         PlacePane(2, 0, top, left, bottom - top);

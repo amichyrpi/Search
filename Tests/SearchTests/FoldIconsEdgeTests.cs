@@ -201,6 +201,31 @@ internal static partial class SmokeTest
             window.ExecuteCommand("sidebar");
             Check(!window.HasSquareCorners && p.Sidebar == SidebarState.Full, "Ctrl+S restores normal corners.");
             var docked = await Bounds();
+            var motion = (p.LiveColumnReflow, p.SlidesColumn, p.InstantMotion, p.FoldToIcons);
+            try
+            {
+                var stage = VisualChildren(window).OfType<CardEdge>().Single(item =>
+                    AutomationProperties.GetAutomationId(item) == "PageCard");
+                p.SlidesColumn = true;
+                p.FoldToIcons = false;
+                foreach (var live in new[] { false, true })
+                {
+                    p.InstantMotion = false;
+                    p.LiveColumnReflow = live;
+                    window.ExecuteCommand("sidebar");
+                    window.UpdateLayout();
+                    await window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background, token);
+                    var animated = DependencyPropertyHelper.GetValueSource(stage, FrameworkElement.MarginProperty).IsAnimated;
+                    Check(animated == (live && SystemParameters.ClientAreaAnimation),
+                        $"Only live reflow with motion enabled animates the page during a fold (live={live}, animated={animated}, state={p.Sidebar}, margin={stage.Margin}, motion={p.InstantMotion}, slides={p.SlidesColumn}).");
+                    await Task.Delay(500, token);
+                    Check((await Bounds()).Width > docked.Width, "Both reflow modes finish with the wider page.");
+                    p.InstantMotion = true;
+                    window.ExecuteCommand("sidebar");
+                    Check(await Bounds() == docked, "Reopening the column restores the original page bounds.");
+                }
+            }
+            finally { (p.LiveColumnReflow, p.SlidesColumn, p.InstantMotion, p.FoldToIcons) = motion; }
             p.HideSidebarUntilHover = p.FoldStaysPut = true;
             window.RefreshPreferences();
             var hidden = await Bounds();

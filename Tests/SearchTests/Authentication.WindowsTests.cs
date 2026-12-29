@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Search.Windows;
@@ -39,14 +42,15 @@ internal static partial class SmokeTest
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var origin = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
-        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var attempts = 0;
+        var nonce = RandomNumberGenerator.GetHexString(32);
+        var basicAccepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var digestAccepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var server = Serve();
         var previous = window.Active;
         var tab = window.OpenTab(origin + "/ready");
         var page = window.GetPage(tab);
         var challenged = false;
-        var recognized = false;
+        HttpAuthSpace? recognized = null;
         var dialogCount = 0;
         try
         {
@@ -54,22 +58,10 @@ internal static partial class SmokeTest
             page.Core!.BasicAuthenticationRequested += (_, args) =>
             {
                 challenged = true;
-                recognized = HttpAuthSpace.Parse(new Uri(args.Uri), args.Challenge) is { Realm: "Team" };
+                recognized = HttpAuthSpace.Parse(new Uri(args.Uri), args.Challenge);
             };
-            window.Navigate(origin + "/members");
-            var prompt = await Dialog();
-            var labels = VisualChildren(prompt).OfType<TextBlock>().Select(t => t.Text).ToArray();
-            Check(labels.Contains(origin) && labels.Any(t => t.Contains("Team")) &&
-                !prompt.Remember.IsEnabled && prompt.Secret.Password.Length == 0,
-                "The HTTP dialog identifies the real loopback origin and realm, with no remembered values.");
-            prompt.NameField.Text = "fixture";
-            prompt.Secret.Password = "loopback-only";
-            Accept(prompt);
-            for (var n = 0; n < 200 && !received.Task.IsCompleted; n++) await Task.Delay(20, token);
-            Check(received.Task.IsCompleted, $"The loopback server saw {attempts} requests without an accepted sign-in.");
-            await WaitFor(page, "/members", token);
-            Check(await page.Execute("document.title") == "\"Accepted\"",
-                "WebView2 returns the submitted synthetic credential to the loopback challenge.");
+            await SignIn("/basic/members", "BASIC", "Team", "fixture", "loopback-only", basicAccepted.Task);
+            await SignIn("/digest/members", "DIGEST", "Projects", "digest-fixture", "digest-only", digestAccepted.Task);
 
             var now = DateTime.UtcNow;
             var first = new ClientIdentity("001", "Same", "Test issuer", now.AddDays(-1), now.AddDays(1));
@@ -98,6 +90,27 @@ internal static partial class SmokeTest
             if (previous != null) window.Select(previous);
             lifetime.Cancel();
             await server;
+        }
+
+        async Task SignIn(string path, string method, string realm, string name, string password, Task accepted)
+        {
+            challenged = false;
+            recognized = null;
+            window.Navigate(origin + path);
+            var prompt = await Dialog();
+            var labels = VisualChildren(prompt).OfType<TextBlock>().Select(t => t.Text).ToArray();
+            Check(recognized == new HttpAuthSpace(origin, method, realm) &&
+                labels.Contains(origin) && labels.Any(t => t.Contains(realm)) && !prompt.Remember.IsEnabled &&
+                prompt.NameField.Text.Length == 0 && prompt.Secret.Password.Length == 0,
+                $"The {method} dialog identifies its loopback origin and realm, with no remembered values.");
+            prompt.NameField.Text = name;
+            prompt.Secret.Password = password;
+            Accept(prompt);
+            Check(await Task.WhenAny(accepted, Task.Delay(TimeSpan.FromSeconds(8), token)) == accepted,
+                $"The loopback server did not receive a valid {method} response.");
+            await WaitFor(page, path, token);
+            Check(await page.Execute("document.title") == "\"Accepted\"",
+                $"WebView2 completed the {method} challenge through Search's sign-in dialog.");
         }
 
         async Task<AuthenticationDialog> Dialog()
@@ -139,16 +152,22 @@ internal static partial class SmokeTest
                 using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
                 var line = await reader.ReadLineAsync(fixture).ConfigureAwait(false);
                 if (line == null) return;
-                var members = line.StartsWith("GET /members ", StringComparison.Ordinal);
-                var expected = "Authorization: Basic " + Convert.ToBase64String("fixture:loopback-only"u8);
+                var basic = line.StartsWith("GET /basic/members ", StringComparison.Ordinal);
+                var digest = line.StartsWith("GET /digest/members ", StringComparison.Ordinal);
                 var authorized = false;
                 while (await reader.ReadLineAsync(fixture).ConfigureAwait(false) is { Length: > 0 } header)
-                    authorized |= header.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase) &&
-                        header["Authorization:".Length..].Trim() == expected["Authorization: ".Length..];
-                if (members) Interlocked.Increment(ref attempts);
-                if (members && authorized) received.TrySetResult();
-                var status = !members || authorized ? "200 OK" :
-                    "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Team\"";
+                {
+                    if (!header.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase) ||
+                        !AuthenticationHeaderValue.TryParse(header["Authorization:".Length..].Trim(), out var auth)) continue;
+                    authorized = basic && auth.Scheme == "Basic" && auth.Parameter == Convert.ToBase64String("fixture:loopback-only"u8) ||
+                        digest && auth.Scheme == "Digest" && ValidDigest(auth.Parameter);
+                }
+                if (authorized) (digest ? digestAccepted : basicAccepted).TrySetResult();
+                var challenge = digest
+                    ? $"Digest realm=\"Projects\", nonce=\"{nonce}\", algorithm=SHA-256, qop=\"auth\""
+                    : "Basic realm=\"Team\"";
+                var status = !(basic || digest) || authorized ? "200 OK" :
+                    "401 Unauthorized\r\nWWW-Authenticate: " + challenge;
                 var body = authorized ? "<title>Accepted</title>" : "";
                 await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nConnection: close\r\n" +
                     $"Cache-Control: no-store\r\nContent-Type: text/html\r\nContent-Length: {body.Length}\r\n\r\n{body}"),
@@ -156,6 +175,32 @@ internal static partial class SmokeTest
             }
             catch (OperationCanceledException) when (fixture.IsCancellationRequested) { }
             catch (IOException) { }
+        }
+
+        // Only this synthetic request and these comma-free fixture values are supported.
+        // WebView2 owns the client side of the challenge, including its client nonce.
+        bool ValidDigest(string? parameters)
+        {
+            if (parameters == null) return false;
+            var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in parameters.Split(','))
+                if (!NameValueHeaderValue.TryParse(item.Trim(), out var field) || field.Value == null ||
+                    !fields.TryAdd(field.Name, field.Value.Trim('"'))) return false;
+            if (fields.GetValueOrDefault("username") != "digest-fixture" || fields.GetValueOrDefault("realm") != "Projects" ||
+                fields.GetValueOrDefault("nonce") != nonce || fields.GetValueOrDefault("uri") != "/digest/members" ||
+                fields.GetValueOrDefault("algorithm") != "SHA-256" || fields.GetValueOrDefault("qop") != "auth" ||
+                fields.GetValueOrDefault("cnonce") is not { Length: > 0 } client ||
+                fields.GetValueOrDefault("nc") is not { Length: 8 } count ||
+                !uint.TryParse(count, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var n) || n == 0)
+                return false;
+            // WebView2 may increment the nonce count before the first response
+            // reaches this listener. Verify the exact count sent on the wire.
+            var account = Hash("digest-fixture:Projects:digest-only");
+            var request = Hash("GET:/digest/members");
+            return fields.GetValueOrDefault("response") == Hash($"{account}:{nonce}:{count}:{client}:auth:{request}");
+
+            static string Hash(string value) =>
+                Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(value))).ToLowerInvariant();
         }
     }
 }

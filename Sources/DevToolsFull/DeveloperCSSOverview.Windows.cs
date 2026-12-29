@@ -46,6 +46,7 @@ internal sealed partial class InspectorView
     };
     private CSSReport? cssReport;
     private string? cssHolder, cssGroup;
+    private CSSElement? hoveredCSSNode;
 
     private void BuildCSSOverview()
     {
@@ -94,15 +95,34 @@ internal sealed partial class InspectorView
         cssNodes = new ListBox { MaxHeight = 125, Visibility = Visibility.Collapsed };
         StyleList(cssGroups, "OverviewGroups", "CSS overview sections");
         StyleList(cssRows, "OverviewRows", "CSS overview results");
-        StyleList(cssNodes, "OverviewNodes", "Select an element to reveal it in Elements");
+        StyleList(cssNodes, "OverviewNodes", "Hover to highlight an element or select to reveal it in Elements");
         cssGroups.SelectionChanged += (_, _) => RenderCSSSection();
         cssRows.SelectionChanged += (_, _) =>
         {
+            ClearCSSHover();
             cssNodes.ItemsSource = cssRows.SelectedItem is CSSRow row && cssReport is { } report
                 ? row.Nodes.Where(i => (uint)i < report.Labels.Length).Select(i => new CSSElement(i, report.Labels[i])).ToArray()
                 : null;
             cssNodes.Visibility = cssNodes.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         };
+        cssNodes.MouseMove += (_, e) =>
+        {
+            if (dead || !Target.CanUseInspector || tool != InspectorTool.CSSOverview || wantsPicker || overlayPicking) return;
+            var row = e.OriginalSource is DependencyObject hit ? ItemsControl.ContainerFromElement(cssNodes, hit) : null;
+            var item = (row as ListBoxItem)?.Content as CSSElement;
+            if (hoveredCSSNode == item) return;
+            ClearCSSHover();
+            if (item == null) return;
+            hoveredCSSNode = item;
+            ScheduleDOMHover(() => ResolveCSSNode(item.Index));
+        };
+        cssNodes.MouseLeave += (_, _) => ClearCSSHover();
+        cssNodes.Unloaded += (_, _) => ClearCSSHover();
+        cssNodes.IsVisibleChanged += (_, _) => { if (!cssNodes.IsVisible) ClearCSSHover(); };
+        cssNodes.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
+        {
+            if (e.VerticalChange != 0) ClearCSSHover();
+        }));
         cssNodes.SelectionChanged += (_, _) =>
         {
             if (cssNodes.SelectedItem is CSSElement item) _ = RevealCSSNode(item.Index);
@@ -127,6 +147,7 @@ internal sealed partial class InspectorView
 
     private void ClearCSSOverview()
     {
+        ClearCSSHover();
         if (cssGroup is { } group && inspectedCore is { } core) _ = ReleaseCSSGroup(core, group);
         cssHolder = cssGroup = null;
         cssReport = null;
@@ -196,32 +217,57 @@ internal sealed partial class InspectorView
         cssProblem.Visibility = Visibility.Visible;
     }
 
-    private async Task RevealCSSNode(int index)
+    private void ClearCSSHover()
+    {
+        if (hoveredCSSNode != null) ClearDOMHover();
+    }
+
+    private async Task<int?> ResolveCSSNode(int index)
     {
         if (dead || !Target.CanUseInspector || inspectedCore is not { } core ||
-            cssHolder is not { } holder || cssGroup is not { } group) return;
+            cssHolder is not { } holder || cssGroup is not { } group) return null;
+        var document = Target.InspectorDocument;
+        var handle = await InspectorProtocol.Call(core, "Runtime.callFunctionOn", new
+        {
+            objectId = holder, objectGroup = group, silent = true, arguments = new[] { new { value = index } },
+            functionDeclaration = "function(i){const el=this.elements[i];return el?.isConnected ? el : null}"
+        });
+        if (!handle.GetProperty("result").TryGetProperty("objectId", out var remote) || remote.GetString() is not { } objectId)
+            return null;
+        try
+        {
+            if (cssGroup != group || !CurrentDocument(document)) return null;
+            var result = await InspectorProtocol.Call(core, "DOM.describeNode", new { objectId });
+            return result.GetProperty("node").GetProperty("backendNodeId").GetInt32();
+        }
+        finally
+        {
+            // Repeated hovers should retain only the original capture.
+            try { await InspectorProtocol.Call(core, "Runtime.releaseObject", new { objectId }); }
+            catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+        }
+    }
+
+    private async Task RevealCSSNode(int index)
+    {
+        ClearCSSHover();
+        var group = cssGroup;
         var document = Target.InspectorDocument;
         cssProblem.Visibility = Visibility.Collapsed;
         bool Current() => cssGroup == group && CurrentDocument(document) && tool == InspectorTool.CSSOverview &&
             cssNodes?.SelectedItem is CSSElement selected && selected.Index == index;
         try
         {
-            var handle = await InspectorProtocol.Call(core, "Runtime.callFunctionOn", new
+            var id = await ResolveCSSNode(index);
+            if (!Current()) return;
+            if (id is { } backendId)
             {
-                objectId = holder, objectGroup = group, silent = true, arguments = new[] { new { value = index } },
-                functionDeclaration = "function(i){const el=this.elements[i];return el?.isConnected ? el : null}"
-            });
-            if (!Current()) return;
-            var objectId = handle.GetProperty("result").GetProperty("objectId").GetString();
-            var result = await InspectorProtocol.Call(core, "DOM.describeNode", new { objectId });
-            if (!Current()) return;
-            var id = result.GetProperty("node").GetProperty("backendNodeId").GetInt32();
-            ShowTool(InspectorTool.Elements);
-            await Reveal(id);
+                ShowTool(InspectorTool.Elements);
+                await Reveal(backendId);
+                return;
+            }
         }
-        catch (Exception error) when (InspectorProtocol.Unavailable(error))
-        {
-            if (Current()) ShowCSSProblem("Element unavailable. Capture again to refresh.");
-        }
+        catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
+        if (Current()) ShowCSSProblem("Element unavailable. Capture again to refresh.");
     }
 }

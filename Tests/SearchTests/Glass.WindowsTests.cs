@@ -90,7 +90,8 @@ internal static partial class SmokeTest
         Check(!BrowserWindow.ShowColumnSeam(false, true, false) &&
             !BrowserWindow.ShowColumnSeam(true, true, false) &&
             BrowserWindow.ShowColumnSeam(false, false, false), "Glass merges with the page but a folded overlay keeps its seam.");
-        var checkPixels = Environment.GetEnvironmentVariable("SEARCH_CHECK_GLASS_PIXELS") == "1";
+        var checkPixels = Environment.GetEnvironmentVariable("SEARCH_CHECK_GLASS_PIXELS") == "1" ||
+            Environment.GetEnvironmentVariable("SEARCH_CHECK_GLASS_RESIZE") == "1";
         var p = app.Prefs;
         var before = (p.LiquidTabs, p.LiquidPins, p.PinColours, p.Look, p.Glass, p.GlassPages, p.GlassDark, p.GlassClear, p.GlassGrain, p.GlassStyle, p.Layout, p.Sidebar,
             p.HideSidebarUntilHover, p.SidebarOnRight, p.InstantMotion, p.PageCard, p.DarkenPages, p.DuskSites, p.CardsInFullScreen);
@@ -103,7 +104,8 @@ internal static partial class SmokeTest
         p.GlassDark = 0;
         p.GlassClear = .5;
         p.GlassGrain = .2;
-        var window = app.OpenWindow(new WindowSession { Width = 960, Height = 620 }, show: false);
+        var session = new WindowSession { Width = 960, Height = 620 };
+        var window = app.OpenWindow(session, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Left = window.Top = -30000;
@@ -188,6 +190,35 @@ internal static partial class SmokeTest
             active.Pinned = true;
             await Apply();
             Check(HasLens(), "A plain pinned square gets a lens.");
+            var space = session.Spaces.Single(item => item.Id == session.SpaceId);
+            var siblings = Enumerable.Range(1, 5).Select(i => new Tab { Pinned = true, Url = origin + "/pin-" + i }).ToArray();
+            space.Tabs.AddRange(siblings);
+            await Apply();
+            var pinGrid = VisualChildren(window).OfType<Canvas>().Single(item =>
+                AutomationProperties.GetAutomationId(item) == "PinGrid");
+            var selected = window.VisibleTabButton(active)!;
+            Rect PinLens()
+            {
+                var highlight = VisualChildren(pinGrid).OfType<LensBorder>().Single(item =>
+                    item.IsVisible && item.Background is LinearGradientBrush);
+                Rect Bounds(FrameworkElement element) =>
+                    element.TransformToAncestor(pinGrid).TransformBounds(new Rect(element.RenderSize));
+                var painted = Bounds(highlight);
+                var button = Bounds(selected);
+                Check(selected.IsAncestorOf(highlight) && painted.Width > 0 && painted.Height > 0 &&
+                    Math.Abs(painted.Left + painted.Width / 2 - button.Left - button.Width / 2) <= 1 &&
+                    Math.Abs(painted.Top + painted.Height / 2 - button.Top - button.Height / 2) <= 1,
+                    "The only glass highlight stays centred on the selected pin.");
+                return painted;
+            }
+            var resting = PinLens();
+            window.ProbeTabDrag(pinGrid, siblings[^1], new Point(5, 5), DragDrop.PreviewDragOverEvent);
+            await Idle(window, token);
+            Check(PinLens().Location != resting.Location, "Opening a drop slot moves the lens with its pin.");
+            window.ProbeTabDrag(pinGrid, siblings[^1], new Point(-10, -10), DragDrop.PreviewDragLeaveEvent);
+            await Idle(window, token);
+            Check(PinLens() == resting, "Leaving the grid restores the highlighted pin to its original bounds.");
+            foreach (var sibling in siblings) space.Tabs.Remove(sibling);
             p.LiquidPins = false;
             await Apply();
             Check(!HasLens(), "Pinned squares can opt out independently.");
@@ -442,6 +473,9 @@ internal static partial class SmokeTest
     [DllImport("user32.dll", EntryPoint = "GetAncestor")]
     private static extern nint GlassWindowRoot(nint hwnd, uint flags);
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmFlush();
+
     private static async Task CheckCompositedGlass(BrowserWindow window, Grid root, TabPage page, CancellationToken token)
     {
         var marker = new Border
@@ -455,7 +489,7 @@ internal static partial class SmokeTest
         var behind = new Window
         {
             ShowInTaskbar = false, ShowActivated = false, Topmost = true, WindowStyle = WindowStyle.None,
-            WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, AllowsTransparency = true,
             Width = 320, Height = SystemParameters.PrimaryScreenHeight, Background = Brushes.Blue
         };
         try
@@ -483,6 +517,15 @@ internal static partial class SmokeTest
             }
             System.Drawing.Color Sample(FrameworkElement element) =>
                 ReadPixel(element.PointToScreen(new Point(element.ActualWidth / 2, element.ActualHeight / 2)));
+            bool LiveViewport()
+            {
+                var web = page.FindView;
+                var scale = VisualTreeHelper.GetDpi(web);
+                return Sample(page.View) is { R: > 190, G: < 65, B: > 190 } &&
+                    VisualChildren(web).OfType<Image>().Any(image => image.Source is D3DImage frame &&
+                        Math.Abs(frame.PixelWidth - web.ActualWidth * scale.DpiScaleX) <= 2 &&
+                        Math.Abs(frame.PixelHeight - web.ActualHeight * scale.DpiScaleY) <= 2);
+            }
             void BringFixtureBehindGlass()
             {
                 var browserHandle = new WindowInteropHelper(window).Handle;
@@ -531,13 +574,27 @@ internal static partial class SmokeTest
             }
             async Task<int> RedMinusBlue()
             {
-                await Task.Delay(480, token);
-                var sample = ReadPixel(root.PointToScreen(new Point(76, root.ActualHeight * .74)));
-                return sample.R - sample.B;
+                // The fixture and compositor submit independently. Require two
+                // consecutive frames of the requested colour before measuring tint.
+                var red = behind.Background == Brushes.Red;
+                var consecutive = 0;
+                var value = 0;
+                for (var attempt = 0; attempt < 20; attempt++)
+                {
+                    if (attempt % 5 == 0) BringFixtureBehindGlass();
+                    await Task.Delay(50, token);
+                    Marshal.ThrowExceptionForHR(DwmFlush());
+                    var sample = ReadPixel(root.PointToScreen(new Point(76, root.ActualHeight * .74)));
+                    value = sample.R - sample.B;
+                    consecutive = (red ? value > 0 : value < 0) ? consecutive + 1 : 0;
+                    if (consecutive >= 2) return value;
+                }
+                throw new InvalidOperationException($"The desktop did not reach {(red ? "red" : "blue")} through {window.Prefs.GlassStyle} in {window.WindowState} (difference {value}, {BackdropOrder()}).");
             }
             // Keep the same page and target visible across style changes.
             // Switching material should not reset the web surface.
-            foreach (var style in new[] { GlassStyle.Liquid, GlassStyle.Frosted })
+            var cycles = Environment.GetEnvironmentVariable("SEARCH_CHECK_GLASS_RESIZE") == "1" ? 3 : 1;
+            foreach (var style in Enumerable.Range(0, cycles).SelectMany(_ => new[] { GlassStyle.Liquid, GlassStyle.Frosted }))
             {
                 if (window.Prefs.GlassStyle != style)
                 {
@@ -602,8 +659,7 @@ internal static partial class SmokeTest
                 for (var attempt = 0; attempt < 50; attempt++)
                 {
                     await Task.Delay(80, token);
-                    if (Sample(marker) is not { R: < 65, G: > 190, B: < 65 } ||
-                        Sample(page.View) is not { R: > 190, G: < 65, B: > 190 }) continue;
+                    if (Sample(marker) is not { R: < 65, G: > 190, B: < 65 } || !LiveViewport()) continue;
                     if (window.WindowState == WindowState.Maximized)
                     {
                         Check(window.GlassActive, "Maximized glass retains the compositor backdrop.");
@@ -612,6 +668,8 @@ internal static partial class SmokeTest
                         var maximizedBlue = await RedMinusBlue();
                         Check(maximizedRed - maximizedBlue > minimum && maximizedRed - maximizedBlue < 508,
                             $"{style} must transmit and tint the desktop when maximized (blue {maximizedBlue}, red {maximizedRed}).");
+                        Check(LiveViewport(),
+                            $"{style} retains the live page after the maximized backdrop settles.");
                         window.WindowState = WindowState.Normal;
                         await Idle(window, token);
                         var restoredBlue = await RedMinusBlue();
@@ -619,8 +677,28 @@ internal static partial class SmokeTest
                         var restoredRed = await RedMinusBlue();
                         Check(Math.Abs((restoredRed - restoredBlue) - (red - blue)) <= 10,
                             $"{style} must retain its tint after restoring (blue {restoredBlue}, red {restoredRed}).");
-                        Check(Sample(page.View) is { R: > 190, G: < 65, B: > 190 }, $"{style} restored the live page.");
+                        for (var i = 0; i < 20 && !LiveViewport(); i++) await Task.Delay(50, token);
+                        Check(LiveViewport(), $"{style} restored the live page at the restored viewport size.");
+                        if (cycles > 1)
+                        {
+                            await page.Execute("document.getElementById('glass-probe').style.background = '#0ff'");
+                            await Task.Delay(350, token);
+                            Check(Sample(page.View) is { R: < 65, G: > 190, B: > 190 },
+                                $"{style} continues to paint new frames after restoration.");
+                            await page.Execute("document.getElementById('glass-probe').style.background = '#f0f'");
+                        }
                         behind.Background = Brushes.Blue;
+                        if (cycles > 1)
+                        {
+                            // Separate the desktop colour change from the next
+                            // material switch. Verify both transitions.
+                            await WaitForBackdropInput(sample => sample is { R: < 15, G: < 15, B: > 220 });
+                            var finalBlue = await RedMinusBlue();
+                            Check(Math.Abs(finalBlue - blue) <= 10,
+                                $"{style} follows a change behind the restored window ({blue} to {finalBlue}).");
+                            Check(LiveViewport(),
+                                $"{style} displays the next page frame before switching material.");
+                        }
                         return;
                     }
                     window.WindowState = WindowState.Maximized;
@@ -630,15 +708,20 @@ internal static partial class SmokeTest
                     (() => {
                         const probe = document.getElementById('glass-probe');
                         return [document.visibilityState, window.keptDocument, innerWidth, innerHeight,
-                            probe?.getBoundingClientRect(), probe && getComputedStyle(probe).backgroundColor,
-                            document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.tagName];
+                            probe?.getBoundingClientRect()?.toJSON(), probe && getComputedStyle(probe).backgroundColor,
+                            document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.id];
                     })()
                     """);
                 var point = page.View.PointToScreen(new Point(page.View.ActualWidth / 2, page.View.ActualHeight / 2));
                 var pixelHit = GlassWindowAt(new DrawingPoint((int)point.X, (int)point.Y));
                 var atBrowser = GlassWindowRoot(pixelHit, 2) == new WindowInteropHelper(window).Handle;
+                var web = page.FindView;
+                var hit = root.InputHitTest(root.PointFromScreen(point));
+                var surfaces = string.Join(", ", VisualChildren(web).OfType<Image>()
+                    .Select(image => $"{image.Source?.GetType().Name} {image.Source?.Width}x{image.Source?.Height} at {image.RenderSize}"));
                 throw new InvalidOperationException(
                     $"{style} {window.WindowState} lost sidebar {Sample(marker)} or web content {Sample(page.View)} " +
+                    $"(web visible {web.IsVisible}, bounds {web.RenderSize}, hit {hit?.GetType().Name}, surfaces {surfaces}) " +
                     $"(blue {blue}, red {red}, page {details}, sample belongs to Search {atBrowser}, {BackdropOrder()}).");
             }
         }

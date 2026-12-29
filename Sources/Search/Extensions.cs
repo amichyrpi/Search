@@ -275,6 +275,80 @@ internal sealed partial class App
             (a, b) => a.Id == b.Id && StringComparer.OrdinalIgnoreCase.Equals(a.Profile, b.Profile),
             key => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(key.Profile), key.Id)));
 
+    internal void LinkExtensionCopy(ExtensionCatalog copy, string id, ExtensionEntry original)
+    {
+        var personal = Library("Default");
+        if (SeparateProfileExtensions || copy == personal ||
+            !ReferenceEquals(personal.ExtensionPages.GetValueOrDefault(id), original) ||
+            !copy.ExtensionPages.ContainsKey(id)) return;
+        var groups = personal.ExtensionCopyGroups ??= new();
+        if (!groups.TryGetValue(id, out var group) || group == Guid.Empty) groups[id] = group = Guid.NewGuid();
+        (copy.ExtensionCopyGroups ??= new())[id] = group;
+        SyncExtensionCopies(personal);
+        Dirty();
+    }
+
+    private static IEnumerable<ExtensionCatalog> ExtensionCatalogs(Library library)
+    {
+        yield return library;
+        if (library.SeparateExtensionStores != null)
+            foreach (var space in library.SeparateExtensionStores.Values) yield return space;
+    }
+
+    // A closed profile catches up from Personal before it can publish its
+    // saved pins. This also handles a restart after separation was turned off.
+    private void RestoreExtensionCopies(Library library)
+    {
+        if (SeparateProfileExtensions) return;
+        foreach (var copy in ExtensionCatalogs(library))
+        {
+            if (copy.ExtensionCopyGroups is not { Count: > 0 }) continue;
+            var personal = Library("Default");
+            if (copy != personal) ShareExtensionChoices(personal, copy);
+        }
+    }
+
+    private void SyncExtensionCopies(ExtensionCatalog changed)
+    {
+        if (SeparateProfileExtensions || changed.ExtensionCopyGroups is not { Count: > 0 }) return;
+        var personal = Library("Default");
+        var refresh = new HashSet<ExtensionCatalog>();
+        if (changed != personal && ShareExtensionChoices(changed, personal)) refresh.Add(personal);
+        foreach (var copy in libraries.Values.SelectMany(ExtensionCatalogs))
+            if (copy != personal && ShareExtensionChoices(personal, copy)) refresh.Add(copy);
+        refresh.Remove(changed);
+        if (refresh.Count > 0)
+            foreach (var window in windows.Where(w => !w.IsClosed && refresh.Contains(w.CurrentExtensions)).ToArray())
+                window.RefreshExtensionViews();
+    }
+
+    // The only shared state is a toolbar pin and a version to offer for
+    // review. Never copy a manifest, grant, enabled flag or runtime data.
+    private bool ShareExtensionChoices(ExtensionCatalog from, ExtensionCatalog to)
+    {
+        if (from.ExtensionCopyGroups == null || to.ExtensionCopyGroups == null) return false;
+        var changed = false;
+        var root = Path.Combine(DataPath, "Extensions");
+        foreach (var (id, group) in from.ExtensionCopyGroups)
+        {
+            if (group == Guid.Empty || to.ExtensionCopyGroups.GetValueOrDefault(id) != group ||
+                !from.ExtensionPages.TryGetValue(id, out var source) || !to.ExtensionPages.TryGetValue(id, out var target)) continue;
+            if (source.Pinned != target.Pinned)
+            {
+                to.PinExtension(id, source.Pinned);
+                changed = true;
+            }
+            var version = ExtensionUpdate.Newer(source.Update?.Available, source.Version) ? source.Update!.Available : source.Version;
+            if (!ExtensionUpdate.Newer(version, target.Version) ||
+                target.Update?.Available is { } offered && !ExtensionUpdate.Newer(version, offered)) continue;
+            if (!ExtensionStore.Managed(root, id, from.ExtensionFolders.GetValueOrDefault(id)) ||
+                !ExtensionStore.Managed(root, id, to.ExtensionFolders.GetValueOrDefault(id))) continue;
+            (target.Update ??= new()).Available = version;
+            changed = true;
+        }
+        return changed;
+    }
+
     internal async Task RemoveUnpackedCopy(string id, string folder)
     {
         var root = Path.Combine(DataPath, "Unpacked");
@@ -312,17 +386,77 @@ internal sealed partial class BrowserWindow
     internal sealed record PersonalExtension(string Id, string Name, string Folder);
 
     internal bool CanInstallFromPersonal => !app.SeparateProfileExtensions && !ProxyWindows.Active && !app.IsExiting && !closed &&
-        ExtensionButtonsVisible && CurrentProfile != "Default" && CurrentSignInStore == CurrentProfile &&
-        !app.IsRetiredProfile(CurrentProfile);
+        ExtensionButtonsVisible && CurrentSignInStore != "Default" &&
+        !app.IsRetiredProfile(CurrentProfile) && !app.IsRetiredProfileStore(CurrentSignInStore);
 
     internal IEnumerable<PersonalExtension> PersonalExtensions()
     {
         if (!CanInstallFromPersonal) yield break;
+        foreach (var (id, entry) in app.Library("Default").ExtensionPages)
+            if (PersonalExtensionFor(id) is { } source && (entry.Enabled || PersonalExtensionLinked(source) == true))
+                yield return source;
+    }
+
+    private PersonalExtension? PersonalExtensionFor(string id)
+    {
         var personal = app.Library("Default");
-        foreach (var (id, entry) in personal.ExtensionPages)
-            if (entry.Enabled && ChromeExtensionPackage.StoreId(id) == id &&
-                personal.ExtensionFolders.TryGetValue(id, out var folder) && !string.IsNullOrEmpty(folder) && Path.IsPathFullyQualified(folder))
-                yield return new(id, entry.Name, folder);
+        return personal.ExtensionPages.TryGetValue(id, out var entry) && ChromeExtensionPackage.StoreId(id) == id &&
+            personal.ExtensionFolders.TryGetValue(id, out var folder) && !string.IsNullOrEmpty(folder) && Path.IsPathFullyQualified(folder)
+            ? new(id, entry.Name, folder) : null;
+    }
+
+    // Older copies had no link. Offer linking only for the same developer
+    // folder or two Store packages, and never infer consent from an ID.
+    internal bool? PersonalExtensionLinked(PersonalExtension source)
+    {
+        if (!CanInstallFromPersonal || PersonalExtensionFor(source.Id) != source) return null;
+        var catalog = CurrentExtensions;
+        if (!catalog.ExtensionPages.ContainsKey(source.Id) ||
+            !catalog.ExtensionFolders.TryGetValue(source.Id, out var folder)) return null;
+        var personal = app.Library("Default");
+        // Keep Unlink available even when Personal has disabled the source.
+        if (personal.ExtensionCopyGroups?.GetValueOrDefault(source.Id) is { } group &&
+            group != Guid.Empty && catalog.ExtensionCopyGroups?.GetValueOrDefault(source.Id) == group) return true;
+        if (!personal.ExtensionPages[source.Id].Enabled) return null;
+        var root = Path.Combine(app.DataPath, "Extensions");
+        if (!string.Equals(folder, source.Folder, StringComparison.OrdinalIgnoreCase) &&
+            !(ExtensionStore.Managed(root, source.Id, folder) && ExtensionStore.Managed(root, source.Id, source.Folder))) return null;
+        return false;
+    }
+
+    private string ExtensionDestination
+    {
+        get
+        {
+            var profile = Address.Clean(app.Library(CurrentProfile).ProfileLabel ??
+                (CurrentProfile == "Default" ? "Personal" : ActiveProfileSpace.Name));
+            if (CurrentSignInStore == CurrentProfile) return profile;
+            var space = Address.Clean(ActiveProfileSpace.Name);
+            return (space == profile ? space : profile + " · " + space) + " (separate sign-ins)";
+        }
+    }
+
+    internal bool ChangePersonalExtensionLink(PersonalExtension source, bool link, Func<bool> isCurrent, Func<string, bool> confirm)
+    {
+        if (!isCurrent() || PersonalExtensionLinked(source) is not { } linked || linked == link) return false;
+        var copy = CurrentExtensions;
+        var original = app.Library("Default").ExtensionPages[source.Id];
+        var entry = copy.ExtensionPages[source.Id];
+        if (link)
+        {
+            if (!confirm($"Link {entry.Name} in {ExtensionDestination} with {app.PersonalProfileName}?\n\n" +
+                $"Use {app.PersonalProfileName}’s current toolbar pin and share future pin changes and update notices. " +
+                "Data, permissions and update approvals stay separate.") || !isCurrent() || CurrentExtensions != copy ||
+                PersonalExtensionLinked(source) != false || !ReferenceEquals(copy.ExtensionPages[source.Id], entry) ||
+                !ReferenceEquals(app.Library("Default").ExtensionPages[source.Id], original)) return false;
+            app.LinkExtensionCopy(copy, source.Id, original);
+        }
+        else
+        {
+            copy.ExtensionCopyGroups!.Remove(source.Id);
+            app.Dirty();
+        }
+        return true;
     }
 
     internal async Task<bool> InstallFromPersonal(PersonalExtension source, Func<bool> isCurrent,
@@ -330,21 +464,30 @@ internal sealed partial class BrowserWindow
     {
         if (!CanInstallFromPersonal) return false;
         var target = CurrentProfile;
+        var store = CurrentSignInStore;
         var library = CurrentExtensions;
-        bool StillHere() => CanInstallFromPersonal && CurrentProfile == target && isCurrent() && PersonalExtensions().Contains(source);
+        if (!app.Library("Default").ExtensionPages.TryGetValue(source.Id, out var original)) return false;
+        bool StillHere() => CanInstallFromPersonal && original.Enabled && CurrentProfile == target && CurrentSignInStore == store &&
+            CurrentExtensions == library && isCurrent() && PersonalExtensionFor(source.Id) == source &&
+            ReferenceEquals(app.Library("Default").ExtensionPages.GetValueOrDefault(source.Id), original);
         if (!StillHere()) return false;
 
-        var destination = Address.Clean(app.Library(target).ProfileLabel ?? ActiveProfileSpace.Name);
+        var destination = ExtensionDestination;
         bool Approve(string title, string access) => confirm($"Install a copy of {title} in {destination}?\n\n" +
-            $"{access}\n\nThe extension can access pages and data in this profile. Its settings and site permissions start fresh.");
+            $"{access}\n\nThe extension can access pages and data here. This copy shares toolbar pin changes and update notices " +
+            $"with {app.PersonalProfileName} and its linked copies. Settings, permissions and update approvals stay separate.");
 
         try
         {
             if (await BrowserProfile() is not { IsInPrivateModeEnabled: false } profile ||
-                !profile.ProfileName.Equals(target, StringComparison.OrdinalIgnoreCase) || !StillHere())
+                !profile.ProfileName.Equals(store, StringComparison.OrdinalIgnoreCase) || !StillHere())
                 return false;
             if (ChromeExtensionPackage.IsManagedInstall(Path.Combine(app.DataPath, "Extensions"), source.Folder))
-                return await AddStoreExtension(profile, library, source.Id, this, StillHere, isCurrent, status, Approve);
+            {
+                if (!await AddStoreExtension(profile, library, source.Id, this, StillHere, isCurrent, status, Approve)) return false;
+                app.LinkExtensionCopy(library, source.Id, original);
+                return true;
+            }
 
             var key = (profile.ProfileName, source.Id);
             if (!app.ExtensionInstalls.Add(key)) return false;
@@ -355,6 +498,7 @@ internal sealed partial class BrowserWindow
                 var manifest = await Task.Run(() => UnpackedExtension.ReadInstalledManifest(source.Folder, source.Id));
                 if (!StillHere()) return false;
                 var (title, access) = ExtensionStore.Manifest(source.Folder, manifest);
+                access = ExtensionNames.Review(title, source.Id, installed.Select(item => (item.Id, item.Name)), access);
                 if (!Approve(title, access + "\n\nTrust the files and future edits in this unpacked folder?\n" + source.Folder) || !StillHere())
                     return false;
 
@@ -363,8 +507,8 @@ internal sealed partial class BrowserWindow
                 if (await Task.Run(() => UnpackedExtension.ReadInstalledManifest(source.Folder, source.Id)) != manifest)
                     throw new InvalidDataException("The extension manifest changed during review. Review it again before installing.");
                 if (!StillHere()) return false;
-                var name = await InstallExtensionPackage(profile, library, source.Id, source.Folder,
-                    app.Library("Default").ExtensionPages.GetValueOrDefault(source.Id)?.UnpackedSource);
+                var name = await InstallExtensionPackage(profile, library, source.Id, source.Folder, original.UnpackedSource);
+                app.LinkExtensionCopy(library, source.Id, original);
                 if (StillHere()) status(name + " installed.");
                 return true;
             }

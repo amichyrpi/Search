@@ -54,6 +54,45 @@ internal static partial class SmokeTest
                 "The system video returned to its original document.", token);
             Check(!page.InPicture && window.FloatingVideoWindow == null && page.Core == controller,
                 "The player released its hold without reloading the tab.");
+            if (native)
+            {
+                // A different loopback port gives this document a distinct
+                // origin. Observe native events without reading its DOM.
+                var provider = new UriBuilder(origin) { Port = new Uri(origin).Port == 44997 ? 44998 : 44997 }
+                    .Uri.GetLeftPart(UriPartial.Authority);
+                ServeFloatingFixture(controller!, provider, $$"""
+                    <!doctype html><body><script>
+                    {{LocalMovie}};
+                    for (const event of ['playing','enterpictureinpicture','leavepictureinpicture'])
+                      testMovie.addEventListener(event, () => parent.postMessage(event,'{{origin}}'));
+                    </script>
+                    """);
+                await page.Execute($$"""
+                    (() => {
+                      const player = document.createElement('iframe');
+                      player.allow = 'autoplay; picture-in-picture';
+                      player.width = 540; player.height = 330;
+                      window.playerEvents = [];
+                      addEventListener('message', e => {
+                        if (e.origin === '{{provider}}' && e.source === player.contentWindow)
+                          playerEvents.push(e.data);
+                      });
+                      player.src = '{{provider}}/embedded-movie';
+                      document.body.replaceChildren(player);
+                    })();
+                    """);
+                await WaitForDocumentCheck(page, "playerEvents.includes('playing')",
+                    "The cross-origin fixture started its own video.", token);
+                Check(await page.PictureInPicture().WaitAsync(token) && window.FloatingVideoWindow == null,
+                    "The command uses native presentation for the embedded player.");
+                await WaitForDocumentCheck(page, "playerEvents.includes('enterpictureinpicture')",
+                    "The embedded document entered system picture in picture.", token);
+                Check(await page.PictureInPicture().WaitAsync(token), "The command returns the embedded player.");
+                await WaitForDocumentCheck(page, "playerEvents.includes('leavepictureinpicture')",
+                    "The original frame received the native dismissal.", token);
+                Check(!page.InPicture && page.Core == controller && !window.Players.IsPictured(video.Id),
+                    "Cross-origin dismissal releases the video hold without replacing the document.");
+            }
         }
         finally
         {

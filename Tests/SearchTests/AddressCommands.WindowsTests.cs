@@ -223,6 +223,7 @@ internal static partial class SmokeTest
     {
         const string popup = "Open Address Fixture Popup";
         const string panel = "Open Address Fixture Panel";
+        const string clickOnly = "Open Address Fixture Click-only";
         var library = window.CurrentExtensions;
         var profile = await window.BrowserProfile() ?? throw new InvalidOperationException("Missing address test profile.");
         var extensions = new List<CoreWebView2BrowserExtension>();
@@ -233,6 +234,14 @@ internal static partial class SmokeTest
                 {"manifest_version":3,"name":"Address Fixture {{type}}","version":"1",{{action}}}
                 """);
             File.WriteAllText(Path.Combine(folder, "fixture.html"), $"<!doctype html><title>{type}</title><b>{type}</b>");
+            if (type == "Click-only")
+                File.WriteAllText(Path.Combine(folder, "worker.js"),
+                    "chrome.action.onClicked.addListener(() => chrome.action.setBadgeText({text:'bad'}));");
+            if (type == "Worker")
+                File.WriteAllText(Path.Combine(folder, "worker.js"), """
+                    chrome.action.onClicked.addListener(() => chrome.action.setBadgeText({text:'bad'}));
+                    chrome.action.setPopup({popup:'fixture.html'});
+                    """);
             var extension = await profile.AddBrowserExtensionAsync(folder).WaitAsync(token);
             extensions.Add(extension);
             app.RegisterExtension(library, extension, folder);
@@ -263,6 +272,7 @@ internal static partial class SmokeTest
         {
             var action = await Install("Popup", "\"action\":{\"default_title\":\"Cobalt Lantern\",\"default_popup\":\"fixture.html\"}");
             var side = await Install("Panel", "\"permissions\":[\"sidePanel\"],\"side_panel\":{\"default_path\":\"fixture.html\"}");
+            await Install("Click-only", "\"background\":{\"service_worker\":\"worker.js\"},\"action\":{\"default_title\":\"Toggle fixture\"}");
             await Install("Options", "\"options_page\":\"fixture.html\"");
             var entry = library.ExtensionPages[action.Id];
             var rows = await Query(window, "co fixt");
@@ -276,10 +286,25 @@ internal static partial class SmokeTest
 
             rows = await Query(window, "> co fixt");
             await Until(() => Row(rows, popup)?.IsSelected == true, "The explicit palette must select the matching extension.");
+            Check(Row(rows, clickOnly) == null, "Unavailable click-only extension actions stay out of commands.");
             Check(window.AddressKey(Key.Enter), "Enter runs the unpinned action from the palette.");
             await Until(() => window.OpenExtensionPopup?.Control.CoreWebView2?.Source ==
                 $"chrome-extension://{action.Id}/fixture.html", "The action did not open its real WebView2 popup.");
             window.RunShortcut(Key.Escape, ModifierKeys.None);
+
+            var worker = await Install("Worker", "\"background\":{\"service_worker\":\"worker.js\"},\"action\":{\"default_title\":\"Copper lamp\"}");
+            Check(library.ExtensionPages[worker.Id].ActionPopup == null, "The worker has no popup in its manifest.");
+            rows = await Query(window, "> copp lamp");
+            await Until(() => Row(rows, "Open Address Fixture Worker")?.IsSelected == true,
+                "The explicit palette did not discover the running worker's popup.");
+            Check(window.AddressKey(Key.Enter), "The resolved worker command runs.");
+            await Until(() => window.OpenExtensionPopup?.Control.CoreWebView2?.Source ==
+                $"chrome-extension://{worker.Id}/fixture.html", "The worker command opened the wrong page.");
+            window.RunShortcut(Key.Escape, ModifierKeys.None);
+            var workerId = worker.Id;
+            await worker.RemoveAsync().WaitAsync(token);
+            extensions.Remove(worker);
+            library.ForgetExtension(workerId);
 
             var outOfProfile = await Query(other, "co fixt");
             Check(Row(outOfProfile, popup) == null, "Another profile does not inherit extension commands.");

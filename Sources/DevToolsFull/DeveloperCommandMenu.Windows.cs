@@ -19,11 +19,14 @@ internal sealed partial class InspectorView
     private readonly Button drawerConsoleButton = Design.Button("Console", "Drawer console", () => { });
     private readonly Button drawerSearchButton = Design.Button("Search", "Drawer search", () => { });
     private readonly TextBlock consoleInMain = Design.Text("The Console is shown in the main panel.", "Muted");
-    private bool drawerSearch;
+    private enum DrawerTab { Console, Search, Rendering, Sensors, Conditions, Blocking, Extensions }
+    private DrawerTab drawerTab;
+    private readonly Dictionary<DrawerTab, Button> drawerTabs = [];
+    private readonly Dictionary<DrawerTab, FrameworkElement> drawerPanels = [];
     private double drawerRatio = 0.42;
     private bool DrawerOpen => drawer.Visibility == Visibility.Visible;
-    private bool SearchingDrawer => DrawerOpen && drawerSearch;
-    private bool ConsoleBelow => DrawerOpen && !drawerSearch && tool != InspectorTool.Console;
+    private bool SearchingDrawer => DrawerOpen && drawerTab == DrawerTab.Search;
+    private bool ConsoleBelow => DrawerOpen && drawerTab == DrawerTab.Console && tool != InspectorTool.Console;
     private string ConsoleQuery => ConsoleBelow ? drawerFilter.Text : filter.Text;
     private Action<InspectorDock> moveDock = null!;
     private Action toggleDevice = null!;
@@ -54,17 +57,39 @@ internal sealed partial class InspectorView
         Design.Use(strip, Panel.BackgroundProperty, "Frame");
         var close = Design.Button(Design.Icon("\uE711"), "Close drawer (Esc)", () => ShowDrawer(null));
         DockPanel.SetDock(close, Dock.Right);
-        drawerConsoleButton.Click += (_, _) => ShowDrawer(false);
-        drawerSearchButton.Click += (_, _) => ShowDrawer(true);
         clearDrawer.Click += (_, _) => messages.Clear();
         SetEntry(drawerFilter, "WebInspectorDrawerFilter", "Filter console messages");
         drawerFilter.TextChanged += (_, _) => visibleMessages.Refresh();
         strip.Children.Add(close);
-        strip.Children.Add(drawerConsoleButton);
-        strip.Children.Add(drawerSearchButton);
-        strip.Children.Add(clearDrawer);
-        strip.Children.Add(drawerFilter);
+        var choices = new StackPanel { Orientation = Orientation.Horizontal };
+        void AddDrawerTab(DrawerTab key, Button button)
+        {
+            drawerTabs.Add(key, button);
+            AutomationProperties.SetAutomationId(button, "WebInspector" + key + (key is DrawerTab.Console or DrawerTab.Search ? "TabBelow" : ""));
+            button.Click += (_, _) => ShowDrawer(key);
+            choices.Children.Add(button);
+        }
+        AddDrawerTab(DrawerTab.Console, drawerConsoleButton);
+        AddDrawerTab(DrawerTab.Search, drawerSearchButton);
+        if (FullToolsEnabled)
+        {
+            AddDrawerTab(DrawerTab.Rendering, Design.Button("Rendering", "Rendering diagnostics", () => { }));
+            AddDrawerTab(DrawerTab.Sensors, Design.Button("Sensors", "Emulate location and orientation", () => { }));
+            AddDrawerTab(DrawerTab.Conditions, Design.Button("Network conditions", "Network conditions", () => { }));
+            AddDrawerTab(DrawerTab.Blocking, Design.Button("Request blocking", "Request blocking", () => { }));
+            AddDrawerTab(DrawerTab.Extensions, Design.Button("Extensions", "Extension panels", () => { }));
+        }
+        strip.Children.Add(new ScrollViewer
+        {
+            Content = choices, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        });
         drawer.Children.Add(strip);
+        var consoleTools = new DockPanel();
+        DockPanel.SetDock(consoleTools, Dock.Top);
+        consoleTools.Children.Add(clearDrawer);
+        consoleTools.Children.Add(drawerFilter);
+        drawer.Children.Add(consoleTools);
         drawer.Children.Add(drawerContents);
         drawerContents.Children.Add(searchDrawer);
         consoleInMain.HorizontalAlignment = HorizontalAlignment.Center;
@@ -90,10 +115,30 @@ internal sealed partial class InspectorView
         drawerRow.Height = new GridLength(DrawerOpen ? drawerRatio : 0, GridUnitType.Star);
     }
 
-    private void ShowDrawer(bool? search, bool focus = true)
+    private void ShowDrawer(DrawerTab? tab, bool focus = true)
     {
-        if (search != null) drawerSearch = search.Value;
-        drawer.Visibility = drawerGrip.Visibility = search == null ? Visibility.Collapsed : Visibility.Visible;
+        if (tab is { } key && key is not (DrawerTab.Console or DrawerTab.Search))
+        {
+            if (!FullToolsEnabled || key == DrawerTab.Sensors && !Target.IsDeveloperLiteTarget) return;
+            if (!drawerPanels.ContainsKey(key))
+            {
+                var content = key switch
+                {
+                    DrawerTab.Rendering => BuildRenderingDrawer(),
+                    DrawerTab.Sensors => BuildSensorsDrawer(),
+                    DrawerTab.Conditions => BuildConditionsDrawer(),
+                    DrawerTab.Blocking => BuildBlockingDrawer(),
+                    DrawerTab.Extensions => BuildExtensionDrawer(),
+                    _ => throw new ArgumentOutOfRangeException(nameof(tab))
+                };
+                FrameworkElement container = key == DrawerTab.Extensions ? content :
+                    new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                drawerPanels.Add(key, container);
+                drawerContents.Children.Add(container);
+            }
+        }
+        if (tab != null) drawerTab = tab.Value;
+        drawer.Visibility = drawerGrip.Visibility = tab == null ? Visibility.Collapsed : Visibility.Visible;
         SizeDrawer();
         if (SearchingDrawer != (sourceResults.Parent == searchDrawer))
         {
@@ -122,11 +167,13 @@ internal sealed partial class InspectorView
         if (!focus) return;
         if (!DrawerOpen) FocusTool();
         else if (SearchingDrawer) { sourceQuery.Focus(); sourceQuery.SelectAll(); }
+        else if (drawerTab != DrawerTab.Console) drawerTabs[drawerTab].Focus();
         else prompt.Focus();
     }
 
     private void ArrangeDrawer()
     {
+        MonitorSourceResponses();
         var host = ConsoleBelow ? drawerContents : primaryTools;
         if (consolePane.Parent != host)
         {
@@ -134,24 +181,143 @@ internal sealed partial class InspectorView
             host.Children.Add(consolePane);
         }
         searchDrawer.Visibility = SearchingDrawer ? Visibility.Visible : Visibility.Collapsed;
-        consoleInMain.Visibility = DrawerOpen && !drawerSearch && tool == InspectorTool.Console
+        foreach (var (key, panel) in drawerPanels)
+            panel.Visibility = DrawerOpen && drawerTab == key ? Visibility.Visible : Visibility.Collapsed;
+        consoleInMain.Visibility = DrawerOpen && drawerTab == DrawerTab.Console && tool == InspectorTool.Console
             ? Visibility.Visible : Visibility.Collapsed;
         consolePane.Visibility = ConsoleBelow || tool == InspectorTool.Console ? Visibility.Visible : Visibility.Collapsed;
         drawerFilter.Visibility = clearDrawer.Visibility = ConsoleBelow ? Visibility.Visible : Visibility.Collapsed;
-        drawerConsoleButton.FontWeight = drawerSearch ? FontWeights.Normal : FontWeights.Bold;
-        drawerSearchButton.FontWeight = drawerSearch ? FontWeights.Bold : FontWeights.Normal;
+        foreach (var (key, button) in drawerTabs)
+            button.FontWeight = drawerTab == key ? FontWeights.Bold : FontWeights.Normal;
+        if (DrawerOpen) drawerTabs[drawerTab].BringIntoView();
         visibleMessages.Refresh();
+    }
+
+    // Keep diagnostics on the inspected page when the drawer is collapsed.
+    // Queue resets with the other per-tab overrides before a new inspector opens.
+    private readonly HashSet<string> renderingOverlays = [];
+    private readonly List<Action<LiteEmulation>> refreshRendering = [];
+    private StackPanel? renderingChoices;
+    private bool syncingRendering;
+
+    internal void RefreshRenderingChoices()
+    {
+        if (renderingChoices != null)
+            renderingChoices.Visibility = Target.SupportsDeveloperLite ? Visibility.Visible : Visibility.Collapsed;
+        if (refreshRendering.Count == 0) return;
+        syncingRendering = true;
+        try
+        {
+            var state = Target.DeveloperLite?.RenderingState ?? new LiteEmulation(MobileTouch: false);
+            foreach (var refresh in refreshRendering) refresh(state);
+        }
+        finally { syncingRendering = false; }
+    }
+
+    private void EmulationChoice(Panel group, string id, string label, string[] options,
+        Func<LiteEmulation, int> read, Func<LiteEmulation, int, LiteEmulation> set)
+    {
+        var picker = new ComboBox { ItemsSource = options, MinWidth = 128 };
+        AutomationProperties.SetAutomationId(picker, "WebInspectorEmulate" + id);
+        AutomationProperties.SetName(picker, label);
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (syncingRendering || !picker.IsVisible || picker.SelectedIndex < 0) return;
+            var index = picker.SelectedIndex;
+            Target.OpenDeveloperLite()?.RenderAs(current => set(current, index));
+        };
+        refreshRendering.Add(current => picker.SelectedIndex = read(current));
+        group.Children.Add(PreferenceRow(label, picker));
+    }
+
+    private StackPanel BuildSensorsDrawer()
+    {
+        var group = new StackPanel { Margin = new Thickness(12, 6, 12, 8) };
+        var locations = LiteLocation.Presets.ToList();
+        var orientations = LiteOrientation.Presets.ToList();
+        EmulationChoice(group, "Location", "Location", ["No override", .. locations.Select(preset => preset.Name)],
+            state => state.Location == null ? 0 : locations.IndexOf(state.Location) + 1,
+            (state, index) => state with { Location = index == 0 ? null : locations[index - 1] });
+        EmulationChoice(group, "Orientation", "Orientation", ["No override", .. orientations.Select(preset => preset.Name)],
+            state => state.Orientation == null ? 0 : orientations.IndexOf(state.Orientation) + 1,
+            (state, index) => state with { Orientation = index == 0 ? null : orientations[index - 1] });
+        var note = Design.Text("Location emulation still requires the site’s permission to use your location.", "Muted");
+        note.TextWrapping = TextWrapping.Wrap;
+        group.Children.Add(note);
+        RefreshRenderingChoices();
+        return group;
+    }
+
+    private static object OverlayArguments(string method, bool enabled) =>
+        method is "Overlay.setShowPaintRects" or "Overlay.setShowLayoutShiftRegions"
+            ? new { result = enabled } : new { show = enabled };
+
+    private StackPanel BuildRenderingDrawer()
+    {
+        var group = new StackPanel { Margin = new Thickness(12, 6, 12, 8) };
+        var status = Design.Text("", "Muted");
+        status.TextWrapping = TextWrapping.Wrap;
+        void Option(string caption, string suffix)
+        {
+            var option = Design.Tick(caption, false);
+            option.Margin = new Thickness(0, 3, 0, 3);
+            AutomationProperties.SetAutomationId(option, "WebInspectorRendering" + suffix);
+            group.Children.Add(option);
+            option.Click += async (_, _) =>
+            {
+                var enable = option.IsChecked == true;
+                var method = "Overlay.setShow" + suffix;
+                option.IsEnabled = false;
+                status.Text = "";
+                if (enable) renderingOverlays.Add(method);
+                var success = inspectedCore is { } core && Target.CanUseInspector &&
+                    (!enable || await Target.ApplyInspectorProtocolSetting(this, core, "DOM.enable", new { }) &&
+                        !dead && await Target.ApplyInspectorProtocolSetting(this, core, "Overlay.enable", new { })) &&
+                    !dead && await Target.ApplyInspectorProtocolSetting(this, core, method, OverlayArguments(method, enable));
+                if (dead) return;
+                if (success != enable) renderingOverlays.Remove(method);
+                option.IsChecked = renderingOverlays.Contains(method);
+                option.IsEnabled = true;
+                if (!success) status.Text = $"Couldn’t change {caption} on this page.";
+            };
+        }
+        Option("Paint flashing", "PaintRects");
+        Option("Layout shift regions", "LayoutShiftRegions");
+        Option("Frame rendering stats", "FPSCounter");
+        Option("Layer borders", "DebugBorders");
+        Option("Scrolling performance issues", "ScrollBottleneckRects");
+        renderingChoices = new StackPanel();
+        group.Children.Add(renderingChoices);
+        EmulationChoice(renderingChoices, "Colors", "Color scheme", ["No override", "Light", "Dark"],
+            state => (int)state.ColorScheme, (state, index) => state with { ColorScheme = (LiteColorScheme)index });
+        EmulationChoice(renderingChoices, "Motion", "Reduced motion", ["No override", "Reduce"],
+            state => state.ReducedMotion ? 1 : 0, (state, index) => state with { ReducedMotion = index == 1 });
+        EmulationChoice(renderingChoices, "Vision", "Vision",
+            ["No override", "Blurred vision", "Protanopia", "Deuteranopia", "Tritanopia", "Achromatopsia"],
+            state => (int)state.Vision, (state, index) => state with { Vision = (LiteVision)index });
+        RefreshRenderingChoices();
+        group.Children.Add(status);
+        return group;
+    }
+
+    private void CloseRendering()
+    {
+        if (inspectedCore is { } core)
+            foreach (var method in renderingOverlays)
+                _ = Target.ApplyInspectorProtocolSetting(this, core, method, OverlayArguments(method, false), closing: true);
+        renderingOverlays.Clear();
     }
 
     private void FocusConsole()
     {
         if (tool == InspectorTool.Console) prompt.Focus();
-        else ShowDrawer(false);
+        else ShowDrawer(DrawerTab.Console);
     }
 
     internal bool TryInspectorKey(Key key, ModifierKeys modifiers)
     {
         if (SettingsShown) return SettingsKey(key, modifiers);
+        if (tool == InspectorTool.Network && NetworkSuggestionKey(key, modifiers)) return true;
         if (quickBox.IsVisible && modifiers is ModifierKeys.None or ModifierKeys.Shift &&
             key is Key.Up or Key.Down or Key.Enter or Key.Escape)
         {
@@ -205,11 +371,43 @@ internal sealed partial class InspectorView
             yield return Row("Show " + (panel == InspectorTool.CSSOverview ? "CSS overview" : panel.ToString()),
                 "Panel", () => SelectTool(panel));
         }
-        yield return Row("Toggle drawer", "Drawer", () => ShowDrawer(DrawerOpen ? null : drawerSearch), Shortcut(DeveloperShortcutAction.ToggleDrawer));
+        yield return Row("Toggle drawer", "Drawer", () => ShowDrawer(DrawerOpen ? null : drawerTab), Shortcut(DeveloperShortcutAction.ToggleDrawer));
         yield return Row("Show Shortcuts", "Settings", OpenShortcutSettings, Shortcut(DeveloperShortcutAction.Settings));
         yield return Row((NumberKeysSwitchPanels ? "Disable " : "Enable ") + NumberKeysLabel, "Global",
             () => SetPanelNumberKeys(!NumberKeysSwitchPanels));
-        yield return Row("Show Search", "Drawer", () => ShowDrawer(true));
+        yield return Row("Show Search", "Drawer", () => ShowDrawer(DrawerTab.Search));
+        if (FullToolsEnabled) yield return Row("Show Rendering", "Drawer", () => ShowDrawer(DrawerTab.Rendering));
+        if (FullToolsEnabled)
+        {
+            yield return Row("Show Network conditions", "Drawer", () => ShowDrawer(DrawerTab.Conditions));
+            yield return Row("Show Request blocking", "Drawer", () => ShowDrawer(DrawerTab.Blocking));
+            if (HasExtensionTools) yield return Row("Show Extension panels", "Drawer", () => ShowDrawer(DrawerTab.Extensions));
+            yield return Row("Go offline", "Network", () => _ = SetNetworkPreset("offline"));
+            yield return Row("Go online", "Network", () => _ = SetNetworkPreset("unrestricted"));
+            yield return Row("Enable fast 4G throttling", "Network", () => _ = SetNetworkPreset("fast4G"));
+            yield return Row("Enable slow 4G throttling", "Network", () => _ = SetNetworkPreset("slow4G"));
+            yield return Row("Enable 3G throttling", "Network", () => _ = SetNetworkPreset("threeG"));
+        }
+        if (FullToolsEnabled && Target.IsDeveloperLiteTarget)
+        {
+            yield return Row("Show Sensors", "Drawer", () => ShowDrawer(DrawerTab.Sensors));
+            void Render(Func<LiteEmulation, LiteEmulation> change) => Target.OpenDeveloperLite()?.RenderAs(change);
+            foreach (var scheme in Enum.GetValues<LiteColorScheme>())
+                yield return Row(scheme == LiteColorScheme.Default ? "Do not emulate CSS prefers-color-scheme" :
+                    "Emulate CSS prefers-color-scheme: " + scheme.ToString().ToLowerInvariant(), "Rendering",
+                    () => Render(state => state with { ColorScheme = scheme }));
+            yield return Row("Emulate CSS prefers-reduced-motion: reduce", "Rendering",
+                () => Render(state => state with { ReducedMotion = true }));
+            yield return Row("Do not emulate CSS prefers-reduced-motion", "Rendering",
+                () => Render(state => state with { ReducedMotion = false }));
+            foreach (var vision in Enum.GetValues<LiteVision>())
+                yield return Row(vision switch
+                {
+                    LiteVision.Default => "Do not emulate any vision deficiency",
+                    LiteVision.Blurred => "Emulate blurred vision",
+                    _ => "Emulate " + vision.ToString().ToLowerInvariant()
+                }, "Rendering", () => Render(state => state with { Vision = vision }));
+        }
         yield return Row("Select an element in the page to inspect it", "Elements", () =>
         {
             SelectTool(InspectorTool.Elements);
@@ -220,7 +418,7 @@ internal sealed partial class InspectorView
         yield return Row("Capture area screenshot", "Screenshot", () => _ = SaveScreenshot(CaptureKind.Area));
         yield return Row("Capture node screenshot", "Screenshot", () => _ = SaveScreenshot(CaptureKind.Element));
         yield return Row("Create new snippet", "Sources", () => EditSnippet(snippets.Create()));
-        yield return Row("Search in all files", "Sources", () => ShowDrawer(true), Shortcut(DeveloperShortcutAction.SearchAllFiles));
+        yield return Row("Search in all files", "Sources", () => ShowDrawer(DrawerTab.Search), Shortcut(DeveloperShortcutAction.SearchAllFiles));
         if (sourceMatches.Count > 0)
         {
             yield return Row("Expand all search results", "Search", () => SetSourceResultsExpanded(true),

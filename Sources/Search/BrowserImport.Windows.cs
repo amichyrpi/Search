@@ -36,10 +36,12 @@ internal sealed partial class BrowserWindow
     internal bool ApplyImportedSettings(SettingsTransfer transfer, Window owner, Func<bool> stillHere)
     {
         var protections = transfer.ProtectionsTurnedOff(Prefs);
-        var notice = "Apply the appearance, tab, privacy and ad blocking choices in this file?";
+        var changes = transfer.Preview(Prefs);
+        var notice = changes.Count == 0 ? "Your settings already match the supported choices in this file." :
+            "Review the changes before importing:\n\n" + string.Join("\n", changes);
         if (transfer.CustomFilters != null) notice += "\n\nCustom rules in the file replace your current rules.";
         if (protections.Count > 0) notice += "\n\nThis turns off " + string.Join(", ", protections) + ".";
-        if (!Confirm(notice) || !stillHere()) return false;
+        if (!ConfirmPreview(notice) || !stillHere()) return false;
         var subscriptions = transfer.NewSubscriptions(Prefs);
         var add = subscriptions.Length > 0 && Confirm(
             $"Also add {subscriptions.Length} filter subscription(s)? Search downloads rules from these providers when custom filters are enabled.\n\n" +
@@ -51,6 +53,38 @@ internal sealed partial class BrowserWindow
 
         bool Confirm(string question) => MessageBox.Show(owner, question, "Search",
             MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+
+        bool ConfirmPreview(string question)
+        {
+            var dialog = new Window
+            {
+                Owner = owner, Title = "Import Search settings", Width = 480, Height = 470,
+                MinWidth = 380, MinHeight = 300, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                ResizeMode = ResizeMode.CanResize, ShowInTaskbar = false
+            };
+            Design.Use(dialog, BackgroundProperty, "Ground");
+            var body = new DockPanel { Margin = new Thickness(18) };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            DockPanel.SetDock(buttons, Dock.Bottom);
+            var cancel = Design.ActionPill("Cancel", "Cancel import", () => dialog.DialogResult = false);
+            cancel.IsCancel = cancel.IsDefault = true;
+            cancel.Margin = new Thickness(0, 14, 8, 0);
+            var apply = Design.ActionPill("Import", "Apply settings", () => dialog.DialogResult = true, filled: true);
+            apply.Margin = new Thickness(0, 14, 0, 0);
+            buttons.Children.Add(cancel);
+            buttons.Children.Add(apply);
+            body.Children.Add(buttons);
+            var description = Design.Text(question);
+            description.TextWrapping = TextWrapping.Wrap;
+            description.Margin = new Thickness(0, 0, 12, 0);
+            body.Children.Add(new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = description
+            });
+            dialog.Content = body;
+            return dialog.ShowDialog() == true;
+        }
     }
 
     internal bool ExportSettingsFile(Window owner)
