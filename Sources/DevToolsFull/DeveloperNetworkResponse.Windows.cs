@@ -336,6 +336,21 @@ internal sealed partial class InspectorView
         if (row.Expandable)
         {
             item.Items.Add("…");
+            item.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                for (var hit = e.OriginalSource as Visual; hit != null; hit = VisualTreeHelper.GetParent(hit) as Visual)
+                {
+                    if (hit is System.Windows.Controls.Primitives.ButtonBase) return;
+                    if (hit is not TreeViewItem target) continue;
+                    if (target != item) return;
+                    e.Handled = true;
+                    item.IsSelected = true;
+                    item.Focus();
+                    if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) Expand(item, !item.IsExpanded, includeRoot: true);
+                    else item.IsExpanded = !item.IsExpanded;
+                    break;
+                }
+            };
             item.Expanded += (_, args) =>
             {
                 if (args.OriginalSource != item || item.Items.Count != 1 || item.Items[0] is not string) return;
@@ -384,14 +399,14 @@ internal sealed partial class InspectorView
         item.ContextMenu = menu;
         return item;
 
-        static void Expand(TreeViewItem root, bool open)
+        static void Expand(TreeViewItem root, bool open, bool includeRoot = false)
         {
             var stack = new Stack<TreeViewItem>();
             stack.Push(root);
             var remaining = 10_000;
             while (remaining > 0 && stack.TryPop(out var current))
             {
-                if (current != root || open) current.IsExpanded = open;
+                if (current != root || open || includeRoot) current.IsExpanded = open;
                 remaining -= Math.Max(1, current.Items.Count);
                 foreach (var child in current.Items.OfType<TreeViewItem>())
                     if (child.HasItems) stack.Push(child);
@@ -399,7 +414,7 @@ internal sealed partial class InspectorView
         }
     }
 
-    private static void MenuAction(ContextMenu menu, string title, Action run)
+    private static void MenuAction(ItemsControl menu, string title, Action run)
     {
         var entry = new MenuItem { Header = title };
         entry.Click += (_, _) => run();

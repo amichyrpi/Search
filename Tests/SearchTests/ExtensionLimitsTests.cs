@@ -5,6 +5,35 @@ namespace Search.Tests;
 
 public sealed class ExtensionLimitsTests
 {
+    [Theory]
+    [InlineData(2, false, false)]
+    [InlineData(2, false, true)]
+    [InlineData(2, true, false)]
+    [InlineData(2, true, true)]
+    [InlineData(3, false, false)]
+    [InlineData(3, false, true)]
+    [InlineData(3, true, false)]
+    [InlineData(3, true, true)]
+    public void BlockingIsDisclosedIndependentlyOfTheWebAssemblyPolicy(int version, bool blocking, bool wasm)
+    {
+        var policy = wasm ? "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" : "script-src 'self'; object-src 'self'";
+        var manifest = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            manifest_version = version,
+            permissions = blocking ? new[] { "webRequest", "webRequestBlocking" } : new[] { "webRequest" },
+            content_security_policy = version == 2 ? (object)policy : new { extension_pages = policy }
+        });
+        var access = ExtensionEntry.Read("Test", manifest).SiteAccess!;
+        if (blocking)
+        {
+            var notice = Assert.Single(access.CompatibilityNotices());
+            Assert.Contains("may go unblocked", notice);
+            Assert.Contains(notice, access.InstallSummary());
+        }
+        else Assert.Empty(access.CompatibilityNotices());
+        Assert.DoesNotContain("WebAssembly", access.InstallSummary());
+    }
+
     [Fact]
     public void WarnsAboutGivingUpBroadAccessAlongsideRequiredSites()
     {

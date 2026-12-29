@@ -294,6 +294,11 @@ internal sealed class SavedCards(string directory, Func<byte[], byte[], byte[]> 
         lock (Gate) return Read().Select(entry => entry.Summary).ToArray();
     }
 
+    internal SavedCard[] ForCheckout(DateTime now) => List().Where(card => !card.Expiry.Expired(now)).ToArray();
+
+    internal bool Known(string number, CardExpiry expiry) => List().Any(card =>
+        card.Brand == CardNumber.Brand(number) && card.LastFour == number[^4..] && card.Expiry == expiry);
+
     internal SavedCard? Keep(CardSecret secret, string nickname, Guid? replacing = null)
     {
         if (CardNumber.Clean(secret.Number) != secret.Number || !secret.Expiry.Valid) return null;
@@ -834,7 +839,7 @@ internal sealed partial class TabPage
         var store = new SavedCards(app.DataPath);
         var proof = PasswordProofWindows.Shared.Proof;
 #endif
-        var cards = store.List();
+        var cards = store.ForCheckout(DateTime.Now);
         if (cards.Length == 0) return true;
         var shown = Environment.TickCount64;
         ShowLoginOffer(target, left, top, bottom, width, cards.Select(card =>
@@ -844,7 +849,8 @@ internal sealed partial class TabPage
 
         async Task Choose(SavedCard card)
         {
-            if (fillingSavedLogin || !Current() || Environment.TickCount64 - shown < MinimumPaymentOfferAge) return;
+            if (fillingSavedLogin || !Current() || card.Expiry.Expired(DateTime.Now) ||
+                Environment.TickCount64 - shown < MinimumPaymentOfferAge) return;
             fillingSavedLogin = true;
             try
             {

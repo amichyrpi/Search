@@ -317,6 +317,7 @@ internal sealed partial class InspectorView
     internal bool TryInspectorKey(Key key, ModifierKeys modifiers)
     {
         if (SettingsShown) return SettingsKey(key, modifiers);
+        if (tool == InspectorTool.Network && NetworkSuggestionKey(key, modifiers)) return true;
         if (quickBox.IsVisible && modifiers is ModifierKeys.None or ModifierKeys.Shift &&
             key is Key.Up or Key.Down or Key.Enter or Key.Escape)
         {

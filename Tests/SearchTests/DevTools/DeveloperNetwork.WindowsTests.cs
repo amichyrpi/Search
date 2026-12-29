@@ -39,6 +39,9 @@ internal static partial class SmokeTest
             var page = window.GetPage(regular);
             await WaitFor(page, "/developer-start", token);
             var inspector = Dock(page, InspectorTool.Network);
+            // Let the new dock attach before opening Settings. Its first
+            // visibility change selects Shortcuts and can replace Preferences.
+            await Idle(window, token);
             string? copied = null;
             inspector.NetworkCopySink = value => copied = value;
             void CopyItem(ContextMenu menu, string title)
@@ -336,6 +339,19 @@ internal static partial class SmokeTest
             list.SelectedIndex = 0;
             Check(details.Text.Contains("net::ERR_EMPTY_RESPONSE"), "The failed row shows WebView2's network error.");
 
+            query.Focus();
+            query.Text = "has-request-header:x-request-fix";
+            var suggestions = Element<ListBox>(inspector, "NetworkFilterSuggestions");
+            Check(suggestions.IsVisible && Equals(suggestions.SelectedItem, "has-request-header:x-request-fixture"),
+                "The filter offers live header names from the current recording.");
+            KeyDown(query, Key.Tab);
+            Check(query.Text == "has-request-header:x-request-fixture" && !suggestions.IsVisible,
+                "Tab completes the filter word.");
+            query.Text += " -is:";
+            KeyDown(query, Key.Down);
+            Check(Equals(suggestions.SelectedItem, "-is:running") && inspector.TryInspectorKey(Key.Escape, ModifierKeys.None)
+                && !suggestions.IsVisible, "Keyboard selection and Escape operate on the suggestions first.");
+            list.Focus();
             query.Text = "has-request-header:x-request-fixture";
             Check(list.Items.Count == 3, "The header filter matches both redirect hops and the POST.");
             var invert = VisualChildren(inspector).OfType<CheckBox>().Single(box => AutomationProperties.GetName(box) == "Invert");
@@ -349,6 +365,11 @@ internal static partial class SmokeTest
             ToggleOption("Color-code resource types", false);
             Check(!overview.ColorByType, "Resource colors can be turned off.");
             ToggleOption("Color-code resource types", true);
+            ToggleOption("Big request rows", true);
+            Check(NetworkCell(list.Items[^1], "Name").EndsWith("\n" + new Uri(origin).Authority, StringComparison.Ordinal) &&
+                NetworkCell(list.Items[^1], "Time").Contains('\n') && prefs.InspectorNetworkColumns?.BigRows == true,
+                "Big request rows show the folder and time to first byte.");
+            ToggleOption("Big request rows", false);
             KeyDown(list, Key.End);
             await Until(() => list.SelectedIndex == 2 && details.Text.Contains("developer-post"),
                 "End selects the last matching request and updates its details.");
@@ -385,6 +406,44 @@ internal static partial class SmokeTest
                 .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(columns.Columns.Count == 8 && NetworkCell(list.Items[0], "Name") == "developer-redirect",
                 "Reset columns removes metadata and custom headers and restores capture order.");
+            await Idle(window, token);
+            var rowMenu = ((ListViewItem)list.ItemContainerGenerator.ContainerFromIndex(0)).ContextMenu;
+            rowMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            var headerOptions = rowMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Header Options"));
+            var waterfall = headerOptions.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Waterfall"));
+            Check(waterfall.Items.Count == 5, "Row header options include all five waterfall sorts.");
+            waterfall.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Latency"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var responses = headerOptions.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Response headers"));
+            responses.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Manage Header Columns…"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var headerName = Element<TextBox>(inspector, "NetworkHeaderName");
+            headerName.Text = "not a:header";
+            Check(!VisualChildren(inspector).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == "Add custom header").IsEnabled, "Invalid header names are rejected.");
+            headerName.Text = "  X-Future  ";
+            Click(inspector, "Add custom header");
+            Check(Equals(((GridViewColumnHeader)columns.Columns[^1].Header).Content, "x-future") &&
+                prefs.InspectorNetworkColumns?.CustomHeaderNames().SequenceEqual(["x-future"]) == true,
+                "A custom response header is normalized and added before first use.");
+            headerName.Text = "x-future";
+            Click(inspector, "Add custom header");
+            Check(columns.Columns.Count == 9, "Adding the same header twice keeps one column.");
+            // The refreshed choices are hosted in a ScrollViewer. Wait for
+            // its content presenter to attach before inspecting the row.
+            await Idle(window, token);
+            var future = VisualChildren(inspector).OfType<CheckBox>().Single(box =>
+                AutomationProperties.GetName(box) == "x-future");
+            future.IsChecked = false;
+            future.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Check(columns.Columns.Count == 8 && prefs.InspectorNetworkColumns?.CustomHeaderNames().Single() == "x-future",
+                "Hiding a custom header preserves the saved choice.");
+            Click(inspector, "Remove x-future");
+            Check(prefs.InspectorNetworkColumns?.CustomHeaderNames().Any() == false,
+                "Deleting a custom header removes the saved choice.");
+            Click(inspector, "Close header columns");
+            menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Reset columns"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
             query.Text = "";
             Click(inspector, "Clear network requests");

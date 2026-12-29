@@ -700,6 +700,18 @@ internal static partial class SmokeTest
             finally { timeout.Cancel(); }
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS_NETWORK") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseDeveloperNetwork(app, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS Developer Tools Network.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS") == "1")
         {
             try

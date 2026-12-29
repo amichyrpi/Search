@@ -53,8 +53,8 @@
       "Browser.cs returns early when reselecting the already active tab and avoids a second pane selection event. TabSelectionTests.WindowsTests.cs exercises selection, but AppKit notification counts have no direct WPF test."
     ],
     "Tests/SearchTests/ChromeExtensionsPageTests.swift": [
-      "Partial",
-      "AddressTests.cs and ScrollMediaSettings.WindowsTests.cs check that explicit entry of chrome://extensions opens Search's Extensions settings, while a website cannot open that page by script. The direct entry and renderer boundary are exercised; extension-initiated entry and the side panel still need dedicated cases."
+      "Verified",
+      "ExtensionPagesTests.cs checks explicit address entry and denial from agents and panels. ExtensionNativeAccess.WindowsTests.cs checks renderer navigation and window.open for both settings URLs in a disposable WebView2 profile."
     ],
     "Tests/SearchTests/DuskWritingTests.swift": [
       "Partial",
@@ -85,8 +85,8 @@
       "Proxy.Windows.cs configures Chromium to disable non-proxied WebRTC UDP for proxy windows. Windows does not duplicate the WebKit shim's rejection and the effect of extension policy changes still needs runtime verification."
     ],
     "Tests/SearchTests/ExtensionsCommandTests.swift": [
-      "Partial",
-      "Shortcuts.cs dispatches the Extensions command through ExtensionsUI.cs. ExtensionPopupSizingTests.cs exercises extension lists, controls and docking. The complete same-command toggle matrix still needs testing."
+      "Verified",
+      "ExtensionPopupSizingTests.cs exercises Ctrl+Alt+E twice in eight combinations of layout, button visibility and folded state. It checks a single open list with the installed extension, dismissal, and preservation of the active tab and sidebar."
     ],
     "Tests/SearchTests/FloatSeekTests.swift": [
       "Partial",
@@ -2189,8 +2189,8 @@
       "DeveloperToolsSessionTypes.cs and DevToolsFullTests.cs cover part of the panel. Request records track status, cache, failure, transfer size and duration."
     ],
     "Sources/DevToolsFull/DeveloperNetworkColumns.swift": [
-      "Partial",
-      "DeveloperNetworkColumns.cs and DevToolsFullTests.cs check numeric sorting and dynamic request and response header columns. DeveloperNetwork.WindowsTests.cs checks saved widths, metadata visibility, header direction and private sessions."
+      "Verified",
+      "DeveloperNetworkView.Windows.cs and DeveloperNetworkColumns.cs provide row and header menus, custom headers, sort and layout state. DeveloperNetwork.WindowsTests.cs checks adding, hiding, restoring and deleting header columns, duplicates, request and response sorting, saved widths, reset and private isolation."
     ],
     "Sources/DevToolsFull/DeveloperNetworkCookies.swift": [
       "Verified",
@@ -2201,8 +2201,8 @@
       "DeveloperNetworkPayload.Windows.cs and DeveloperNetworkDetails.cs cover form and JSON payloads, query fields, raw headers, call stacks and timing. DeveloperNetwork.WindowsTests.cs exercises loopback forms and omitted file bodies. Overrides, source maps and media previews remain."
     ],
     "Sources/DevToolsFull/DeveloperNetworkFilter.swift": [
-      "Partial",
-      "DeveloperNetworkFilter.cs and DevToolsFullTests.cs cover part of the panel. URL text, regular expressions, keyed filters, negation and inversion."
+      "Verified",
+      "DeveloperNetworkFilter.cs, DeveloperNetworkColumns.cs and DeveloperNetworkView.Windows.cs implement the 21 filter keys, inversion, negative terms, regular expressions, sorting, suggestions and large rows. DevToolsFullTests.cs and DeveloperNetwork.WindowsTests.cs check live request matching, keyboard completion, dismissal, host and path labels and time to first byte."
     ],
     "Sources/DevToolsFull/DeveloperNetworkTools.swift": [
       "Partial",
@@ -2378,7 +2378,7 @@
     ],
     "Tests/SearchTests/ContactFillTests.swift": [
       "Partial",
-      "ContactFillTests.WindowsTests.cs covers manually saved shipping and billing addresses, field eligibility and hidden-field protection. Personal contact lookup is excluded."
+      "SavedAddressRows.WindowsTests.cs and ContactFillTests.WindowsTests.cs exercise shipping and billing fields, partial and single-field fills, disabled inputs, changed forms and payment-field isolation. Contact lookup is excluded and native focus relay differences remain."
     ],
     "Tests/PageFindHarness.swift": [
       "Partial",
@@ -2418,11 +2418,11 @@
     ],
     "Sources/Search/Cards.swift": [
       "Partial",
-      "SavedCards.WindowsTests.cs checks synthetic brands, expiry, selection and protected storage. PasswordProofTests.cs bounds reuse to one minute per profile, window and origin. SavedAddressRows.WindowsTests.cs exercises checkout, changed fields and skipping security codes. Payment frames, save prompts and live Windows Hello remain open."
+      "SavedCards.WindowsTests.cs checks card metadata, expiry and protected reads. ContactFillTests.WindowsTests.cs covers same-origin and isolated provider frames, including a locally intercepted cross-site checkout. CardSave.WindowsTests.cs exercises consent and trusted edits. A real provider transaction and card-specific Windows Hello interaction were not exercised."
     ],
     "Sources/Search/CardsUI.swift": [
       "Partial",
-      "SavedCards.WindowsTests.cs checks synthetic brands, expiry, selection and protected storage. PasswordProofTests.cs bounds reuse to one minute per profile, window and origin. SavedAddressRows.WindowsTests.cs exercises checkout, changed fields and skipping security codes. Payment frames, save prompts and live Windows Hello remain open."
+      "SignInSettings.WindowsTests.cs covers the switch and manager. CardSave.WindowsTests.cs covers the checkout prompt, consent, opt-outs and duplicate suppression. Bulk opt-out reset and manual edits using Windows Hello remain open."
     ],
     "Tests/SearchTests/CaptureChoicesTests.swift": [
       "Partial",
@@ -2649,8 +2649,8 @@
       "ExtensionSiteAccessTests.cs and ExtensionPopupSizingTests.cs check required, optional and absent native messaging declarations, grants and missing-host errors in WebView2. No installed native host was exercised."
     ],
     "Tests/SearchTests/ExtensionNativePermissionTests.swift": [
-      "Partial",
-      "ExtensionSiteAccessTests.cs and ExtensionPopupSizingTests.cs check required, optional and absent native messaging declarations, grants and missing-host errors in WebView2. No installed native host was exercised."
+      "Verified",
+      "ExtensionSiteAccessTests.cs and ExtensionPopupSizingTests.cs check required, optional and absent native messaging declarations and effective grants in WebView2. Both native messaging APIs report a missing host. An installed host is outside this permission test."
     ],
     "Tests/SearchTests/ExtensionPortTests.swift": [
       "Partial",
@@ -2713,8 +2713,8 @@
       "DeveloperNetworkResponse.cs and DeveloperNetworkResponse.Windows.cs offer base64, UTF-8 and hex with offsets. DevToolsFullTests.cs and DeveloperNetwork.WindowsTests.cs verify bytes received from WebView2."
     ],
     "Sources/DevToolsFull/DeveloperNetworkJSON.swift": [
-      "Partial",
-      "DeveloperNetworkResponse.cs and DeveloperNetwork.WindowsTests.cs cover typed values, escaped and Unicode JSON paths, property and object copies, page boundaries and stale controls after reopening. Parser equivalence on all input remains open."
+      "Verified",
+      "DeveloperNetworkResponse.cs and DeveloperNetworkResponse.Windows.cs present JSON in Network. DevToolsFullTests.cs and DeveloperNetwork.WindowsTests.cs exercise nesting limits, malformed syntax, unpaired and paired escapes, key ordering, value formatting, paged arrays, typed paths, tree expansion and property and object copies."
     ],
     "Sources/DevToolsFull/DeveloperNetworkFormats.swift": [
       "Partial",
@@ -3213,8 +3213,8 @@
       "DeveloperSources.WindowsTests.cs and the dock tests exercise command search, zoom, lower console and search, and profile-scoped snippets. Additional release panels and shortcuts remain."
     ],
     "Tests/SearchTests/SavedCardsTests.swift": [
-      "Partial",
-      "SavedCards.WindowsTests.cs checks synthetic brands, expiry, selection and protected storage. PasswordProofTests.cs bounds reuse to one minute per profile, window and origin. SavedAddressRows.WindowsTests.cs exercises checkout, changed fields and skipping security codes. Payment frames, save prompts and live Windows Hello remain open."
+      "Verified",
+      "SavedCards.WindowsTests.cs and PasswordProofTests.cs exercise synthetic card validation, metadata, expiry and scoped proof reuse. SavedAddressRows.WindowsTests.cs, ContactFillTests.WindowsTests.cs and CardSave.WindowsTests.cs exercise checkout shapes, typed submissions, opt-outs, switch-off, InPrivate suppression, frame isolation and refusal to fill the security code."
     ],
     "Sources/Search/PageQuestions.swift": [
       "Partial",
@@ -3601,8 +3601,8 @@
       "DeveloperCoverage.Windows.cs records precise V8 function or block coverage and Chromium stylesheet rule usage over a reload. Inspector.WindowsTests.cs checks live CSS updates, unused tails, entirely unused stylesheets and opening the first unused selector for inline and linked styles. CSS uses full sheet lengths in UTF-16 units. JavaScript uses V8 ranges. The live test exports source text and executed ranges as JSON, including nested used and unused code. Source export requires available HTTP(S) scripts from the current document. Scripts sharing a URL are listed by script ID instead of merged."
     ],
     "Sources/DevToolsFull/DeveloperCoverageView.swift": [
-      "Partial",
-      "Inspector.WindowsTests.cs covers reload, restart, live CSS, stopping, filtering by type and URL, relative bar widths, copying a URL to a test sink, JSON export and clearing. Opening rows reveals linked CSS, inline CSS or a recorded script with executed, blank and unused lines distinguished in the Sources gutter."
+      "Verified",
+      "Inspector.WindowsTests.cs exercises the docked coverage UI with reload, restart, block granularity, live CSS, final results, URL and type filtering, empty results, percentage totals, ordering and scaled bars. It opens linked and inline CSS and a recorded script in Sources, checks gutter marks, copies a URL to a test sink, exports JSON and clears the recording."
     ],
     "Sources/DevToolsFull/DeveloperIssues.swift": [
       "Partial",
@@ -4097,8 +4097,8 @@
       "ExtensionNativeCapabilities installs Ctrl+Shift+Y in an MV3 manifest and checks the named command appears in chrome.commands.getAll. Shortcut activation and macOS character conversion are untested."
     ],
     "Tests/SearchTests/ExtensionLimitsTests.swift": [
-      "Partial",
-      "ExtensionLimitsTests.cs covers webRequestBlocking disclosures, valid devtools_page declarations and rejection of external or malformed paths. The review describes panel access. macOS WebAssembly restrictions do not apply."
+      "Verified",
+      "ExtensionLimitsTests.cs exercises the manifest V2 and V3 combinations for blocking and WebAssembly disclosure. ExtensionNativeAccess.WindowsTests.cs loads a WebAssembly module under the declared V3 content security policy in WebView2."
     ],
     "Tests/SearchTests/ExtensionOptionalGrantsTests.swift": [
       "Partial",
@@ -4767,8 +4767,8 @@
       "Personal contact autofill was removed. Search keeps only explicitly saved addresses."
     ],
     "cards.fill": [
-      "Partial",
-      "SignInSettings.WindowsTests.cs checks the switch and manager. ContactFillTests.WindowsTests.cs uses a synthetic card in HTTPS WebView2, checks provider origins, same-origin frame fills, disabled settings, blocking unrelated frames, moved frames and stale inputs, and leaves the security code empty. CardSave.WindowsTests.cs checks proof, consent and site opt-outs. The fixtures use test proof. The intercepted HTTPS checkout also passed three repeated runs with the provider isolated in a separate renderer, including replacement during proof. Nested checkout and provider renderers also passed with synthetic origins and top-level-only addresses. The test also covers local child frames inside a remote provider, sandbox rejection and replacing the child while approval is pending. Live providers remain unverified."
+      "Verified",
+      "SignInSettings.WindowsTests.cs verifies the switch and manager. SavedCards.WindowsTests.cs and PasswordProofTests.cs cover protected card access and one-minute site proof. ContactFillTests.WindowsTests.cs verifies saved addresses, selective card filling, disabled and InPrivate tabs, replaced and nested frames and an intercepted cross-site provider in WebView2. CardSave.WindowsTests.cs verifies trusted edits, consent, opt-outs and duplicate suppression. Tests use synthetic credentials, local responses and a proof callback. No payment or live provider account is used."
     ],
     "passkeys": [
       "Excluded on Windows",

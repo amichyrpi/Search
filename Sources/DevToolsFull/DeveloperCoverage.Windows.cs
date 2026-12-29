@@ -21,7 +21,8 @@ internal sealed partial class InspectorView
     private Button? coverageExport;
     private readonly ListView coverageTable = new();
     private readonly TextBox coverageFilter = new();
-    private readonly TextBlock coverageStatus = Design.Text("Reload to start collecting coverage.", "Muted", 12);
+    private const string CoverageInstructions = "Reload to start collecting coverage. Blue marks executed code and red marks unused code here and in Sources.";
+    private readonly TextBlock coverageStatus = Design.Text(CoverageInstructions, "Muted", 12);
     private readonly ComboBox coverageType = new() { ItemsSource = new[] { "All", "JavaScript", "CSS" }, SelectedIndex = 0 };
     private readonly ComboBox coverageMode = new() { ItemsSource = new[] { "Per function", "Per block" }, SelectedIndex = 0 };
     private Button? coverageRecord, coverageUpdate, coverageRestart, coverageClear;
@@ -31,9 +32,12 @@ internal sealed partial class InspectorView
         string? ScriptId = null)
     {
         public string TotalLabel => Total.ToString("N0");
-        public string UnusedLabel => $"{Total - Used:N0}  ({(Total - Used) * 100d / Total:0.0}%)";
-        public override string ToString() => $"{Kind}    {Used:N0} / {Total:N0} used    {Total - Used:N0} unused  ({(Total - Used) * 100d / Total:0.0}%)    {Url}";
+        public string UnusedLabel => $"{Total - Used:N0}  ({CoveragePercent(Total - Used, Total)})";
+        public override string ToString() => $"{Kind}    {Used:N0} / {Total:N0} used    {UnusedLabel} unused    {Url}";
     }
+
+    private static string CoveragePercent(long count, long total) =>
+        total == 0 || count == 0 ? "0%" : count == total ? "100%" : $"{100d * count / total:F1}%";
 
     private void ObserveCoverageSheets()
     {
@@ -82,6 +86,7 @@ internal sealed partial class InspectorView
         });
         coverageClear.IsEnabled = false;
         bar.Children.Add(coverageClear);
+        AutomationProperties.SetAutomationId(coverageMode, "CoverageMode");
         bar.Children.Add(coverageMode);
         AutomationProperties.SetAutomationId(coverageType, "CoverageType");
         bar.Children.Add(coverageType);
@@ -212,15 +217,20 @@ internal sealed partial class InspectorView
 
     private void RenderCoverage()
     {
-        var rows = coverageResults.Where(x => (coverageType.SelectedIndex == 0 || x.Kind == coverageType.SelectedItem as string) &&
-            x.Url.Contains(coverageFilter.Text.Trim(), StringComparison.OrdinalIgnoreCase)).OrderByDescending(x => x.Total - x.Used).ToArray();
+        var type = coverageType.SelectedIndex == 0 ? null : coverageType.SelectedItem as string;
+        var filter = coverageFilter.Text.Trim();
+        var rows = coverageResults.Where(x => (type == null || x.Kind == type) &&
+            x.Url.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(x => x.Total - x.Used).ThenBy(x => x.Url, StringComparer.Ordinal).ToArray();
         coverageTable.SetValue(CoverageBar.MaximumProperty, rows.Length == 0 ? 1 : rows.Max(row => row.Total));
         coverageTable.ItemsSource = rows;
         if (coverageClear != null) coverageClear.IsEnabled = !coverageActive && coverageResults.Count != 0;
         var prefix = coverageActive ? "Recording. CSS snapshot only. " : "";
         var total = rows.Sum(x => (long)x.Total);
         var used = rows.Sum(x => (long)x.Used);
-        coverageStatus.Text = $"{prefix}{rows.Length} resources    {used:N0} of {total:N0} characters used    {total - used:N0} unused";
+        coverageStatus.Text = coverageResults.Count == 0 ? (coverageActive ? "Recording coverage…" : CoverageInstructions)
+            : rows.Length == 0 ? prefix + "No files match the filter."
+            : $"{prefix}{rows.Length} resources    {used:N0} of {total:N0} characters used ({CoveragePercent(used, total)})    {total - used:N0} unused";
     }
 
     // V8 emits nested block offsets in UTF-16. At any offset the narrowest active range wins.

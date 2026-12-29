@@ -131,6 +131,43 @@ internal static partial class SmokeTest
                 Check(Find(puzzleTitle) != null, "A fresh profile can open the extension store before it has any pins.");
             app.RegisterExtension(library, extension, folder);
             await Idle(window, token);
+            var commandLayout = (prefs.Layout, prefs.Sidebar, prefs.HideExtensionsButton, prefs.InstantMotion);
+            try
+            {
+                prefs.InstantMotion = true;
+                var active = window.Active;
+                foreach (var layout in new[] { TabLayout.Sidebar, TabLayout.AcrossTop })
+                foreach (var hidden in new[] { false, true })
+                foreach (var folded in new[] { false, true })
+                {
+                    var state = $"{layout}, hidden button={hidden}, folded={folded}";
+                    prefs.Layout = layout;
+                    prefs.Sidebar = folded ? SidebarState.Hidden : SidebarState.Full;
+                    prefs.HideExtensionsButton = hidden;
+                    window.RefreshPreferences();
+                    await Idle(window, token);
+                    if (hidden) Check(Find(puzzleTitle) == null, "A hidden puzzle stays hidden in " + state);
+                    Check(window.RunShortcut(Key.E, ModifierKeys.Control | ModifierKeys.Alt),
+                        "The Extensions shortcut is handled in " + state);
+                    await Until(() => Find("Pin " + name) != null, "The shortcut opens the installed list in " + state);
+                    Check(VisualChildren(window).OfType<Button>().Count(button => button.IsVisible &&
+                        AutomationProperties.GetName(button) == "Manage extensions") == 1,
+                        "Exactly one Extensions menu opens in " + state);
+                    Check(window.RunShortcut(Key.E, ModifierKeys.Control | ModifierKeys.Alt),
+                        "The same Extensions shortcut is handled again in " + state);
+                    await Until(() => Find("Manage extensions") == null && Find("Pin " + name) == null,
+                        "The same shortcut dismisses the list in " + state);
+                    Check(window.Active == active && prefs.Layout == layout && prefs.HideExtensionsButton == hidden &&
+                        prefs.Sidebar == (folded ? SidebarState.Hidden : SidebarState.Full),
+                        "Opening and closing the menu preserves the tab and layout in " + state);
+                }
+            }
+            finally
+            {
+                (prefs.Layout, prefs.Sidebar, prefs.HideExtensionsButton, prefs.InstantMotion) = commandLayout;
+                window.RefreshPreferences();
+                await Idle(window, token);
+            }
             window.FocusAddress(true);
             await Idle(window, token);
             AddressEditor(window).Text = "viol fixt";

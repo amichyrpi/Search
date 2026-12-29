@@ -17,6 +17,7 @@ internal static partial class SmokeTest
         const string merchant = "https://shop.example.org";
         const string checkout = "https://checkout.example.org";
         const string provider = "https://pay.example.org";
+        const string crossSite = "https://js.stripe.com";
         const string unrelated = "https://unrelated.test";
         var shop = new Uri("https://www.example.org");
         foreach (var allowed in new[] { "https://checkout.example.org", "https://js.stripe.com",
@@ -41,7 +42,7 @@ internal static partial class SmokeTest
         var savedCard = cardStore.Keep(new CardSecret("4242424242424242", "Fixture Cardholder", new CardExpiry(8, 2029)), "Test card")!;
         var cardProof = new PasswordProof();
         var cardApprovals = 0;
-        var before = (prefs.FillsPasswords, prefs.FillsSavedAddresses);
+        var before = (prefs.FillsPasswords, prefs.FillsSavedAddresses, prefs.PrivateTabsInSeparateWindow);
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Width = 900, Height = 680, SpaceId = space.Id, Spaces = [space] }, show: false);
         window.ShowInTaskbar = false;
@@ -66,12 +67,14 @@ internal static partial class SmokeTest
                 CoreWebView2WebResourceRequestSourceKinds.All);
             core.AddWebResourceRequestedFilter("https://127.0.0.1:44998/*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
-            foreach (var fixture in new[] { merchant, checkout, provider, unrelated })
+            foreach (var fixture in new[] { merchant, checkout, provider, unrelated, crossSite })
                 core.AddWebResourceRequestedFilter(fixture + "/*", CoreWebView2WebResourceContext.All,
                     CoreWebView2WebResourceRequestSourceKinds.All);
+            var interceptedProvider = false;
             core.WebResourceRequested += (_, args) =>
             {
                 var address = new Uri(args.Request.Uri);
+                if (address.AbsoluteUri == crossSite + "/payment?fixture") interceptedProvider = true;
                 var body = address.AbsolutePath == "/provider-checkout"
                     ? """
                     <!doctype html><meta charset="utf-8">
@@ -367,6 +370,21 @@ internal static partial class SmokeTest
                 "Only the selected local child is filled. The merchant, wrapper, sibling, email and CVC stay empty.", token);
             Check(cardApprovals == 10, "A replaced local child cannot reuse its stale approval.");
 
+            // Same-site frames don't exercise the provider allowlist. Use the same
+            // intercepted HTML on an approved, cross-site origin with no provider SDK.
+            cardProof.Invalidate();
+            await page.Execute($"document.getElementById('payment-frame').src = '{crossSite}/payment?fixture'");
+            await WaitForDocumentCheck(page, $"window.fixtureStatus === '{crossSite}:ready?fixture'",
+                "The cross-site payment fixture loaded.", token);
+            Check(interceptedProvider, "Only the locally served checkout fixture can receive test data.");
+            await Poll(() => page.TestPaymentProviderReady(crossSite + "/payment?fixture") ? page : null, token,
+                "The cross-site renderer must finish binding its isolated world before the first click.");
+            await ClickPaymentFrame(crossSite + ":click?fixture");
+            await ChooseCard(await Poll(CardOffer, token, "An approved cross-site provider can offer saved cards."));
+            await WaitForDocumentCheck(page, $"window.fixtureStatus === '{crossSite}:filled' && !document.getElementById('outside').value",
+                "The approved provider receives the selected fields without a security code or merchant fill.", token);
+            Check(cardApprovals == 11, "The cross-site selection verifies the merchant before filling.");
+
             bool LocalReady(string query) => page.TestPaymentProviderReady(provider + "/wrapper?local", provider + "/payment?" + query);
 
             // Verify address isolation on a fresh form with no values from the card test.
@@ -456,6 +474,48 @@ internal static partial class SmokeTest
                 document.getElementById('mail').value === 'ada@engines.test'
                 """, "Saved billing details do not overwrite existing shipping details.", token);
 
+            // Reuse the enabled preference and populated test vault. Only the
+            // browsing mode changes, and both inputs must really receive focus.
+            prefs.PrivateTabsInSeparateWindow = false;
+            var privatePage = window.GetPage(window.OpenTab(Address.Blank, isPrivate: true));
+            await privatePage.StartAsync().WaitAsync(token);
+            var privateCore = privatePage.Core!;
+            Check(privateCore.Profile.IsInPrivateModeEnabled, "Checkout privacy requires an InPrivate controller.");
+            privatePage.TestPaymentCardStore = cardStore;
+            privatePage.TestPaymentCardProof = cardProof;
+            privatePage.TestPaymentCardVerify = page.TestPaymentCardVerify;
+            privateCore.AddWebResourceRequestedFilter(origin + "/*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            privateCore.WebResourceRequested += (_, args) =>
+                args.Response = privateCore.Environment.CreateWebResourceResponse(new MemoryStream(
+                    """
+                    <!doctype html><style>body{padding:40px}input{display:block;width:240px;height:40px}</style>
+                    <form><input id="pan" autocomplete="cc-number"><input id="billing" autocomplete="billing name"></form>
+                    <script>
+                    addEventListener('click', event => { if (event.isTrusted) window.clicked = event.target.id; });
+                    requestAnimationFrame(() => requestAnimationFrame(() => window.painted = true));
+                    </script>
+                    """u8.ToArray()),
+                    200, "OK", "Content-Type: text/html");
+            window.Navigate(origin + "/private-checkout");
+            await WaitFor(privatePage, "/private-checkout", token);
+            privatePage.FocusPage();
+            await Idle(window, token);
+            await WaitForDocumentCheck(privatePage, "window.painted && document.hasFocus() && innerWidth > 400",
+                "The InPrivate checkout received focus and a viewport.", token);
+            foreach (var field in new[] { "pan", "billing" })
+            {
+                await Click(field, privatePage);
+                await WaitForDocumentCheck(privatePage, $"window.clicked === '{field}' && document.activeElement.id === '{field}'",
+                    "The private checkout click did not focus " + field + ". State " +
+                    await privatePage.Execute("[window.clicked, document.activeElement.id, innerWidth, innerHeight, document.elementFromPoint(54, 54)?.id]"), token);
+                await Task.Delay(150, token);
+                Check(!VisualChildren(privatePage.View).OfType<Button>().Any(item =>
+                        AutomationProperties.GetName(item) == "Fill " + savedCard.Title ||
+                        AutomationProperties.GetName(item) == "Fill saved address"),
+                    "Private checkout hides saved cards and addresses on " + field);
+            }
+
             Button? Offer() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
                 AutomationProperties.GetName(item) == "Fill saved address");
             Button? CardOffer() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
@@ -490,14 +550,17 @@ internal static partial class SmokeTest
                     await WaitForDocumentCheck(page, $"window.fixtureClick === '{expectedClick}'",
                         "A trusted click reached and focused the intended payment field in " + expectedClick, token);
             }
-            async Task Click(string field)
+            async Task Click(string field, TabPage? target = null)
             {
-                using var rect = JsonDocument.Parse((await page.Execute(
+                target ??= page;
+                using var rect = JsonDocument.Parse((await target.Execute(
                     $"document.getElementById('{field}').getBoundingClientRect().toJSON()"))!);
-                var x = rect.RootElement.GetProperty("left").GetDouble() + 6;
-                var y = rect.RootElement.GetProperty("top").GetDouble() + 6;
+                var x = rect.RootElement.GetProperty("left").GetDouble() + rect.RootElement.GetProperty("width").GetDouble() / 2;
+                var y = rect.RootElement.GetProperty("top").GetDouble() + rect.RootElement.GetProperty("height").GetDouble() / 2;
+                await target.Core!.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                    JsonSerializer.Serialize(new { type = "mouseMoved", x, y })).WaitAsync(token);
                 foreach (var (type, buttons) in new[] { ("mousePressed", 1), ("mouseReleased", 0) })
-                    await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                    await target.Core!.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
                         JsonSerializer.Serialize(new { type, button = "left", buttons, x, y, clickCount = 1 })).WaitAsync(token);
             }
         }
@@ -505,7 +568,7 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (prefs.FillsPasswords, prefs.FillsSavedAddresses) = before;
+            (prefs.FillsPasswords, prefs.FillsSavedAddresses, prefs.PrivateTabsInSeparateWindow) = before;
             SavedAddresses.Remove(app.DataPath, home.Id);
             SavedAddresses.Remove(app.DataPath, office.Id);
             SavedAddresses.Remove(app.DataPath, savedAddress.Id);

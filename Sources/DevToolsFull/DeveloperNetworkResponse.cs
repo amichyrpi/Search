@@ -99,20 +99,41 @@ public sealed class DeveloperJsonRow
 
     public static DeveloperJsonRow? Parse(string text, string? mime)
     {
-        text = text.TrimStart('\uFEFF');
+        if (text.StartsWith('\uFEFF')) text = text[1..];
         if (mime?.Contains("json", StringComparison.OrdinalIgnoreCase) != true &&
             !(text.AsSpan().TrimStart() is ['{' or '[', ..])) return null;
         try
         {
-            using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 1000 });
-            // Validate UTF-16 escapes before exposing a document to lazy UI expansion.
-            var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(text), new JsonReaderOptions { MaxDepth = 1000 });
-            while (reader.Read())
-                if (reader.ValueIsEscaped && reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
-                    _ = reader.GetString();
+            using var document = JsonDocument.Parse(ReplaceUnpairedEscapes(text), new JsonDocumentOptions { MaxDepth = 1000 });
             return new(document.RootElement.Clone(), null, "");
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException) { return null; }
+    }
+
+    // The preview displays a replacement character for isolated UTF-16 units.
+    // Keep valid pairs and escaped backslashes intact, and let the JSON parser
+    // reject malformed escape syntax. This applies to keys and values alike.
+    private static string ReplaceUnpairedEscapes(string text)
+    {
+        static int Unit(ReadOnlySpan<char> escape) => escape.Length >= 6 && escape[0] == '\\' && escape[1] == 'u' &&
+            int.TryParse(escape.Slice(2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var value)
+                ? value : -1;
+        char[]? repaired = null;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (text[index] != '\\') continue;
+            var unit = Unit(text.AsSpan(index));
+            if (unit < 0) { index++; continue; }
+            if (unit is >= 0xd800 and <= 0xdbff && Unit(text.AsSpan(index + 6)) is >= 0xdc00 and <= 0xdfff)
+                index += 6;
+            else if (unit is >= 0xd800 and <= 0xdfff)
+            {
+                repaired ??= text.ToCharArray();
+                "fffd".CopyTo(0, repaired, index + 2, 4);
+            }
+            index += 5;
+        }
+        return repaired == null ? text : new string(repaired);
     }
 
     private static bool Canonical(string key) => key.Length > 0 && (key.Length == 1 || key[0] != '0') && key.All(char.IsAsciiDigit);

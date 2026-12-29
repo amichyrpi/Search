@@ -16,12 +16,14 @@ internal sealed partial class InspectorView
     private Button networkRecord = null!;
     private readonly DockPanel networkPane = new();
     private readonly TextBox networkQuery = new();
+    private readonly ListBox networkSuggestions = new() { Visibility = Visibility.Collapsed, MaxHeight = 108, Focusable = false };
     private readonly ListView networkList = new();
     private readonly DeveloperNetworkOverview networkOverview = new();
     private readonly HashSet<string> expandedFrames = [];
     private IReadOnlyList<NetworkFrame> networkFrames = [];
     private int networkFrameRevision;
     private bool groupByFrame;
+    private bool bigNetworkRows;
     private double? domMark, loadMark;
     private DeveloperNetworkRequest? highlightedRequest;
     private readonly TextBox networkDetails = new()
@@ -98,6 +100,37 @@ internal sealed partial class InspectorView
                 new { cacheDisabled = false }, closing: true);
     }
 
+    private void UpdateNetworkSuggestions()
+    {
+        var choices = networkQuery.IsKeyboardFocused ? DeveloperNetworkFilter.Suggestions(networkQuery.Text, NetworkRequests, 12) : [];
+        networkSuggestions.ItemsSource = choices;
+        networkSuggestions.Visibility = choices.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (choices.Length != 0) networkSuggestions.SelectedIndex = 0;
+    }
+
+    private void CompleteNetworkFilter(string choice)
+    {
+        networkQuery.Text = DeveloperNetworkFilter.Complete(networkQuery.Text, choice);
+        networkQuery.CaretIndex = networkQuery.Text.Length;
+    }
+
+    private bool NetworkSuggestionKey(Key key, ModifierKeys modifiers)
+    {
+        if (modifiers != ModifierKeys.None || !networkQuery.IsKeyboardFocused || !networkSuggestions.IsVisible ||
+            networkSuggestions.SelectedItem is not string choice) return false;
+        if (key == Key.Escape) networkSuggestions.Visibility = Visibility.Collapsed;
+        else if (key == Key.Tab || key == Key.Enter || key == Key.Right && networkQuery.CaretIndex == networkQuery.Text.Length)
+            CompleteNetworkFilter(choice);
+        else if (key is Key.Up or Key.Down)
+        {
+            var count = networkSuggestions.Items.Count;
+            networkSuggestions.SelectedIndex = (networkSuggestions.SelectedIndex + (key == Key.Up ? -1 : 1) + count) % count;
+            networkSuggestions.ScrollIntoView(networkSuggestions.SelectedItem);
+        }
+        else return false;
+        return true;
+    }
+
     private void BuildNetworkPane()
     {
         SetEntry(networkQuery, "WebInspectorNetworkFilter", "Filter network requests");
@@ -113,11 +146,29 @@ internal sealed partial class InspectorView
         actions.Children.Add(clearRequests);
         actions.Children.Add(harButton = Design.Button("HAR", "Import or export network recording", OpenHarMenu));
         actions.Children.Add(invert);
-        networkQuery.TextChanged += (_, _) => Filter();
+        networkQuery.TextChanged += (_, _) => { Filter(); UpdateNetworkSuggestions(); };
+        networkQuery.GotKeyboardFocus += (_, _) => UpdateNetworkSuggestions();
+        networkQuery.LostKeyboardFocus += (_, _) => UpdateNetworkSuggestions();
+        networkQuery.PreviewKeyDown += (_, e) => { if (NetworkSuggestionKey(e.Key, Keyboard.Modifiers)) e.Handled = true; };
         invert.Checked += (_, _) => Filter();
         invert.Unchecked += (_, _) => Filter();
         DockPanel.SetDock(actions, Dock.Top);
         networkPane.Children.Add(actions);
+        StyleList(networkSuggestions, "NetworkFilterSuggestions", "Network filter suggestions");
+        networkSuggestions.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (e.OriginalSource is DependencyObject hit &&
+                ItemsControl.ContainerFromElement(networkSuggestions, hit) is ListBoxItem { Content: string choice })
+            {
+                e.Handled = true;
+                CompleteNetworkFilter(choice);
+            }
+        };
+        DockPanel.SetDock(networkSuggestions, Dock.Top);
+        networkPane.Children.Add(networkSuggestions);
+        var editor = new Border { Visibility = Visibility.Collapsed, Margin = new Thickness(6) };
+        DockPanel.SetDock(editor, Dock.Top);
+        networkPane.Children.Add(editor);
         BuildNetworkScreenshots(actions);
         actions.Children.Add(networkQuery);
         DockPanel.SetDock(networkOverview, Dock.Top);
@@ -145,6 +196,7 @@ internal sealed partial class InspectorView
         });
         var defaults = gridView.Columns.Select(column => (Column: column, Width: column.Width)).ToArray();
         var hidden = new HashSet<GridViewColumn>();
+        var customHeaders = new List<string>();
         var widths = new Dictionary<string, double>();
         DeveloperNetworkLayout? savedLayout = null;
         (DeveloperNetworkColumn Key, string Title, int Width)[] fields =
@@ -161,9 +213,27 @@ internal sealed partial class InspectorView
         var columnMenu = new ContextMenu();
         columnMenu.Opened += (_, _) =>
         {
-            columnMenu.Items.Clear();
-            AddHeaderMenu("Request headers", isRequest: true);
-            AddHeaderMenu("Response headers", isRequest: false);
+            PopulateColumns(columnMenu);
+            columnMenu.Items.Add(new Separator());
+            AddToggle("Color-code resource types", networkOverview.ColorByType, ChangeNetworkTypeColors);
+            AddToggle("Big request rows", bigNetworkRows, value =>
+            {
+                bigNetworkRows = value;
+                SaveLayout();
+            });
+            AddToggle("Group by frame", groupByFrame, value =>
+            {
+                groupByFrame = value;
+                SaveLayout();
+                RefreshNetworkFrames();
+            });
+            MenuAction(columnMenu, "Show whole recording", () => { networkOverview.Reset(); RenderNetwork(); });
+        };
+        void PopulateColumns(ItemsControl target)
+        {
+            target.Items.Clear();
+            AddHeaderMenu(target, "Request headers", isRequest: true);
+            AddHeaderMenu(target, "Response headers", isRequest: false);
             var columns = new MenuItem { Header = "Columns" };
             foreach (var (column, _) in defaults)
             {
@@ -194,7 +264,7 @@ internal sealed partial class InspectorView
                 };
                 columns.Items.Add(toggle);
             }
-            columnMenu.Items.Add(columns);
+            target.Items.Add(columns);
             var waterfall = new MenuItem { Header = "Waterfall" };
             foreach (var (title, sort) in new[]
             {
@@ -213,8 +283,8 @@ internal sealed partial class InspectorView
                 };
                 waterfall.Items.Add(option);
             }
-            columnMenu.Items.Add(waterfall);
-            MenuAction(columnMenu, "Reset columns", () =>
+            target.Items.Add(waterfall);
+            MenuAction(target, "Reset columns", () =>
             {
                 hidden.Clear();
                 networkFields.Clear();
@@ -228,24 +298,17 @@ internal sealed partial class InspectorView
                 networkAscending = true;
                 RebuildColumns();
             });
-            columnMenu.Items.Add(new Separator());
-            AddToggle("Color-code resource types", networkOverview.ColorByType, ChangeNetworkTypeColors);
-            AddToggle("Group by frame", groupByFrame, value =>
-            {
-                groupByFrame = value;
-                SaveLayout();
-                RefreshNetworkFrames();
-            });
-            var reset = new MenuItem { Header = "Show whole recording" };
-            reset.Click += (_, _) => { networkOverview.Reset(); RenderNetwork(); };
-            columnMenu.Items.Add(reset);
-        };
+        }
         gridView.ColumnHeaderContextMenu = columnMenu;
         networkList.View = gridView;
         networkList.SelectionChanged += NetworkSelectionChanged;
         networkList.SelectionMode = SelectionMode.Single;
         networkList.PreviewKeyDown += MoveNetworkSelection;
         var rowStyle = new Style(typeof(ListViewItem));
+        var headerOptions = new MenuItem { Header = "Header Options" };
+        var rowMenu = new ContextMenu { Items = { headerOptions } };
+        rowMenu.Opened += (_, _) => PopulateColumns(headerOptions);
+        rowStyle.Setters.Add(new Setter(ContextMenuProperty, rowMenu));
         rowStyle.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
         rowStyle.Setters.Add(new Setter(Control.BackgroundProperty, new Binding(nameof(NetworkRow.Tint))));
         networkList.ItemContainerStyle = rowStyle;
@@ -299,6 +362,8 @@ internal sealed partial class InspectorView
             networkFields.Clear();
             networkFields.AddRange(fields.Select(field => field.Key).Where(key => layout?.Fields?.Contains(key) == true));
             networkHeaderColumns.Clear();
+            customHeaders.Clear();
+            if (layout != null) customHeaders.AddRange(layout.CustomHeaderNames());
             if (layout != null) networkHeaderColumns.AddRange(layout.HeaderColumns());
             if (layout?.Widths != null)
                 foreach (var (key, width) in layout.Widths)
@@ -308,6 +373,7 @@ internal sealed partial class InspectorView
             foreach (var column in hidden)
                 ResetSort(column.Header == waterfallHeader ? waterfallSort : (DeveloperNetworkColumn)((GridViewColumnHeader)column.Header).Tag);
             groupByFrame = layout?.GroupByFrame == true;
+            bigNetworkRows = layout?.BigRows == true;
             RebuildColumns(remember: false);
         };
         applyNetworkLayout(inspectorOwner.Prefs.InspectorNetworkColumns);
@@ -325,7 +391,7 @@ internal sealed partial class InspectorView
             {
                 savedLayout = prefs.InspectorNetworkColumns = new(
                     hidden.Select(column => (DeveloperNetworkColumn)((GridViewColumnHeader)column.Header).Tag).ToArray(),
-                    [.. networkFields], [.. networkHeaderColumns], new(widths), groupByFrame);
+                    [.. networkFields], [.. networkHeaderColumns], new(widths), groupByFrame, [.. customHeaders], bigNetworkRows);
             });
         }
 
@@ -366,33 +432,103 @@ internal sealed partial class InspectorView
             });
         }
 
-        void AddHeaderMenu(string title, bool isRequest)
+        void ToggleHeader(DeveloperNetworkHeaderColumn column, bool visible)
+        {
+            if (visible && !networkHeaderColumns.Contains(column)) networkHeaderColumns.Add(column);
+            if (!visible)
+            {
+                networkHeaderColumns.Remove(column);
+                if (networkHeaderSort == column) networkHeaderSort = null;
+            }
+            RebuildColumns();
+        }
+
+        IEnumerable<DeveloperNetworkHeaderColumn> HeaderChoices(bool isRequest)
+        {
+            var common = isRequest ? DeveloperNetworkHeaderColumn.RequestHeaders :
+                DeveloperNetworkHeaderColumn.ResponseHeaders.Concat(customHeaders);
+            return common.Select(name => new DeveloperNetworkHeaderColumn(name, isRequest))
+                .Concat(networkHeaderColumns.Where(column => column.IsRequest == isRequest))
+                .Concat(DeveloperNetworkHeaderColumn.Choices(NetworkRequests, isRequest)).Distinct();
+        }
+
+        void AddHeaderMenu(ItemsControl target, string title, bool isRequest)
         {
             var item = new MenuItem { Header = title };
-            string[] common = isRequest
-                ? ["accept", "accept-encoding", "accept-language", "cache-control", "content-type", "origin", "referer", "user-agent"]
-                : ["cache-control", "connection", "content-encoding", "content-length", "etag", "keep-alive", "last-modified", "server", "vary"];
-            var choices = DeveloperNetworkHeaderColumn.Choices(NetworkRequests, isRequest)
-                .Concat(common.Select(name => new DeveloperNetworkHeaderColumn(name, isRequest)))
-                .Concat(networkHeaderColumns.Where(column => column.IsRequest == isRequest))
-                .Distinct().OrderBy(column => column.Name, StringComparer.Ordinal);
-            foreach (var column in choices)
+            foreach (var column in HeaderChoices(isRequest))
             {
                 var choice = new MenuItem { Header = column.Name, IsCheckable = true, IsChecked = networkHeaderColumns.Contains(column) };
-                choice.Click += (_, _) =>
-                {
-                    if (choice.IsChecked) networkHeaderColumns.Add(column);
-                    else
-                    {
-                        networkHeaderColumns.Remove(column);
-                        if (networkHeaderSort == column) networkHeaderSort = null;
-                    }
-                    RebuildColumns();
-                };
+                choice.Click += (_, _) => ToggleHeader(column, choice.IsChecked);
                 item.Items.Add(choice);
             }
-            item.IsEnabled = item.HasItems;
-            columnMenu.Items.Add(item);
+            if (!isRequest)
+            {
+                item.Items.Add(new Separator());
+                MenuAction(item, "Manage Header Columns…", ManageHeaders);
+            }
+            target.Items.Add(item);
+        }
+
+        void ManageHeaders()
+        {
+            var draft = new TextBox { MinWidth = 128, MaxLength = 256, Margin = new Thickness(0, 0, 4, 0) };
+            SetEntry(draft, "NetworkHeaderName", "Custom header name");
+            var options = new WrapPanel();
+            void ShowChoices()
+            {
+                options.Children.Clear();
+                foreach (var column in HeaderChoices(false))
+                {
+                    var check = Design.Tick(column.Name, networkHeaderColumns.Contains(column));
+                    check.Click += (_, _) => ToggleHeader(column, check.IsChecked == true);
+                    var pair = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 2, 8, 2) };
+                    pair.Children.Add(check);
+                    if (customHeaders.Contains(column.Name))
+                    {
+                        var remove = Design.Button("×", "Remove " + column.Name, () =>
+                        {
+                            customHeaders.Remove(column.Name);
+                            widths.Remove("response:" + column.Name);
+                            ToggleHeader(column, false);
+                            ShowChoices();
+                        });
+                        pair.Children.Add(remove);
+                    }
+                    options.Children.Add(pair);
+                }
+            }
+            void Add()
+            {
+                if (DeveloperNetworkHeaderColumn.HeaderName(draft.Text) is not { } name) return;
+                if (!DeveloperNetworkHeaderColumn.ResponseHeaders.Contains(name) && !customHeaders.Contains(name))
+                    customHeaders.Add(name);
+                ToggleHeader(new(name, false), true);
+                ShowChoices();
+                draft.Clear();
+                draft.Focus();
+            }
+            var add = Design.Button("Add custom header", "Add custom header", Add);
+            add.IsEnabled = false;
+            draft.TextChanged += (_, _) => add.IsEnabled = DeveloperNetworkHeaderColumn.HeaderName(draft.Text) != null;
+            draft.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Add(); } };
+            var done = Design.Button("Done", "Close header columns", () =>
+            {
+                editor.Visibility = Visibility.Collapsed;
+                editor.Child = null;
+                networkList.Focus();
+            });
+            ShowChoices();
+            editor.Child = new StackPanel
+            {
+                Children =
+                {
+                    Design.Text("Manage Header Columns", "Ink"),
+                    new ScrollViewer { MaxHeight = 120, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = options },
+                    new WrapPanel { Children = { draft, add, done } }
+                }
+            };
+            editor.Visibility = Visibility.Visible;
+            draft.Focus();
         }
 
         void ResetSort(DeveloperNetworkColumn key)
@@ -475,7 +611,7 @@ internal sealed partial class InspectorView
         var sorted = ListedRequests(all);
         var entries = groupByFrame ? DeveloperNetworkFrameGroups.Entries(sorted.ToArray(), networkFrames,
             DeveloperNetworkFrameGroups.Main(networkFrames, all), expandedFrames) : sorted.Select(r => new NetworkEntry(r));
-        var rows = entries.Select(entry => new NetworkRow(entry)
+        var rows = entries.Select(entry => new NetworkRow(entry, bigNetworkRows)
         {
             Fields = networkFields.Select(key => entry.Group == null ? DeveloperNetworkColumns.Value(entry.Request, key) : "").ToArray(),
             Headers = networkHeaderColumns.Select(column => entry.Group == null ? column.Value(entry.Request) : "").ToArray(),
@@ -581,17 +717,20 @@ internal sealed partial class InspectorView
                 graph.Descendants.Contains(row.Request) ? Brushes.IndianRed : null);
     }
 
-    private sealed class NetworkRow(NetworkEntry entry) : INotifyPropertyChanged
+    private sealed class NetworkRow(NetworkEntry entry, bool big) : INotifyPropertyChanged
     {
         public DeveloperNetworkRequest Request => entry.Request;
         public NetworkGroup? Group => entry.Group;
-        public string Status { get; } = entry.Group == null ? DeveloperNetworkColumns.Status(entry.Request) : "";
+        public string Status { get; } = entry.Group == null ? DeveloperNetworkColumns.Status(entry.Request) +
+            (big ? "\n" + (entry.Request.Failure ?? entry.Request.StatusText) : "") : "";
         public string Size { get; } = entry.Group == null && entry.Request.Bytes is { } bytes ?
             (bytes < 1000 ? $"{bytes:0} B" : $"{bytes / 1000:0.##} kB") : "";
-        public string Time { get; } = entry.Group == null && entry.Request.Duration is { } ms ?
-            (ms < 1000 ? $"{ms:0.##} ms" : $"{ms / 1000:0.##} s") : "";
+        private static string Duration(double? ms) => ms == null ? "" : ms < 1000 ? $"{ms:0.##} ms" : $"{ms / 1000:0.##} s";
+        public string Time { get; } = entry.Group == null ? Duration(entry.Request.Duration) +
+            (big ? "\n" + Duration(DeveloperNetworkColumns.Latency(entry.Request)) : "") : "";
         public long? Number => Group == null ? Request.Number : null;
-        public string Name => Group == null ? Request.Name : $"{(Group.Expanded ? "▼" : "▶")} ({Group.Count}) {Group.Title}";
+        public string Name => Group == null ? Request.Name + (big ? "\n" + DeveloperNetworkColumns.Folder(Request) : "")
+            : $"{(Group.Expanded ? "▼" : "▶")} ({Group.Count}) {Group.Title}";
         public string Method => Group == null ? Request.Method : "";
         public string Type { get; } = entry.Group == null ? entry.Request.Type.ToLowerInvariant() : "";
         public string[] Headers { get; init; } = [];
@@ -608,7 +747,8 @@ internal sealed partial class InspectorView
         }
 
         internal bool SameDisplay(NetworkRow other) => Request == other.Request && Status == other.Status &&
-            Group == other.Group && Bar == other.Bar && Size == other.Size && Time == other.Time &&
+            Group == other.Group && Bar == other.Bar && Size == other.Size && Time == other.Time && big == other.Big &&
             Type == other.Type && Headers.SequenceEqual(other.Headers) && Fields.SequenceEqual(other.Fields);
+        private bool Big => big;
     }
 }

@@ -18,7 +18,7 @@ internal static partial class SmokeTest
             <form method="post" action="/receipt">
                 <input type="tel" autocomplete="cc-number" value="4242424242424242">
                 <input autocomplete="cc-name" value="Synthetic Cardholder">
-                <input type="month" autocomplete="cc-exp" value="2099-08">
+                <input autocomplete="cc-exp" value="08/99">
                 <input autocomplete="cc-csc" value="123">
                 <button id="submit" type="submit">Pay</button>
             </form>
@@ -69,6 +69,17 @@ internal static partial class SmokeTest
             await page.Execute("document.forms[0].dispatchEvent(new SubmitEvent('submit', { bubbles: true, submitter: document.querySelector('button') }))");
             Check(Offer() == null && store.List().Length == 0, "A synthetic submit event cannot offer or save a card.");
 
+            await Type("cc-exp", "08/99");
+            await page.Execute("document.querySelector('[autocomplete=cc-number]').dispatchEvent(new Event('input',{bubbles:true}))");
+            await Submit();
+            Check(Offer() == null && submitSignals == 0, "A real submit cannot offer a page-provided number with a fabricated edit.");
+            await VisitForm();
+            await EnterCard();
+            await page.Execute("document.querySelector('[autocomplete=cc-number]').value = '5555555555554444'");
+            await Submit();
+            Check(Offer() == null && submitSignals == 0, "A number replaced by script after a trusted edit stays out of the save prompt.");
+            await VisitForm();
+            await EnterCard();
             await Submit();
             Check(submitSignals == 1, "One trusted card submission reached the isolated checkout binding.");
             var button = await Poll(Offer, token, "A trusted checkout POST offers to save its card after navigation.");
@@ -85,24 +96,33 @@ internal static partial class SmokeTest
             Check(saved.Brand == "Visa" && saved.LastFour == "4242" && saved.Expiry == new CardExpiry(8, 2099),
                 "The saved card uses the same masked metadata as manually added cards.");
 
+            await VisitForm();
+            await EnterCard();
+            await Submit();
+            Check(Offer() == null && submitSignals == 2 && store.List().Length == 1 && approvals == 2,
+                "The same brand, last four digits and expiry do not prompt again.");
             app.Prefs.FillsSavedAddresses = false;
             page.ApplyPreferences();
             await VisitForm();
+            await EnterCard("5555555555554444");
             await Submit();
             await Idle(window, token);
-            Check(Offer() == null && store.List().Length == 1, "Disabling saved contact details disables checkout-save prompts.");
+            Check(Offer() == null && submitSignals == 2 && store.List().Length == 1,
+                "Disabling saved contact details disables checkout-save prompts.");
 
             app.Prefs.FillsSavedAddresses = true;
             page.ApplyPreferences();
             await VisitForm();
+            await EnterCard("5555555555554444");
             await Submit();
             var never = await Poll(() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
                 AutomationProperties.GetName(item) == "Never offer to save payment cards on this site"), token,
                 "The checkout prompt can be dismissed permanently for the site.");
             never.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await VisitForm();
+            await EnterCard("5555555555554444");
             await Submit();
-            Check(Offer() == null && store.List().Length == 1 && submitSignals == 2,
+            Check(Offer() == null && store.List().Length == 1 && submitSignals == 3,
                 "Opting out for this site disables its save prompt even when saved contact details are on.");
 
             Button? Offer() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
@@ -112,6 +132,17 @@ internal static partial class SmokeTest
                 window.Navigate(origin + "/checkout");
                 await WaitFor(page, "/checkout", token);
                 await Idle(window, token);
+            }
+            async Task EnterCard(string number = "4242424242424242")
+            {
+                await Type("cc-number", number);
+                await Type("cc-name", "Synthetic Cardholder");
+                await Type("cc-exp", "08/99");
+            }
+            async Task Type(string field, string text)
+            {
+                await page.Execute($"(() => {{ const box = document.querySelector('[autocomplete={field}]'); box.value = ''; box.focus(); }})()");
+                await core.CallDevToolsProtocolMethodAsync("Input.insertText", JsonSerializer.Serialize(new { text })).WaitAsync(token);
             }
             async Task Submit()
             {

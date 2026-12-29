@@ -51,6 +51,11 @@ internal static partial class SmokeTest
         {
             Check(store.Keep(secret with { Number = "5555555555554440" }, "") == null, "Reject an invalid card.");
             var saved = store.Keep(secret, "Work")!;
+            Check(store.ForCheckout(new DateTime(2029, 8, 31)).Single() == saved &&
+                store.ForCheckout(new DateTime(2029, 9, 1)).Length == 0 && store.List().Single() == saved &&
+                store.Known(secret.Number, date) && !store.Known(secret.Number, new CardExpiry(8, 2030)) &&
+                !store.Known("4242424242424242", date) && reads == 0,
+                "Expired cards remain manageable, and duplicate checks use only masked metadata.");
             Check(store.List().Single() == saved && saved.Title == "Mastercard •••• 4444" &&
                 saved.Detail.StartsWith("Work · Expire", StringComparison.Ordinal) && reads == 0, "Listing a card never opens its payload.");
             Check(await store.Open(saved, proof, () => true, () => Task.FromResult(false)) == null && reads == 0,

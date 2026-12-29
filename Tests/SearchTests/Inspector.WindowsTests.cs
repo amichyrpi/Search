@@ -559,6 +559,8 @@ internal static partial class SmokeTest
                 .FirstOrDefault(b => AutomationProperties.GetName(b) == label && b.IsEnabled);
             var reloaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             void Reloaded(object? sender, CoreWebView2NavigationCompletedEventArgs args) => reloaded.TrySetResult(args.IsSuccess);
+            var coverageMode = Element<ComboBox>("CoverageMode")!;
+            coverageMode.SelectedItem = "Per block";
             core.NavigationCompleted += Reloaded;
             try
             {
@@ -566,6 +568,7 @@ internal static partial class SmokeTest
                 await Until(() => RecordingButton("Stop coverage") != null || RecordingButton("Reload and start coverage") != null,
                     "Coverage did not start.");
                 Check(RecordingButton("Stop coverage") != null, "Recording unavailable: " + Element<TextBlock>("CoverageStatus")?.Text);
+                Check(!coverageMode.IsEnabled && coverageMode.SelectedIndex == 1, "The active recording locks block granularity.");
                 Check(await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(8), token), "Coverage reload failed.");
                 reloaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 RecordingButton("Restart coverage and reload")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -638,8 +641,22 @@ internal static partial class SmokeTest
             var linkedSheet = coverage.Items.Cast<InspectorView.CoverageEntry>().Single(entry => entry.Url == linkedUrl);
             Check(linkedSheet.Used == linkedRule.Length && linkedSheet.Total == linkedCSS.Length,
                 "A linked stylesheet retains its URL and unused tail.");
-            Element<TextBox>("CoverageFilter")!.Text = "coverage-FIXTURE";
+            var allRows = coverage.Items.Cast<InspectorView.CoverageEntry>().ToArray();
+            Check(coverageMode.IsEnabled && allRows.SequenceEqual(allRows.OrderByDescending(row => row.Total - row.Used)
+                .ThenBy(row => row.Url, StringComparer.Ordinal)), "Stop unlocks the picker and sorts ties by URL.");
+            coverageType.SelectedItem = "CSS";
+            Check(coverage.Items.Count == allRows.Count(row => row.Kind == "CSS") &&
+                coverage.Items.Cast<InspectorView.CoverageEntry>().All(row => row.Kind == "CSS") &&
+                Sheet(unusedCSS)?.UnusedLabel.EndsWith("(100%)") == true, "CSS results include fully unused sheets.");
+            coverageType.SelectedIndex = 0;
+            Element<TextBox>("CoverageFilter")!.Text = "missing-coverage-fixture-12345";
+            Check(coverage.Items.Count == 0 && Element<TextBlock>("CoverageStatus")!.Text == "No files match the filter.",
+                "Empty filters are distinct from an empty recording.");
+            Element<TextBox>("CoverageFilter")!.Text = "  coverage-FIXTURE  ";
             Check(coverage.Items.Count == 1, "The coverage filter selects a single script regardless of case.");
+            var filtered = (InspectorView.CoverageEntry)coverage.Items[0];
+            Check(Element<TextBlock>("CoverageStatus")!.Text.Contains($"{filtered.Used:N0} of {filtered.Total:N0} characters used ({100d * filtered.Used / filtered.Total:F1}%)"),
+                "Only the filtered script contributes to the usage summary.");
             coverage.ScrollIntoView(coverage.Items[0]);
             await Until(() => VisualChildren(coverage).OfType<CoverageBar>().Any(bar => bar.ActualWidth > 0 &&
                 bar.DataContext is InspectorView.CoverageEntry row && row.Total == (int)bar.GetValue(CoverageBar.MaximumProperty)),

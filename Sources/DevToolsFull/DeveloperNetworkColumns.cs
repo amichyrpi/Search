@@ -34,12 +34,16 @@ public sealed record DeveloperNetworkProfile(string Id, string Label, int Latenc
 // Only the column configuration belongs to the layout. Request values, URLs,
 // filters, and the active throttling profile all remain local to the inspector.
 public sealed record DeveloperNetworkLayout(DeveloperNetworkColumn[] Hidden, DeveloperNetworkColumn[] Fields,
-    DeveloperNetworkHeaderColumn[] Headers, Dictionary<string, double> Widths, bool GroupByFrame)
+    DeveloperNetworkHeaderColumn[] Headers, Dictionary<string, double> Widths, bool GroupByFrame,
+    string[]? CustomHeaders = null, bool BigRows = false)
 {
     public IEnumerable<DeveloperNetworkHeaderColumn> HeaderColumns() => (Headers ?? [])
-        .Where(header => header is { Name.Length: > 0 and <= 256 } && header.Name.All(character =>
-            char.IsAsciiLetterOrDigit(character) || "!#$%&'*+-.^_`|~".Contains(character)))
-        .Select(header => header with { Name = header.Name.ToLowerInvariant() }).Distinct();
+        .Where(header => DeveloperNetworkHeaderColumn.HeaderName(header?.Name) != null)
+        .Select(header => header with { Name = header.Name.Trim().ToLowerInvariant() }).Distinct();
+
+    public IEnumerable<string> CustomHeaderNames() => (CustomHeaders ?? [])
+        .Select(DeveloperNetworkHeaderColumn.HeaderName).OfType<string>()
+        .Except(DeveloperNetworkHeaderColumn.ResponseHeaders, StringComparer.Ordinal);
 }
 
 public enum DeveloperNetworkColumn
@@ -51,6 +55,18 @@ public enum DeveloperNetworkColumn
 
 public sealed record DeveloperNetworkHeaderColumn(string Name, bool IsRequest)
 {
+    public static IReadOnlyList<string> ResponseHeaders { get; } =
+        ["cache-control", "connection", "content-encoding", "content-length", "etag", "keep-alive", "last-modified", "server", "vary"];
+    public static IReadOnlyList<string> RequestHeaders { get; } =
+        ["accept", "accept-encoding", "accept-language", "cache-control", "content-type", "origin", "referer", "user-agent"];
+
+    public static string? HeaderName(string? input)
+    {
+        var name = input?.Trim();
+        return name is { Length: > 0 and <= 256 } && name.All(character =>
+            char.IsAsciiLetterOrDigit(character) || "!#$%&'*+-.^_`|~".Contains(character)) ? name.ToLowerInvariant() : null;
+    }
+
     public static IEnumerable<DeveloperNetworkHeaderColumn> Choices(
         IEnumerable<DeveloperNetworkRequest> requests, bool isRequest) =>
         requests.SelectMany(request => isRequest ? request.RequestHeaders : request.ResponseHeaders)
@@ -72,6 +88,17 @@ public sealed record DeveloperNetworkHeaderColumn(string Name, bool IsRequest)
 
 public static class DeveloperNetworkColumns
 {
+    public static string Folder(DeveloperNetworkRequest request)
+    {
+        if (request.Address is not { Host.Length: > 0 } address) return "";
+        var path = address.AbsolutePath;
+        var slash = path.LastIndexOf('/');
+        return address.Authority + (slash < 0 ? path : path[..slash]);
+    }
+
+    public static double? Latency(DeveloperNetworkRequest request) =>
+        request.Received - request.Started is >= 0 and double seconds ? seconds * 1000 : null;
+
     public static string Status(DeveloperNetworkRequest request) =>
         request.BlockedByInspector ? "(blocked:devtools)" :
         request.Status?.ToString(CultureInfo.InvariantCulture) ?? (request.IsRunning ? "(pending)" : "(failed)");
@@ -123,8 +150,7 @@ public static class DeveloperNetworkColumns
         DeveloperNetworkColumn.ResponseTime => requests.Order(r => r.Received ?? double.PositiveInfinity, ascending),
         DeveloperNetworkColumn.EndTime => requests.Order(r => r.Ended ?? double.PositiveInfinity, ascending),
         DeveloperNetworkColumn.TotalDuration => requests.Order(r => r.Duration ?? double.PositiveInfinity, ascending),
-        DeveloperNetworkColumn.Latency => requests.Order(r => r.Received - r.Started is >= 0 and double seconds
-            ? seconds : double.PositiveInfinity, ascending),
+        DeveloperNetworkColumn.Latency => requests.Order(r => Latency(r) ?? double.PositiveInfinity, ascending),
         DeveloperNetworkColumn.Cookies or DeveloperNetworkColumn.SetCookies =>
             requests.Order(request => CookieCount(request, column), ascending),
         _ => requests.Order(request => Value(request, column), ascending, StringComparer.CurrentCultureIgnoreCase)
