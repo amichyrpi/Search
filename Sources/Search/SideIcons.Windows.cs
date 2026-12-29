@@ -129,7 +129,7 @@ internal sealed partial class BrowserWindow
             var sleeping = tab.IsPin ? PinLooksAsleep(tab) : tab.PutDown ||
                 web.GetValueOrDefault(tab.Id)?.Core?.IsSuspended == true;
             Design.Use(label, TextBlock.ForegroundProperty, selected || hovering || Prefs.HighContrastTabs ? "Ink" :
-                Prefs.DimSleepingTabs && sleeping ? "Faint" : "Muted");
+                (Prefs.DimSleepingTabs || tab.GroupId != null) && sleeping ? "Faint" : "Muted");
         }
 
         var hoverSurface = pill ? (FrameworkElement)button : tile;

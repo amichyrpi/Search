@@ -107,6 +107,9 @@ internal static partial class SmokeTest
         var session = new WindowSession { Width = 960, Height = 620 };
         var window = app.OpenWindow(session, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;
+        // Establish the native window's band before WPF creates its HWND.
+        // Later topmost requests can be ignored for a background process.
+        window.Topmost = checkPixels;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Left = window.Top = -30000;
         try
@@ -488,18 +491,19 @@ internal static partial class SmokeTest
         root.Children.Add(marker);
         var behind = new Window
         {
-            ShowInTaskbar = false, ShowActivated = false, Topmost = true, WindowStyle = WindowStyle.None,
+            ShowInTaskbar = false, ShowActivated = false, WindowStyle = WindowStyle.None,
             WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, AllowsTransparency = true,
             Width = 320, Height = SystemParameters.PrimaryScreenHeight, Background = Brushes.Blue
         };
         try
         {
+            // Put the backdrop in place before bringing Search on screen.
+            behind.Show();
+            await Idle(window, token);
             window.Left = window.Top = 30;
             await Idle(window, token);
-            behind.Show();
-            behind.Topmost = false;
-            window.Topmost = true;
-            await Idle(window, token);
+            BringFixtureBehindGlass();
+            Marshal.ThrowExceptionForHR(DwmFlush());
             await page.Execute("""
                 (() => {
                     const marker = document.createElement('div');
@@ -535,9 +539,9 @@ internal static partial class SmokeTest
                 const uint noSize = 1, noMove = 2, noActivate = 0x10;
                 // Keep the synthetic wall on the same side of all unrelated
                 // windows while allowing Search to maintain its own backdrop.
-                if (GlassWindowNeighbor(after, 2) != fixtureHandle &&
-                    (GetFrameStyle(after, -20) & 8) != 0)
-                    _ = ArrangeGlassProbe(fixtureHandle, after, 0, 0, 0, 0, noSize | noMove | noActivate);
+                if (GlassWindowNeighbor(after, 2) != fixtureHandle)
+                    Check(ArrangeGlassProbe(fixtureHandle, after, 0, 0, 0, 0, noSize | noMove | noActivate),
+                        "Could not position the test backdrop.");
             }
             string BackdropOrder()
             {
@@ -589,7 +593,8 @@ internal static partial class SmokeTest
                     consecutive = (red ? value > 0 : value < 0) ? consecutive + 1 : 0;
                     if (consecutive >= 2) return value;
                 }
-                throw new InvalidOperationException($"The desktop did not reach {(red ? "red" : "blue")} through {window.Prefs.GlassStyle} in {window.WindowState} (difference {value}, {BackdropOrder()}).");
+                var location = root.PointToScreen(new Point(76, root.ActualHeight * .74));
+                throw new InvalidOperationException($"The desktop did not reach {(red ? "red" : "blue")} through {window.Prefs.GlassStyle} in {window.WindowState} (difference {value}, sample {ReadPixel(location)} at {location}, marker {Sample(marker)}, view {Sample(page.View)}, hole {window.GlassHole}, {BackdropOrder()}).");
             }
             // Keep the same page and target visible across style changes.
             // Switching material should not reset the web surface.
@@ -606,6 +611,55 @@ internal static partial class SmokeTest
                         "Changing the blur style preserves the live compositor target.");
                 }
                 await CheckStyle(style);
+            }
+
+            async Task CheckSidebarEdges(GlassStyle style, bool right)
+            {
+                behind.Left = right ? window.Left + window.ActualWidth + 30 - behind.Width : 0;
+                window.Prefs.SidebarOnRight = right;
+                window.Prefs.GlassPages = false;
+                window.RefreshPreferences();
+                await Idle(window, token);
+                await Poll(() => window.GlassHole != null ? window : null, token,
+                    "An opaque page stops sampling behind the WebView.");
+                var hole = window.GlassHole!.Value;
+                var x = right ? root.ActualWidth - 14 : 14;
+                var origin = root.PointToScreen(new Point(x, 0));
+                var joinX = root.PointToScreen(default).X + (right ? hole.Right : hole.Left);
+                // Keep one stationary pattern behind both render paths. Place
+                // horizontal edges across the sidebar and a vertical edge under
+                // the toolbar, right at the bounds of the opaque page mask.
+                var top = behind.PointFromScreen(new Point(origin.X, origin.Y + hole.Top)).Y;
+                var bottom = behind.PointFromScreen(new Point(origin.X, origin.Y + hole.Bottom)).Y;
+                var join = behind.PointFromScreen(new Point(joinX, origin.Y)).X;
+                var bounds = new Rect(behind.RenderSize);
+                var pattern = new DrawingGroup();
+                using (var draw = pattern.Open())
+                {
+                    draw.DrawRectangle(Brushes.Black, null, bounds);
+                    draw.DrawRectangle(Brushes.White, null, new Rect(0, top, bounds.Width, bottom - top));
+                    draw.DrawRectangle(Brushes.Black, null, new Rect(join - 64, 0, 64, bounds.Height));
+                    draw.DrawRectangle(Brushes.White, null, new Rect(join, 0, 64, bounds.Height));
+                }
+                behind.Background = new DrawingBrush(pattern) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds };
+                async Task<int[]> Samples()
+                {
+                    await Task.Delay(380, token);
+                    Marshal.ThrowExceptionForHR(DwmFlush());
+                    int Level(double x, double y) => ReadPixel(new Point(x, origin.Y + y)).R;
+                    return [Level(origin.X, hole.Top - 3), Level(origin.X, hole.Top + 3),
+                        Level(origin.X, hole.Bottom - 3), Level(origin.X, hole.Bottom + 3),
+                        Level(joinX - 3, 4), Level(joinX + 3, 4)];
+                }
+                var settled = await Samples();
+                window.Prefs.GlassPages = true;
+                window.RefreshPreferences();
+                await Idle(window, token);
+                var whole = await Samples();
+                Check(window.GlassHole == null && whole[1] > whole[0] && whole[2] > whole[3] && whole[5] > whole[4] &&
+                    settled.Zip(whole).All(pair => Math.Abs(pair.First - pair.Second) <= 10),
+                    $"{style} changed at the {(right ? "right" : "left")} sidebar edges on an opaque tab " +
+                    $"({string.Join(", ", whole)} to {string.Join(", ", settled)}).");
             }
 
             async Task CheckStyle(GlassStyle style)
@@ -653,6 +707,11 @@ internal static partial class SmokeTest
                         $"{style} must diffuse the edge at its own radius (contrast {normal}, control {controlDark} to {controlLight}, {order}).");
                     Check(Math.Abs(partial - normal) <= 10 && Math.Abs(returned - normal) <= 10,
                         $"{style} blur changed at the screen edge ({normal}, {partial}, {returned}).");
+                    if (window.UsesDesktopGlass)
+                    {
+                        await CheckSidebarEdges(style, true);
+                        await CheckSidebarEdges(style, false);
+                    }
                     behind.Background = Brushes.Red;
                     await Task.Delay(380, token);
                 }
@@ -686,6 +745,8 @@ internal static partial class SmokeTest
                             Check(Sample(page.View) is { R: < 65, G: > 190, B: > 190 },
                                 $"{style} continues to paint new frames after restoration.");
                             await page.Execute("document.getElementById('glass-probe').style.background = '#f0f'");
+                            await Poll(() => LiveViewport() ? page : null, token,
+                                $"{style} paints the restored page before the desktop changes.");
                         }
                         behind.Background = Brushes.Blue;
                         if (cycles > 1)

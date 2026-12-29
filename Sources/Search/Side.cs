@@ -1653,34 +1653,31 @@ internal sealed partial class BrowserWindow
         shortcutRows[tab.Id] = button;
         if (live && !top && !openedIcon && tab == Active)
             MatchSidebarSelection(button, tab.Id, !splitMember && UseLiquidTab(pinTile));
-        if (!live && tab.IsPin)
-            TrackPinSleep(button, tab, () =>
-            {
-                if (pinned && !PinSquareColours) icon.Opacity = .45;
-                if (!pinned && Prefs.DimSleepingTabs)
-                {
-                    icon.Opacity = .45;
-                    if (titleText != null) titleText.Opacity = .45;
-                }
-            });
-        if (!titleActive && tab.Url != Address.Blank && !Address.IsInternal(tab.Url) && PinLooksAsleep(tab))
+        // A folder pin is drawn as a group row, not a square. Use the same
+        // treatment when suspension completes and when the sidebar is rebuilt.
+        void ShowSleeping()
         {
             if (pinned)
             {
                 if (!PinSquareColours) icon.Opacity = .45;
             }
-            else if (Prefs.DimSleepingTabs || (inGroup && !tab.IsPin))
+            else if (inGroup || Prefs.DimSleepingTabs)
             {
                 void Dim(bool sleeping)
                 {
                     AddressMotion.Fade(icon, sleeping ? .45 : 1, Prefs);
                     if (titleText != null) AddressMotion.Fade(titleText, sleeping ? .45 : 1, Prefs);
                 }
-                Dim(true);
+                Dim(!button.IsMouseOver);
                 button.MouseEnter += (_, _) => Dim(false);
                 button.MouseLeave += (_, _) => Dim(true);
             }
         }
+        if (!live && tab.IsPin)
+            TrackPinSleep(button, tab, ShowSleeping);
+        if (!titleActive && !(tab.IsPin && tab.Suspended) && tab.Url != Address.Blank &&
+            !Address.IsInternal(tab.Url) && PinLooksAsleep(tab))
+            ShowSleeping();
         if (pinned && !ArcColumn && !selected && !Prefs.HighContrastTabs && icon.Child is TextBlock)
             ApplyHoverInk(button, "Muted");
         if (pinned && live && PinSquareColours) ColourPin(button, icon);

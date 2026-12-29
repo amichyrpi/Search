@@ -445,18 +445,29 @@ internal sealed partial class TabPage
             }
             if (unanswered > 0)
             {
-                // A script-disabled sandbox (e.g. YouTube's hidden blank frame)
-                // cannot run even a trivial probe. Confirm from the parent that
-                // every blank child is inert. Never assume a null answer is safe.
-                if (unanswered != frames.Count(frame => mediaFrames[frame].LoadedBlank)) return null;
-                var empty = await core.ExecuteScriptAsync("""
-                    [...document.querySelectorAll('iframe[sandbox]')].filter(frame => {
-                      const doc = frame.contentDocument;
-                      return !frame.sandbox.contains('allow-scripts') && doc?.URL === 'about:blank' &&
-                        doc.body?.childElementCount === 0 && !frame.offsetWidth && !frame.offsetHeight;
-                    }).length
-                    """).WaitAsync(TimeSpan.FromSeconds(2));
-                if (Changed() || !int.TryParse(empty, out var count) || count != unanswered) return null;
+                // Spotify mixes ordinary about:blank children with an empty
+                // sandbox that cannot run the probe. Match the parent's view
+                // of both sets before exempting only the unresponsive ones.
+                var answered = frames.Where((frame, i) => mediaFrames[frame].LoadedBlank && answers[i + 1] != "null");
+                var siblings = answered.Select(frame => frame.ExecuteScriptAsync("""
+                    location.href === 'about:blank' && !!window.frameElement &&
+                      (!frameElement.hasAttribute('sandbox') || frameElement.sandbox.contains('allow-scripts'))
+                    """)).ToArray();
+                var parent = core.ExecuteScriptAsync($$"""
+                    (() => {
+                      const blank = [...document.querySelectorAll('iframe')].filter(frame =>
+                        frame.contentDocument?.URL === 'about:blank');
+                      if (blank.length !== {{siblings.Length + unanswered}}) return false;
+                      const missing = blank.filter(frame => frame.hasAttribute('sandbox') && !frame.sandbox.contains('allow-scripts'));
+                      return missing.length === {{unanswered}} && missing.every(frame => {
+                        const body = frame.contentDocument.body;
+                        return body && !body.hasChildNodes() && !body.isContentEditable &&
+                          !frame.offsetWidth && !frame.offsetHeight;
+                      });
+                    })()
+                    """);
+                var checks = await Task.WhenAll(siblings.Append(parent)).WaitAsync(timeout);
+                if (Changed() || checks.Any(answer => answer != "true")) return null;
             }
             return new SleepCheck(typed, busy, notify, x, y, document.Activity);
         }
