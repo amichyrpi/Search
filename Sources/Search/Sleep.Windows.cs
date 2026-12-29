@@ -338,9 +338,9 @@ internal sealed partial class TabPage
                   else if (el.type === "checkbox" || el.type === "radio") typed ||= el.checked !== el.defaultChecked;
                   else typed ||= !!el.value && el.value !== el.defaultValue;
                 }
-                const busy = activity() ?? (document.pictureInPictureElement ? "its video is out" :
-                  [...document.querySelectorAll("audio, video")].some(m => !m.paused && !m.ended &&
-                    (!skipSilent || (!m.muted && m.volume > 0))) ? "playing media" : null);
+                const busy = activity() ?? (document.pictureInPictureElement || globalThis.documentPictureInPicture?.window
+                  ? "its video is out" : !skipSilent && [...document.querySelectorAll("audio, video")]
+                    .some(m => !m.paused && !m.ended) ? "playing media" : null);
                 return [typed, busy, globalThis.Notification?.permission === "granted", scrollX, scrollY];
               } });
             })();
@@ -365,26 +365,34 @@ internal sealed partial class TabPage
     internal ulong SleepDocument => currentNavigationId;
     internal (ulong Navigation, ulong Activity) SleepState => (SleepDocument, sleepRevision);
 
-    internal async Task<SleepCheck?> CheckSleep(bool skipSilent = false)
+    internal async Task<SleepCheck?> CheckSleep(bool manualPin = false)
     {
         if (Core is not { } core || disposed) return null;
-        var script = $"globalThis.{sleepProbe}?.({(skipSilent ? "false,true" : "")})";
+        var script = $"globalThis.{sleepProbe}?.({(manualPin ? "false,true" : "")})";
         var document = SleepState;
         try
         {
             if (core.IsSuspended)
                 return wakeForActivity ? null : new SleepCheck(sleepHeldDraft, null, false, Tab.ScrollX, Tab.ScrollY, document.Activity);
             PruneMediaFrames();
-            var frames = mediaFrames.Keys.ToHashSet();
+            var frames = mediaFrames.Keys.ToArray();
             var answers = await Task.WhenAll(frames.Select(frame => frame.ExecuteScriptAsync(script))
                 .Prepend(core.ExecuteScriptAsync(script))).WaitAsync(TimeSpan.FromSeconds(2));
-            if (disposed || SleepState != document || !frames.SetEquals(mediaFrames.Keys)) return null;
+            bool Changed() => disposed || SleepState != document || frames.Length != mediaFrames.Count ||
+                frames.Any(frame => !mediaFrames.ContainsKey(frame));
+            if (Changed()) return null;
+            var unanswered = 0;
             var typed = false;
             string? busy = null;
             bool notify = false;
             double x = 0, y = 0;
             for (var index = 0; index < answers.Length; index++)
             {
+                if (index > 0 && manualPin && answers[index] == "null" && mediaFrames[frames[index - 1]].LoadedBlank)
+                {
+                    unanswered++;
+                    continue;
+                }
                 using var result = JsonDocument.Parse(answers[index]);
                 var fields = result.RootElement;
                 if (fields.ValueKind != JsonValueKind.Array || fields.GetArrayLength() != 5) return null;
@@ -394,6 +402,21 @@ internal sealed partial class TabPage
                 notify = fields[2].GetBoolean();
                 x = fields[3].GetDouble();
                 y = fields[4].GetDouble();
+            }
+            if (unanswered > 0)
+            {
+                // A script-disabled sandbox (e.g. YouTube's hidden blank frame)
+                // cannot run even a trivial probe. Confirm from the parent that
+                // every blank child is inert. Never assume a null answer is safe.
+                if (unanswered != frames.Count(frame => mediaFrames[frame].LoadedBlank)) return null;
+                var empty = await core.ExecuteScriptAsync("""
+                    [...document.querySelectorAll('iframe[sandbox]')].filter(frame => {
+                      const doc = frame.contentDocument;
+                      return !frame.sandbox.contains('allow-scripts') && doc?.URL === 'about:blank' &&
+                        doc.body?.childElementCount === 0 && !frame.offsetWidth && !frame.offsetHeight;
+                    }).length
+                    """).WaitAsync(TimeSpan.FromSeconds(2));
+                if (Changed() || !int.TryParse(empty, out var count) || count != unanswered) return null;
             }
             return new SleepCheck(typed, busy, notify, x, y, document.Activity);
         }
@@ -741,11 +764,11 @@ internal sealed partial class BrowserWindow
         var touched = tab.LastLook;
         bool StillCurrent() => mayContinue?.Invoke() != false && !page.IsDisposed && page.SleepState == document &&
             tab.LastLook == touched && web.GetValueOrDefault(tab.Id) == page;
-        // A looping muted thumbnail shouldn't veto an explicit sleep command.
-        // Automatic sleep still protects all media. Check audio, calls and PiP
-        // independently both before leaving the page and before suspension.
-        var skipSilent = manual && tab.IsPin;
-        if (await page.CheckSleep(skipSilent) is not { } check) return "the page didn't answer";
+        // A video-only preview can be unmuted at full volume. For explicit pin
+        // sleep, BusyReason checks actual WebView audio before and after each
+        // probe. Keep the more conservative media check for automatic sleep.
+        var manualPin = manual && tab.IsPin;
+        if (await page.CheckSleep(manualPin) is not { } check) return "the page didn't answer";
         if (!StillCurrent()) return "page changed";
         if (check.Busy != null) return check.Busy;
         if (AwakeReason(tab, manual, !leaveFront, check.MayNotify) is { } blocked) return blocked;
@@ -769,7 +792,7 @@ internal sealed partial class BrowserWindow
         }
         var release = manual && releaseReadOnly && !check.Typed && !check.MayNotify &&
             MayReleasePage(tab) && await page.CanReleaseDocument();
-        if (await page.CheckSleep(skipSilent) is not { } last || !StillCurrent()) return "page changed";
+        if (await page.CheckSleep(manualPin) is not { } last || !StillCurrent()) return "page changed";
         if (last.Busy != null) return last.Busy;
         if (last.Typed && !approved && !Prefs.AllowsTypedSleep(tab)) return "holding something typed";
         if (AwakeReason(tab, manual, true, last.MayNotify) is { } reason) return reason;

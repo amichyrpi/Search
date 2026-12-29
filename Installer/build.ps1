@@ -25,9 +25,16 @@ if (-not (Test-Path -LiteralPath $compiler)) {
     Expand-Archive -LiteralPath $package -DestinationPath $tool -Force
 }
 
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 foreach ($runtime in 'win-x64', 'win-arm64') {
-    & (Join-Path $root 'build-windows.ps1') -Runtime $runtime -Beta $Beta -DotNet $DotNet -Stage (Join-Path $payload $runtime)
+    $files = Join-Path $payload $runtime
+    & (Join-Path $root 'build-windows.ps1') -Runtime $runtime -Beta $Beta -DotNet $DotNet -Stage $files
     if ($LASTEXITCODE) { throw "Publish failed for $runtime" }
+    # Installed copies fetch just their architecture, built from the same
+    # publish manifest as setup. Never archive a previous publish directory.
+    $update = Join-Path $build "Search-$runtime.update"
+    [IO.Compression.ZipFile]::CreateFromDirectory($files, "$files.update")
+    Move-Item -LiteralPath "$files.update" -Destination $update -Force
 }
 
 & $compiler /Qp "/O$build" "/DPayload=$payload" "/DProductVersion=$Version" "/DDisplayVersion=$label" (Join-Path $PSScriptRoot 'Search.iss')

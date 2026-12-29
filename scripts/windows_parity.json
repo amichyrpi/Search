@@ -5718,7 +5718,7 @@
     ],
     "Signed Windows update distribution": [
       "Partial",
-      "GitHubUpdatesTests.cs verifies beta selection, exact asset URL, installer size and SHA-256, staging, and the explicit Run installer action. Windows CI verifies both packaged payloads and an isolated x64 install and uninstall. A live signed upgrade, restart and failed-upgrade rollback remain unverified."
+      "GitHubUpdatesTests.cs checks beta selection, architecture, asset URL, size and SHA-256. Windows CI compares update packages with the installer payloads. A live signed upgrade and failed-upgrade rollback remain unverified."
     ],
     "Clipboard, sharing and quick-window workflows": [
       "Partial",

@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import zipfile
 
 root = Path(__file__).resolve().parents[1]
 build = root / "build/windows"
@@ -7,6 +8,10 @@ payload = Path(sys.argv[1])
 suffixes = (root / "Sources/Search/public_suffix_list.dat").read_bytes()
 for rid, machine in [("win-x64", 0x8664), ("win-arm64", 0xAA64)]:
     folder = payload / rid
+    with zipfile.ZipFile(build / f"Search-{rid}.update") as update:
+        assert sorted(update.namelist()) == sorted(item.name for item in folder.iterdir()), rid
+        for item in folder.iterdir():
+            assert update.read(item.name) == item.read_bytes(), (rid, item.name)
     for name in ("Search.exe", "Search.dll", "Search.Core.dll", "Search.deps.json",
                  "Search.runtimeconfig.json", "WebView2Loader.dll", "Microsoft.Web.WebView2.Core.dll",
                  "Microsoft.Web.WebView2.Wpf.dll", "Microsoft.Windows.SDK.NET.dll",

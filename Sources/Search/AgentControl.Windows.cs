@@ -311,10 +311,10 @@ internal sealed partial class BrowserWindow
 
     internal void CopyAgentCommand()
     {
-        if (!app.AgentsEnabled || Environment.ProcessPath is not { } exe) return;
+        if (!app.AgentsEnabled) return;
         try
         {
-            Clipboard.SetText($"\"{exe}\" --mcp --data-dir \"{app.DataPath}\"");
+            Clipboard.SetText($"\"{App.DesktopEntry}\" --mcp --data-dir \"{app.DataPath}\"");
             Status("Local agent command copied.");
         }
         catch (COMException) { Status("The clipboard is busy."); }

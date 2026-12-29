@@ -46,7 +46,7 @@ internal static class DefaultBrowser
     // when an older copy is registered or its executable can no longer be resolved.
     private static bool CurrentCopy(string? executable) =>
         !string.IsNullOrEmpty(executable) && string.Equals(executable,
-            Test?.RegistrationForTest?.Executable ?? Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
+            Test?.RegistrationForTest?.Executable ?? App.DesktopEntry, StringComparison.OrdinalIgnoreCase);
 
     internal static string? MailHandlerName => Handler("mailto", AssociationString.FriendlyAppName);
     internal static bool IsBrowserDefault =>
@@ -82,7 +82,7 @@ internal static class DefaultBrowser
 
     private static Registration WindowsRegistration()
     {
-        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Search couldn't locate its executable.");
+        var executable = App.DesktopEntry;
         var user = Registry.CurrentUser;
         return new(executable, (path, name) =>
         {

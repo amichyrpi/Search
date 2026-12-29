@@ -78,6 +78,8 @@ jobs:
           name: SearchInstall
           path: |
             build/windows/SearchInstall.exe
+            build/windows/Search-win-x64.update
+            build/windows/Search-win-arm64.update
             build/windows/notes.md
           if-no-files-found: error
           retention-days: 3
@@ -102,7 +104,6 @@ jobs:
             const api = github.rest.repos
             const repo = context.repo
             const fs = require('node:fs')
-            const data = fs.readFileSync('SearchInstall.exe')
             const body = fs.readFileSync('notes.md', 'utf8')
             let release
             for await (const page of github.paginate.iterator(api.listReleases, {...repo, per_page: 100})) {
@@ -120,10 +121,13 @@ jobs:
                 prerelease: true, draft: true, body
               })).data
             }
-            const asset = release.assets.find(a => a.name === 'SearchInstall.exe')
-            if (asset) await api.deleteReleaseAsset({...repo, asset_id: asset.id})
-            await api.uploadReleaseAsset({
-              ...repo, release_id: release.id, name: 'SearchInstall.exe', data,
-              headers: {'content-type': 'application/octet-stream', 'content-length': data.length}
-            })
+            for (const file of ['SearchInstall.exe', 'Search-win-x64.update', 'Search-win-arm64.update']) {
+              const data = fs.readFileSync(file)
+              const asset = release.assets.find(a => a.name === file)
+              if (asset) await api.deleteReleaseAsset({...repo, asset_id: asset.id})
+              await api.uploadReleaseAsset({
+                ...repo, release_id: release.id, name: file, data,
+                headers: {'content-type': 'application/octet-stream', 'content-length': data.length}
+              })
+            }
             await api.updateRelease({...repo, release_id: release.id, name, body, draft: false, prerelease: true})

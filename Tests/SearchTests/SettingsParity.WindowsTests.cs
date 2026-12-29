@@ -96,14 +96,14 @@ internal static partial class SmokeTest
             await Idle(window, token);
             var view = VisualChildren(window).OfType<WpfSettings>().Single();
             view.FocusSearch();
-            Check(!window.SettingsTabKey(ModifierKeys.None, false), "Tab still navigates inside Settings.");
-            Check(window.SettingsTabKey(ModifierKeys.Control, false) && window.PickedCard == previous,
+            Check(!window.SwitcherTabKey(ModifierKeys.None, false), "Tab still navigates inside Settings.");
+            Check(window.SwitcherTabKey(ModifierKeys.Control, false) && window.PickedCard == previous,
                 "Ctrl+Tab from Settings search selects the previous tab.");
             window.AcceptSwitcher();
             Check(window.Active == previous, "Releasing Ctrl leaves Settings.");
             window.OpenSettings();
             await Idle(window, token);
-            Check(window.SettingsTabKey(ModifierKeys.Control | ModifierKeys.Shift, false) &&
+            Check(window.SwitcherTabKey(ModifierKeys.Control | ModifierKeys.Shift, false) &&
                 window.PickedCard is { Url: not Address.Settings }, "Reverse switching also leaves Settings.");
         }
         finally { window.CloseRequested(); }

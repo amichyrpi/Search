@@ -325,7 +325,7 @@ public static class WhatsNew
                 "A peek can share your screen, so Google Meet's Present now works from a pinned Calendar or Gmail.",
                 "vnc://, ssh:// and other apps' addresses typed in the field open in their app.",
                 "Space and the arrow keys play, pause and seek a clicked video, in Settings › Videos.",
-                "When an update is ready, \"Update ready\" and Restart show at the foot of the sidebar, or as a pill by the tabs. On, in Settings › About.",
+                "Available updates appear at the foot of the sidebar or beside the tabs. Change update preferences in Settings › About.",
                 "Developer Tools Lite (Lighthouse, Recorder, device toolbar) and Developer Tools Full (Chrome-style panels docked beside the page): optional downloads in Settings › About › Developer. Web Inspector stays the default.",
                 "Pinned tabs have Site Information… in their right-click menu, so a pinned site's ad blocking and other settings can be changed.",
                 "The bookmarks bar can show only on new tabs, in Settings › Appearance › Tabs.",

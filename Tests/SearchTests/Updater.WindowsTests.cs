@@ -19,11 +19,12 @@ internal static partial class SmokeTest
             _ => Task.FromResult(new WindowsUpdateCheck(UpdateStage.Available, "New beta", "1.0.30 beta10",
                 (_, _, _) => { staged++; return Task.FromResult(WindowsUpdateInstall.Completed); })), GitHub: true));
         await github.CheckAsync(manual: false);
-        Check(staged == 0 && github.State.CanInstall && github.InstallAction == "Download update" && github.ShouldShowNotice,
-            "Manual GitHub updates wait for a download request.");
+        Check(staged == 0 && github.State.CanInstall && github.InstallAction == "Update Search" && github.ShouldShowNotice,
+            "Manual GitHub updates wait for the user to choose Update Search.");
         await github.InstallAsync();
-        Check(staged == 1 && github.State.Stage == UpdateStage.Ready && github.ReadyAction == "Run installer",
-            "A staged GitHub installer waits for approval instead of requesting packaged activation.");
+        await github.CheckAsync(manual: false);
+        Check(staged == 1 && github.State.Stage == UpdateStage.Installed && !github.ShouldShowNotice && !github.State.CanInstall,
+            "An installed GitHub update needs no setup or restart action and isn't downloaded twice.");
 
         var enterprise = WindowsUpdateSources.AppInstallerResult(PackageUpdateAvailability.Required);
         Check(enterprise.Stage == UpdateStage.Available && enterprise.Install is null &&

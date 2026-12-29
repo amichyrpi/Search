@@ -1253,7 +1253,7 @@ internal sealed partial class WpfSettings : UserControl
                 Section("Updates", "arrow.triangle.2.circlepath");
                 if (Found("Windows updates GitHub release notes update distribution available version check auto install updates.version updates.auto updates.notice"))
                     AddUpdateSettings();
-                Toggle(app.Updates.UsesGitHub ? "Download updates automatically" : "Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,
+                Toggle(app.Updates.UsesGitHub ? "Install updates automatically" : "Install updates on its own", Prefs.InstallsUpdates, value => Prefs.InstallsUpdates = value,
                     "updates.auto automatic install updates on its own update.install GitHub", app.Updates.SupportsAutomaticInstall,
                     requirement: "Automatic installation is unavailable in this build");
                 Section("Developer", "hammer");

@@ -26,7 +26,8 @@ function releaseNotes(tag) {
     body += '\n\n[All changes since the previous build](https://github.com/amichyrpi/Search/compare/' +
       encodeURIComponent(previous) + '...' + tag + ')'
   }
-  const install = 'Open **Settings › About › Windows updates**, or [download SearchInstall.exe]' +
+  const install = 'Search installs updates while you browse and uses them on the next launch. ' +
+    'For a first install or an older build, [download SearchInstall.exe]' +
     '(https://github.com/amichyrpi/Search/releases/download/' + tag + '/SearchInstall.exe).'
   const requirements = 'For a first install, Windows x64 and ARM64 use the [.NET 8 Desktop Runtime]' +
     '(https://dotnet.microsoft.com/download/dotnet/8.0) and [WebView2 Evergreen]' +

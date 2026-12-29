@@ -86,6 +86,7 @@ internal sealed partial class TabPage
         internal int Revision;
         internal int Started;
         internal bool Held;
+        internal bool LoadedBlank;
 
         internal bool Reset()
         {
@@ -138,6 +139,19 @@ internal sealed partial class TabPage
         var frame = args.Frame;
         var media = new MediaDocument(frame.ExecuteScriptAsync);
         if (disposed || !mediaFrames.TryAdd(frame, media)) return;
+        if (sender is CoreWebView2)
+        {
+            // Only the main document can confirm an immediate child's sandbox
+            // and contents when WebView2 refuses to execute scripts in it.
+            ulong? blankNavigation = null;
+            frame.NavigationStarting += (_, navigation) =>
+            {
+                media.LoadedBlank = false;
+                blankNavigation = navigation.Uri == "about:blank" ? navigation.NavigationId : null;
+            };
+            frame.NavigationCompleted += (_, navigation) =>
+                media.LoadedBlank = navigation.IsSuccess && navigation.NavigationId == blankNavigation;
+        }
         frame.ContentLoading += (_, _) => ClearMediaDocument(media);
         frame.Destroyed += (_, _) =>
         {
