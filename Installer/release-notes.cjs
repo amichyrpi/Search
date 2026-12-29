@@ -26,14 +26,21 @@ function releaseNotes(tag) {
     body += '\n\n[All changes since the previous build](https://github.com/amichyrpi/Search/compare/' +
       encodeURIComponent(previous) + '...' + tag + ')'
   }
-  const install = 'Search installs updates while you browse and uses them on the next launch. ' +
-    'For a first install or an older build, [download SearchInstall.exe]' +
-    '(https://github.com/amichyrpi/Search/releases/download/' + tag + '/SearchInstall.exe).'
+  const install = 'Search installs updates while you browse and uses them on the next launch.'
+  const asset = (label, file) => `[${label}](https://github.com/amichyrpi/Search/releases/download/${tag}/${file})`
+  const downloads = ['### Windows downloads', '',
+    'For a first install or an older build, choose the installer that matches **Settings > System > About > System type** in Windows.',
+    '', '| Processor | Installer | Portable app | Debug symbols |',
+    '| --- | --- | --- | --- |', ...['x64', 'arm64'].map(arch => {
+      const base = `Search-${tag.slice(1)}-win-${arch}`
+      return `| ${arch === 'arm64' ? 'ARM64' : 'x64'} | ${asset('Setup', 'SearchInstall-' + arch + '.exe')} | ` +
+        `${asset('ZIP', base + '.zip')} | ${asset('PDB ZIP', base + '-PDB.zip')} |`
+    }), '', 'The PDB files help diagnose crashes. Search handles the .update files automatically.'].join('\n')
   const requirements = 'For a first install, Windows x64 and ARM64 use the [.NET 8 Desktop Runtime]' +
     '(https://dotnet.microsoft.com/download/dotnet/8.0) and [WebView2 Evergreen]' +
     '(https://developer.microsoft.com/microsoft-edge/webview2/).'
   const [intro, ...details] = body.split('\n\n')
-  return [intro, install, ...details, requirements].join('\n\n') + '\n'
+  return [intro, install, ...details, downloads, requirements].join('\n\n') + '\n'
 }
 
 if (require.main === module) fs.writeFileSync(process.argv[3], releaseNotes(process.argv[2]))

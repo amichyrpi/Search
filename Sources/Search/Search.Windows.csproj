@@ -155,4 +155,17 @@
     <Compile Include="../../Tests/SearchTests/PinSpeakerClickTests.cs;../../Tests/SearchTests/TabSpeakerClickTests.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../../Tests/WindowsDownloadSmoke.cs" Link="WindowsDownloadSmoke.cs" />
   </ItemGroup>
+  <!-- Restore once, then let MSBuild share the Search.Core project while
+       publishing the two native hosts into separate output directories. -->
+  <PropertyGroup Condition="'$(SearchPackages)' == 'true'">
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <PublishDir>$(MSBuildThisFileDirectory)..\..\build\windows\installer\current\$(RuntimeIdentifier)</PublishDir>
+  </PropertyGroup>
+  <Target Name="PublishSearch">
+    <ItemGroup>
+      <PackageProject Include="$(MSBuildProjectFullPath)" AdditionalProperties="RuntimeIdentifier=win-x64" />
+      <PackageProject Include="$(MSBuildProjectFullPath)" AdditionalProperties="RuntimeIdentifier=win-arm64" />
+    </ItemGroup>
+    <MSBuild Projects="@(PackageProject)" Targets="Publish" BuildInParallel="true" />
+  </Target>
 </Project>
