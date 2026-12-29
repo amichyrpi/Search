@@ -154,14 +154,15 @@ public sealed class Store(string directory)
     // Large histories still stream straight to disk, even after a bulk import.
     public void Autosave<T>(string name, T value, bool keepBackup = true)
     {
-        const int limit = 64 * 1024;
         var path = Path.Combine(DirectoryPath, name + ".json");
-        if (keepBackup && !recoveredFiles.Contains(path) && CanCompare(path, limit))
+        if (keepBackup && !recoveredFiles.Contains(path) && ComparableSize(path) is int length)
         {
-            var bytes = ArrayPool<byte>.Shared.Rent(limit);
+            // A normal capped visit library exceeds 64 KiB. Size the pooled
+            // buffer to the existing file and allow a little room for edits.
+            var bytes = ArrayPool<byte>.Shared.Rent(Math.Clamp(length + 4096, 65536, ComparisonLimit));
             try
             {
-                using var buffer = new MemoryStream(bytes, 0, limit, writable: true);
+                using var buffer = new MemoryStream(bytes, 0, Math.Min(bytes.Length, ComparisonLimit), writable: true);
                 buffer.SetLength(0);
                 try { JsonSerializer.Serialize(buffer, value, Options); }
                 catch (NotSupportedException)
@@ -172,7 +173,10 @@ public sealed class Store(string directory)
                     return;
                 }
                 var data = bytes.AsSpan(0, (int)buffer.Length);
-                if (!Matches(path, data) || !Matches(path + ".bak", data))
+                // Reuse spare capacity for larger reads instead of issuing
+                // hundreds of small synchronous reads from the UI thread.
+                var spare = bytes.AsSpan(data.Length);
+                if (!Matches(path, data, spare) || !Matches(path + ".bak", data, spare))
                     WriteCore(name, value, true, data);
                 return;
             }
@@ -181,25 +185,27 @@ public sealed class Store(string directory)
         Write(name, value, keepBackup);
     }
 
-    private static bool CanCompare(string path, int limit)
+    private const int ComparisonLimit = 1024 * 1024;
+
+    private static int? ComparableSize(string path)
     {
         try
         {
             var file = new FileInfo(path);
             var backup = new FileInfo(path + ".bak");
-            return file.Exists && file.Length <= limit && backup.Exists && backup.Length == file.Length &&
-                ((file.Attributes | backup.Attributes) & FileAttributes.ReparsePoint) == 0;
+            return file.Exists && file.Length <= ComparisonLimit && backup.Exists && backup.Length == file.Length &&
+                ((file.Attributes | backup.Attributes) & FileAttributes.ReparsePoint) == 0 ? (int)file.Length : null;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static bool Matches(string path, ReadOnlySpan<byte> data)
+    private static bool Matches(string path, ReadOnlySpan<byte> data, Span<byte> spare)
     {
         try
         {
             using var file = File.OpenRead(path);
             if (file.Length != data.Length) return false;
-            Span<byte> block = stackalloc byte[4096];
+            Span<byte> block = spare.Length >= 4096 ? spare : stackalloc byte[4096];
             while (!data.IsEmpty)
             {
                 var part = block[..Math.Min(block.Length, data.Length)];

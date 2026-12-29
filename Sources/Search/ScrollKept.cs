@@ -62,7 +62,8 @@ internal sealed class ScrollKept
     {
         if (!scroll.IsLoaded || pending is not { } target) return;
         var reach = scroll.ScrollableHeight;
-        scroll.ScrollToVerticalOffset(Math.Min(target, reach));
+        var offset = Math.Min(target, reach);
+        if (scroll.VerticalOffset != offset) scroll.ScrollToVerticalOffset(offset);
         if (reach >= target) Settle();
     }
 

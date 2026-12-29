@@ -1,4 +1,5 @@
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 
@@ -199,6 +200,11 @@ internal sealed partial class WpfSettings
     // Keep the entire match list and exact category counts, but don't inflate
     // every control template on the input thread for a single-letter query.
     private readonly Dictionary<Border, Func<FrameworkElement>> pendingGroups = [];
+    private sealed class SettingsGroupPanel : StackPanel
+    {
+        protected override AutomationPeer OnCreateAutomationPeer() => new PanelGroupPeer(this);
+    }
+
     private DispatcherOperation? loadMatches;
     private bool deferRows;
     private Border ReserveResult(double height, Func<FrameworkElement> create)
@@ -220,18 +226,28 @@ internal sealed partial class WpfSettings
         if (!IsLoaded || renderedQuery != search.Text.Trim()) return;
         var top = scroll.VerticalOffset;
         var bottom = top + Math.Max(480, scroll.ViewportHeight) + 160;
-        foreach (var (slot, create) in pendingGroups)
+        // Find slots before creating controls. A group can reserve more
+        // slots, and adding to the dictionary invalidates its enumerator.
+        List<Border>? visible = null;
+        foreach (var slot in pendingGroups.Keys)
         {
             var y = slot.TranslatePoint(new Point(), contentRows).Y;
             if (y + slot.ActualHeight < top - 160 || y > bottom) continue;
-            pendingGroups.Remove(slot);
+            (visible ??= []).Add(slot);
+            if (visible.Count == 4) break;
+        }
+        if (visible == null) return;
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        foreach (var slot in visible)
+        {
+            if (!pendingGroups.Remove(slot, out var create)) continue;
             slot.Height = double.NaN;
             slot.Child = create();
-            // Return to input and layout between groups. The real height
-            // can also change which of the next groups is in view.
-            QueueVisibleGroups();
-            return;
+            // Let small rows share a layout pass. Yield between expensive
+            // groups so input can replace this search immediately.
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 3) break;
         }
+        QueueVisibleGroups();
     }
 
     private int AddPageContent(string page, string query, bool pacedSearch = false)
@@ -327,7 +343,7 @@ internal sealed partial class WpfSettings
                 card.BorderThickness = new Thickness(0);
                 card.Background = Brushes.Transparent;
             }
-            var block = new StackPanel
+            var block = new SettingsGroupPanel
             {
                 Margin = new Thickness(0, firstGroup ? 0 :
                     !titled ? (page == "Extensions" ? 14 : 0) : widePanel && !searching ? 8 : 22, 0, 0),
@@ -1529,7 +1545,11 @@ internal sealed partial class WpfSettings
         var (icon, detail) = RowPresentation(title);
         if (choices == null && !withinSection) Section(title, icon);
         var showPanel = query.Length == 0 || found($"{title} {detail} {ReleaseWords(key)} {key} {words}");
-        if (showPanel)
+        // These panels can hold dozens of switches. Keep their factories
+        // with the result slots until the group comes into view.
+        if (showPanel) RowFrom(title, BuildPanel, wide: true);
+
+        FrameworkElement BuildPanel()
         {
             var panel = new StackPanel();
             AutomationProperties.SetAutomationId(panel, key);
@@ -1539,7 +1559,7 @@ internal sealed partial class WpfSettings
                 AddLine(TabLine(line));
             }
             if (lastLine != null) AddLine(lastLine());
-            Row(title, panel, wide: true);
+            return panel;
 
             void AddLine(FrameworkElement item)
             {
@@ -1550,10 +1570,12 @@ internal sealed partial class WpfSettings
         if (query.Length == 0) return showPanel;
         foreach (var line in lines)
         {
+            if (showPanel && line.Needs == null) continue;
             var (symbol, summary) = RowPresentation(line.Title);
             var more = line.More ?? Explanation(line.Title);
-            if ((showPanel && line.Needs == null) || !found($"{line.Title} {summary} {ReleaseWords(line.Key)} {line.Key} {line.Words} {more}")) continue;
-            Row(line.Title, TabLineToggle(line), presentation: (symbol, line.Needs ?? summary), help: line.More);
+            if (!found($"{line.Title} {summary} {ReleaseWords(line.Key)} {line.Key} {line.Words} {more}")) continue;
+            AddRow(line.Title, () => BuildRow(line.Title, TabLineToggle(line), false, false, null,
+                (symbol, line.Needs ?? summary), line.More));
         }
         return showPanel;
     }

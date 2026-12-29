@@ -509,6 +509,8 @@ internal static partial class SmokeTest
             {
                 app.Prefs.Welcomed = true;
                 var probe = app.OpenWindow(new WindowSession { Width = 1040, Height = 730 });
+                Check(app.Portal == null, "A fresh window does not initialize disabled Wi-Fi sign-in detection.");
+                CaptivePortalWindowsTests.Run();
                 var page = probe.GetPage(probe.OpenTab(baseUrl + "/nav-probe"));
                 await WaitFor(page, "/nav-probe", timeout.Token);
                 await ExercisePlainNavigation(page, baseUrl, timeout.Token);
@@ -1643,7 +1645,7 @@ internal static partial class SmokeTest
         }
     }
 
-    private static async Task Serve(TcpListener listener, CancellationToken token, TaskCompletionSource<bool>? recovery = null,
+    internal static async Task Serve(TcpListener listener, CancellationToken token, TaskCompletionSource<bool>? recovery = null,
         bool addressHistoryAndCard = false)
     {
         var clients = new List<Task>();

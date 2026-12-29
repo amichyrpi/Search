@@ -6,6 +6,41 @@ namespace Search.Tests;
 public sealed class HistoryCapTests
 {
     [Fact]
+    public void NewTabRecentsKeepStableOrderDuplicatesAndTheEightPageCutoff()
+    {
+        var time = DateTimeOffset.UtcNow;
+        var visits = Enumerable.Range(0, 25).Select(n =>
+            new Visit($"Page {n}", $"https://reading.test/page-{n}", time.AddMinutes(-n / 3))).ToList();
+        visits.Insert(0, new Visit("Invalid", "file:///example", time));
+        visits.Insert(0, new Visit("", "https://credit.test/", time));
+        visits.Add(new Visit("New title", "https://reading.test/page-12#new", time));
+        visits.Add(new Visit("Duplicate", "https://reading.test/page-12/", time));
+        visits.Add(new Visit("Newest", "https://reading.test/page-21", time.AddMinutes(1)));
+        var ordered = History.Everything(visits).Take(8).ToList();
+        for (var skip = 0; skip <= 8; skip++)
+        {
+            var tabs = ordered.Take(skip).Select(visit => new Tab { Url = visit.Url }).ToArray();
+            Assert.Equal(ordered.Skip(skip).Take(3), History.Recent(visits, tabs, false));
+            Assert.Empty(History.Recent(visits, tabs, true));
+        }
+    }
+
+    [Theory]
+    [InlineData("musiic", "the music store")]
+    [InlineData("githbu web", "github web site")]
+    [InlineData("zx", "alphabet")]
+    [InlineData("browsr", "browser browser")]
+    [InlineData("photographer", "photography")]
+    [InlineData("search", "search engine")]
+    [InlineData("caf\u00e9", "caf\u00e9 cr\u00e8me")]
+    [InlineData("orderr", "ord\u00e9r and order")]
+    public void HistoryMatchPreservesExactAndApproximateScores(string query, string text)
+    {
+        var words = query.Split(' ');
+        Assert.Equal(Fuzzy.Match(words, text), Fuzzy.MatchLowercase(words, text, System.Text.Ascii.IsValid(query)));
+    }
+
+    [Fact]
     public void FrequentAndRecentPagesSurvivePruningWhileDiskUsesTheScore()
     {
         var library = new Library();

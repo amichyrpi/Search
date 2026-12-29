@@ -9,6 +9,14 @@ using Microsoft.Win32;
 
 namespace Search.Windows;
 
+// Give dynamic panels a named boundary in the automation tree. Inserting a
+// panel reports one group change, and clients can still query all its children.
+internal sealed class PanelGroupPeer(FrameworkElement panel) : FrameworkElementAutomationPeer(panel)
+{
+    protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Group;
+    protected override string GetClassNameCore() => Owner.GetType().Name;
+}
+
 // Match SwiftUI's Capsule even when the content, font or display scale changes.
 // A fixed large WPF radius gets clamped independently on each axis, forming an oval.
 internal class CapsuleBorder : Border

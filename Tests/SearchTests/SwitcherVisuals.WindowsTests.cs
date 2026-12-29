@@ -53,6 +53,14 @@ internal static partial class SmokeTest
                     regular[0].TranslatePoint(default, grid).X, regular[0].ActualWidth + 8),
                 "The release grid has ten cards, five across, with 8-DIP gutters and a 12-DIP panel radius.");
             var picked = Selected(grid);
+            var menuPeer = UIElementAutomationPeer.CreatePeerForElement(Part<Grid>(host, "TabSwitcher"));
+            Check(menuPeer?.GetAutomationControlType() == AutomationControlType.Group &&
+                menuPeer.GetName() == "Tab switcher" && menuPeer.GetChildren().Any(child =>
+                    child is ButtonAutomationPeer && child.GetName() == AutomationProperties.GetName(picked)),
+                "The named switcher group exposes its tab buttons to assistive technology.");
+            Check(picked.InputHitTest(new Point(2, 2)) == picked &&
+                picked.InputHitTest(new Point(picked.ActualWidth - 2, picked.ActualHeight - 2)) == picked,
+                "The switcher card remains clickable through its transparent padding.");
             var pictures = Parts<Border>((DependencyObject)picked.Content, "TabSwitcherPicture");
             Check(pictures.Length == 2 && pictures.All(picture => picture.ClipToBounds && picture.Child is Image) &&
                 Near(pictures[0].ActualWidth, pictures[1].ActualWidth) &&

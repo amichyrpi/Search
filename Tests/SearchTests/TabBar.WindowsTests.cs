@@ -132,7 +132,14 @@ internal static partial class SmokeTest
             Name = "Strip", Profile = "Strip-" + Guid.NewGuid().ToString("N"),
             Tabs = [.. pins, .. pages, blank, current], ActiveId = current.Id
         };
-        var win = app.OpenWindow(new WindowSession { Width = 1218, Height = 774, Spaces = [space], SpaceId = space.Id });
+        // This fixture checks the wide-strip breakpoint. CenterScreen can
+        // otherwise select a portrait display and shrink the window.
+        var win = app.OpenWindow(new WindowSession { Width = 1218, Height = 774, Spaces = [space], SpaceId = space.Id }, show: false);
+        win.WindowStartupLocation = WindowStartupLocation.Manual;
+        win.Left = SystemParameters.WorkArea.Left;
+        win.Top = SystemParameters.WorkArea.Top;
+        win.Width = 1218;
+        win.Show();
         Button Find(Tab tab) => VisualChildren(win).OfType<Button>().First(b =>
             b.IsVisible && AutomationProperties.GetName(b) == tab.Label);
         Rect Bounds(FrameworkElement element) =>

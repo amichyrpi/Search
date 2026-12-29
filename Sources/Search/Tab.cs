@@ -462,6 +462,7 @@ internal sealed partial class TabPage : IDisposable
         RefreshPullRequestStatus();
         RefreshDeveloperMode();
         var prefs = app.Prefs;
+        if (reducedMemory && (!prefs.SleepTabs || prefs.KeepsAwake(Tab))) RestoreMemoryTarget();
         if (siteIconsEnabled != prefs.SiteIcons)
         {
             siteIconsEnabled = prefs.SiteIcons;
@@ -535,6 +536,7 @@ internal sealed partial class TabPage : IDisposable
         if (visible && !show)
         {
             Tab.LeftScreen = DateTimeOffset.UtcNow;
+            if (!IsPeek) owner.ScheduleMemoryBudget();
             ClearLinkDestination();
             StopWheelGlide();
         }
@@ -657,6 +659,7 @@ internal sealed partial class TabPage : IDisposable
 
     private void NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
     {
+        RestoreMemoryTarget();
         ClearLinkDestination();
         var options = requestedOptions;
         requestedOptions = null;
@@ -780,6 +783,8 @@ internal sealed partial class TabPage : IDisposable
             Loading = false;
             owner.NavigationFinished(this);
             app.BackgroundLoads.Finish(this);
+            // The first budget sweep skips pages that are still loading.
+            if (!visible && !IsPeek) owner.ScheduleMemoryBudget();
         }
         if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad(null);
         if (!args.IsSuccess) CompletePullRequestNavigation(args.NavigationId, false);

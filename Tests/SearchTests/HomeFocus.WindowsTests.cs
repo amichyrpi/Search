@@ -22,7 +22,7 @@ internal static partial class SmokeTest
         var before = (prefs.ShowsTabShortcuts, prefs.NewTabEveryTime, prefs.NewTabsPrivate, prefs.FloatingNewTab, prefs.SearchSuggestions,
             prefs.HomeTiles, prefs.HomeBookmarks, prefs.HomePage, prefs.AlwaysShowAddress, prefs.FieldOnWindow,
             prefs.UsesSpaces, prefs.WrapSpaces, prefs.SpacesOnControl, prefs.Layout, prefs.Sidebar,
-            prefs.HideSidebarUntilHover, prefs.InstantMotion, prefs.SplitsOnDrop, prefs.ProfilesInOneWindow);
+            prefs.HideSidebarUntilHover, prefs.InstantMotion, prefs.SplitsOnDrop, prefs.ProfilesInOneWindow, prefs.ListPins);
         prefs.ShowsTabShortcuts = prefs.NewTabEveryTime = prefs.HomeTiles = prefs.UsesSpaces = true;
         prefs.NewTabsPrivate = prefs.FloatingNewTab = prefs.SearchSuggestions = prefs.HomeBookmarks = false;
         prefs.AlwaysShowAddress = prefs.WrapSpaces = prefs.SpacesOnControl = prefs.HideSidebarUntilHover = false;
@@ -83,6 +83,37 @@ internal static partial class SmokeTest
             await Idle(host, token);
             Check(host.Active?.Url == Address.History, "Ctrl+Y from New Tab opens History.");
             host.CloseRequested();
+
+            // The first real address changes the divider. After that, keep the
+            // same controls mounted even with a folder above the loose rows.
+            var listPins = prefs.ListPins;
+            prefs.ListPins = true;
+            var folder = new TabGroup { PinFolder = true, Name = "Pinned probe" };
+            var kept = new Tab { Pinned = true, PinnedAsRow = true, GroupId = folder.Id,
+                Url = origin + "/folder-pin", PutDown = true };
+            var start = new Tab();
+            var pinned = new Workspace { Profile = profile, ActiveId = start.Id, Tabs = [kept, start], Groups = [folder] };
+            host = Launch(new WindowSession { SpaceId = pinned.Id, Spaces = [pinned] });
+            await Idle(host, token);
+            host.Navigate(origin + "/folder-first", typed: true);
+            await WaitFor(host.GetPage(start), "/folder-first", token);
+            await Idle(host, token);
+            var withFolder = TabList();
+            var divider = VisualChildren(withFolder).OfType<Grid>()
+                .Single(grid => AutomationProperties.GetAutomationId(grid) == "PinnedRowsDivider");
+            var adjacent = host.OpenTab();
+            await Idle(host, token);
+            host.Navigate(origin + "/folder-second", typed: true);
+            await WaitFor(host.GetPage(adjacent), "/folder-second", token);
+            await Idle(host, token);
+            Check(ReferenceEquals(withFolder, TabList()) && divider.IsLoaded && host.Active == adjacent,
+                "Navigating from Home preserves the pin folder and divider when another page is open.");
+            host.ClosePreparedTab(start);
+            await Idle(host, token);
+            Check(ReferenceEquals(withFolder, TabList()) && divider.IsLoaded && pinned.Tabs.Contains(kept),
+                "Closing a background row leaves the folder mounted.");
+            host.CloseRequested();
+            prefs.ListPins = listPins;
             await ExerciseOmniboxTransitions(origin, token, Launch, prefs);
             var session = new WindowSession { SpaceId = home.Id, Spaces = [home, away] };
             var window = host = Launch(session);
@@ -165,6 +196,69 @@ internal static partial class SmokeTest
             await PageKeys(first, "Selecting a page row");
             window.Select(second);
             await PageKeys(second, "Selecting the next page row");
+
+            var beforeLink = TabList();
+            var link = window.OpenPageLink(second, new Uri(origin + "/focus-behind"), foreground: false, controlClick: false);
+            Check(window.Active == second && ReferenceEquals(beforeLink, TabList()),
+                "Opening a loose background link keeps the active page and tab list.");
+            window.Select(link, focus: false);
+            var linkedPage = window.GetPage(link);
+            await WaitFor(linkedPage, "/focus-behind", token);
+            await Idle(window, token);
+            var beforeNavigation = TabList();
+            await linkedPage.Execute("location.href = '/focus-navigated'");
+            await WaitFor(linkedPage, "/focus-navigated", token);
+            await Idle(window, token);
+            Check(ReferenceEquals(beforeNavigation, TabList()) && linkedPage.Core!.CanGoBack,
+                "A regular page navigation updates its row and history without replacing the tab list.");
+            window.Navigate(origin + "/focus-typed", typed: true);
+            await WaitFor(linkedPage, "/focus-typed", token);
+            await Idle(window, token);
+            Check(ReferenceEquals(beforeNavigation, TabList()) && window.Active == link &&
+                window.GetPage(link) == linkedPage && linkedPage.Core!.CanGoBack,
+                "Committing an address keeps the existing page controller and sidebar.");
+            window.Select(second);
+            await Idle(window, token);
+            var beforeClose = TabList();
+            var activePage = window.GetPage(second);
+            window.ClosePreparedTab(link);
+            await PageKeys(second, "Leaving the inserted page");
+            Check(ReferenceEquals(beforeClose, TabList()) && !home.Tabs.Contains(link) &&
+                ReferenceEquals(activePage, window.GetPage(second)) && !window.ShortcutNumbers(ModifierKeys.Control).ContainsKey(link.Id),
+                "Removing a background page keeps the live page and list while retiring its shortcut.");
+            var temporary = window.OpenTab();
+            window.Select(second);
+            window.Select(temporary);
+            await Idle(window, token);
+            beforeClose = TabList();
+            window.ClosePreparedTab(temporary);
+            await Idle(window, token);
+            Check(!home.Tabs.Contains(temporary) && ReferenceEquals(beforeClose, TabList()) &&
+                window.Active is { } selected && window.ShortcutNumbers(ModifierKeys.Control).ContainsKey(selected.Id),
+                "Closing the active loose row keeps the column and a valid numbered selection.");
+            window.Select(second);
+            await PageKeys(second, "Returning after a foreground close");
+
+            prefs.Sidebar = SidebarState.Icons;
+            window.RefreshPreferences();
+            await Idle(window, token);
+            var iconList = TabList();
+            var sizeBefore = iconList.ExtentHeight;
+            window.Select(first);
+            await PageKeys(first, "Switching from the icon column");
+            var iconTab = window.OpenTab();
+            await Idle(window, token);
+            Check(ReferenceEquals(iconList, TabList()) &&
+                Math.Abs(iconList.ExtentHeight - sizeBefore - Metrics.iconTile - 4) < 1,
+                "Adding an icon uses one compact slot and keeps the scroll viewer.");
+            window.ClosePreparedTab(iconTab);
+            window.Select(second);
+            await Idle(window, token);
+            Check(ReferenceEquals(iconList, TabList()) && Math.Abs(iconList.ExtentHeight - sizeBefore) < 1,
+                "Closing an icon restores the original column height.");
+            prefs.Sidebar = SidebarState.Full;
+            window.RefreshPreferences();
+            await Idle(window, token);
 
             window.Navigate(Address.Blank);
             await WaitFor(window.GetPage(second), Address.Blank, token);
@@ -413,7 +507,7 @@ internal static partial class SmokeTest
             (prefs.ShowsTabShortcuts, prefs.NewTabEveryTime, prefs.NewTabsPrivate, prefs.FloatingNewTab, prefs.SearchSuggestions,
                 prefs.HomeTiles, prefs.HomeBookmarks, prefs.HomePage, prefs.AlwaysShowAddress, prefs.FieldOnWindow,
                 prefs.UsesSpaces, prefs.WrapSpaces, prefs.SpacesOnControl, prefs.Layout, prefs.Sidebar,
-                prefs.HideSidebarUntilHover, prefs.InstantMotion, prefs.SplitsOnDrop, prefs.ProfilesInOneWindow) = before;
+                prefs.HideSidebarUntilHover, prefs.InstantMotion, prefs.SplitsOnDrop, prefs.ProfilesInOneWindow, prefs.ListPins) = before;
         }
     }
 }

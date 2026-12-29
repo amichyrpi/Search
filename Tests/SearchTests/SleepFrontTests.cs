@@ -84,14 +84,39 @@ internal static partial class SmokeTest
 
             window.Select(before);
             await Idle(window, token);
+            await window.CheckInactive(DateTimeOffset.UtcNow, energySaver: false, MemoryPressure.Normal);
+            Check(core.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Normal,
+                "A recent tab stays warm for quick switching.");
             front.LastUsed = DateTimeOffset.UtcNow.AddMinutes(-11);
             front.LeftScreen = null;
             await window.CheckInactive(DateTimeOffset.UtcNow, energySaver: false, MemoryPressure.Normal);
-            Check(!core.IsSuspended, "Later leaves an eleven-minute-old tab awake.");
+            Check(!core.IsSuspended && core.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Low &&
+                window.GetPage(before).Core!.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Normal &&
+                await page.Execute("sessionStorage.getItem('testSleep') === 'kept'") == "true",
+                "Only the idle tab reduces memory. Later leaves its live document and storage awake.");
+            window.Select(front);
+            await Idle(window, token);
+            Check(core.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Normal &&
+                await page.Execute("document.getElementById('box').scrollTop === 188") == "true",
+                "Selecting a reduced tab restores normal memory and preserves its scroll position.");
+            window.Select(before);
+            await Idle(window, token);
+            front.LastUsed = DateTimeOffset.UtcNow.AddMinutes(-11);
+            front.LeftScreen = null;
+            prefs.KeepAwake(front, true);
+            await window.CheckInactive(DateTimeOffset.UtcNow, energySaver: false, MemoryPressure.Normal);
+            Check(core.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Normal,
+                "A kept-awake site retains its normal memory target.");
+            prefs.KeepAwake(front, false);
+            await window.CheckInactive(DateTimeOffset.UtcNow, energySaver: false, MemoryPressure.Normal);
+            Check(core.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Low,
+                "A formerly protected tab can reduce memory before sleeping.");
             await window.CheckInactive(DateTimeOffset.UtcNow, energySaver: true, MemoryPressure.Normal);
             Check(core.IsSuspended, "Energy Saver caps Later at ten minutes.");
             window.Select(front);
             await Idle(window, token);
+            Check(!core.IsSuspended && core.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Normal,
+                "A reduced tab can still suspend and resume normally.");
             window.Select(before);
             await Idle(window, token);
             var measuredAt = DateTimeOffset.UtcNow;
@@ -187,11 +212,47 @@ internal static partial class SmokeTest
             app.Fetches.ForgetFolder(space.Id);
             window.CloseRequested();
         }
+        await ExerciseWarmBackgroundPages(app, origin, token);
         await ExerciseSleepActivity(app, origin, token);
         await ExerciseLoadingPinClose(app, origin, token);
         await ExerciseParkedPinSleep(app, origin, token);
         await ExerciseTypedSleep(app, origin, token);
         await ExerciseSleepingWindows(app, origin, token);
         await ExerciseHiddenSleep(app, origin, token);
+    }
+
+    private static async Task ExerciseWarmBackgroundPages(App app, string origin, CancellationToken token)
+    {
+        var enabled = app.Prefs.SleepTabs;
+        app.Prefs.SleepTabs = true;
+        var window = app.OpenWindow();
+        try
+        {
+            var pages = new List<TabPage>();
+            for (var n = 0; n < 5; n++)
+            {
+                var route = "/warm-" + n;
+                var page = window.GetPage(window.OpenTab(origin + route));
+                await WaitFor(page, route, token);
+                pages.Add(page);
+                if (n == 0) await page.Execute("window.unsavedDraft = 'kept'");
+            }
+            var first = pages[0];
+            await Poll(() => first.Core?.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Low
+                ? first : null, token, "The least recently used page should relinquish memory after the burst.");
+            Check(!first.Core!.IsSuspended && pages.Skip(1).All(page =>
+                page.Core?.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Normal),
+                "The foreground page and three most recent background pages stay warm.");
+            window.Select(first.Tab);
+            await Idle(window, token);
+            Check(first.Core.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Normal &&
+                await first.Execute("window.unsavedDraft === 'kept'") == "true",
+                "Switching back restores the memory target without reloading or losing the draft.");
+        }
+        finally
+        {
+            app.Prefs.SleepTabs = enabled;
+            window.CloseRequested();
+        }
     }
 }
