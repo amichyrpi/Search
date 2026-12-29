@@ -16,6 +16,8 @@ internal sealed partial class BrowserWindow
     private bool DraggedStrip => draggingWidth == null ? Prefs.NarrowStrip : draggingWidth == Metrics.iconColumn;
     private ScrollViewer? tabScroller;
     private TabRowsWindow? blankTabRun;
+    private TabRowsWindow? looseTabRun;
+    private Action? refreshBookmarkDoor;
     private double tabScroll;
     private bool icons;
     private bool top;
@@ -31,7 +33,8 @@ internal sealed partial class BrowserWindow
         if (closed || Welcoming) return;
         var wasVisible = wasColumnVisible == true;
         if (draggingWidth != null) return; // Keep capture on the resize thumb until release.
-        blankTabRun = null;
+        blankTabRun = looseTabRun = null;
+        refreshBookmarkDoor = null;
         chromeRefreshPending = false;
         backgroundChromeTimer.Stop();
         RememberSidebarSelection();
@@ -208,14 +211,44 @@ internal sealed partial class BrowserWindow
         ApplySpacesSpreadLayout();
     }
 
-    // Keep the mounted column when a new tab does not change the surrounding
-    // layout. Refresh the controls that actually depend on the selected page.
-    private bool CanInsertBlankRow(Tab previous) =>
-        blankTabRun is { IsLoaded: true } && tabScroller is { IsLoaded: true } &&
+    private bool StableColumn =>
         !top && !icons && !barHidden && !OverPage && !fullScreen && !little &&
         !EditingChrome && draggingWidth == null && !chromeRefreshPending && !backgroundChromeTimer.IsEnabled &&
         !ShowsInlineSpaceCreation && activeTabDrag == null && peek == null && browser.Selection.Count == 0 &&
-        browser.Space.Panes.Count == 1 &&
+        browser.Space.Panes.Count == 1;
+
+    // Both rows must already belong to this ungrouped run. Switching a pin,
+    // opening a folder or changing the chrome still goes through DrawChrome.
+    private bool SwitchColumnRow(Tab previous)
+    {
+        if (!StableColumn || Prefs.Toolbar || websitePanel != null || previous.Private ||
+            Active is not { Private: false } next || paneBorders.Count != 1 || !Equals(paneBorders[0].Tag, previous.Id) ||
+            looseTabRun is not { IsLoaded: true } run || tabScroller is not { IsLoaded: true } scroller ||
+            web.GetValueOrDefault(previous.Id)?.WebInspectorOpen == true ||
+            web.GetValueOrDefault(next.Id)?.WebInspectorOpen == true) return false;
+        var wasHome = previous.Url == Address.Blank && !web.ContainsKey(previous.Id);
+        var home = next.Url == Address.Blank && !web.ContainsKey(next.Id);
+        if (wasHome != home && (Prefs.HomeThemeBehindSidebar ||
+            Prefs.BookmarksBarForTab(false, false) != Prefs.BookmarksBarForTab(false, true))) return false;
+        if (!run.Switch(previous, next, scroller)) return false;
+        RefreshColumnPage();
+        RestoreHints();
+        return true;
+    }
+
+    private void RefreshColumnPage()
+    {
+        UnsettleGlass();
+        if (addressAnchor is Button field) RefreshRestingAddress(field);
+        if (columnNav is { } navigation) RefreshNavigationButtons(navigation.Back, navigation.Forward, navigation.Reload, NavigationFor());
+        refreshBookmarkDoor?.Invoke();
+        ArrangeWebInspector();
+        ArrangeDeveloperLite();
+        RefreshPlayers();
+    }
+
+    private bool CanInsertBlankRow(Tab previous) =>
+        blankTabRun is { IsLoaded: true } && tabScroller is { IsLoaded: true } && StableColumn &&
         (previous.Url == Address.Blank && !web.ContainsKey(previous.Id) ||
             web.GetValueOrDefault(previous.Id) is { IsDisposed: false, WebInspectorOpen: false } &&
             !Prefs.Toolbar && websitePanel == null &&
@@ -228,13 +261,7 @@ internal sealed partial class BrowserWindow
             blankTabRun is not { } run || tabScroller is not { } scroller ||
             !run.Insert(browser.Space.Tabs, previous, next, scroller)) return false;
         if (previous.Url != Address.Blank || web.ContainsKey(previous.Id))
-        {
-            if (addressAnchor is Button field) RefreshRestingAddress(field);
-            if (columnNav is { } navigation) RefreshNavigationButtons(navigation.Back, navigation.Forward, navigation.Reload, NavigationFor());
-            ArrangeWebInspector();
-            ArrangeDeveloperLite();
-            RefreshPlayers();
-        }
+            RefreshColumnPage();
         RestoreHints();
         return true;
     }
@@ -855,7 +882,7 @@ internal sealed partial class BrowserWindow
                     translate.BeginAnimation(TranslateTransform.XProperty,
                         new DoubleAnimation(offset, 0, TimeSpan.FromSeconds(.42))
                         {
-                            EasingFunction = new SpaceSpringEase(.34, .82, .42),
+                            EasingFunction = new Design.SpringEase(.34, .82, .42),
                             FillBehavior = FillBehavior.Stop
                         });
                 }
@@ -1142,10 +1169,10 @@ internal sealed partial class BrowserWindow
 
         void AddLooseRows(Tab[] loose)
         {
-            var simple = !horizontal && !icons && !OpeningIcons && groups.Count == 0 && browser.Space.Splits.Count == 0 &&
-                loose.Length > 0 && loose.Length == browser.Space.Tabs.Count && loose.All(tab => !tab.IsPin && tab.SharedPinUrl == null) &&
-                loose.SequenceEqual(browser.Space.Tabs) && !browser.HidesPins;
-            if (horizontal || OpeningIcons || !simple && loose.Length <= 10 || loose.Any(tab => Membership(tab) != null))
+            var reusable = !horizontal && !icons && !OpeningIcons && loose.Length > 0 &&
+                loose.All(tab => !tab.IsPin && tab.SharedPinUrl == null && tab.GroupId == null) &&
+                browser.Space.Splits.Count == 0 && !browser.HidesPins;
+            if (horizontal || OpeningIcons || !reusable && loose.Length <= 10 || loose.Any(tab => Membership(tab) != null))
             {
                 foreach (var tab in loose) AddRow(tab);
                 return;
@@ -1153,7 +1180,11 @@ internal sealed partial class BrowserWindow
             if (addAtTop && newTabSlot < 0) newTabSlot = list.Children.Count;
             var panel = new TabRowsWindow(this, loose, null, 0,
                 tab => MakeTabRow(tab, compact: icons, pinned: false));
-            if (simple) blankTabRun = panel;
+            if (reusable)
+            {
+                looseTabRun = panel;
+                if (groups.Count == 0 && loose.SequenceEqual(browser.Space.Tabs)) blankTabRun = panel;
+            }
             windowedRuns.Add(panel);
             list.Children.Add(panel);
         }
@@ -1589,6 +1620,16 @@ internal sealed partial class BrowserWindow
         shortcutRows[tab.Id] = button;
         if (live && !top && !openedIcon && tab == Active)
             MatchSidebarSelection(button, tab.Id, !splitMember && UseLiquidTab(pinTile));
+        if (!live && tab.IsPin)
+            TrackPinSleep(button, tab, () =>
+            {
+                if (pinned && !PinSquareColours) icon.Opacity = .45;
+                if (!pinned && Prefs.DimSleepingTabs)
+                {
+                    icon.Opacity = .45;
+                    if (titleText != null) titleText.Opacity = .45;
+                }
+            });
         if (!titleActive && tab.Url != Address.Blank && !Address.IsInternal(tab.Url) && PinLooksAsleep(tab))
         {
             if (pinned)
@@ -1931,14 +1972,14 @@ internal sealed partial class BrowserWindow
 
     private Button BookmarkDoor()
     {
-        var target = Library.BookmarkTarget(Active);
-        var kept = target != null && Library.Bookmarks.Contains(target);
         ContextMenu? dropdown = null;
         var door = ToolButton("bookmark", "Bookmarks", anchor =>
         {
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) { Manage(); return; }
             if (dropdown?.IsOpen == true) { dropdown.IsOpen = false; return; }
             var tab = Active;
+            var target = Library.BookmarkTarget(tab);
+            var kept = target != null && Library.Bookmarks.Contains(target);
             var tree = Library.BookmarkTree();
             dropdown = BookmarkMenu(tree);
             if (tree.Count == 0)
@@ -1966,8 +2007,17 @@ internal sealed partial class BrowserWindow
         });
         door.MinHeight = door.Width = door.Height = 26;
         door.Padding = new Thickness(0);
-        door.Content = BookmarkMark(kept);
-        if (kept) AutomationProperties.SetItemStatus(door, "Bookmarked");
+        bool? bookmarked = null;
+        void Refresh()
+        {
+            var kept = Library.BookmarkTarget(Active) is { } target && Library.Bookmarks.Contains(target);
+            if (bookmarked == kept) return;
+            bookmarked = kept;
+            door.Content = BookmarkMark(kept);
+            AutomationProperties.SetItemStatus(door, kept ? "Bookmarked" : "");
+        }
+        refreshBookmarkDoor = Refresh;
+        Refresh();
         door.Unloaded += (_, _) => { if (dropdown != null) dropdown.IsOpen = false; };
         door.PreviewMouseRightButtonUp += (_, args) => { args.Handled = true; Manage(); };
         door.MouseDoubleClick += (_, args) =>

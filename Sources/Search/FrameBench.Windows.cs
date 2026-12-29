@@ -114,6 +114,9 @@ internal static class FrameBench
                 Mark("scrolled");
                 report["tabs"] = await MeasureTabs(window, tabs[0], page.Tab, token);
                 await window.VerifyLongColumn(token);
+                window.ShowSettingsCategory("General");
+                await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle, token);
+                report["settings"] = await window.MeasureSettingsSearch(token);
             }
             finally
             {
@@ -133,6 +136,8 @@ internal static class FrameBench
     private static async Task<object> MeasureTabs(BrowserWindow window, Tab home, Tab loaded, CancellationToken token)
     {
         var switches = new List<double>();
+        var quick = new List<double>();
+        var steps = new List<double>();
         var opens = new List<double>();
         var opensFromPage = new List<double>();
         for (var index = 0; index < 12; index++)
@@ -141,6 +146,32 @@ internal static class FrameBench
             switches.Add(await Measure(() => window.Select(target, focus: false)));
             if (window.Active != target) throw new InvalidOperationException("The selected tab did not change.");
         }
+        for (var index = 0; index < 12; index++)
+        {
+            var before = window.Active;
+            quick.Add(await Measure(() =>
+            {
+                window.RunShortcut(Key.Tab, ModifierKeys.Control);
+                window.AcceptSwitcher();
+            }));
+            if (window.Active == before) throw new InvalidOperationException("Ctrl+Tab did not switch pages.");
+            await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background, token);
+        }
+        var reveal = await Measure(() =>
+        {
+            window.RunShortcut(Key.Tab, ModifierKeys.Control);
+            window.RunShortcut(Key.Tab, ModifierKeys.Control);
+        });
+        if (!window.SwitcherShown) throw new InvalidOperationException("Ctrl+Tab did not reveal the switcher.");
+        await Task.Delay(250, token);
+        for (var index = 0; index < 12; index++)
+        {
+            var before = window.PickedCard;
+            steps.Add(await Measure(() => window.RunShortcut(Key.Tab, ModifierKeys.Control)));
+            if (window.PickedCard == before) throw new InvalidOperationException("The switcher did not advance.");
+            await Task.Delay(25, token);
+        }
+        window.RunShortcut(Key.Escape, ModifierKeys.None);
         for (var index = 0; index < 8; index++)
             opens.Add(await Measure(() => window.OpenTab()));
         for (var index = 0; index < 8; index++)
@@ -150,7 +181,8 @@ internal static class FrameBench
             opensFromPage.Add(await Measure(() => window.OpenTab()));
             if (window.Active?.Url != Address.Blank) throw new InvalidOperationException("The new tab did not become active.");
         }
-        return new { switchMedianMs = Median(switches), newTabMedianMs = Median(opens), newTabFromPageMedianMs = Median(opensFromPage) };
+        return new { switchMedianMs = Median(switches), ctrlTabMedianMs = Median(quick), revealMs = Math.Round(reveal, 1),
+            stepMedianMs = Median(steps), newTabMedianMs = Median(opens), newTabFromPageMedianMs = Median(opensFromPage) };
 
         async Task<double> Measure(Action action)
         {
@@ -218,8 +250,32 @@ internal static class FrameBench
     }
 }
 
+internal sealed partial class WpfSettings
+{
+    internal async Task<object> MeasureSearch(CancellationToken token)
+    {
+        var samples = new List<object>();
+        foreach (var query in new[] { "a", "ap", "app", "appearance", "tabs", "privacy.gpc", "sidebar" })
+        {
+            var start = Stopwatch.GetTimestamp();
+            search.Text = query;
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background, token);
+            var first = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle, token);
+            if (!searchComplete || renderedQuery != query || contentRows.Children.Count == 0)
+                throw new InvalidOperationException($"Incomplete settings results for {query}.");
+            samples.Add(new { query, firstMs = Math.Round(first, 1),
+                completeMs = Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 1),
+                groups = contentRows.Children.Count });
+        }
+        return samples;
+    }
+}
+
 internal sealed partial class BrowserWindow
 {
+    internal Task<object> MeasureSettingsSearch(CancellationToken token) => settings!.MeasureSearch(token);
+
     internal async Task VerifyLongColumn(CancellationToken token)
     {
         var scroller = tabScroller ?? throw new InvalidOperationException("Missing tab list.");

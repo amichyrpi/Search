@@ -662,7 +662,27 @@ internal static partial class SmokeTest
         for (var attempt = 0; attempt < 30; attempt++)
         {
             await Idle(window, token);
-            if (VisualChildren(view).OfType<TextBlock>().Any(label => label.Text == $"Settings matching “{query}”")) return;
+            if (!view.SearchInProgress && VisualChildren(view).OfType<TextBlock>().Any(label => label.Text == $"Settings matching “{query}”"))
+            {
+                // Tests inspect controls across the whole result set. Visit each
+                // screen as a user would so offscreen groups get their templates.
+                if (view.HasDeferredMatches)
+                {
+                    var scroll = VisualChildren(view).OfType<ScrollViewer>()
+                        .Single(item => AutomationProperties.GetName(item) == "Settings section");
+                    while (view.HasDeferredMatches && scroll.VerticalOffset < scroll.ScrollableHeight)
+                    {
+                        var offset = scroll.VerticalOffset;
+                        scroll.PageDown();
+                        await Idle(window, token);
+                        Check(scroll.VerticalOffset > offset, $"Settings search stopped scrolling for {query}.");
+                    }
+                    Check(!view.HasDeferredMatches, $"Settings search left unreachable results for {query}.");
+                    scroll.ScrollToTop();
+                    await Idle(window, token);
+                }
+                return;
+            }
             await Task.Delay(20, token);
         }
         throw new InvalidOperationException($"Settings did not show results for {query}.");

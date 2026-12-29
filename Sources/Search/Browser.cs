@@ -640,8 +640,9 @@ internal sealed partial class BrowserWindow : Window
         CancelPageCapture();
         DismissOverlay();
         ReleaseFind();
+        var previous = !acquired && browser.Selection.Count == 0 ? Active : null;
         browser.Select(tab, keepFolded);
-        Draw();
+        Draw(switchFrom: previous);
         if (findTerm is not null) _ = FindText();
         app.Dirty();
         if (focus) FocusSelectedContent();
@@ -773,7 +774,7 @@ internal sealed partial class BrowserWindow : Window
             {
                 QueuePageChrome();
                 UpdateTitle();
-                if (target.Tab == Active && !target.Loading) ScheduleSwitcherPreview(target);
+                if (!target.Loading) ScheduleSwitcherPreview();
             }
             else if (!backgroundChromeTimer.IsEnabled) backgroundChromeTimer.Start();
             if (pendingSiteInformation == target.Tab) PresentSiteInformation(target);
@@ -948,7 +949,7 @@ internal sealed partial class BrowserWindow : Window
         }
     }
 
-    private void Draw(Tab? insertBlankAfter = null)
+    private void Draw(Tab? insertBlankAfter = null, Tab? switchFrom = null)
     {
         if (closed || Welcoming) return;
         browser.LeaveHiddenPin();
@@ -962,17 +963,12 @@ internal sealed partial class BrowserWindow : Window
         if (extensionPopup is { StillEnabled: false }) DismissOverlay();
         var panes = browser.Space.Panes;
         foreach (var pane in paneBorders)
-            if (pane.Tag is Guid previous && !panes.Contains(previous))
-            {
-                var previousPage = web.GetValueOrDefault(previous);
-                var cached = warmedPreview is { } ready && ready.Page == previousPage &&
-                    ready.Navigation == ready.Page.SleepDocument && ready.Address == ready.Page.Tab.Url ? ready.Image : null;
-                RememberSwitcherDeparture(previous, cached ?? previousPage?.PreviewImage, captureIfMissing: false);
-                if (warmedPreview?.Page == previousPage) warmedPreview = null;
-            }
-        if (insertBlankAfter == null || !InsertBlankRow(insertBlankAfter)) DrawChrome();
+            if (pane.Tag is Guid previous && !panes.Contains(previous) && web.TryGetValue(previous, out var leaving))
+                RememberSwitcherDeparture(previous, SwitcherPreview(leaving.Tab));
+        if (!(insertBlankAfter != null && InsertBlankRow(insertBlankAfter)) &&
+            !(switchFrom != null && SwitchColumnRow(switchFrom))) DrawChrome();
         RenderPanes();
-        ScheduleSwitcherPreview(ActivePage);
+        ScheduleSwitcherPreview();
         UpdateTitle();
         RefreshSpaceAnnouncement();
     }

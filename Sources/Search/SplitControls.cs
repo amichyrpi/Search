@@ -335,8 +335,28 @@ internal sealed partial class BrowserWindow
 
     private void ChangeSplit(Func<bool> change)
     {
+        var editing = Active;
         if (!change()) return;
+        // A split editor is anchored to a pane, and its suggestions can move
+        // tabs into that pane. Rebuild both even if the stage kept its size.
+        var editor = address;
+        var floating = addressFloating;
+        var resume = editor != null && editing == Active && !launching && !switchMode && peek == null;
+        if (editor != null) DismissOverlay(restorePageFocus: false);
         Draw();
+        if (resume)
+        {
+            FocusAddress(floating);
+            if (address is { } current && current.Text == editor!.Text)
+            {
+                var start = editor.SelectionStart;
+                var length = editor.SelectionLength;
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                {
+                    if (address == current && current.Text == editor.Text) current.Select(start, length);
+                });
+            }
+        }
         app.Dirty();
     }
 

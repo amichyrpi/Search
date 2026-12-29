@@ -34,6 +34,11 @@ internal sealed partial class WpfSettings : UserControl
     private readonly ScrollViewer scroll = new() { Background = Brushes.Transparent, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly ScrollKept position;
     private DispatcherOperation? pendingSearch;
+    private bool searchComplete = true;
+#if SEARCH_SMOKE_TESTS
+    internal bool SearchInProgress => !searchComplete;
+    internal bool HasDeferredMatches => pendingGroups.Count != 0;
+#endif
     private readonly Dictionary<bool, (bool Assigned, string? Handler)> defaultHandlers = new();
     private readonly TextBlock message = Design.Text("", "Muted", 12);
     private string current = "General";
@@ -205,6 +210,10 @@ internal sealed partial class WpfSettings : UserControl
         scroll.Content = column;
         System.Windows.Automation.AutomationProperties.SetName(scroll, "Settings section");
         position = new ScrollKept(scroll, () => Prefs.WheelGlides && !Prefs.InstantMotion);
+        scroll.ScrollChanged += (_, args) =>
+        {
+            if (args.OriginalSource == scroll) QueueVisibleGroups();
+        };
         main.Children.Add(scroll);
         Content = frame;
         search.TextChanged += (_, _) =>
@@ -230,6 +239,7 @@ internal sealed partial class WpfSettings : UserControl
             browser.Activated += RefreshDefaultHandlers;
             RefreshDefaultHandlers();
             QueueSearch();
+            QueueVisibleGroups();
         };
         PreviewKeyDown += (_, args) =>
         {
@@ -373,13 +383,17 @@ internal sealed partial class WpfSettings : UserControl
 
     private void QueueSearch()
     {
-        if (pendingSearch != null || renderedQuery == search.Text.Trim()) return;
-        // Let pending input and layout finish first. One render uses the latest
-        // text so fast typing never queues a separate visual tree for each key.
+        if (pendingSearch != null || searchComplete && renderedQuery == search.Text.Trim()) return;
+        ContinueSearch(() => Render(pacedSearch: true));
+    }
+
+    private void ContinueSearch(Action next)
+    {
+        // Give keyboard input and painting priority over the next result batch.
         pendingSearch = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             pendingSearch = null;
-            if (renderedQuery != search.Text.Trim()) Render();
+            next();
         });
     }
 
@@ -406,7 +420,9 @@ internal sealed partial class WpfSettings : UserControl
         if (changed && IsVisible) Render();
     }
 
-    private void Render()
+    private void Render() => Render(pacedSearch: false);
+
+    private void Render(bool pacedSearch)
     {
         CancelPendingSearch();
         StopShortcutRecording();
@@ -422,27 +438,60 @@ internal sealed partial class WpfSettings : UserControl
         pageTitle.Text = searching ? $"Settings matching “{query}”" : current;
         pageIcon.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
         if (!searching) pageIcon.Content = Symbols.Draw(Categories.First(page => page.Name == current).Icon, "Ink", 15);
+        loadMatches?.Abort();
+        loadMatches = null;
+        pendingGroups.Clear();
         contentRows.Children.Clear();
-        var counts = new Dictionary<string, int>();
         if (searching)
         {
-            // The release notes sit first on the rail and last in search order.
-            foreach (var (name, _) in Categories.Skip(1).Append(Categories[0]))
-                counts[name] = AddPageContent(name, query);
-            AddAlwaysOnNotes(query, counts);
-            if (contentRows.Children.Count == 0)
+            searchComplete = false;
+            var counts = new Dictionary<string, int>();
+            var page = 0;
+            AddSearchBatch();
+            return;
+
+            void AddSearchBatch()
             {
-                var nothing = Design.Text("No setting called that. Try other words, like dark, tabs or video", "Muted");
-                nothing.Margin = new Thickness(14, 11, 14, 11);
-                nothing.TextWrapping = TextWrapping.Wrap;
-                contentRows.Children.Add(SettingsCard(nothing));
+                if (query != search.Text.Trim())
+                {
+                    Render(pacedSearch: true);
+                    return;
+                }
+                var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                // Release notes sit first on the rail and last in search order.
+                while (page < Categories.Length)
+                {
+                    var name = Categories[(++page) % Categories.Length].Name;
+                    counts[name] = AddPageContent(name, query, pacedSearch);
+                    if (pacedSearch && counts[name] > 0) QueueVisibleGroups();
+                    if (pacedSearch && page < Categories.Length &&
+                        System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 4)
+                    {
+                        ContinueSearch(AddSearchBatch);
+                        return;
+                    }
+                }
+                AddAlwaysOnNotes(query, counts);
+                if (contentRows.Children.Count == 0)
+                {
+                    var nothing = Design.Text("No setting called that. Try other words, like dark, tabs or video", "Muted");
+                    nothing.Margin = new Thickness(14, 11, 14, 11);
+                    nothing.TextWrapping = TextWrapping.Wrap;
+                    contentRows.Children.Add(SettingsCard(nothing));
+                }
+                searchComplete = true;
+                UpdateSearchRail(counts);
             }
         }
-        else
-        {
-            AddPageContent(current, "");
-            destination = null;
-        }
+        searchComplete = true;
+        AddPageContent(current, "");
+        destination = null;
+        UpdateSearchRail(null);
+    }
+
+    private void UpdateSearchRail(Dictionary<string, int>? counts)
+    {
+        var searching = counts != null;
         var wasVisible = selection.IsVisible && selection.GetAnimationBaseValue(OpacityProperty) is 1d;
         var opacity = searching ? 0d : 1d;
         if (selection.GetAnimationBaseValue(OpacityProperty) is double goal && goal != opacity)
@@ -470,7 +519,7 @@ internal sealed partial class WpfSettings : UserControl
             text.FontWeight = selected ? FontWeights.Medium : FontWeights.Normal;
             unread.Visibility = name == WhatsNewPage && !searching && app.HasUnreadWhatsNew
                 ? Visibility.Visible : Visibility.Collapsed;
-            var matches = counts.GetValueOrDefault(name);
+            var matches = counts?.GetValueOrDefault(name) ?? 0;
             badge.Visibility = matches > 0 ? Visibility.Visible : Visibility.Collapsed;
             count.Text = matches.ToString(CultureInfo.CurrentCulture);
             ((FrameworkElement)button.Content).Opacity = searching && matches == 0 && !SystemParameters.HighContrast ? .4 : 1;
@@ -1052,7 +1101,7 @@ internal sealed partial class WpfSettings : UserControl
                 {
                     var records = new StackPanel();
                     Row("Camera, microphone, location and notifications", records, wide: true);
-                    _ = ShowPermissions(records);
+                    LoadSettingContent(records, () => ShowPermissions(records));
                 }
                 foreach (var site in Prefs.PopupSites.ToArray())
                     Button($"Pop-ups allowed for {site}", "Remove", () =>
@@ -1177,7 +1226,7 @@ internal sealed partial class WpfSettings : UserControl
                 if (Found("Add from the Chrome Web Store install extension link id"))
                     AddStoreCard();
                 Section("", "puzzlepiece.extension");
-                if (browser.CanInstallFromPersonal && Found("Install from Personal copy extensions profiles"))
+                if (Found("Install from Personal copy extensions profiles") && browser.CanInstallFromPersonal)
                     AddPersonalExtensions();
                 Section("", "puzzlepiece.extension");
                 if (MatchRow("From another browser", "Bring them over import extensions Chrome Arc Brave"))
@@ -1189,7 +1238,8 @@ internal sealed partial class WpfSettings : UserControl
                     Section("", "puzzlepiece.extension");
                     BeginSection();
                     rows.Children.Add(host);
-                    _ = FillExtensions(host, browser.CurrentExtensions);
+                    var library = browser.CurrentExtensions;
+                    LoadSettingContent(host, () => FillExtensions(host, library));
                 }
                 Section("", "puzzlepiece.extension");
                 Button("Load an unpacked extension", "Load unpacked", () => _ = LoadExtension());
@@ -1257,14 +1307,19 @@ internal sealed partial class WpfSettings : UserControl
         {
             if (!enabled && requirement != null && terms.Length == 0) return;
             if (!MatchRow(title, keywords)) return;
-            var control = Design.Toggle(title, value);
-            control.Click += (_, _) =>
+            RowFrom(title, () =>
             {
-                set(control.IsChecked == true);
-                Changed();
-                if (rerender) Render();
-            };
-            ChoiceRow(title, control, enabled, requirement);
+                var control = Design.Toggle(title, value);
+                control.IsEnabled = enabled;
+                if (!enabled && requirement != null) AutomationProperties.SetHelpText(control, requirement);
+                control.Click += (_, _) =>
+                {
+                    set(control.IsChecked == true);
+                    Changed();
+                    if (rerender) Render();
+                };
+                return control;
+            }, !enabled ? requirement : null);
         }
 
         void Pair(string title, string first, string second, bool right, Action<bool> set, string keywords,
@@ -1654,9 +1709,25 @@ internal sealed partial class WpfSettings : UserControl
     private void Row(string title, FrameworkElement control, bool wide = false, bool primary = false, string? subrow = null,
         (string Symbol, string? Detail)? presentation = null, string? help = null, FrameworkElement? below = null)
     {
+        AddRow(title, () => BuildRow(title, control, wide, primary, subrow, presentation, help, below));
+    }
+
+    private void RowFrom(string title, Func<FrameworkElement> control, string? requirement = null) =>
+        AddRow(title, () => BuildRow(title, control(), false, false, null,
+            requirement == null ? null : (RowPresentation(title).Symbol, requirement), null));
+
+    private void AddRow(string title, Func<Grid> create)
+    {
         if (sectionTitle == null) Section("", sectionIcon);
         BeginSection();
-        rows.Children.Add(BuildRow(title, control, wide, primary, subrow, presentation, help, below));
+        if (deferRows)
+        {
+            var pending = new FrameworkElement { Tag = create };
+            AutomationProperties.SetAutomationId(pending, "SettingsRow");
+            AutomationProperties.SetName(pending, title);
+            rows.Children.Add(pending);
+        }
+        else rows.Children.Add(create());
     }
 
     private Grid BuildRow(string title, FrameworkElement control, bool wide, bool primary, string? subrow,
@@ -2099,15 +2170,30 @@ internal sealed partial class WpfSettings : UserControl
         }
     }
 
+    private void LoadSettingContent(FrameworkElement host, Func<Task> load)
+    {
+        host.Loaded += Start;
+        void Start(object sender, RoutedEventArgs args)
+        {
+            host.Loaded -= Start;
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
+            {
+                if (host.IsLoaded && host.IsDescendantOf(contentRows) && !browser.IsClosed)
+                    await load();
+            });
+        }
+    }
+
     private async Task FillExtensions(StackPanel host, ExtensionCatalog library)
     {
         try
         {
             if (!browser.ExtensionsAvailable) return;
             var profile = await browser.BrowserProfile();
-            if (profile is not { IsInPrivateModeEnabled: false }) return;
+            if (profile is not { IsInPrivateModeEnabled: false } || !host.IsDescendantOf(contentRows) ||
+                !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
             var installed = await profile.GetBrowserExtensionsAsync();
-            if (!browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
+            if (!host.IsDescendantOf(contentRows) || !browser.ExtensionsAvailable || browser.CurrentExtensions != library) return;
             host.Children.Clear();
             if (installed.Count == 0)
             {

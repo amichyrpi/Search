@@ -969,8 +969,11 @@ internal sealed partial class BrowserWindow
         addressDraft = "";
         deletingAddress = false;
         completion = null;
-        address = null;
-        UpdateHomeField();
+        if (address != null)
+        {
+            address = null;
+            UpdateHomeField();
+        }
         addressOffers = null;
         overlay.Visibility = Visibility.Collapsed;
         overlay.Children.Clear();

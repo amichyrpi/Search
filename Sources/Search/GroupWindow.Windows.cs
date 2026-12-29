@@ -43,6 +43,23 @@ internal sealed partial class BrowserWindow
             else if (active >= 0) Realize([new(active, activeTop)]);
         }
 
+        internal bool Switch(Tab former, Tab next, ScrollViewer scroller)
+        {
+            if (groupRun || active < 0 || rows[active][0] != former) return false;
+            var index = rows.FindIndex(row => row[0] == next);
+            if (index < 0 || index == active) return false;
+
+            owner.RememberSidebarSelection();
+            owner.ClearHints();
+            Remove(active);
+            Remove(index);
+            active = index;
+            activeTop = steps.Take(active).Sum();
+            previous = null;
+            Refresh(scroller);
+            return true;
+        }
+
         internal bool Insert(List<Tab> tabs, Tab former, Tab added, ScrollViewer scroller)
         {
             if (groupRun || active < 0 || rows[active][0] != former || tabs.Count != rows.Count + 1)

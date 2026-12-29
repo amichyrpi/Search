@@ -23,7 +23,7 @@ internal static partial class SmokeTest
         Check(!snapped && next.SequenceEqual([750d, 250d, 350d]), "The divider releases and stops at the minimum pane width.");
 
         var prefs = app.Prefs;
-        var saved = (prefs.Layout, prefs.InstantMotion);
+        var saved = (prefs.Layout, prefs.InstantMotion, prefs.AlwaysShowAddress, prefs.FieldOnWindow, prefs.SearchSuggestions);
         prefs.Layout = TabLayout.AcrossTop;
         prefs.InstantMotion = true;
         var tabs = Enumerable.Range(1, 3).Select(i => new Tab { Url = origin + $"/resize-{i}" }).ToArray();
@@ -152,11 +152,42 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(Math.Abs(space.ShapeFor(space.Panes).Across[1] - .4) < 1e-8,
                 "Undo restores the stack's saved share.");
+
+            await SplitKey();
+            prefs.Layout = TabLayout.Sidebar;
+            prefs.AlwaysShowAddress = prefs.FieldOnWindow = prefs.SearchSuggestions = false;
+            window.RefreshPreferences();
+            await Idle(window, token);
+            // First from a loaded page, then from the new tab left by that pair.
+            foreach (var draft in new[] { "", "keep these words" })
+            {
+                await SplitKey();
+                var blank = window.Active;
+                var editor = AddressEditor(window);
+                Check(space.Panes.Count == 2 && blank?.Url == Address.Blank &&
+                    VisualChildren(window).OfType<TextBlock>().Any(label => label.IsVisible && label.Text == "Or bring in an open tab"),
+                    "The blank pane offers open tabs before separation.");
+                editor.Text = draft;
+                editor.Select(0, Math.Min(4, draft.Length));
+                await SplitKey();
+                var live = VisualChildren(window).OfType<Border>().Single(item =>
+                    AutomationProperties.GetAutomationId(item) == "FloatingAddressField");
+                var resting = VisualChildren(window).OfType<Button>().Single(item =>
+                    AutomationProperties.GetName(item) == "New tab field");
+                var delta = live.TranslatePoint(default, window) - resting.TranslatePoint(default, window);
+                Check(space.Panes.Count == 1 && window.Active == blank && Math.Abs(delta.X) <= 1 && Math.Abs(delta.Y) <= 1 &&
+                    Math.Abs(live.ActualWidth - resting.ActualWidth) <= 1 &&
+                    !VisualChildren(window).OfType<TextBlock>().Any(label => label.Text == "Or bring in an open tab"),
+                    $"Separating the split aligns the editor with Home before a click and drops the open-tab list. Offset {delta}.");
+                var after = AddressEditor(window);
+                Check(after.Text == draft && after.SelectionLength == Math.Min(4, draft.Length),
+                    "Separating the split retains the draft and selection.");
+            }
         }
         finally
         {
             window.CloseRequested();
-            (prefs.Layout, prefs.InstantMotion) = saved;
+            (prefs.Layout, prefs.InstantMotion, prefs.AlwaysShowAddress, prefs.FieldOnWindow, prefs.SearchSuggestions) = saved;
         }
     }
 

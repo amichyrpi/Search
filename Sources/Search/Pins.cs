@@ -4,6 +4,21 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
+    // A focused editor deliberately postpones rebuilding chrome. Reflect an
+    // explicit suspension on the live tile without disturbing that editor.
+    private readonly Dictionary<Guid, Action> pinSleepUpdates = [];
+
+    private void TrackPinSleep(Button button, Tab tab, Action dim)
+    {
+        void Sleeping()
+        {
+            AutomationProperties.SetItemStatus(button, "Sleeping");
+            dim();
+        }
+        pinSleepUpdates[tab.Id] = Sleeping;
+        if (tab.Suspended) Sleeping();
+    }
+
     private static readonly Lazy<ControlTemplate> ArcPinTile = new(() =>
         Design.ButtonTemplate(false, "PinHover", sidebar: true, hoverWash: false));
 
@@ -235,6 +250,8 @@ internal sealed partial class BrowserWindow
         if (!top && !OpeningIcons && active && UseLiquidTab(square: true))
             MatchSidebarSelection(button, Active!.Id, liquid: true);
         shortcutRows[pin.Key] = button;
+        if (!active && live != null)
+            TrackPinSleep(button, live, () => { if (!PinSquareColours) mark.Opacity = .45; });
         foreach (var pane in unit.Skip(1)) shortcutRows[pane.SharedPinKey!] = button;
         AttachPreview(button, shown);
         button.Margin = new Thickness(1);
@@ -254,6 +271,10 @@ internal sealed partial class BrowserWindow
         };
         button.ContextMenu = live is { SharedPinId: not null } ? new ContextMenu { Tag = (Func<ContextMenu>)(() => TabMenu(live)) } : Design.Menu([
             ("Open in new tab", () => OpenSharedCopy(pin)),
+            ("Put Tab to Sleep", live == null ? null : () =>
+            {
+                if (SharedPage(pin) is { } opened) SleepByHand(opened);
+            }),
             ("Site Information…", Address.IsBookmark(pin.Url) ? () =>
             {
                 if (Library.SharedPins.Contains(pin)) ShowSiteInformation(OpenSharedPin(pin, focusPane: true));

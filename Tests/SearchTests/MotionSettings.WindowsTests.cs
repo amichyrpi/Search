@@ -32,13 +32,18 @@ internal static partial class SmokeTest
                     Check(Design.Settle(2, 8, glide, energySaver: true) is DoubleAnimation shortMove &&
                         shortMove.Duration.TimeSpan == TimeSpan.FromMilliseconds(160) &&
                         shortMove.EasingFunction is QuadraticEase { EasingMode: EasingMode.EaseOut } &&
-                        Design.Settle(2, 8, glide, energySaver: false) is DoubleAnimationUsingKeyFrames,
+                        IsSpring(Design.Settle(2, 8, glide, energySaver: false)),
                         "Energy Saver exchanges both spring curves for a short ease-out.");
                     prefs.SavePower = false;
-                    Check(Design.Settle(2, 8, glide, energySaver: true) is DoubleAnimationUsingKeyFrames,
+                    Check(IsSpring(Design.Settle(2, 8, glide, energySaver: true)),
                         "Disabling power saving keeps the spring even while Windows saves power.");
                     prefs.SavePower = true;
                 }
+                static bool IsSpring(DoubleAnimationBase? animation) =>
+                    animation is DoubleAnimation { EasingFunction: { } curve } &&
+                    animation.Duration.TimeSpan == TimeSpan.FromMilliseconds(500) &&
+                    curve.Ease(0) == 0 && curve.Ease(.1) is > 0 and < 1 &&
+                    curve.Ease(.68) > 1 && curve.Ease(1) == 1;
             }
             prefs.SavePower = false;
             window.ShowSettingsCategory("Appearance");

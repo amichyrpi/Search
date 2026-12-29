@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows.Automation;
+using System.Windows.Threading;
 
 namespace Search.Windows;
 
@@ -40,6 +41,18 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(readsAfterFirstSearch != 0 && associationReads == readsAfterFirstSearch,
                 "Typing another query reuses the current Windows default-app status.");
+            search.Text = "a";
+            await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background, token);
+            Check(view.SearchInProgress, "A broad settings query leaves time for input before all controls are built.");
+            await window.Dispatcher.InvokeAsync(() =>
+            {
+                search.Text = "privacy.gpc";
+            }, DispatcherPriority.Input, token);
+            await Idle(window, token);
+            Check(!view.SearchInProgress && VisualChildren(view).OfType<TextBlock>().Any(label =>
+                label.Text == "Send Global Privacy Control") &&
+                !VisualChildren(view).OfType<TextBlock>().Any(label => label.Text == "Settings matching “a”"),
+                "A broad search yields to the next keystroke and does not append stale results.");
 
             // Merged rows have child labels in Windows. Require an actual child,
             // not a breadcrumb or a match in the index that renders nothing.

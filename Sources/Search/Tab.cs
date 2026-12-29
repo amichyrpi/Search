@@ -1256,12 +1256,12 @@ internal sealed partial class TabPage : IDisposable
         return browserCapture = Capture(core, currentNavigationId, Source, IsPeek, lastPreview);
     }
 
-    internal async Task<BitmapSource?> PrepareSwitcherPreview()
+    internal async Task<BitmapSource?> PrepareSwitcherPreview(bool refresh = false)
     {
         if (disposed || Tab.Private || !visible || Loading || Core is not { IsSuspended: false } core) return null;
         if (app.Prefs.Previews(Tab, fromFolder: Tab.GroupId.HasValue))
         {
-            if (PreviewImage == null) await CaptureBrowserPreview();
+            if (refresh || PreviewImage == null) await CaptureBrowserPreview();
             return PreviewImage;
         }
         try { return await ReadPreview(core, 180); }
@@ -1288,6 +1288,13 @@ internal sealed partial class TabPage : IDisposable
         using var png = new MemoryStream();
         await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, png);
         if (png.Length == 0) return null;
+        // The controller needs the UI thread, but decoding its PNG does not.
+        // OnLoad and Freeze detach the result from both stream and worker.
+        return await Task.Run(() => DecodePreview(png, width));
+    }
+
+    private static BitmapImage DecodePreview(Stream png, int width)
+    {
         png.Position = 0;
         var image = new BitmapImage();
         image.BeginInit();
