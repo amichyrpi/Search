@@ -940,6 +940,8 @@ internal static partial class SmokeTest
             try
             {
                 timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                ExerciseAddressPasteMenu();
+                await ExerciseStartTabPaste(app, baseUrl, timeout.Token);
                 await ExerciseAddressCommands(app, baseUrl, timeout.Token);
                 await ExerciseTabHistory(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
