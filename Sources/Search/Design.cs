@@ -560,7 +560,7 @@ internal static class Design
 
     // WPF's Toggle provider changes IsChecked without raising Click. Route automation
     // through the same command path as Space and pointer input so the setting is saved.
-    private sealed class ActionCheckBox : CheckBox
+    private class ActionCheckBox : CheckBox
     {
         protected override AutomationPeer OnCreateAutomationPeer() => new SwitchPeer(this);
 
@@ -602,6 +602,37 @@ internal static class Design
         };
     }
 
+    private sealed class SwitchCheckBox : ActionCheckBox
+    {
+        private TranslateTransform? offset;
+
+        public override void OnApplyTemplate()
+        {
+            base.OnApplyTemplate();
+            // The visual tree can be rebuilt while the control stays loaded.
+            // Set the initial position on the new thumb before its first draw.
+            offset = new TranslateTransform(IsChecked == true ? 12 : 0, 0);
+            if (GetTemplateChild("Knob") is Border thumb) thumb.RenderTransform = offset;
+        }
+
+        protected override void OnChecked(RoutedEventArgs e)
+        {
+            Move(12);
+            base.OnChecked(e);
+        }
+
+        protected override void OnUnchecked(RoutedEventArgs e)
+        {
+            Move(0);
+            base.OnUnchecked(e);
+        }
+
+        private void Move(double x)
+        {
+            if (offset != null) Slide(offset, TranslateTransform.XProperty, x, animate: IsLoaded);
+        }
+    }
+
     internal static CheckBox Toggle(string label, bool isChecked)
     {
         var track = new FrameworkElementFactory(typeof(Border), "Track");
@@ -630,17 +661,7 @@ internal static class Design
         var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
         disabled.Setters.Add(new Setter(UIElement.OpacityProperty, .45, "Track"));
         template.Triggers.Add(disabled);
-        var toggle = new ActionCheckBox { Template = template, IsChecked = isChecked, VerticalAlignment = VerticalAlignment.Center, ToolTip = label };
-        var transform = new TranslateTransform(isChecked ? 12 : 0, 0);
-        toggle.Loaded += (_, _) =>
-        {
-            if (template.FindName("Knob", toggle) is Border thumb) thumb.RenderTransform = transform;
-            Move(false);
-        };
-        toggle.Checked += (_, _) => Move(toggle.IsLoaded);
-        toggle.Unchecked += (_, _) => Move(toggle.IsLoaded);
-        void Move(bool animate) => Slide(transform, TranslateTransform.XProperty,
-            toggle.IsChecked == true ? 12 : 0, animate: animate);
+        var toggle = new SwitchCheckBox { Template = template, IsChecked = isChecked, VerticalAlignment = VerticalAlignment.Center, ToolTip = label };
         AutomationProperties.SetName(toggle, label);
         return toggle;
     }

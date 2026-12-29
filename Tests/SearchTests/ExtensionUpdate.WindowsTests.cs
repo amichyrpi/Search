@@ -201,6 +201,39 @@ internal static partial class SmokeTest
                 Window? importer = null;
                 try
                 {
+                    _ = window.Dispatcher.InvokeAsync(() => window.BringThingsOver(extensionsOnly: true));
+                    importer = await Poll(() => app.Windows.OfType<Window>().FirstOrDefault(candidate =>
+                        candidate.Owner == window && candidate.Title == "Bring things over"), token, "Missing extension import.");
+                    var toggle = VisualChildren(importer).OfType<CheckBox>().Single();
+                    var submit = VisualChildren(importer).OfType<Button>().Single(item =>
+                        AutomationProperties.GetAutomationId(item) == "BringBrowserData");
+                    while (!toggle.IsEnabled) await Task.Delay(20, token);
+                    await Idle(importer, token);
+                    void VerifySwitch(bool on, string phase)
+                    {
+                        var track = (Border)toggle.Template.FindName("Track", toggle);
+                        var knob = (Border)toggle.Template.FindName("Knob", toggle);
+                        var x = knob.TranslatePoint(new Point(), track).X;
+                        var expected = on ? track.ActualWidth - knob.ActualWidth - 2 : 2;
+                        Check(toggle.IsChecked == on && submit.IsEnabled == on && Math.Abs(x - expected) < .1,
+                            $"Extension switch {phase}: checked={toggle.IsChecked}, submit={submit.IsEnabled}, thumb at {x}, expected {expected}.");
+                    }
+                    VerifySwitch(true, "when opened");
+                    var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(toggle)!;
+                    var action = (System.Windows.Automation.Provider.IToggleProvider)peer;
+                    action.Toggle();
+                    await Task.Delay(600, token);
+                    VerifySwitch(false, "after switching off");
+                    action.Toggle();
+                    await Task.Delay(600, token);
+                    VerifySwitch(true, "after switching on");
+                    var template = toggle.Template;
+                    toggle.Template = null;
+                    toggle.Template = template;
+                    await Idle(importer, token);
+                    VerifySwitch(true, "after the template is rebuilt");
+                    importer.Close();
+                    await Idle(window, token);
                     _ = window.Dispatcher.InvokeAsync(() => window.BringThingsOver());
                     importer = await Poll(() => app.Windows.OfType<Window>().FirstOrDefault(candidate =>
                         candidate.Owner == window && candidate.Title == "Bring things over"), token, "Missing browser import.");
