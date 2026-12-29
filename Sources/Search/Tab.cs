@@ -113,13 +113,17 @@ internal sealed partial class TabPage : IDisposable
             if (!IsPeek && this.owner.KeepsHomeKeys) args.Handled = true;
         };
         control.GotKeyboardFocus += (_, _) => this.owner.PageFocused(this);
+        control.AddHandler(Mouse.QueryCursorEvent, new QueryCursorEventHandler(QueryVideoCursor), handledEventsToo: true);
         control.PreviewMouseMove += (_, args) =>
         {
+            if (videoPacing && !pointerLocked && args.StylusDevice == null)
+                VideoPointerMoved(args.GetPosition(control));
             if (!disposed && !IsPeek && control.IsVisible && args.LeftButton == MouseButtonState.Released)
                 _ = this.owner.CheckPageTop(this, args.GetPosition(this.owner));
         };
         control.MouseLeave += (_, args) =>
         {
+            ResetVideoPointer();
             if (!disposed && !IsPeek && control.IsVisible)
                 _ = this.owner.LeavingPage(this, args.GetPosition(this.owner));
         };
@@ -144,8 +148,9 @@ internal sealed partial class TabPage : IDisposable
                 return;
             }
             if (!Tab.Private && !this.owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile, scroll: true);
-            if (TryWheelZoom(args.Delta, Keyboard.Modifiers, args.StylusDevice is not null)) args.Handled = true;
-            else if (TryGlide(args)) args.Handled = true;
+            if (app.Prefs.WheelZoom && TryWheelZoom(args.Delta, Keyboard.Modifiers, args.StylusDevice is not null))
+                args.Handled = true;
+            else if (app.Prefs.WheelGlides && TryGlide(args)) args.Handled = true;
         };
         container.Children.Add(control);
         container.Children.Add(notice);
@@ -539,6 +544,7 @@ internal sealed partial class TabPage : IDisposable
             if (!IsPeek) owner.ScheduleMemoryBudget();
             ClearLinkDestination();
             StopWheelGlide();
+            ResetVideoPointer();
         }
         if (!visible && show)
         {
@@ -1138,6 +1144,7 @@ internal sealed partial class TabPage : IDisposable
             {
                 pointerLocked = value == "held";
                 if (!pointerLocked) return;
+                ResetVideoPointer();
                 var front = visible && owner.IsActive && !IsPeek && owner.Active == Tab;
                 if (PointerLock.refusal(false, front, Gesture.Recent(PopupGesture.Now)) != null) ReleasePointer();
                 else owner.Status("Press Esc to release the pointer.");
@@ -1452,6 +1459,7 @@ internal sealed partial class TabPage : IDisposable
 
     private void Dispose(bool retainController)
     {
+        ResetVideoPointer();
         if (disposed) return;
         if (!retainController && !app.IsExiting && Core is { } retiring) ProcessHealth.Watch(retiring);
         app.BackgroundLoads.Finish(this);

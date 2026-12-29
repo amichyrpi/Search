@@ -301,7 +301,76 @@ internal sealed partial class TabPage
         var playing = MediaDocuments().Any(media => media.Snapshot?.Video == true);
         if (videoPacing == playing) return;
         videoPacing = playing;
+        if (!playing) ResetVideoPointer();
         FrameRateWindows.SetVideoPlayback(control, playing);
+    }
+
+    // A player can hide the pointer while idle. WebView2 can keep returning
+    // that same hidden cursor after the mouse moves, until the page changes it.
+    // Resolve only that case, locally to the playing view and only during motion.
+    private const int CursorIdleMs = 1400;
+    // CursorInteropHelper creates a separate WPF Cursor for each WebView2
+    // cursor change. Both a valid custom cursor and a null HCURSOR stringify
+    // as "None". Only the latter should be replaced. If WPF changes its
+    // internal handle property, leave custom cursors under WPF's control.
+    private static readonly System.Reflection.PropertyInfo? CursorHandle = typeof(Cursor).GetProperty(
+        "Handle", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+    private Point? lastVideoPoint;
+    private long videoPointerUntil;
+    private Cursor? sampledCursor;
+    private bool hiddenCursor;
+    private System.Windows.Threading.DispatcherTimer? cursorIdle;
+
+    private void VideoPointerMoved(Point point)
+    {
+        if (lastVideoPoint == point) return;
+        lastVideoPoint = point;
+        var now = Environment.TickCount64;
+        var idle = now >= videoPointerUntil;
+        videoPointerUntil = now + CursorIdleMs;
+        if (idle && control.IsMouseOver) Mouse.UpdateCursor();
+    }
+
+    private void QueryVideoCursor(object sender, QueryCursorEventArgs args)
+    {
+        if (!videoPacing || pointerLocked || disposed || args.Cursor == null || args.Cursor != control.Cursor ||
+            Mouse.OverrideCursor != null || Mouse.Captured != null) return;
+        var remaining = videoPointerUntil - Environment.TickCount64;
+        if (remaining <= 0) return;
+        if (args.Cursor != sampledCursor)
+        {
+            sampledCursor = args.Cursor;
+            hiddenCursor = sampledCursor == Cursors.None ||
+                CursorHandle?.GetValue(sampledCursor) is SafeHandle { IsInvalid: true };
+        }
+        if (!hiddenCursor) return;
+        args.Cursor = Cursors.Arrow;
+        args.Handled = true;
+        cursorIdle ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(remaining),
+            System.Windows.Threading.DispatcherPriority.Input, CursorIdle, control.Dispatcher);
+    }
+
+    private void CursorIdle(object? sender, EventArgs e)
+    {
+        if (cursorIdle == null) return;
+        var remaining = videoPointerUntil - Environment.TickCount64;
+        if (remaining > 0) cursorIdle.Interval = TimeSpan.FromMilliseconds(remaining);
+        else
+        {
+            cursorIdle.Stop();
+            cursorIdle = null;
+            if (control.IsMouseOver) Mouse.UpdateCursor();
+        }
+    }
+
+    private void ResetVideoPointer()
+    {
+        cursorIdle?.Stop();
+        cursorIdle = null;
+        lastVideoPoint = null;
+        videoPointerUntil = 0;
+        sampledCursor = null;
+        hiddenCursor = false;
     }
 
     private MediaDocument? CurrentPlayer() => MediaDocuments()

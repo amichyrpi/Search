@@ -158,31 +158,50 @@ internal sealed class WebScrollbars
             const active = new Map();
             const listen = {signal: lifetime.signal};
             const thickness = {{Scrollbars.Thickness}};
-            let render = 0;
 
-            function apply(thumb) {
+            function apply(thumb, target) {
                 const style = thumb.node.style;
                 if (thumb.visible !== thumb.show) {
                     style.display = thumb.show ? '' : 'none';
                     thumb.visible = thumb.show;
                 }
-                if (!thumb.show) return;
+                if (!thumb.show) {
+                    thumb.follow?.cancel();
+                    thumb.follow = null;
+                    return;
+                }
                 if (thumb.size !== thumb.length) {
                     style.width = (thumb.vertical ? thickness : thumb.size) + 'px';
                     style.height = (thumb.vertical ? thumb.size : thickness) + 'px';
                     thumb.length = thumb.size;
                 }
-                if (thumb.left !== thumb.x || thumb.top !== thumb.y) {
-                    style.transform = 'translate(' + thumb.x + 'px,' + thumb.y + 'px)';
-                    thumb.left = thumb.x;
-                    thumb.top = thumb.y;
+                // Follow the compositor's scroll position even when site scripts
+                // are busy. Only rebuild the animation when the track changes.
+                const transform = at => 'translate(' + (thumb.x + (thumb.vertical ? 0 : at)) + 'px,' +
+                    (thumb.y + (thumb.vertical ? at : 0)) + 'px)';
+                if (thumb.follow && thumb.left === thumb.x && thumb.top === thumb.y &&
+                    thumb.span === thumb.travel && !thumb.reverse) return;
+                thumb.follow?.cancel();
+                thumb.follow = null;
+                if (!thumb.manual && !thumb.reverse && thumb.travel > 0) {
+                    try {
+                        const timeline = new ScrollTimeline({source:target, axis:thumb.vertical ? 'y' : 'x'});
+                        thumb.follow = thumb.node.animate(
+                            {transform:[transform(0), transform(thumb.travel)]}, {timeline, fill:'both'});
+                        thumb.left = thumb.x;
+                        thumb.top = thumb.y;
+                        thumb.span = thumb.travel;
+                        return;
+                    } catch { thumb.manual = true; }
                 }
+                style.transform = transform(thumb.at);
             }
 
             function bar(target, vertical, entry) {
                 const node = document.createElement('i');
                 node.dataset.axis = vertical ? 'vertical' : 'horizontal';
-                const thumb = {node, vertical, travel: 0, range: 0, drag: null};
+                const thumb = {node, vertical, travel: 0, range: 0, drag: null,
+                    manual: typeof ScrollTimeline !== 'function'};
                 const coordinate = event => vertical ? event.clientY : event.clientX;
                 node.addEventListener('pointerdown', event => {
                     if (event.button !== 0 || !thumb.travel) return;
@@ -232,22 +251,21 @@ internal sealed class WebScrollbars
                     thumb.size = Math.min(track, Math.max({{Scrollbars.MinimumThumb}}, track * viewport / extent));
                     const travel = thumb.travel = track - thumb.size;
                     thumb.range = range;
-                    const at = travel * Math.max(0, Math.min(1, offset / range));
-                    if (thumb.vertical) {
-                        thumb.x = rtl ? x : x + width - thickness;
-                        thumb.y = y + at;
-                    } else {
-                        thumb.x = x + at + (showY && rtl ? thickness : 0);
-                        thumb.y = y + height - thickness;
-                    }
+                    thumb.at = travel * Math.max(0, Math.min(1, offset / range));
+                    thumb.reverse = !thumb.vertical && rtl;
+                    thumb.x = thumb.vertical ? (rtl ? x : x + width - thickness) : x + (showY && rtl ? thickness : 0);
+                    thumb.y = thumb.vertical ? y : y + height - thickness;
                 }
             }
 
-            function discard(target, entry) {
+            function discard(entry) {
                 stopFade(entry);
+                entry.vertical.follow?.cancel();
+                entry.horizontal.follow?.cancel();
+                sizes.unobserve(entry.target);
                 entry.vertical.node.remove();
                 entry.horizontal.node.remove();
-                active.delete(target);
+                active.delete(entry.source);
             }
 
             function stopFade(entry) {
@@ -269,42 +287,56 @@ internal sealed class WebScrollbars
                     entry.timer = 0;
                     if (entry.vertical.drag || entry.horizontal.drag) return;
                     const visible = [entry.vertical, entry.horizontal].filter(thumb => thumb.visible);
-                    if (!visible.length || globalThis[key]?.instant) { discard(entry.target, entry); return; }
+                    if (!visible.length || globalThis[key]?.instant) { discard(entry); return; }
                     entry.fade = visible.map(thumb =>
                         thumb.node.animate({opacity: [1, 0]}, {duration: {{Scrollbars.FadeMilliseconds}}, fill: 'forwards'}));
-                    entry.fade[0].onfinish = () => discard(entry.target, entry);
+                    entry.fade[0].onfinish = () => discard(entry);
                 }, {{Scrollbars.IdleMilliseconds}});
             }
 
-            function layout() {
-                if (render || !active.size) return;
-                render = requestAnimationFrame(() => {
-                    render = 0;
-                    // Finish all layout reads before touching even the first thumb.
-                    // Nested scrollers can move together in a single frame.
-                    for (const entry of active.values())
-                        if (entry.target.isConnected) measure(entry.target, entry);
-                    for (const entry of active.values()) {
-                        if (!entry.target.isConnected) { discard(entry.target, entry); continue; }
-                        apply(entry.vertical);
-                        apply(entry.horizontal);
-                    }
-                });
-            }
+            // ResizeObserver runs after the site's animation callbacks and
+            // layout. Measuring in our own animation callback can instead
+            // force a second layout of a busy feed on the same frame.
+            const sizes = new ResizeObserver(() => {
+                const now = performance.now();
+                for (const entry of active.values())
+                    if (entry.target.isConnected) measure(entry.target, entry);
+                for (const entry of active.values()) {
+                    if (!entry.target.isConnected) { discard(entry); continue; }
+                    apply(entry.vertical, entry.target);
+                    apply(entry.horizontal, entry.target);
+                    entry.linked = (!entry.vertical.show || entry.vertical.follow) &&
+                        (!entry.horizontal.show || entry.horizontal.follow);
+                    entry.measured = now;
+                }
+            });
 
+            // Re-observing requests a fresh measurement even if only the
+            // overflow or viewport position changed. Deliveries are batched.
+            function layout() {
+                for (const {target} of active.values()) {
+                    sizes.unobserve(target);
+                    sizes.observe(target);
+                }
+            }
             function scrolled(event) {
-                const target = event.target === document ? document.scrollingElement : event.target;
-                if (!(target instanceof HTMLElement) || !document.documentElement) return;
-                let entry = active.get(target);
+                const source = event.target;
+                let entry = active.get(source);
                 if (!entry) {
+                    const target = source === document ? document.scrollingElement : source;
+                    if (!(target instanceof HTMLElement) || !document.documentElement) return;
                     if (!host.isConnected) (document.fullscreenElement || document.documentElement).append(host);
-                    entry = {target};
+                    entry = {target, source};
                     entry.vertical = bar(target, true, entry);
                     entry.horizontal = bar(target, false, entry);
-                    active.set(target, entry);
+                    active.set(source, entry);
+                    sizes.observe(target);
                 }
                 reveal(entry);
-                layout();
+                // Overflow can grow without resizing the container. Sample it
+                // periodically. A parent scroll can also reposition a nested track.
+                if (entry.measured !== undefined &&
+                    (!entry.linked || active.size > 1 || performance.now() - entry.measured >= 200)) layout();
             }
 
             document.addEventListener('scroll', scrolled, {...listen, capture: true, passive: true});
@@ -315,8 +347,8 @@ internal sealed class WebScrollbars
             }, listen);
             globalThis[key] = () => {
                 lifetime.abort();
-                cancelAnimationFrame(render);
-                for (const [target, entry] of active) discard(target, entry);
+                sizes.disconnect();
+                for (const entry of active.values()) discard(entry);
                 host.remove();
                 const index = document.adoptedStyleSheets.indexOf(sheet);
                 if (index >= 0) document.adoptedStyleSheets.splice(index, 1);

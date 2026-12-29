@@ -79,6 +79,7 @@ internal static partial class SmokeTest
                 "The local video is playing before the scroll gesture.", token);
             window.Activate();
             await Idle(window, token);
+            await page.CheckVideoCursor(token);
             Check(window.IsActive, "The scroll-to-picture-in-picture test uses a foreground browser window.");
             await page.Execute("scrollTo(0, 1000)");
             await Task.Delay(450, token);

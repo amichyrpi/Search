@@ -12,6 +12,7 @@ internal sealed partial class TabPage
     private long wheelTimestamp;
     private TimeSpan? lastWheelFrame;
     private bool wheelSending;
+    private bool wheelFrameDue;
     private bool wheelShift;
 
     private bool TryGlide(MouseWheelEventArgs args) =>
@@ -47,12 +48,23 @@ internal sealed partial class TabPage
         wheelMotion = null;
         wheelTimestamp = 0;
         lastWheelFrame = null;
+        wheelFrameDue = false;
     }
 
-    private async void SendWheelFrame(object? sender, EventArgs args)
+    private void SendWheelFrame(object? sender, EventArgs args)
     {
-        if (wheelSending || args is not RenderingEventArgs tick || lastWheelFrame == tick.RenderingTime) return;
+        if (args is not RenderingEventArgs tick || lastWheelFrame == tick.RenderingTime) return;
         lastWheelFrame = tick.RenderingTime;
+        // A busy renderer may still be handling the previous wheel event.
+        // Remember one missed frame so we can send the next step as soon
+        // as it replies. Never build a backlog of stale input.
+        if (wheelSending) wheelFrameDue = true;
+        else DispatchWheelStep();
+    }
+
+    private async void DispatchWheelStep()
+    {
+        wheelFrameDue = false;
         if (wheelMotion is not { } motion || Core is not { IsSuspended: false } core || !visible || !app.Prefs.WheelGlides)
         {
             StopWheelGlide();
@@ -83,5 +95,6 @@ internal sealed partial class TabPage
             if (motion == wheelMotion) StopWheelGlide();
         }
         finally { wheelSending = false; }
+        if (wheelFrameDue && wheelRendering) DispatchWheelStep();
     }
 }

@@ -357,15 +357,20 @@ internal sealed partial class TabPage
         (() => {
           const movement = new WeakMap();
           let claimedAt = -Infinity;
+          let watchUntil = 0;
           const root = document.scrollingElement || document.documentElement;
           const parent = element => element.parentElement || element.getRootNode()?.host;
           const holds = value => value === 'contain' || value === 'none';
           const watch = event => {
+            // Reading scrollLeft can force a pending layout on an entire feed.
+            // Only a sideways gesture needs the recent motion of its scrollers.
+            const now = Date.now();
+            if (now > watchUntil) return;
             const element = event.target === document ? document.scrollingElement : event.target;
             const x = element?.scrollLeft;
             if (typeof x !== 'number') return;
             const last = movement.get(element);
-            if (x !== (last?.x ?? 0)) movement.set(element, { x, time: Date.now() });
+            if (x !== (last?.x ?? 0)) movement.set(element, { x, time: now });
           };
           addEventListener('scroll', watch, { capture: true, passive: true });
 
@@ -389,11 +394,13 @@ internal sealed partial class TabPage
 
           addEventListener('wheel', event => {
             if (!event.isTrusted || !event.deltaX || Math.abs(event.deltaX) < Math.abs(event.deltaY)) return;
+            watchUntil = Date.now() + 400;
             if (event.ctrlKey || owns(event.composedPath()[0], event.deltaX, Date.now() - 40)) claimedAt = Date.now();
             setTimeout(() => { if (event.defaultPrevented) claimedAt = Date.now(); }, 0);
           }, { capture: true, passive: true });
 
           Object.defineProperty(window, '__SEARCH_SWIPE__', { value(x, y, dx, since) {
+            watchUntil = Date.now() + 400;
             if (claimedAt >= since) return true;
             let element = document.elementFromPoint(x, y);
             while (element?.shadowRoot) {
