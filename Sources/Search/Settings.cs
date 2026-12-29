@@ -861,6 +861,8 @@ internal sealed partial class WpfSettings : UserControl
                     "picture in picture when switching tabs");
                 Toggle("Float video when Search is minimized", Prefs.FloatsAway, value => Prefs.FloatsAway = value,
                     "hidden out of sight video");
+                Toggle("I scroll down the page", Prefs.FloatsScrolled, value => Prefs.FloatsScrolled = value,
+                    "float video picture in picture scroll past comments");
                 Toggle("Show YouTube’s Skip Ad in floating video", Prefs.FloatYouTubeSkipAd, value => Prefs.FloatYouTubeSkipAd = value);
 
                 Section("Pages", "doc.richtext");

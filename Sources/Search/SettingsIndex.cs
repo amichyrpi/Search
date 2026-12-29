@@ -1227,6 +1227,8 @@ internal sealed partial class WpfSettings
                 value => Prefs.AutoScroll = value, "autoscroll middle click wheel"),
             new("wheel.smooth", "Smooth scrolling with a mouse wheel", Prefs.WheelGlides,
                 value => Prefs.WheelGlides = value, "wheel smooth notch logitech jumpy choppy"),
+            new("pages.bounce", "Bounce at the top and bottom", Prefs.BouncePages,
+                value => Prefs.BouncePages = value, "elastic rubber band spring bouncy overscroll scroll trackpad"),
             new("wheel.zoom", "Zoom with Ctrl and the mouse wheel", Prefs.WheelZoom,
                 value => Prefs.WheelZoom = value, "scroll bigger smaller ctrl")
         ], lastLine: MenuLines);
@@ -1342,6 +1344,9 @@ internal sealed partial class WpfSettings
             new("sidebar.narrowIcons.helm", "Back, forward and reload in the strip", Prefs.StripNavigation, value => Prefs.StripNavigation = value,
                 "sidebar narrow icons navigation buttons refresh", titles ??
                 (!Prefs.NarrowsToIcons || Prefs.Toolbar || navCount == 0 ? "Only with Narrow to icons on and a navigation button in the column" : null)),
+            new("sidebar.expandPlayers", "Expand player on hover", Prefs.ExpandPlayers, value => Prefs.ExpandPlayers = value,
+                "media video music seek volume Spotify playback hover", titles,
+                More: "Seek, jump 10 seconds, adjust volume and control Spotify from the sidebar."),
             new("sidebar.spotify", "Spotify in the sidebar", Prefs.ShowsSpotifyPlayer, value => { Prefs.ShowsSpotifyPlayer = value; Render(); },
                 "sidebar music song now playing player pause play audio", titles)
         ], lastLine: spotify == null ? () => LabeledSettingLine(SpotifyRowTitle, SpotifyPicker()) : null);

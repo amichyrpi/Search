@@ -33,7 +33,8 @@ internal sealed partial class TabPage
         return JsonSerializer.Serialize(new
         {
             type = "searchInputSettings", revision, keys, tabLinks = prefs.TabHighlightsLinks,
-            autoScroll = prefs.AutoScroll, backspace = prefs.BackspaceGoesBack && !IsPeek && !popup
+            autoScroll = prefs.AutoScroll, backspace = prefs.BackspaceGoesBack && !IsPeek && !popup,
+            bounce = prefs.BouncePages && Design.MotionAllowed
         });
     }
 
@@ -72,9 +73,11 @@ internal sealed partial class TabPage
           function configure(settings) {
             input = {...settings, keys:new Set(settings.keys)};
             if (!input.autoScroll) stopMiddle?.();
+            configureBounce(input.bounce);
             editing = editing ? undefined : false;
             reportEditor();
           }
+          {{PageBounce}}
           configure({{InputSettings(0)}});
           listen('focusin', reportEditor, true);
           listen('focusout', () => queueMicrotask(reportEditor), true);

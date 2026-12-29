@@ -102,6 +102,7 @@ internal sealed partial class BrowserWindow
         {
             var id = showing.Page.Tab.Id;
             if (now.Contains(id) && !before.Contains(id) ||
+                liftedFor == FloatReason.ScrollPast && !now.Contains(id) ||
                 liftedFor != FloatReason.Command && !CanLift(showing.Page, liftedFor)) LandVideo();
             else floatingVideo?.UpdateControls(showing);
             return;
@@ -141,7 +142,20 @@ internal sealed partial class BrowserWindow
         return LiftVideo(VisibleVideoPanes().Prepend(target).Distinct(), FloatReason.Command);
     }
 
-    private async Task<bool> LiftVideo(IEnumerable<TabPage> pages, FloatReason reason)
+    internal void ScrolledVideo(TabPage page, int context, bool past)
+    {
+        if (!past)
+        {
+            if (liftedFor != FloatReason.ScrollPast) return;
+            if (lifting?.Contains(page) == true) CancelFloatRequest();
+            if (movie?.Page == page && movie.InContext(context)) LandVideo();
+            return;
+        }
+        if (IsActive && browser.Space.Panes.Contains(page.Tab.Id))
+            _ = LiftVideo([page], FloatReason.ScrollPast, context);
+    }
+
+    private async Task<bool> LiftVideo(IEnumerable<TabPage> pages, FloatReason reason, int scrollContext = 0)
     {
         var automatic = reason != FloatReason.Command;
         if (closed || !IsVisible || app.IsExiting || app.Windows.OfType<BrowserWindow>().Any(w =>
@@ -160,8 +174,9 @@ internal sealed partial class BrowserWindow
             {
                 if (!Pending()) return false;
                 if (!CanLift(target, reason)) continue;
-                var found = await target.LiftMovie(automatic, Prefs.FloatStyle == FloatStyle.System,
-                    Prefs.MeetPiP && MeetPiP.Applies(target.Source), () => Pending() && CanLift(target, reason));
+                var found = await target.LiftMovie(automatic, scrollContext != 0 || Prefs.FloatStyle == FloatStyle.System,
+                    Prefs.MeetPiP && MeetPiP.Applies(target.Source), () => Pending() && CanLift(target, reason) &&
+                        (scrollContext == 0 || IsActive && browser.Space.Panes.Contains(target.Tab.Id)), scrollContext);
                 if (found == null) continue;
                 if (found.EndedNative) return true;
                 var stillHere = browser.Space.Panes.Contains(target.Tab.Id);

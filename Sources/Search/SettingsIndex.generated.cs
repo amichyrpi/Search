@@ -10,7 +10,7 @@ internal sealed partial class WpfSettings
         new("mail.webmail", "Email links open in", "envelope", "General", "Your browser", "mail.webmail email mailto gmail mail outlook fastmail proton webmail compose"),
         new("mail.default", "Make Search open email links", "envelope.badge", "General", "Your browser", "mail.default email mailto gmail mail default email handler"),
         new("general.import", "Bring things over", "square.and.arrow.down.on.square", "General", "Your browser", "general.import import backup chrome safari arc migrate"),
-        new("general.settingsFile", "Search settings", "doc.badge.gearshape", "General", "Your browser", "general.settingsFile export settings import settings backup restore json preferences"),
+        new("general.settingsFile", "Search settings", "doc.badge.gearshape", "General", "Your browser", "general.settingsFile export settings import settings backup restore json preferences", "Bring Search settings over", "Export Search settings"),
         new("general.exportSpaces", "Export spaces", "square.and.arrow.up.on.square", "General", "Your browser", "general.exportSpaces export backup spaces pins bookmarks html save leave moving"),
         new("general.exportBookmarks", "Export bookmarks", "square.and.arrow.up", "General", "Your browser", "general.exportBookmarks export backup bookmarks html netscape save leave moving"),
         new("quit.confirm", "Confirm before exiting Search", "power", "General", "Your browser advanced", "quit.confirm quit cmd q"),
@@ -298,7 +298,6 @@ internal sealed partial class WpfSettings
         new("devtools", "Enable developer tools", "hammer", "About", "Developer advanced", "devtools developer tools lighthouse audit accessibility seo performance recorder device toolbar responsive emulation sensors geolocation mobile chrome devtools web inspector switch elements styles console network sources debugger breakpoints application storage cookies memory heap snapshot coverage css overview issues devtools.primary devtools.webInspector"),
         new("developer.local", "Developer Mode for local sites", "chevron.left.forwardslash.chevron.right", "About", "Developer advanced", "developer.local developer mode dev mode localhost local 127.0.0.1 dev server full url full address cache disable cache hard reload inspector devtools web developer developer.sites developer.reach"),
         new("bench", "Allow local test plans", "terminal", "About", "Developer advanced", "bench automation script developer socket"),
-        new("scripting.setURL", "Let scripts change a tab's address", "link", "About", "Developer advanced", "scripting.setURL applescript automation script url focus block sites raycast"),
         new("agents", "Let coding agents use Search", "cursorarrow.rays", "About", "Developer", "agents agent ai claude claude code codex hermes mcp automation computer use developer"),
     ];
 }

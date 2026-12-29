@@ -1,5 +1,6 @@
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using System.Windows.Automation;
 
 namespace Search.Windows;
 
@@ -128,7 +129,8 @@ internal sealed partial class BrowserWindow
             dismiss.IsKeyboardFocusedChanged += (_, _) =>
                 dismiss.Opacity = dismiss.IsKeyboardFocused || card.IsMouseOver ? 1 : 0;
         }
-        return card;
+        return Prefs.ExpandPlayers ? ExpandPlayer(card, target.ReadPlaybackPosition,
+            value => target.SetPlaybackPosition(value), value => target.SetPlaybackPosition(value, volume: true)) : card;
     }
 
     private void GoToPlayer(Tab tab)
@@ -222,7 +224,141 @@ internal sealed partial class BrowserWindow
                 dismiss.Opacity = dismiss.IsKeyboardFocused || container.IsMouseOver ? 1 : 0;
         }
         container.Children.Add(dismiss);
-        return container;
+        return Prefs.ExpandPlayers ? ExpandPlayer(container, spotify.ReadPlaybackPosition, spotify.Seek) : container;
+    }
+
+    private static FrameworkElement ExpandPlayer(FrameworkElement compact, Func<Task<PlaybackPosition?>> read,
+        Func<double, Task> seek, Func<double, Task>? volume = null)
+    {
+        var card = new StackPanel { ClipToBounds = true, Children = { compact } };
+        AutomationProperties.SetAutomationId(card, "ExpandableSidebarPlayer");
+        var detail = new Border
+        {
+            Height = 0, Visibility = Visibility.Collapsed, ClipToBounds = true,
+            Margin = new Thickness(2, 0, 3, 0), Padding = new Thickness(7, 0, 7, 0),
+            CornerRadius = new CornerRadius(8, 8, 0, 0)
+        };
+        Design.Use(detail, Border.BackgroundProperty, "Wash");
+        card.Children.Insert(0, detail);
+
+        var position = PlayerSlider("Playback position", seek);
+        var level = volume == null ? null : PlayerSlider("Volume", volume);
+        var playback = new DockPanel();
+        if (volume != null)
+        {
+            AddJump(-10, "\uE892", "Back 10 seconds", Dock.Left);
+            AddJump(10, "\uE893", "Forward 10 seconds", Dock.Right);
+        }
+        playback.Children.Add(position);
+        var rows = new StackPanel { Children = { playback } };
+        if (level != null) rows.Children.Add(level);
+        detail.Child = rows;
+        var dwell = new DispatcherTimer(DispatcherPriority.Background);
+        var sample = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
+        var open = false;
+        var hovered = false;
+        var reading = false;
+        var revision = 0;
+        void Check()
+        {
+            if (!card.IsLoaded) return;
+            dwell.Stop();
+            var inside = hovered || card.IsMouseCaptureWithin || detail.IsKeyboardFocusWithin;
+            if (inside == open) return;
+            dwell.Interval = TimeSpan.FromMilliseconds(inside ? 160 : 100);
+            dwell.Start();
+        }
+
+        dwell.Tick += (_, _) =>
+        {
+            dwell.Stop();
+            open = hovered || card.IsMouseCaptureWithin || detail.IsKeyboardFocusWithin;
+            revision++;
+            var from = detail.Height;
+            var height = open ? level == null ? 23 : 42 : 0;
+            detail.BeginAnimation(HeightProperty, null);
+            detail.Height = height;
+            detail.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            if (open)
+            {
+                detail.BeginAnimation(HeightProperty, Design.Settle(from, height));
+                sample.Start();
+                _ = RefreshSample();
+            }
+            else sample.Stop();
+        };
+        sample.Tick += (_, _) => _ = RefreshSample();
+        card.MouseEnter += (_, _) => { hovered = true; Check(); };
+        card.MouseLeave += (_, _) => { hovered = false; Check(); };
+        card.IsMouseCaptureWithinChanged += (_, _) => Check();
+        detail.IsKeyboardFocusWithinChanged += (_, _) => Check();
+        card.Unloaded += (_, _) =>
+        {
+            dwell.Stop();
+            sample.Stop();
+            revision++;
+            open = hovered = false;
+            detail.Visibility = Visibility.Collapsed;
+        };
+        card.Loaded += (_, _) => { hovered = card.IsMouseOver; Check(); };
+        return card;
+
+        void AddJump(double step, string glyph, string title, Dock side)
+        {
+            var button = TransportButton(glyph, title, () =>
+            {
+                if (!position.IsEnabled) return;
+                position.Value = Math.Clamp(position.Value + step, 0, position.Maximum);
+            });
+            button.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding(nameof(IsEnabled)) { Source = position });
+            DockPanel.SetDock(button, side);
+            playback.Children.Add(button);
+        }
+
+        async Task RefreshSample()
+        {
+            if (reading || !open) return;
+            reading = true;
+            var request = revision;
+            try
+            {
+                var media = await read();
+                if (!open || revision != request) return;
+                Position(position, media?.Position ?? 0, media?.Duration ?? 0);
+                if (level != null) Position(level, media?.Volume ?? 0, media?.Volume == null ? 0 : 1);
+            }
+            finally { reading = false; }
+        }
+
+        static void Position(Slider slider, double value, double maximum)
+        {
+            if (slider.IsMouseCaptureWithin) return;
+            slider.Tag = true;
+            slider.IsEnabled = maximum > 0;
+            slider.Maximum = maximum;
+            slider.Value = Math.Clamp(value, 0, maximum);
+            slider.Tag = null;
+        }
+    }
+
+    private static Slider PlayerSlider(string label, Func<double, Task> commit)
+    {
+        var slider = new Slider
+        {
+            Height = 19, IsMoveToPointEnabled = true, IsEnabled = false,
+            SmallChange = label == "Volume" ? .05 : 5, LargeChange = label == "Volume" ? .1 : 15
+        };
+        AutomationProperties.SetName(slider, label);
+        slider.ToolTip = label;
+        slider.ValueChanged += (_, _) =>
+        {
+            if (slider.Tag == null && !slider.IsMouseCaptureWithin && slider.IsEnabled) _ = commit(slider.Value);
+        };
+        slider.IsMouseCaptureWithinChanged += (_, _) =>
+        {
+            if (!slider.IsMouseCaptureWithin && slider.IsEnabled) _ = commit(slider.Value);
+        };
+        return slider;
     }
 
     private FrameworkElement Marquee(string text, double size)

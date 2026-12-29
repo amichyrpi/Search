@@ -177,6 +177,46 @@ internal sealed class SpotifyWindows
         }
     }
 
+    internal Task<PlaybackPosition?> ReadPlaybackPosition()
+    {
+        if (watchers.Count == 0 || !Player.ShowsRow || session is not { } target ||
+            !TryTimeline(target, out var state)) return Task.FromResult<PlaybackPosition?>(null);
+        return Task.FromResult<PlaybackPosition?>(state);
+    }
+
+    internal async Task Seek(double seconds)
+    {
+        if (watchers.Count == 0 || !Player.ShowsRow || session is not { } target || !double.IsFinite(seconds)) return;
+        try
+        {
+            var timeline = target.GetTimelineProperties();
+            var duration = timeline.EndTime - timeline.StartTime;
+            if (duration <= TimeSpan.Zero || !target.GetPlaybackInfo().Controls.IsPlaybackPositionEnabled) return;
+            await target.TryChangePlaybackPositionAsync((timeline.StartTime +
+                TimeSpan.FromSeconds(Math.Clamp(seconds, 0, duration.TotalSeconds))).Ticks);
+        }
+        catch (Exception error) when (Unavailable(error) || error is UnauthorizedAccessException) { }
+    }
+
+    private static bool TryTimeline(Session target, out PlaybackPosition state)
+    {
+        state = default;
+        try
+        {
+            var timeline = target.GetTimelineProperties();
+            var playback = target.GetPlaybackInfo();
+            var duration = (timeline.EndTime - timeline.StartTime).TotalSeconds;
+            if (duration <= 0 || !playback.Controls.IsPlaybackPositionEnabled) return false;
+            var position = (timeline.Position - timeline.StartTime).TotalSeconds;
+            if (timeline.LastUpdatedTime != default && playback.PlaybackStatus == Playback.Playing)
+                position += Math.Max(0, (DateTimeOffset.UtcNow - timeline.LastUpdatedTime).TotalSeconds) *
+                    (playback.PlaybackRate ?? 1);
+            state = new(Math.Clamp(position, 0, duration), duration);
+            return true;
+        }
+        catch (Exception error) when (Unavailable(error) || error is UnauthorizedAccessException) { return false; }
+    }
+
     internal async Task Send(SpotifyCommand command)
     {
         if (watchers.Count == 0 || sending || session is not { } target || !Player.Command(command)) return;

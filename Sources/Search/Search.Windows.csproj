@@ -83,7 +83,7 @@
     <Compile Include="Peek.Windows.cs;PeekMission.cs" />
     <Compile Include="BookmarksBar.cs;BookmarksFile.cs;OtherBrowsers.cs;MediaKeys.Windows.cs;LocalMarkdownPreview.cs" />
     <Compile Include="History.Views.cs;Player.Views.cs;Player.Windows.cs;Print.Windows.cs;FileReadRoot.Windows.cs;Spotify.Windows.cs" />
-    <Compile Include="VideoKeys.cs;NativePiP.cs" />
+    <Compile Include="VideoKeys.cs;NativePiP.cs;ScrolledPast.Windows.cs;PageBounce.Windows.cs" />
     <EmbeddedResource Include="Reader.js;Player.js;YouTubeShield.js;../../Icon/Search.ico" LogicalName="Search.Windows.Assets.%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <ProjectReference Include="Search.Core.csproj" />

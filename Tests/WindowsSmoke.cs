@@ -730,6 +730,19 @@ internal static partial class SmokeTest
             finally { timeout.Cancel(); }
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SCROLL_MEDIA") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseScrollMediaSettings(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS page-edge bounce, scroll-to-picture-in-picture and expandable sidebar playback controls.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_PLAYER") == "1")
         {
             try
@@ -1578,6 +1591,12 @@ internal static partial class SmokeTest
                         rangeOffset >= 0 && rangeOffset < SlowDownload.Length)
                         offset = rangeOffset;
                 var route = request.Split(' ', 3)[1];
+                if (route == "/fixture-empty-response")
+                {
+                    await stream.WriteAsync("HTTP/1.1 204 No Content\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), token)
+                        .ConfigureAwait(false);
+                    return;
+                }
                 if (addressHistoryAndCard && route == "/typed-failure") return;
                 if (addressHistoryAndCard && route is "/" or "/typed-redirect")
                 {

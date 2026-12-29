@@ -342,7 +342,7 @@ internal static partial class SmokeTest
                     "sidebar.slides", "sidebar.foldIcons", "sidebar.foldStays", "fold.saysOpenedBehind",
                     "layout.cardsFullScreen", "window.squareFolded", "window.lightsFullScreen", "window.menuBarOver",
                     "sidebar.doorsUp", "sidebar.evenHelm", "sidebar.still", "sidebar.arc", "extensions.atAddress",
-                    "sidebar.foldButton", "sidebar.narrowIcons", "sidebar.spotify"]),
+                    "sidebar.foldButton", "sidebar.narrowIcons", "sidebar.expandPlayers", "sidebar.spotify"]),
                 "The column contains the applicable switches in release order.");
             async Task Switch(string name)
             {
@@ -360,6 +360,10 @@ internal static partial class SmokeTest
                         { RoutedEvent = route });
                 await Idle(window, token);
             }
+            var expandPlayers = prefs.ExpandPlayers;
+            await Switch("Expand player on hover");
+            Check(prefs.ExpandPlayers != expandPlayers, "The hover player switch changes the live preference.");
+            await Switch("Expand player on hover");
             var reading = prefs.ShowsReading;
             const string readingTitle = "Show how far you've read";
             await Switch(readingTitle);
@@ -518,11 +522,15 @@ internal static partial class SmokeTest
                 "Pin peeks also enable the two dependent controls.");
 
             var habits = WithId<StackPanel>("mouse.habits");
-            Check(VisualChildren(habits).OfType<CheckBox>().Count() == 11 &&
+            Check(VisualChildren(habits).OfType<CheckBox>().Count() == 12 &&
                 VisualChildren(habits).Contains(WithId<StackPanel>("bookmarks.fromMenu")) &&
                 VisualChildren(WithId<StackPanel>("bookmarks.fromMenu")).OfType<CheckBox>()
                     .Select(AutomationProperties.GetName).SequenceEqual(["Bookmark", "Go to selected address", "Open in another browser"]),
-                "The keyboard and mouse panel groups eight habits and the three contextual actions.");
+                "The keyboard and mouse panel groups nine habits and the three contextual actions.");
+            var bouncePages = prefs.BouncePages;
+            await Switch("Bounce at the top and bottom");
+            Check(prefs.BouncePages != bouncePages, "The bounce switch changes the live preference.");
+            await Switch("Bounce at the top and bottom");
             await Switch("Go to selected address");
             await Switch("Open in another browser");
             await Switch("Backspace goes back");
@@ -595,6 +603,10 @@ internal static partial class SmokeTest
             prefs.AlternateSearchEngine = null;
             window.ShowSettingsCategory("Browsing");
             await Idle(window, token);
+            var floatsScrolled = prefs.FloatsScrolled;
+            await Switch("I scroll down the page");
+            Check(prefs.FloatsScrolled != floatsScrolled, "The scroll-to-picture switch changes the live preference.");
+            await Switch("I scroll down the page");
             var engine = Named<Button>("Alternate search engine");
             var editor = Named<TextBox>("Custom search URL with %s");
             Check(engine.ActualHeight == 24 && engine.Tag is CornerRadius { TopLeft: 6 } &&

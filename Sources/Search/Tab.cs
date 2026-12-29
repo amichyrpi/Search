@@ -441,6 +441,7 @@ internal sealed partial class TabPage : IDisposable
             UpdatePinMode();
             RefreshMediaSettings();
             RefreshInputSettings();
+            _ = RefreshScrolledVideo(core);
             _ = UpdateDocumentScript();
             _ = ApplyCustomFilters();
         }

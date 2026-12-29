@@ -4,6 +4,8 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
+internal readonly record struct PlaybackPosition(double Position, double Duration, double? Volume = null);
+
 internal static class YouTubeAmbientCookie
 {
     // Only signal that a readable preference exists. Cookie contents stay in the
@@ -313,7 +315,36 @@ internal sealed partial class TabPage
         await RunMediaScript(media.Run, PlayerCommand(action, media));
     }
 
-    private string PlayerCommand(string action, MediaDocument document, bool primary = false)
+    internal async Task<PlaybackPosition?> ReadPlaybackPosition()
+    {
+        if (disposed || Core is not { IsSuspended: false } || CurrentPlayer() is not { } media) return null;
+        var revision = media.Revision;
+        var result = await RunMediaScript(media.Run, PlayerCommand("position", media));
+        if (disposed || revision != media.Revision || result == null) return null;
+        try
+        {
+            var sample = JsonSerializer.Deserialize<double[]>(result);
+            return sample is { Length: 3 } && sample.All(double.IsFinite)
+                ? new(sample[0], sample[1], Tab.Muted ? 0 : sample[2]) : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    internal async Task SetPlaybackPosition(double value, bool volume = false)
+    {
+        if (disposed || Core is not { IsSuspended: false } core || !double.IsFinite(value) ||
+            CurrentPlayer() is not { } media) return;
+        if (volume && value > 0 && Tab.Muted)
+        {
+            try { core.IsMuted = false; }
+            catch (Exception error) when (error is COMException or InvalidOperationException) { return; }
+            Tab.Muted = false;
+            app.Dirty();
+        }
+        await RunMediaScript(media.Run, PlayerCommand(volume ? "volume" : "seek", media, value: value));
+    }
+
+    private string PlayerCommand(string action, MediaDocument document, bool primary = false, double? value = null)
     {
         var id = JsonSerializer.Serialize(document.Snapshot?.DocumentId);
         var fallback = action switch
@@ -324,7 +355,8 @@ internal sealed partial class TabPage
             _ => "0"
         };
         fallback = fallback.Replace("__officeStilled", playerChannel + "Held", StringComparison.Ordinal);
-        return $"window.{playerChannel} ? window.{playerChannel}(\"{action}\",{id},{(primary ? "true" : "false")}) : ({fallback})";
+        var argument = value is { } number ? "," + JsonSerializer.Serialize(number) : "";
+        return $"window.{playerChannel} ? window.{playerChannel}(\"{action}\",{id},{(primary ? "true" : "false")}{argument}) : ({fallback})";
     }
 
     private Task RunOnMediaFrames(string code) => Core is { } core

@@ -50,6 +50,8 @@ internal static partial class SmokeTest
             } }
         }));
         File.WriteAllText(Path.Combine(folder, "popup.html"), "<!doctype html><title>Native access</title>");
+        File.WriteAllText(Path.Combine(folder, "dynamic-a.js"), "document.documentElement.dataset.dynamicA = 'yes';");
+        File.WriteAllText(Path.Combine(folder, "dynamic-b.js"), "document.documentElement.dataset.dynamicB = 'yes';");
         WriteExtensionNetworkCases(folder, origin);
         var catalog = window.CurrentExtensions;
         var review = "";
@@ -108,6 +110,29 @@ internal static partial class SmokeTest
                 }
                 throw new TimeoutException("The native extension operation did not complete.");
             }
+
+            const string dynamicId = "'probe-removed-content-script'";
+            Check((await Run("await chrome.scripting.registerContentScripts([{id:" + dynamicId +
+                ",matches:['http://127.0.0.1/*'],js:['dynamic-a.js']}]); return true;")).ValueKind == JsonValueKind.True,
+                "Chromium registers the new content script.");
+            var dynamicPage = window.GetPage(window.OpenTab(origin + "/dynamic-before", foreground: false));
+            tabs.Add(dynamicPage);
+            await dynamicPage.StartAsync().WaitAsync(token);
+            await WaitFor(dynamicPage, "/dynamic-before", token);
+            await WaitForDocumentCheck(dynamicPage, "document.documentElement.dataset.dynamicA === 'yes'",
+                "A newly opened page gets a registered content script.", token);
+            Check((await Run("await chrome.scripting.updateContentScripts([{id:" + dynamicId +
+                ",js:['dynamic-b.js']}]); return true;")).ValueKind == JsonValueKind.True, "Chromium updates the registration.");
+            dynamicPage.Core!.Navigate(origin + "/dynamic-updated");
+            await WaitFor(dynamicPage, "/dynamic-updated", token);
+            await WaitForDocumentCheck(dynamicPage, "!document.documentElement.dataset.dynamicA && document.documentElement.dataset.dynamicB === 'yes'",
+                "A new document gets only the replacement content script.", token);
+            Check((await Run("await chrome.scripting.unregisterContentScripts({ids:[" + dynamicId +
+                "]}); return true;")).ValueKind == JsonValueKind.True, "Chromium unregisters the content script.");
+            dynamicPage.Core!.Navigate(origin + "/dynamic-removed");
+            await WaitFor(dynamicPage, "/dynamic-removed", token);
+            Check(await dynamicPage.Execute("!document.documentElement.dataset.dynamicA && !document.documentElement.dataset.dynamicB") == "true",
+                "A document opened after unregister receives neither script.");
 
             var pageInfo = JsonSerializer.Serialize(new { target = origin + route, file = local.AbsoluteUri });
             var script = await Run($$"""

@@ -440,6 +440,8 @@ internal sealed partial class BrowserWindow : Window
         isPrivate |= PrivateWindow || focus && Prefs.NewTabsPrivate;
         var carry = focus && isPrivate && previous is { Url: not Address.Blank } ? WordsToCarry() ?? "" : "";
         if (foreground) DismissOverlay();
+        var reuseColumn = foreground && !isPrivate && url == Address.Blank &&
+            previous is { Private: false } && CanInsertBlankRow(previous);
         if (isPrivate && !PrivateWindow && Prefs.PrivateTabsInSeparateWindow)
             return app.OpenPrivateWindow(CurrentProfile, url, focus, carry, privateStoreId: privateStoreId).Active!;
         var tab = focus && foreground ? browser.LaunchTab(url, isPrivate) : browser.Open(url, isPrivate, foreground);
@@ -449,7 +451,7 @@ internal sealed partial class BrowserWindow : Window
         if (previous != null && !browser.Space.Tabs.Contains(previous) && web.Remove(previous.Id, out var idle)) idle.Dispose();
         if (carry.Length > 0 && tab.Url == Address.Blank) tab.Draft = carry;
         if (MarkdownFileName(url) is { } name) tab.Title = name;
-        Draw();
+        Draw(reuseColumn ? previous : null);
         if (!foreground && tab != Active && Uri.TryCreate(url, UriKind.Absolute, out var address) &&
             address.Scheme is "http" or "https")
             OpenedInBackground(tab);
@@ -946,7 +948,7 @@ internal sealed partial class BrowserWindow : Window
         }
     }
 
-    private void Draw()
+    private void Draw(Tab? insertBlankAfter = null)
     {
         if (closed || Welcoming) return;
         browser.LeaveHiddenPin();
@@ -958,8 +960,9 @@ internal sealed partial class BrowserWindow : Window
         FollowPeeks();
         UpdateExtensionPanel();
         if (extensionPopup is { StillEnabled: false }) DismissOverlay();
+        var panes = browser.Space.Panes;
         foreach (var pane in paneBorders)
-            if (pane.Tag is Guid previous && !browser.Space.Panes.Contains(previous))
+            if (pane.Tag is Guid previous && !panes.Contains(previous))
             {
                 var previousPage = web.GetValueOrDefault(previous);
                 var cached = warmedPreview is { } ready && ready.Page == previousPage &&
@@ -967,7 +970,7 @@ internal sealed partial class BrowserWindow : Window
                 RememberSwitcherDeparture(previous, cached ?? previousPage?.PreviewImage, captureIfMissing: false);
                 if (warmedPreview?.Page == previousPage) warmedPreview = null;
             }
-        DrawChrome();
+        if (insertBlankAfter == null || !InsertBlankRow(insertBlankAfter)) DrawChrome();
         RenderPanes();
         ScheduleSwitcherPreview(ActivePage);
         UpdateTitle();
@@ -1046,9 +1049,13 @@ internal sealed partial class BrowserWindow : Window
             return false;
         FrameworkElement content;
         if (next.Url == Address.Blank && !web.ContainsKey(next.Id)) content = MakeHome(next);
-        else if (Uri.TryCreate(next.Url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https" &&
-            web.TryGetValue(next.Id, out var target))
+        else if (Uri.TryCreate(next.Url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https")
         {
+            if (!web.TryGetValue(next.Id, out var target))
+            {
+                if (documents.ContainsKey(next.Id) || FindLiveTwin(next) != null) return false;
+                target = GetPage(next);
+            }
             FinishStartup(target.View);
             content = target.View;
         }

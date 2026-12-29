@@ -151,6 +151,7 @@ public sealed partial class Preferences
     [System.Text.Json.Serialization.JsonPropertyName("tabs.reading")]
     public bool ShowsReading { get; set; }
     public bool ShowsPlayer { get; set; } = true;
+    public bool ExpandPlayers { get; set; }
     public bool ShowsSpotifyPlayer { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName("media.click")] public bool WaitsForPlay { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName("media.sound")] public bool PlaysSound { get; set; }
@@ -163,6 +164,7 @@ public sealed partial class Preferences
     public bool SingleKeyNavigation { get; set; }
     public bool TabHighlightsLinks { get; set; }
     public bool AutoScroll { get; set; }
+    public bool BouncePages { get; set; }
     public bool WheelGlides { get; set; }
     public bool AltClickSplits { get; set; }
     public bool KeepsMediaKeys { get; set; }

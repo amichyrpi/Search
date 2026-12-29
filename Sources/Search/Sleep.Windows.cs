@@ -532,6 +532,7 @@ internal sealed partial class TabPage
         RefreshPullRequestStatus();
         RefreshMediaSettings();
         RefreshInputSettings();
+        if (Core is { } core) _ = RefreshScrolledVideo(core);
         _ = ApplyCustomFilters();
     }
 }
