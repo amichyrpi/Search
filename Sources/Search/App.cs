@@ -122,11 +122,13 @@ internal sealed partial class App : Application
                 return 0;
             }
 
+            // Set the same identity as the Start shortcut before creating
+            // any windows, even when running from a versioned update folder.
+            if (!test && DesktopBrowser) SetCurrentProcessExplicitAppUserModelID(DesktopAppId);
             var app = new App(store, target, test);
             _ = app.ListenAsync(pipe);
             var exitCode = app.Run();
-            if (app.restartTarget != null && exitCode == 0 && !RestartPackage(app.restartTarget,
-                instance.Dispose, info => Process.Start(info)?.Dispose(), Thread.Sleep))
+            if (exitCode == 0 && !app.RestartAfterShutdown(instance.Dispose, explicitData))
                 MessageBox.Show("The update is ready. Open Search again from Start.", "Search");
             return exitCode;
         }
@@ -535,7 +537,7 @@ internal sealed partial class App : Application
 
     internal void ExitSearch() => ExitSearch(null);
 
-    private async void ExitSearch(string? restart)
+    private async void ExitSearch(string? restart, Func<bool>? stillSafe = null)
     {
         if (exiting || quitting) return;
         if (!ShouldQuit(Fetches.ActiveCount, front is { IsVisible: true } ? front : null)) return;
@@ -544,7 +546,7 @@ internal sealed partial class App : Application
         await SaveSessionSignIns(all: true);
         foreach (var window in LittleWindows()) window.RememberLittleFrame();
         Save();
-        if (restart != null && (dataFailure != null || Fetches.ActiveCount > 0 ||
+        if (restart != null && (dataFailure != null || Fetches.ActiveCount > 0 || stillSafe?.Invoke() == false ||
             windows.Any(window => window.HasUnsavedUpdateDocuments)))
         {
             quitting = false;

@@ -11,6 +11,43 @@ internal sealed partial class App
 {
     private WindowsUpdater? updates;
     private string? restartTarget;
+    internal const string DesktopAppId = "amichyrpi.Search.Windows";
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
+    private static bool DesktopBrowser => WindowsUpdateSources.IsDesktop &&
+        string.Equals(Path.GetFileName(Environment.ProcessPath), "Search.exe", StringComparison.OrdinalIgnoreCase);
+
+    internal static ProcessStartInfo DesktopRestart(string? dataDirectory)
+    {
+        // Re-enter through the original launcher. It validates the active
+        // build again and will still work after an old beta is retired.
+        var start = new ProcessStartInfo(DesktopEntry) { UseShellExecute = false };
+        if (dataDirectory != null)
+        {
+            start.ArgumentList.Add("--data-dir");
+            start.ArgumentList.Add(dataDirectory);
+        }
+        return start;
+    }
+
+    private bool RestartAfterShutdown(Action releaseInstance, bool explicitData)
+    {
+        if (restartTarget == null) return true;
+        if (restartTarget != DesktopEntry)
+            return RestartPackage(restartTarget, releaseInstance, info => Process.Start(info)?.Dispose(), Thread.Sleep);
+        try
+        {
+            var start = DesktopRestart(explicitData ? DataPath : null);
+            releaseInstance();
+            using var child = Process.Start(start);
+            return child != null;
+        }
+        catch (Exception error) when (WindowsUpdateSources.IsProviderError(error) || error is System.ComponentModel.Win32Exception)
+        { return false; }
+    }
+
     internal static string DesktopEntry => string.Equals(Path.GetFileName(Environment.ProcessPath), "Search.exe",
         StringComparison.OrdinalIgnoreCase) ? Path.Combine(DesktopUpdate.InstallRoot(AppContext.BaseDirectory), "Search.exe")
         : Environment.ProcessPath ?? throw new InvalidOperationException("Search couldn't locate its executable.");
@@ -19,8 +56,7 @@ internal sealed partial class App
     {
         try
         {
-            if (!string.Equals(Path.GetFileName(Environment.ProcessPath), "Search.exe", StringComparison.OrdinalIgnoreCase) ||
-                !WindowsUpdateSources.IsDesktop || args.Contains("--smoke-test")) return null;
+            if (!DesktopBrowser || args.Contains("--smoke-test")) return null;
             // A taskbar pin can point directly at an earlier versioned build.
             var path = DesktopUpdate.NextExecutable(DesktopUpdate.InstallRoot(AppContext.BaseDirectory), WindowsUpdater.RunningVersion);
             if (path == null) return null;
@@ -58,6 +94,11 @@ internal sealed partial class App
         if (Updates.State.CanInstall) { _ = Updates.InstallAsync(); return; }
         if (Updates.State.Stage != UpdateStage.Ready || IsTest) return;
         if (PrepareUpdate() is { } problem) { front?.Status(problem); return; }
+        if (Updates.UsesGitHub)
+        {
+            ExitSearch(DesktopEntry);
+            return;
+        }
         // The old package path may disappear at shutdown. Activate the registered
         // application identity, never an executable or a URL supplied by an update.
         try { ExitSearch(@"shell:AppsFolder\" + AppInfo.Current.AppUserModelId); }
@@ -69,9 +110,26 @@ internal sealed partial class App
 
     private DispatcherTimer? updateTimer;
 
+    private async Task RestartInstalledDesktop()
+    {
+        // A staged update remains available through Restart if a safe
+        // automatic handoff isn't possible. Never save a private session.
+        bool Blocked() => !Prefs.RestoreSession || Fetches.ActiveCount != 0 || windows.Any(w => w.BlocksAutomaticRestart);
+        if (!DesktopBrowser || IsTest || exiting || quitting || Blocked()) return;
+        var pages = windows.SelectMany(w => w.RestartPages()).Select(p => (Page: p, State: p.SleepState)).ToArray();
+        var checks = await Task.WhenAll(pages.Select(p => p.Page.CheckSleep(manualPin: p.Page.Tab.IsPin)));
+        // The first page may change while a slower frame answers or while
+        // session cookies are being saved. Check again just before shutdown.
+        bool Unchanged() => !Blocked() && pages.SequenceEqual(windows.SelectMany(w => w.RestartPages())
+            .Select(p => (p, p.SleepState)));
+        if (!exiting && !quitting && checks.All(check => check is { Typed: false, Busy: null }) && Unchanged())
+            ExitSearch(DesktopEntry, Unchanged);
+    }
+
     internal WindowsUpdater Updates => updates ??= new WindowsUpdater(() => Prefs,
-        IsTest ? null : WindowsUpdateSources.ForCurrentInstallation(CheckGitHub), PrepareUpdate,
-        () => front is { IsVisible: true } owner ? new WindowInteropHelper(owner).Handle : IntPtr.Zero);
+        IsTest || WindowsUpdateSources.IsDesktop && !DesktopBrowser ? null : WindowsUpdateSources.ForCurrentInstallation(CheckGitHub),
+        PrepareUpdate, () => front is { IsVisible: true } owner ? new WindowInteropHelper(owner).Handle : IntPtr.Zero,
+        RestartInstalledDesktop);
 
     private void StartUpdates()
     {
@@ -106,6 +164,10 @@ internal sealed partial class App
 internal sealed partial class BrowserWindow
 {
     internal bool HasUnsavedUpdateDocuments => documents.Values.Any(document => document.HasChanges);
+    internal bool BlocksAutomaticRestart => PrivateWindow || HasUnsavedUpdateDocuments ||
+        SpaceRows.Any(space => space.Tabs.Any(t => t.Private || t.PlayingAudio)) ||
+        web.Values.Any(p => p.PermissionPending || p.InPicture);
+    internal IEnumerable<TabPage> RestartPages() => web.Values.Where(p => !p.IsDisposed && p.Core != null);
 }
 
 internal sealed record WindowsUpdateProvider(string Description, bool SupportsInstall,
@@ -117,7 +179,7 @@ internal sealed record WindowsUpdateCheck(UpdateStage Stage, string Message, str
 internal enum WindowsUpdateInstall { Completed, Deferred, Canceled, Failed }
 
 internal sealed class WindowsUpdater(Func<Preferences> preferences, WindowsUpdateProvider? provider,
-    Func<string?>? prepareInstall = null, Func<IntPtr>? ownerHandle = null)
+    Func<string?>? prepareInstall = null, Func<IntPtr>? ownerHandle = null, Func<Task>? restartDesktop = null)
 {
     internal const string PortableMessage = "This copy of Search has no built-in update provider. Get a newer Windows release from the same trusted source you used to install it.";
     private readonly CancellationTokenSource stop = new();
@@ -152,7 +214,7 @@ internal sealed class WindowsUpdater(Func<Preferences> preferences, WindowsUpdat
 
     internal async Task CheckAsync(bool manual = true)
     {
-        if (stop.IsCancellationRequested || State.IsBusy || State.Stage is UpdateStage.Ready or UpdateStage.Installed || provider is null) return;
+        if (stop.IsCancellationRequested || State.IsBusy || State.Stage == UpdateStage.Ready || provider is null) return;
         offer = null;
         Set(new(UpdateStage.Checking, "Checking for updates…", State.LastChecked));
         WindowsUpdateCheck result;
@@ -194,9 +256,10 @@ internal sealed class WindowsUpdater(Func<Preferences> preferences, WindowsUpdat
         {
             offer = null;
             failure = null;
-            Set(available with { Stage = UsesGitHub ? UpdateStage.Installed : UpdateStage.Ready,
-                Message = UsesGitHub ? $"Search {available.Version} is installed. It will open next time you start Search." :
+            Set(available with { Stage = UpdateStage.Ready,
+                Message = UsesGitHub ? $"Search {available.Version} is installed. Restart to finish updating." :
                     "Update ready. Reopen Search to use it.", CanInstall = false });
+            if (UsesGitHub && restartDesktop != null) await restartDesktop();
             return;
         }
 

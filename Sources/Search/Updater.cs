@@ -11,7 +11,7 @@ public sealed partial class Preferences
     public string? HiddenUpdateVersion { get; set; }
 }
 
-public enum UpdateStage { Idle, Unavailable, Checking, UpToDate, Available, Installing, Ready, Failed, Installed }
+public enum UpdateStage { Idle, Unavailable, Checking, UpToDate, Available, Installing, Ready, Failed }
 
 public sealed record UpdateState(UpdateStage Stage, string Message, DateTimeOffset? LastChecked = null,
     string? Version = null, bool CanInstall = false)

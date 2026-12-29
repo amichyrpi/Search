@@ -108,7 +108,8 @@ internal sealed partial class BrowserWindow
             return;
         }
         if (lifting != null || !Prefs.FloatsOnLeave && !Prefs.MeetPiP || Active?.Private == true) return;
-        var leaving = before.Where(id => !now.Contains(id)).Select(id => web.GetValueOrDefault(id)).OfType<TabPage>();
+        var leaving = before.Where(id => id != leavingForSleep && !now.Contains(id))
+            .Select(id => web.GetValueOrDefault(id)).OfType<TabPage>();
         _ = LiftVideo(leaving, FloatReason.LeaveTab);
     }
 

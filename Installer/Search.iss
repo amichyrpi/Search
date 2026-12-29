@@ -29,10 +29,31 @@ Source: "{#Payload}\win-x64\*"; DestDir: "{app}"; Check: not IsArm64; Flags: ign
 Source: "{#Payload}\win-arm64\*"; DestDir: "{app}"; Check: IsArm64; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Search"; Filename: "{app}\Search.exe"
+Name: "{autoprograms}\Search"; Filename: "{app}\Search.exe"; AppUserModelID: "amichyrpi.Search.Windows"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\.search-updates"
 
 [Run]
-Filename: "{app}\Search.exe"; Description: "{cm:LaunchProgram,Search}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Search.exe"; Flags: nowait skipifsilent runasoriginaluser
+
+[Code]
+// An in-app update may be running from a version folder, leaving the
+// original launcher unlocked. Include that process in Setup's close check.
+procedure RegisterExtraCloseApplicationsResources;
+var
+  Root, Exe: String;
+  Entry: TFindRec;
+begin
+  Root := ExpandConstant('{app}\.search-updates\');
+  if FindFirst(Root + '*-beta*', Entry) then
+  try
+    repeat
+      Exe := Root + Entry.Name + '\Search.exe';
+      if ((Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and FileExists(Exe) then
+        RegisterExtraCloseApplicationsResource(False, Exe);
+    until not FindNext(Entry);
+  finally
+    FindClose(Entry);
+  end;
+end;
