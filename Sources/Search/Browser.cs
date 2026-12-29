@@ -202,7 +202,7 @@ internal sealed partial class BrowserWindow : Window
                 return;
             }
             if (args.IsRepeat && KeepFullScreenRepeat(args.Key)) { args.Handled = true; return; }
-            if (args.IsRepeat && IsSwitcherGesture(args.Key == Key.System ? args.SystemKey : args.Key, Keyboard.Modifiers))
+            if (args.IsRepeat && cyclingRecent && IsSwitcherGesture(args.Key == Key.System ? args.SystemKey : args.Key, Keyboard.Modifiers))
             {
                 args.Handled = true;
                 return;
@@ -227,7 +227,7 @@ internal sealed partial class BrowserWindow : Window
                 !Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
                 AcceptSwitcher();
         };
-        System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage += SettingsSwitcherMessage;
+        System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage += SwitcherMessage;
         Closed += OnClosed;
         SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
         SystemParameters.StaticPropertyChanged += OnContrastChanged;
@@ -322,7 +322,7 @@ internal sealed partial class BrowserWindow : Window
         previewWarmup.Stop();
         if (tabHistoryMenu != null) tabHistoryMenu.IsOpen = false;
         pendingWindowTitle?.Stop();
-        System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage -= SettingsSwitcherMessage;
+        System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage -= SwitcherMessage;
         RefreshLoadingLine();
         RemoveCaptivePortalBar();
         CloseWebInspector();

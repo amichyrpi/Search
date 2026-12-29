@@ -53,7 +53,7 @@ internal sealed partial class BrowserWindow
     private readonly Dictionary<Card, double> switcherScreens = [];
     private readonly HashSet<Card> switcherRecording = [];
     private readonly Dictionary<Guid, SwitcherPicture> switcherPreviews = [];
-    private readonly DispatcherTimer revealSwitcher = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    private readonly DispatcherTimer revealSwitcher = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly DispatcherTimer pictureSwitcher = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private Grid? switcherSurface;
     private Size switcherSize;
@@ -97,29 +97,35 @@ internal sealed partial class BrowserWindow
             .Select(window => new Card(window, window.Active!, []));
     }
 
-    // Route Ctrl+Tab before WPF performs tab navigation in a Settings editor.
-    // Rebuilding a Settings row can also detach the focus owner before Ctrl-up.
-    private void SettingsSwitcherMessage(ref System.Windows.Interop.MSG message, ref bool handled)
+    [DllImport("user32.dll", EntryPoint = "IsChild")]
+    private static extern bool IsSwitcherChild(nint parent, nint child);
+
+    // Removing the focused editor or swapping a WebView can interrupt the WPF
+    // key route between Tab and Ctrl-up. Keep both halves on the same window.
+    private void SwitcherMessage(ref System.Windows.Interop.MSG message, ref bool handled)
     {
-        if (handled || !IsActive || closed || (message.message != 0x100 && message.message != 0x101) ||
-            (Address.InternalRoot(Active?.Url) != Address.Settings && spreadSettings == null) ||
-            message.hwnd != new System.Windows.Interop.WindowInteropHelper(this).Handle) return;
-        var key = KeyInterop.KeyFromVirtualKey((int)message.wParam);
-        if (message.message == 0x101)
+        const int keyDown = 0x100, keyUp = 0x101;
+        const int tab = 0x09, control = 0x11, leftControl = 0xA2, rightControl = 0xA3;
+        if (handled || message.message is not (keyDown or keyUp) || closed || !IsActive) return;
+        if (message.message == keyDown ? message.wParam != tab :
+            !cyclingRecent || message.wParam is not (control or leftControl or rightControl)) return;
+        var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (message.hwnd != handle && !IsSwitcherChild(handle, message.hwnd)) return;
+        if (message.message == keyUp)
         {
-            if (cyclingRecent && key is Key.LeftCtrl or Key.RightCtrl &&
-                !Keyboard.Modifiers.HasFlag(Ctrl)) AcceptSwitcher();
+            if (!Keyboard.Modifiers.HasFlag(Ctrl)) AcceptSwitcher();
             return;
         }
-        if (key == Key.Tab)
-            handled = SettingsTabKey(Keyboard.Modifiers, ((long)message.lParam & (1L << 30)) != 0);
+        handled = SwitcherTabKey(Keyboard.Modifiers, ((long)message.lParam & (1L << 30)) != 0);
     }
 
-    internal bool SettingsTabKey(ModifierKeys modifiers, bool repeat)
+    internal bool SwitcherTabKey(ModifierKeys modifiers, bool repeat)
     {
         if (!modifiers.HasFlag(Ctrl) || !IsSwitcherGesture(Key.Tab, modifiers) ||
             (spreadSettings ?? settings)?.KeepsKey(Key.Tab, modifiers) == true) return false;
-        if (repeat) return true;
+        // A prior Tab-up may have gone to the previous focus owner. Only
+        // suppress repeats when there is actually a gesture in progress.
+        if (repeat && cyclingRecent) return true;
         if (spreadSettings != null) CloseSpacesSpread();
         return RunShortcut(Key.Tab, modifiers);
     }

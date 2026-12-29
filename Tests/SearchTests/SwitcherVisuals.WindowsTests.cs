@@ -123,6 +123,25 @@ internal static partial class SmokeTest
             host.RunShortcut(Key.Escape, ModifierKeys.None);
             Check(pair.All(tab => !host.HasSwitcherPicture(tab.Id)), "Closing background pages discards their pictures immediately.");
 
+            for (var n = 0; n < 4; n++)
+            {
+                var previous = host.Active;
+                var direction = n % 2 == 0 ? ctrl : backwards;
+                Check(host.SwitcherTabKey(direction, repeat: n >= 2) && host.PickedCard != null && !host.SwitcherShown,
+                    "A repeat flag left over from the previous editor must not swallow a new Ctrl+Tab.");
+                var target = host.PickedCard;
+                Check(host.SwitcherTabKey(direction, repeat: true) && host.PickedCard == target,
+                    "Holding Tab must not advance twice within one gesture.");
+                await Revealed(host);
+                Check(Part<Grid>(host, "TabSwitcher").IsVisible, "Every held gesture reveals a visible switcher.");
+                host.AcceptSwitcher();
+                await Idle(host, token);
+                Check(host.Active != previous && host.Active == target && !host.SwitcherShown,
+                    "Ctrl release switches once and clears the previous menu.");
+            }
+
+            host.Select(row[0], focus: false);
+            await Idle(host, token);
             prefs.SwitcherKeys = true;
             for (var n = 0; n < 4; n++)
             {

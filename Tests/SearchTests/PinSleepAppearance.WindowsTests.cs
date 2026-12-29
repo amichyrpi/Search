@@ -279,7 +279,7 @@ internal static partial class SmokeTest
                     await Idle(window, token);
                     var tile = window.VisibleTabButton(square)!;
                     Check(AutomationProperties.GetItemStatus(tile) == "Sleeping" &&
-                        VisualChildren(tile).OfType<Border>().Any(icon => icon.Child is TextBlock && icon.Opacity == .45),
+                        VisualChildren(tile).OfType<Border>().Any(icon => icon.Child is TextBlock or Image && icon.Opacity == .45),
                         "The first sleeping pin should dim immediately.");
                 }
                 finally { window.StatusAnnounced -= Status; }
@@ -287,7 +287,32 @@ internal static partial class SmokeTest
             await SleepFirst();
             window.Select(square);
             await Idle(window, token);
+            await first.Execute("thumbnail.muted = false;");
+            await Idle(window, token);
+            Check(!first.Core!.IsDocumentPlayingAudio, "A video-only stream has no sound even at full volume.");
+            await SleepFirst();
+            window.Select(square);
+            await Idle(window, token);
             await first.Execute("thumbnail.pause(); thumbnail.srcObject.getTracks().forEach(t => t.stop()); thumbnail.remove();");
+            await first.Execute("""
+                const guardFrame = document.createElement('iframe');
+                guardFrame.sandbox = 'allow-same-origin';
+                guardFrame.hidden = true;
+                guardFrame.src = 'about:blank';
+                guardFrame.onload = () => window.guardReady = true;
+                document.body.append(guardFrame);
+                """);
+            while (await first.Execute("window.guardReady === true") != "true") await Task.Delay(20, token);
+            await Idle(window, token);
+            Check(await first.CheckSleep() == null, "Automatic sleep still requires every document to answer.");
+            await first.Execute("guardFrame.contentDocument.body.append(guardFrame.contentDocument.createElement('input'));");
+            Check(await first.CheckSleep(manualPin: true) == null, "A nonempty sandbox must still veto manual sleep.");
+            await first.Execute("guardFrame.contentDocument.body.replaceChildren();");
+            await SleepFirst();
+            window.Select(square);
+            await Idle(window, token);
+            await first.Execute("guardFrame.remove();");
+            await Idle(window, token);
             var blank = window.OpenTab(focus: true);
             await Idle(window, token);
             await SleepFirst();
