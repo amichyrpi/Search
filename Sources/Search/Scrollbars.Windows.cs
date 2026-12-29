@@ -93,7 +93,7 @@ internal sealed class WebScrollbars
 
     private Task UpdateDocuments(string script) =>
         Task.WhenAll(frames.ToArray().Select(frame => Execute(frame.ExecuteScriptAsync, script))
-            .Append(Execute(core.ExecuteScriptAsync, script)));
+            .Append(PageScripts.EvaluatePassive(core, script)));
 
     private void FrameCreated(object? sender, CoreWebView2FrameCreatedEventArgs args)
     {

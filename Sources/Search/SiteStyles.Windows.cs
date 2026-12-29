@@ -44,7 +44,7 @@ internal sealed partial class TabPage
             if (disposed) return;
             await Register(core, siteStyleIds, app.Styles.DocumentStart(library), StyleWorld);
             if (live && !disposed && SiteStyles.Host(Source) is { } current && (host == null || current == host))
-                await Execute(app.Styles.Live(current, library));
+                await PageScripts.EvaluatePassive(core, app.Styles.Live(current, library));
         }
         catch (Exception error) when (IsRegistrationError(error))
         {

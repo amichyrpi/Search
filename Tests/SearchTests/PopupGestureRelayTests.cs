@@ -1,3 +1,5 @@
+using Microsoft.Web.WebView2.Core;
+
 namespace Search.Windows;
 
 internal static partial class SmokeTest
@@ -79,9 +81,74 @@ internal static partial class SmokeTest
             Check(background.Source?.AbsolutePath == "/one-click",
                 "The background WebView committed the link while the opener remained in front. Source " + background.Source);
             await WaitFor(background, "/one-click", token);
-            page.Core!.Navigate(origin + "/after-gesture");
-            await WaitFor(page, "/after-gesture", token);
+            // WaitFor polls with ExecuteScriptAsync, which can itself grant transient activation.
+            var core = page.Core!;
+            var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Arrived(object? sender, CoreWebView2NavigationCompletedEventArgs args)
+            {
+                if (core.Source == origin + "/after-gesture") ready.TrySetResult(args.IsSuccess);
+            }
+            core.NavigationCompleted += Arrived;
+            try
+            {
+                core.Navigate(origin + "/after-gesture");
+                Check(await ready.Task.WaitAsync(TimeSpan.FromSeconds(10), token), "The next document loads.");
+            }
+            finally { core.NavigationCompleted -= Arrived; }
             Check(!page.Gesture.Recent(PopupGesture.Now), "Navigation revokes the interaction.");
+            var prefs = app.Prefs;
+            var filters = (prefs.Shield, prefs.UsesCustomFilters, prefs.CustomFilters);
+            var input = (prefs.ScrollbarsFade, prefs.Autocorrect);
+            try
+            {
+                prefs.Shield = prefs.UsesCustomFilters = true;
+                prefs.CustomFilters = "/filtered-click$popup";
+                await app.Filters.Update(prefs, cacheOnly: true).WaitAsync(token);
+                await Idle(window, token);
+                await page.ApplyCustomFilters().WaitAsync(token);
+                Check(await PageScripts.EvaluatePassive(core, "navigator.userActivation.isActive", readValue: true) == "false",
+                    "Loading a page and applying filters must not grant an unprompted page transient activation.");
+                prefs.ScrollbarsFade = true;
+                prefs.Autocorrect = false;
+                await Task.WhenAll(app.ApplyScrollbarPreference(), app.ApplyWebTypingPreference()).WaitAsync(token);
+                await PageScripts.EvaluatePassive(core, """
+                    (() => {
+                      const frame = document.createElement('iframe');
+                      frame.id = 'child';
+                      frame.src = '/gesture-child';
+                      frame.onload = () => frame.dataset.ready = 'true';
+                      document.body.append(frame);
+                    })()
+                    """);
+                for (var n = 0; n < 100 && await PageScripts.EvaluatePassive(core,
+                    "!!document.getElementById('child').dataset.ready", readValue: true) != "true"; n++)
+                    await Task.Delay(25, token);
+                await Idle(window, token);
+                Check(await PageScripts.EvaluatePassive(core, """
+                    (() => {
+                      const child = document.getElementById('child');
+                      return !!child.dataset.ready && !navigator.userActivation.hasBeenActive &&
+                        !child.contentWindow.navigator.userActivation.hasBeenActive &&
+                        child.contentWindow.getComputedStyle(child.contentDocument.documentElement).scrollbarWidth === 'none';
+                    })()
+                    """, readValue: true) == "true", "Frame preferences apply without activating the frame or its parent.");
+                await page.Execute("""
+                    document.body.innerHTML = '<a href="/filtered-click" style="position:fixed;inset:0">Open</a>';
+                    """);
+                foreach (var action in new[] { "mousePressed", "mouseReleased" })
+                    await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                        $$"""{"type":"{{action}}","x":22,"y":22,"button":"left","modifiers":2,"clickCount":1}""").WaitAsync(token);
+                for (var n = 0; n < 80 && first.Popups.Requests.Count == 0; n++) await Task.Delay(25, token);
+                Check(first.Popups.Requests.Count == 1 && window.CurrentTabs.Count() == count + 1 &&
+                    page.Source?.AbsolutePath == "/after-gesture", "Ctrl-click cannot bypass the site's popup filter.");
+            }
+            finally
+            {
+                (prefs.Shield, prefs.UsesCustomFilters, prefs.CustomFilters) = filters;
+                (prefs.ScrollbarsFade, prefs.Autocorrect) = input;
+                await Task.WhenAll(app.ApplyScrollbarPreference(), app.ApplyWebTypingPreference()).WaitAsync(token);
+                await app.Filters.Update(prefs, cacheOnly: true).WaitAsync(token);
+            }
         }
         finally { window.CloseRequested(); }
     }

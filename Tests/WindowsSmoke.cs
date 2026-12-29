@@ -258,7 +258,9 @@ internal static partial class SmokeTest
             try
             {
                 app.Prefs.Welcomed = true;
+                await ExerciseUserScripts(app, baseUrl, timeout.Token);
                 await ExerciseWebsitePopups(app, baseUrl, timeout.Token);
+                await ExercisePopupGestures(app, baseUrl, timeout.Token);
                 var graphics = app.OpenWindow(new WindowSession());
                 var page = graphics.GetPage(graphics.OpenTab(baseUrl + "/graphics"));
                 await WaitFor(page, "/graphics", timeout.Token);
@@ -271,7 +273,7 @@ internal static partial class SmokeTest
                     """).WaitAsync(timeout.Token);
                 var gpu = app.Runtime.GetProcessInfos().Any(info => info.Kind == CoreWebView2ProcessKind.Gpu);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                    $"PASS blocked and explicitly allowed pop-ups. WebView2 GPU process: {gpu}. WebGL renderer: {renderer}.");
+                    $"PASS user script isolation, popup policy and click handling. WebView2 GPU process: {gpu}. WebGL renderer: {renderer}.");
                 graphics.CloseRequested();
             }
             finally { timeout.Cancel(); app.Shutdown(); }
@@ -1721,7 +1723,7 @@ internal static partial class SmokeTest
                     return;
                 }
                 if (addressHistoryAndCard && route == "/typed-failure") return;
-                if (addressHistoryAndCard && route is "/" or "/typed-redirect")
+                if (route == "/side-panel-redirect" || addressHistoryAndCard && route is "/" or "/typed-redirect")
                 {
                     var port = ((IPEndPoint)client.Client.LocalEndPoint!).Port;
                     var redirect = $"HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/typed-final\r\n" +

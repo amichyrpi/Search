@@ -59,11 +59,12 @@ var
   Entry: TFindRec;
 begin
   Root := ExpandConstant('{app}\.search-updates\');
-  if FindFirst(Root + '*-beta*', Entry) then
+  if FindFirst(Root + '*.*.*', Entry) then
   try
     repeat
       Exe := Root + Entry.Name + '\Search.exe';
-      if ((Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and FileExists(Exe) then
+      if (Entry.Name <> '.') and (Entry.Name <> '..') and
+         ((Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and FileExists(Exe) then
         RegisterExtraCloseApplicationsResource(False, Exe);
     until not FindNext(Entry);
   finally

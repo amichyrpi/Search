@@ -7,8 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace Search.Core;
 
-// Only accept releases produced by the Windows workflow. A plain 1.0.30 build
-// predates the first numbered Windows beta. Mac tags use a different channel.
+// Read legacy installation names, but only offer published Windows releases.
 internal static partial class GitHubUpdates
 {
     internal const string Releases = "https://github.com/amichyrpi/Search/releases";
@@ -26,14 +25,15 @@ internal static partial class GitHubUpdates
         MaxAutomaticRedirections = 4
     }) { Timeout = TimeSpan.FromMinutes(2) };
 
-    internal sealed record Release(string Tag, Version Version, int Beta, int Size, string Digest)
+    internal sealed record Release(Version Version, int Size, string Digest)
     {
-        internal string Name => $"{Version} beta{Beta}";
+        internal string Name => Version.ToString();
+        internal string Tag => "v" + Name;
         internal string Url => $"{Releases}/download/{Tag}/{PackageName}";
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private sealed record Entry([property: JsonPropertyName("tag_name")] string? Tag, bool Draft, Asset?[]? Assets);
+    private sealed record Entry([property: JsonPropertyName("tag_name")] string? Tag, bool? Draft, bool? Prerelease, Asset?[]? Assets);
     private sealed record Asset(string? Name, string? State, long Size, string? Digest,
         [property: JsonPropertyName("browser_download_url")] string? Url);
 
@@ -43,10 +43,14 @@ internal static partial class GitHubUpdates
     internal static (Version Version, int Beta)? Parse(string text)
     {
         var match = Number().Match(text);
-        if (!match.Success || !Version.TryParse(match.Groups["version"].Value, out var version)) return null;
+        if (!match.Success || !Version.TryParse(match.Groups["version"].Value, out var version) ||
+            version.ToString() != match.Groups["version"].Value) return null;
         if (!match.Groups["beta"].Success) return (version, 0);
         return int.TryParse(match.Groups["beta"].Value, out var n) ? (version, n) : null;
     }
+
+    internal static bool IsUpgrade(Version release, (Version Version, int Beta) installed) =>
+        release > installed.Version || release == installed.Version && installed.Beta > 0;
 
     internal static async Task<Release?> CheckAsync(string running, CancellationToken token, HttpClient? client = null)
     {
@@ -58,9 +62,9 @@ internal static partial class GitHubUpdates
         Release? newest = null;
         foreach (var entry in entries)
         {
-            if (entry is not { Draft: false, Tag: ['v', ..] } || Parse(entry.Tag[1..]) is not { Beta: > 0 } candidate ||
-                candidate.CompareTo(installed) <= 0 ||
-                newest != null && candidate.CompareTo((newest.Version, newest.Beta)) <= 0) continue;
+            if (entry is not { Draft: false, Prerelease: false, Tag: ['v', ..] } ||
+                Parse(entry.Tag[1..]) is not { Beta: 0 } candidate || !IsUpgrade(candidate.Version, installed) ||
+                newest != null && candidate.Version <= newest.Version) continue;
             var asset = entry.Assets?.FirstOrDefault(a => a?.Name == PackageName);
             // Releases before in-app updates only contain the first-install wizard.
             if (asset == null) continue;
@@ -68,7 +72,7 @@ internal static partial class GitHubUpdates
                 !digest.StartsWith("sha256:", StringComparison.Ordinal) || !digest[7..].All(char.IsAsciiHexDigit) ||
                 asset.Url != $"{Releases}/download/{entry.Tag}/{PackageName}")
                 throw new InvalidDataException("Incomplete Windows release.");
-            newest = new(entry.Tag, candidate.Version, candidate.Beta, (int)asset.Size, digest[7..]);
+            newest = new(candidate.Version, (int)asset.Size, digest[7..]);
         }
         return newest;
     }

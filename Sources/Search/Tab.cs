@@ -335,7 +335,7 @@ internal sealed partial class TabPage : IDisposable
                 // Chromium assembles standalone image documents after document-start scripts.
                 if (args.NavigationId == currentNavigationId && Source is { } source &&
                     ImageBackdrop.NeedsCheck(RemoteMarkdown.ContentType(this, source)))
-                    _ = Execute(ImageBackdrop.DocumentStart);
+                    _ = PageScripts.EvaluatePassive(core, ImageBackdrop.DocumentStart);
                 // Arm the fallback on categories and results too. They can open listings without a new document.
                 if (args.NavigationId == currentNavigationId && OffersStoreInstall &&
                     ExtensionStore.IsStoreSource(Source))
@@ -696,18 +696,21 @@ internal sealed partial class TabPage : IDisposable
             args.Cancel = true;
             return;
         }
+        // Check the original destination before a pin or Peek can move it to a new view.
+        if (ShouldBlockNavigation(url, args))
+        {
+            args.Cancel = true;
+            pinLinkClick = null;
+            pinLinkNavigation = null;
+            downloadNavigation = null;
+            owner.RememberPopup(Tab, url);
+            return;
+        }
         if (RoutePinNavigation(url, args)) return;
         if (pending == null && !args.IsRedirected && !args.IsUserInitiated &&
             args.NavigationKind == CoreWebView2NavigationKind.NewDocument && owner.FollowsPeek(this, url))
         {
             args.Cancel = true;
-            return;
-        }
-        if (ShouldBlockNavigation(url, args))
-        {
-            args.Cancel = true;
-            downloadNavigation = null;
-            owner.RememberPopup(Tab, url);
             return;
         }
         TrackDownloadNavigation(args, url);
@@ -809,10 +812,10 @@ internal sealed partial class TabPage : IDisposable
             if (!string.IsNullOrEmpty(app.Prefs.TranslateAlways)) _ = TryAutomaticTranslation();
             if (CanLearnSiteSearch() && Source is { Scheme: "https" } home)
                 _ = LearnSiteSearch(home, args.NavigationId);
-            if (pendingRestore)
+            if (pendingRestore && Core is { } restoring)
             {
                 pendingRestore = false;
-                await Execute($"window.scrollTo({JsonSerializer.Serialize(Tab.ScrollX)}, {JsonSerializer.Serialize(Tab.ScrollY)})");
+                await PageScripts.EvaluatePassive(restoring, $"window.scrollTo({JsonSerializer.Serialize(Tab.ScrollX)}, {JsonSerializer.Serialize(Tab.ScrollY)})");
             }
         }
         else if (args.NavigationId == currentNavigationId && args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
@@ -892,66 +895,40 @@ internal sealed partial class TabPage : IDisposable
         ReadingProgressChanged?.Invoke();
     }
 
-    private bool ShieldEnabled(Uri page) => !Shield.Paused(app.Prefs.PausedShieldSites, page.IdnHost) &&
-        (owner.Site(this, page)?.BlockAds ?? app.Prefs.Shield);
+    private bool ShieldEnabled(Uri page, bool worker = false) => !Shield.Paused(app.Prefs.PausedShieldSites, page.IdnHost) &&
+        (worker && Tab.Private && !FormRelay.SameOrigin(page, Source) ? app.Prefs.Shield :
+            owner.Site(this, page)?.BlockAds ?? app.Prefs.Shield);
 
     internal async Task ApplyCustomFilters()
     {
-        if (Core is not { IsSuspended: false } || Source is not { Scheme: "http" or "https" } url) return;
+        if (Core is not { IsSuspended: false } core || Source is not { Scheme: "http" or "https" } url) return;
         var rules = app.Prefs.UsesCustomFilters && ShieldEnabled(url) ? app.Filters.Rules : null;
         if (rules == appliedRules && (rules == null || filteredPage == url)) return;
         filteredPage = url;
         appliedRules = rules;
-        await Execute(PageScripts.CustomFilterStyles(url, rules?.Selectors(url) ?? []));
+        await PageScripts.EvaluatePassive(core, PageScripts.CustomFilterStyles(url, rules?.Selectors(url) ?? []));
     }
 
-    private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri, CoreWebView2WebResourceContext context)
+    private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri,
+        CoreWebView2WebResourceContext context, Uri? worker)
     {
         if (Core is not { } core) return;
-        var firstParty = navigationSite ?? Source;
-        if (context == CoreWebView2WebResourceContext.Document)
+        var firstParty = worker ?? navigationSite ?? Source;
+        if (worker == null && context == CoreWebView2WebResourceContext.Document)
         {
             if (privacyNavigation.Redirect(args, uri, core.Environment, app.Prefs, Tab.Private)) return;
             ObserveDownloadRequest(args);
             if (uri == firstParty) return;
         }
-        if (firstParty is not { Scheme: "http" or "https" } || !ShieldEnabled(firstParty)) return;
-        var blocked = WebShield.Blocks(args, context, uri, firstParty);
-        if (!blocked && app.Prefs.UsesCustomFilters)
-        {
-            var resource = context switch
-            {
-                CoreWebView2WebResourceContext.Document => "subdocument",
-                CoreWebView2WebResourceContext.XmlHttpRequest or CoreWebView2WebResourceContext.Fetch => "xhr",
-                CoreWebView2WebResourceContext.Script => "script",
-                CoreWebView2WebResourceContext.Image => "image",
-                CoreWebView2WebResourceContext.Stylesheet => "stylesheet",
-                CoreWebView2WebResourceContext.Media => "media",
-                CoreWebView2WebResourceContext.Font => "font",
-                CoreWebView2WebResourceContext.Ping => "ping",
-                CoreWebView2WebResourceContext.Websocket => "websocket",
-                _ => "other"
-            };
-            var decision = app.Filters.Rules.Evaluate(uri, firstParty, resource);
-            if (decision.Response is { } response)
-            {
-                var bytes = System.Text.Encoding.UTF8.GetBytes(args.Request.Method == "HEAD" ? "" : response.Body);
-                args.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false),
-                    200, "OK", $"Content-Type: {response.Mime}\r\nCache-Control: no-store");
-                return;
-            }
-            blocked = decision.Blocked;
-        }
-        if (blocked)
-            args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Blocked by Search", "Cache-Control: no-store");
+        if (firstParty is { Scheme: "http" or "https" } && ShieldEnabled(firstParty, worker != null))
+            WebShield.Filter(app, core, args, context, uri, firstParty);
     }
 
     private void FollowEmailLink(string raw, bool userInitiated) =>
         _ = owner.Dispatcher.BeginInvoke(() => { if (!disposed) owner.FollowEmailLink(raw, Tab, userInitiated); });
 
     private bool BlocksWebDestination(Uri destination, Uri source, string type) =>
-        ShieldEnabled(source) && (Shield.Blocks(destination, source) ||
-            app.Prefs.UsesCustomFilters && app.Filters.Rules.Evaluate(destination, source, type).Blocked);
+        ShieldEnabled(source) && WebShield.BlocksDestination(app, destination, source, type);
 
     private bool ShouldBlockNavigation(Uri address, CoreWebView2NavigationStartingEventArgs args)
     {
@@ -1066,7 +1043,7 @@ internal sealed partial class TabPage : IDisposable
         }
     }
 
-    private static Uri? PopupSource(CoreWebView2NewWindowRequestedEventArgs args)
+    internal static Uri? PopupSource(CoreWebView2NewWindowRequestedEventArgs args)
     {
         try
         {
@@ -1174,27 +1151,30 @@ internal sealed partial class TabPage : IDisposable
                 // Leave the WebView2 callback before opening a modal confirmation.
                 _ = storeOwner.Dispatcher.BeginInvoke(() => _ = storeOwner.ChangeStoreExtension(this, id, revision, eventKind == "storeRemove"));
             }
+            else if (from != Source) return;
             else if (eventKind == "press" && PopupGestureRelay.Read(value) is { } press)
                 Gesture.Record(PopupGesture.Origin(from), press.Kind, PopupGesture.Now, true,
                     press.Command, press.Shift, press.Mouse, press.Link);
-            else if (eventKind == "peek" && app.Prefs.PeekLinks &&
-                Uri.TryCreate(value, UriKind.Absolute, out var link) && link.Scheme is "http" or "https" && link.UserInfo.Length == 0)
-                owner.PeekLink(this, link);
-            else if (eventKind is "splitLink" or "followLink" && !IsPeek &&
-                     Uri.TryCreate(value, UriKind.Absolute, out var beside) && beside.Scheme is "http" or "https" && beside.UserInfo.Length == 0)
+            else if (eventKind is "peek" or "splitLink" or "followLink" or "controlLink" or "frontLink" or "pinLink" &&
+                     Uri.TryCreate(value, UriKind.Absolute, out var link) && link.Scheme is "http" or "https" && link.UserInfo.Length == 0)
             {
-                if (Gesture.Claim(PopupGesture.Now) is not null) return;
-                owner.FollowAltLink(Tab, beside);
+                if (eventKind == "pinLink")
+                {
+                    if (!IsPeek && Tab.IsPin && Tab == owner.Active && Gesture.Recent(PopupGesture.Now) &&
+                        Gesture.Link?.AbsoluteUri == link.AbsoluteUri)
+                        pinLinkClick = (from, link, PopupGesture.Now);
+                    return;
+                }
+                if ((eventKind == "peek" ? !app.Prefs.PeekLinks : IsPeek) || !Gesture.TakeLink(link, PopupGesture.Now)) return;
+                if (BlocksWebDestination(link, from, "popup"))
+                {
+                    owner.RememberPopup(Tab, link);
+                    return;
+                }
+                if (eventKind == "peek") owner.PeekLink(this, link);
+                else if (eventKind is "splitLink" or "followLink") owner.FollowAltLink(Tab, link);
+                else owner.FollowControlLink(Tab, link, eventKind == "frontLink");
             }
-            else if (eventKind is "controlLink" or "frontLink" && !IsPeek &&
-                     Uri.TryCreate(value, UriKind.Absolute, out var opened) && opened.Scheme is "http" or "https" && opened.UserInfo.Length == 0)
-            {
-                if (Gesture.Claim(PopupGesture.Now) is not null) return;
-                owner.FollowControlLink(Tab, opened, eventKind == "frontLink");
-            }
-            else if (eventKind == "pinLink" && !IsPeek && Tab.IsPin && Tab == owner.Active &&
-                     Uri.TryCreate(value, UriKind.Absolute, out var pinned) && pinned.Scheme is "http" or "https" && pinned.UserInfo.Length == 0)
-                pinLinkClick = (from, pinned, PopupGesture.Now);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or COMException) { }
     }
@@ -1206,7 +1186,7 @@ internal sealed partial class TabPage : IDisposable
     {
         var library = app.Library(Profile);
         var learned = library.LearnedSearches;
-        if (!SiteSearch.CanDiscover(page, learned)) return;
+        if (Core is not { } core || !SiteSearch.CanDiscover(page, learned)) return;
         siteDiscovery?.Cancel();
         using var request = new CancellationTokenSource();
         siteDiscovery = request;
@@ -1214,9 +1194,9 @@ internal sealed partial class TabPage : IDisposable
             navigation == currentNavigationId && learned == library.LearnedSearches;
         try
         {
-            var json = await Execute("""
+            var json = await PageScripts.EvaluatePassive(core, """
                 document.querySelector('link[rel~="search"][type="application/opensearchdescription+xml"][href]')?.href ?? null
-                """);
+                """, readValue: true);
             if (!IsCurrent() || json == null ||
                 !Uri.TryCreate(JsonSerializer.Deserialize<string>(json), UriKind.Absolute, out var link)) return;
             var site = await SiteSearch.Discover(page, link, owner.SearchRequests(RuntimeProfile, IsCurrent), request.Token);

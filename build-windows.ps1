@@ -2,8 +2,6 @@
 param(
     [ValidateSet('win-x64', 'win-arm64')]
     [string] $Runtime,
-    [ValidateRange(0, 2147483647)]
-    [int] $Beta = 0,
     [string] $Stage,
     [string] $DotNet = 'dotnet',
     # Compatibility with existing build commands. All packages use installed runtimes.
@@ -15,15 +13,14 @@ $root = $PSScriptRoot
 $project = Join-Path $root 'Sources/Search/Search.Windows.csproj'
 $build = Join-Path $root 'build/windows'
 $version = (Get-Content -Raw -LiteralPath (Join-Path $root 'VERSION')).Trim()
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid VERSION' }
+if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Invalid VERSION' }
 if ($Stage -and !$Runtime) { throw 'Staging requires a runtime' }
-$release = if ($Beta) { "$version-beta$Beta" } else { $version }
 $payload = Join-Path $build 'installer/current'
 
 # The solution build runs analyzers in CI. Avoid repeating that work in each
 # publish. Still compile Release with warnings as errors and no smoke fixtures.
 $options = @(
-    "-p:Version=$release", '-p:Configuration=Release', '-p:SelfContained=false',
+    "-p:Version=$version", '-p:Configuration=Release', '-p:SelfContained=false',
     '-p:DebugType=portable', "-p:PathMap=$root=/_/src", '-p:RunAnalyzersDuringBuild=false',
     '-p:IncludeSmokeTests=false', '-p:WebView2NeverCopyLoaderDllToOutputDirectory=true',
     '-p:PublishReferencesDocumentationFiles=false'
@@ -39,8 +36,8 @@ if ($Runtime) {
 if ($LASTEXITCODE) { throw "Publish failed ($LASTEXITCODE)" }
 
 $readme = [IO.File]::ReadAllText((Join-Path $root 'README.md'))
-$readme = $readme.Replace('(.github/screenshot-windows.png)', '(https://raw.githubusercontent.com/amichyrpi/Search/next/.github/screenshot-windows.png)')
-$readme = $readme.Replace('(WINDOWS-PARITY.md)', '(https://github.com/amichyrpi/Search/blob/next/WINDOWS-PARITY.md)')
+$readme = $readme.Replace('(.github/screenshot-windows.png)', '(https://raw.githubusercontent.com/amichyrpi/Search/main/.github/screenshot-windows.png)')
+$readme = $readme.Replace('(WINDOWS-PARITY.md)', '(https://github.com/amichyrpi/Search/blob/main/WINDOWS-PARITY.md)')
 
 # Keep this allowlist in sync with DesktopUpdate.Files. Check the manifest
 # and the actual directory before giving either to an archive or installer.
@@ -53,7 +50,7 @@ foreach ($rid in $runtimes) {
     $folder = Join-Path $payload $rid
     $deps = Get-Content -Raw -LiteralPath (Join-Path $folder 'Search.deps.json') | ConvertFrom-Json
     $target = $deps.targets.($deps.runtimeTarget.name)
-    if (!$deps.runtimeTarget.name.EndsWith("/$rid") -or !$target."Search/$release") {
+    if (!$deps.runtimeTarget.name.EndsWith("/$rid") -or !$target."Search/$version") {
         throw "Unexpected publish version or architecture for $rid"
     }
     $assets = foreach ($library in $target.PSObject.Properties.Value) {
@@ -84,4 +81,4 @@ foreach ($rid in $runtimes) {
     }
 }
 
-& (Join-Path $root 'Installer/build.ps1') -Version $version -Beta $Beta -Runtime $Runtime
+& (Join-Path $root 'Installer/build.ps1') -Version $version -Runtime $Runtime

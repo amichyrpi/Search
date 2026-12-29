@@ -55,6 +55,7 @@
     "imrworldwide.com"
   ],
   "youtubeSlots": [
+    "ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer)",
     "ytd-rich-item-renderer:has(ytd-ad-slot-renderer)",
     "ytd-rich-section-renderer:has(> #content > ytd-statement-banner-renderer)",
     "ytd-ad-slot-renderer",
@@ -75,6 +76,14 @@
     "ad-slot-renderer",
     "ytm-promoted-sparkles-web-renderer",
     "ytm-companion-ad-renderer"
+  ],
+  "youtubePaths": [
+    "/api/stats/ads",
+    "/pagead/",
+    "/ptracking",
+    "/get_midroll_info",
+    "/youtubei/v1/player/ad_break",
+    "/pcs/activeview"
   ],
   "slots": [
     ".adsbygoogle",
@@ -101,12 +110,38 @@
     ".gpt-ad",
     ".w_ad"
   ],
-  "reddit": [
-    "shreddit-ad-post",
-    "shreddit-comments-page-ad",
-    "shreddit-sidebar-ad",
-    "shreddit-dynamic-ad-link",
-    "comment-tree-ad",
-    ".promotedlink"
-  ]
+  "siteSlots": {
+    "reddit.com": [
+      "shreddit-ad-post",
+      "shreddit-comments-page-ad",
+      "shreddit-sidebar-ad",
+      "shreddit-dynamic-ad-link",
+      "comment-tree-ad",
+      ".promotedlink"
+    ],
+    "soundcloud.com": [
+      ".bannerAd"
+    ],
+    "as.com": [
+      ".ad"
+    ],
+    "elpais.com": [
+      ".ad"
+    ],
+    "theguardian.com": [
+      ".top-fronts-banner-ad-container"
+    ],
+    "independent.co.uk": [
+      "#billboard-wrapper"
+    ],
+    "the-independent.com": [
+      "#billboard-wrapper"
+    ],
+    "cnn.com": [
+      ".ad-slot-header__wrapper"
+    ],
+    "albumoftheyear.org": [
+      ".headerAd, .homePageAdSquare"
+    ]
+  }
 }

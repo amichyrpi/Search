@@ -24,9 +24,9 @@ public class GitHubUpdatesTests
         }
     }
 
-    private static object Beta(string tag, bool draft = false, string? url = null) => new
+    private static object Entry(string tag, bool draft = false, bool prerelease = false, string? url = null) => new
     {
-        tag_name = tag, draft, prerelease = true,
+        tag_name = tag, draft, prerelease,
         assets = new[] { new {
             name = GitHubUpdates.PackageName, size = Package.Length, state = "uploaded",
             browser_download_url = url ?? $"{GitHubUpdates.Releases}/download/{tag}/{GitHubUpdates.PackageName}",
@@ -35,18 +35,19 @@ public class GitHubUpdatesTests
     };
 
     [Theory]
-    [InlineData("1.0.30", "1.0.30 beta10")]
-    [InlineData("1.0.30 beta9", "1.0.30 beta10")]
-    [InlineData("1.0.30-beta10", null)]
-    [InlineData("1.0.31 beta1", null)]
-    public async Task ComparesNumericBetasAndSkipsDraftsAndOtherChannels(string running, string? expected)
+    [InlineData("1.0.9", "1.0.31")]
+    [InlineData("1.0.31 beta10", "1.0.31")]
+    [InlineData("1.0.31-beta1", "1.0.31")]
+    [InlineData("1.0.31", null)]
+    [InlineData("1.0.32 beta1", null)]
+    public async Task StableReleasesSupersedeSameVersionBetasAndSkipUnpublishedBuilds(string running, string? expected)
     {
         using var client = new HttpClient(new Reply(request =>
         {
             Assert.Equal(Feed, request.RequestUri!.AbsoluteUri);
             return JsonSerializer.SerializeToUtf8Bytes(new[] {
-                Beta("v2.0.0-beta1", draft: true), Beta("v1.0.31"), Beta("v1.0.30-beta10"),
-                Beta("v1.0.30-beta9"), Beta("v1.0.30-beta11-test"), Beta("v1.0.29-beta50")
+                Entry("v2.0.0", draft: true), Entry("v1.0.31"), Entry("v1.0.32", prerelease: true),
+                Entry("v1.0.32-beta10"), Entry("v1.0.033"), Entry("v1.0.30"), Entry("v1.0.32-test")
             });
         }));
         Assert.Equal(expected, (await GitHubUpdates.CheckAsync(running, default, client))?.Name);
@@ -58,7 +59,7 @@ public class GitHubUpdatesTests
         var other = GitHubUpdates.PackageName.Contains("arm64") ? "Search-win-x64.update" : "Search-win-arm64.update";
         var assets = new[] { new { name = "SearchInstall.exe" }, new { name = other } };
         using var client = new HttpClient(new Reply(_ => JsonSerializer.SerializeToUtf8Bytes(new[] {
-            new { tag_name = "v1.0.31-beta10", draft = false, assets }
+            new { tag_name = "v1.0.31", draft = false, prerelease = false, assets }
         })));
         Assert.Null(await GitHubUpdates.CheckAsync("1.0.31 beta1", default, client));
     }
@@ -78,7 +79,7 @@ public class GitHubUpdatesTests
             using var stream = new MemoryStream();
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
             using (var output = zip.CreateEntry(entry).Open()) output.Write(Package);
-            var release = new GitHubUpdates.Release("v1.0.31-beta2", new Version(1, 0, 31), 2, (int)stream.Length, "");
+            var release = new GitHubUpdates.Release(new Version(1, 0, 31), (int)stream.Length, "");
             Assert.Throws<InvalidDataException>(() => DesktopUpdate.Install(root.FullName, release, stream.ToArray(), default));
             Assert.Equal("1.0.31-beta1", File.ReadAllText(pointer));
             Assert.Single(store.GetFileSystemInfos());
@@ -101,6 +102,7 @@ public class GitHubUpdatesTests
                 Assert.Null(DesktopUpdate.NextExecutable(root.FullName, "1.0.31 beta2"));
             }
             Assert.Equal(root.FullName, DesktopUpdate.InstallRoot(Path.Combine(store.FullName, "1.0.31-beta2")));
+            Assert.Equal(root.FullName, DesktopUpdate.InstallRoot(Path.Combine(store.FullName, "1.0.31")));
         }
         finally { root.Delete(recursive: true); }
     }
@@ -111,8 +113,8 @@ public class GitHubUpdatesTests
         byte[] response = Package;
         using var client = new HttpClient(new Reply(request =>
         {
-            if (request.RequestUri!.AbsoluteUri == Feed) return JsonSerializer.SerializeToUtf8Bytes(new[] { Beta("v1.0.31-beta1") });
-            Assert.Equal($"https://github.com/amichyrpi/Search/releases/download/v1.0.31-beta1/{GitHubUpdates.PackageName}", request.RequestUri.AbsoluteUri);
+            if (request.RequestUri!.AbsoluteUri == Feed) return JsonSerializer.SerializeToUtf8Bytes(new[] { Entry("v1.0.31") });
+            Assert.Equal($"https://github.com/amichyrpi/Search/releases/download/v1.0.31/{GitHubUpdates.PackageName}", request.RequestUri.AbsoluteUri);
             return response;
         }));
         var release = Assert.IsType<GitHubUpdates.Release>(await GitHubUpdates.CheckAsync("1.0.30 beta22", default, client));
@@ -129,7 +131,7 @@ public class GitHubUpdatesTests
     [InlineData("https://github.com/amichyrpi/Search/releases/download/v1.0.30-beta1/SearchInstall.exe")]
     public async Task RejectsUnrelatedAssets(string url)
     {
-        using var client = new HttpClient(new Reply(_ => JsonSerializer.SerializeToUtf8Bytes(new[] { Beta("v1.0.30-beta2", url: url) })));
+        using var client = new HttpClient(new Reply(_ => JsonSerializer.SerializeToUtf8Bytes(new[] { Entry("v1.0.30", url: url) })));
         await Assert.ThrowsAsync<InvalidDataException>(() => GitHubUpdates.CheckAsync("1.0.30 beta1", default, client));
     }
 }

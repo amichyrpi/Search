@@ -21,8 +21,7 @@ internal static class DesktopUpdate
         "LICENSE", "README.md"
     ];
 
-    private static bool IsBuild(string name) =>
-        GitHubUpdates.Parse(name) is { Beta: > 0 } number && name == $"{number.Version}-beta{number.Beta}";
+    private static bool IsBuild(string name) => GitHubUpdates.Parse(name) != null;
 
     internal static string InstallRoot(string directory)
     {
@@ -87,8 +86,8 @@ internal static class DesktopUpdate
 
     internal static Activation Install(string root, GitHubUpdates.Release release, byte[] bytes, CancellationToken token)
     {
-        var version = $"{release.Version}-beta{release.Beta}";
-        if (!IsBuild(version) || release.Tag != "v" + version) throw new InvalidDataException("Invalid update version.");
+        var version = release.Name;
+        if (GitHubUpdates.Parse(version) is not { Beta: 0 }) throw new InvalidDataException("Invalid update version.");
         token.ThrowIfCancellationRequested();
         var store = Directory.CreateDirectory(Path.Combine(root, Updates)).FullName;
         RejectLink(store);
@@ -105,7 +104,7 @@ internal static class DesktopUpdate
             using var gate = new FileStream(Path.Combine(store, "lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
             var previous = ReadPointer(pointer);
             if (previous is [var active, _] && GitHubUpdates.Parse(active) is { } installed &&
-                installed.CompareTo((release.Version, release.Beta)) > 0)
+                installed.Version > release.Version)
                 throw new InvalidDataException("A newer build is already installed.");
             // A previous shutdown can interrupt the tiny interval between the two moves.
             if (!Directory.Exists(destination)) Directory.Move(stage, destination);
@@ -212,8 +211,8 @@ internal static class DesktopUpdate
         if (!File.Exists(pointer)) return null;
         RejectLink(store);
         if (ReadPointer(pointer) is not [var version, var fingerprint] ||
-            !IsBuild(version) || GitHubUpdates.Parse(running.Replace(" beta", "-beta", StringComparison.Ordinal)) is not { } current ||
-            GitHubUpdates.Parse(version) is not { } next || next.CompareTo(current) <= 0) return null;
+            GitHubUpdates.Parse(running.Replace(" beta", "-beta", StringComparison.Ordinal)) is not { } current ||
+            GitHubUpdates.Parse(version) is not { Beta: 0 } next || !GitHubUpdates.IsUpgrade(next.Version, current)) return null;
         var folder = Path.Combine(store, version);
         return Fingerprint(folder) == fingerprint ? Path.Combine(folder, "Search.exe") : null;
     }

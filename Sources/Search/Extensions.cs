@@ -250,7 +250,7 @@ internal sealed partial class TabPage
     {
         if (!OffersStoreInstall || disposed || !ExtensionStore.IsStoreSource(Source) || Core is not { } core) return;
         var revision = StoreLocationRevision;
-        if (installBridge) await Execute(ExtensionStore.DocumentStart(channel));
+        if (installBridge) await PageScripts.EvaluatePassive(core, ExtensionStore.DocumentStart(channel));
         if (revision != StoreLocationRevision || ExtensionStore.ListingId(Source, Source) is not { } id) return;
         var request = ++storeStatusRequest;
         try

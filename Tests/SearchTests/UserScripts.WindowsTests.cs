@@ -120,7 +120,11 @@ internal static partial class SmokeTest
             async Task Visit(string path)
             {
                 page.Navigate(new Uri(origin + path));
-                await WaitFor(page, new Uri(origin + path).AbsolutePath, token);
+                // Address.ForCopy preserves the original escapes in WebView2's
+                // Source. Uri.AbsolutePath would turn "%65" into "e" here.
+                using var visit = CancellationTokenSource.CreateLinkedTokenSource(token);
+                visit.CancelAfter(TimeSpan.FromSeconds(15));
+                await WaitFor(page, path, visit.Token);
             }
         }
         finally

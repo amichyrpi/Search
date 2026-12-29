@@ -4,9 +4,11 @@ A small, fast, quiet web browser for Windows. This is the Windows port of [Offic
 
 ![Search for Windows with a left sidebar and the original Office Commun homepage](.github/screenshot-windows.png)
 
-**[Download the Windows beta](https://github.com/amichyrpi/Search/releases)** · [Build for Windows](#building-it) · Windows 10 version 2004 or later and Windows 11 · x64 and ARM64
+**[Download Search for Windows](https://github.com/amichyrpi/Search/releases/latest)** · [Build for Windows](#building-it) · Windows 10 version 2004 or later and Windows 11 · x64 and ARM64
 
-Check **Settings > System > About > System type** in Windows. From the latest Windows prerelease, run `SearchInstall-x64.exe` for an x64-based PC or `SearchInstall-arm64.exe` for an ARM64-based PC. The installer sets up Search for your account.
+Check **Settings > System > About > System type** in Windows. Run `SearchInstall-x64.exe` for an x64-based PC or `SearchInstall-arm64.exe` for an ARM64-based PC. The installer sets up Search for your account.
+
+**Moving from a Windows beta?** Run the stable installer once over your existing installation. Older betas only look for beta updates. After that, Search checks for stable releases automatically.
 
 Search uses the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) and [WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) installed on your PC. If either is missing, install the version for your processor.
 
@@ -34,7 +36,7 @@ Press `Alt+F` for the Search menu or `Ctrl+,` for Settings. The tray menu also o
 - **Reading mode.** `Ctrl+Shift+R` puts the article on its own with controls for type size and appearance. Open a local Markdown file with `Ctrl+O` to read or edit it.
 - **Hide a distraction.** Press `Ctrl+Shift+H` and click a banner to hide it, or drag it to move it. Enable **Resize with Hide Elements** to pull its right or bottom edge. Search remembers changes for the site. Press `Ctrl+Shift+U` to review them.
 - **Style a site.** Open the site menu beside the address and choose **Edit Site Style…**. Preview your CSS as you type. **Done** keeps it and **Clear** removes it.
-- **Built-in blocking.** Shield blocks requests to known trackers and ad networks. It starts on. You can pause it for one site or add your own filters under **Privacy**.
+- **Built-in blocking.** Shield starts on. It blocks known third-party trackers, filters popup destinations and hides ad slots in pages and embedded frames. You can pause it for one site or add your own filters under **Privacy**.
 - **Video that follows you.** `Ctrl+Shift+P` floats a video above other windows. Choose Search’s own resizable player or picture-in-picture under **Browsing**.
 - **Saved sign-ins.** On a regular HTTPS page, choose **Manage saved login for this site…** from the Search menu. Search keeps accounts separate by profile and site origin. Click an empty sign-in field to choose a saved account, or choose **Fill saved login** with the password field focused. On Windows 11 you can require Windows Hello before filling.
 - **Strong passwords.** Enable **Offer to save sign-ins** and **Fill in sign-ins**, then turn on **Suggest strong passwords**. Click an eligible new-password field on an HTTPS page to get a suggestion.
@@ -53,7 +55,7 @@ Press `Alt+F` for the Search menu or `Ctrl+,` for Settings. The tray menu also o
 
 ## Updating Search
 
-Search checks GitHub at startup and hourly. It verifies the update for your processor against GitHub’s SHA-256 digest and installs it while you browse. Search restarts automatically after installation when it can restore your session safely. If you have a download, private tab or unsaved work, finish up and choose **Restart** in **Settings › About › Windows updates**. To update manually, turn off **Install updates automatically** there and choose **Update Search** when a beta is available. If a new build exits with an error before opening its first window during an automatic restart, Search tries the previous installation. You can retry that build manually in **Windows updates**.
+Search checks GitHub for stable releases at startup and hourly. It verifies the update for your processor against GitHub’s SHA-256 digest and installs it while you browse. Search restarts automatically after installation when it can restore your session safely. If you have a download, private tab or unsaved work, finish up and choose **Restart** in **Settings › About › Windows updates**. To update manually, turn off **Install updates automatically** there and choose **Update Search** when a release is available. If a new build exits with an error before opening its first window during an automatic restart, Search tries the previous installation. You can retry that build manually in **Windows updates**.
 
 ## What it doesn't do
 
@@ -152,7 +154,7 @@ For a portable app, extract the whole ZIP and run `Search.exe`. To build just th
 
 All builds use the installed runtimes and include the WebView2 loader and API libraries. Search downloads the matching `.update` file for in-app updates. The separate PDB ZIPs serve the same purpose as macOS dSYMs. They let a debugger map a crash back to source lines. Use the symbols from the exact build and processor that produced the crash.
 
-Run `python Tests/check-installer.py` after a full build to check both architectures and match the symbols to the packaged DLLs. Pushes to `next` and other branches provide downloadable artifacts in GitHub Actions. Successful pushes to `main` also publish numbered beta prereleases. To customize a beta’s release notes, add `Installer/v<version>-betaN.md` with a bold summary and sections for changes. Otherwise the workflow groups commit titles since the previous beta.
+Run `python Tests/check-installer.py` after a full build to check both architectures and match the symbols to the packaged DLLs. Pushes to `next` and other branches provide downloadable artifacts in GitHub Actions. A successful push to `main` publishes `Search <version>` with the tag `v<version>` once per version. Update `VERSION` before the next release. To customize the release notes, add `Installer/v<version>.md` with a bold summary and sections for changes. Otherwise the workflow groups commit titles since the previous stable release.
 
 ### How it's put together
 

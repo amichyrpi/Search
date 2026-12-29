@@ -123,7 +123,20 @@ internal static partial class SmokeTest
             page.Navigate(new Uri(origin + signed));
             await WaitForDocumentCheck(page, "window.privacyRequest?.target === '/privacy-signed?%73ignature=abc&keep=%41'",
                 "Navigation strips the click ID from a signed URL and preserves surviving query bytes.", token);
-            await WorkerSignals(page, "on", documentEnabled: true, profileEnabled: true);
+            var filterState = (prefs.Shield, prefs.UsesCustomFilters, prefs.CustomFilters);
+            try
+            {
+                prefs.Shield = prefs.UsesCustomFilters = true;
+                prefs.CustomFilters = "/privacy-worker-blocked";
+                await app.Filters.Update(prefs, cacheOnly: true).WaitAsync(token);
+                await WorkerSignals(page, "on", documentEnabled: true, profileEnabled: true);
+                Check(!received.Contains("/privacy-worker-blocked"), "Filtered worker requests never reach the server.");
+            }
+            finally
+            {
+                (prefs.Shield, prefs.UsesCustomFilters, prefs.CustomFilters) = filterState;
+                await app.Filters.Update(prefs, cacheOnly: true).WaitAsync(token);
+            }
 
             await SetPrivacySignal(false);
             prefs.StripTracking = prefs.TriesHTTPSFirst = false;
@@ -447,6 +460,8 @@ internal static partial class SmokeTest
                 {
                     var result = results.RootElement.GetProperty(kind);
                     Check(!result.TryGetProperty("error", out _), $"{kind} worker failed ({phase}): {result}.");
+                    Check(result.GetProperty("filtered").GetInt32() == (phase == "on" ? 403 : 200),
+                        $"{kind} worker must follow the current filter setting ({phase}). Got {result}.");
                     Check(result.GetProperty("script").GetString() == (scriptEnabled ? "1" : "") &&
                         result.GetProperty("fetch").GetString() == (fetchEnabled ? "1" : ""),
                         $"{kind} worker script and fetch have the expected Sec-GPC headers ({phase}). Got {result}.");
@@ -779,7 +794,8 @@ internal static partial class SmokeTest
                             async function report(url, port) {
                                 try {
                                     const response = await fetch(url);
-                                    port.postMessage({script: '{{gpc}}', fetch: await response.text(),
+                                    const filtered = (await fetch('/privacy-worker-blocked', {cache:'no-store'})).status;
+                                    port.postMessage({script: '{{gpc}}', fetch: await response.text(), filtered,
                                         firstSignal, liveSignal: readSignal()});
                                 } catch (error) {
                                     port.postMessage({error: String(error)});

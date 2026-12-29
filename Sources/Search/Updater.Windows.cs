@@ -135,7 +135,7 @@ internal sealed partial class App
     private async Task<WindowsUpdateCheck> CheckGitHub(CancellationToken token)
     {
         var release = await GitHubUpdates.CheckAsync(WindowsUpdater.RunningVersion, token);
-        if (release == null) return new(UpdateStage.UpToDate, "No newer Windows beta on GitHub.");
+        if (release == null) return new(UpdateStage.UpToDate, "Search is up to date.");
         var root = DesktopUpdate.InstallRoot(AppContext.BaseDirectory);
         var failed = DesktopUpdate.FailedStartup(root, release.Tag[1..]);
         var message = failed ? $"Search {release.Name} couldn't start. Choose Update Search to retry."
@@ -364,7 +364,7 @@ internal static class WindowsUpdateSources
         uint length = 0;
         const int noPackage = 15700; // APPMODEL_ERROR_NO_PACKAGE
         var status = GetCurrentPackageFullName(ref length, IntPtr.Zero);
-        if (status == noPackage) return new("Windows betas from GitHub.", true, checkGitHub, GitHub: true);
+        if (status == noPackage) return new("Windows releases from GitHub.", true, checkGitHub, GitHub: true);
         if (status != insufficientBuffer) return null;
 
         try

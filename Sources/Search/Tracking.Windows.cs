@@ -39,7 +39,7 @@ internal sealed class PrivacySignal
     private (bool Top, bool Frame)? scriptSignal;
 
     internal void Attach(CoreWebView2 core, Func<bool> enabled,
-        Action<CoreWebView2WebResourceRequestedEventArgs, Uri, CoreWebView2WebResourceContext> onDocumentRequest,
+        Action<CoreWebView2WebResourceRequestedEventArgs, Uri, CoreWebView2WebResourceContext, Uri?> onRequest,
         Action<CoreWebView2WebResourceRequestedEventArgs, string>? onFileRequest = null)
     {
         _ = ObserveWorkerStartup(core, enabled);
@@ -84,6 +84,11 @@ internal sealed class PrivacySignal
             if (args.RequestedSourceKind != CoreWebView2WebResourceRequestSourceKinds.Document)
             {
                 PrivacyNavigation.ApplySignal(headers, enabled());
+                // A worker can outlive its tab and its requests can arrive in
+                // another view. Only apply site rules for an identified source.
+                if (WebShield.RequestSource(headers) is { } worker &&
+                    Uri.TryCreate(address, UriKind.Absolute, out var resource) && resource.Scheme is "http" or "https")
+                    onRequest(args, resource, args.ResourceContext, worker);
                 return;
             }
             if (!Uri.TryCreate(address, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")) return;
@@ -92,7 +97,7 @@ internal sealed class PrivacySignal
                 navigation is { } current && PrivacyNavigation.IsMainDocument(args, url, current.Address)
                 ? current.Enabled : documentSignal ?? enabled();
             PrivacyNavigation.ApplySignal(headers, signal);
-            onDocumentRequest(args, url, context);
+            onRequest(args, url, context, null);
             // WebView2 classifies the shared worker's entry script as a document
             // request of type Other. Ordinary scripts and fetches need no deferral.
             if (context == CoreWebView2WebResourceContext.Other &&

@@ -1,10 +1,29 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
 internal static class PageScripts
 {
+    // ExecuteScriptAsync can give the document transient user activation.
+    // Browser maintenance must never count as a click or permit a popup.
+    internal static async Task<string?> EvaluatePassive(CoreWebView2 core, string expression, bool readValue = false)
+    {
+        try
+        {
+            var reply = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                JsonSerializer.Serialize(new { expression, userGesture = false, silent = true, returnByValue = true }));
+            if (!readValue) return null;
+            using var json = JsonDocument.Parse(reply);
+            return json.RootElement.TryGetProperty("result", out var result) &&
+                result.TryGetProperty("value", out var value) ? value.GetRawText() : null;
+        }
+        catch (Exception error) when (error is InvalidOperationException or COMException or ArgumentException or
+            JsonException or TaskCanceledException) { return null; }
+    }
+
     // Keep this no-op rule first so Reader can recognize the sheet across WebView2 worlds.
     internal const string BrowserSheetSelector = "[data-office-browser-sheet]";
     internal const string BrowserSheetMarker = BrowserSheetSelector + " {}";
@@ -57,6 +76,7 @@ internal static class PageScripts
 
     private static readonly string StartWithScroll = Start.Replace("__SEARCH_BROWSER_SHEET__", BrowserSheetMarker, StringComparison.Ordinal)
         .Replace("__SEARCH_COSMETICS__", BuiltInRules(Shield.Cosmetics), StringComparison.Ordinal)
+        .Replace("__SEARCH_SITE_COSMETICS__", JsonSerializer.Serialize(Shield.SiteCosmetics), StringComparison.Ordinal)
         .Replace("__SEARCH_YOUTUBE_COSMETICS__", BuiltInRules(Shield.YouTubeCosmetics), StringComparison.Ordinal)
         .Replace("__SEARCH_YOUTUBE_SHIELD__", WebShield.YouTubePlayer, StringComparison.Ordinal)
         .Replace("__SEARCH_KEPT_SCROLL__", KeptScroll.Script, StringComparison.Ordinal)
@@ -126,12 +146,11 @@ internal static class PageScripts
         (() => {
           "use strict";
           if (!/^https?:$/.test(location.protocol)) return;
-          const host = location.hostname.toLowerCase();
+          const host = location.hostname.toLowerCase().replace(/\.+$/, '');
           const mainFrame = window === window.top;
           const youtubeHosts = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com',
             'youtube-nocookie.com', 'www.youtube-nocookie.com'];
           const youtube = youtubeHosts.includes(host);
-          if (!mainFrame && !youtube) return;
           const config = __SEARCH_OPTIONS__;
           function shieldEnabled(siteHost) {
             const cleanHost = siteHost.replace(/^\.+|\.+$/g, '');
@@ -144,25 +163,27 @@ internal static class PageScripts
           if (youtube && shield) {
             __SEARCH_YOUTUBE_SHIELD__
           }
-          if (!mainFrame) return;
-          __SEARCH_KEPT_SCROLL__
+          // Embedded ads use the top site's Shield setting and the frame's own
+          // selectors. Scroll restoration and the host bridge stay top-level.
+          if (!mainFrame && !shield) return;
           const sheet = new CSSStyleSheet();
-          let css = '__SEARCH_BROWSER_SHEET__';
+          let css = mainFrame ? '__SEARCH_BROWSER_SHEET__' : '';
           if (shield) {
             css += __SEARCH_COSMETICS__;
             const hide = selector => { css += selector + '{display:none!important}'; };
             const matches = domain => host === domain || host.endsWith('.' + domain);
-            if (matches('reddit.com')) hide('shreddit-ad-post, shreddit-comments-page-ad, shreddit-sidebar-ad, shreddit-dynamic-ad-link, comment-tree-ad, .promotedlink');
-            if (matches('as.com') || matches('elpais.com')) hide('.ad');
-            if (matches('theguardian.com')) hide('.top-fronts-banner-ad-container');
-            if (matches('independent.co.uk') || matches('the-independent.com')) hide('#billboard-wrapper');
-            if (matches('cnn.com')) hide('.ad-slot-header__wrapper');
-            if (matches('albumoftheyear.org')) hide('.headerAd, .homePageAdSquare');
-            if (matches('soundcloud.com')) hide('.bannerAd');
+            const sites = __SEARCH_SITE_COSMETICS__;
+            for (const domain in sites) {
+              if (matches(domain)) sites[domain].forEach(hide);
+            }
             if (matches('youtube.com')) css += __SEARCH_YOUTUBE_COSMETICS__;
           }
           sheet.replaceSync(css);
           document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+          if (!mainFrame) return;
+          __SEARCH_KEPT_SCROLL__
+          // Website panels use the same stylesheet with host messaging disabled.
+          if (!config.channel) return;
           const send = chrome.webview.postMessage.bind(chrome.webview);
           __SEARCH_READING_PROGRESS__
           const postGesture = value => send({channel: config.channel, kind: 'press', value});
@@ -174,7 +195,8 @@ internal static class PageScripts
             if (!event.isTrusted || event.defaultPrevented || event.button !== 0 || config.peekWindow ||
                 event.metaKey || !(event.ctrlKey || event.altKey && !event.shiftKey)) return;
             const link = event.composedPath().find(part => part instanceof HTMLAnchorElement);
-            if (!link || link.hasAttribute('download') || !/^https?:/.test(link.href) || link.username || link.password) return;
+            // Longer targets exceed the gesture relay's bound. Leave them to native navigation.
+            if (!link || link.href.length > 2000 || link.hasAttribute('download') || !/^https?:/.test(link.href) || link.username || link.password) return;
             event.preventDefault();
             const kind = event.ctrlKey ? (event.shiftKey ? 'frontLink' : 'controlLink') : config.split ? 'splitLink' : 'followLink';
             send({ channel: config.channel, kind, value: link.href });
@@ -224,7 +246,7 @@ internal static class PageScripts
                 !event[config.modifier] || event.metaKey || event.ctrlKey && config.modifier !== 'ctrlKey' ||
                 config.split && event.altKey && !event.shiftKey && !event.ctrlKey) return;
             const link = event.composedPath().find(part => part instanceof HTMLAnchorElement);
-            if (!link || link.hasAttribute('download') || !/^https?:/.test(link.href) || link.username || link.password) return;
+            if (!link || link.href.length > 2000 || link.hasAttribute('download') || !/^https?:/.test(link.href) || link.username || link.password) return;
             event.preventDefault();
             event.stopImmediatePropagation();
             send({ channel: config.channel, kind: 'peek', value: link.href });

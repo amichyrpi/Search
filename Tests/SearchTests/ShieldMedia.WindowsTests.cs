@@ -101,6 +101,10 @@ internal static partial class SmokeTest
                 """JSON.stringify(framesSeen['publisher.test?cors']) === '[true,false]' && """ +
                 """JSON.stringify(framesSeen['publisher.test']) === '[true,false]'""",
                 "Only a YouTube frame with a referrer or CORS origin receives the status script.");
+            await Expect(publisher.Core!, """
+                JSON.stringify(boxesSeen['soundcloud.com']) === '[true,true,false]' &&
+                JSON.stringify(boxesSeen['publisher.test']) === '[true,false,false]'
+                """, "Embedded ads honor generic selectors and each frame's own site rules without hiding normal content.");
             Check(fixture.StatusOrigins.Contains("https://www.youtube-nocookie.com") &&
                 fixture.StatusOrigins.Contains("https://publisher.test"),
                 "The two anonymous CORS scripts send frame origins without a referrer.");
@@ -140,8 +144,10 @@ internal static partial class SmokeTest
             app.Prefs.PausedShieldSites.Add("publisher.test");
             publisher.Reload();
             await WaitForDocumentCheck(publisher,
-                """JSON.stringify(framesSeen['www.youtube-nocookie.com']) === '[true,true]'""",
-                "A paused publisher also turns off player stripping in its YouTube embed.", token);
+                """
+                JSON.stringify(framesSeen['www.youtube-nocookie.com']) === '[true,true]' &&
+                JSON.stringify(boxesSeen['soundcloud.com']) === '[false,false,false]'
+                """, "Pausing a publisher also pauses player filtering and cosmetic rules in its embeds.", token);
             app.Prefs.PausedShieldSites.Clear();
             app.Prefs.Shield = false;
             page.Reload();
@@ -264,17 +270,26 @@ internal static partial class SmokeTest
                             <script>
                             var ytInitialPlayerResponse = {playabilityStatus:{status:'OK'}, adSlots:[{}]};
                             var initialAds = Object.hasOwn(ytInitialPlayerResponse, 'adSlots');
-                            var framesSeen = {};
-                            addEventListener('message', event => { framesSeen[event.data.host] = event.data.result; });
+                            var framesSeen = {}, boxesSeen = {};
+                            addEventListener('message', event => {
+                                framesSeen[event.data.host] = event.data.result;
+                                boxesSeen[event.data.host] = event.data.hidden;
+                            });
                             </script>
                             <script src="https://static.doubleclick.net/instream/ad_status.js"{{referrerPolicy}}></script>
                             <script>
                             var adStatus = window.google_ad_status === 1;
-                            if (parent !== window) parent.postMessage({host:location.hostname + location.search, result:[initialAds, adStatus]}, '*');
                             </script>
                             <ytd-rich-item-renderer id="sponsored"><div id="content"><ytd-ad-slot-renderer>Ad</ytd-ad-slot-renderer></div></ytd-rich-item-renderer>
                             <ytd-rich-item-renderer id="regular">Ordinary video</ytd-rich-item-renderer>
                             <div class="bannerAd">Banner</div>
+                            <div class="ad-slot">Ad</div><div class="ad-slot-title">Title</div>
+                            <script>
+                            if (parent !== window) parent.postMessage({
+                                host:location.hostname + location.search, result:[initialAds, adStatus],
+                                hidden:['.ad-slot', '.bannerAd', '.ad-slot-title'].map(s => getComputedStyle(document.querySelector(s)).display === 'none')
+                            }, '*');
+                            </script>
                             """;
                     if (url.AbsolutePath == "/shield-publisher")
                         body += """
@@ -283,6 +298,7 @@ internal static partial class SmokeTest
                             <iframe src="https://www.youtube-nocookie.com/shield-frame?cors"></iframe>
                             <iframe src="https://publisher.test/shield-frame?cors"></iframe>
                             <iframe src="https://publisher.test/shield-frame"></iframe>
+                            <iframe src="https://soundcloud.com/shield-frame"></iframe>
                             """;
                     break;
                 case "/instream/ad_status.js":

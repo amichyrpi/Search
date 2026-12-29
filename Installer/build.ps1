@@ -1,7 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string] $Version,
-    [Parameter(Mandatory)][int] $Beta,
+    [Parameter(Mandatory)][ValidatePattern('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z')][string] $Version,
     [ValidateSet('win-x64', 'win-arm64', '')][string] $Runtime
 )
 
@@ -9,8 +8,6 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root 'build/windows'
 $payload = Join-Path $build 'installer/current'
-$release = if ($Beta) { "$Version-beta$Beta" } else { $Version }
-$label = if ($Beta) { "$Version beta$Beta" } else { $Version }
 $runtimes = if ($Runtime) { $Runtime } else { 'win-x64', 'win-arm64' }
 
 function Get-SetupCompiler {
@@ -33,7 +30,7 @@ function Get-SetupCompiler {
 $outputs = @()
 $inputs = @($PSCommandPath, "$root/build-windows.ps1", "$PSScriptRoot/Search.iss", "$root/Icon/Search.ico")
 foreach ($rid in $runtimes) {
-    $outputs += "Search-$release-$rid.zip", "Search-$release-$rid-PDB.zip"
+    $outputs += "Search-$Version-$rid.zip", "Search-$Version-$rid-PDB.zip"
     $inputs += (Get-ChildItem -LiteralPath "$payload/$rid" -File | Sort-Object Name).FullName
     $inputs += "$build/symbols/$rid/Search.pdb", "$build/symbols/$rid/Search.Core.pdb"
 }
@@ -51,7 +48,7 @@ if ((Test-Path -LiteralPath $stamp) -and !($paths | Where-Object { !(Test-Path -
     $inputHashes = (Get-FileHash -LiteralPath $inputs).Hash -join ''
     $fingerprint = $inputHashes + ((Get-FileHash -LiteralPath $paths).Hash -join '')
     if ([IO.File]::ReadAllText($stamp) -eq $fingerprint) {
-        Write-Host "Search $release packages are up to date."
+        Write-Host "Search $Version packages are up to date."
         return $paths
     }
 }
@@ -68,7 +65,7 @@ try {
         $compiler = Get-SetupCompiler
         foreach ($arch in 'x64', 'arm64') {
             $arguments = @('/Q', "/O$pending", "/DPayload=$payload", "/DProductVersion=$Version",
-                           "/DDisplayVersion=$label", "/DTargetArch=$arch", "$PSScriptRoot\Search.iss")
+                           "/DDisplayVersion=$Version", "/DTargetArch=$arch", "$PSScriptRoot\Search.iss")
             $quoted = $arguments | ForEach-Object { '"' + $_ + '"' }
             $jobs[$arch] = Start-Process -FilePath $compiler -ArgumentList $quoted -PassThru -WindowStyle Hidden -RedirectStandardError "$pending/$arch.log"
         }
@@ -77,14 +74,14 @@ try {
     # Compress both app directories concurrently, including in PowerShell 5.1.
     # Use absolute paths because worker runspaces have their own location.
     foreach ($rid in $runtimes) {
-        $zip = Join-Path $pending "Search-$release-$rid.zip"
+        $zip = Join-Path $pending "Search-$Version-$rid.zip"
         $worker = [PowerShell]::Create()
         [void]$worker.AddScript({
             param($folder, $destination)
             [IO.Compression.ZipFile]::CreateFromDirectory($folder, $destination)
         }).AddArgument("$payload/$rid").AddArgument($zip)
         $archives += @{ Worker = $worker; Task = $worker.BeginInvoke(); Path = $zip; Runtime = $rid }
-        $symbols = [IO.Compression.ZipFile]::Open("$pending/Search-$release-$rid-PDB.zip", 'Create')
+        $symbols = [IO.Compression.ZipFile]::Open("$pending/Search-$Version-$rid-PDB.zip", 'Create')
         try {
             foreach ($name in 'Search.pdb', 'Search.Core.pdb') {
                 [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($symbols, "$build/symbols/$rid/$name", $name)

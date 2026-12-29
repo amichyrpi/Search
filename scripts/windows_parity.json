@@ -506,7 +506,7 @@
     ],
     "Sources/Search/Privacy.swift": [
       "Partial",
-      "Tracking.Windows.cs, CaptivePortal.Windows.cs and ConsumerPrivacy.WindowsTests.cs cover Windows click-ID rules and GPC. The GPC tests verify shared worker startup with the signal available on the first script. The real captive-network detection and recovery flow still needs verification."
+      "Tracking.Windows.cs, CaptivePortal.Windows.cs and ConsumerPrivacy.WindowsTests.cs cover Windows click-ID rules and GPC. A shared worker can read the signal before installation. The real captive-network detection and recovery flow still needs verification."
     ],
     "Sources/Search/Find.swift": [
       "Verified",
@@ -518,7 +518,7 @@
     ],
     "Sources/Search/Shield.swift": [
       "Partial",
-      "ShieldMediaTests.cs, ShieldMedia.WindowsTests.cs and FilterListHttpsTests.cs cover built-in media rules, live panel settings and HTTPS subscriptions. Full WebKit rule matching remains unverified."
+      "windows_tables.py checks the blocker lists against the pinned Swift release. ShieldMedia.WindowsTests.cs checks generic and site-specific hiding inside frames, pause behavior and media filtering. ConsumerPrivacy.WindowsTests.cs checks worker requests with an identified source. Full WebKit rule matching remains unverified."
     ],
     "Sources/Search/ShieldSettings.swift": [
       "Partial",
@@ -1174,7 +1174,7 @@
     ],
     "Tests/SearchTests/PopupGestureRelayTests.swift": [
       "Partial",
-      "PopupGestureRelayTests.cs checks two WebView2 views, synthetic and trusted input, duplicate suppression and a live background page. Extension, little-window and peek routing cases remain."
+      "PopupGestureRelayTests.cs checks two WebView2 views, synthetic and trusted input, duplicate suppression, a live background page and Ctrl-click popup filtering. Extension, little-window and peek routing cases remain."
     ],
     "Tests/SearchTests/PointerLockTests.swift": [
       "Verified",
@@ -1998,7 +1998,7 @@
     ],
     "Sources/Search/Updater.swift": [
       "Partial",
-      "GitHubUpdates.cs checks Windows beta releases and verifies installer hashes. Packaged apps retain their Windows providers. The Windows updater found and verified the published beta1 asset from GitHub. Launching setup as an upgrade still needs a desktop check."
+      "GitHubUpdates.cs selects published stable releases and verifies architecture, asset URL, size and digest. Packaged apps retain their Windows providers. Desktop tests stage an x64 update and exercise rollback. An upgrade from a published stable release remains unverified."
     ],
     "Sources/Search/Bench.swift": [
       "Partial",
@@ -4783,8 +4783,8 @@
       "ConsumerPrivacy.WindowsTests.cs checks the live Privacy toggle and cleanup of typed, deferred and site-opened links, including website panels. ClickIDsTests.cs checks all 27 names in the Windows rule set, case-sensitive exceptions, encoding, signed links and migration from StripTracking."
     ],
     "privacy.gpc": [
-      "Verified",
-      "ConsumerPrivacy.WindowsTests.cs changes the visible Privacy switch and checks requests, scripts, existing loads, redirects, frames, website panels, private tabs and downloads. Five consecutive isolated Windows runs passed after allowing shared workers time to receive the signal before releasing their script. Checks include first and live navigator values and headers for dedicated, classic shared, module shared and service workers with GPC on and off."
+      "Partial",
+      "ConsumerPrivacy.WindowsTests.cs checks the Privacy switch, existing loads, redirects, frames, panels, private tabs, downloads and workers. On WebView2 159 the Sec-GPC headers and subsequent navigator reads matched in five consecutive runs. The first shared worker read intermittently returned an absent property before the preference was installed."
     ],
     "privacy.forget": [
       "Verified",
@@ -5718,7 +5718,7 @@
     ],
     "Signed Windows update distribution": [
       "Partial",
-      "GitHubUpdatesTests.cs checks beta selection, architecture, asset URL, size and SHA-256. DESKTOP_UPDATE used a staged x64 publish in a disposable directory. An interrupted pointer replacement preserved the original launch choice, retry activated the payload, and a changed file prevented activation. Updater.WindowsTests.cs checks a real early child exit, rollback to a validated previous version or original launcher, stale monitor protection and manual retry. A signed production upgrade remains unverified."
+      "GitHubUpdatesTests.cs checks stable release selection, legacy beta ordering, architecture, asset URL, size and SHA-256. DESKTOP_UPDATE used a staged x64 publish in a disposable directory. An interrupted pointer replacement preserved the original launch choice, retry activated the payload, and a changed file prevented activation. Updater.WindowsTests.cs checks a real early child exit, rollback to a validated previous version or original launcher, stale monitor protection and manual retry. A signed production upgrade remains unverified."
     ],
     "Clipboard, sharing and quick-window workflows": [
       "Partial",
