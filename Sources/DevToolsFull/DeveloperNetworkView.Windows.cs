@@ -62,7 +62,15 @@ internal sealed partial class InspectorView
         if (recordNetwork == enabled) return;
         recordNetwork = enabled;
         ScheduleNetworkFrames();
-        networkRecord.Content = recordNetwork ? "●" : "○";
+        PaintNetworkRecording();
+    }
+
+    private void PaintNetworkRecording()
+    {
+        var indicator = (System.Windows.Shapes.Ellipse)networkRecord.Content;
+        Design.Use(indicator, System.Windows.Shapes.Shape.StrokeProperty, recordNetwork ? "InspectorRecording" : "Ink");
+        if (recordNetwork) Design.Use(indicator, System.Windows.Shapes.Shape.FillProperty, "InspectorRecording");
+        else indicator.Fill = Brushes.Transparent;
         var title = recordNetwork ? "Stop recording network log" : "Record network log";
         networkRecord.ToolTip = title;
         AutomationProperties.SetName(networkRecord, title);
@@ -135,9 +143,14 @@ internal sealed partial class InspectorView
     {
         SetEntry(networkQuery, "WebInspectorNetworkFilter", "Filter network requests");
         networkQuery.ToolTip = "Filter by URL, /regex/, method:GET, status-code:200, has-overrides:yes or has-response-header:content-type";
-        var actions = new DockPanel { Margin = new Thickness(5, 3, 5, 3) };
+        var toolbar = new DockPanel { Margin = new Thickness(5, 3, 5, 3) };
+        var actions = new WrapPanel();
+        toolbar.Children.Add(actions);
+        toolbar.SizeChanged += (_, e) => DockPanel.SetDock(actions, e.NewSize.Width < 430 ? Dock.Top : Dock.Left);
         var clearRequests = Design.Button("Clear", "Clear network requests", ClearNetwork);
-        networkRecord = Design.Button("●", "Stop recording network log", ToggleNetworkRecording);
+        networkRecord = Design.Button(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, StrokeThickness = 1.5 },
+            "Stop recording network log", ToggleNetworkRecording);
+        PaintNetworkRecording();
         AutomationProperties.SetAutomationId(networkRecord, "WebInspectorNetworkRecord");
         actions.Children.Add(networkRecord);
         var invert = Design.Tick("Invert", false);
@@ -145,15 +158,15 @@ internal sealed partial class InspectorView
         DockPanel.SetDock(invert, Dock.Right);
         actions.Children.Add(clearRequests);
         actions.Children.Add(harButton = Design.Button("HAR", "Import or export network recording", OpenHarMenu));
-        actions.Children.Add(invert);
+        toolbar.Children.Add(invert);
         networkQuery.TextChanged += (_, _) => { Filter(); UpdateNetworkSuggestions(); };
         networkQuery.GotKeyboardFocus += (_, _) => UpdateNetworkSuggestions();
         networkQuery.LostKeyboardFocus += (_, _) => UpdateNetworkSuggestions();
         networkQuery.PreviewKeyDown += (_, e) => { if (NetworkSuggestionKey(e.Key, Keyboard.Modifiers)) e.Handled = true; };
         invert.Checked += (_, _) => Filter();
         invert.Unchecked += (_, _) => Filter();
-        DockPanel.SetDock(actions, Dock.Top);
-        networkPane.Children.Add(actions);
+        DockPanel.SetDock(toolbar, Dock.Top);
+        networkPane.Children.Add(toolbar);
         StyleList(networkSuggestions, "NetworkFilterSuggestions", "Network filter suggestions");
         networkSuggestions.PreviewMouseLeftButtonDown += (_, e) =>
         {
@@ -170,7 +183,7 @@ internal sealed partial class InspectorView
         DockPanel.SetDock(editor, Dock.Top);
         networkPane.Children.Add(editor);
         BuildNetworkScreenshots(actions);
-        actions.Children.Add(networkQuery);
+        toolbar.Children.Add(networkQuery);
         DockPanel.SetDock(networkOverview, Dock.Top);
         networkPane.Children.Add(networkOverview);
         networkOverview.Changed += RenderNetwork;
@@ -304,7 +317,7 @@ internal sealed partial class InspectorView
         networkList.SelectionChanged += NetworkSelectionChanged;
         networkList.SelectionMode = SelectionMode.Single;
         networkList.PreviewKeyDown += MoveNetworkSelection;
-        var rowStyle = new Style(typeof(ListViewItem));
+        var rowStyle = new Style(typeof(ListViewItem), TryFindResource(typeof(ListViewItem)) as Style);
         var headerOptions = new MenuItem { Header = "Header Options" };
         var rowMenu = new ContextMenu { Items = { headerOptions } };
         rowMenu.Opened += (_, _) => PopulateColumns(headerOptions);

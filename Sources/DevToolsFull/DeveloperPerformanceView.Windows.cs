@@ -121,7 +121,7 @@ internal sealed partial class InspectorView
         showPerformanceFind = Command("Find", "Find", "Find in timeline", () => FindPerformance(InspectorFind.Field), find);
         AutomationProperties.SetAutomationId(performanceFindBar, "WebInspectorPerformanceFindBar");
         AutomationProperties.SetName(performanceFindBar, "Timeline search");
-        SetEntry(performanceQuery, "WebInspectorPerformanceQuery", "Find in timeline");
+        SetEntry(performanceQuery, "WebInspectorPerformanceQuery", "Find in timeline", hasPlaceholder: true);
         var field = new Grid { Margin = new Thickness(6, 0, 0, 0) };
         field.Children.Add(performanceQuery);
         field.Children.Add(Design.Placeholder(performanceQuery, "Find in timeline"));
@@ -288,6 +288,7 @@ internal sealed partial class InspectorView
         recordPerformance.ToolTip = title + " (" + Shortcut(DeveloperShortcutAction.RecordPerformance) + ")";
         recordPerformance.IsEnabled = !performanceBusy;
         performanceRecordings.IsEnabled = clearPerformance.IsEnabled = idle && performanceHistory.Entries.Count > 0;
+        performanceRecordings.Visibility = performanceHistory.Entries.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         reloadPerformance.IsEnabled = loadPerformance.IsEnabled = performanceMemory.IsEnabled = noSamples.IsEnabled = idle;
         performanceScreenshots.IsEnabled = idle;
         savePerformance.IsEnabled = idle && performanceProfile != null;

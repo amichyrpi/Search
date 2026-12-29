@@ -23,18 +23,10 @@ internal sealed partial class InspectorView
     private readonly TextBox sourceQuery = new();
     private readonly DockPanel sourceSearchBar = new();
     private readonly Grid sourceNavigator = new();
-    private GridLength? navigatorWidth;
 
     private void ToggleSourceNavigator()
     {
-        var split = (Grid)sourceNavigator.Parent;
-        var column = split.ColumnDefinitions[0];
-        var hide = navigatorWidth == null;
-        var next = navigatorWidth ?? new GridLength(0);
-        navigatorWidth = hide ? column.Width : null;
-        column.MinWidth = hide ? 0 : 72;
-        column.Width = next;
-        split.ColumnDefinitions[1].Width = new GridLength(hide ? 0 : 4);
+        var hide = sourceNavigator.Visibility == Visibility.Visible;
         sourceNavigator.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
         if (hide) sourceText.Focus();
     }
@@ -157,6 +149,9 @@ internal sealed partial class InspectorView
         };
         AutomationProperties.SetAutomationId(sourceSearchStatus, "WebInspectorSourcesSearchStatus");
         var actions = sourceSearchBar;
+        var options = new WrapPanel();
+        actions.Children.Add(options);
+        actions.SizeChanged += (_, e) => DockPanel.SetDock(options, e.NewSize.Width < 390 ? Dock.Bottom : Dock.Right);
         var refreshFiles = Design.Button(Design.Icon("\uE72C"), "Refresh page resources", () => _ = RefreshSources());
         var previous = Design.Button(Design.Icon("\uE70E"), "Previous match", () => FindSource(InspectorFind.Previous));
         var next = Design.Button(Design.Icon("\uE70D"), "Next match", () => FindSource(InspectorFind.Next));
@@ -173,12 +168,11 @@ internal sealed partial class InspectorView
             option.Unchecked += (_, _) => ResetSourceSearch();
             AutomationProperties.SetAutomationId(option, "WebInspectorSources" + id);
             AutomationProperties.SetName(option, title);
-            DockPanel.SetDock(option, Dock.Right);
-            actions.Children.Add(option);
+            options.Children.Add(option);
         }
-        Option(sourceSearchAll, "SearchAll", "All files");
-        Option(sourceRegex, "Regex", "Use regular expression");
         Option(sourceMatchCase, "MatchCase", "Match case");
+        Option(sourceRegex, "Regex", "Use regular expression");
+        Option(sourceSearchAll, "SearchAll", "All files");
         actions.Children.Add(sourceQuery);
         DockPanel.SetDock(actions, Dock.Top);
         sourcesPane.Children.Add(actions);
@@ -262,16 +256,8 @@ internal sealed partial class InspectorView
         sourceStatus.TextWrapping = TextWrapping.Wrap;
 
         var split = new Grid();
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 72 });
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star), MinWidth = 105 });
-        var splitter = new GridSplitter { HorizontalAlignment = HorizontalAlignment.Stretch, ResizeDirection = GridResizeDirection.Columns };
-        Design.Use(splitter, Control.BackgroundProperty, "Hairline");
-        Grid.SetColumn(splitter, 1);
-        Grid.SetColumn(viewer, 2);
-        split.Children.Add(navigator);
-        split.Children.Add(splitter);
-        split.Children.Add(viewer);
+        split.ColumnDefinitions.Add(new ColumnDefinition());
+        split.Children.Add(InspectorSplit(InspectorTool.Sources, navigator, viewer));
         BuildWatchPane(split);
         sourcesPane.Children.Add(WithSnippets(split));
         sourcesPane.IsVisibleChanged += (_, _) => ScheduleSourceRefresh();

@@ -150,7 +150,7 @@ internal sealed partial class InspectorView
 
     private static DockPanel PreferenceRow(string label, FrameworkElement control)
     {
-        var row = new DockPanel();
+        var row = new DockPanel { Margin = new Thickness(0, 2, 0, 3) };
         DockPanel.SetDock(control, Dock.Right);
         row.Children.Add(control);
         var title = Design.Text(label);

@@ -159,7 +159,7 @@ internal sealed partial class InspectorView
         Design.Use(card, Border.BorderBrushProperty, "Hairline");
         backdrop.Children.Add(card);
         layer.Children.Add(backdrop);
-        SetEntry(quickInput, "WebInspectorQuickInput", "Open file, > command, ! snippet, : line, @ symbol or ? help");
+        SetEntry(quickInput, "WebInspectorQuickInput", "Open file, > command, ! snippet, : line, @ symbol or ? help", hasPlaceholder: true);
         var inputRow = new Grid();
         inputRow.Children.Add(quickInput);
         inputRow.Children.Add(Design.Placeholder(quickInput, "Search files or type ? for help"));

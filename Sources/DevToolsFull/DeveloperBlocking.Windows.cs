@@ -21,7 +21,7 @@ internal sealed partial class InspectorView
         root.Children.Add(new DockPanel { Children = { clear, enabled } });
 
         var draft = new TextBox { MaxLength = 4096, IsUndoEnabled = false };
-        SetEntry(draft, "WebInspectorBlockingPattern", "URL pattern to block");
+        SetEntry(draft, "WebInspectorBlockingPattern", "URL pattern to block", hasPlaceholder: true);
         var field = new Grid { Children = { draft, Design.Placeholder(draft, "URL pattern, e.g. */images/*.png") } };
         var add = Design.Button("Add", "Add blocking pattern", () => { });
         AutomationProperties.SetAutomationId(add, "WebInspectorBlockingAdd");

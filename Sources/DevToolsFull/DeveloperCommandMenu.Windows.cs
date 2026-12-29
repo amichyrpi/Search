@@ -52,10 +52,10 @@ internal sealed partial class InspectorView
         shell.Children.Add(body);
         shell.Children.Add(drawerGrip);
         shell.Children.Add(drawer);
-        var strip = new DockPanel();
+        var strip = new DockPanel { Margin = new Thickness(8, 3, 8, 3) };
         DockPanel.SetDock(strip, Dock.Top);
         Design.Use(strip, Panel.BackgroundProperty, "Frame");
-        var close = Design.Button(Design.Icon("\uE711"), "Close drawer (Esc)", () => ShowDrawer(null));
+        var close = ToolIcon("M3,3 L13,13 M13,3 L3,13", "Close drawer (Esc)", () => ShowDrawer(null));
         DockPanel.SetDock(close, Dock.Right);
         clearDrawer.Click += (_, _) => messages.Clear();
         SetEntry(drawerFilter, "WebInspectorDrawerFilter", "Filter console messages");
@@ -64,6 +64,7 @@ internal sealed partial class InspectorView
         var choices = new StackPanel { Orientation = Orientation.Horizontal };
         void AddDrawerTab(DrawerTab key, Button button)
         {
+            CompactTab(button);
             drawerTabs.Add(key, button);
             AutomationProperties.SetAutomationId(button, "WebInspector" + key + (key is DrawerTab.Console or DrawerTab.Search ? "TabBelow" : ""));
             button.Click += (_, _) => ShowDrawer(key);
@@ -84,7 +85,7 @@ internal sealed partial class InspectorView
             Content = choices, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
         });
-        drawer.Children.Add(strip);
+        drawer.Children.Add(Toolbar(strip));
         var consoleTools = new DockPanel();
         DockPanel.SetDock(consoleTools, Dock.Top);
         consoleTools.Children.Add(clearDrawer);
@@ -188,7 +189,7 @@ internal sealed partial class InspectorView
         consolePane.Visibility = ConsoleBelow || tool == InspectorTool.Console ? Visibility.Visible : Visibility.Collapsed;
         drawerFilter.Visibility = clearDrawer.Visibility = ConsoleBelow ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (key, button) in drawerTabs)
-            button.FontWeight = drawerTab == key ? FontWeights.Bold : FontWeights.Normal;
+            PaintTab(button, drawerTab == key);
         if (DrawerOpen) drawerTabs[drawerTab].BringIntoView();
         visibleMessages.Refresh();
     }

@@ -30,17 +30,12 @@ internal sealed partial class InspectorView
         menu.Items.Add(list);
         elements.PreviewMouseRightButtonDown += (_, e) =>
         {
-            for (var hit = e.OriginalSource as Visual; hit != null && hit != elements; hit = VisualTreeHelper.GetParent(hit) as Visual)
-            {
-                if (hit is not TreeViewItem row) continue;
-                row.IsSelected = true;
-                break;
-            }
+            if (DOMRowAt(e.OriginalSource) is { } row) row.IsSelected = true;
         };
         menu.Opened += (_, _) =>
         {
             group.Items.Clear();
-            if (elements.SelectedItem is not TreeViewItem { Tag: InspectorNode node } || !node.Title.StartsWith('<'))
+            if (elements.SelectedItem is not TreeViewItem { Tag: InspectorNode node } || !node.IsElement)
             {
                 group.IsEnabled = false;
                 return;
@@ -119,7 +114,7 @@ internal sealed partial class InspectorView
         foreach (var (point, item) in domBreakpoints)
         {
             var row = new DockPanel { IsEnabled = !changingDOMStops.Contains(point) };
-            var toggle = new CheckBox { Content = point.Caption, IsChecked = item.Enabled, VerticalAlignment = VerticalAlignment.Center };
+            var toggle = Design.Tick(point.Caption, item.Enabled);
             AutomationProperties.SetAutomationId(toggle, "WebInspectorDOMStop-" + point.Kind);
             toggle.Click += (_, _) => _ = SetDOMBreakpoint(point, toggle.IsChecked == true, document);
             row.Children.Add(toggle);
