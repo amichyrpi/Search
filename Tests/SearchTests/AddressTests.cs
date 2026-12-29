@@ -5,6 +5,20 @@ namespace Search.Tests;
 
 public sealed class AddressFieldTests
 {
+    [Theory]
+    [InlineData("chrome://extensions")]
+    [InlineData("chrome://extensions/")]
+    [InlineData("CHROME://Extensions/?id=bhfeceecialgilpedkoflminjgcjljll")]
+    public void ChromeExtensionAddressOpensSearchSettingsOnlyOnExplicitEntry(string address)
+    {
+        Assert.True(Address.TryNavigate(address, out var url));
+        Assert.Equal("search://settings/extensions", url.AbsoluteUri);
+        Assert.False(Address.IsPage(new Uri(address)));
+        Assert.Null(Address.OtherApp(address, _ => true));
+        Assert.False(Address.TryNavigate("chrome://extensions.example/", out _));
+        Assert.False(Address.TryNavigate("chrome://settings/", out _));
+    }
+
     [Fact]
     public void LiteralPathsAreResolvedOnlyAtSubmissionAndOnlyForExistingRegularFiles()
     {

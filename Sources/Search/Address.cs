@@ -65,7 +65,7 @@ public static partial class Address
         var colon = text.IndexOf("://", StringComparison.Ordinal);
         if (colon < 2 || text.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c == '\\') ||
             !Uri.CheckSchemeName(text[..colon]) || !Uri.TryCreate(text, UriKind.Absolute, out var link) ||
-            link.Scheme is "http" or "https" or "file" or "about" or "data" or "search" or "blob" or "javascript" ||
+            link.Scheme is "http" or "https" or "file" or "about" or "data" or "search" or "blob" or "javascript" or "chrome" ||
             !available(link)) return null;
         return link;
     }
@@ -147,6 +147,13 @@ public static partial class Address
         text = text.Trim();
         if (text.Length == 0 || text.Any(char.IsControl))
             return false;
+        if (text.StartsWith("chrome://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(text, UriKind.Absolute, out var chrome) &&
+            chrome is { Scheme: "chrome", Host: "extensions", IsDefaultPort: true, AbsolutePath: "/", UserInfo.Length: 0 } &&
+            !text.Any(char.IsWhiteSpace))
+        {
+            url = new Uri(Settings + "extensions");
+            return true;
+        }
         if (Uri.TryCreate(text, UriKind.Absolute, out var exact) && IsPage(exact))
         {
             if (exact.IsFile && !text.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return false;

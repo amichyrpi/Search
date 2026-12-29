@@ -286,6 +286,9 @@ internal sealed partial class InspectorView
 
     private bool DispatchShortcut(ShortcutAction action)
     {
+        if (!FullToolsEnabled && action is ShortcutAction.RecordPerformance or ShortcutAction.RecordReload or
+            ShortcutAction.SaveProfile or ShortcutAction.LoadProfile or ShortcutAction.SearchPerformance)
+            return false;
         switch (action)
         {
             case ShortcutAction.Settings: OpenShortcutSettings(); return true;

@@ -8,7 +8,7 @@ namespace Search.Windows;
 internal static class ExtensionSiteAccessView
 {
     internal const string Title = "Site access and compatibility";
-    internal const string ProfileControl = "WebView2 manages website permissions. Search can enable or disable this extension for the entire profile.";
+    internal const string ProfileControl = "WebView2 manages website permissions. Search can enable or disable this extension for the entire profile; WebView2 does not expose per-site controls here.";
 
     internal static ExtensionSiteAccess? Manifest(ExtensionCatalog library, string id)
     {

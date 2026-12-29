@@ -9,6 +9,50 @@ namespace Search.Windows;
 
 internal sealed partial class TabPage
 {
+    private (ulong Id, Uri Address, bool Confirm)? downloadNavigation;
+    private long downloadInputAt;
+    private bool explicitDownloadNavigation;
+    internal bool CanConfirmDownload => CanAsk && (owner.IsActive || app.IsTest);
+
+    private void TrackDownloadNavigation(CoreWebView2NavigationStartingEventArgs args, Uri address)
+    {
+        if (args.IsRedirected)
+        {
+            downloadNavigation = downloadNavigation is { } current && current.Id == args.NavigationId
+                ? (current.Id, address, current.Confirm || !FormRelay.SameOrigin(current.Address, address))
+                : null;
+            return;
+        }
+
+        var hostRequested = explicitDownloadNavigation && pending == address;
+        explicitDownloadNavigation = false;
+        // A popup's creator may have activated a link. That interaction
+        // belongs to the opener and cannot authorize saving in the child.
+        var clicked = args.IsUserInitiated && CanAsk && (!popup || currentNavigationId != 0);
+        var directClick = clicked && Gesture.TakeDownload(address, PopupGesture.Now);
+        downloadNavigation = hostRequested || clicked ? (args.NavigationId, address, !hostRequested && !directClick) : null;
+    }
+
+    internal DownloadPermission TakeDownloadPermission(string raw)
+    {
+        var navigation = downloadNavigation;
+        downloadNavigation = null;
+        var now = Environment.TickCount64;
+        var input = downloadInputAt;
+        downloadInputAt = 0;
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var address)) return DownloadPermission.Blocked;
+        if (navigation is { } approved && approved.Address.AbsoluteUri == address.AbsoluteUri &&
+            address.Scheme is "http" or "https")
+        {
+            if (!approved.Confirm) return DownloadPermission.Direct;
+            return CanConfirmDownload ? DownloadPermission.Prompt : DownloadPermission.Blocked;
+        }
+        // Sites can create a file from a button without navigating first.
+        // It still needs a recent local interaction and a Save As choice.
+        return CanConfirmDownload && Source is { Scheme: "http" or "https" } && input > 0 && now - input <= 2_000 &&
+            address.Scheme is "http" or "https" or "blob" or "data" ? DownloadPermission.Prompt : DownloadPermission.Blocked;
+    }
+
     // DownloadStarting doesn't identify the request method. Only offer a fresh
     // request when we saw the matching, bodyless document request on this view.
     private (string Uri, string Method, bool HasBody)? latestDownload;
@@ -38,6 +82,7 @@ internal sealed partial class TabPage
 }
 
 internal enum DownloadRepeat { Cancel, Reveal, Again }
+internal enum DownloadPermission { Blocked, Prompt, Direct }
 internal enum TransferState { Downloading, Pausing, Paused, Resuming, Failed }
 
 internal sealed class Fetches(App app) : IDisposable
@@ -133,8 +178,10 @@ internal sealed class Fetches(App app) : IDisposable
 
     internal void Start(BrowserWindow owner, TabPage source, Guid space, CoreWebView2DownloadStartingEventArgs args)
     {
+        var uri = args.DownloadOperation.Uri;
+        var (retry, repeatAddress, mayResume) = source.TakeDownloadRequest(uri);
+        var permission = source.TakeDownloadPermission(uri);
         var deferral = args.GetDeferral();
-        var (retry, repeatAddress, mayResume) = source.TakeDownloadRequest(args.DownloadOperation.Uri);
         _ = owner.Dispatcher.BeginInvoke(() =>
         {
             try
@@ -144,29 +191,36 @@ internal sealed class Fetches(App app) : IDisposable
                     args.Cancel = true;
                     return;
                 }
-                SelectDestination(owner, source, space, args, retry, repeatAddress, mayResume);
+                SelectDestination(owner, source, space, args, retry, repeatAddress, mayResume, permission);
             }
             catch (Exception error) when (TransferProblem(error))
             {
-                args.Cancel = true;
-                owner.Status("Couldn't start the download. " + error.Message);
+                try { args.Cancel = true; }
+                catch (Exception gone) when (TransferProblem(gone)) { }
+                if (!owner.IsClosed) owner.Status("Couldn't start the download.");
             }
-            finally { deferral.Complete(); }
+            finally
+            {
+                try { deferral.Complete(); }
+                catch (Exception gone) when (TransferProblem(gone)) { }
+            }
         });
     }
 
     private static bool TransferProblem(Exception error) => error is IOException or UnauthorizedAccessException or
         ArgumentException or InvalidOperationException or COMException or NotSupportedException;
 
-    private string? Pick(BrowserWindow owner, string name, string folder)
+    private string? Pick(BrowserWindow owner, string name, string folder, string? title = null)
     {
         var picker = new SaveFileDialog { FileName = name, InitialDirectory = folder, OverwritePrompt = true };
+        if (title != null) picker.Title = title;
         if (app.IsTest) return ChooseForTest?.Invoke(picker);
         return picker.ShowDialog(owner) == true ? picker.FileName : null;
     }
 
     private void SelectDestination(BrowserWindow owner, TabPage source, Guid space,
-        CoreWebView2DownloadStartingEventArgs args, DownloadRequest? request, string? repeatAddress, bool mayResume)
+        CoreWebView2DownloadStartingEventArgs args, DownloadRequest? request, string? repeatAddress, bool mayResume,
+        DownloadPermission permission)
     {
         var operation = args.DownloadOperation;
         var profile = App.ProfileName(source.Profile);
@@ -176,10 +230,16 @@ internal sealed class Fetches(App app) : IDisposable
             return;
         }
         var isPrivate = source.Tab.Private;
-        var ask = app.Prefs.AskToSaveDownloads;
         var address = isPrivate ? "" : Loot.AddressOf(operation.Uri);
         var name = Loot.FileName(args.ResultFilePath);
         if (HandleDownloadRestart(args, profile, source.RuntimeProfile, isPrivate, source.Tab.Id)) return;
+        var confirm = permission == DownloadPermission.Prompt;
+        if (permission == DownloadPermission.Blocked || confirm && !source.CanConfirmDownload)
+        {
+            args.Cancel = true;
+            return;
+        }
+        var ask = confirm || app.Prefs.AskToSaveDownloads;
 
         if (!ask && !isPrivate && app.Prefs.WarnDownloadingTwice && repeatAddress != null &&
             Loot.Duplicate(repeatAddress, Listed(profile).Where(item => item.IsRunning || item.IsPaused).Select(item => item.Record),
@@ -215,12 +275,14 @@ internal sealed class Fetches(App app) : IDisposable
         DownloadReplacement? replacement = null;
         var scope = Scope(profile, space);
         var destination = scope.Folder(app.Prefs, WindowsFolders.Downloads);
-        var remember = ask && app.Prefs.RememberDownloadFolder;
+        var remember = app.Prefs.AskToSaveDownloads && app.Prefs.RememberDownloadFolder;
         var automatic = !ask && Loot.CanWriteTo(destination);
         if (!automatic)
         {
             var initial = folders.Initial(scope, isPrivate, remember, destination);
-            path = Pick(owner, name, initial);
+            var title = confirm && Uri.TryCreate(operation.Uri, UriKind.Absolute, out var from) && from.IdnHost.Length != 0
+                ? "Save download from " + from.IdnHost : null;
+            path = Pick(owner, name, initial, title);
             if (path == null || owner.IsClosed || source.IsDisposed || disposed || app.IsRetiredProfile(profile))
             {
                 args.Cancel = true;

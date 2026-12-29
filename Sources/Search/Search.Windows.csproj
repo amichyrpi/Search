@@ -16,7 +16,7 @@
     <EmbeddedResource Include="LiquidPanel.ps" LogicalName="LiquidPanel.ps" />
     <Compile Include="PanelGround.Windows.cs" />
     <EmbeddedResource Include="LiquidTab.ps" LogicalName="LiquidTab.ps" />
-    <Compile Include="AgentBanner.cs;AgentControl.Windows.cs;PasswordProof.Windows.cs;SavedPasswords.Windows.cs;TypedPassword.cs;Passwords.cs;LoginOffer.Windows.cs;Cards.cs;CardsUI.cs;MessageCodeTarget.Windows.cs" />
+    <Compile Include="AgentBanner.cs;AgentControl.Windows.cs;PasswordProof.Windows.cs;SavedPasswords.Windows.cs;TypedPassword.cs;Passwords.cs;LoginOffer.Windows.cs;Cards.cs;CardSave.Windows.cs;CardsUI.cs;MessageCodeTarget.Windows.cs" />
     <Compile Include="SharedSignIns.Windows.cs;SharedSignInsSettings.cs;SessionCookies.cs;SiteDataReload.cs" />
     <Compile Include="Spaces.cs;Pins.cs;FolderPeek.cs;PinPreview.cs;SideIcons.cs;PinFolderViews.cs" />
     <Compile Include="ProcessHealth.Windows.cs;Substitutions.Windows.cs;Scripting.Windows.cs" />
@@ -62,6 +62,7 @@
     <Compile Include="../DevToolsFull/DeveloperApplication.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperDebugger.Windows.cs;../DevToolsFull/DeveloperConsolePresentation.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesTabs.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperSourcesFolding.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperCommandMenu.Windows.cs;../DevToolsFull/DeveloperScreenshots.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperShortcutBindings.Windows.cs;../DevToolsFull/DeveloperPreferences.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesCopies.Windows.cs" />
@@ -82,7 +83,7 @@
     <Compile Include="Peek.Windows.cs;PeekMission.cs" />
     <Compile Include="BookmarksBar.cs;BookmarksFile.cs;OtherBrowsers.cs;MediaKeys.Windows.cs;LocalMarkdownPreview.cs" />
     <Compile Include="History.Views.cs;Player.Views.cs;Player.Windows.cs;Print.Windows.cs;FileReadRoot.Windows.cs;Spotify.Windows.cs" />
-    <Compile Include="VideoKeys.cs;NativePiP.cs" />
+    <Compile Include="VideoKeys.cs;NativePiP.cs;ScrolledPast.Windows.cs;PageBounce.Windows.cs" />
     <EmbeddedResource Include="Reader.js;Player.js;YouTubeShield.js;../../Icon/Search.ico" LogicalName="Search.Windows.Assets.%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <ProjectReference Include="Search.Core.csproj" />

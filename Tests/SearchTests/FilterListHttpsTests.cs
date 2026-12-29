@@ -84,6 +84,46 @@ public sealed class FilterListHttpsTests
         Assert.DoesNotContain("/list", server.Requests);
     }
 
+    [Fact]
+    public async Task CancelledRefreshKeepsTheLastSuccessfulSubscriptionStatus()
+    {
+        var root = Path.Combine(Environment.GetEnvironmentVariable("SEARCH_TEST_TEMP") ?? Path.GetTempPath(),
+            "FilterListCancel-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var list = "https://filters.example.test/list.txt";
+        var prefs = new Preferences { UsesCustomFilters = true, FilterSubscriptions = [list] };
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        using var service = new FilterService(root, async (_, cancellation) =>
+        {
+            if (Interlocked.Increment(ref calls) == 1) return "/cancel-status-rule$xhr";
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
+            return "";
+        });
+        try
+        {
+            await service.Update(prefs);
+            var updated = service.LastUpdated[list];
+            var refresh = service.Update(prefs, force: true);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            service.Dispose(); // Disposing the service cancels an in-flight update.
+            await refresh.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.False(service.Busy);
+            Assert.Empty(service.Errors);
+            Assert.Equal(updated, service.LastUpdated[list]);
+            Assert.True(service.Rules.Evaluate(new Uri("https://example.test/cancel-status-rule"),
+                new Uri("https://example.test/"), "xhr").Blocked);
+        }
+        finally
+        {
+            service.Dispose();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private sealed class ListServer : IAsyncDisposable
     {
         // Schannel needs a persisted private key for SslStream on Windows.

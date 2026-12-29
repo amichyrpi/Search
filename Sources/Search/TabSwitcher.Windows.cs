@@ -654,11 +654,46 @@ internal sealed partial class BrowserWindow
         return mark;
     }
 
-    internal void RememberSwitcherDeparture(Guid id, BitmapSource? captured = null)
+    private readonly DispatcherTimer previewWarmup = new(DispatcherPriority.ApplicationIdle)
+        { Interval = TimeSpan.FromMilliseconds(450) };
+    private (TabPage Page, ulong Navigation, string Address, BitmapSource Image)? warmedPreview;
+    private bool warmingPreview;
+
+    private void ScheduleSwitcherPreview(TabPage? target)
+    {
+        previewWarmup.Stop();
+        if (closed || PrivateWindow || target is not { IsDisposed: false, Loading: false, Tab.Private: false } ||
+            target.SleepDocument == 0 || !IsVisible || target.Core == null) return;
+        if (warmedPreview is { } ready && ready.Page == target && ready.Navigation == target.SleepDocument &&
+            ready.Address == target.Tab.Url) return;
+        previewWarmup.Start();
+    }
+
+    private async Task WarmSwitcherPreview()
+    {
+        if (warmingPreview || closed || !IsVisible || ActivePage is not { Loading: false, Tab.Private: false } target) return;
+        warmingPreview = true;
+        try
+        {
+            var navigation = target.SleepDocument;
+            var address = target.Tab.Url;
+            var capture = await target.PrepareSwitcherPreview();
+            if (!closed && capture != null && target == ActivePage &&
+                target.SleepDocument == navigation && target.Tab.Url == address)
+                warmedPreview = (target, navigation, address, capture);
+        }
+        finally
+        {
+            warmingPreview = false;
+            if (ActivePage != target) ScheduleSwitcherPreview(ActivePage);
+        }
+    }
+
+    internal void RememberSwitcherDeparture(Guid id, BitmapSource? captured = null, bool captureIfMissing = true)
     {
         if (PrivateWindow || web.GetValueOrDefault(id) is not { } page || page.Tab.Private ||
             !browser.Space.Tabs.Contains(page.Tab)) return;
-        if ((captured ?? page.SwitcherCapture()) is not { } image) return;
+        if ((captured ?? (captureIfMissing ? page.SwitcherCapture() : null)) is not { } image) return;
         switcherPreviews[id] = new(new(page), page.Tab.Url, page.SleepDocument, image, System.Diagnostics.Stopwatch.GetTimestamp());
         if (switcherPreviews.Count > TabSwitcher.Limit)
             switcherPreviews.Remove(switcherPreviews.MinBy(item => item.Value.Time).Key);

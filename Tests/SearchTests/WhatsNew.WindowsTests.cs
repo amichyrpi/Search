@@ -47,7 +47,7 @@ internal static partial class SmokeTest
             var settings = VisualChildren(window).OfType<WpfSettings>().Single();
             Check(window.Active?.Url == Address.Settings && window.OwnedWindows.Count == 0 &&
                 Labels(settings).Contains("Search " + WhatsNew.CurrentWindowsRelease.Version + " for Windows") &&
-                Labels(settings).Contains("Select pages in History"), "The note opens the native Windows release section in Settings.");
+                Labels(settings).Contains("New tab row on top"), "The note opens the native Windows release section in Settings.");
             Check(WpfSettings.PageNames.First() == WpfSettings.WhatsNewPage, "What's New leads the Settings navigation.");
 
             var search = VisualChildren(settings).OfType<TextBox>()
@@ -75,7 +75,7 @@ internal static partial class SmokeTest
             var entries = VisualChildren(history).OfType<Expander>().ToArray();
             Check(history.IsVisible && Labels(history).Contains("Upstream Search releases") &&
                 entries.Length == WhatsNew.UpstreamHistory.Count && entries[0].IsExpanded && !entries[^1].IsExpanded &&
-                Labels(history).Any(label => label.Contains("macOS 15.0", StringComparison.Ordinal)),
+                Labels(history).Contains(WhatsNew.UpstreamHistory[0].Headline),
                 "About opens a native archive with every release and labels the original platform history.");
             entries[^1].IsExpanded = true;
             await Idle(window, token);

@@ -115,6 +115,7 @@ internal sealed partial class TabPage
         {
             await core.CallDevToolsProtocolMethodAsync("Page.addScriptToEvaluateOnNewDocument",
                 JsonSerializer.Serialize(new { worldName = FloatWorld, source = FloatWatch }));
+            await RefreshScrolledVideo(core);
         }
         catch (Exception error) when (VideoError(error)) { }
     }
@@ -140,6 +141,7 @@ internal sealed partial class TabPage
         internal double Progress { get; private set; }
         internal bool Available { get; private set; }
         internal bool HasPicture { get; private set; }
+        internal bool InContext(int executionContext) => context == executionContext;
 
         private async Task<JsonDocument> Call(string method, object parameters) =>
             JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync(method, JsonSerializer.Serialize(parameters))
@@ -155,8 +157,16 @@ internal sealed partial class TabPage
             return reply.RootElement.GetProperty("result").TryGetProperty("value", out var value) ? value.Clone() : default;
         }
 
-        internal async Task<bool> Find(bool automatic, bool system, bool meeting, Func<bool> pending)
+        internal async Task<bool> Find(bool automatic, bool system, bool meeting, Func<bool> pending, int scrollContext)
         {
+            if (scrollContext != 0)
+            {
+                if (!pending() || !Current) return false;
+                context = scrollContext;
+                var options = JsonSerializer.Serialize(new { automatic = true, system = true, meeting = false, scrolled = true, id });
+                var result = await Run("window.__searchFloat?.find(" + options + ")", gesture: true);
+                return Native = result.ValueKind == JsonValueKind.String && result.GetString() == "native";
+            }
             using var tree = await Call("Page.getFrameTree", new { });
             if (!pending() || !Current) return false;
             static IEnumerable<string> Frames(JsonElement tree)
@@ -227,12 +237,12 @@ internal sealed partial class TabPage
         }
     }
 
-    internal async Task<Movie?> LiftMovie(bool automatic, bool system, bool meeting, Func<bool> pending)
+    internal async Task<Movie?> LiftMovie(bool automatic, bool system, bool meeting, Func<bool> pending, int scrollContext = 0)
     {
         if (disposed || IsPeek || Loading || Core is not { IsSuspended: false, ContainsFullScreenElement: false } core ||
             owner.PageFillsScreen(this) || control.Parent != container) return null;
         var movie = new Movie(this, core, currentNavigationId, core.Source);
-        try { return await movie.Find(automatic, system, meeting, pending) ? movie : null; }
+        try { return await movie.Find(automatic, system, meeting, pending, scrollContext) ? movie : null; }
         catch (Exception error) when (VideoError(error)) { return null; }
     }
 
@@ -383,6 +393,7 @@ internal sealed partial class TabPage
           }
           async function find(options) {
             if (document.fullscreenElement || window.documentPictureInPicture?.window) return;
+            if (options.scrolled && (!window.__searchScrolledVideo?.pastVideo() || document.pictureInPictureElement)) return;
             if (active) land(active);
             active = options.id;
             if (document.pictureInPictureElement) {
@@ -392,7 +403,8 @@ internal sealed partial class TabPage
             }
             if (options.meeting && inCall()) { meeting = true; return 'meeting'; }
             if (options.meeting && options.automatic) return;
-            const v = candidate(options.automatic) || (!options.automatic && options.system && candidate(false,true));
+            const v = options.scrolled ? window.__searchScrolledVideo?.pastVideo() :
+              candidate(options.automatic) || (!options.automatic && options.system && candidate(false,true));
             if (!v) return;
             if (options.system && document.pictureInPictureEnabled) {
               try {
@@ -405,7 +417,7 @@ internal sealed partial class TabPage
             }
             // WebView2 may require a fresh page gesture for native PiP. Do
             // not synthesise one for a tab switch. Use the existing surface.
-            if (active === options.id && alone(v)) { video = v; return 'video'; }
+            if (!options.scrolled && active === options.id && alone(v)) { video = v; return 'video'; }
           }
         """ + YouTubePiPSkip.Script + """
           function state({command,skip,id}) {
@@ -433,7 +445,7 @@ internal sealed partial class TabPage
               progress:Number.isFinite(video.duration) && video.duration > 0 ? video.currentTime / video.duration : 0};
           }
           addEventListener('pagehide',() => land(active),true);
-          window.__searchFloat = {find,land,state};
+          window.__searchFloat = {find,land,state,candidate};
         })();
         """;
 }

@@ -237,7 +237,7 @@ internal static partial class SmokeTest
                 AutomationProperties.GetName(button) == name);
             void CheckIcons()
             {
-                foreach (var title in new[] { "Show in File Explorer", "Remove" })
+                foreach (var title in new[] { "Open", "Show in File Explorer", "Remove" })
                 {
                     var action = ActionNamed(title);
                     Check(action.Content is FrameworkElement { Width: 12, Height: 12 } &&

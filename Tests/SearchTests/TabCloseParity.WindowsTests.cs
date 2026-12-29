@@ -5,6 +5,8 @@ internal static partial class SmokeTest
     private static async Task ExerciseTabCloseParity(App app, string origin, CancellationToken token)
     {
         await ExerciseRelativeClose(app, origin, token);
+        await ExerciseViewedCloseHistory(app, token);
+        await ExerciseCloseSleepingTarget(app, origin, token);
         await ExerciseProfilesMenu(app, token);
         var prefs = app.Prefs;
         var saved = (prefs.NewTabAfterLast, prefs.CloseToPreviousTab, prefs.KeepWindowOpen, prefs.CloseWindowWithPage,
@@ -165,6 +167,104 @@ internal static partial class SmokeTest
             (prefs.NewTabAfterLast, prefs.CloseToPreviousTab, prefs.KeepWindowOpen, prefs.CloseWindowWithPage,
                 prefs.UndoReopensTab, prefs.FloatingNewTab, prefs.TabKeyPins, prefs.CloseGroupedTabs, prefs.SleepTabs,
                 prefs.NewTabPosition, prefs.PinFolders, prefs.ListPins) = saved;
+        }
+    }
+
+    private static async Task ExerciseViewedCloseHistory(App app, CancellationToken token)
+    {
+        var prefs = app.Prefs;
+        var saved = (prefs.CloseToPreviousTab, prefs.NewTabAfterLast);
+        prefs.CloseToPreviousTab = true;
+        prefs.NewTabAfterLast = false;
+        var a = new Tab { Name = "Close history A" };
+        var b = new Tab { Name = "Close history B" };
+        var c = new Tab { Name = "Close history C" };
+        var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N"),
+            Tabs = [a, b, c], ActiveId = c.Id };
+        var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id });
+        try
+        {
+            window.Select(b);
+            window.Select(a);
+            window.Select(c);
+            Check(window.RunShortcut(Key.W, ModifierKeys.Control), "Close history shortcut is available.");
+            await Idle(window, token);
+            Check(window.Active == a && !space.Tabs.Contains(c),
+                "Closing the current tab returns to the last viewed tab ahead of its row neighbour.");
+            Check(window.RunShortcut(Key.W, ModifierKeys.Control), "The successive close shortcut is available.");
+            await Idle(window, token);
+            Check(window.Active == b && !space.Tabs.Contains(a),
+                "A second close follows the next last-viewed tab in history.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            (prefs.CloseToPreviousTab, prefs.NewTabAfterLast) = saved;
+        }
+
+        var movedA = new Tab { Name = "Moved close history A" };
+        var movedB = new Tab { Name = "Moved close history B" };
+        var movedC = new Tab { Name = "Moved close history C" };
+        var sourceSpace = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N"),
+            Tabs = [movedA, movedB, movedC], ActiveId = movedC.Id };
+        var destinationSpace = new Workspace { Profile = sourceSpace.Profile, Tabs = [new Tab()] };
+        var source = app.OpenWindow(new WindowSession { Spaces = [sourceSpace], SpaceId = sourceSpace.Id });
+        var destination = app.OpenWindow(new WindowSession { Spaces = [destinationSpace], SpaceId = destinationSpace.Id });
+        prefs.CloseToPreviousTab = true;
+        try
+        {
+            source.Select(movedB);
+            source.Select(movedA);
+            source.Select(movedC);
+            Check(await source.MoveToExistingWindow([movedA], destination),
+                "A previously viewed tab can move to another window.");
+            Check(source.RunShortcut(Key.W, ModifierKeys.Control), "Close after move shortcut is available.");
+            await Idle(source, token);
+            Check(source.Active == movedB && !sourceSpace.Tabs.Contains(movedC) &&
+                destinationSpace.Tabs.Contains(movedA),
+                "A moved tab is not selected as the return target after closing the current tab.");
+        }
+        finally
+        {
+            source.CloseRequested();
+            destination.CloseRequested();
+            (prefs.CloseToPreviousTab, prefs.NewTabAfterLast) = saved;
+        }
+    }
+
+    private static async Task ExerciseCloseSleepingTarget(App app, string origin, CancellationToken token)
+    {
+        var prefs = app.Prefs;
+        var saved = (prefs.CloseToPreviousTab, prefs.SleepTabs);
+        prefs.CloseToPreviousTab = prefs.SleepTabs = true;
+        var a = new Tab { Name = "Sleeping close target", Url = origin + "/close-wake-a" };
+        var b = new Tab { Name = "Close wake B", Url = origin + "/close-wake-b" };
+        var c = new Tab { Name = "Close wake C", Url = origin + "/close-wake-c" };
+        var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N"),
+            Tabs = [a, b, c], ActiveId = c.Id };
+        var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id });
+        try
+        {
+            var sleepingPage = window.GetPage(a);
+            await WaitFor(sleepingPage, "/close-wake-a", token);
+            await sleepingPage.Execute("document.body.dataset.closeWakeMarker = 'same-frame';");
+            window.Select(b);
+            window.Select(a);
+            window.Select(c);
+            Check(await window.PutToSleep(a, manual: true) == null && sleepingPage.Core!.IsSuspended,
+                "A previously viewed close target suspends its existing WebView2 page.");
+
+            Check(window.RunShortcut(Key.W, ModifierKeys.Control), "Close sleeping target shortcut is available.");
+            await Idle(window, token);
+            Check(window.Active == a && window.GetPage(a) == sleepingPage && !sleepingPage.Core!.IsSuspended,
+                "Closing the current tab performs a native wake of the sleeping return target.");
+            Check(await sleepingPage.Execute("document.body.dataset.closeWakeMarker") == "\"same-frame\"",
+                "The woken page keeps the same-frame marker from before suspension.");
+        }
+        finally
+        {
+            window.CloseRequested();
+            (prefs.CloseToPreviousTab, prefs.SleepTabs) = saved;
         }
     }
 }

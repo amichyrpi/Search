@@ -24,6 +24,7 @@ public sealed partial class Tab
     [JsonIgnore] public string Draft { get; set; } = "";
     [JsonIgnore] public BlockedPopups Popups { get; } = new();
     [JsonIgnore] public Guid? OpenedFrom { get; set; }
+    [JsonIgnore] public bool OpenedFromAnotherApp { get; set; }
     public bool PinnedAsRow { get; set; }
     public string? PinHome { get; set; }
     public string? PinLetter { get; set; }

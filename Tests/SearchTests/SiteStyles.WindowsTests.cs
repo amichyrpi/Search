@@ -25,7 +25,7 @@ internal static partial class SmokeTest
         var label = "CSS for " + host;
         TextBox? Editor() => VisualChildren(window).OfType<TextBox>()
             .FirstOrDefault(box => box.IsVisible && AutomationProperties.GetName(box) == label);
-        const string style = "body { --search-style: applied; }\n/* </style><script>window.styleEscaped = true</script> */";
+        const string style = "body { --search-style: applied; font-family: 'Segoe UI', sans-serif; }\n/* </style><script>window.styleEscaped = true</script> */";
         const string styled = "getComputedStyle(document.body).getPropertyValue('--search-style').trim() === 'applied'";
         try
         {
@@ -77,6 +77,8 @@ internal static partial class SmokeTest
                 "The site card opens a rounded editor inside the browser with the host and CSS scope.");
             editor.Text = style;
             await WaitForDocumentCheck(page, styled, "Live CSS should appear while typing.", token);
+            Check(await page.Execute("getComputedStyle(document.body).fontFamily.includes('Segoe UI')") == "true",
+                "A site's own stylesheet can use a locally installed Windows font.");
             Check(await page.Execute("window.styleProbe === 'not reloaded' && !window.styleEscaped") == "true",
                 "Site styling never reloads the document or treats CSS as markup.");
             Check(await page.Execute("document.getElementById('office-style').textContent === " + JsonSerializer.Serialize(style)) == "true",

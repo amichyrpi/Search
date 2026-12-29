@@ -116,17 +116,29 @@ internal static partial class SmokeTest
             Check(fresh.Path != firstFile.Path && repeats.Count == 1 && second.Library.Downloads.Single() == secondFile,
                 "Another profile's completed file cannot block a new download.");
 
+            var formChoice = Path.Combine(root.FullName, "form-result.bin");
+            var promptedForForm = false;
+            app.Fetches.ChooseForTest = dialog =>
+            {
+                promptedForForm = true;
+                return formChoice;
+            };
             await secondPage.Execute("""
                 const form = Object.assign(document.createElement('form'), { method: 'POST', action: '/shared.bin' });
                 const input = Object.assign(document.createElement('input'), { name: 'fixture', value: 'synthetic' });
-                form.append(input);
-                document.body.append(form);
-                setTimeout(() => form.submit(), 0);
+                const button = Object.assign(document.createElement('button'), { type: 'submit', textContent: 'Save report' });
+                button.style.cssText = 'position:fixed;inset:0 auto auto 0;width:150px;height:60px;z-index:100';
+                form.append(input, button);
+                document.body.replaceChildren(form);
                 """).WaitAsync(token);
+            foreach (var type in new[] { "mousePressed", "mouseReleased" })
+                await secondPage.Core!.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                    $$"""{"type":"{{type}}","x":20,"y":20,"button":"left","clickCount":1}""").WaitAsync(token);
             var formFile = await Poll(() => second.Library.Downloads.FirstOrDefault(file => file.Path != secondFile.Path), token,
-                "A form response at a previously downloaded address should still save a new file.");
-            Check(repeats.Count == 1 && File.ReadAllText(formFile.Path) == "form payload",
-                "The same URL in a POST can return a different file without a repeat warning.");
+                "A form response should save a new file after an explicit destination choice.");
+            Check(promptedForForm && formFile.Path == formChoice &&
+                repeats.Count == 1 && File.ReadAllText(formFile.Path) == "form payload",
+                "A POST download asks where to save and bypasses the duplicate GET warning.");
 
             prefs.AskToSaveDownloads = true;
             var replacement = Path.Combine(Path.GetDirectoryName(secondFile.Path)!, "chosen.bin");

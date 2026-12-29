@@ -28,7 +28,8 @@ internal static partial class SmokeTest
             Check(WebPanelSites.Target(rejected) == null, $"The panel toolbar rejects {rejected}.");
         var saved = (prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.Narrowed, prefs.HideSidebarUntilHover,
             prefs.AlwaysShowAddress, prefs.AddressAbovePage, prefs.PaneToolbars, prefs.PanelBeside,
-            prefs.PanelToolbar, prefs.PrivateTabsInSeparateWindow, prefs.GlobalPrivacyControl);
+            prefs.PanelToolbar, prefs.PrivateTabsInSeparateWindow, prefs.GlobalPrivacyControl, prefs.KeepClosedWebPanel);
+        prefs.KeepClosedWebPanel = false;
         prefs.Layout = TabLayout.Sidebar;
         prefs.Sidebar = SidebarState.Full;
         prefs.SidebarOnRight = prefs.Narrowed = prefs.HideSidebarUntilHover = prefs.PaneToolbars = false;
@@ -215,13 +216,32 @@ internal static partial class SmokeTest
             Check(library.OwnPanelSites.Count == 0, "Remove This Site takes the saved website out of the menu.");
             Check(window.CloseWebPanel() && !window.CloseWebPanel() && Panel() == null,
                 "Closing the panel removes its WebView and is safe to repeat.");
+
+            prefs.KeepClosedWebPanel = true;
+            window.ShowWebPanel(tab);
+            await WaitPanel(start);
+            var retained = Panel()!;
+            var retainedCore = retained.CoreWebView2!;
+            await Evaluate(retainedCore, "window.panelSessionMarker = 'retained'");
+            Check(window.CloseWebPanel() && Panel() == null && retainedCore.IsMuted,
+                "Keeping a closed Side Panel detaches it and mutes its page.");
+            window.ShowWebPanel(tab);
+            await WaitPanel(start);
+            Check(Panel() == retained && await Evaluate(retainedCore, "window.panelSessionMarker") == "\"retained\"",
+                "Reopening a retained Side Panel restores its live document.");
+            window.CloseWebPanel();
+            prefs.KeepClosedWebPanel = false;
+            await Refresh();
+            window.ShowWebPanel(tab);
+            await WaitPanel(start);
+            Check(Panel() != retained, "Turning retention off releases the closed page.");
         }
         finally
         {
             if (!window.IsClosed) window.CloseRequested();
             (prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.Narrowed, prefs.HideSidebarUntilHover,
                 prefs.AlwaysShowAddress, prefs.AddressAbovePage, prefs.PaneToolbars, prefs.PanelBeside,
-                prefs.PanelToolbar, prefs.PrivateTabsInSeparateWindow, prefs.GlobalPrivacyControl) = saved;
+                prefs.PanelToolbar, prefs.PrivateTabsInSeparateWindow, prefs.GlobalPrivacyControl, prefs.KeepClosedWebPanel) = saved;
         }
     }
 }

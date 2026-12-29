@@ -24,6 +24,8 @@ public record SitePreferences
     public bool? BlockAds { get; set; }
     public bool AllowAutoplay { get; set; }
     public bool NoFloat { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool NoCheckoutCardOffers { get; set; }
     public bool? Darken { get; set; }
     public double? Zoom { get; set; }
     public string Css { get; set; } = "";

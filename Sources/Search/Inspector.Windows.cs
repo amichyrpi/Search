@@ -15,6 +15,13 @@ internal sealed partial class App
     {
         foreach (var window in windows.ToArray()) window.RefreshWebInspector();
     }
+
+    internal void SetDeveloperToolsFull(bool enabled)
+    {
+        if (Prefs.DeveloperToolsFull == enabled) return;
+        Prefs.DeveloperToolsFull = enabled;
+        foreach (var window in windows.ToArray()) window.CloseWebInspectors();
+    }
 }
 
 internal sealed partial class BrowserWindow
@@ -102,11 +109,12 @@ internal sealed partial class BrowserWindow
 
     internal void RefreshWebInspector()
     {
-        if (Prefs.EnableDeveloperTools)
-        {
-            dockedInspector?.Paint(Prefs);
-            return;
-        }
+        if (Prefs.EnableDeveloperTools) dockedInspector?.Paint(Prefs);
+        else CloseWebInspectors();
+    }
+
+    internal void CloseWebInspectors()
+    {
         var focusedPage = InspectorOwnsKeyboard ? dockedInspector?.Target : null;
         foreach (var target in web.Values.Concat(peekStacks.Values.SelectMany(stack => stack)))
             target.ReleaseWebInspector();
@@ -175,6 +183,10 @@ internal static class InspectorToolLayout
         InspectorTool.Performance, InspectorTool.Memory, InspectorTool.Lighthouse, InspectorTool.Recorder,
         InspectorTool.Coverage, InspectorTool.Issues, InspectorTool.Application, InspectorTool.CSSOverview];
 
+    internal static bool RequiresFull(InspectorTool tool) =>
+        tool is InspectorTool.Performance or InspectorTool.Memory or InspectorTool.Application or
+            InspectorTool.Issues or InspectorTool.Coverage or InspectorTool.CSSOverview;
+
     internal static InspectorTool[] Normalize(IEnumerable<string>? names)
     {
         var order = new List<InspectorTool>();
@@ -238,11 +250,13 @@ internal sealed partial class InspectorView : Border
     internal TabPage Target { get; }
     internal InspectorRecorderPane Recorder { get; }
     internal InspectorDock Placement { get; private set; }
+    internal bool FullToolsEnabled { get; }
 
     internal InspectorView(BrowserWindow owner, TabPage target, Preferences prefs)
     {
         inspectorOwner = owner;
         Target = target;
+        FullToolsEnabled = prefs.DeveloperToolsFull;
         history = target.Tab.Private ? new DeveloperConsoleHistory() : owner.ConsoleHistory;
         AutomationProperties.SetAutomationId(this, "WebInspector");
         AutomationProperties.SetName(this, "Web Inspector");
@@ -366,7 +380,8 @@ internal sealed partial class InspectorView : Border
         lighthouseTab = ToolTab("Lighthouse", InspectorTool.Lighthouse);
         recorderTab = ToolTab("Recorder", InspectorTool.Recorder);
         AutomationProperties.SetAutomationId(recorderTab.Child, "WebInspectorRecorderTab");
-        tabs = new ToolStrip(SelectTool, target, prefs.InspectorToolOrder, elementsTab, consoleTab, sourcesTab, networkTab,
+        tabs = new ToolStrip(SelectTool, target, prefs.InspectorToolOrder, FullToolsEnabled,
+            elementsTab, consoleTab, sourcesTab, networkTab,
             ToolTab("Performance", InspectorTool.Performance), ToolTab("Memory", InspectorTool.Memory), lighthouseTab, recorderTab,
             ToolTab("Coverage", InspectorTool.Coverage),
             ToolTab("Issues", InspectorTool.Issues),
@@ -651,6 +666,7 @@ internal sealed partial class InspectorView : Border
 
     internal void ShowTool(InspectorTool value)
     {
+        if (!FullToolsEnabled && InspectorToolLayout.RequiresFull(value)) return;
         if (value == InspectorTool.Recorder && !Target.IsDeveloperLiteTarget) value = InspectorTool.Elements;
         if (value == InspectorTool.Lighthouse)
         {
@@ -697,7 +713,7 @@ internal sealed partial class InspectorView : Border
         private InspectorTool selected;
         private double overflowWidth;
 
-        internal ToolStrip(Action<InspectorTool> select, TabPage target, IEnumerable<string> savedOrder, params Border[] panels)
+        internal ToolStrip(Action<InspectorTool> select, TabPage target, IEnumerable<string> savedOrder, bool fullTools, params Border[] panels)
         {
             this.select = select;
             this.target = target;
@@ -706,6 +722,7 @@ internal sealed partial class InspectorView : Border
             foreach (var tool in InspectorToolLayout.Normalize(savedOrder))
             {
                 var panel = byTool[tool];
+                if (!fullTools && InspectorToolLayout.RequiresFull(tool)) panel.Visibility = Visibility.Collapsed;
                 panel.AllowDrop = true;
                 panel.PreviewDragOver += OnDragOver;
                 panel.Drop += OnDrop;

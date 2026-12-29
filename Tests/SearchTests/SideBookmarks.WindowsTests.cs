@@ -10,7 +10,7 @@ internal static partial class SmokeTest
         var prefs = app.Prefs;
         var saved = (prefs.Layout, prefs.Sidebar, prefs.SidebarWidth, prefs.ShowBookmarksBar, prefs.BookmarksInSidebar,
             prefs.BookmarksIconsOnly, prefs.BookmarksNewTabOnly, prefs.HideSidebarUntilHover, prefs.RoomyTabs, prefs.Narrowed,
-            prefs.SettingsPage, prefs.InstantMotion);
+            prefs.SettingsPage, prefs.InstantMotion, prefs.SidebarBookmarksReuseTab, prefs.NewTabRowOnTop, prefs.NewTabPosition);
         prefs.Layout = TabLayout.Sidebar;
         prefs.Sidebar = SidebarState.Full;
         prefs.SidebarWidth = 250;
@@ -163,21 +163,39 @@ internal static partial class SmokeTest
             search.Clear();
             window.ShowSettingsCategory(WpfSettings.WhatsNewPage);
             await Layout();
-            var toggle = Named<CheckBox>(iconsSetting).Single();
+            const string reuseSetting = "Bookmarks go to their open tab";
+            var toggle = Named<CheckBox>(reuseSetting).Single();
             toggle.IsChecked = true;
             toggle.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
-            Check(prefs.BookmarksIconsOnly, "What's New changes the same Icons Only preference used in the sidebar.");
-            prefs.ShowBookmarksBar = false;
-            settings.Refresh();
+            Check(prefs.SidebarBookmarksReuseTab, "What's New sets the sidebar bookmark reuse preference.");
+            var existing = window.OpenTab("https://site0.example/?utm_source=fixture", foreground: false);
+            await Layout(refresh: true);
+            Click(Mark("Site 0"));
             await Layout();
-            Check(!Named<CheckBox>(iconsSetting).Any(), "What's New hides the shortcut when the bookmarks bar is off.");
+            Check(window.Active == existing, "A sidebar bookmark selects the existing tab despite tracking parameters.");
+            Click(Mark("Site 0"));
+            await Layout();
+            Check(window.Active == existing, "Clicking again keeps the existing tab selected.");
+            prefs.NewTabPosition = NewTabPlacement.End;
+            prefs.NewTabRowOnTop = true;
+            var newTab = window.OpenTab(foreground: false);
+            await Layout(refresh: true);
+            var addRow = Named<Button>("New tab (Ctrl+T)").Single();
+            Check(window.CurrentTabs.Last() == newTab &&
+                addRow.TranslatePoint(default, window).Y < window.VisibleTabButton(tab)!.TranslatePoint(default, window).Y,
+                "The New tab row can sit above the tabs while a newly opened tab goes at the end.");
+            window.ShowSettingsCategory(WpfSettings.WhatsNewPage);
+            await Layout();
+            prefs.ShowBookmarksBar = false;
+            await Layout(refresh: true);
+            Check(!Named<CheckBox>(reuseSetting).Any(), "What's New hides the shortcut when the sidebar bookmarks bar is off.");
         }
         finally
         {
             if (!window.IsClosed) window.CloseRequested();
             (prefs.Layout, prefs.Sidebar, prefs.SidebarWidth, prefs.ShowBookmarksBar, prefs.BookmarksInSidebar,
                 prefs.BookmarksIconsOnly, prefs.BookmarksNewTabOnly, prefs.HideSidebarUntilHover, prefs.RoomyTabs, prefs.Narrowed,
-                prefs.SettingsPage, prefs.InstantMotion) = saved;
+                prefs.SettingsPage, prefs.InstantMotion, prefs.SidebarBookmarksReuseTab, prefs.NewTabRowOnTop, prefs.NewTabPosition) = saved;
             app.PreferencesChanged();
         }
     }

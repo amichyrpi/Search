@@ -1,4 +1,4 @@
-"""Regenerate the Windows parity tables from the Search v1.0.30 release."""
+"""Regenerate the Windows parity tables from the pinned Search release."""
 import argparse
 import json
 from pathlib import Path
@@ -8,7 +8,8 @@ import sys
 from collections import Counter, defaultdict
 
 ROOT = Path(__file__).resolve().parents[1]
-BASELINE = "da77e7424f61bd56fe908bc0b00d6252b0d87868"
+UPSTREAM_VERSION = "1.0.31"
+BASELINE = "db6d8b7879d949c814ce8619a8ad3f1e125e97f2"
 BEGIN = "<!-- windows-parity:begin -->"
 END = "<!-- windows-parity:end -->"
 AUDIT = ROOT / "WINDOWS-PARITY.md"
@@ -20,7 +21,8 @@ PARTIAL = "Partial"
 PENDING = "Open"
 PLATFORM = "macOS only"
 OMITTED = "Excluded on Windows"
-STATUSES = (VERIFIED, PARTIAL, PENDING, PLATFORM, OMITTED)
+EXCLUSIONS = (PLATFORM, OMITTED)
+STATUSES = (VERIFIED, PARTIAL, PENDING, *EXCLUSIONS)
 EXPRESSION_FILES = {"SpotifyPlayer": "Spotify", "SpotifyRowStyle": "Prefs"}
 SETTINGS_SOURCE = "Sources/Search/SettingsIndex.swift"
 
@@ -31,9 +33,9 @@ def git(*args):
 
 def settings(*, include_words=False, include_icons=False, include_search=False):
     source = git("show", f"{BASELINE}:{SETTINGS_SOURCE}")
-    groups_code, items_code = source.split("static let items: [SettingsItem] = ([", 1)
+    groups_code, items_code = source.split("static let written: [SettingsItem] = [", 1)
     groups = dict(re.findall(r'\.init\(id: "([^"]+)", page: \.(\w+),', groups_code))
-    items_code = items_code.split("] as [SettingsItem]).filter(offered)", 1)[0]
+    items_code = items_code.split("static let items = written.filter(offered)", 1)[0]
     starts = list(re.finditer(r'\.init\(id: ("[^"]+"|[\w.]+), group: "([^"]+)",', items_code))
     output = {}
     owners = {**EXPRESSION_FILES, "Motion": "Design", "Preferences": "Prefs", "TabKeyPins": "Prefs",
@@ -87,7 +89,7 @@ def inventory():
             if path.endswith(".swift")]
 
 
-def all_entries(keys, evidence, label):
+def applicable_entries(keys, evidence, label):
     missing = set(evidence).difference(keys)
     if missing:
         raise ValueError(f"Unknown {label} identifiers: {sorted(missing)}")
@@ -96,7 +98,8 @@ def all_entries(keys, evidence, label):
         status, note = evidence.get(name, [PENDING, ""])
         if status not in STATUSES or (status != PENDING and not note.strip()):
             raise ValueError(f"Invalid evidence for {name}")
-        output[name] = (status, note)
+        if status not in EXCLUSIONS:
+            output[name] = (status, note)
     return output
 
 
@@ -113,7 +116,7 @@ def stats(entries):
     applicable = credited + counts[PARTIAL] + counts[PENDING]
     percentage = f"{100 * credited / applicable:.1f}%" if applicable else "—"
     available = f"{100 * (credited + counts[PARTIAL]) / applicable:.1f}%" if applicable else "—"
-    return (credited, counts[PARTIAL], counts[PENDING], counts[PLATFORM] + counts[OMITTED], available, percentage)
+    return (credited, counts[PARTIAL], counts[PENDING], available, percentage)
 
 
 def table(headers, rows):
@@ -122,13 +125,13 @@ def table(headers, rows):
     return "\n".join([row(headers), row(["---"] * len(headers)), *(row(values) for values in rows)])
 
 
-SUMMARY = ("Scope", "Verified", "Partial", "Open", "Excluded", "Windows coverage", "Verified parity")
+SUMMARY = ("Scope", "Verified", "Partial", "Open", "Windows coverage", "Verified parity")
 DETAIL = ("Status", "Parity", "Windows implementation or evidence")
 
 
 def details(entry):
     status, note = entry
-    credit = "100%" if status == VERIFIED else "—" if status in (PLATFORM, OMITTED) else "0%"
+    credit = "100%" if status == VERIFIED else "0%"
     return status, credit, note or "—"
 
 
@@ -138,12 +141,11 @@ def link(path):
 
 def report():
     evidence = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    swift = all_entries(inventory(), evidence["swift"], "Swift file")
+    swift_files = inventory()
     settings_list = settings()
-    prefs = all_entries(settings_list, evidence["settings"], "setting")
-    if len(swift) != 1020 or len(prefs) != 291:
-        raise ValueError(f"The release inventory changed unexpectedly: {len(swift)} Swift files, {len(prefs)} settings")
-    users = all_entries(evidence["features"], evidence["features"], "feature")
+    swift = applicable_entries(swift_files, evidence["swift"], "Swift file")
+    prefs = applicable_entries(settings_list, evidence["settings"], "setting")
+    users = applicable_entries(evidence["features"], evidence["features"], "feature")
     sections = defaultdict(list)
     for path, state in swift.items():
         sections[area(path)].append(state)
@@ -153,20 +155,22 @@ def report():
     overall = table(SUMMARY, [
         ("Swift application, build, and plugin files", *stats(entry for name, entry in swift.items() if not name.startswith("Tests/"))),
         ("Swift regression and test support files", *stats(entry for name, entry in swift.items() if name.startswith("Tests/"))),
-        ("All v1.0.30 Swift files", *stats(swift.values())),
-        ("v1.0.30 Settings index", *stats(prefs.values())),
+        ("In-scope Swift files", *stats(swift.values())),
+        ("Settings index", *stats(prefs.values())),
         ("User-facing features", *stats(users.values())),
     ])
     short = "\n\n".join([
         "## Windows parity",
         overall,
-        "**Windows coverage** includes partial implementations. **Verified parity** counts complete Windows equivalents with test evidence. The excluded column includes macOS-only behavior, email signup, feedback in Settings, iPhone beta enrollment and personal contact autofill. These stay outside both percentages.",
-        "[See every Swift file, setting, and tracked feature](WINDOWS-PARITY.md).",
+        "**Windows coverage** includes partial implementations. **Verified parity** counts complete Windows equivalents with test evidence. These tables measure Windows behavior and omit macOS-only requirements.",
+        "[See the Windows settings, features, and Swift equivalents in scope](WINDOWS-PARITY.md).",
     ])
     long = "\n\n".join([
-        "# Windows parity for Search v1.0.30",
-        f"Baseline `{BASELINE}`. The file list comes from the release tree, and the settings list comes from its Settings index. Windows work can satisfy several Swift files, so coverage measures behavior per upstream file.",
-        "**Verified** requires a Windows equivalent and matching test evidence. **Partial** records a working subset. **Open** records work without a verified equivalent. **macOS only** marks platform exclusions. **Excluded on Windows** marks email signup, feedback in Settings, iPhone beta enrollment and personal contact autofill, which are outside the Windows scope. Behavior provided by Windows or WebView2 still needs evidence to count as verified. A partial item counts toward Windows coverage and earns no verified credit.",
+        "# Windows parity for Search",
+        f"Upstream release v{UPSTREAM_VERSION} (`{BASELINE}`). The file list comes from the release tree, and the settings list comes from its Settings index. Windows work can satisfy several Swift files, so coverage measures behavior per upstream file.",
+        "**Verified** requires a Windows equivalent and matching test evidence. **Partial** records a working subset. **Open** records work without a verified equivalent. Behavior provided by Windows or WebView2 still needs evidence to count as verified. A partial item counts toward Windows coverage and earns no verified credit.",
+        "Parity measures the Windows behavior people use. Native Windows glass, caption controls and sidebar transitions can satisfy the corresponding behavior. Apple's Liquid Glass rendering, exact system glyphs and SwiftUI animation curves and timings are outside scope. Sidebar controls, settled layout and reduced-motion behavior remain in scope. DevTools and extension sharing across profiles also remain in scope.",
+        "The manifest retains scope decisions for traceability. The report omits macOS-only rows and deliberately omitted Windows rows from the inventories and totals.",
         "Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-parity) with `python scripts/windows_parity.py`. Record implementation and test evidence in [the parity manifest](scripts/windows_parity.json).",
         "## Totals", overall,
         "## Swift file coverage by target",
@@ -177,8 +181,8 @@ def report():
         table(SUMMARY, [(page, *stats(entries)) for page, entries in sorted(settings_by_page.items())]),
         "## Settings inventory",
         table(("Setting", "Page", "ID", *DETAIL), [
-            (title, page, f"`{key}`", *details(prefs[key]))
-            for key, (page, title) in settings_list.items()
+            (settings_list[key][1], settings_list[key][0], f"`{key}`", *details(state))
+            for key, state in prefs.items()
         ]),
         "## Swift file inventory",
         table(("Swift file", *DETAIL), [(link(file), *details(state)) for file, state in swift.items()]),

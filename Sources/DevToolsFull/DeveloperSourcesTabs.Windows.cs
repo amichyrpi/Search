@@ -94,7 +94,8 @@ internal sealed partial class InspectorView
     private void ChangeQuickSourceFold(bool value)
     {
         foldPreview.IsChecked = value;
-        Target.RememberInspectorPresentation(prefs => prefs.InspectorFoldQuickSource = value);
+        Target.RememberInspectorPresentation(prefs => inspectorOwner.Prefs.InspectorFoldQuickSource = value);
+        RefreshSourceFoldingPreference();
     }
 
     private void ToggleQuickSource()
@@ -109,7 +110,7 @@ internal sealed partial class InspectorView
         if (quickSourcePane.Visibility != Visibility.Visible) return;
         quickSourceName.Text = selectedSource?.Url ?? "Select a file in Sources";
         var language = selectedSource?.Language ?? "";
-        var text = sourceText.Text;
+        var text = originalSourceText;
         var line = new Paragraph { Margin = new Thickness(0) };
         var plain = false;
         foreach (var token in DeveloperSourcesFormatting.Preview(text, language, foldPreview.IsChecked == true))
@@ -207,7 +208,9 @@ internal sealed partial class InspectorView
         switch (key, modifiers)
         {
             case (Key.E, ModifierKeys.Control) when sourceText.IsKeyboardFocusWithin && sourceText.SelectionLength > 0:
-                var selection = sourceText.SelectedText;
+                var selectionStart = OriginalOffset(sourceText.SelectionStart);
+                var selectionEnd = OriginalOffset(sourceText.SelectionStart + sourceText.SelectionLength);
+                var selection = originalSourceText[selectionStart..Math.Max(selectionStart, selectionEnd)];
                 sourceSearchAll.IsChecked = false;
                 sourceRegex.IsChecked = false;
                 sourceQuery.Text = selection;
@@ -271,17 +274,18 @@ internal sealed partial class InspectorView
         else if (query.StartsWith(':'))
         {
             var pieces = query[1..].Split(':');
-            var count = 1 + sourceText.Text.Count(character => character == '\n');
+            var count = 1 + sourceProjection.Text.Count(character => character == '\n');
             var col = pieces.Length > 1 && int.TryParse(pieces[1], out var column) ? Math.Max(1, column) : 1;
             var line = int.TryParse(pieces[0], out var n) ? Math.Clamp(n, 1, count) : 0;
             rows = line == 0 ? [new SourceChoice($"Enter a line from 1 to {count}.")] :
-                [new SourceChoice($"Go to line {line}, column {col}", Offset: DeveloperSourcesQuickOpen.Offset(sourceText.Text, line, col))];
+                [new SourceChoice($"Go to line {line}, column {col}",
+                    Offset: OriginalOffset(DeveloperSourcesQuickOpen.Offset(sourceProjection.Text, line, col)))];
         }
         else if (query.StartsWith('@'))
         {
-            if (outlineText != sourceText.Text)
+            if (outlineText != originalSourceText)
             {
-                outlineText = sourceText.Text;
+                outlineText = originalSourceText;
                 outline = DeveloperSourcesQuickOpen.Outline(outlineText, selectedSource?.Language ?? "");
             }
             rows = outline.Count == 0 ? [new SourceChoice("No symbols in this file")] :
@@ -334,7 +338,7 @@ internal sealed partial class InspectorView
         if (editingSnippet != null) CloseSnippet();
         sourceText.Focus();
         if (choice.File is { } file) _ = OpenAtLocation(file, choice.Line, choice.Column);
-        else if (choice.Offset is int offset && offset <= sourceText.Text.Length) RevealSourceMatch(offset, 0);
+        else if (choice.Offset is int offset && offset <= originalSourceText.Length) RevealSourceMatch(offset, 0);
     }
 
     private async Task OpenAtLocation(SourceFile file, int? line, int? column)
@@ -342,9 +346,8 @@ internal sealed partial class InspectorView
         var revision = ++quickRevision;
         if (selectedSource != file || sourceText.Text.Length == 0) await OpenSource(file);
         if (dead || revision != quickRevision || selectedSource != file || line == null) return;
-        var offset = DeveloperSourcesQuickOpen.Offset(formattedSource?.Original ?? sourceText.Text, line.Value, column ?? 1);
-        sourceText.UpdateLayout();
-        RevealSourceMatch(formattedSource?.ToFormatted(offset) ?? offset, 0);
+        var offset = DeveloperSourcesQuickOpen.Offset(originalSourceText, line.Value, column ?? 1);
+        RevealSourceMatch(offset, 0);
     }
 
     // Recorded and imported links are only lookups into this inspected
@@ -390,8 +393,8 @@ internal sealed partial class InspectorView
     private void RememberSourcePosition()
     {
         if (currentFile is not { } tab || sourceText.Text.Length == 0) return;
-        tab.Start = sourceText.SelectionStart;
-        tab.Length = sourceText.SelectionLength;
+        tab.Start = OriginalOffset(sourceText.SelectionStart);
+        tab.Length = Math.Max(0, OriginalOffset(sourceText.SelectionStart + sourceText.SelectionLength) - tab.Start);
         tab.X = sourceText.HorizontalOffset;
         tab.Y = sourceText.VerticalOffset;
     }
@@ -501,28 +504,27 @@ internal sealed partial class InspectorView
     {
         if (currentFile is not { } tab || sourceText.Text.Length == 0) return;
         var revision = ++sourceTextRevision;
-        var selection = sourceText.SelectionStart;
-        var end = selection + sourceText.SelectionLength;
+        var selection = OriginalOffset(sourceText.SelectionStart);
+        var end = OriginalOffset(sourceText.SelectionStart + sourceText.SelectionLength);
         prettyButton.IsEnabled = false;
         try
         {
-            if (formattedSource is { } formatted)
+            if (formattedSource is not null)
             {
-                selection = formatted.ToOriginal(selection);
-                end = formatted.ToOriginal(end);
-                sourceText.Text = formatted.Original;
                 formattedSource = null;
             }
             else
             {
-                var text = sourceText.Text;
-                var result = await Task.Run(() => new DeveloperSourcesFormatting(text, tab.File.Language));
+                var result = await Task.Run(() => new DeveloperSourcesFormatting(originalSourceText, tab.File.Language));
                 if (dead || revision != sourceTextRevision) return;
                 formattedSource = result;
-                sourceText.Text = result.Text;
-                selection = result.ToFormatted(selection);
-                end = result.ToFormatted(end);
             }
+            foldedSourceLines.Clear();
+            sourceProjection = DeveloperSourcesFoldProjection.Create(formattedSource?.Text ?? originalSourceText,
+                tab.File.Language, foldedSourceLines);
+            sourceText.Text = sourceProjection.Text;
+            lineNumbers.SetFoldLines(inspectorOwner.Prefs.InspectorFoldQuickSource
+                ? sourceProjection.Folds.Select(item => SourceLineForFormattedOffset(item.Start)) : []);
             tab.Pretty = formattedSource is not null;
             UpdateSourceMarkers();
             UpdateFormatButton();

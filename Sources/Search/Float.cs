@@ -6,6 +6,7 @@ public sealed partial class Preferences
 {
     public bool FloatsOnLeave { get; set; } = true;
     public bool FloatsAway { get; set; }
+    public bool FloatsScrolled { get; set; }
     public bool FloatMinimizes { get; set; } = true;
     public bool FloatFlicks { get; set; } = true;
     public FloatStyle FloatStyle { get; set; }
@@ -138,7 +139,7 @@ public readonly record struct FloatFrame(double X, double Y, double Width, doubl
     }
 }
 
-public enum FloatReason { Command, LeaveTab, LeaveWindow }
+public enum FloatReason { Command, LeaveTab, LeaveWindow, ScrollPast }
 
 public static class FloatPolicy
 {
@@ -151,7 +152,7 @@ public static class FloatPolicy
 
     public static bool OffersChoice(Preferences prefs, Uri? page, bool isPrivate) =>
         !isPrivate && page is { IsAbsoluteUri: true, Scheme: "https" or "http" } &&
-        (prefs.FloatsOnLeave || prefs.FloatsAway || prefs.MeetPiP && MeetPiP.Applies(page));
+        (prefs.FloatsOnLeave || prefs.FloatsAway || prefs.FloatsScrolled || prefs.MeetPiP && MeetPiP.Applies(page));
 
     public static bool MayLift(Preferences prefs, Uri? page, FloatReason reason, bool isPrivate, bool grounded)
     {
@@ -161,6 +162,7 @@ public static class FloatPolicy
         // sessions only put content there after an explicit command.
         if (isPrivate || grounded) return false;
         if (MeetPiP.Applies(page)) return reason == FloatReason.LeaveTab && prefs.MeetPiP;
+        if (reason == FloatReason.ScrollPast) return prefs.FloatsScrolled && page.Scheme is "http" or "https";
         return reason == FloatReason.LeaveTab ? prefs.FloatsOnLeave : prefs.FloatsAway;
     }
 }

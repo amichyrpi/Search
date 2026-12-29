@@ -9,7 +9,8 @@ internal static partial class SmokeTest
     {
         Check(app.IsTest && new Uri(origin).IsLoopback, "Use only local pages and a disposable shortcut profile.");
         var prefs = app.Prefs;
-        var before = (prefs.FloatingNewTab, prefs.NewTabEveryTime, prefs.NewTabsPrivate, prefs.SettingsPage);
+        var before = (prefs.FloatingNewTab, prefs.NewTabEveryTime, prefs.NewTabsPrivate, prefs.SettingsPage,
+            prefs.DarkenPages, prefs.CloseAfterHours);
         var old = prefs.Shortcuts.ToArray();
         prefs.Shortcuts.Clear();
         prefs.FloatingNewTab = prefs.NewTabsPrivate = false;
@@ -58,6 +59,50 @@ internal static partial class SmokeTest
             Check(window.ShortcutOwner(Key.T, ModifierKeys.Control, "")?.Id == "newTab" &&
                 window.ShortcutOwner(Key.Space, ModifierKeys.Control, "") == null, "Reset restores only the default key.");
 
+            prefs.DarkenPages = false;
+            prefs.CloseAfterHours = 0;
+            window.ShowSettingsCategory("Keyboard & Mouse");
+            await Idle(window, token);
+            view = VisualChildren(window).OfType<WpfSettings>().Single();
+            var hunt = VisualChildren(view).OfType<TextBox>().Single(box =>
+                AutomationProperties.GetName(box) == "Search commands or keys");
+            hunt.Text = "Darken This Site";
+            Check(!VisualChildren(view).OfType<Button>().Any(button =>
+                AutomationProperties.GetName(button) == "Darken This Site shortcut"),
+                "Disabled page darkening hides its shortcut from editor search.");
+            hunt.Text = "Pause Darkening";
+            Check(!VisualChildren(view).OfType<Button>().Any(button =>
+                AutomationProperties.GetName(button) == "Pause Darkening shortcut"),
+                "Disabled page darkening hides its pause shortcut too.");
+            hunt.Text = "Archived Tabs";
+            Check(!VisualChildren(view).OfType<Button>().Any(button =>
+                AutomationProperties.GetName(button).StartsWith("Archived Tabs", StringComparison.Ordinal)),
+                "Archived Tabs is hidden when automatic tab closing is off.");
+
+            prefs.DarkenPages = true;
+            prefs.CloseAfterHours = 24;
+            prefs.Shortcuts["view.dusk"] = "Ctrl+Alt+Shift+D";
+            view.Refresh();
+            await Idle(window, token);
+            view = VisualChildren(window).OfType<WpfSettings>().Single();
+            hunt = VisualChildren(view).OfType<TextBox>().Single(box =>
+                AutomationProperties.GetName(box) == "Search commands or keys");
+            hunt.Text = "Darken This Site";
+            var dusk = VisualChildren(view).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == "Darken This Site shortcut");
+            Check(AutomationProperties.GetItemStatus(dusk) == "Ctrl+Alt+Shift+D" &&
+                JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(prefs))!.Shortcuts["view.dusk"] == "Ctrl+Alt+Shift+D",
+                "Re-enabling page darkening restores its persisted custom shortcut in the editor.");
+            hunt.Text = "Ctrl + Alt + Shift + D";
+            Check(VisualChildren(view).OfType<Button>().Any(button =>
+                AutomationProperties.GetName(button) == "Darken This Site shortcut"),
+                "Searching the restored custom key accepts the menu-style spacing.");
+            hunt.Text = "Archived Tabs";
+            Check(VisualChildren(view).OfType<Button>().Any(button =>
+                AutomationProperties.GetName(button).StartsWith("Archived Tabs", StringComparison.Ordinal)),
+                "Archived Tabs returns to editor search when automatic tab closing is enabled.");
+            window.CloseSettings();
+
             prefs.Shortcuts["back"] = "Ctrl+Left";
             prefs.Shortcuts["forward"] = "Ctrl+Right";
             window.FocusAddress(true);
@@ -93,7 +138,8 @@ internal static partial class SmokeTest
         finally
         {
             window.CloseRequested();
-            (prefs.FloatingNewTab, prefs.NewTabEveryTime, prefs.NewTabsPrivate, prefs.SettingsPage) = before;
+            (prefs.FloatingNewTab, prefs.NewTabEveryTime, prefs.NewTabsPrivate, prefs.SettingsPage,
+                prefs.DarkenPages, prefs.CloseAfterHours) = before;
             prefs.Shortcuts.Clear();
             foreach (var (id, gesture) in old) prefs.Shortcuts[id] = gesture;
         }

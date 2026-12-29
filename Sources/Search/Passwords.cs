@@ -110,6 +110,7 @@ internal sealed partial class TabPage
                     passwordLoadedNavigation = args.IsSuccess && !passwordCertificateError ? args.NavigationId : null;
             };
             await InstallLoginOffers(core);
+            if (!disposed) await InstallCardSubmissionWatcher(core);
         }
         catch (Exception error) when (SavedLoginUnavailable(error)) { }
     }

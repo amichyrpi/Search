@@ -100,8 +100,23 @@
     } catch { return false; }
   }
 
-  Object.defineProperty(globalThis, key, { value(action, expected, primary) {
+  Object.defineProperty(globalThis, key, { value(action, expected, primary, value) {
     if (expected && expected !== documentId) return 0;
+    if (action === 'position' || action === 'seek' || action === 'volume') {
+      const el = active().find(item => !item.muted && item.volume > 0) || held[0]?.el || active()[0];
+      if (!el || el.ended || el.error) return null;
+      const duration = Number.isFinite(el.duration) && el.seekable.length ? el.duration : 0;
+      if (action === 'position')
+        return [duration ? el.currentTime : 0, duration, el.muted ? 0 : el.volume];
+      if (!Number.isFinite(value)) return 0;
+      if (action === 'seek' && duration)
+        el.currentTime = Math.max(0, Math.min(duration, value));
+      if (action === 'volume') {
+        el.volume = Math.max(0, Math.min(1, value));
+        if (value > 0) el.muted = false;
+      }
+      return 1;
+    }
     if (action === 'discard') {
       held = [];
       heldSession = false;

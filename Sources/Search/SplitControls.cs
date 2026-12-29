@@ -454,7 +454,8 @@ internal sealed partial class BrowserWindow
             }
         }
         if (syncPages)
-            foreach (var (id, target) in web) target.SetVisible(SplitPaneIsVisible(id));
+            foreach (var (id, target) in web)
+                target.SetVisible(soloSplitPane is { } solo ? solo == id : panes.Contains(id));
     }
 
     private SplitShape ActiveSplitShape() => splitDrag is { } drag

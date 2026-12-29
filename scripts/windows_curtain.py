@@ -1,4 +1,4 @@
-"""Sync the JS picker in Curtain.Windows.cs with Search v1.0.30 Curtain.swift.
+"""Sync the JS picker in Curtain.Windows.cs with the pinned Search release.
 
 Run python scripts/windows_curtain.py to update the three JS constants, or
 add --check to verify the committed copy. The C# world/host integration and

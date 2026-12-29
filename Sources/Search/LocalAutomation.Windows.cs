@@ -7,6 +7,32 @@ using Microsoft.Win32;
 
 namespace Search.Windows;
 
+internal sealed partial class App
+{
+    internal const string ReviewPlanSwitch = "--review-test-plan";
+    private const string ReviewPlanPrefix = ReviewPlanSwitch + " ";
+#if SEARCH_SMOKE_TESTS
+    internal string? ReviewPlanPathForTest { get; set; }
+#endif
+
+    internal static string? ReviewPlanTarget(string path) =>
+        path.Length is >= 4 and <= 8192 && char.IsAsciiLetter(path[0]) && path[1] == ':' &&
+        Path.IsPathFullyQualified(path) && !path.AsSpan(2).Contains(':') && !path.Any(char.IsControl) &&
+        Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase)
+            ? ReviewPlanPrefix + path : null;
+
+    private bool TryReviewLocalTestPlan(string target)
+    {
+        if (!target.StartsWith(ReviewPlanPrefix, StringComparison.Ordinal)) return false;
+        var path = target[ReviewPlanPrefix.Length..];
+        if (!Prefs.EnableLocalAutomation || ReviewPlanTarget(path) is null) return true;
+        var window = NextRegularWindow();
+        if (window is { CanStartLocalAutomation: false }) return true;
+        (IsTest ? window : ShowFront(window))?.ReviewLocalAutomationPlan(path);
+        return true;
+    }
+}
+
 internal sealed partial class BrowserWindow
 {
     private LocalAutomationWindow? automationWindow;
@@ -17,7 +43,10 @@ internal sealed partial class BrowserWindow
 
     internal bool IsLocalAutomationRunning => automationWindow is { IsRunning: true };
 
-    internal void ChooseLocalAutomationPlan()
+    internal void ChooseLocalAutomationPlan() => OpenLocalAutomationReview(null);
+    internal void ReviewLocalAutomationPlan(string path) => OpenLocalAutomationReview(path);
+
+    private void OpenLocalAutomationReview(string? path)
     {
         if (!CanStartLocalAutomation || Prefs.LocalAutomationSession is not { } session) return;
         var window = new LocalAutomationWindow(() => AutomationAvailable && Prefs.LocalAutomationSession == session)
@@ -26,6 +55,7 @@ internal sealed partial class BrowserWindow
         };
         automationWindow = window;
         window.Closed += (_, _) => automationWindow = null;
+        if (path is not null) window.LoadPlanFile(path);
         window.Show();
     }
 

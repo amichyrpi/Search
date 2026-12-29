@@ -358,6 +358,7 @@ internal sealed class LocalMarkdownView : DockPanel, IDisposable
             catch (Exception error) when (error is InvalidOperationException or COMException) { }
             finally { if (current == document) restoreOffset = 0; }
         };
+        core.DownloadStarting += (_, args) => { args.Handled = true; args.Cancel = true; };
         core.NewWindowRequested += (_, args) =>
         {
             args.Handled = true;

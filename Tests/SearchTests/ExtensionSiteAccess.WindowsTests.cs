@@ -94,7 +94,7 @@ internal static partial class SmokeTest
                 Check(Contains(details, "Enabled in this profile") &&
                     Contains(details, "http://" + host + allowed + "*") && Contains(details, "http://localhost/*") &&
                     Contains(details, "Excluded patterns") && Contains(details, "companion desktop app") &&
-                    Contains(details, ExtensionSiteAccessView.ProfileControl),
+                    Contains(details, ExtensionSiteAccessView.ProfileControl) && Contains(details, "does not expose per-site controls"),
                     "Extension settings presents requested and optional patterns, script exclusions, API compatibility, and the profile control.");
 
                 await ToggleEnabled();

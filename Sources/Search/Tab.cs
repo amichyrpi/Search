@@ -33,6 +33,9 @@ internal sealed partial class TabPage : IDisposable
     private readonly TypedAddressNavigation typedNavigation = new();
     private long issuedNavigation;
     private Uri? navigationSite;
+    private Uri? bookmarkNavigationStart;
+    private Uri? bookmarkRedirectDestination;
+    private (Uri Source, Uri? Frame, Uri Target)? provisionalPopup;
     private ulong currentNavigationId;
     private ulong readingNavigation;
     private CancellationTokenSource? siteDiscovery;
@@ -71,7 +74,14 @@ internal sealed partial class TabPage : IDisposable
     private int? liveIconSource;
     internal bool HasLiveIcon => liveIconPage != null;
     private string? IconPage => Source?.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
-    internal Uri? Source => Uri.TryCreate(Core?.Source, UriKind.Absolute, out var url) ? url : null;
+    internal Uri? Source
+    {
+        get
+        {
+            try { return Uri.TryCreate(Core?.Source, UriKind.Absolute, out var url) ? url : null; }
+            catch (Exception error) when (error is COMException or InvalidOperationException) { return null; }
+        }
+    }
 
     internal TabPage(BrowserWindow owner, App app, Tab tab, string profile, bool isPeek = false, bool popup = false,
         string? inheritedProfile = null)
@@ -111,6 +121,14 @@ internal sealed partial class TabPage : IDisposable
         {
             this.owner.PageFocused(this);
             if (!Tab.Private && !this.owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile);
+        };
+        control.PreviewMouseDown += (_, args) =>
+        {
+            if (args.ChangedButton is MouseButton.Left or MouseButton.Middle) downloadInputAt = Environment.TickCount64;
+        };
+        control.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key is Key.Enter or Key.Space) downloadInputAt = Environment.TickCount64;
         };
         control.PreviewMouseWheel += (_, args) =>
         {
@@ -269,7 +287,7 @@ internal sealed partial class TabPage : IDisposable
                 // Arm the fallback on categories and results too. They can open listings without a new document.
                 if (args.NavigationId == currentNavigationId && OffersStoreInstall &&
                     ExtensionStore.IsStoreSource(Source))
-                    _ = Execute(ExtensionStore.DocumentStart(channel));
+                    _ = RefreshStoreListing(installBridge: true);
                 if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad(null);
                 owner.LittleNavigationCommitted(this);
                 if (heldPeek) ApplyPeekHold();
@@ -301,6 +319,7 @@ internal sealed partial class TabPage : IDisposable
                 else
                 {
                     SyncAddress();
+                    if (OffersStoreInstall && ExtensionStore.IsStoreSource(Source)) _ = RefreshStoreListing();
                     RefreshDusk(again: true);
                     UpdatePullRequestSource();
                     _ = ApplyCustomFilters();
@@ -309,8 +328,10 @@ internal sealed partial class TabPage : IDisposable
             core.HistoryChanged += (_, _) => owner.PageChanged(this);
             core.DocumentTitleChanged += (_, _) =>
             {
-                Tab.Title = Address.Clean(core.DocumentTitle);
-                if (Tab.Title.Length == 0) Tab.Title = null;
+                var clean = Address.Clean(core.DocumentTitle);
+                var title = clean.Length == 0 ? null : clean;
+                if (Tab.Title == title) return;
+                Tab.Title = title;
                 owner.PageChanged(this, titleOnly: true);
             };
             core.FaviconChanged += async (_, _) =>
@@ -388,6 +409,7 @@ internal sealed partial class TabPage : IDisposable
     internal void ApplyPreferences(bool refreshScript = true)
     {
         DismissLoginOffer();
+        RefreshCheckoutCardSetting();
         RefreshWebMIDI();
         if (!app.Prefs.SiteNotifications && notificationPrompt) CancelPermission();
         if (Core is not { } core) return;
@@ -419,6 +441,7 @@ internal sealed partial class TabPage : IDisposable
             UpdatePinMode();
             RefreshMediaSettings();
             RefreshInputSettings();
+            _ = RefreshScrolledVideo(core);
             _ = UpdateDocumentScript();
             _ = ApplyCustomFilters();
         }
@@ -462,7 +485,11 @@ internal sealed partial class TabPage : IDisposable
     {
         if (owner.PageFillsScreen(this)) show = true;
         if (visible && !show) Tab.LeftScreen = DateTimeOffset.UtcNow;
-        if (!visible && show) owner.ForgetSwitcherPreview(this);
+        if (!visible && show)
+        {
+            owner.ForgetSwitcherPreview(this);
+            if (OffersStoreInstall && ExtensionStore.IsStoreSource(Source)) _ = RefreshStoreListing();
+        }
         visible = show;
         if (!show) Uncover();
         if (show) app.BackgroundLoads.Shown(this);
@@ -483,6 +510,7 @@ internal sealed partial class TabPage : IDisposable
         UpdateAuthenticationVisibility();
         if (show) WakeIfNeeded();
         if (show) RefreshReader();
+        if (show && !string.IsNullOrEmpty(app.Prefs.TranslateAlways)) _ = TryAutomaticTranslation();
     }
 
     internal void UpdatePinMode()
@@ -522,6 +550,7 @@ internal sealed partial class TabPage : IDisposable
     internal void Navigate(Uri url, bool typed = false)
     {
         ResetLookup();
+        explicitDownloadNavigation = true;
         pending = url;
         pendingTypedAddress = BrowserWindow.TakeTypedAddress(Tab, url, typed);
         navigateWhenReady = true;
@@ -565,7 +594,13 @@ internal sealed partial class TabPage : IDisposable
         }
         typedNavigation.Issue(pending, typedAddress);
         requestedOptions = pending.Scheme == "chrome-extension" ? pending.AbsoluteUri : null;
-        core.Navigate(Address.ForCopy(pending));
+        try { core.Navigate(Address.ForCopy(pending)); }
+        catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException)
+        {
+            pending = null;
+            explicitDownloadNavigation = false;
+            if (!disposed && !owner.IsClosed) Fail("This page couldn't be opened.");
+        }
     }
 
     private void NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
@@ -613,6 +648,14 @@ internal sealed partial class TabPage : IDisposable
             args.Cancel = true;
             return;
         }
+        if (ShouldBlockNavigation(url, args))
+        {
+            args.Cancel = true;
+            downloadNavigation = null;
+            owner.RememberPopup(Tab, url);
+            return;
+        }
+        TrackDownloadNavigation(args, url);
         TrackHTTPSNavigation(url, args);
         ResetAuthentication(!args.IsRedirected && (pending != null || args.IsUserInitiated ||
             args.NavigationKind == CoreWebView2NavigationKind.Reload));
@@ -640,6 +683,11 @@ internal sealed partial class TabPage : IDisposable
         owner.ForgetSwitcherPreview(this);
         lastPreview = null;
         browserCapture = null;
+        if (args.NavigationId != currentNavigationId)
+        {
+            bookmarkNavigationStart = url;
+            bookmarkRedirectDestination = null;
+        }
         navigationSite = url;
         siteDiscovery?.Cancel();
         PartialContentCheck = null;
@@ -658,6 +706,16 @@ internal sealed partial class TabPage : IDisposable
 
     private async void NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
     {
+        if (args.NavigationId == currentNavigationId && args.IsSuccess &&
+            bookmarkNavigationStart is { Scheme: "http" or "https" } start &&
+            navigationSite is { Scheme: "http" or "https" } destination &&
+            !BrowserWindow.SameBookmarkAddress(start, destination) && !RedirectedToSignIn(start, destination))
+            bookmarkRedirectDestination = destination;
+        if (args.NavigationId == currentNavigationId && args.IsSuccess && navigationSite?.Scheme is "http" or "https")
+        {
+            provisionalPopup = null;
+            downloadNavigation = null;
+        }
         if (disposed) return;
         if (args.NavigationId == currentNavigationId) Uncover();
         var typedAddress = typedNavigation.Complete(args.NavigationId, DateTimeOffset.UtcNow);
@@ -687,6 +745,7 @@ internal sealed partial class TabPage : IDisposable
             if (disposed || args.NavigationId != currentNavigationId) return;
             SetZoom();
             owner.RecordVisit(this, typedAddress?.Address);
+            if (!string.IsNullOrEmpty(app.Prefs.TranslateAlways)) _ = TryAutomaticTranslation();
             if (CanLearnSiteSearch() && Source is { Scheme: "https" } home)
                 _ = LearnSiteSearch(home, args.NavigationId);
             if (pendingRestore)
@@ -729,6 +788,22 @@ internal sealed partial class TabPage : IDisposable
                 owner.Status("This page couldn't be reached.");
         }
         owner.PageChanged(this);
+    }
+
+    internal bool WasRedirectedFrom(Uri address) =>
+        bookmarkNavigationStart is { } start && BrowserWindow.SameBookmarkAddress(start, address) &&
+        bookmarkRedirectDestination is { } destination && Source is { } current &&
+        BrowserWindow.SameBookmarkAddress(destination, current);
+
+    private static bool RedirectedToSignIn(Uri origin, Uri destination)
+    {
+        var route = destination.IdnHost + "/" + destination.AbsolutePath;
+        if (System.Text.RegularExpressions.Regex.IsMatch(route,
+            @"\b(log[-_]?in|log[-_]?on|sign[-_]?in|sign[-_]?on|sso|auth|oauth2?|authorize|authenticate|saml2?|servicelogin)\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+            return true;
+        return origin.AbsolutePath.Length > 1 &&
+            Uri.UnescapeDataString(destination.Query).Contains(origin.AbsolutePath, StringComparison.Ordinal);
     }
 
     private void SetDocumentLoad((ulong Navigation, double Fraction)? progress)
@@ -818,9 +893,36 @@ internal sealed partial class TabPage : IDisposable
     private void FollowEmailLink(string raw, bool userInitiated) =>
         _ = owner.Dispatcher.BeginInvoke(() => { if (!disposed) owner.FollowEmailLink(raw, Tab, userInitiated); });
 
+    private bool BlocksWebDestination(Uri destination, Uri source, string type) =>
+        ShieldEnabled(source) && (Shield.Blocks(destination, source) ||
+            app.Prefs.UsesCustomFilters && app.Filters.Rules.Evaluate(destination, source, type).Blocked);
+
+    private bool ShouldBlockNavigation(Uri address, CoreWebView2NavigationStartingEventArgs args)
+    {
+        if (address.Scheme is not ("http" or "https")) return false;
+        if (provisionalPopup is { } opened &&
+            (BlocksWebDestination(address, opened.Source, "popup") ||
+                app.Prefs.BlockPopups && PopUnders.Refuses(address, opened.Source, opened.Frame, opened.Target, sized: false)))
+            return true;
+        var initiator = args.IsRedirected ? bookmarkNavigationStart :
+            pending == null && args.NavigationKind == CoreWebView2NavigationKind.NewDocument ? Source : null;
+        return initiator is { Scheme: "http" or "https" } && !FormRelay.SameOrigin(address, initiator) &&
+            BlocksWebDestination(address, initiator, "document");
+    }
+
     private async void NewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs args)
     {
+        try { await OpenRequestedWindow(args); }
+        catch (Exception error) when (error is InvalidOperationException or COMException or ArgumentException or NotSupportedException)
+        {
+            if (!disposed && !owner.IsClosed) owner.Status("The pop-up couldn't be opened.");
+        }
+    }
+
+    private async Task OpenRequestedWindow(CoreWebView2NewWindowRequestedEventArgs args)
+    {
         args.Handled = true;
+        if (disposed || owner.IsClosed || Core is not { } senderCore) return;
         if (MailDraft.IsMailto(args.Uri))
         {
             FollowEmailLink(args.Uri, args.IsUserInitiated);
@@ -831,11 +933,17 @@ internal sealed partial class TabPage : IDisposable
             RequestApp(appLink, PopupSource(args), args.IsUserInitiated, allowGrant: false);
             return;
         }
-        if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var link) || link.Scheme is not ("http" or "https") &&
+        if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var link) || link.UserInfo.Length != 0 ||
+            link.Scheme is not ("http" or "https") &&
             link.AbsoluteUri != Address.Blank) return;
-        if (app.Prefs.UsesCustomFilters && Source is { Scheme: "http" or "https" } page &&
-            link.Scheme is "http" or "https" && ShieldEnabled(page) && app.Filters.Rules.Evaluate(link, page, "popup").Blocked)
+        var page = Source;
+        var sourceRevision = StoreLocationRevision;
+        if (page?.Scheme is "http" or "https" && link.Scheme is "http" or "https" &&
+            BlocksWebDestination(link, page, "popup"))
+        {
+            owner.RememberPopup(Tab, link);
             return;
+        }
         var frame = PopupSource(args);
         var now = PopupGesture.Now;
         // The script supplies modifiers and deduplication. Windows remains the
@@ -844,10 +952,10 @@ internal sealed partial class TabPage : IDisposable
             mainFrame: frame != null && FormRelay.SameOrigin(frame, Source));
         if (!clicked && Gesture.Spent(now)) return;
         var behind = clicked && Gesture.Behind;
-        var allowed = Tab.Popups.Allows(app.Prefs, Source, frame);
-        if (!allowed && (!args.IsUserInitiated && app.Prefs.BlockPopups ||
-            clicked && Gesture.Pointer && !behind && Source is { Scheme: "https" or "http" } current &&
-            ShieldEnabled(current) && PopUnders.Refuses(link, current, frame, Gesture.Link, args.WindowFeatures.HasSize)))
+        var allowed = Tab.Popups.Allows(app.Prefs, page, frame);
+        if (!allowed && app.Prefs.BlockPopups &&
+            (!args.IsUserInitiated || !CanAsk || page?.Scheme is "http" or "https" &&
+                PopUnders.Refuses(link, page, frame, clicked ? Gesture.Link : null, sized: false)))
         {
             owner.RememberPopup(Tab, link);
             return;
@@ -873,21 +981,32 @@ internal sealed partial class TabPage : IDisposable
             return;
         }
         using var deferral = args.GetDeferral();
+        TabPage? target = null;
+        var connected = false;
         try
         {
-            var target = IsPeek || pinPeek ? owner.OpenPeekPopup(this, link, runtimeProfile) : owner.LittlePreview
+            // Opening a window may start a nested dispatcher. Keep that work
+            // outside WebView2's event callback while the deferral is held.
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            if (disposed || owner.IsClosed || Core != senderCore || StoreLocationRevision != sourceRevision) return;
+            target = IsPeek || pinPeek ? owner.OpenPeekPopup(this, link, runtimeProfile) : owner.LittlePreview
                 ? owner.OpenLittlePopup(this, link, runtimeProfile) : small
                     ? owner.OpenWebsitePopup(this, link, runtimeProfile, args.WindowFeatures.Width, args.WindowFeatures.Height)
                     : owner.OpenPopup(this, link, runtimeProfile, foreground: !behind);
             if (target == null) return;
+            if (!allowed && page?.Scheme is "http" or "https") target.provisionalPopup = (page, frame, link);
             if (clicked) Gesture.Opened(target.Tab.Id);
             await target.StartAsync();
-            if (!disposed && target.Core is { } popupCore)
+            if (!disposed && StoreLocationRevision == sourceRevision && target.Core is { } popupCore)
+            {
                 args.NewWindow = popupCore;
+                connected = true;
+            }
         }
-        catch (Exception error) when (error is InvalidOperationException or COMException)
+        finally
         {
-            owner.Status("The pop-up couldn't be opened.");
+            if (!connected && target is { IsDisposed: false } orphan && !orphan.owner.IsClosed)
+                _ = orphan.owner.Dispatcher.BeginInvoke(() => orphan.owner.PageAskedToClose(orphan));
         }
     }
 
@@ -906,7 +1025,12 @@ internal sealed partial class TabPage : IDisposable
     private void DownloadStarting(object? sender, CoreWebView2DownloadStartingEventArgs args)
     {
         args.Handled = true;
-        app.Fetches.Start(owner, this, owner.SpaceFor(Tab), args);
+        try { app.Fetches.Start(owner, this, owner.SpaceFor(Tab), args); }
+        catch (Exception error) when (error is COMException or InvalidOperationException)
+        {
+            try { args.Cancel = true; }
+            catch (Exception gone) when (gone is COMException or InvalidOperationException) { }
+        }
     }
 
     internal bool ReleasePointer()
@@ -976,12 +1100,12 @@ internal sealed partial class TabPage : IDisposable
                 return;
             }
             if (!visible) return;
-            if (eventKind == "storeAdd" && OffersStoreInstall && ExtensionStore.ListingId(Source, from) is { } id)
+            if (eventKind is "storeAdd" or "storeRemove" && OffersStoreInstall && ExtensionStore.ListingId(Source, from) is { } id)
             {
                 var storeOwner = owner;
                 var revision = StoreLocationRevision;
                 // Leave the WebView2 callback before opening a modal confirmation.
-                _ = storeOwner.Dispatcher.BeginInvoke(() => _ = storeOwner.InstallStoreExtension(this, id, revision));
+                _ = storeOwner.Dispatcher.BeginInvoke(() => _ = storeOwner.ChangeStoreExtension(this, id, revision, eventKind == "storeRemove"));
             }
             else if (eventKind == "press" && PopupGestureRelay.Read(value) is { } press)
                 Gesture.Record(PopupGesture.Origin(from), press.Kind, PopupGesture.Now, true,
@@ -1132,28 +1256,47 @@ internal sealed partial class TabPage : IDisposable
         return browserCapture = Capture(core, currentNavigationId, Source, IsPeek, lastPreview);
     }
 
+    internal async Task<BitmapSource?> PrepareSwitcherPreview()
+    {
+        if (disposed || Tab.Private || !visible || Loading || Core is not { IsSuspended: false } core) return null;
+        if (app.Prefs.Previews(Tab, fromFolder: Tab.GroupId.HasValue))
+        {
+            if (PreviewImage == null) await CaptureBrowserPreview();
+            return PreviewImage;
+        }
+        try { return await ReadPreview(core, 180); }
+        catch (Exception error) when (error is COMException or InvalidOperationException or IOException or
+            NotSupportedException or ArgumentException) { return null; }
+    }
+
     private async Task Capture(CoreWebView2 core, ulong navigation, Uri? source, bool peek, BitmapSource? previous)
     {
         try
         {
-            using var png = new MemoryStream();
-            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, png);
+            var image = await ReadPreview(core, 520);
             if (disposed || IsPeek != peek || Tab.Private || currentNavigationId != navigation || Source != source ||
-                !ReferenceEquals(previous, lastPreview) ||
-                png.Length == 0) return;
-            png.Position = 0;
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.StreamSource = png;
-            image.DecodePixelWidth = 520;
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            image.EndInit();
-            image.Freeze();
+                !ReferenceEquals(previous, lastPreview) || image == null) return;
             lastPreview = image;
             if (Tab.Suspended) _ = ParkPreview();
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or IOException or
             NotSupportedException or ArgumentException) { }
+    }
+
+    private static async Task<BitmapImage?> ReadPreview(CoreWebView2 core, int width)
+    {
+        using var png = new MemoryStream();
+        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, png);
+        if (png.Length == 0) return null;
+        png.Position = 0;
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.StreamSource = png;
+        image.DecodePixelWidth = width;
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.EndInit();
+        image.Freeze();
+        return image;
     }
 
     private BitmapSource? CaptureVisiblePreview(int maxSide)
@@ -1245,6 +1388,7 @@ internal sealed partial class TabPage : IDisposable
         Uncover();
         CancelPageDialog();
         DismissLoginOffer();
+        CancelCheckoutCapture();
         owner.ForgetFullScreen(this);
         owner.ForgetSwitcherPreview(this);
         ResetReader();

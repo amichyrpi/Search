@@ -60,6 +60,17 @@ internal static partial class SmokeTest
             await Idle(host, token);
             Check(host.Active == blank && AddressEditor(host).IsKeyboardFocused,
                 "Launching with a restored blank tab focuses its field, even among other tabs.");
+            ScrollViewer TabList() => VisualChildren(host).OfType<ScrollViewer>()
+                .Single(item => AutomationProperties.GetName(item) == "Tab list");
+            var column = TabList();
+            Check(host.RunShortcut(Key.T, ModifierKeys.Control), "Ctrl+T opens a new tab from the focused Home field.");
+            await Idle(host, token);
+            Check(initial.Tabs.Count == 3 && host.Active != blank && host.Active?.Url == Address.Blank &&
+                ReferenceEquals(TabList(), column) && AddressEditor(host).IsKeyboardFocused,
+                "The new Home focuses its editor and keeps the existing sidebar mounted.");
+            Check(host.RunShortcut(Key.Y, ModifierKeys.Control), "Ctrl+Y works while the New Tab field has focus.");
+            await Idle(host, token);
+            Check(host.Active?.Url == Address.History, "Ctrl+Y from New Tab opens History.");
             host.CloseRequested();
             await ExerciseOmniboxTransitions(origin, token, Launch, prefs);
             var session = new WindowSession { SpaceId = home.Id, Spaces = [home, away] };

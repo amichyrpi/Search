@@ -375,7 +375,7 @@ def settings_keywords(_):
     # Reuse the release's search aliases even where a Windows row is renamed.
     from windows_parity import settings
     excluded = {"news.iphone", "about.feedback", "news.updates", "contacts.fill", "icloud", "icloud.erase", "handoff",
-                "passwords.apple", "passwords.apple.keep", "passwords.apple.save", "extensions.safariApps"}
+                "passwords.apple", "passwords.apple.keep", "passwords.apple.save", "extensions.safariApps", "scripting.setURL"}
     renamed = {
         "sync": "Sync devices through a folder",
         "quit.confirm": "Confirm before exiting Search",
@@ -421,6 +421,7 @@ def settings_keywords(_):
                             .replace("⌃", "Ctrl+").replace("⌥", "Alt"))
         terms = " ".join(dict.fromkeys([key, *words, *keys]))
         aliases = {
+            "general.settingsFile": ["Bring Search settings over", "Export Search settings"],
             "downloads.folder": ["Download folder", "Space download folder", "Profile download folder"],
             "clear.history": ["Clear browsing history"],
             "tabs.numberStays": ["Number shortcuts always stay on the tab"],

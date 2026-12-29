@@ -85,10 +85,20 @@ internal sealed partial class TabPage
                 AppSites.Allow(app.Prefs, source, isPrivate, new(site, handler.Id, handler.Name));
                 if (!isPrivate) app.Dirty();
             }
-            if (app.IsTest) { app.OpenAppForTest?.Invoke(target); return; }
+            if (app.IsTest)
+            {
+                if (app.OpenAppForTest is { } dispatch)
+                {
+                    dispatch(target);
+                    await CloseLeftoverAppTab();
+                }
+                return;
+            }
             try
             {
-                if (!await global::Windows.System.Launcher.LaunchUriAsync(target) && Current())
+                if (await global::Windows.System.Launcher.LaunchUriAsync(target))
+                    await CloseLeftoverAppTab();
+                else if (Current())
                     owner.Status("No app opened this link.");
             }
             catch (Exception error) when (error is COMException or InvalidOperationException or UnauthorizedAccessException or
@@ -96,6 +106,15 @@ internal sealed partial class TabPage
             {
                 if (Current()) owner.Status("Windows couldn't open this link.");
             }
+        }
+
+        async Task CloseLeftoverAppTab()
+        {
+            bool Eligible() => app.Prefs.CloseTabAfterApp && !disposed && !owner.IsClosed && Tab == source && Core == core &&
+                StoreLocationRevision == revision && !IsPeek && !Tab.IsPin && Tab.Draft.Length == 0 &&
+                (Tab.OpenedFromAnotherApp || Tab.LinkOpener.HasValue) && target.Scheme is not ("mailto" or "tel" or "sms" or "facetime" or "facetime-audio");
+            if (!Eligible() || await CheckSleep() is not { Typed: false, Busy: null } || !Eligible()) return;
+            owner.PageAskedToClose(this);
         }
     }
 

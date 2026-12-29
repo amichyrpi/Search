@@ -15,6 +15,7 @@ internal sealed partial class BrowserWindow
         : draggingWidth ?? (OpeningIcons ? Math.Clamp(Prefs.SidebarWidth, Metrics.sideMin, Metrics.sideMax) : Prefs.ColumnWidth);
     private bool DraggedStrip => draggingWidth == null ? Prefs.NarrowStrip : draggingWidth == Metrics.iconColumn;
     private ScrollViewer? tabScroller;
+    private TabRowsWindow? blankTabRun;
     private double tabScroll;
     private bool icons;
     private bool top;
@@ -30,7 +31,9 @@ internal sealed partial class BrowserWindow
         if (closed || Welcoming) return;
         var wasVisible = wasColumnVisible == true;
         if (draggingWidth != null) return; // Keep capture on the resize thumb until release.
+        blankTabRun = null;
         chromeRefreshPending = false;
+        backgroundChromeTimer.Stop();
         RememberSidebarSelection();
         adjustHeader = null;
         edgeColumn.Child = null;
@@ -53,7 +56,7 @@ internal sealed partial class BrowserWindow
         if (keyboardReveal && !CanFloatSidebar) hiddenRevealed = false;
         if (!WantsEdgeColumn || ButtonFold != null && !keyboardReveal) hiddenRevealed = false;
         if (!hiddenRevealed) keyboardReveal = false;
-        icons = !top && !ShowsInlineSpaceCreation && !OpeningIcons && (draggingWidth == null ? Prefs.IconColumn : DraggedStrip);
+        icons = !top && !ShowsInlineSpaceCreation && (OpeningIcons || (draggingWidth == null ? Prefs.IconColumn : DraggedStrip));
         barHidden = little || RestingFolded;
         UpdateFoldCorners();
         renderTopBar = top && !barHidden;
@@ -203,6 +206,37 @@ internal sealed partial class BrowserWindow
         }
         RestoreHints();
         ApplySpacesSpreadLayout();
+    }
+
+    // Keep the mounted column when a new tab does not change the surrounding
+    // layout. Refresh the controls that actually depend on the selected page.
+    private bool CanInsertBlankRow(Tab previous) =>
+        blankTabRun is { IsLoaded: true } && tabScroller is { IsLoaded: true } &&
+        !top && !icons && !barHidden && !OverPage && !fullScreen && !little &&
+        !EditingChrome && draggingWidth == null && !chromeRefreshPending && !backgroundChromeTimer.IsEnabled &&
+        !ShowsInlineSpaceCreation && activeTabDrag == null && peek == null && browser.Selection.Count == 0 &&
+        browser.Space.Panes.Count == 1 &&
+        (previous.Url == Address.Blank && !web.ContainsKey(previous.Id) ||
+            web.GetValueOrDefault(previous.Id) is { IsDisposed: false, WebInspectorOpen: false } &&
+            !Prefs.Toolbar && websitePanel == null &&
+            !Prefs.HomeThemeBehindSidebar && Prefs.BookmarksBarForTab(false, false) == Prefs.BookmarksBarForTab(false, true));
+
+    private bool InsertBlankRow(Tab previous)
+    {
+        if (Active is not { Url: Address.Blank, Private: false } next || next == previous ||
+            paneBorders.Count != 1 || !Equals(paneBorders[0].Tag, previous.Id) ||
+            blankTabRun is not { } run || tabScroller is not { } scroller ||
+            !run.Insert(browser.Space.Tabs, previous, next, scroller)) return false;
+        if (previous.Url != Address.Blank || web.ContainsKey(previous.Id))
+        {
+            if (addressAnchor is Button field) RefreshRestingAddress(field);
+            if (columnNav is { } navigation) RefreshNavigationButtons(navigation.Back, navigation.Forward, navigation.Reload, NavigationFor());
+            ArrangeWebInspector();
+            ArrangeDeveloperLite();
+            RefreshPlayers();
+        }
+        RestoreHints();
+        return true;
     }
 
     // WebView2CompositionControl needs a stable presentation source while
@@ -851,7 +885,17 @@ internal sealed partial class BrowserWindow
             HookHistoryButton(forward, back: false);
             if (column && !compact && !Prefs.Toolbar) columnNav = new(back, forward, reload);
         }
-        else if (!Equals(reload.ToolTip, label))
+        RefreshNavigationButtons(back, forward, reload, state);
+        if (Prefs.ShowBack) nav.Children.Add(back);
+        if (Prefs.ShowForward) nav.Children.Add(forward);
+        if (Prefs.ShowReload) nav.Children.Add(reload);
+        return nav;
+    }
+
+    private void RefreshNavigationButtons(Button back, Button forward, Button reload, NavigationState state)
+    {
+        var label = state.Loading ? "Stop loading" : "Reload (Ctrl+R)";
+        if (!Equals(reload.ToolTip, label))
         {
             reload.Content = Symbols.Draw(state.Loading ? "xmark" : "arrow.clockwise", size: 14);
             reload.ToolTip = label;
@@ -862,10 +906,6 @@ internal sealed partial class BrowserWindow
         SetNavigationEnabled(reload, state.ReloadEnabled);
         ContextMenuService.SetShowOnDisabled(reload, true);
         reload.ContextMenu = MakeReloadMenu(state);
-        if (Prefs.ShowBack) nav.Children.Add(back);
-        if (Prefs.ShowForward) nav.Children.Add(forward);
-        if (Prefs.ShowReload) nav.Children.Add(reload);
-        return nav;
     }
 
     private FrameworkElement MakeKeepLine()
@@ -1045,7 +1085,7 @@ internal sealed partial class BrowserWindow
 
         var renderedGroups = new HashSet<Guid>();
         var windowedRuns = new List<TabRowsWindow>();
-        var addAtTop = !horizontal && Prefs.NewTabPosition == NewTabPlacement.Top;
+        var addAtTop = !horizontal && (Prefs.NewTabPosition == NewTabPlacement.Top || Prefs.NewTabRowOnTop);
         var newTabSlot = -1;
         var groups = browser.Space.Groups.Where(group => group.PinFolder || Prefs.UsesTabGroups)
             .DistinctBy(group => group.Id).ToDictionary(group => group.Id);
@@ -1102,7 +1142,10 @@ internal sealed partial class BrowserWindow
 
         void AddLooseRows(Tab[] loose)
         {
-            if (horizontal || OpeningIcons || loose.Length <= 10 || loose.Any(tab => Membership(tab) != null))
+            var simple = !horizontal && !icons && !OpeningIcons && groups.Count == 0 && browser.Space.Splits.Count == 0 &&
+                loose.Length > 0 && loose.Length == browser.Space.Tabs.Count && loose.All(tab => !tab.IsPin && tab.SharedPinUrl == null) &&
+                loose.SequenceEqual(browser.Space.Tabs) && !browser.HidesPins;
+            if (horizontal || OpeningIcons || !simple && loose.Length <= 10 || loose.Any(tab => Membership(tab) != null))
             {
                 foreach (var tab in loose) AddRow(tab);
                 return;
@@ -1110,6 +1153,7 @@ internal sealed partial class BrowserWindow
             if (addAtTop && newTabSlot < 0) newTabSlot = list.Children.Count;
             var panel = new TabRowsWindow(this, loose, null, 0,
                 tab => MakeTabRow(tab, compact: icons, pinned: false));
+            if (simple) blankTabRun = panel;
             windowedRuns.Add(panel);
             list.Children.Add(panel);
         }

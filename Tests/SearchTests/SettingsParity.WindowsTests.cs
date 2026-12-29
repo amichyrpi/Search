@@ -6,6 +6,86 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task ExerciseDeveloperToolsSetting(App app, string origin, CancellationToken token)
+    {
+        var original = (app.Prefs.EnableDeveloperTools, app.Prefs.DeveloperToolsFull, app.Prefs.DeveloperToolsLite);
+        var target = app.OpenWindow(new WindowSession(), show: false);
+        var settings = app.OpenWindow(new WindowSession(), show: false);
+        foreach (var window in new[] { target, settings })
+        {
+            window.ShowActivated = window.ShowInTaskbar = false;
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.Left = window.Top = -30000;
+            window.Show();
+        }
+        try
+        {
+            var tab = target.OpenTab(origin + "/settings-inspector");
+            var page = target.GetPage(tab);
+            await WaitFor(page, "/settings-inspector", token);
+            settings.ShowSettingsCategory("About");
+            await Idle(settings, token);
+            var view = VisualChildren(settings).OfType<WpfSettings>().Single();
+            await SetEnabled("Enable developer tools", true);
+            await SetEnabled("Developer Tools Lite", false);
+            await SetEnabled("Developer Tools Full", true);
+            target.Select(tab);
+            await Idle(target, token);
+            target.ShowWebInspector(page);
+            Check(page.WebInspectorOpen, "Enabling Developer Tools in About allows the dock to open.");
+            Check(page.Inspector is { FullToolsEnabled: true } full && VisibleTool(full, InspectorTool.Performance),
+                "The full inspector includes the Performance panel.");
+            await SetEnabled("Developer Tools Full", false);
+            Check(!page.WebInspectorOpen, "Turning Full off closes the current inspector session.");
+            target.ShowWebInspector(page);
+            Check(page.Inspector is { FullToolsEnabled: false } basic && VisibleTool(basic, InspectorTool.Console) &&
+                !VisibleTool(basic, InspectorTool.Performance) && !VisibleTool(basic, InspectorTool.Memory),
+                "The base inspector remains available with Full panels removed from the strip and overflow.");
+            await SetEnabled("Developer Tools Lite", true);
+            Check(!app.Prefs.DeveloperToolsFull && page.Inspector is { FullToolsEnabled: false } lite &&
+                VisibleTool(lite, InspectorTool.Lighthouse),
+                "Developer Tools Lite can be enabled independently of Full.");
+            await SetEnabled("Developer Tools Full", true);
+            target.ShowWebInspector(page);
+            Check(page.Inspector is { FullToolsEnabled: true } restored && VisibleTool(restored, InspectorTool.Performance),
+                "Re-enabling Full exposes its tools on the same inspected page.");
+            await SetEnabled("Enable developer tools", false);
+            target.ShowWebInspector(page);
+            Check(!page.WebInspectorOpen && !page.CanInspect,
+                "Disabling Developer Tools closes docks in other windows and blocks reopening.");
+            await SetEnabled("Enable developer tools", true);
+            target.Select(tab);
+            await Idle(target, token);
+            target.ShowWebInspector(page);
+            Check(page.WebInspectorOpen, "Re-enabling Developer Tools restores the dock without reloading the page.");
+
+            static bool VisibleTool(InspectorView inspector, InspectorTool tool) =>
+                VisualChildren(inspector).OfType<Border>().Any(border =>
+                    Equals(border.Tag, tool) && border.Visibility != Visibility.Collapsed);
+
+            async Task SetEnabled(string name, bool enabled)
+            {
+                var toggle = VisualChildren(view).OfType<CheckBox>().Single(box =>
+                    AutomationProperties.GetName(box) == name);
+                if (toggle.IsChecked != enabled)
+                {
+                    toggle.IsChecked = enabled;
+                    toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                await Idle(settings, token);
+                var current = VisualChildren(view).OfType<CheckBox>().Single(box => AutomationProperties.GetName(box) == name);
+                Check(current.IsChecked == enabled, $"About keeps the selected state for {name}.");
+            }
+        }
+        finally
+        {
+            settings.CloseRequested();
+            target.CloseRequested();
+            (app.Prefs.EnableDeveloperTools, app.Prefs.DeveloperToolsFull, app.Prefs.DeveloperToolsLite) = original;
+            app.PreferencesChanged();
+        }
+    }
+
     private static async Task ExerciseSettingsSwitcher(App app, CancellationToken token)
     {
         var window = app.OpenWindow(new WindowSession());
@@ -262,7 +342,7 @@ internal static partial class SmokeTest
                     "sidebar.slides", "sidebar.foldIcons", "sidebar.foldStays", "fold.saysOpenedBehind",
                     "layout.cardsFullScreen", "window.squareFolded", "window.lightsFullScreen", "window.menuBarOver",
                     "sidebar.doorsUp", "sidebar.evenHelm", "sidebar.still", "sidebar.arc", "extensions.atAddress",
-                    "sidebar.foldButton", "sidebar.narrowIcons", "sidebar.spotify"]),
+                    "sidebar.foldButton", "sidebar.narrowIcons", "sidebar.expandPlayers", "sidebar.spotify"]),
                 "The column contains the applicable switches in release order.");
             async Task Switch(string name)
             {
@@ -280,6 +360,10 @@ internal static partial class SmokeTest
                         { RoutedEvent = route });
                 await Idle(window, token);
             }
+            var expandPlayers = prefs.ExpandPlayers;
+            await Switch("Expand player on hover");
+            Check(prefs.ExpandPlayers != expandPlayers, "The hover player switch changes the live preference.");
+            await Switch("Expand player on hover");
             var reading = prefs.ShowsReading;
             const string readingTitle = "Show how far you've read";
             await Switch(readingTitle);
@@ -438,11 +522,15 @@ internal static partial class SmokeTest
                 "Pin peeks also enable the two dependent controls.");
 
             var habits = WithId<StackPanel>("mouse.habits");
-            Check(VisualChildren(habits).OfType<CheckBox>().Count() == 11 &&
+            Check(VisualChildren(habits).OfType<CheckBox>().Count() == 12 &&
                 VisualChildren(habits).Contains(WithId<StackPanel>("bookmarks.fromMenu")) &&
                 VisualChildren(WithId<StackPanel>("bookmarks.fromMenu")).OfType<CheckBox>()
                     .Select(AutomationProperties.GetName).SequenceEqual(["Bookmark", "Go to selected address", "Open in another browser"]),
-                "The keyboard and mouse panel groups eight habits and the three contextual actions.");
+                "The keyboard and mouse panel groups nine habits and the three contextual actions.");
+            var bouncePages = prefs.BouncePages;
+            await Switch("Bounce at the top and bottom");
+            Check(prefs.BouncePages != bouncePages, "The bounce switch changes the live preference.");
+            await Switch("Bounce at the top and bottom");
             await Switch("Go to selected address");
             await Switch("Open in another browser");
             await Switch("Backspace goes back");
@@ -515,6 +603,10 @@ internal static partial class SmokeTest
             prefs.AlternateSearchEngine = null;
             window.ShowSettingsCategory("Browsing");
             await Idle(window, token);
+            var floatsScrolled = prefs.FloatsScrolled;
+            await Switch("I scroll down the page");
+            Check(prefs.FloatsScrolled != floatsScrolled, "The scroll-to-picture switch changes the live preference.");
+            await Switch("I scroll down the page");
             var engine = Named<Button>("Alternate search engine");
             var editor = Named<TextBox>("Custom search URL with %s");
             Check(engine.ActualHeight == 24 && engine.Tag is CornerRadius { TopLeft: 6 } &&

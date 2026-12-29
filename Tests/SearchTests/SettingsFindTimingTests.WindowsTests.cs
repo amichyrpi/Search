@@ -130,7 +130,7 @@ internal static partial class SmokeTest
         var entries = WpfSettings.SearchEntries;
         var pages = WpfSettings.PageNames.ToList();
         var ranks = entries.Select(entry => pages.IndexOf(entry.Page)).ToArray();
-        Check(entries.Count == 280 && entries.Select(entry => entry.Id).Distinct().Count() == entries.Count &&
+        Check(entries.Count == 293 && entries.Select(entry => entry.Id).Distinct().Count() == entries.Count &&
             ranks.All(rank => rank >= 0) && ranks.SequenceEqual(ranks.Order()),
             "Search indexes all portable settings once, in rail order.");
         string[] phrases = ["dark", "tabs", "space", "video", "password", "sidebar", "download", "new tab",
@@ -154,7 +154,7 @@ internal static partial class SmokeTest
         Check(Find("Ctrl+Shift+D").Contains("pages.dusk") && Find("sync.folder").Contains("sync"),
             "Windows help text and release preference keys are indexed.");
 
-        // Portable SettingsIndexTests queries at da77e742, including old names and UK spelling.
+        // Include old names and UK spelling from the portable SettingsIndexTests queries.
         // Match the Windows shortcut and check parent and child discoverability separately.
         var missing = new List<string>();
         void Expect(string id, params string[] aliases)
@@ -202,6 +202,9 @@ internal static partial class SmokeTest
         Expect("general.exportSpaces", "export spaces");
         Expect("tabs.layout", "vertical tabs");
         Expect("float.own", "pip");
+        Expect("float.scrolled", "scroll comments");
+        Expect("sidebar.expandPlayers", "seek volume");
+        Expect("pages.bounce", "elastic overscroll");
         Expect("media.click", "autoplay");
         Expect("autocorrect", "spelling");
         Expect("note.split", "split");

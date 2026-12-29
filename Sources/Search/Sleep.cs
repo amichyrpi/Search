@@ -4,6 +4,7 @@ namespace Search.Core;
 
 public enum SleepPace { Later = 120, Normal = 30, Sooner = 10 }
 public enum MemoryPressure { Normal, Warning, Critical }
+public enum PageMemoryBudget { Off, Quarter, Half }
 
 public sealed partial class Preferences
 {

@@ -97,6 +97,18 @@ internal static partial class SmokeTest
             Check(prefs.PausedShieldSites.Count == 0, "Removing a pause resumes Shield.");
             await Requests(panel, "[403,200,403]");
             await WaitForPanel("hidden('.custom-slot')", "Resuming Shield restores custom styles in the open website panel.");
+            SetShield(false);
+            await Requests(page.Core!, "[200,200,200]");
+            await Requests(panel, "[200,200,200]");
+            await WaitForDocumentCheck(page, "!hidden('.custom-slot')", "The global toggle removes custom rules from the open tab.", token);
+            await WaitForPanel("!hidden('.custom-slot')", "The global toggle removes custom rules from the open website panel.");
+
+            SetShield(true);
+            await Requests(page.Core!, "[403,200,403]");
+            await Requests(panel, "[403,200,403]");
+            await WaitForDocumentCheck(page, "hidden('.custom-slot')", "The global toggle restores custom rules in the open tab.", token);
+            await WaitForPanel("hidden('.custom-slot')", "The global toggle restores custom rules in the open website panel.");
+
             Click(Action("Remove " + list));
             await Requests(panel, "[403,200,200]");
             await Requests(page.Core!, "[403,200,200]");
@@ -110,6 +122,15 @@ internal static partial class SmokeTest
             await WaitForPanel("!hidden('.custom-slot')", "Disabling custom filters removes the active panel sheet.");
             await WaitForDocumentCheck(page, "hidden('.adsbygoogle') && !hidden('.custom-slot')",
                 "Disabling custom filters leaves built-in cosmetics in place.", token);
+
+            void SetShield(bool enabled)
+            {
+                var control = VisualChildren(settings).OfType<CheckBox>().Single(box =>
+                    AutomationProperties.GetName(box) == "Block ads and trackers");
+                control.IsChecked = enabled;
+                control.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(prefs.Shield == enabled, "The Privacy switch updates the global Shield preference.");
+            }
 
             TextBox Entry(string name) => VisualChildren(settings).OfType<TextBox>()
                 .Single(box => AutomationProperties.GetName(box) == name);

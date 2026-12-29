@@ -88,7 +88,7 @@ public sealed class AgentControlTests
         var initialized = await session.CallAsync(Initialize[32..] + "\r");
         Assert.Equal("setup", initialized.GetProperty("id").GetString());
         Assert.Equal("2025-03-26", initialized.GetProperty("result").GetProperty("protocolVersion").GetString());
-        Assert.Equal("1.0.30", initialized.GetProperty("result").GetProperty("serverInfo").GetProperty("version").GetString());
+        Assert.Equal(WhatsNew.AppVersion, initialized.GetProperty("result").GetProperty("serverInfo").GetProperty("version").GetString());
 
         await session.SendAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
         await session.SendAsync("""{"jsonrpc":"2.0","method":"tools/call","params":{"name":"read"}}""");

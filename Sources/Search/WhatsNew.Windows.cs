@@ -190,13 +190,13 @@ internal sealed partial class WpfSettings
         }
         Heading("Settings");
 
-        Toggle("Arc sidebar layout", Prefs.ArcSidebar, value => { Prefs.ArcSidebar = value; Changed(); });
-        Toggle("Full screen in this window", Prefs.FullScreenInWindow, value => { Prefs.FullScreenInWindow = value; Changed(); });
-        Toggle("Open pins stay under a folded folder", Prefs.PinFolderKeepsOpen,
-            value => { Prefs.PinFolderKeepsOpen = value; Changed(); }, enabled: Prefs.ShowsPinRows);
-        if (Prefs.ShowBookmarksBar)
-            Toggle("Show icons only on the bookmarks bar", Prefs.BookmarksIconsOnly,
-                value => { Prefs.BookmarksIconsOnly = value; Changed(); });
+        if (Prefs.SideBookmarks)
+            Toggle("Bookmarks go to their open tab", Prefs.SidebarBookmarksReuseTab,
+                value => { Prefs.SidebarBookmarksReuseTab = value; Changed(); });
+        Toggle("New tab row on top", Prefs.NewTabRowOnTop,
+            value => { Prefs.NewTabRowOnTop = value; Changed(); }, enabled: Prefs.Layout == TabLayout.Sidebar);
+        Toggle("Keep the Side Panel's website when it closes", Prefs.KeepClosedWebPanel,
+            value => { Prefs.KeepClosedWebPanel = value; Changed(); });
         Toggle(WhatsNew.PreferenceTitle, Prefs.UpdateNote, value =>
         {
             app.SetUpdateNote(value);

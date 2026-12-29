@@ -199,7 +199,7 @@ class CSharpCompiler:
 def main():
     command = argparse.ArgumentParser(description=__doc__)
     command.add_argument("paths", nargs="*", help="Shell-style patterns for Swift paths, or omit to process the whole tree.")
-    command.add_argument("--revision", default=BASELINE, help="Git treeish to convert. Defaults to the v1.0.30 baseline.")
+    command.add_argument("--revision", default=BASELINE, help="Git treeish to convert. Defaults to the pinned release.")
     command.add_argument("--output", type=Path, required=True, help="A new directory under build/ or outside the checkout.")
     command.add_argument("--namespace", help="Override the C# namespace. Pass an empty string for none.")
     command.add_argument("--compile", action="store_true", help="Ask Roslyn to compile each candidate in isolation.")

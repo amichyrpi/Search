@@ -387,10 +387,12 @@ struct TabBar: View {
             $0.disablesAnimations = true
         }
         .animation(Motion.quick, value: landing)
-        .animation(Motion.glide, value: browser.activeID)
+        // Only the live ground glides on a switch: the whole strip redrew
+        // every pill on each frame of the spring.
         // The row makes room for the field on the same spring as everything
         // else. Without this the widths changed between one frame and the next
         // and the tabs appeared to jump aside.
+        .animation(Motion.glide, value: browser.foldedPicks)
         .animation(Motion.glide, value: browser.editingTab)
         .animation(Motion.settle, value: browser.tabs.map(\.id))
     }
@@ -1327,7 +1329,9 @@ private struct TabPill: View, Equatable {
                 loose
             }
         }
-        .background { ground.animation(Motion.quick, value: rowCarrying) }
+        // The live ground's glide from pill to pill, on the ground alone
+        // (see the strip's body).
+        .background { ground.animation(Motion.quick, value: rowCarrying).animation(Motion.glide, value: live) }
         .overlay {
             if selected {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -1391,7 +1395,7 @@ private struct TabPill: View, Equatable {
         .onAppear { Bench.pillAppeared(tab.id) { hovering = $0 } }
         .onDisappear { Bench.pillDisappeared(tab.id) }
         .contextMenu { TabMenu(browser: browser, tab: tab, close: close) }
-        .help(pinned || compact ? tab.label : "")
+        .help(pinned || compact ? compactTip : "")
         // A pinned or compact pill has no title to give the line to, so
         // there is nothing here to measure.
         .tabMemoryTitle(tab, enabled: prefs.showsTabMemory && !pinned && !compact && !editing && !lettering,
@@ -1474,6 +1478,11 @@ private struct TabPill: View, Equatable {
         }
     }
 
+    private var compactTip: String {
+        guard let name = AgentControl.shared.ownerName(of: tab) else { return tab.label }
+        return "\(tab.label)\nAgent: \(name)"
+    }
+
     private var titled: some View {
         HStack(spacing: Metrics.tabSpacing) {
             if editing {
@@ -1519,6 +1528,7 @@ private struct TabPill: View, Equatable {
                 PopupSign(browser: browser, tab: tab, colour: colour)
                 // The page is translated (Translate.swift).
                 TranslateSign(tab: tab, colour: colour)
+                if tab.agent { AgentTabName(tab: tab, colour: colour) }
                 TitleAtRest(label: tab.label, rest: rest, shown: atRest, hovering: hovering,
                             size: 12.5, colour: colour, roomy: false, dim: dim, record: tab.id, memory: memory,
                             tidy: tab.glint, pullRequestStatus: tab.pullRequestStatus)
@@ -1756,6 +1766,14 @@ struct Carried: ViewModifier {
                                 callOff()
                                 escaped = true
                             } : nil, end: callOff)
+                            EdgeScroll.shared.begin(vertical: vertical)
+                        }
+                        // A loose row's carry pauses while the hand is over
+                        // the page (#1733), not for the rest of the gesture.
+                        // Returning to the column resumes the same drag.
+                        if overPage, !guided, vertical, place != nil, let browser,
+                           value.location.x >= -10, value.location.x <= browser.prefs.columnWidth - 10 {
+                            overPage = false
                         }
                         if !overPage || guided { travel = vertical ? value.translation.height : value.translation.width }
                         // Asked every move, so the block it left lets go
@@ -1764,6 +1782,9 @@ struct Carried: ViewModifier {
                         if !guided, !overPage, vertical, let browser, value.location.x < -10 || value.location.x > browser.prefs.columnWidth - 10 {
                             overPage = true
                             travel = Carried.leading(of: index, in: steps) - start
+                            // The loose-row ghost is not a landing place on
+                            // the page; don't leave it over the original row.
+                            if place != nil { _ = land?(nil) }
                         }
                         var splitting = false
                         if let browser, let tab, browser.prefs.splitView {
@@ -1774,6 +1795,7 @@ struct Carried: ViewModifier {
                         // After the update, which works out the half of a
                         // pair that was picked up.
                         lift(at: value.location)
+                        EdgeScroll.shared.follow(paused: crossed || overPage || lifted)
                         if guided {
                             placement?.preview(crossed || lifted || (splitting && TabMerge.shared.shown != nil) ? nil : value.location)
                             return
@@ -1789,7 +1811,7 @@ struct Carried: ViewModifier {
                         // A split actually shown (over a tab, or over the
                         // page from the top row) still takes the drag.
                         if splitting, TabMerge.shared.shown != nil || TabDrag.shared.preview != nil {
-                            if let showPlace { showPlace(index) }
+                            if (!overPage || place == nil), let showPlace { showPlace(index) }
                             return
                         }
                         if splitting, !vertical { return }
@@ -1808,7 +1830,11 @@ struct Carried: ViewModifier {
                             let grab = origin.map { value.startLocation.y - $0 } ?? (steps.indices.contains(index) ? steps[index] / 2 : 0)
                             target = Carried.slot(pointer: start + grab + travel, carrying: index, in: steps)
                         } else {
-                            target = Carried.slot(at: start + travel, carrying: index, in: steps)
+                            // Across the top the hand's travel is counted
+                            // outside the scroll: the rows it has gone by
+                            // are added (EdgeScroll).
+                            let scrolled = vertical ? 0 : EdgeScroll.shared.shift
+                            target = Carried.slot(at: start + travel + scrolled, carrying: index, in: steps)
                         }
                         if let showPlace {
                             showPlace(target)
@@ -1819,6 +1845,7 @@ struct Carried: ViewModifier {
                     }
                     .onEnded { value in
                         escaped = false
+                        EdgeScroll.shared.stop()
                         TabLift.shared.put()
                         // Already put down (see callOff): a press that
                         // came after can't be where it was let go.
@@ -1908,6 +1935,7 @@ struct Carried: ViewModifier {
             }
             .onReceive(TabDrag.shared.$cancelledID) { id in
                 guard let id, id == tab?.id, held else { return }
+                EdgeScroll.shared.stop()
                 CarryGuard.close(ticket)
                 escaped = true
                 TabLift.shared.put()
@@ -1922,16 +1950,18 @@ struct Carried: ViewModifier {
             }
     }
 
-    /// Placed by its parent (place): at its place, or held, at its place
-    /// when it was picked up plus the hand's travel. Otherwise in a stack:
-    /// moved by what it has travelled, less the ground its new place has
-    /// given it, read from where it is drawn.
+    /// Placed by its parent (place): keep the layout at that place and
+    /// move only the drawing to the hand. A held row's top guide outside the
+    /// stack enlarged the stack and moved every other row, particularly
+    /// when the first pin's ghost opened above it. Otherwise in a stack,
+    /// move by its travel less the ground its new place has given it.
     @ViewBuilder
     private func placed(_ content: Content) -> some View {
         if let place {
-            labeled(content).alignmentGuide(.top) { [held, origin, travel, drawsPreview] _ in
-                -(held && !drawsPreview ? (origin ?? place) + travel : place)
-            }
+            let shift = held && !drawsPreview ? (origin ?? place) + travel - place : 0
+            labeled(content)
+                .offset(y: shift)
+                .alignmentGuide(.top) { _ in -place }
         } else {
             tracked(content)
         }
@@ -2107,6 +2137,7 @@ struct Carried: ViewModifier {
         CarryGuard.close(ticket)
         escaped = false
         guard held else { return }
+        EdgeScroll.shared.stop()
         holding?(false)
         TabLift.shared.put()
         if let browser, let tab, browser.prefs.splitView { TabDrag.shared.callOff(tab) }

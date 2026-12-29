@@ -381,6 +381,7 @@ internal sealed partial class InspectorView
         CloseDebugger();
         ReleaseNetworkCache();
         dead = true;
+        CloseSourceResponses();
         areaCapture?.Cancel();
         screenshotStop.Cancel();
         ClearCSSOverview();

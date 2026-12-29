@@ -30,6 +30,9 @@ public sealed class SettingsTransfer
     // The host for HTML video full screen is local to the device.
     public sealed record LayoutSettings(LayoutSwitches? Switches);
     public sealed record LayoutSwitches(
+        bool? BookmarksInSidebar = null,
+        bool? NewTabRowOnTop = null,
+        bool? SideBookmarksReuse = null,
         bool? LiquidTabs = null,
         bool? LiquidPins = null,
         bool? Cards = null,
@@ -74,6 +77,9 @@ public sealed class SettingsTransfer
         Format = FileFormat,
         Version = VersionNumber,
         Layout = new(new LayoutSwitches(
+            BookmarksInSidebar: preferences.BookmarksInSidebar,
+            NewTabRowOnTop: preferences.NewTabRowOnTop,
+            SideBookmarksReuse: preferences.SidebarBookmarksReuseTab,
             LiquidTabs: preferences.LiquidTabs,
             LiquidPins: preferences.LiquidPins,
             Cards: preferences.PageCard,
@@ -188,6 +194,9 @@ public sealed class SettingsTransfer
             preferences.HideSidebarUntilHover = hidden;
         if (Layout?.Switches is { } switches)
         {
+            preferences.BookmarksInSidebar = switches.BookmarksInSidebar ?? preferences.BookmarksInSidebar;
+            preferences.NewTabRowOnTop = switches.NewTabRowOnTop ?? preferences.NewTabRowOnTop;
+            preferences.SidebarBookmarksReuseTab = switches.SideBookmarksReuse ?? preferences.SidebarBookmarksReuseTab;
             preferences.LiquidTabs = switches.LiquidTabs ?? preferences.LiquidTabs;
             preferences.LiquidPins = switches.LiquidPins ?? preferences.LiquidPins;
             preferences.PageCard = switches.Cards ?? preferences.PageCard;

@@ -26,6 +26,7 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Border Page(Tab tab) => VisualChildren(window).OfType<Border>().Single(item => Equals(item.Tag, tab.Id) && item.Child is Grid);
             var original = Page(old);
+            var originalHome = original.Child;
             var stage = (Grid)original.Parent;
             var known = original.RenderSize;
             Check(known.Width > 600 && known.Height > 0 && known == stage.RenderSize,
@@ -38,7 +39,9 @@ internal static partial class SmokeTest
             }
 
             Switch(second);
-            Check(original.Parent == null && Page(ahead).Parent == stage && Page(ahead).RenderSize == known,
+            var next = Page(ahead);
+            Check(originalHome is FrameworkElement { Parent: null } &&
+                (original == next || original.Parent == null) && next.Parent == stage && next.RenderSize == known,
                 "The next blank tab fills the same stage in its first layout.");
             Switch(split);
             var hosts = ((Canvas)stage.Children[0]).Children.OfType<CardEdge>().ToArray();

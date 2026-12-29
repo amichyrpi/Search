@@ -7,13 +7,13 @@ internal sealed partial class BrowserWindow
     private sealed class TabRowsWindow : StackPanel
     {
         private readonly BrowserWindow owner;
-        private readonly Tab[][] rows;
-        private readonly double[] steps;
+        private readonly List<Tab[]> rows;
+        private readonly List<double> steps;
         private readonly double gap;
         private readonly Func<Tab[], FrameworkElement> build;
         private readonly Dictionary<int, FrameworkElement> shown = [];
-        private readonly int active;
-        private readonly double activeTop;
+        private int active;
+        private double activeTop;
         private readonly bool groupRun;
         private GroupWindow.Range? previous;
         private double lastRoom, lastTop;
@@ -24,22 +24,51 @@ internal sealed partial class BrowserWindow
             owner = window;
             groupRun = group != null;
             rows = members.Select(tab => (Tab: tab, Row: owner.SplitRowMembers(tab) ?? [tab]))
-                .Where(item => item.Tab == item.Row[0]).Select(item => item.Row).ToArray();
+                .Where(item => item.Tab == item.Row[0]).Select(item => item.Row).ToList();
             build = row => row.Length == 1 ? single(row[0]) : owner.MakeSplitRow(row, group, depth);
             var across = !owner.icons && owner.Prefs.SplitsInOneLine;
             var height = owner.icons ? Metrics.iconTile : owner.SidebarRowHeight;
             gap = owner.icons ? 4 : Metrics.tabGap;
             // A split has a one-pixel shell at both edges around the UniformGrid.
             steps = rows.Select(row => (across ? 1 : row.Length) * height +
-                (row.Length > 1 ? Metrics.tabGap + 2 : gap)).ToArray();
-            active = Array.FindIndex(rows, row => row.Contains(owner.Active));
+                (row.Length > 1 ? Metrics.tabGap + 2 : gap)).ToList();
+            active = rows.FindIndex(row => row.Contains(owner.Active));
             activeTop = steps.Take(active).Sum();
             // End the group wash at the face of its last row.
-            var lastGap = rows.Length > 0 && rows[^1].Length > 1 ? Metrics.tabGap : gap;
+            var lastGap = rows.Count > 0 && rows[^1].Length > 1 ? Metrics.tabGap : gap;
             Height = Math.Max(0, steps.Sum() - lastGap);
             Margin = new Thickness(0, 0, 0, lastGap);
             // The address bar needs its active anchor before the first layout pass.
-            if (active >= 0) Realize([new(active, activeTop)]);
+            if (rows.Count <= 10) Realize(new GroupWindow(steps, 0, gap, []).Slots);
+            else if (active >= 0) Realize([new(active, activeTop)]);
+        }
+
+        internal bool Insert(List<Tab> tabs, Tab former, Tab added, ScrollViewer scroller)
+        {
+            if (groupRun || active < 0 || rows[active][0] != former || tabs.Count != rows.Count + 1)
+                return false;
+            var insertion = tabs.IndexOf(added);
+            if (insertion < 0) return false;
+            for (var index = 0; index < rows.Count; index++)
+                if (rows[index].Length != 1 || rows[index][0] != tabs[index + (index >= insertion ? 1 : 0)])
+                    return false;
+
+            Remove(active);
+            foreach (var index in shown.Keys.Where(index => index >= insertion).OrderDescending().ToArray())
+            {
+                var row = shown[index];
+                shown.Remove(index);
+                shown.Add(index + 1, row);
+            }
+            rows.Insert(insertion, [added]);
+            var step = owner.SidebarRowHeight + gap;
+            steps.Insert(insertion, step);
+            Height += step;
+            active = insertion;
+            activeTop = steps.Take(active).Sum();
+            previous = null;
+            Refresh(scroller);
+            return true;
         }
 
         internal void Refresh(ScrollViewer scroller)
@@ -68,7 +97,7 @@ internal sealed partial class BrowserWindow
                         bands.Add(new(y, y + steps[index] - gap));
                     }
             }
-            var carried = held == null ? -1 : Array.FindIndex(rows, row => row.Contains(held));
+            var carried = held == null ? -1 : rows.FindIndex(row => row.Contains(held));
             Realize(new GroupWindow(steps, top, gap, bands, carried).Slots);
         }
 
@@ -76,14 +105,7 @@ internal sealed partial class BrowserWindow
         {
             var keep = slots.Select(slot => slot.Index).ToHashSet();
             foreach (var index in shown.Keys.Where(index => !keep.Contains(index)).ToArray())
-            {
-                var row = shown[index];
-                foreach (var tab in rows[index])
-                    if (owner.shortcutRows.TryGetValue(tab.Id, out var item) && (item == row || row.IsAncestorOf(item)))
-                        owner.shortcutRows.Remove(tab.Id);
-                Children.Remove(row);
-                shown.Remove(index);
-            }
+                Remove(index);
             var position = 0;
             foreach (var slot in slots)
             {
@@ -96,6 +118,16 @@ internal sealed partial class BrowserWindow
                 row.Margin = new Thickness(inset.Left, slot.Above, inset.Right, inset.Bottom);
                 position++;
             }
+        }
+
+        private void Remove(int index)
+        {
+            if (!shown.Remove(index, out var row)) return;
+            if (owner.addressAnchor == row) owner.addressAnchor = null;
+            foreach (var tab in rows[index])
+                if (owner.shortcutRows.TryGetValue(tab.Id, out var item) && (item == row || row.IsAncestorOf(item)))
+                    owner.shortcutRows.Remove(tab.Id);
+            Children.Remove(row);
         }
     }
 }

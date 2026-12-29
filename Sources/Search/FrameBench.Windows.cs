@@ -134,6 +134,7 @@ internal static class FrameBench
     {
         var switches = new List<double>();
         var opens = new List<double>();
+        var opensFromPage = new List<double>();
         for (var index = 0; index < 12; index++)
         {
             var target = index % 2 == 0 ? home : loaded;
@@ -142,7 +143,14 @@ internal static class FrameBench
         }
         for (var index = 0; index < 8; index++)
             opens.Add(await Measure(() => window.OpenTab()));
-        return new { switchMedianMs = Median(switches), newTabMedianMs = Median(opens) };
+        for (var index = 0; index < 8; index++)
+        {
+            window.Select(loaded, focus: false);
+            await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background, token);
+            opensFromPage.Add(await Measure(() => window.OpenTab()));
+            if (window.Active?.Url != Address.Blank) throw new InvalidOperationException("The new tab did not become active.");
+        }
+        return new { switchMedianMs = Median(switches), newTabMedianMs = Median(opens), newTabFromPageMedianMs = Median(opensFromPage) };
 
         async Task<double> Measure(Action action)
         {

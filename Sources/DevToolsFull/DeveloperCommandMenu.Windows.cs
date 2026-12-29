@@ -239,7 +239,7 @@ internal sealed partial class InspectorView
         yield return Row("Go to symbol", "Sources", () => ShowQuickOpen("@"), Shortcut(DeveloperShortcutAction.GoToSymbol));
         yield return Row("Clear console", "Console", messages.Clear, Shortcut(DeveloperShortcutAction.ClearConsole));
         yield return Row("Focus console", "Console", FocusConsole, Shortcut(DeveloperShortcutAction.FocusConsole));
-        if (!performanceBusy)
+        if (FullToolsEnabled && !performanceBusy)
         {
             SourceChoice PerformanceCommand(string title, DeveloperShortcutAction action) =>
                 Row(title, "Performance", () => { SelectTool(InspectorTool.Performance); DispatchShortcut(action); }, Shortcut(action));

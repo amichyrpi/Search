@@ -34,6 +34,7 @@ jobs:
       - name: Check release translations and evidence
         shell: bash
         run: |
+          git fetch --no-tags https://github.com/driceroland/Search.git refs/tags/v1.0.31:refs/search-upstream/v1.0.31
           python -m pip install -r scripts/swift_transpile_requirements.txt
           python -m unittest discover -s scripts -p test_swift_transpile.py
           python scripts/windows_bindings.py --check

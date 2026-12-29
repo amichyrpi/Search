@@ -33,7 +33,7 @@ internal static partial class ExtensionStore
             }
             const bridge = window.chrome.webview;
             const post = bridge.postMessage.bind(bridge);
-            const listing = () => /^\/detail\/(?:[^/]+\/)?[a-p]{32}\/*$/.test(location.pathname);
+            const listing = () => /^\/detail\/(?:[^/]+\/)?([a-p]{32})\/*$/.exec(location.pathname)?.[1];
 
             // Apply this before the Store renders its Chrome promotion. A card
             // hidden from the start can't take focus when its script opens it.
@@ -54,12 +54,22 @@ internal static partial class ExtensionStore
             action.type = 'button';
             action.textContent = 'Add to Search';
             action.dataset.searchStoreAction = '';
+            let currentId, installed = false;
+            bridge.addEventListener('message', event => {
+                const state = event.data;
+                if (state?.type !== 'searchStoreStatus' || state.id !== listing()) return;
+                currentId = state.id;
+                installed = state.installed === true;
+                const label = installed ? 'Remove from Search' : 'Add to Search';
+                if (action.textContent !== label) action.textContent = label;
+            });
             const visible = node => node.checkVisibility({ visibilityProperty: true });
             window.addEventListener('click', event => {
                 if (event.target !== action) return;
                 event.stopImmediatePropagation();
                 if (event.isTrusted && listing() && visible(action))
-                    post({ channel: {{JsonSerializer.Serialize(channel)}}, kind: 'storeAdd', value: '' });
+                    post({ channel: {{JsonSerializer.Serialize(channel)}},
+                        kind: currentId === listing() && installed ? 'storeRemove' : 'storeAdd', value: '' });
             }, true);
 
             let replaced;
@@ -108,6 +118,11 @@ internal static partial class ExtensionStore
             let watching = false;
             function update() {
                 // Watch listings only. Search suggestions can update on every keystroke.
+                if (currentId !== listing()) {
+                    currentId = undefined;
+                    installed = false;
+                    action.textContent = 'Add to Search';
+                }
                 if (!listing()) {
                     if (watching) {
                         observer.disconnect();
@@ -225,10 +240,29 @@ internal sealed partial class TabPage
 {
     private bool OffersStoreInstall => !IsPeek && !popup && !Tab.Private && !owner.Transient && !ProxyWindows.Active;
     internal long StoreLocationRevision { get; private set; }
+    private long storeStatusRequest;
 
     internal bool StillOnStoreListing(string id, long revision) =>
         OffersStoreInstall && !disposed && visible && StoreLocationRevision == revision &&
         ExtensionStore.ListingId(Source, Source) == id;
+
+    internal async Task RefreshStoreListing(bool installBridge = false)
+    {
+        if (!OffersStoreInstall || disposed || !ExtensionStore.IsStoreSource(Source) || Core is not { } core) return;
+        var revision = StoreLocationRevision;
+        if (installBridge) await Execute(ExtensionStore.DocumentStart(channel));
+        if (revision != StoreLocationRevision || ExtensionStore.ListingId(Source, Source) is not { } id) return;
+        var request = ++storeStatusRequest;
+        try
+        {
+            var profile = core.Profile;
+            if (profile.IsInPrivateModeEnabled) return;
+            var installed = (await profile.GetBrowserExtensionsAsync()).Any(extension => extension.Id == id);
+            if (disposed || Core != core || revision != StoreLocationRevision || request != storeStatusRequest) return;
+            core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "searchStoreStatus", id, installed }));
+        }
+        catch (Exception error) when (error is InvalidOperationException or COMException or NotSupportedException) { }
+    }
 }
 
 internal sealed partial class App
@@ -253,6 +287,23 @@ internal sealed partial class App
             library.ExtensionFolders.ContainsKey(id) ||
             library.SeparateExtensionStores?.Values.Any(other => other.ExtensionFolders.ContainsKey(id)) == true)) return;
         ChromeExtensionPackage.RemoveInstall(root, folder);
+    }
+
+    internal async Task RemoveProfileExtension(CoreWebView2BrowserExtension extension, ExtensionCatalog library)
+    {
+        var id = extension.Id;
+        await extension.RemoveAsync();
+        var copied = library.ExtensionPages.GetValueOrDefault(id)?.UnpackedSource != null;
+        library.ForgetExtension(id);
+        try
+        {
+            if (library.ExtensionFolders.Remove(id, out var folder))
+            {
+                if (copied) await RemoveUnpackedCopy(id, folder);
+                else ChromeExtensionPackage.RemoveInstall(Path.Combine(DataPath, "Extensions"), folder);
+            }
+        }
+        finally { ExtensionsChanged(library); }
     }
 }
 
@@ -392,14 +443,39 @@ internal sealed partial class BrowserWindow
         return await AddStoreExtension(profile, library, id, this, StillHere, () => IsActive, status);
     }
 
-    internal async Task InstallStoreExtension(TabPage page, string id, long revision)
+    internal async Task ChangeStoreExtension(TabPage page, string id, long revision, bool remove)
     {
         bool StillHere() => !closed && !ProxyWindows.Active && ExtensionButtonsVisible && ActivePage == page &&
             page.StillOnStoreListing(id, revision);
 
         if (!IsActive || !StillHere() || page.Core is not { } core) return;
-        await AddStoreExtension(core.Profile, app.ExtensionLibrary(page.Profile, page.RuntimeProfile), id, this, StillHere,
-            () => IsActive, Status);
+        try
+        {
+            var profile = core.Profile;
+            if (profile.IsInPrivateModeEnabled) return;
+            var library = app.ExtensionLibrary(page.Profile, page.RuntimeProfile);
+            if (!remove)
+            {
+                await AddStoreExtension(profile, library, id, this, StillHere, () => IsActive, Status);
+                return;
+            }
+            var installKey = (profile.ProfileName, id);
+            if (!app.ExtensionInstalls.Add(installKey)) return;
+            try
+            {
+                var extension = (await profile.GetBrowserExtensionsAsync()).FirstOrDefault(item => item.Id == id);
+                if (extension == null || !IsActive || !StillHere()) return;
+                var details = Design.Text("This removes the extension from this profile.", "Ink", 13);
+                if (ReviewExtensionChange(this, "Remove", $"Remove {extension.Name}?", details) && IsActive && StillHere())
+                    await app.RemoveProfileExtension(extension, library);
+            }
+            finally { app.ExtensionInstalls.Remove(installKey); }
+        }
+        catch (Exception error) when (error is InvalidOperationException or COMException or IOException or UnauthorizedAccessException)
+        {
+            if (StillHere()) Status("Search couldn't change this extension.");
+        }
+        finally { if (StillHere()) _ = page.RefreshStoreListing(); }
     }
 
     private async Task<bool> AddStoreExtension(CoreWebView2Profile profile, ExtensionCatalog library, string id, Window owner,
