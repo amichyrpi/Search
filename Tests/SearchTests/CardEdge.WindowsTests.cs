@@ -45,6 +45,11 @@ internal static partial class SmokeTest
         foreach (var scale in new[] { 1d, 1.5d })
         {
             var crisp = Render(scale);
+            var initial = content.Clip;
+            card.InvalidateArrange();
+            frame.UpdateLayout();
+            Check(initial != null && ReferenceEquals(initial, content.Clip),
+                "An unchanged page layout reuses the card clip.");
             var x = (int)(width / 2 * scale);
             var y = (int)((height - gap) * scale);
             Check(Red(crisp, x, y - 2) == 255 && Red(crisp, x, y - 1) is >= 233 and <= 236 && Red(crisp, x, y) == 255,

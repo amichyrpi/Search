@@ -636,8 +636,9 @@ internal static partial class SmokeTest
                 await ExerciseTabWheel(app, timeout.Token);
                 await ExerciseHistoryRefresh(app, baseUrl, timeout.Token);
                 await ExerciseHomeTiles(app, baseUrl, timeout.Token);
+                await ExercisePullRequestStatus(app, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                    "PASS pin shortcuts, grouped close and undo, selected reloads, column and native page menus, and Home tiles.");
+                    "PASS pin shortcuts, grouped close and undo, selected reloads, column and native page menus, Home tiles and pull request badges.");
             }
             finally { timeout.Cancel(); }
             app.Shutdown();
@@ -663,6 +664,7 @@ internal static partial class SmokeTest
             {
                 timeout.CancelAfter(TimeSpan.FromMinutes(2));
                 app.Prefs.Welcomed = true;
+                ExerciseCardEdge();
                 await ExerciseTabBar(app, timeout.Token);
                 await ExerciseGlassSettings(app, timeout.Token);
                 await ExerciseOpenedIconPills(app, baseUrl, timeout.Token);

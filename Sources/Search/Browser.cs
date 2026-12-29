@@ -6,7 +6,6 @@ using System.Windows.Data;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
-using Microsoft.Win32;
 
 namespace Search.Windows;
 
@@ -41,6 +40,7 @@ internal sealed partial class BrowserWindow : Window
     private readonly DispatcherTimer behindTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer backgroundChromeTimer = new(DispatcherPriority.Background)
         { Interval = TimeSpan.FromMilliseconds(500) };
+    private Tab? backgroundTitle;
     private readonly List<Border> paneBorders = [];
     private readonly ConditionalWeakTable<Tab, WpfSettings> settingsViews = new();
     private WpfSettings? settings => Active is { } tab && Address.InternalRoot(tab.Url) == Address.Settings && settingsViews.TryGetValue(tab, out var view)
@@ -163,7 +163,8 @@ internal sealed partial class BrowserWindow : Window
         backgroundChromeTimer.Tick += (_, _) =>
         {
             backgroundChromeTimer.Stop();
-            QueuePageChrome();
+            QueuePageChrome(backgroundTitle);
+            backgroundTitle = null;
         };
         previewWarmup.Tick += (_, _) =>
         {
@@ -232,7 +233,6 @@ internal sealed partial class BrowserWindow : Window
         };
         System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage += SwitcherMessage;
         Closed += OnClosed;
-        SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
         SystemParameters.StaticPropertyChanged += OnContrastChanged;
         Design.Apply(this, Prefs.Look);
         InitFullScreen();
@@ -243,9 +243,6 @@ internal sealed partial class BrowserWindow : Window
         if (args.PropertyName == nameof(SystemParameters.HighContrast))
             Dispatcher.InvokeAsync(() => { if (!closed) RefreshPreferences(); });
     }
-
-    private void OnSystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs args)
-        => Dispatcher.BeginInvoke(() => { if (!closed && Prefs.Look == Look.System) RefreshPreferences(); });
 
     internal WindowSession Capture(bool includeLifted = true)
     {
@@ -342,7 +339,6 @@ internal sealed partial class BrowserWindow : Window
         CloseExtensionPopup();
         HideHoverCards();
         addressLookup?.Cancel();
-        SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
         SystemParameters.StaticPropertyChanged -= OnContrastChanged;
         sleepTimer.Stop();
         feedTimer.Stop();
@@ -731,18 +727,36 @@ internal sealed partial class BrowserWindow : Window
     }
 
     private bool chromeRefreshPending;
+    private Tab? pendingTitle;
 
     // WebView2 can report history, title, loading and icon changes in a single
     // turn. Rebuild once and leave an editor opened since the event intact.
-    private void QueuePageChrome()
+    private void QueuePageChrome(Tab? titleOnly = null)
     {
-        if (chromeRefreshPending || EditingChrome) return;
+        if (chromeRefreshPending)
+        {
+            // A navigation, icon or history change supersedes a title update.
+            if (pendingTitle != titleOnly) pendingTitle = null;
+            return;
+        }
+        if (EditingChrome) return;
+        pendingTitle = titleOnly;
         chromeRefreshPending = true;
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             if (!chromeRefreshPending) return;
             chromeRefreshPending = false;
-            if (!EditingChrome) DrawChrome();
+            var title = pendingTitle;
+            pendingTitle = null;
+            if (closed || EditingChrome) return;
+            if (title != null && StableColumn && !Prefs.Toolbar &&
+                looseTabRun is { IsLoaded: true } run && run.RefreshTitle(title))
+            {
+                RestoreHints();
+                RefreshPlayers();
+                return;
+            }
+            DrawChrome();
         });
     }
 
@@ -775,11 +789,16 @@ internal sealed partial class BrowserWindow : Window
         {
             if (target.Tab == Active || browser.Space.Panes.Contains(target.Tab.Id))
             {
-                QueuePageChrome();
+                QueuePageChrome(titleOnly ? target.Tab : null);
                 UpdateTitle();
                 if (!target.Loading) ScheduleSwitcherPreview();
             }
-            else if (!backgroundChromeTimer.IsEnabled) backgroundChromeTimer.Start();
+            else if (!backgroundChromeTimer.IsEnabled)
+            {
+                backgroundTitle = titleOnly ? target.Tab : null;
+                backgroundChromeTimer.Start();
+            }
+            else if (!titleOnly || backgroundTitle != target.Tab) backgroundTitle = null;
             if (pendingSiteInformation == target.Tab) PresentSiteInformation(target);
         }
         if (firstTitle || (!titleOnly && space == browser.Space)) app.Dirty();
@@ -875,6 +894,15 @@ internal sealed partial class BrowserWindow : Window
         if (target == ActivePage) RefreshLoadingLine();
     }
 
+    // Completion can await Markdown detection and session restoration before
+    // the queued chrome refresh. Don't leave Stop on an already loaded page.
+    internal void NavigationFinished(TabPage target)
+    {
+        if (!closed && target == (peek ?? ActivePage) &&
+            columnNav is { Reload.ToolTip: "Stop loading" } nav)
+            RefreshNavigationButtons(nav.Back, nav.Forward, nav.Reload, NavigationFor());
+    }
+
     private void RefreshLoadingLine() => loadingLine.Watch(
         !closed && Prefs.ShowLoadingLine && fullScreenPage == null ? ActivePage : null,
         !Prefs.InstantMotion && SystemParameters.ClientAreaAnimation);
@@ -968,19 +996,20 @@ internal sealed partial class BrowserWindow : Window
         foreach (var pane in paneBorders)
             if (pane.Tag is Guid previous && !panes.Contains(previous) && web.TryGetValue(previous, out var leaving))
                 RememberSwitcherDeparture(previous, SwitcherPreview(leaving.Tab));
-        if (!(insertBlankAfter != null && InsertBlankRow(insertBlankAfter)) &&
-            !(switchFrom != null && SwitchColumnRow(switchFrom))) DrawChrome();
-        RenderPanes();
+        var reused = insertBlankAfter != null && InsertBlankRow(insertBlankAfter) ||
+            switchFrom != null && SwitchColumnRow(switchFrom);
+        if (!reused) DrawChrome();
+        RenderPanes(reused);
         ScheduleSwitcherPreview();
         UpdateTitle();
         RefreshSpaceAnnouncement();
     }
 
-    private void RenderPanes()
+    private void RenderPanes(bool reuseHome = false)
     {
         if (!IsLoaded)
             return;
-        if (TryReuseSinglePane())
+        if (TryReuseSinglePane(reuseHome))
         {
             RefreshSplitStage(syncPages: true);
             UpdatePaneOutlines();
@@ -1036,7 +1065,7 @@ internal sealed partial class BrowserWindow : Window
         stage.AllowDrop = true;
     }
 
-    private bool TryReuseSinglePane()
+    private bool TryReuseSinglePane(bool reuseHome)
     {
         if (fullScreenPage != null || peek != null || browser.Space.Panes.Count != 1 ||
             Active is not { } next ||
@@ -1047,7 +1076,15 @@ internal sealed partial class BrowserWindow : Window
             (!web.TryGetValue(old, out var previous) || pane.Child != previous.View))
             return false;
         FrameworkElement content;
-        if (next.Url == Address.Blank && !web.ContainsKey(next.Id)) content = MakeHome(next);
+        if (next.Url == Address.Blank && !web.ContainsKey(next.Id))
+        {
+            if (reuseHome && pane.Child is Grid home && RebindHome(home, old, next))
+            {
+                pane.Tag = next.Id;
+                return true;
+            }
+            content = MakeHome(next);
+        }
         else if (Uri.TryCreate(next.Url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https")
         {
             if (!web.TryGetValue(next.Id, out var target))

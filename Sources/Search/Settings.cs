@@ -27,7 +27,7 @@ internal sealed partial class WpfSettings : UserControl
     };
     private readonly TextBlock compactCategory = Design.Text("General", "Ink", 12.5);
     // The feature-specific partials supply rows and auxiliary content here.
-    private readonly StackPanel rows = new();
+    private readonly List<SettingsPart> rows = [];
     private readonly StackPanel contentRows = new() { Margin = new Thickness(24, 0, 24, 24) };
     private readonly TextBlock pageTitle = Design.Text("", "Ink", 17);
     private readonly ContentControl pageIcon = new() { Margin = new Thickness(0, 0, 10, 0), IsHitTestVisible = false };
@@ -206,7 +206,6 @@ internal sealed partial class WpfSettings : UserControl
         message.Style = new Style(typeof(TextBlock)) { Triggers = { emptyMessage } };
         DockPanel.SetDock(message, Dock.Bottom);
         main.Children.Add(message);
-        rows.Margin = new Thickness(28, 32, 28, 32);
         scroll.Content = column;
         System.Windows.Automation.AutomationProperties.SetName(scroll, "Settings section");
         position = new ScrollKept(scroll, () => Prefs.WheelGlides && !Prefs.InstantMotion);
@@ -1219,7 +1218,7 @@ internal sealed partial class WpfSettings : UserControl
                     BeginSection();
                     var unavailable = Design.Text("Open a regular tab to manage extensions.", "Muted");
                     unavailable.Margin = new Thickness(13, 10, 13, 10);
-                    rows.Children.Add(unavailable);
+                    rows.Add(unavailable);
                     break;
                 }
                 if (terms.Length == 0 && MultipleExtensionProfiles)
@@ -1238,7 +1237,7 @@ internal sealed partial class WpfSettings : UserControl
                     AutomationProperties.SetAutomationId(host, "InstalledExtensions");
                     Section("", "puzzlepiece.extension");
                     BeginSection();
-                    rows.Children.Add(host);
+                    rows.Add(host);
                     var library = browser.CurrentExtensions;
                     LoadSettingContent(host, () => FillExtensions(host, library));
                 }
@@ -1328,17 +1327,29 @@ internal sealed partial class WpfSettings : UserControl
         {
             if (!enabled && requirement != null && terms.Length == 0) return;
             if (!MatchRow(title, $"{first} {second} {keywords}")) return;
-            var control = SettingSegments(title, first, second, right, value => { set(value); Changed(); });
-            ChoiceRow(title, control, enabled, requirement);
+            RowFrom(title, () =>
+            {
+                var control = SettingSegments(title, first, second, right, value => { set(value); Changed(); });
+                control.IsEnabled = enabled;
+                if (!enabled)
+                {
+                    control.Opacity = .45;
+                    if (requirement != null) AutomationProperties.SetHelpText(control, requirement);
+                }
+                return control;
+            }, !enabled ? requirement : null);
         }
 
         void Choice<T>(string title, T value, Action<T> set, string keywords = "", bool enabled = true) where T : struct, Enum
         {
-            if (!MatchRow(title, $"{keywords} {string.Join(" ", Enum.GetValues<T>().Select(Label))}")) return;
-            var picker = Picker(title, Label(value), Enum.GetValues<T>().Select<T, (string, Action?)>(item =>
-                (Label(item), () => { set(item); Changed(); Render(); })));
-            picker.IsEnabled = enabled;
-            Row(title, picker);
+            if (terms.Length != 0 && !MatchRow(title, $"{keywords} {ChoiceLabels<T>.Words}")) return;
+            RowFrom(title, () =>
+            {
+                var picker = Picker(title, Label(value), ChoiceLabels<T>.Values.Select<T, (string, Action?)>(item =>
+                    (Label(item), () => { set(item); Changed(); Render(); })));
+                picker.IsEnabled = enabled;
+                return picker;
+            });
         }
 
         void DefaultAction(string title, bool mail)
@@ -1369,7 +1380,7 @@ internal sealed partial class WpfSettings : UserControl
 
         void Button(string title, string name, Action action)
         {
-            if (MatchRow(title, name)) Row(title, Design.Button(Design.Text(name), name, action, "Tile"));
+            if (MatchRow(title, name)) RowFrom(title, () => Design.Button(Design.Text(name), name, action, "Tile"));
         }
 
         void Edit(string title, string value, Func<string, bool> save)
@@ -1606,9 +1617,9 @@ internal sealed partial class WpfSettings : UserControl
         sectionTitle = null;
         var label = Design.Text(text, "Ink", 13);
         label.Tag = Standalone;
-        label.Margin = new Thickness(2, rows.Children.Count == 0 ? 0 : 14, 0, 7);
+        label.Margin = new Thickness(2, rows.Count == 0 ? 0 : 14, 0, 7);
         label.FontWeight = FontWeights.SemiBold;
-        rows.Children.Add(label);
+        rows.Add(label);
     }
 
     private void AddAboutHeader()
@@ -1618,7 +1629,7 @@ internal sealed partial class WpfSettings : UserControl
         name.FontWeight = FontWeights.SemiBold;
         var version = Design.Text($"by Office Commun · version {WindowsUpdater.RunningVersion}", "Muted", 12);
         version.Margin = new Thickness(0, 3, 0, 0);
-        rows.Children.Add(new DockPanel { Tag = Standalone, Children = { logo, new StackPanel { Children = { name, version } } } });
+        rows.Add(new DockPanel { Tag = Standalone, Children = { logo, new StackPanel { Children = { name, version } } } });
     }
 
     private void AddFolderSyncSettings()
@@ -1721,14 +1732,8 @@ internal sealed partial class WpfSettings : UserControl
     {
         if (sectionTitle == null) Section("", sectionIcon);
         BeginSection();
-        if (deferRows)
-        {
-            var pending = new FrameworkElement { Tag = create };
-            AutomationProperties.SetAutomationId(pending, "SettingsRow");
-            AutomationProperties.SetName(pending, title);
-            rows.Children.Add(pending);
-        }
-        else rows.Children.Add(create());
+        if (deferRows) rows.Add(new SettingsPart(Title: title, Create: create));
+        else rows.Add(create());
     }
 
     private Grid BuildRow(string title, FrameworkElement control, bool wide, bool primary, string? subrow,
@@ -1854,6 +1859,12 @@ internal sealed partial class WpfSettings : UserControl
         ApplySettingsTheme();
         app.PreferencesChanged();
         message.Text = "Saved";
+    }
+
+    private static class ChoiceLabels<T> where T : struct, Enum
+    {
+        internal static readonly T[] Values = Enum.GetValues<T>();
+        internal static readonly string Words = string.Join(" ", Values.Select(Label));
     }
 
     private static string Label<T>(T value) => value switch
@@ -2137,7 +2148,7 @@ internal sealed partial class WpfSettings : UserControl
         note.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetLiveSetting(note, AutomationLiveSetting.Polite);
         body.Children.Add(note);
-        rows.Children.Add(body);
+        rows.Add(body);
         add.Click += (_, _) => _ = Add();
         field.TextChanged += (_, _) => { note.Text = guidance; Update(); };
         field.PreviewKeyDown += (_, args) =>

@@ -1,3 +1,4 @@
+using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -55,6 +56,8 @@ internal static partial class SmokeTest
             }
             await page.CaptureBrowserPreview().WaitAsync(token);
             var preview = page.PreviewImage ?? throw new InvalidOperationException("The tab should have a preview before suspension.");
+            Check(preview is BitmapImage { StreamSource: MemoryStream png } && png.GetBuffer() is not { Length: > 0 },
+                "The decoded thumbnail releases the full browser capture before the tab sleeps.");
             Check(KeptPicture.Store(app.DataPath, preview, isPrivate: true) == null,
                 "A private tab cannot create a disk preview.");
             var command = window.Shortcuts.Single(item => item.Id == sleepCommand);

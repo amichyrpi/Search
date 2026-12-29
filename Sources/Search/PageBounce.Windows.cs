@@ -5,7 +5,7 @@ internal sealed partial class TabPage
     // Let Chromium handle scrolling, including inertia and scroll chaining.
     // Only animate the root after a wheel gesture has reached a document edge.
     internal const string PageBounce = """
-          let bounceAnimation, bounceListener;
+          let bounceAnimation, bounceListener, reducedMotion;
           function configureBounce(enabled) {
             if (enabled === bounceListener) return;
             bounceListener = enabled;
@@ -19,7 +19,8 @@ internal sealed partial class TabPage
             if (!event.isTrusted || event.defaultPrevented || event.ctrlKey || event.shiftKey ||
                 Math.abs(event.deltaX) >= Math.abs(event.deltaY) || document.hidden ||
                 document.fullscreenElement || document.pointerLockElement ||
-                matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+                bounceAnimation?.playState === 'running' ||
+                (reducedMotion ??= matchMedia('(prefers-reduced-motion: reduce)')).matches) return;
             const root = document.scrollingElement, down = event.deltaY > 0;
             const hasRoom = el => down ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 1;
             if (!root || root.scrollHeight <= root.clientHeight + 1 || hasRoom(root) ||
@@ -31,7 +32,6 @@ internal sealed partial class TabPage
               if (/^(auto|scroll|overlay)$/.test(style.overflowY) &&
                   (hasRoom(element) || style.overscrollBehaviorY !== 'auto')) return;
             }
-            if (bounceAnimation?.playState === 'running') return;
             const distance = Math.min(20, Math.max(4, Math.abs(event.deltaY) * .22));
             bounceAnimation = document.documentElement.animate([
               {translate:'0 0'}, {translate:'0 ' + (down ? -distance : distance) + 'px', offset:.32},

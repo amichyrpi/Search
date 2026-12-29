@@ -352,16 +352,19 @@ internal sealed partial class TabPage
     internal async Task<SleepCheck?> CheckSleep(bool manualPin = false)
     {
         if (Core is not { } core || disposed) return null;
-        var script = $"globalThis.{sleepProbe}?.({(manualPin ? "false,true" : "")})";
         var document = SleepState;
         try
         {
             if (core.IsSuspended)
                 return wakeForActivity ? null : new SleepCheck(sleepHeldDraft, null, false, Tab.ScrollX, Tab.ScrollY, document.Activity);
             PruneMediaFrames();
+            var script = $"globalThis.{sleepProbe}?.({(manualPin ? "false,true" : "")})";
             var frames = mediaFrames.Keys.ToArray();
-            var answers = await Task.WhenAll(frames.Select(frame => frame.ExecuteScriptAsync(script))
-                .Prepend(core.ExecuteScriptAsync(script))).WaitAsync(TimeSpan.FromSeconds(2));
+            var timeout = TimeSpan.FromSeconds(2);
+            string[] answers = frames.Length == 0
+                ? [await core.ExecuteScriptAsync(script).WaitAsync(timeout)]
+                : await Task.WhenAll(frames.Select(frame => frame.ExecuteScriptAsync(script))
+                    .Prepend(core.ExecuteScriptAsync(script))).WaitAsync(timeout);
             bool Changed() => disposed || SleepState != document || frames.Length != mediaFrames.Count ||
                 frames.Any(frame => !mediaFrames.ContainsKey(frame));
             if (Changed()) return null;
@@ -686,7 +689,10 @@ internal sealed partial class BrowserWindow
                 var version = visibilityVersion;
                 bool Continue() => !closed && !app.IsExiting && Prefs.SleepTabs &&
                     (!hidden || !IsVisible && !IsTucked && visibilityVersion == version);
-                var pending = web.Values.Where(page => hidden || page.LeftLongEnough(now, delay, urgent))
+                // Skip sleeping controllers before sorting and checking workspace
+                // membership. A runtime-initiated wake can precede our own flag.
+                var pending = web.Values.Where(page => (hidden || page.LeftLongEnough(now, delay, urgent)) &&
+                    (!page.Tab.Suspended || page.Core?.IsSuspended == false))
                     .OrderBy(page => page.Tab.LastLook).ToArray();
                 foreach (var page in pending)
                 {
@@ -713,7 +719,8 @@ internal sealed partial class BrowserWindow
     {
         if (app.Fetches.Running(space.Profile).Any(item => item.SourceTab == tab.Id)) return "downloading";
         if (documents.TryGetValue(tab.Id, out var document) && document.HasChanges) return "holding something typed";
-        if (browser.Space.Tabs.Any(child => browser.Space.Panes.Contains(child.Id) && child.LinkOpener == tab.Id))
+        var current = browser.Space;
+        if (current.Tabs.Any(child => child.LinkOpener == tab.Id && current.Panes.Contains(child.Id)))
             return "the page on screen came from it";
         return web.GetValueOrDefault(tab.Id)?.BusyReason();
     }
@@ -870,7 +877,7 @@ internal sealed partial class App
                 var frames = windows.Where(window => !window.IsClosed && !window.Transient)
                     .SelectMany(window => window.ResidentMainFrames().Select(frame => (Window: window, frame.Page, frame.Frame)))
                     .ToLookup(frame => frame.Frame);
-                var candidates = new List<(DateTimeOffset Touched, (BrowserWindow Window, Tab Tab)[] Tabs)>();
+                var groups = new List<(BrowserWindow Window, Tab Tab)[]>();
                 ulong used = 0;
                 foreach (var renderer in processes.Where(process => process.ProcessInfo.Kind == CoreWebView2ProcessKind.Renderer))
                 {
@@ -884,11 +891,14 @@ internal sealed partial class App
                     }
                     catch (Exception error) when (error is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
                     { continue; }
-                    if (matchingTabs.All(member => member.Window.CanSleepForBudget(member.Tab, now)))
-                        candidates.Add((matchingTabs.Max(member => member.Tab.LastLook), matchingTabs));
+                    groups.Add(matchingTabs);
                 }
-                if (used <= limit || candidates.Count == 0) return;
-                var (_, tabs) = candidates.MinBy(group => group.Touched);
+                // Most samples are under budget. Defer WebView activity and
+                // workspace checks until we actually need to free memory.
+                if (used <= limit) return;
+                var tabs = groups.OrderBy(group => group.Max(member => member.Tab.LastLook))
+                    .FirstOrDefault(group => group.All(member => member.Window.CanSleepForBudget(member.Tab, now)));
+                if (tabs == null) return;
                 var slept = false;
                 foreach (var (window, tab) in tabs)
                 {

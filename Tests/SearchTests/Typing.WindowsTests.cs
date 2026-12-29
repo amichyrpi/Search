@@ -128,11 +128,20 @@ internal static partial class SmokeTest
                 document.getElementById('dynamic').setAttribute('writingsuggestions', 'false');
                 globalThis.detachedNotes = document.getElementById('editable');
                 detachedNotes.remove();
-                document.body.insertAdjacentHTML('beforeend', '<textarea id="later"></textarea>');
+                const batch = document.createElement('section');
+                document.body.append(batch);
+                const row = document.createElement('div');
+                batch.append(row);
+                row.insertAdjacentHTML('beforeend', '<textarea id="later"></textarea>');
+                const moved = document.createElement('input');
+                moved.id = 'movedAccount';
+                row.append(moved);
+                document.getElementById('changing').append(moved);
                 """);
             await WaitForDocumentCheck(page, """
                 noSuggestionHint('plain') && noSuggestionHint('account') && suggestionHint('nested') === 'false' &&
-                !detachedNotes.hasAttribute('writingsuggestions') && suggestionHint('later') === 'false'
+                !detachedNotes.hasAttribute('writingsuggestions') && suggestionHint('later') === 'false' &&
+                noSuggestionHint('movedAccount')
                 """, "The preference follows field eligibility and releases removed editors.", token);
 
             await SetAutocorrect(false);

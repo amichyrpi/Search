@@ -15,7 +15,6 @@ internal sealed partial class BrowserWindow
         : draggingWidth ?? (OpeningIcons ? Math.Clamp(Prefs.SidebarWidth, Metrics.sideMin, Metrics.sideMax) : Prefs.ColumnWidth);
     private bool DraggedStrip => draggingWidth == null ? Prefs.NarrowStrip : draggingWidth == Metrics.iconColumn;
     private ScrollViewer? tabScroller;
-    private TabRowsWindow? blankTabRun;
     private TabRowsWindow? looseTabRun;
     private Action? refreshBookmarkDoor;
     private double tabScroll;
@@ -33,9 +32,11 @@ internal sealed partial class BrowserWindow
         if (closed || Welcoming) return;
         var wasVisible = wasColumnVisible == true;
         if (draggingWidth != null) return; // Keep capture on the resize thumb until release.
-        blankTabRun = looseTabRun = null;
+        looseTabRun = null;
         refreshBookmarkDoor = null;
         chromeRefreshPending = false;
+        pendingTitle = null;
+        backgroundTitle = null;
         backgroundChromeTimer.Stop();
         RememberSidebarSelection();
         adjustHeader = null;
@@ -228,8 +229,7 @@ internal sealed partial class BrowserWindow
             web.GetValueOrDefault(next.Id)?.WebInspectorOpen == true) return false;
         var wasHome = previous.Url == Address.Blank && !web.ContainsKey(previous.Id);
         var home = next.Url == Address.Blank && !web.ContainsKey(next.Id);
-        if (wasHome != home && (Prefs.HomeThemeBehindSidebar ||
-            Prefs.BookmarksBarForTab(false, false) != Prefs.BookmarksBarForTab(false, true))) return false;
+        if (wasHome != home && HomeChangesColumn) return false;
         if (!run.Switch(previous, next, scroller)) return false;
         RefreshColumnPage();
         RestoreHints();
@@ -247,18 +247,22 @@ internal sealed partial class BrowserWindow
         RefreshPlayers();
     }
 
+    // Glass owns the frame even with “Show behind the tabs” enabled.
+    // Match HomeCoversChrome so that setting doesn't force a column rebuild.
+    private bool HomeChangesColumn => !GlassActive && Prefs.HomeThemeBehindSidebar ||
+        Prefs.BookmarksBarForTab(false, false) != Prefs.BookmarksBarForTab(false, true);
+
     private bool CanInsertBlankRow(Tab previous) =>
-        blankTabRun is { IsLoaded: true } && tabScroller is { IsLoaded: true } && StableColumn &&
+        looseTabRun is { IsLoaded: true } && tabScroller is { IsLoaded: true } && StableColumn &&
         (previous.Url == Address.Blank && !web.ContainsKey(previous.Id) ||
             web.GetValueOrDefault(previous.Id) is { IsDisposed: false, WebInspectorOpen: false } &&
-            !Prefs.Toolbar && websitePanel == null &&
-            !Prefs.HomeThemeBehindSidebar && Prefs.BookmarksBarForTab(false, false) == Prefs.BookmarksBarForTab(false, true));
+            !Prefs.Toolbar && websitePanel == null && !HomeChangesColumn);
 
     private bool InsertBlankRow(Tab previous)
     {
-        if (Active is not { Url: Address.Blank, Private: false } next || next == previous ||
+        if (Active is not { Url: Address.Blank, Private: false } next ||
             paneBorders.Count != 1 || !Equals(paneBorders[0].Tag, previous.Id) ||
-            blankTabRun is not { } run || tabScroller is not { } scroller ||
+            looseTabRun is not { } run || tabScroller is not { } scroller ||
             !run.Insert(browser.Space.Tabs, previous, next, scroller)) return false;
         if (previous.Url != Address.Blank || web.ContainsKey(previous.Id))
             RefreshColumnPage();
@@ -1180,11 +1184,7 @@ internal sealed partial class BrowserWindow
             if (addAtTop && newTabSlot < 0) newTabSlot = list.Children.Count;
             var panel = new TabRowsWindow(this, loose, null, 0,
                 tab => MakeTabRow(tab, compact: icons, pinned: false));
-            if (reusable)
-            {
-                looseTabRun = panel;
-                if (groups.Count == 0 && loose.SequenceEqual(browser.Space.Tabs)) blankTabRun = panel;
-            }
+            if (reusable) looseTabRun = panel;
             windowedRuns.Add(panel);
             list.Children.Add(panel);
         }

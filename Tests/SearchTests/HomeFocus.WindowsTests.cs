@@ -55,7 +55,8 @@ internal static partial class SmokeTest
         try
         {
             var blank = new Tab();
-            var initial = new Workspace { Profile = profile, ActiveId = blank.Id, Tabs = [new Tab(), blank] };
+            var pin = new Tab { Pinned = true, Url = origin + "/home-pin", PutDown = true };
+            var initial = new Workspace { Profile = profile, ActiveId = blank.Id, Tabs = [new Tab(), pin, blank] };
             host = Launch(new WindowSession { SpaceId = initial.Id, Spaces = [initial] });
             await Idle(host, token);
             Check(host.Active == blank && AddressEditor(host).IsKeyboardFocused,
@@ -65,9 +66,19 @@ internal static partial class SmokeTest
             var column = TabList();
             Check(host.RunShortcut(Key.T, ModifierKeys.Control), "Ctrl+T opens a new tab from the focused Home field.");
             await Idle(host, token);
-            Check(initial.Tabs.Count == 3 && host.Active != blank && host.Active?.Url == Address.Blank &&
+            Check(initial.Tabs.Count == 4 && host.Active != blank && host.Active?.Url == Address.Blank &&
                 ReferenceEquals(TabList(), column) && AddressEditor(host).IsKeyboardFocused,
-                "The new Home focuses its editor and keeps the existing sidebar mounted.");
+                "The new Home focuses its editor and keeps the existing sidebar mounted alongside a pin.");
+            var added = host.Active!;
+            var homeField = VisualChildren(host).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == "New tab field");
+            host.Select(blank, focus: false);
+            await Idle(host, token);
+            Check(ReferenceEquals(TabList(), column) && homeField.IsLoaded, "Empty Home switches retain the column and field.");
+            homeField.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle(host, token);
+            Check(host.Active == blank && host.Active != added && AddressEditor(host).IsKeyboardFocused,
+                "A reused Home field targets the current tab.");
             Check(host.RunShortcut(Key.Y, ModifierKeys.Control), "Ctrl+Y works while the New Tab field has focus.");
             await Idle(host, token);
             Check(host.Active?.Url == Address.History, "Ctrl+Y from New Tab opens History.");
@@ -78,6 +89,13 @@ internal static partial class SmokeTest
             var page = window.GetPage(first);
             await WaitFor(page, "/focus-first", token);
             await PageKeys(first, "Restored web page at launch");
+            var beforeTitle = TabList();
+            await page.Execute("document.title = 'Updated home probe'");
+            await WaitForFade(() => first.Title == "Updated home probe", "Document title");
+            await Idle(window, token);
+            Check(ReferenceEquals(beforeTitle, TabList()) && VisualChildren(beforeTitle).OfType<Button>()
+                .Any(button => AutomationProperties.GetName(button) == "Updated home probe"),
+                "Updating a document title refreshes its row without replacing the sidebar.");
 
             void Number(Tab tab)
             {
@@ -126,6 +144,15 @@ internal static partial class SmokeTest
             await WaitFor(window.GetPage(second), "/focus-second", token);
             await PageKeys(second, "Numbered switch");
             Check(!page.View.IsKeyboardFocusWithin, "The previous web page releases the keys.");
+            // Let the newly loaded foreground page finish its own chrome update.
+            await Task.Delay(600, token);
+            await Idle(window, token);
+            var beforeBackgroundTitle = TabList();
+            await page.Execute("document.title = 'Background title probe'");
+            await WaitForFade(() => VisualChildren(TabList()).OfType<Button>()
+                .Any(button => AutomationProperties.GetName(button) == "Background title probe"), "Background title");
+            Check(ReferenceEquals(beforeBackgroundTitle, TabList()) && window.Active == second,
+                "A background title change updates only its row and preserves the active page.");
             Cycle(first);
             await PageKeys(first, "Ctrl+Tab between pages");
             Number(empty);

@@ -184,12 +184,17 @@ internal static partial class SmokeTest
                 "Opening the empty Image family keeps the active gradient and shows the image chooser.");
 
             SaveImage(original, 80);
-            SaveImage(replacement, 140);
+            SaveImage(replacement, 140, 128, 64);
+            var scaled = Design.ImageFile(replacement, new System.Drawing.Size(32, 24));
+            Check(scaled is { IsFrozen: true, PixelWidth: 48, PixelHeight: 24 },
+                "The decoded Home wallpaper keeps enough pixels for both axes of a cropped desktop.");
+            var sourceImage = app.LoadHomePicture(original);
             Settings().KeepHomePicture(original);
             await Layout();
             var first = prefs.HomeImage;
             copies.Add(first);
-            Check(first != original && File.Exists(first) && File.Exists(original) &&
+            Check(sourceImage is { PixelWidth: 1 } && ReferenceEquals(sourceImage, window.HomePicture()) &&
+                first != original && File.Exists(first) && File.Exists(original) &&
                 prefs.HomeTheme == HomeTheme.Image && Item<Border>("ThemesImageThumbnail").Background is ImageBrush { Opacity: 1 } &&
                 Control<Slider>("Intensity").Value == 37,
                 "Picking an image keeps a copy and reveals the saved tuning while showing a full-strength thumbnail.");
@@ -259,9 +264,10 @@ internal static partial class SmokeTest
             ((ISelectionItemProvider)peer!.GetPattern(PatternInterface.SelectionItem)!).Select();
         }
 
-        static void SaveImage(string path, byte shade)
+        static void SaveImage(string path, byte shade, int width = 1, int height = 1)
         {
-            var image = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] { shade, shade, shade, 255 }, 4);
+            var pixels = Enumerable.Repeat(0xff000000u | (uint)shade * 0x010101u, width * height).ToArray();
+            var image = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(image));
             using var file = File.Create(path);

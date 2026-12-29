@@ -27,6 +27,16 @@ internal static partial class SmokeTest
         prefs.CustomFilters = "##.custom-slot\n/shield-block$xhr\n@@/shield-block/allow$xhr";
         prefs.PausedShieldSites = [];
         prefs.FilterSubscriptions = [list];
+        var sample = new Library();
+        sample.Sites["zoom-only.example"] = new() { Zoom = 1.25 };
+        sample.Sites["matches-default.example"] = new() { BlockAds = true };
+        sample.Sites["exception.example"] = new() { BlockAds = false };
+        var script = PageScripts.DocumentStart(prefs, sample, "", null, "fixture");
+        Check(!script.Contains("zoom-only.example") && !script.Contains("matches-default.example") &&
+            script.Contains("exception.example"), "The page receives only the sites that override the current Shield setting.");
+        var isolated = PageScripts.DocumentStart(prefs, sample, "private.example", new() { BlockAds = false }, "fixture");
+        Check(!isolated.Contains("exception.example") && isolated.Contains("private.example"),
+            "Private pages use only the current private site's Shield exception.");
         using (var seed = new FilterService(app.DataPath, (_, _) => Task.FromResult("/cached-shield-rule$xhr")))
             await seed.Update(prefs).WaitAsync(token);
         await app.Filters.Update(prefs, cacheOnly: true).WaitAsync(token);

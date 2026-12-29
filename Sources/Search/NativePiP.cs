@@ -318,11 +318,10 @@ internal sealed partial class TabPage
           if (window.__searchFloat) return;
           const {heard,unseen} = window.__searchWatched;
           let video, native, meeting, missing, reason, active, rollback = [];
-          function real(v) {
+          function real(v, area) {
             if (v.srcObject instanceof MediaStream || (!heard.has(v) && (v.muted || !v.volume))) return false;
             if (Number.isFinite(v.duration) && v.duration > 0 && v.duration < 10) return false;
-            const r = v.getBoundingClientRect();
-            if (r.width * r.height < 320 * 180) return false;
+            if (area < 320 * 180) return false;
             for (let p = v; p && p !== document.body; p = p.parentElement) {
               if (p.matches('a[href]')) return false;
               const s = [p.tagName,p.id,p.className].join(' ');
@@ -338,7 +337,7 @@ internal sealed partial class TabPage
               if (v.disablePictureInPicture || v.ended || v.error || v.readyState < 2 ||
                   !paused && v.paused && !(document.hidden && unseen(v)) || !v.videoWidth || !v.videoHeight) continue;
               const rect = v.getBoundingClientRect(), size = rect.width * rect.height;
-              if (size <= area || automatic && !real(v)) continue;
+              if (size <= area || automatic && !real(v, size)) continue;
               const style = getComputedStyle(v);
               if (style.visibility !== 'visible' || style.opacity === '0') continue;
               best = v;

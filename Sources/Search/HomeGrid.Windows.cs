@@ -31,7 +31,7 @@ internal sealed partial class BrowserWindow
 
     private sealed class SitesPanel(Tab tab, TextBox? field, FrameworkElement surface) : StackPanel
     {
-        internal Tab Tab { get; } = tab;
+        internal Tab Tab { get; set; } = tab;
         internal FrameworkElement Surface { get; } = surface;
         internal TextBox? Field { get; } = field;
         internal List<Button> Stops { get; } = [];
@@ -80,6 +80,20 @@ internal sealed partial class BrowserWindow
         args.Handled = true;
     }
 
+    // Only on a same-column selection or insertion. Settings, themes, profile
+    // changes and splits still build a new surface. Keep the existing layout
+    // and tile controls when moving between two empty, ordinary drafts.
+    private bool RebindHome(Grid home, Guid old, Tab next)
+    {
+        if (next.Private || next.Draft.Length != 0 || FloatingAddressVisible || home.IsKeyboardFocusWithin ||
+            home.IsMouseCaptureWithin || home.Tag is not Button { Visibility: Visibility.Visible } ||
+            home.Children.OfType<SitesPanel>().FirstOrDefault() is not { Editing: false } sites ||
+            sites.Tab.Id != old || sites.Tab.Private || sites.Tab.Url != Address.Blank ||
+            sites.Tab.Draft.Length != 0) return false;
+        sites.Tab = next;
+        return true;
+    }
+
     private FrameworkElement MakeHome(Tab tab)
     {
         var home = new Grid { ClipToBounds = true, Cursor = Cursors.Arrow };
@@ -94,7 +108,8 @@ internal sealed partial class BrowserWindow
         var tuning = wall == null || high ? null : Prefs.HomeTuning;
         var label = Design.Text("", "Ink", Omnibox.FieldFontSize * (tuning?.Scale ?? 1));
         SetHomeLabel(label, tab.Draft);
-        var resting = Design.Button(label, "New tab field", () => { Select(tab, focus: false); FocusAddress(true); }, "Ground");
+        SitesPanel sites = null!;
+        var resting = Design.Button(label, "New tab field", () => { Select(sites.Tab, focus: false); FocusAddress(true); }, "Ground");
         resting.Template = HomeFieldTemplate.Value;
         resting.Cursor = Cursors.IBeam;
         Design.Use(resting, Control.BorderBrushProperty, "FieldEdge");
@@ -121,14 +136,16 @@ internal sealed partial class BrowserWindow
         AddressMotion.HoverField(resting, shadow: shadow);
         home.Children.Add(resting);
 
-        var sites = new SitesPanel(tab, null, resting)
+        sites = new SitesPanel(tab, null, resting)
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
             ClipToBounds = true
         };
         home.Children.Add(sites);
-        PopulateHomeSites(sites);
+        // The focused editor has its own interactive tiles. Its dismissal
+        // populates the resting row from the latest bookmarks and draft.
         if (hidden) sites.Visibility = Visibility.Collapsed;
+        else PopulateHomeSites(sites);
         home.SizeChanged += (_, _) =>
         {
             var field = HomeBackground.Field(home.ActualWidth, home.ActualHeight, tuning, high);
@@ -145,7 +162,7 @@ internal sealed partial class BrowserWindow
             sites.Margin = new Thickness(0, y, 0, 0);
             sites.MaxHeight = Math.Max(0, home.ActualHeight - y - 16);
         };
-        home.LayoutUpdated += (_, _) =>
+        if (Prefs.FieldOnWindow && browser.Space.Panes.Count == 1) home.LayoutUpdated += (_, _) =>
         {
             if (!home.IsDescendantOf(root) || !double.IsFinite(resting.Width)) return;
             var x = Prefs.FieldOnWindow && browser.Space.Panes.Count == 1
@@ -229,9 +246,9 @@ internal sealed partial class BrowserWindow
         foreach (var sites in RestingSites().Append(FieldSites))
         {
             if (sites == null || sites.Editing) continue;
-            PopulateHomeSites(sites);
             if (sites.Field == null && sites.Tab == Active && FloatingAddressVisible)
                 sites.Visibility = Visibility.Collapsed;
+            else PopulateHomeSites(sites);
         }
     }
 
@@ -285,7 +302,7 @@ internal sealed partial class BrowserWindow
         var pages = HomeGrid.Sites(Library);
         if (pages.Count == 0) return;
         var grid = new Grid { Height = HomeGrid.Height(pages.Count) };
-        var overTheme = HomeWall() != null;
+        var overTheme = !SystemParameters.HighContrast && CurrentTheme != HomeTheme.Off;
         for (var index = 0; index < HomeGrid.Columns; index++) grid.ColumnDefinitions.Add(new ColumnDefinition());
         for (var index = 0; index < pages.Count; index++)
         {

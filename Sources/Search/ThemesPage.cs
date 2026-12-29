@@ -199,7 +199,7 @@ internal sealed partial class WpfSettings
             AddThemeItem(page, line, 18);
         }
 
-        if (page.Children.Count > 0) rows.Children.Add(page);
+        if (page.Children.Count > 0) rows.Add(page);
 
         void Choose(HomeTheme next)
         {
@@ -604,12 +604,11 @@ internal sealed partial class WpfSettings
         string? copied = null;
         try
         {
-            if (Design.ImageFile(source) == null)
+            if (app.LoadHomePicture(source) == null)
             {
                 message.Text = "Search couldn’t open this image.";
                 return;
             }
-
             var kept = Path.GetFullPath(source);
             if (!kept.Equals(previous, StringComparison.OrdinalIgnoreCase) || !IsKeptPicture(kept))
             {
@@ -617,6 +616,7 @@ internal sealed partial class WpfSettings
                 kept = Path.Combine(directory.FullName, "home-" + Guid.NewGuid().ToString("N") + Path.GetExtension(source));
                 copied = kept;
                 File.Copy(source, kept);
+                app.RememberWallpaperCopy(source, kept);
             }
             Prefs.HomeImage = kept;
             Prefs.HomeTheme = HomeTheme.Image;

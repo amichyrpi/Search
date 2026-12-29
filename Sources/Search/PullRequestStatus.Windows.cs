@@ -190,8 +190,8 @@ internal sealed partial class BrowserWindow
         void Refresh() => title.Show(Prefs.ShowsPullRequestStatus ? tab.PullRequestStatus : null, Design.IsDark(Prefs.Look));
         title.Loaded += (_, _) => { tab.PullRequestStatusChanged += Refresh; Refresh(); };
         title.Unloaded += (_, _) => tab.PullRequestStatusChanged -= Refresh;
-        row.MouseEnter += (_, _) => title.InvalidateMeasure();
-        row.MouseLeave += (_, _) => title.InvalidateMeasure();
+        row.MouseEnter += (_, _) => title.RefreshBadgeRoom();
+        row.MouseLeave += (_, _) => title.RefreshBadgeRoom();
         Refresh();
         return title;
     }
@@ -212,11 +212,7 @@ internal sealed class PullRequestTitlePanel : Panel
     private readonly TextBlock title;
     private readonly Func<bool> fullTitle;
     private readonly double spacing;
-    private readonly Image badge = new()
-    {
-        Width = PullRequestSign.Size, Height = PullRequestSign.Size,
-        VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Hidden
-    };
+    private Image? badge;
     private double shortcutRoom;
     private double naturalTitleWidth;
     private double minimumTitleWidth;
@@ -229,27 +225,56 @@ internal sealed class PullRequestTitlePanel : Panel
         this.fullTitle = fullTitle;
         this.spacing = spacing;
         Children.Add(title);
-        Children.Add(badge);
         ClipToBounds = true;
     }
 
     internal void Show(PullRequestStatus? status, bool dark)
     {
-        badge.Source = status is { } value ? PullRequestSign.Image(value, dark) : null;
-        var label = status is { } state ? PullRequests.Label(state) : "";
+        if (status is not { } state)
+        {
+            if (badge == null) return;
+            Children.Remove(badge);
+            badge = null;
+            return;
+        }
+        if (badge == null)
+        {
+            badge = new Image
+            {
+                Width = PullRequestSign.Size, Height = PullRequestSign.Size,
+                VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Hidden
+            };
+            Children.Add(badge);
+        }
+        badge.Source = PullRequestSign.Image(state, dark);
+        var label = PullRequests.Label(state);
         AutomationProperties.SetName(badge, label);
-        badge.ToolTip = status.HasValue ? label : null;
+        badge.ToolTip = label;
         InvalidateMeasure();
+    }
+
+    internal void RefreshBadgeRoom()
+    {
+        if (badge != null) InvalidateMeasure();
     }
 
     internal void ReserveShortcut(bool reserve)
     {
-        shortcutRoom = reserve ? ShortcutRoom : 0;
-        InvalidateMeasure();
+        var room = reserve ? ShortcutRoom : 0;
+        if (shortcutRoom == room) return;
+        shortcutRoom = room;
+        RefreshBadgeRoom();
     }
 
     protected override Size MeasureOverride(Size availableSize)
     {
+        // Only a status badge needs the full, untrimmed width for its fit test.
+        if (badge == null)
+        {
+            title.Measure(availableSize);
+            naturalTitleWidth = title.DesiredSize.Width;
+            return title.DesiredSize;
+        }
         title.Measure(new Size(double.PositiveInfinity, availableSize.Height));
         naturalTitleWidth = title.DesiredSize.Width;
         minimumTitleWidth = fullTitle() ? naturalTitleWidth : Math.Min(naturalTitleWidth, TitleRoom + title.Margin.Left + title.Margin.Right);
@@ -261,7 +286,7 @@ internal sealed class PullRequestTitlePanel : Panel
     }
 
     private double BadgeRoom => spacing + PullRequestSign.Size + shortcutRoom;
-    private bool Fits(double width) => badge.Source != null && minimumTitleWidth + BadgeRoom <= width;
+    private bool Fits(double width) => badge != null && minimumTitleWidth + BadgeRoom <= width;
     private double TitleWidth(double width) => Math.Min(naturalTitleWidth, Math.Max(0, width - BadgeRoom));
 
     protected override Size ArrangeOverride(Size size)
@@ -269,8 +294,11 @@ internal sealed class PullRequestTitlePanel : Panel
         var fits = Fits(size.Width);
         var width = fits ? TitleWidth(size.Width) : size.Width;
         title.Arrange(new Rect(0, 0, width, size.Height));
-        badge.Visibility = fits ? Visibility.Visible : Visibility.Hidden;
-        if (fits) badge.Arrange(new Rect(width + spacing, 0, PullRequestSign.Size, size.Height));
+        if (badge != null)
+        {
+            badge.Visibility = fits ? Visibility.Visible : Visibility.Hidden;
+            if (fits) badge.Arrange(new Rect(width + spacing, 0, PullRequestSign.Size, size.Height));
+        }
         var contentWidth = fits ? width + spacing + PullRequestSign.Size : Math.Min(naturalTitleWidth, width);
         if (ContentWidth != contentWidth)
         {

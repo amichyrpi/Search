@@ -2,25 +2,44 @@ using System.Windows.Media.Imaging;
 
 namespace Search.Windows;
 
-internal sealed partial class BrowserWindow
+internal sealed partial class App
 {
-    private (string Path, DateTime Written, BitmapImage Image)? homePicture;
+    // The wallpaper is an app preference. All windows can share one immutable
+    // decode, including the thumbnail in Settings.
+    private (string Path, DateTime Written, System.Drawing.Size Desktop, BitmapImage Image)? homePicture;
 
-    internal BitmapImage? HomePicture()
+    internal void RememberWallpaperCopy(string source, string copy)
     {
-        if (string.IsNullOrEmpty(Prefs.HomeImage)) return null;
+        if (homePicture is { } cached && cached.Path == source)
+            homePicture = (copy, File.GetLastWriteTimeUtc(copy), cached.Desktop, cached.Image);
+    }
+
+    internal BitmapImage? LoadHomePicture(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            homePicture = null;
+            return null;
+        }
         try
         {
-            var path = Prefs.HomeImage;
+            var desktop = System.Windows.Forms.SystemInformation.VirtualScreen.Size;
             var changed = File.GetLastWriteTimeUtc(path);
-            if (homePicture is { } cached && cached.Path == path && cached.Written == changed) return cached.Image;
-            if (Design.ImageFile(path) is not { } image) return null;
-            homePicture = (path, changed, image);
+            if (homePicture is { } cached && cached.Path == path && cached.Written == changed &&
+                cached.Desktop == desktop) return cached.Image;
+            homePicture = null;
+            if (Design.ImageFile(path, desktop) is not { } image) return null;
+            homePicture = (path, changed, desktop, image);
             return image;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
             or FormatException or NotSupportedException) { return null; }
     }
+}
+
+internal sealed partial class BrowserWindow
+{
+    internal BitmapImage? HomePicture() => app.LoadHomePicture(Prefs.HomeImage);
 
     internal HomeTheme CurrentTheme => HomeBackground.Effective(Prefs,
         Prefs.HomeTheme is null or HomeTheme.Image && HomePicture() != null);
@@ -181,7 +200,7 @@ internal sealed partial class BrowserWindow
             paneBorders.FirstOrDefault(pane => Equals(pane.Tag, Active.Id))?.Child is not FrameworkElement pane ||
             !pane.IsLoaded) return;
         var high = Prefs.NewTabFieldHigh && browser.Space.Panes.Count == 1;
-        var tuning = high || HomeWall() == null ? null : Prefs.HomeTuning;
+        var tuning = high || SystemParameters.HighContrast || CurrentTheme == HomeTheme.Off ? null : Prefs.HomeTuning;
         var field = HomeBackground.Field(pane.ActualWidth, pane.ActualHeight, tuning, high);
         var y = pane.TranslatePoint(new Point(), root).Y + field.Top;
         card.Width = field.Width;

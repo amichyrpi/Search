@@ -1,5 +1,4 @@
 using System.Windows.Controls.Primitives;
-using System.Windows.Markup;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
@@ -46,103 +45,7 @@ internal static class ChromeScrollbars
     {
         // Keep the original ScrollViewer parts and their bindings so WPF handles
         // IScrollInfo, offsets, routed commands, panning and automation.
-        var template = (ControlTemplate)XamlReader.Parse($$"""
-            <ControlTemplate TargetType="ScrollViewer"
-              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:sys="clr-namespace:System;assembly=mscorlib">
-              <ControlTemplate.Resources>
-                <Style x:Key="Rail" TargetType="ScrollBar">
-                  <Setter Property="OverridesDefaultStyle" Value="True" />
-                  <Setter Property="Focusable" Value="False" />
-                  <Setter Property="IsTabStop" Value="False" />
-                  <Setter Property="Template">
-                    <Setter.Value>
-                      <ControlTemplate TargetType="ScrollBar">
-                        <ControlTemplate.Resources>
-                          <Style TargetType="RepeatButton">
-                            <Setter Property="Focusable" Value="False" />
-                            <Setter Property="IsTabStop" Value="False" />
-                            <Setter Property="Template">
-                              <Setter.Value>
-                                <ControlTemplate TargetType="RepeatButton"><Border Background="Transparent" /></ControlTemplate>
-                              </Setter.Value>
-                            </Setter>
-                          </Style>
-                        </ControlTemplate.Resources>
-                        <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}">
-                          <Track.Resources>
-                            <!-- WPF Track takes half the corresponding button metric as its minimum thumb length. -->
-                            <sys:Double x:Key="{x:Static SystemParameters.HorizontalScrollBarButtonWidthKey}">{{Scrollbars.MinimumThumb * 2}}</sys:Double>
-                            <sys:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">{{Scrollbars.MinimumThumb * 2}}</sys:Double>
-                          </Track.Resources>
-                          <Track.DecreaseRepeatButton>
-                            <RepeatButton x:Name="Before" Command="ScrollBar.PageLeftCommand" />
-                          </Track.DecreaseRepeatButton>
-                          <Track.Thumb>
-                            <Thumb Focusable="False" IsTabStop="False">
-                              <Thumb.Template>
-                                <ControlTemplate TargetType="Thumb">
-                                  <Border Background="Transparent">
-                                    <Border x:Name="Pill" Margin="1" Background="#888888"
-                                      Opacity=".52" CornerRadius="4" />
-                                  </Border>
-                                  <ControlTemplate.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                      <Setter TargetName="Pill" Property="Opacity" Value=".77" />
-                                    </Trigger>
-                                    <Trigger Property="IsDragging" Value="True">
-                                      <Setter TargetName="Pill" Property="Opacity" Value=".9" />
-                                    </Trigger>
-                                  </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                              </Thumb.Template>
-                            </Thumb>
-                          </Track.Thumb>
-                          <Track.IncreaseRepeatButton>
-                            <RepeatButton x:Name="After" Command="ScrollBar.PageRightCommand" />
-                          </Track.IncreaseRepeatButton>
-                        </Track>
-                        <ControlTemplate.Triggers>
-                          <Trigger Property="Orientation" Value="Vertical">
-                            <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="True" />
-                            <Setter TargetName="Before" Property="Command" Value="ScrollBar.PageUpCommand" />
-                            <Setter TargetName="After" Property="Command" Value="ScrollBar.PageDownCommand" />
-                          </Trigger>
-                        </ControlTemplate.Triggers>
-                      </ControlTemplate>
-                    </Setter.Value>
-                  </Setter>
-                </Style>
-              </ControlTemplate.Resources>
-              <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                BorderThickness="{TemplateBinding BorderThickness}" SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}">
-                <Grid>
-                  <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" Margin="{TemplateBinding Padding}"
-                    Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
-                    ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}" ContentStringFormat="{TemplateBinding ContentStringFormat}"
-                    CanContentScroll="{TemplateBinding CanContentScroll}" CanHorizontallyScroll="False" CanVerticallyScroll="False" />
-                  <ScrollBar x:Name="PART_VerticalScrollBar" Style="{StaticResource Rail}" Orientation="Vertical"
-                    HorizontalAlignment="Right" Width="{{Scrollbars.Thickness}}" Minimum="0"
-                    Maximum="{TemplateBinding ScrollableHeight}" ViewportSize="{TemplateBinding ViewportHeight}"
-                    Value="{TemplateBinding VerticalOffset}" Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}" />
-                  <ScrollBar x:Name="PART_HorizontalScrollBar" Style="{StaticResource Rail}" Orientation="Horizontal"
-                    VerticalAlignment="Bottom" Height="{{Scrollbars.Thickness}}" Minimum="0"
-                    Maximum="{TemplateBinding ScrollableWidth}" ViewportSize="{TemplateBinding ViewportWidth}"
-                    Value="{TemplateBinding HorizontalOffset}" Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}" />
-                </Grid>
-              </Border>
-              <ControlTemplate.Triggers>
-                <MultiTrigger>
-                  <MultiTrigger.Conditions>
-                    <Condition Property="ComputedVerticalScrollBarVisibility" Value="Visible" />
-                    <Condition Property="ComputedHorizontalScrollBarVisibility" Value="Visible" />
-                  </MultiTrigger.Conditions>
-                  <Setter TargetName="PART_VerticalScrollBar" Property="Margin" Value="0,0,0,{{Scrollbars.Thickness}}" />
-                  <Setter TargetName="PART_HorizontalScrollBar" Property="Margin" Value="0,0,{{Scrollbars.Thickness}},0" />
-                </MultiTrigger>
-              </ControlTemplate.Triggers>
-            </ControlTemplate>
-            """);
+        var template = Design.Template("Scroll");
         var rail = (Style)template.Resources["Rail"];
         rail.Setters.Add(new Setter(FadeProperty, new DynamicResourceExtension(FadeKey)));
         rail.Setters.Add(new EventSetter(FrameworkElement.LoadedEvent, new RoutedEventHandler(RailLoaded)));

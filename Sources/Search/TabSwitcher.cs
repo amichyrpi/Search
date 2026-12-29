@@ -38,11 +38,26 @@ public sealed partial class TabSwitcher
 
     public Guid[] Ordered(IEnumerable<Guid> candidates, Guid? active, bool behindFirst)
     {
-        var row = candidates.ToArray();
-        var valid = row.ToHashSet();
-        var first = active.HasValue ? new[] { active.Value } : Array.Empty<Guid>();
-        var back = behindFirst ? [] : recent.Where(id => id != active && valid.Contains(id)).Take(1).ToArray();
-        return first.Concat(back).Concat(used).Concat(row).Where(valid.Contains).Distinct().Take(Limit).ToArray();
+        var row = candidates as ICollection<Guid> ?? candidates.ToArray();
+        // SwitcherTabs already has a dictionary. Reuse its key lookup instead
+        // of copying every candidate twice for at most ten visible cards.
+        ICollection<Guid> valid = row is Dictionary<Guid, Tab>.KeyCollection ? row : row.ToHashSet();
+        var result = new List<Guid>(Limit);
+        if (active is Guid current && valid.Contains(current)) result.Add(current);
+        if (!behindFirst)
+            foreach (var id in recent)
+                if (id != active && valid.Contains(id)) { result.Add(id); break; }
+        foreach (var id in used)
+        {
+            if (valid.Contains(id) && !result.Contains(id)) result.Add(id);
+            if (result.Count == Limit) return result.ToArray();
+        }
+        foreach (var id in row)
+        {
+            if (!result.Contains(id)) result.Add(id);
+            if (result.Count == Limit) break;
+        }
+        return result.ToArray();
     }
 
     public static int Move(int index, int count, int step)
@@ -75,13 +90,21 @@ public sealed partial class Browser
 
     public IReadOnlyList<Tab> SwitcherTabs(Func<Tab, bool>? asleep = null)
     {
-        if (Active == null) return [];
-        var current = Space.Panes[0];
-        var hidden = Space.Splits.SelectMany(split => split.Skip(1)).ToHashSet();
-        var row = DrawnTabs.Where(tab => tab.Private == Active.Private && !hidden.Contains(tab.Id) &&
-            (tab.Id == current || !((prefs.SwitcherLeavesOutPins || HidesPins) && tab.IsPin) &&
-            (!tab.IsPin && tab.GroupId == null || !tab.PutDown && !tab.Waiting && asleep?.Invoke(tab) != true)))
-            .ToDictionary(tab => tab.Id);
+        var space = Space;
+        if (space.Active is not { } active) return [];
+        var current = space.Panes[0];
+        var hidden = space.Splits.Count == 0 ? null : space.Splits.SelectMany(split => split.Skip(1)).ToHashSet();
+        var row = new Dictionary<Guid, Tab>(space.Tabs.Count);
+        foreach (var tab in space.Tabs)
+        {
+            if (tab.Private != active.Private || Hides(tab) || hidden?.Contains(tab.Id) == true) continue;
+            if (tab.Id != current)
+            {
+                if (prefs.SwitcherLeavesOutPins && tab.IsPin) continue;
+                if ((tab.IsPin || tab.GroupId != null) && (tab.PutDown || tab.Waiting || asleep?.Invoke(tab) == true)) continue;
+            }
+            row.Add(tab.Id, tab);
+        }
         return Switcher.Ordered(row.Keys, current, prefs.SwitcherBehindFirst).Select(id => row[id]).ToArray();
     }
 }

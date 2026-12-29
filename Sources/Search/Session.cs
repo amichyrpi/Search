@@ -138,9 +138,38 @@ public sealed partial class Workspace
     public List<List<Guid>> Splits { get; set; } = [];
     public Guid? ActiveId { get; set; }
 
-    [JsonIgnore] public Tab? Active => Tabs.Find(tab => tab.Id == ActiveId);
-    [JsonIgnore] public IReadOnlyList<Guid> Panes =>
-        ActiveId is Guid id ? Splits.Find(split => split.Contains(id)) ?? [id] : [];
+    // Rendering a row consults Active many times. Cache only a position and
+    // validate it against the live list, including after reorders and restores.
+    private int activeIndex;
+    private IReadOnlyList<Guid>? singlePane;
+    [JsonIgnore] public Tab? Active
+    {
+        get
+        {
+            if (ActiveId is not Guid id) return null;
+            if (activeIndex < Tabs.Count && Tabs[activeIndex].Id == id) return Tabs[activeIndex];
+            for (var i = 0; i < Tabs.Count; i++)
+                if (Tabs[i].Id == id)
+                {
+                    activeIndex = i;
+                    return Tabs[i];
+                }
+            return null;
+        }
+    }
+
+    [JsonIgnore] public IReadOnlyList<Guid> Panes
+    {
+        get
+        {
+            if (ActiveId is not Guid id) return [];
+            foreach (var split in Splits)
+                if (split.Contains(id)) return split;
+            // A caller can keep the previous list as a snapshot during a switch.
+            if (singlePane == null || singlePane[0] != id) singlePane = [id];
+            return singlePane;
+        }
+    }
 
     public Workspace Snapshot() => Snapshot(null, null);
 
@@ -366,7 +395,15 @@ public static class SpaceButtons
 public sealed partial class Browser(WindowSession session, Preferences prefs, Func<string, Library>? library = null)
 {
     public WindowSession Session { get; } = session;
-    public Workspace Space => Session.Spaces.First(space => space.Id == Session.SpaceId);
+    public Workspace Space
+    {
+        get
+        {
+            foreach (var space in Session.Spaces)
+                if (space.Id == Session.SpaceId) return space;
+            throw new InvalidOperationException("The selected space no longer exists.");
+        }
+    }
     public Tab? Active => Space.Active;
 
     public void Restore(bool resetPins = true)
