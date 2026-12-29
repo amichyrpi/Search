@@ -76,14 +76,14 @@ internal sealed partial class WpfSettings
         {
             var state = updates.State;
             status.Text = state.Message;
-            if (updates.HasProvider && !state.IsBusy && state.Stage is not (UpdateStage.Ready or UpdateStage.Installed))
+            if (updates.HasProvider && !state.IsBusy && state.Stage != UpdateStage.Ready)
                 status.Text += state.LastChecked is { } last
                     ? $" Last checked {last.LocalDateTime:g}. Checks hourly." : " Checks hourly.";
             actions.Children.Clear();
             if (!updates.HasProvider || state.IsBusy) return;
             if (state.CanInstall) ActionButton(updates.InstallAction, () => _ = updates.InstallAsync());
             else if (state.Stage == UpdateStage.Ready) ActionButton(updates.ReadyAction, app.ActOnUpdate);
-            else if (state.Stage != UpdateStage.Installed) ActionButton("Check for updates", () => _ = updates.CheckAsync());
+            else ActionButton("Check for updates", () => _ = updates.CheckAsync());
             if (updates.UsesGitHub) ActionButton("Release notes", () => App.OpenSystem(GitHubUpdates.Releases));
             if (updates.ShouldShowNotice) ActionButton("Dismiss notice", app.DismissUpdateNotice);
         }

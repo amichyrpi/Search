@@ -46,7 +46,7 @@ Press `Alt+F` for the Search menu or `Ctrl+,` for Settings. The tray menu also o
 
 ## Updating Search
 
-Search checks GitHub at startup and hourly. It verifies the update for your processor against GitHub’s SHA-256 digest and installs it while you browse. The new version opens the next time you start Search. To update manually, turn off **Install updates automatically** in **Settings › About › Windows updates** and choose **Update Search** when a beta is available.
+Search checks GitHub at startup and hourly. It verifies the update for your processor against GitHub’s SHA-256 digest and installs it while you browse. Search restarts automatically after installation when it can restore your session safely. If you have a download, private tab or unsaved work, finish up and choose **Restart** in **Settings › About › Windows updates**. To update manually, turn off **Install updates automatically** there and choose **Update Search** when a beta is available.
 
 ## What it doesn't do
 

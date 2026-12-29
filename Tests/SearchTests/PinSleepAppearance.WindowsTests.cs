@@ -284,9 +284,23 @@ internal static partial class SmokeTest
                 }
                 finally { window.StatusAnnounced -= Status; }
             }
+            // A video site can tear down an ad frame as the selected page
+            // becomes hidden. That changes the probe generation during sleep.
+            await first.Execute("""
+                const adFrame = document.createElement('iframe');
+                adFrame.srcdoc = '<body></body>';
+                adFrame.onload = () => window.adLoaded = true;
+                document.body.append(adFrame);
+                document.addEventListener('visibilitychange', () => {
+                    if (document.hidden) adFrame.remove();
+                }, {once:true});
+                """);
+            await WaitForDocumentCheck(first, "window.adLoaded && !document.hidden", "Active video pin has a child frame.", token);
+            await Idle(window, token);
             await SleepFirst();
             window.Select(square);
             await Idle(window, token);
+            Check(await first.Execute("!adFrame.isConnected") == "true", "The page removed its frame when hidden.");
             await first.Execute("thumbnail.muted = false;");
             await Idle(window, token);
             Check(!first.Core!.IsDocumentPlayingAudio, "A video-only stream has no sound even at full volume.");
@@ -333,6 +347,24 @@ internal static partial class SmokeTest
             Check(blocked == null && firstPane.Core?.IsSuspended == true &&
                 window.Active != row && space.Splits.Any(split => split.SequenceEqual([square.Id, row.Id])),
                 "Sleeping the first pinned pane leaves its split intact and selects a tab outside it. " + blocked);
+            // Opt in to a real, signed-out YouTube pin without making the
+            // ordinary suite depend on the network or a regional consent page.
+            if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_YOUTUBE_PIN") == "1")
+            {
+                space.Splits.Clear();
+                window.Select(square);
+                await Idle(window, token);
+                first.Core!.Navigate("https://www.youtube.com/");
+                const string loaded = "location.hostname === 'www.youtube.com' && document.readyState === 'complete' && !!document.querySelector('ytd-app')";
+                for (var n = 0; n < 180 && (first.Loading || await first.Execute(loaded) != "true"); n++)
+                    await Task.Delay(150, token);
+                Check(!first.Loading && await first.Execute(loaded) == "true",
+                    "Expected the live YouTube app. Host " + new Uri(first.Core.Source).Host);
+                await Task.Delay(1000, token);
+                await SleepFirst();
+                await Task.Delay(2500, token);
+                Check(first.Core.IsSuspended && square.Suspended, "YouTube woke up after leaving the pin.");
+            }
         }
         finally
         {

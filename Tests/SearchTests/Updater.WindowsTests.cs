@@ -15,16 +15,33 @@ internal static partial class SmokeTest
             "Portable Search explains that it has no update provider.");
 
         var staged = 0;
+        var restarts = 0;
         var github = new WindowsUpdater(() => prefs, new WindowsUpdateProvider("Windows betas from GitHub.", true,
             _ => Task.FromResult(new WindowsUpdateCheck(UpdateStage.Available, "New beta", "1.0.30 beta10",
-                (_, _, _) => { staged++; return Task.FromResult(WindowsUpdateInstall.Completed); })), GitHub: true));
+                (_, _, _) => { staged++; return Task.FromResult(WindowsUpdateInstall.Completed); })), GitHub: true),
+            restartDesktop: () => { restarts++; return Task.CompletedTask; });
         await github.CheckAsync(manual: false);
         Check(staged == 0 && github.State.CanInstall && github.InstallAction == "Update Search" && github.ShouldShowNotice,
             "Manual GitHub updates wait for the user to choose Update Search.");
         await github.InstallAsync();
         await github.CheckAsync(manual: false);
-        Check(staged == 1 && github.State.Stage == UpdateStage.Installed && !github.ShouldShowNotice && !github.State.CanInstall,
-            "An installed GitHub update needs no setup or restart action and isn't downloaded twice.");
+        Check(staged == 1 && restarts == 1 && github.State.Stage == UpdateStage.Ready && github.ShouldShowNotice && !github.State.CanInstall,
+            "GitHub installs once, requests an automatic restart and leaves Restart available if the app stays open.");
+        var outcome = WindowsUpdateInstall.Failed;
+        var automatic = new WindowsUpdater(() => new Preferences { InstallsUpdates = true },
+            new WindowsUpdateProvider("GitHub", true, _ => Task.FromResult(new WindowsUpdateCheck(UpdateStage.Available,
+                "Beta", "1.0.31 beta4", (silent, _, _) => Task.FromResult(silent ? outcome : WindowsUpdateInstall.Failed))), GitHub: true),
+            restartDesktop: () => { restarts++; return Task.CompletedTask; });
+        await automatic.CheckAsync(manual: false);
+        Check(restarts == 1 && automatic.State.CanInstall, "A failed install leaves Search running and allows a retry.");
+        outcome = WindowsUpdateInstall.Completed;
+        await automatic.CheckAsync(manual: true);
+        await automatic.CheckAsync(manual: false);
+        Check(restarts == 2 && automatic.State.Stage == UpdateStage.Ready, "An automatic install also requests exactly one restart.");
+        var restart = App.DesktopRestart(@"W:\Search test data");
+        Check(restart.FileName == App.DesktopEntry && !restart.UseShellExecute &&
+            restart.ArgumentList.SequenceEqual(["--data-dir", @"W:\Search test data"]) &&
+            App.DesktopRestart(null).ArgumentList.Count == 0, "Restart keeps the profile and never replays launch URLs.");
 
         var enterprise = WindowsUpdateSources.AppInstallerResult(PackageUpdateAvailability.Required);
         Check(enterprise.Stage == UpdateStage.Available && enterprise.Install is null &&

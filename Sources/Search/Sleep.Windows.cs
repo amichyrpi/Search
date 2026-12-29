@@ -739,6 +739,8 @@ internal sealed partial class BrowserWindow
         if (!closed && reason != null && reason != "cancelled") Status("Stays awake — " + reason);
     }
 
+    private Guid? leavingForSleep;
+
     internal async Task<string?> PutToSleep(Tab tab, bool manual = false, bool leaveFront = false,
         Func<bool>? mayContinue = null, bool releaseReadOnly = false)
     {
@@ -746,8 +748,10 @@ internal sealed partial class BrowserWindow
         var page = web[tab.Id];
         var document = page.SleepState;
         var touched = tab.LastLook;
-        bool StillCurrent() => mayContinue?.Invoke() != false && !page.IsDisposed && page.SleepState == document &&
+        bool SamePage() => !closed && !app.IsExiting && mayContinue?.Invoke() != false &&
+            !page.IsDisposed && page.SleepDocument == document.Navigation &&
             tab.LastLook == touched && web.GetValueOrDefault(tab.Id) == page;
+        bool StillCurrent() => SamePage() && page.SleepState == document;
         // A video-only preview can be unmuted at full volume. For explicit pin
         // sleep, BusyReason checks actual WebView audio before and after each
         // probe. Keep the more conservative media check for automatic sleep.
@@ -770,17 +774,41 @@ internal sealed partial class BrowserWindow
         {
             if (!browser.Space.Panes.Contains(tab.Id)) return "page changed";
             var before = browser.TabToLeaveFor(tab, sleeping: true);
-            if (before == null) OpenTab();
-            else Select(before, focus: false);
+            // Draw synchronously probes departing video panes for automatic PiP.
+            // A sleep command should never start a competing lift for this pane.
+            leavingForSleep = tab.Id;
+            try
+            {
+                if (before == null) OpenTab();
+                else Select(before, focus: false);
+            }
+            finally { leavingForSleep = null; }
             touched = tab.LastLook;
         }
         var release = manual && releaseReadOnly && !check.Typed && !check.MayNotify &&
             MayReleasePage(tab) && await page.CanReleaseDocument();
-        if (await page.CheckSleep(manualPin) is not { } last || !StillCurrent()) return "page changed";
-        if (last.Busy != null) return last.Busy;
-        if (last.Typed && !approved && !Prefs.AllowsTypedSleep(tab)) return "holding something typed";
-        if (AwakeReason(tab, manual, true, last.MayNotify) is { } reason) return reason;
-        if (!await page.SuspendChecked(last, StillCurrent)) return "the page is still busy";
+        // A video page may remove or replace child frames on visibilitychange.
+        // Re-probe the entire hidden page after that change. Never carry a
+        // successful check across navigation, reselection or changed activity.
+        var retries = manualPin && leaveFront ? 3 : 0;
+        SleepCheck last;
+        for (var attempt = 0; ; attempt++)
+        {
+            if (attempt > 0) await Task.Delay(40 * attempt);
+            if (!SamePage() || leaveFront && IsVisiblePane(tab)) return "page changed";
+            if (retries > 0) document = page.SleepState;
+            if (await page.CheckSleep(manualPin) is not { } probe || !StillCurrent())
+            {
+                if (attempt < retries && SamePage()) continue;
+                return "page changed";
+            }
+            last = probe;
+            if (last.Busy != null) return last.Busy;
+            if (last.Typed && !approved && !Prefs.AllowsTypedSleep(tab)) return "holding something typed";
+            if (AwakeReason(tab, manual, true, last.MayNotify) is { } reason) return reason;
+            if (await page.SuspendChecked(last, StillCurrent)) break;
+            if (attempt >= retries || !SamePage()) return "the page is still busy";
+        }
         if (tab.IsPin && tab.Suspended) pinSleepUpdates.GetValueOrDefault(tab.Id)?.Invoke();
         if (release && !last.Typed && !last.MayNotify && StillCurrent() && MayReleasePage(tab) &&
             page.Core is { IsSuspended: true } && !tab.Private && !tab.IsPin)
