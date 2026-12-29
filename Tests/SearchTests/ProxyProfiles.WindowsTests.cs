@@ -47,8 +47,12 @@ internal static partial class SmokeTest
             File.WriteAllText(Path.Combine(directory, "proxy.html"), "<!doctype html>");
             var extension = await core.Profile.AddBrowserExtensionAsync(directory).WaitAsync(token);
             Check(await Navigate(core, $"chrome-extension://{extension.Id}/proxy.html"), "Open the local PAC extension.");
+            using var stalled = new TcpListener(IPAddress.Loopback, 0);
+            stalled.Start();
             await SetPac(core, $$"""
                 function FindProxyForURL(url, host) {
+                    if (host === '{{mappedHost}}' && url.indexOf('/search-stall') !== -1)
+                        return 'PROXY {{stalled.LocalEndpoint}}';
                     if (host === '{{mappedHost}}' && url.indexOf('/direct') === -1)
                         return 'PROXY 127.0.0.1:{{proxy.Port}}';
                     return 'DIRECT';
@@ -66,6 +70,31 @@ internal static partial class SmokeTest
                 Check(suggestion is { Status: 200 } && suggestion.Body.AsSpan().SequenceEqual("proxy"u8) &&
                     !origin.Requests.Any(request => request.Line.Contains("/suggest HTTP/", StringComparison.Ordinal)),
                     "Search suggestions follow the profile's extension PAC script.");
+                // Simulate an unresponsive PAC-selected hop without ever
+                // executing an unbounded script in the shared browser process.
+                var previous = requests.ControllersCreated;
+                using var guard = CancellationTokenSource.CreateLinkedTokenSource(token);
+                guard.CancelAfter(TimeSpan.FromSeconds(15));
+                var pending = requests.Get(environment, host.Handle, profile, new Uri(pacTarget + "/search-stall"),
+                    "application/json", 1024, guard.Token);
+                using var connection = await stalled.AcceptTcpClientAsync(guard.Token);
+                using var reader = new StreamReader(connection.GetStream(), Encoding.ASCII);
+                Check(await reader.ReadLineAsync(guard.Token) == $"GET {pacTarget}/search-stall HTTP/1.1",
+                    "The stalled request must reach the chosen proxy.");
+                while (await reader.ReadLineAsync(guard.Token) is { Length: > 0 }) { }
+                Check(await pending == null && !guard.IsCancellationRequested,
+                    "The helper bounds its own fetch even with a longer caller deadline.");
+                var disconnected = false;
+                try { disconnected = await reader.ReadLineAsync(guard.Token) == null; }
+                catch (IOException) { disconnected = true; }
+                Check(disconnected && !origin.Requests.Any(r => r.Line.Contains("/search-stall")) &&
+                    !proxy.Requests.Any(r => r.Line.Contains("/search-stall")),
+                    "A timeout closes the transport without a direct or alternate request.");
+                var recovered = await requests.Get(environment, host.Handle, profile, new Uri(pacTarget + "/after-stall"),
+                    "application/json", 1024, token);
+                Check(recovered is { Status: 200 } && recovered.Body.AsSpan().SequenceEqual("proxy"u8) &&
+                    requests.ControllersCreated == previous + 1,
+                    "The next suggestion uses a fresh helper and the original profile's proxy.");
             }
 
             await CheckProxyChallenges(core);

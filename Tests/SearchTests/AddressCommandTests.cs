@@ -127,6 +127,29 @@ public sealed class AddressCommandTests
     }
 
     [Fact]
+    public void WorkerActionMatchesNeedAValidLiveRouteBeforeTheyBecomeCommands()
+    {
+        var id = new string('a', 32);
+        var entry = ExtensionEntry.Read("Worker tool", """
+            {"background":{"service_worker":"worker.js"},"action":{"default_title":"River lamp"}}
+            """);
+        var entries = new Dictionary<string, ExtensionEntry>
+        {
+            [id] = entry,
+            [new string('b', 32)] = entry with { Enabled = false },
+            [new string('c', 32)] = entry with { BackgroundWorker = "../outside.js" },
+            [new string('d', 32)] = entry with { HasAction = false },
+            [new string('e', 32)] = entry with { Popup = "popup.html", Enabled = false }
+        };
+        Assert.Equal([id], AddressCommands.WorkerCandidates("riv tool", entries));
+        Assert.Empty(AddressCommands.WorkerCandidates("r", entries));
+        Assert.Empty(AddressCommands.WorkerCandidates("river.com", entries));
+        Assert.Empty(AddressCommands.Extensions("river", entries));
+        entry.LiveAction = new("River lamp", "", "popup.html", true);
+        Assert.Equal(id, Assert.Single(AddressCommands.Extensions("riv tool", entries)).Key);
+    }
+
+    [Fact]
     public void ComposedAndDecomposedActionNamesAndLabelsMatchTheSameWords()
     {
         var entries = new Dictionary<string, ExtensionEntry>

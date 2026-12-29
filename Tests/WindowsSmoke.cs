@@ -689,12 +689,24 @@ internal static partial class SmokeTest
             if (findCaptureOnly || captureOnly)
                 app.Prefs.DownloadFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, "downloads")).FullName;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS_EXTENSIONS") == "1")
+        {
+            try
+            {
+                await ExerciseInspectorExtensions(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS extension DevTools panels.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS") == "1")
         {
             try
             {
                 app.Prefs.Welcomed = true;
                 await ExerciseDeveloperSources(app, baseUrl, timeout.Token);
+                await ExerciseInspectorExtensions(app, baseUrl, timeout.Token);
                 await ExerciseDeveloperMode(app, baseUrl, timeout.Token);
                 await ExerciseWebInspector(app, baseUrl, timeout.Token);
                 await ExerciseDeveloperLite(app, baseUrl, timeout.Token);

@@ -76,6 +76,7 @@ internal sealed partial class InspectorView
     private SourceFile[] sourceFiles = [];
     private SourceFile? selectedSource;
     private string originalSourceText = "";
+    private readonly List<int> originalNewlines = [];
     private DeveloperSourcesFoldProjection sourceProjection = DeveloperSourcesFoldProjection.Create("", "", new HashSet<int>());
     private readonly HashSet<int> foldedSourceLines = [];
     private (string DocumentUrl, string FrameId, string Url)? sourceToRestore;
@@ -432,6 +433,7 @@ internal sealed partial class InspectorView
         sourceItems.Clear();
         sourceFrames = [];
         sourceFiles = [];
+        coverageSourceFiles.Clear();
         inspectedScripts.Clear();
         pendingSearchScripts.Clear();
         authored.Clear();
@@ -495,6 +497,7 @@ internal sealed partial class InspectorView
             var frames = new List<SourceFrame>();
             var files = new List<SourceFile>();
             ReadSourceFrame(result.GetProperty("frameTree"), null, frames, files);
+            files.AddRange(coverageSourceFiles.Values);
             if (sourceFrames.SequenceEqual(frames) && sourceFiles.SequenceEqual(files))
             {
                 if (MaterializeSearchScripts())
@@ -537,7 +540,8 @@ internal sealed partial class InspectorView
         }
     }
 
-    private static void ReadSourceFrame(JsonElement tree, string? parent, List<SourceFrame> frames, List<SourceFile> files)
+    private static void ReadSourceFrame(JsonElement tree, string? parent, List<SourceFrame> frames, List<SourceFile> files,
+        bool includeChildren = true)
     {
         var frame = tree.GetProperty("frame");
         var id = frame.GetProperty("id").GetString()!;
@@ -560,7 +564,7 @@ internal sealed partial class InspectorView
                 }));
             }
         files.AddRange(assets.Values.OrderBy(file => file.Url, StringComparer.Ordinal));
-        if (tree.TryGetProperty("childFrames", out var children))
+        if (includeChildren && tree.TryGetProperty("childFrames", out var children))
             foreach (var child in children.EnumerateArray()) ReadSourceFrame(child, id, frames, files);
     }
 
@@ -762,7 +766,7 @@ internal sealed partial class InspectorView
         }
     }
 
-    private async Task OpenSource(SourceFile file, int offset = -1, int length = 0)
+    private async Task OpenSource(SourceFile file, int offset = -1, int length = 0, string? coverageSheetId = null)
     {
         if (dead || inspectedCore is not { } core) return;
         CloseConditionEditor();
@@ -772,11 +776,12 @@ internal sealed partial class InspectorView
         ActivateSourceTab(file);
         var tab = currentFile!;
         selectedSource = file;
+        extensionSession?.SelectionChanged("sources");
         if (autoRevealSources) RevealSourceItem(file);
         UpdateSourceMarkers();
         sourceText.Clear();
         sourceStatus.Text = "Loading source…";
-        var content = await ReadSource(core, file);
+        var content = await ReadSource(core, file, coverageSheetId);
         if (!CurrentDocument(document) || revision != sourceTextRevision) return;
         if (content is not { } loaded)
         {
@@ -784,7 +789,8 @@ internal sealed partial class InspectorView
                 "Source text is unavailable.";
             return;
         }
-        if (file.Language is "js" or "css" && SourceMapsEnabled(file.Language) && !authored.ContainsKey(file)) ScanSourceMaps(file);
+        if (file.SheetId == null && file.Language is "js" or "css" && SourceMapsEnabled(file.Language) && !authored.ContainsKey(file))
+            ScanSourceMaps(file);
         if (tab.Pretty)
         {
             try
@@ -800,6 +806,12 @@ internal sealed partial class InspectorView
             }
         }
         originalSourceText = loaded.Text;
+        // Paint and fold lookups run once per visible line. Index the source
+        // once instead of copying and rescanning a prefix for every lookup.
+        originalNewlines.Clear();
+        for (var pos = originalSourceText.IndexOf('\n'); pos >= 0; pos = originalSourceText.IndexOf('\n', pos + 1))
+            originalNewlines.Add(pos);
+        UpdateCoverageMarks(file);
         foldedSourceLines.Clear();
         var editorText = formattedSource?.Text ?? loaded.Text;
         sourceProjection = DeveloperSourcesFoldProjection.Create(editorText, file.Language, foldedSourceLines);
@@ -1023,11 +1035,14 @@ internal sealed partial class InspectorView
         }
     }
 
-    private async Task<(string Text, bool Truncated)?> ReadSource(CoreWebView2 core, SourceFile file)
+    private async Task<(string Text, bool Truncated)?> ReadSource(CoreWebView2 core, SourceFile file,
+        string? coverageSheetId = null)
     {
         try
         {
-            var text = authored.TryGetValue(file, out var original) ? original.Text : file.ScriptId is { } scriptId
+            var text = (coverageSheetId ?? file.SheetId) is { } styleSheetId
+                ? (await InspectorProtocol.Call(core, "CSS.getStyleSheetText", new { styleSheetId })).GetProperty("text").GetString()
+                : authored.TryGetValue(file, out var original) ? original.Text : file.ScriptId is { } scriptId
                 ? (await InspectorProtocol.Call(core, "Debugger.getScriptSource", new { scriptId }))
                     .GetProperty("scriptSource").GetString()
                 : await ResourceText(core, file, CancellationToken.None);
@@ -1215,7 +1230,8 @@ internal sealed partial class InspectorView
     private int SourceLineForFormattedOffset(int offset)
     {
         var original = formattedSource?.ToOriginal(offset) ?? offset;
-        return 1 + originalSourceText[..Math.Clamp(original, 0, originalSourceText.Length)].Count(character => character == '\n');
+        var index = originalNewlines.BinarySearch(original);
+        return 1 + (index < 0 ? ~index : index);
     }
     private int SourceLineForDisplayLine(int line)
     {
@@ -1300,7 +1316,7 @@ internal sealed partial class InspectorView
 
     private sealed record SourceFrame(string Id, string? Parent, string Url, string Name);
     private sealed record SourceFile(string FrameId, string Loader, string Url, string Language = "html",
-        string? ScriptId = null, int? ContextId = null)
+        string? ScriptId = null, int? ContextId = null, string? SheetId = null)
     {
         internal bool Script => Language == "js";
     }
@@ -1423,6 +1439,7 @@ internal sealed class SourceLineNumbers : FrameworkElement
     private readonly Func<int, int> sourceLine;
     private HashSet<int> foldLines = [];
     private Dictionary<int, string> breakpoints = [];
+    private byte[] usage = [];
     private int? executionLine;
     private int lineCount;
 
@@ -1453,6 +1470,14 @@ internal sealed class SourceLineNumbers : FrameworkElement
         executionLine = current;
         InvalidateVisual();
     }
+
+    internal void SetUsage(byte[] marks)
+    {
+        usage = marks;
+        InvalidateVisual();
+    }
+
+    internal byte UsageAt(int line) => line > 0 && line <= usage.Length ? usage[line - 1] : (byte)0;
 
     protected override HitTestResult HitTestCore(PointHitTestParameters hit) => new PointHitTestResult(this, hit.HitPoint);
 
@@ -1517,6 +1542,10 @@ internal sealed class SourceLineNumbers : FrameworkElement
             }
             if (originalLine == executionLine)
                 drawing.DrawRectangle(SystemColors.HighlightBrush, null, new Rect(11, caret.Y, Math.Max(0, ActualWidth - 11), caret.Height));
+            var mark = UsageAt(originalLine);
+            if (mark != 0)
+                drawing.DrawRectangle(mark == 2 ? Brushes.DodgerBlue : Brushes.IndianRed, null,
+                    new Rect(0, caret.Y, 2, caret.Height));
             if (breakpoints.TryGetValue(originalLine, out var condition))
             {
                 var middle = caret.Y + caret.Height / 2;

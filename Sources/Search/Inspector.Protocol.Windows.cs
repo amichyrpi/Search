@@ -134,6 +134,8 @@ internal sealed partial class TabPage
             if (disposed) return;
             if (!SupportsDeveloperLite) ReleaseDeveloperLite();
             Inspector?.Recorder.SourceChanged(args.IsNewDocument);
+            if (!args.IsNewDocument && Source is { Scheme: "http" or "https" } next)
+                Inspector?.NotifyExtensionNavigation(next);
             Inspector?.UpdateLiteAvailability();
             if (!args.IsNewDocument) return;
             InspectorDocument++;
@@ -274,7 +276,11 @@ internal sealed partial class InspectorView
             {
                 ReadConsoleRequest(name, message);
                 performanceCapture?.OnNetworkEvent(name, message);
-                if (recordNetwork && networkLog.Apply(name, message)) RefreshNetworkSoon();
+                if (!recordNetwork || !networkLog.Apply(name, message)) return;
+                RefreshNetworkSoon();
+                if (name == "Network.loadingFinished" && extensionSession is { Listening: true } session &&
+                    message.GetProperty("requestId").GetString() is { } id && networkLog.Finished(id) is { } row)
+                    session.RequestFinished(row);
             });
         Subscribe("Page.domContentEventFired", message =>
         {
@@ -388,6 +394,7 @@ internal sealed partial class InspectorView
         ClosePerformance();
         CloseRendering();
         CloseConditions();
+        CloseExtensionTools();
         CloseBlocking();
         CancelPick();
         CloseDebugger();
@@ -413,6 +420,8 @@ internal sealed partial class InspectorView
 
     internal void ResetDocument()
     {
+        ResetDOMBreakpoints();
+        ResetScriptCoverage();
         ClearDOMHover();
         CancelPick();
         ClearIssues();

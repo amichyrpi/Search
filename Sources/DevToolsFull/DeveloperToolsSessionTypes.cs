@@ -18,6 +18,21 @@ public sealed class DeveloperNetworkRequest
     public DeveloperNetworkBody? ImportedBody { get; internal set; }
     public string? ImportedPostData { get; internal set; }
     public bool HasPostData { get; internal set; }
+
+    // Extension panels receive only a copy of the active main document's own
+    // completed requests. Do not copy headers, query strings, cookies, bodies,
+    // frames, stack traces, authentication data or the peer address.
+    public DeveloperNetworkRequest? PanelMetadata(Uri page, string frameId, string loaderId)
+    {
+        if (ResponseId == null || FrameId != frameId || LoaderId != loaderId || frameId.Length == 0 || loaderId.Length == 0 ||
+            Address is not { Scheme: "https" or "http", UserInfo: "" } origin || Url.Length > 8192 ||
+            origin.GetLeftPart(UriPartial.Authority) != page.GetLeftPart(UriPartial.Authority)) return null;
+        return new DeveloperNetworkRequest(Number, origin.GetLeftPart(UriPartial.Path), Method, Started)
+        {
+            Type = Type, WallTime = WallTime, Ended = Ended, Received = Received, Timing = Timing,
+            ResponseStatus = Status, Bytes = Bytes, Cached = Cached, Protocol = Protocol, MimeType = MimeType
+        };
+    }
     internal string? ImportedContentType { get; set; }
     public string? RequestContentType => RequestHeaders.FirstOrDefault(h =>
         h.Name.Equals("content-type", StringComparison.OrdinalIgnoreCase))?.Value ?? ImportedContentType;
@@ -39,6 +54,7 @@ public sealed class DeveloperNetworkRequest
     public string? DocumentUrl { get; internal set; }
     public string? ReferrerPolicy { get; internal set; }
     public string? Initiator { get; internal set; }
+    public string? InitiatorType { get; internal set; }
     public string? InitiatorUrl { get; internal set; }
     public IReadOnlyList<DeveloperInitiatorFrame> CallStack { get; internal set; } = [];
     public string? FrameId { get; internal set; }
@@ -58,6 +74,10 @@ public sealed class DeveloperNetworkRequest
     public string? Failure { get; internal set; }
     public string? MimeType { get; internal set; }
     public string? Protocol { get; internal set; }
+    public long? ConnectionId { get; internal set; }
+    public bool OverriddenContent { get; internal set; }
+    public bool OverriddenHeaders { get; internal set; }
+    public bool BlockedByInspector { get; internal set; }
     public string? Priority { get; internal set; }
     internal string? LoaderId { get; set; }
     public bool Cached { get; internal set; }

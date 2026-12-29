@@ -387,7 +387,7 @@ internal sealed partial class InspectorView
         DockPanel.SetDock(bar, Dock.Top);
         editor.Children.Add(bar);
         elementMode.ItemsSource = new[] { "Markup", "Styles", "Computed", "Inline CSS", "Event listeners",
-            "Window listeners", "Accessibility tree", "Image size" };
+            "Window listeners", "Accessibility tree", "Image size", "DOM Breakpoints" };
         elementMode.SelectedIndex = 0;
         AutomationProperties.SetAutomationId(elementMode, "WebInspectorElementMode");
         AutomationProperties.SetName(elementMode, "Element details");
@@ -432,12 +432,18 @@ internal sealed partial class InspectorView
         var content = new Grid();
         content.Children.Add(details);
         content.Children.Add(accessibilityTree);
+        content.Children.Add(domBreakpointsView);
         editor.Children.Add(content);
         StyleList(elements, "WebInspectorElements", "Elements tree");
+        InstallDOMBreakMenu();
         elements.SelectedItemChanged += (_, e) =>
         {
             if (e.NewValue is not TreeViewItem selected) return;
-            if (selected.Tag is InspectorNode node) ShowDetails(node);
+            if (selected.Tag is InspectorNode node)
+            {
+                ShowDetails(node);
+                extensionSession?.SelectionChanged("elements");
+            }
             else if (selected.Tag is AdoptedSheet sheet)
             {
                 detailsRevision++;
@@ -518,22 +524,25 @@ internal sealed partial class InspectorView
         ScheduleDOMHover(target);
     }
 
-    private void ScheduleDOMHover(int backendId)
+    private void ScheduleDOMHover(int backendId) => ScheduleDOMHover(() => Task.FromResult<int?>(backendId));
+
+    private void ScheduleDOMHover(Func<Task<int?>> resolve)
     {
         domHover?.Cancel();
         domHover?.Dispose();
         var cancellation = domHover = new CancellationTokenSource();
         var core = inspectedCore;
         var document = Target.InspectorDocument;
-        _ = DispatchDOMHover(backendId, cancellation.Token, core, document);
+        _ = DispatchDOMHover(resolve, cancellation.Token, core, document, tool);
     }
 
-    private async Task DispatchDOMHover(int backendId, CancellationToken cancellation, CoreWebView2? core, long document)
+    private async Task DispatchDOMHover(Func<Task<int?>> resolve, CancellationToken cancellation, CoreWebView2? core,
+        long document, InspectorTool panel)
     {
         try { await Task.Delay(55, cancellation); }
         catch (OperationCanceledException) { return; }
         bool Current() => !cancellation.IsCancellationRequested && !dead && !wantsPicker && !overlayPicking &&
-            tool == InspectorTool.Elements && hoveredDOMNode == backendId && core != null &&
+            tool == panel && Target.CanUseInspector && core != null &&
             core == inspectedCore && CurrentDocument(document);
         if (core == null || !Current()) return;
         var config = new
@@ -547,7 +556,10 @@ internal sealed partial class InspectorView
         };
         try
         {
-            // These domains stay enabled across tree hovers. The picker may
+            // CSS overview resolves a remote element only after the pointer settles.
+            if (await resolve() is not { } backendId || !Current()) return;
+            hoveredDOMNode = backendId;
+            // These domains stay enabled across hovers. The picker may
             // disable Overlay when it ends, in which case enable it once on
             // the next settled hover.
             if (hoverOverlayEnabledCore != core)
@@ -571,6 +583,7 @@ internal sealed partial class InspectorView
         domHover?.Dispose();
         domHover = null;
         hoveredDOMNode = null;
+        hoveredCSSNode = null;
         DOMHighlight = null;
         if (!domHighlightRequested) return;
         domHighlightRequested = false;
@@ -607,7 +620,10 @@ internal sealed partial class InspectorView
         var listeners = mode is "Event listeners" or "Window listeners";
         var tree = !editing && mode == "Accessibility tree" && accessibilityTree.Items.Count != 0;
         accessibilityTree.Visibility = tree ? Visibility.Visible : Visibility.Collapsed;
-        details.Visibility = tree ? Visibility.Collapsed : Visibility.Visible;
+        var showingBreakpoints = !editing && mode == "DOM Breakpoints";
+        details.Visibility = tree || showingBreakpoints ? Visibility.Collapsed : Visibility.Visible;
+        domBreakpointsView.Visibility = showingBreakpoints ? Visibility.Visible : Visibility.Collapsed;
+        if (showingBreakpoints) PaintDOMBreakpoints();
         inlineEditor.Visibility = !editing && mode == "Inline CSS" ? Visibility.Visible : Visibility.Collapsed;
         applySheet.Visibility = sheetStatus.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
         elementMode.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;

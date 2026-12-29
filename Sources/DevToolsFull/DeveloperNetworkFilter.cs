@@ -8,7 +8,7 @@ public sealed class DeveloperNetworkFilter
     private static readonly HashSet<string> Fields = new(StringComparer.Ordinal)
     {
         "cookie-domain", "cookie-name", "cookie-path", "cookie-value", "domain", "has-request-header",
-        "has-response-header", "is", "larger-than", "method", "mime-type", "mixed-content", "priority",
+        "has-response-header", "has-overrides", "is", "larger-than", "method", "mime-type", "mixed-content", "priority",
         "resource-type", "scheme", "set-cookie-domain", "set-cookie-name", "set-cookie-value", "status-code", "url"
     };
 
@@ -93,6 +93,14 @@ public sealed class DeveloperNetworkFilter
             "domain" => clause.Pattern?.IsMatch(request.Address?.Host ?? "") == true,
             "has-request-header" => HasHeader(request.RequestHeaders, text),
             "has-response-header" => HasHeader(request.ResponseHeaders, text),
+            "has-overrides" => text.ToLowerInvariant() switch
+            {
+                "yes" => request.OverriddenContent || request.OverriddenHeaders,
+                "no" => !request.OverriddenContent && !request.OverriddenHeaders,
+                "content" => request.OverriddenContent,
+                "headers" => request.OverriddenHeaders,
+                _ => Literal()
+            },
             "is" => text.ToLowerInvariant() switch
             {
                 "running" => request.IsRunning,

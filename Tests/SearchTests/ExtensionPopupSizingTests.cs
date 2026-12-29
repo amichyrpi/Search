@@ -571,13 +571,23 @@ internal static partial class SmokeTest
             for (var index = 2; index <= 4; index++)
             {
                 var extra = Directory.CreateDirectory(Path.Combine(fixture, "pin-" + index)).FullName;
-                var permission = index == 2 ? "\"optional_permissions\":[\"nativeMessaging\"]," : "";
+                var permission = index switch
+                {
+                    2 => "\"optional_permissions\":[\"nativeMessaging\"],",
+                    4 => "\"background\":{\"service_worker\":\"worker.js\"},\"options_page\":\"popup.html\",",
+                    _ => ""
+                };
                 var button = index == 4 ? "\"default_title\":\"Click only\"" : "\"default_popup\":\"popup.html\"";
                 File.WriteAllText(Path.Combine(extra, "manifest.json"), $$"""
                     {"manifest_version":3,"name":"Search smoke pin {{index}}","version":"1",
                      {{permission}}"action":{ {{button}} } }
                     """);
                 File.WriteAllText(Path.Combine(extra, "popup.html"), "<!doctype html><title>Permissions</title>");
+                if (index == 4)
+                    File.WriteAllText(Path.Combine(extra, "worker.js"), """
+                        chrome.action.onClicked.addListener(() => chrome.action.setBadgeText({text:'bad'}));
+                        chrome.action.setTitle({title:'Click only worker'});
+                        """);
                 var installed = await profile.AddBrowserExtensionAsync(extra).WaitAsync(token);
                 extraPins.Add(installed);
                 app.RegisterExtension(library, installed, extra);
@@ -605,6 +615,14 @@ internal static partial class SmokeTest
                 window.OpenExtensionPopup == null && window.OpenExtensionPanel == null &&
                 VisualChildren(window).OfType<TextBlock>().Any(label => label.Text.Contains("click-only action")),
                 "A click-only action explains the WebView2 limitation without opening an unrelated page.");
+            var clickId = extraPins[^1].Id;
+            Check(library.ExtensionPages[clickId].LiveAction is { Title: "Click only worker", Badge: "" },
+                "The native worker was queried without synthesizing a click. Observed " +
+                (library.ExtensionPages[clickId].LiveAction?.ToString() ?? "no worker result"));
+            Invoke(window, "Options for Search smoke pin 4");
+            await Until(() => window.OpenExtensionPanel?.Control.CoreWebView2?.Source ==
+                $"chrome-extension://{clickId}/popup.html", "An explicit choice opens the extension's own options page.");
+            Invoke(window, "Close extension panel");
             window.RunShortcut(Key.Escape, ModifierKeys.None);
             prefs.Sidebar = SidebarState.Icons;
             window.RefreshPreferences();

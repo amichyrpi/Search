@@ -1,8 +1,6 @@
 using System.Globalization;
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace Search.Core;
 
@@ -30,6 +28,15 @@ public sealed class DeveloperNetworkBody
             DeveloperBinaryMode.Hex => Hex(data),
             _ => Encoding.UTF8.GetString(data)
         };
+    }
+
+    // CDP may send text as base64 too. Keep arbitrary bytes intact when
+    // they aren't UTF-8 or would be truncated by a NUL-terminated clipboard.
+    public string CopyResponse()
+    {
+        if (bytes.AsSpan().Contains((byte)0)) return Convert.ToBase64String(bytes);
+        try { return new UTF8Encoding(false, true).GetString(bytes); }
+        catch (DecoderFallbackException) { return Convert.ToBase64String(bytes); }
     }
 
     private static string Hex(ReadOnlySpan<byte> data)
@@ -67,8 +74,6 @@ public sealed class DeveloperNetworkBody
 // Rows share one parsed document. Only expanded branches need display rows.
 public sealed class DeveloperJsonRow
 {
-    private static readonly JsonSerializerOptions Quotes = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    private static readonly Regex Identifier = new(@"^[\p{L}$_][\p{L}\p{Nd}\p{M}$_\u200C\u200D]*\z", RegexOptions.CultureInvariant);
     private readonly JsonElement value;
     private readonly int lower;
     private readonly int count;
@@ -121,7 +126,36 @@ public sealed class DeveloperJsonRow
             CultureInfo.InvariantCulture, out var index) ? index : uint.MaxValue);
     }
 
-    private static string Quote(string text) => JsonSerializer.Serialize(text, Quotes);
+    // JSON.stringify leaves printable Unicode (including surrogate pairs)
+    // intact. The same spelling is used in bracket paths and copied objects.
+    private static string Quote(string text)
+    {
+        var result = new StringBuilder(text.Length + 2).Append('"');
+        foreach (var c in text)
+        {
+            if (c >= ' ' && c != '"' && c != '\\') result.Append(c);
+            else result.Append(c switch
+            {
+                '"' => "\\\"", '\\' => "\\\\", '\b' => "\\b", '\f' => "\\f",
+                '\n' => "\\n", '\r' => "\\r", '\t' => "\\t", _ => $"\\u{(int)c:x4}"
+            });
+        }
+        return result.Append('"').ToString();
+    }
+
+    private static bool Identifier(string text)
+    {
+        var first = true;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (rune.Value is not ('$' or '_') && !Rune.IsLetter(rune) &&
+                (first || rune.Value is not (0x200C or 0x200D) && !Rune.IsDigit(rune) &&
+                 Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.NonSpacingMark or
+                     UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark))) return false;
+            first = false;
+        }
+        return !first;
+    }
     private static string DisplayKey(string name) => name.Length == 0 || name != name.Trim() || name.Contains('\n')
         ? "\"" + name.Replace('\n', '↵') + "\"" : name;
 
@@ -131,7 +165,7 @@ public sealed class DeveloperJsonRow
         {
             foreach (var (key, member) in Members(value))
             {
-                var suffix = Canonical(key) ? $"[{key}]" : Identifier.IsMatch(key)
+                var suffix = Canonical(key) ? $"[{key}]" : Identifier(key)
                     ? (Path.Length == 0 ? "" : ".") + key : "[" + Quote(key) + "]";
                 yield return new(member, key, Path + suffix);
             }
@@ -160,6 +194,7 @@ public sealed class DeveloperJsonRow
         if (item.ValueKind == JsonValueKind.String)
         {
             var text = item.GetString()!;
+            if (text.Length > limit && char.IsHighSurrogate(text[limit - 1])) limit--;
             return "\"" + (text.Length > limit ? text[..limit] + "…" : text).Replace('\n', '↵') + "\"";
         }
         if (item.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array)) return Scalar(item);

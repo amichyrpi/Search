@@ -229,6 +229,7 @@ internal static partial class SmokeTest
             await Until(() => Equals(debuggerPause.Content, "Pause"),
                 "The explicit debugger resume did not resume the loopback page.");
             await loopbackPage.Execute("clearInterval(window.searchPauseTicker); void 0;");
+            await ExerciseDOMStops(searchInspector, loopbackPage, token);
             Check(searchInspector.TryInspectorKey(Key.F1, ModifierKeys.None), "Reopen Sources preferences to disable script search.");
             await ShowInspectorPreferences(searchInspector, window, token);
             SetInspectorPreference(searchInspector, "SearchContentScripts", false);
@@ -955,6 +956,20 @@ internal static partial class SmokeTest
                         await Visit(origin + "/override?both", "9", "Both active overrides apply independently.", "29");
                         Check(await target.Execute("frames[0].marker === 7 && Number(getComputedStyle(frames[0].document.documentElement).getPropertyValue('--fixture')) === 21") == "true",
                             "Neither script nor stylesheet overrides apply inside a same-origin child frame.");
+                        dock.ShowTool(InspectorTool.Network);
+                        var requests = Find<ListView>(dock, "WebInspectorNetworkRequests");
+                        var networkFilter = Find<TextBox>(dock, "WebInspectorNetworkFilter");
+                        networkFilter.Text = "has-overrides:content";
+                        await Until(() => requests.Items.Count == 2, "Network must mark only the two fulfilled main-frame overrides.");
+                        networkFilter.Text = "has-overrides:headers";
+                        await Until(() => requests.Items.Count == 1, "Only the script has an explicit metadata override.");
+                        requests.SelectedIndex = 0;
+                        Check(Find<TextBox>(dock, "WebInspectorNetworkDetails").Text.Contains("Local overrides: content, headers"),
+                            "Network details identify modified headers and content.");
+                        networkFilter.Text = "has-overrides:no ov.js?v=1";
+                        Check(requests.Items.Count == 1, "The child script with the same URL is an unmodified response.");
+                        networkFilter.Clear();
+                        dock.ShowTool(InspectorTool.Sources);
                         await Visit(origin + "/different", "7", "The original URL query is required.");
                         await Visit(otherOrigin + "/foreign", "7", "A different top-level origin cannot receive the edited script.");
                         var separate = window.OpenTab(origin + "/override?other");

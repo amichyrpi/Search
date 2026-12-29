@@ -74,6 +74,13 @@ public static partial class AddressCommands
         return Matches(input, entries.Where(Available), item => item.Value.Name, item => Current(item.Value).Title, 2, limit);
     }
 
+    // A worker can set the action's popup after installation. These matches
+    // are only candidates for a read, never commands until a route exists.
+    public static IEnumerable<string> WorkerCandidates(string input, IEnumerable<KeyValuePair<string, ExtensionEntry>> entries) =>
+        Matches(input, entries.Where(item => item.Value is { Enabled: true, HasAction: true, Popup: null } &&
+            ExtensionEntry.Page(item.Key, item.Value.BackgroundWorker) != null),
+            item => item.Value.Name, item => item.Value.ActionTitle ?? "", 2, 3).Select(item => item.Key);
+
     private static IEnumerable<T> Matches<T>(string input, IEnumerable<T> candidates,
         Func<T, string> title, Func<T, string> extra, int minimum, int limit)
     {

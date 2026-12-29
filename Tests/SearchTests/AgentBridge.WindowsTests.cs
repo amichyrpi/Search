@@ -71,7 +71,9 @@ internal static partial class SmokeTest
                     await Send(greeting);
                     Check((await Response()).GetProperty("protocolVersion").GetString() == "2025-03-26", "MCP handshake over Windows stdio.");
                     await Send("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
-                    Check((await Response()).GetProperty("tools").GetArrayLength() == 8 && !app.HasAgent,
+                    var tools = (await Response()).GetProperty("tools").EnumerateArray()
+                        .Select(item => item.GetProperty("name").GetString()).ToArray();
+                    Check(tools.Contains("run") && tools.Contains("read_section") && tools.Contains("wait_for") && !app.HasAgent,
                         "Tool discovery does not open a window or share browser data.");
                     await Send("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"open","arguments":{"url":"https://agent.example/approval"}}}""");
                     while (!app.HasAgent && !process.HasExited) await Task.Delay(20, limit.Token);
@@ -102,7 +104,7 @@ internal static partial class SmokeTest
                         "A pending decision does not block another handshake.");
                     async Task<AgentBanner> OpenPeer()
                     {
-                        await Send("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"open","arguments":{"url":"https://agent.example/other"}}}""", peer);
+                        await Send("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"run","arguments":{"steps":[{"open":"https://agent.example/other"},{"read":"page"}]}}}""", peer);
                         while (app.AgentsFor(window).Count() < 2 && !peer.HasExited) await Task.Delay(20, limit.Token);
                         await Idle(window, limit.Token);
                         var other = app.AgentsFor(window).Single(item => item != banner);
@@ -119,8 +121,10 @@ internal static partial class SmokeTest
                     {
                         var decline = VisualChildren(second).OfType<Button>().Single(b => b.Name == "AgentDecline");
                         decline.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, decline));
-                        Check((await Response(peer)).GetProperty("isError").GetBoolean() && approve.IsVisible,
-                            "Decline answers only the second client.");
+                        var denied = await Response(peer);
+                        Check(denied.GetProperty("isError").GetBoolean() && approve.IsVisible &&
+                            denied.GetProperty("content")[0].GetProperty("text").GetString()!.Contains("Step 1 failed"),
+                            "Decline stops the second client's run at its first step and leaves the first client waiting.");
                         await Send("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"stop"}}""", peer);
                         Check(!(await Response(peer)).GetProperty("isError").GetBoolean() &&
                             !second.IsVisible && app.AgentsFor(window).Single() == banner && approve.IsVisible,

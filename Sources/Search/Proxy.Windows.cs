@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -66,13 +67,17 @@ internal static class ProxyWindows
         string? environmentArguments, Action<WebProxy> install)
     {
         if (settings is null) throw new InvalidOperationException("Search's proxy setting is missing.");
+        // Check before creating either transport, including when a manual proxy
+        // is off. WebView2 also accepts a higher-priority switch bundle on the
+        // host command line. Never include a URL or script in an error message.
+        CheckLaunchArguments(existingArguments, settings.IsEnabled);
+        CheckLaunchArguments(environmentArguments, settings.IsEnabled);
+        foreach (var argument in Environment.GetCommandLineArgs().Skip(1))
+            if (SwitchValue(argument, "edge-webview-switches") is string switches)
+                CheckLaunchArguments(switches, settings.IsEnabled);
         if (!settings.IsEnabled) return existingArguments;
         if (settings.Endpoint is not { } endpoint)
             throw new InvalidOperationException("Search's saved proxy setting is invalid. " + settings.Validation);
-
-        // WebView2 appends external launch arguments to the app's arguments.
-        if (OverridesRouting(existingArguments) || OverridesRouting(environmentArguments))
-            throw new InvalidOperationException("WebView2 launch arguments conflict with Search's manual proxy.");
 
         var authority = FormattableString.Invariant($"{endpoint.Scheme}://{endpoint.Host}:{endpoint.Port}");
         // Subtract Chromium's implicit direct routes, including loopback.
@@ -128,12 +133,47 @@ internal static class ProxyWindows
     internal static void SetRegularLogin(Uri server, NetworkCredential? login) =>
         regularCredentials?.Set(server, login);
 
-    private static bool OverridesRouting(string? arguments)
+    private static string? SwitchValue(string argument, string name)
     {
-        if (arguments is null) return false;
+        var prefix = argument.StartsWith("--", StringComparison.Ordinal) ? 2 :
+            argument.StartsWith('-') || argument.StartsWith('/') ? 1 : 0;
+        if (prefix == 0) return null;
+        var separator = argument.IndexOf('=');
+        var key = separator < 0 ? argument[prefix..] : argument[prefix..separator];
+        return key.Equals(name, StringComparison.OrdinalIgnoreCase) ? separator < 0 ? "" : argument[(separator + 1)..] : null;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr CommandLineToArgvW(string commandLine, out int count);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
+
+    private static void CheckLaunchArguments(string? arguments, bool manual, bool nested = false)
+    {
+        if (string.IsNullOrEmpty(arguments)) return;
         var unquoted = arguments.Replace("\"", "", StringComparison.Ordinal);
-        return RoutingSwitches.Any(name => unquoted.Contains("-" + name, StringComparison.OrdinalIgnoreCase) ||
-            unquoted.Contains("/" + name, StringComparison.OrdinalIgnoreCase));
+        if (manual && RoutingSwitches.Any(name => unquoted.Contains("-" + name, StringComparison.OrdinalIgnoreCase) ||
+            unquoted.Contains("/" + name, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("WebView2 launch arguments conflict with Search's manual proxy.");
+        if (!unquoted.Contains("proxy-pac-url", StringComparison.OrdinalIgnoreCase)) return;
+
+        // Windows treats argv[0] specially. Supply a dummy executable so that
+        // quotes within a switch and quoted values follow normal argument rules.
+        var argv = CommandLineToArgvW("Search.exe " + arguments, out var count);
+        if (argv == IntPtr.Zero) throw new InvalidOperationException("Could not check WebView2 proxy arguments.");
+        try
+        {
+            for (var index = 1; index < count; index++)
+            {
+                var argument = Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, index * IntPtr.Size))!;
+                if (!nested && SwitchValue(argument, "edge-webview-switches") is string bundle)
+                    CheckLaunchArguments(bundle, manual, nested: true);
+                if (SwitchValue(argument, "proxy-pac-url") is string address && !ProxyPacSource.IsLocalScript(address))
+                    throw new InvalidOperationException("A WebView2 PAC launch override must be a local UTF-8 data URL up to 1 MB.");
+            }
+        }
+        finally { LocalFree(argv); }
     }
 }
 

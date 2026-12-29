@@ -103,6 +103,16 @@ internal static partial class SmokeTest
                 "Outlines use the same visible text and redaction rules as reads.");
             Click(approve);
             Check((await outline.Reply).Text == outline.Preview, "Only the reviewed outline is returned.");
+            var section = await Review(new("read_section") { Words = "fixture heading" });
+            Check(section.Preview.Contains("First approved fixture") && section.Preview.Contains("[web address removed]") &&
+                !section.Preview.Contains("PRIVATE") && !section.Preview.Contains("Next section") &&
+                approvedRead.Preview.Contains("Next section"), "A section stops before a peer heading and keeps redactions.");
+            Click(approve);
+            Check((await section.Reply).Text == section.Preview, "Only the reviewed section is returned.");
+            var missing = await Review(new("read_section") { Words = "PRIVATE" });
+            Check(missing.Preview == "No matching visible heading.", "Missing headings still prompt for approval.");
+            Click(decline);
+            Check(!(await missing.Reply).Success, "A declined section discloses no result.");
             var matches = await Review(new("find_in_page") { Words = "APPROVED" });
             Check(matches.Preview == "First approved fixture", "Case-insensitive search returns only matching lines.");
             Click(approve);
@@ -114,12 +124,46 @@ internal static partial class SmokeTest
                 Click(decline);
                 Check(!(await miss.Reply).Success, "The absence of a match still requires approval.");
             }
+            var wait = new AgentRequest("wait_for") { Words = "FIRST approved", TimeoutSeconds = 1 };
+            var deniedWait = banner.HandleAsync(wait, token);
+            Check(!deniedWait.IsCompleted && preview.Text.Contains("FIRST approved") && Equals(approve.Content, "Allow check"),
+                "Even an immediate match requires approval before checking.");
+            Click(decline);
+            Check(!(await deniedWait).Success, "An agent cannot probe visible text without approval.");
+            var found = banner.HandleAsync(wait, token);
+            Click(approve);
+            Check(await found is { Success: true } result && !result.Text.Contains("fixture"),
+                "An approved wait reports the condition without sharing page text.");
+            var gone = banner.HandleAsync(wait with { Words = "agent-fixture.test", Gone = true }, token);
+            Check(preview.Text.Contains("disappear"), "The approval names a disappearance check.");
+            Click(approve);
+            Check((await gone).Success, "Web addresses cannot be detected by waiting.");
+            var hiddenWait = banner.HandleAsync(wait with { Words = "PRIVATE" }, token);
+            Click(approve);
+            Check(await hiddenWait is { Success: false } timed && timed.Text.Contains("timed out"),
+                "A wait for hidden text times out.");
+            using (var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                var pendingWait = banner.HandleAsync(wait with { Words = "never present", TimeoutSeconds = 10 }, cancellation.Token);
+                Click(approve);
+                await Task.Delay(100, token);
+                cancellation.Cancel();
+                Check(await pendingWait is { Success: false } cancelled && cancelled.Text.Contains("cancelled"),
+                    "Disconnect cancels an approved wait.");
+            }
+
             var scroll = new AgentRequest("scroll") { ScrollTo = "bottom" };
             var deniedScroll = banner.HandleAsync(scroll, token);
             Check(!deniedScroll.IsCompleted && preview.Text.Contains("bottom"), "Scroll waits for explicit approval.");
             Click(decline);
             Check(!(await deniedScroll).Success && await web.CoreWebView2!.ExecuteScriptAsync("scrollY") == "0",
                 "A declined scroll leaves the viewport at the top.");
+            var offset = new AgentRequest("scroll") { ScrollY = 120 };
+            var pixels = banner.HandleAsync(offset, token);
+            Check(!pixels.IsCompleted && preview.Text.Contains("120"), "Pixel offsets are disclosed before scrolling.");
+            Click(approve);
+            Check((await pixels).Success && await web.CoreWebView2!.ExecuteScriptAsync("Math.abs(scrollY - 120) < 1") == "true",
+                "Approved pixel offsets move the isolated viewport.");
             foreach (var end in new[] { "bottom", "top" })
             {
                 var move = banner.HandleAsync(scroll with { ScrollTo = end }, token);
@@ -215,6 +259,7 @@ internal static partial class SmokeTest
                     <h2 id="heading">Fixture <span>heading</span></h2>
                     <p>First approved fixture</p>
                     <p>Address: https://agent-fixture.test/example</p>
+                    <h2>Next section</h2>
                     <p style="display:none">PRIVATE hidden</p>
                     <p style="opacity:0">PRIVATE transparent</p>
                     <p style="position:absolute;top:8000px">PRIVATE outside the viewport</p>

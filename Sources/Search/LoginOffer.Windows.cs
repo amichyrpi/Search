@@ -31,12 +31,12 @@ internal sealed partial class TabPage
                 if (message.GetProperty("name").GetString() != binding) return;
                 var numericId = message.GetProperty("executionContextId").GetInt32();
                 var payload = message.GetProperty("payload").GetString();
-                PaymentSession? provider = null;
+                PaymentWorld? provider = null;
                 string? context;
                 if (args.SessionId.Length != 0)
                 {
-                    if (!paymentSessions.TryGetValue(args.SessionId, out provider) || provider.ContextId != numericId ||
-                        provider.Context == null || payload == null ||
+                    if (!paymentSessions.TryGetValue(args.SessionId, out var session) || !session.Ready ||
+                        (provider = session.WorldFor(numericId)) is not { Ready: true, Context: not null } || payload == null ||
                         (payload.Length != 0 && !payload.StartsWith("[\"contact:", StringComparison.Ordinal))) return;
                     context = provider.Context;
                 }

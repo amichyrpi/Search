@@ -148,7 +148,7 @@ public static class DeveloperHar
     {
         var messageBytesRemaining = 4 * 1024 * 1024;
         var entries = requests.Select(Entry);
-        return JsonSerializer.SerializeToUtf8Bytes(new { log = new { version = "1.2", creator = new { name = "Search", version = "1.0.30" }, entries } }, Options);
+        return JsonSerializer.SerializeToUtf8Bytes(new { log = new { version = "1.2", creator = new { name = "Search", version = WhatsNew.AppVersion }, entries } }, Options);
 
         IEnumerable<DeveloperNetworkHeader> Headers(IEnumerable<DeveloperNetworkHeader> headers) =>
             sensitive ? headers : headers.Where(h => h.Name.ToLowerInvariant() is not ("cookie" or "set-cookie" or "authorization" or "proxy-authorization"));

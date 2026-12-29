@@ -15,6 +15,7 @@ internal static partial class SmokeTest
         const string origin = "https://127.0.0.1:44996";
         const string paymentOrigin = origin;
         const string merchant = "https://shop.example.org";
+        const string checkout = "https://checkout.example.org";
         const string provider = "https://pay.example.org";
         const string unrelated = "https://unrelated.test";
         var shop = new Uri("https://www.example.org");
@@ -65,7 +66,7 @@ internal static partial class SmokeTest
                 CoreWebView2WebResourceRequestSourceKinds.All);
             core.AddWebResourceRequestedFilter("https://127.0.0.1:44998/*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
-            foreach (var fixture in new[] { merchant, provider, unrelated })
+            foreach (var fixture in new[] { merchant, checkout, provider, unrelated })
                 core.AddWebResourceRequestedFilter(fixture + "/*", CoreWebView2WebResourceContext.All,
                     CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested += (_, args) =>
@@ -78,10 +79,30 @@ internal static partial class SmokeTest
                     <input id="outside" autocomplete="cc-number">
                     <script>
                       addEventListener('message', e => {
-                        if (e.source !== document.getElementById('payment-frame').contentWindow) return;
+                        const frame = document.getElementById('payment-frame').contentWindow;
+                        if (e.source !== frame && e.source !== frame[0]) return;
                         if (e.data.startsWith('click')) window.fixtureClick = e.origin + ':' + e.data;
                         else window.fixtureStatus = e.origin + ':' + e.data;
                       });
+                    </script>
+                    """
+                    : address.AbsolutePath == "/wrapper"
+                    ? """
+                    <!doctype html><meta charset="utf-8"><style>body{margin:0}iframe{border:0;width:230px;height:145px}</style>
+                    <iframe></iframe><input id="wrapper-pan" autocomplete="cc-number">
+                    <script>
+                      const child = document.querySelector('iframe');
+                      if (location.search === '?opaque') child.setAttribute('sandbox', 'allow-scripts');
+                      child.src = 'https://pay.example.org/payment' + location.search;
+                      if (location.search === '?local') {
+                        const sibling = document.createElement('iframe');
+                        sibling.src = '/payment?sibling';
+                        document.body.append(sibling);
+                        addEventListener('message', e => {
+                          if (e.origin === 'https://shop.example.org' && e.source === parent && e.data === 'replace-child')
+                            child.src = '/payment?local-new';
+                        });
+                      }
                     </script>
                     """
                     : address.AbsolutePath == "/payment"
@@ -90,18 +111,24 @@ internal static partial class SmokeTest
                     <form id="payment"><input id="frame-cvv" autocomplete="cc-csc">
                     <input id="frame-pan" autocomplete="cc-number"><input id="frame-exp" autocomplete="cc-exp">
                     <input id="frame-name" autocomplete="cc-name"></form>
+                    <input id="frame-email" type="email" autocomplete="email" style="position:absolute;left:198px;top:8px;width:20px">
                     <script>
                       if (location.hostname !== '127.0.0.1') {
                         const field = id => document.getElementById('frame-' + id).value;
-                        const report = state => parent.postMessage(state, 'https://shop.example.org');
+                        const report = state => top.postMessage(state, 'https://shop.example.org');
                         addEventListener('load', () => report('ready' + location.search));
                         addEventListener('click', event => {
                           if (event.isTrusted && event.target.id === 'frame-pan' && document.activeElement === event.target)
                             report('click' + location.search);
+                          if (event.isTrusted && event.target.id === 'frame-email' && document.activeElement === event.target)
+                            report('click-email' + location.search);
                         });
                         addEventListener('input', () => {
+                          if (location.search === '?local-new' && (parent.document.getElementById('wrapper-pan').value ||
+                              [...parent.frames[1].document.querySelectorAll('input')].some(box => box.value)))
+                            return report('wrong-frame');
                           report(field('pan') === '4242424242424242' && field('name') === 'Fixture Cardholder' &&
-                            field('exp') === '08/29' && !field('cvv') ? 'filled' : 'edited');
+                            field('exp') === '08/29' && !field('cvv') && !field('email') ? 'filled' : 'edited');
                         });
                       }
                     </script>
@@ -225,8 +252,10 @@ internal static partial class SmokeTest
             await page.Execute($"document.getElementById('payment-frame').src = '{provider}/payment'");
             await WaitForDocumentCheck(page, $"window.fixtureStatus === '{provider}:ready'",
                 "The approved HTTPS provider loaded in the intercepted checkout.", token);
-            var forceSeparate = Environment.GetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")?
-                .Contains("--isolate-origins=" + provider, StringComparison.Ordinal) == true;
+            var isolatedOrigins = Environment.GetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")?
+                .Split(' ').Where(arg => arg.StartsWith("--isolate-origins=", StringComparison.Ordinal))
+                .SelectMany(arg => arg["--isolate-origins=".Length..].Split(',')).ToArray() ?? [];
+            var forceSeparate = isolatedOrigins.Contains(provider);
             if (forceSeparate)
                 await Poll(() => page.TestPaymentProviderReady(provider + "/payment") ? page : null, token,
                     "The provider has its own verified DevTools session and isolated world.");
@@ -258,6 +287,87 @@ internal static partial class SmokeTest
             await WaitForDocumentCheck(page, $"window.fixtureStatus === '{provider}:filled' && !document.getElementById('outside').value",
                 "Only the selected provider gets the number, name and expiry. Its CVC and the merchant field stay empty.", token);
             Check(cardApprovals == 6, "The stale approval cannot grant a subsequent provider fill.");
+
+            // Same approved leaf, first behind an unrelated host, then inside a
+            // merchant checkout. Isolating both checkout and provider exercises
+            // two nested renderer boundaries and their independent coordinates.
+            cardProof.Invalidate();
+            await page.Execute($"document.getElementById('payment-frame').src = '{unrelated}/wrapper?blocked'");
+            await WaitForDocumentCheck(page, $"window.fixtureStatus === '{provider}:ready?blocked'",
+                "The approved provider loaded under an unrelated ancestor.", token);
+            await ClickPaymentFrame(provider + ":click?blocked");
+            await Task.Delay(200, token);
+            Check(CardOffer() == null && Offer() == null && cardApprovals == 6 &&
+                !page.TestPaymentProviderReady(provider + "/payment?blocked"),
+                "An unrelated ancestor blocks both the provider session and the card picker.");
+            await page.Execute($"document.getElementById('payment-frame').src = '{checkout}/wrapper?nested'");
+            await WaitForDocumentCheck(page, $"window.fixtureStatus === '{provider}:ready?nested'",
+                "The nested checkout loaded the approved provider.", token);
+            if (forceSeparate)
+                await Poll(() => page.TestPaymentProviderReady(provider + "/payment?nested") ? page : null, token,
+                    "The nested provider has its own verified isolated world.");
+            if (isolatedOrigins.Contains(checkout))
+                await Poll(() => page.TestPaymentProviderReady(checkout + "/wrapper?nested") ? page : null, token,
+                    "The outer checkout has a separate verified session.");
+            await ClickPaymentFrame(provider + ":click-email?nested", offsetX: 210, offsetY: 20);
+            await Task.Delay(200, token);
+            Check(CardOffer() == null && Offer() == null && cardApprovals == 6,
+                "Even an approved nested provider cannot request a saved email address.");
+            await ClickPaymentFrame(provider + ":click?nested");
+            var nested = await Poll(CardOffer, token, "A trusted click inside a nested checkout offers the card.");
+            await page.Execute("document.getElementById('payment-frame').style.marginLeft='100px'");
+            await ChooseCard(nested);
+            Check(cardApprovals == 7 && await page.Execute($"window.fixtureStatus === '{provider}:ready?nested'") == "true",
+                "Moving the outer checkout invalidates the inner provider's selection after proof.");
+            await page.Execute("window.fixtureClick = ''");
+            await ClickPaymentFrame(provider + ":click?nested");
+            await ChooseCard(await Poll(CardOffer, token, "A fresh click can select the repositioned nested provider."));
+            await WaitForDocumentCheck(page, $"window.fixtureStatus === '{provider}:filled' && !document.getElementById('outside').value",
+                "Nested fill reaches only the approved provider and leaves its CVC empty.", token);
+            Check(cardApprovals == 8, "An invalidated nested selection cannot grant a later fill.");
+
+            // Same-origin children of the isolated provider have their own
+            // execution contexts, but no separate DevTools target or session.
+            cardProof.Invalidate();
+            await page.Execute($"document.getElementById('payment-frame').src = '{provider}/wrapper?opaque'");
+            await WaitForDocumentCheck(page, "window.fixtureStatus === 'null:ready?opaque'",
+                "The sandboxed frame has an opaque origin despite its approved URL.", token);
+            await ClickPaymentFrame("null:click?opaque");
+            await Task.Delay(200, token);
+            Check(CardOffer() == null && Offer() == null && cardApprovals == 8 &&
+                !page.TestPaymentProviderReady(provider + "/wrapper?opaque", provider + "/payment?opaque"),
+                "An opaque checkout frame cannot offer a card or request proof.");
+            await page.Execute($"document.getElementById('payment-frame').src = '{provider}/wrapper?local'");
+            await WaitForDocumentCheck(page, $"window.fixtureStatus === '{provider}:ready?local'",
+                "The provider loaded a child on its own origin.", token);
+            if (forceSeparate)
+                await Poll(() => LocalReady("local") && LocalReady("sibling") ? page : null, token,
+                    "Both local children have distinct verified worlds in the same remote session.");
+            page.TestPaymentCardVerify = async (_, site, current) =>
+            {
+                if (site.Origin != merchant || !current()) return false;
+                if (++cardApprovals == 9)
+                {
+                    await page.Execute($"document.getElementById('payment-frame').contentWindow.postMessage('replace-child', '{provider}')");
+                    await WaitForDocumentCheck(page, $"window.fixtureStatus === '{provider}:ready?local-new'",
+                        "Only the provider's local child navigated during proof.", token);
+                }
+                return true;
+            };
+            await ClickPaymentFrame(provider + ":click?local");
+            await ChooseCard(await Poll(CardOffer, token, "A trusted click in the provider's local child offers a card."));
+            Check(cardApprovals == 9 && await page.Execute($"window.fixtureStatus === '{provider}:ready?local-new'") == "true",
+                "Replacing a local child during verification invalidates its card selection.");
+            if (forceSeparate)
+                await Poll(() => LocalReady("local-new") && !LocalReady("local") && LocalReady("sibling") ? page : null, token,
+                    "The replacement child has a fresh isolated world alongside its sibling.");
+            await ClickPaymentFrame(provider + ":click?local-new");
+            await ChooseCard(await Poll(CardOffer, token, "The new local document needs a fresh click and selection."));
+            await WaitForDocumentCheck(page, $"window.fixtureStatus === '{provider}:filled' && !document.getElementById('outside').value",
+                "Only the selected local child is filled. The merchant, wrapper, sibling, email and CVC stay empty.", token);
+            Check(cardApprovals == 10, "A replaced local child cannot reuse its stale approval.");
+
+            bool LocalReady(string query) => page.TestPaymentProviderReady(provider + "/wrapper?local", provider + "/payment?" + query);
 
             // Verify address isolation on a fresh form with no values from the card test.
             window.Navigate(origin + "/checkout-address");
@@ -363,14 +473,14 @@ internal static partial class SmokeTest
                 offer.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Poll(() => !page.TestPaymentFillPending ? page : null, token, "The card proof and field checks completed.");
             }
-            async Task ClickPaymentFrame(string? expectedClick = null)
+            async Task ClickPaymentFrame(string? expectedClick = null, double offsetX = 40, double offsetY = 53)
             {
                 await Idle(window, token);
                 Check(window.IsActive && !page.TestPaymentFillPending, "The checkout is active before the frame click.");
                 using var rect = JsonDocument.Parse((await page.Execute(
                     "document.getElementById('payment-frame').getBoundingClientRect().toJSON()"))!);
-                var x = rect.RootElement.GetProperty("left").GetDouble() + 40;
-                var y = rect.RootElement.GetProperty("top").GetDouble() + 53;
+                var x = rect.RootElement.GetProperty("left").GetDouble() + offsetX;
+                var y = rect.RootElement.GetProperty("top").GetDouble() + offsetY;
                 await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
                     JsonSerializer.Serialize(new { type = "mouseMoved", x, y })).WaitAsync(token);
                 foreach (var (type, buttons) in new[] { ("mousePressed", 1), ("mouseReleased", 0) })

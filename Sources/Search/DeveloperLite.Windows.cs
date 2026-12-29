@@ -126,6 +126,7 @@ internal sealed class DeveloperLiteSession : IDisposable
     private LiteEmulation? desktopRendering;
     internal LiteEmulation RenderingState => Toolbar != null ? device : desktopRendering ?? new(MobileTouch: false);
     private Preview? requested, applied;
+    internal string? PreviewUserAgent => requested?.Device.Device?.UserAgent;
     private bool attached, applying, disposed;
     private long auditVersion;
     private const string AuditReady = "Run local checks on the current document.";
@@ -289,7 +290,11 @@ internal sealed class DeveloperLiteSession : IDisposable
                     await Command("Emulation.setEmitTouchEventsForMouse", new { enabled, configuration = "mobile" });
                 }
                 if (before?.Device?.UserAgent != after?.Device?.UserAgent)
-                    await Command("Emulation.setUserAgentOverride", new { userAgent = after?.Device?.UserAgent ?? "" });
+                {
+                    const string method = "Emulation.setUserAgentOverride";
+                    if (await Target.ApplyNetworkUserAgent(core)) unavailableOptions.Remove(method);
+                    else unavailableOptions.Add(method);
+                }
 
                 if (before?.ColorScheme != after?.ColorScheme || before?.ReducedMotion != after?.ReducedMotion)
                 {

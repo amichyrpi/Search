@@ -839,6 +839,7 @@ internal sealed partial class InspectorView : Border
 
     internal void UpdateLiteAvailability()
     {
+        RefreshExtensionPanels();
         var supported = Target.SupportsDeveloperLite;
         var liteTabsAvailable = lighthouseTab.Visibility != Visibility.Collapsed;
         deviceToggle.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;

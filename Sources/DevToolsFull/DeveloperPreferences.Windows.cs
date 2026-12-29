@@ -239,6 +239,7 @@ internal sealed partial class InspectorView
         ApplySourceScrollPastEnd(prefs.InspectorSourceScrollPastEnd);
         foldPreview.IsChecked = prefs.InspectorFoldQuickSource;
         ApplyNetworkTypeColors(prefs.InspectorNetworkTypeColors);
+        ApplyNetworkPreferences(prefs);
         ApplyConsoleOptions(prefs.InspectorConsoleNetworkMessages, prefs.InspectorConsoleCorsErrors,
             prefs.InspectorConsoleLogRequests, prefs.InspectorConsoleTimestamps, prefs.InspectorConsoleGroupSimilar);
         ApplyConsoleEvaluation(prefs.InspectorConsoleEagerEvaluation, prefs.InspectorConsoleHistoryAutocomplete,

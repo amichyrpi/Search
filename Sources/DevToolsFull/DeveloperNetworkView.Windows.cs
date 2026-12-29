@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Threading;
 
@@ -30,11 +31,19 @@ internal sealed partial class InspectorView
     };
     private DeveloperNetworkFilter networkFilter = new("");
     private DeveloperNetworkColumn networkSort = DeveloperNetworkColumn.Number;
+    private readonly List<DeveloperNetworkColumn> networkFields = [];
     private readonly List<DeveloperNetworkHeaderColumn> networkHeaderColumns = [];
     private DeveloperNetworkHeaderColumn? networkHeaderSort;
     private bool networkAscending = true;
     private bool networkRefreshPending;
     private bool networkUnavailable;
+    private Action<DeveloperNetworkLayout?>? applyNetworkLayout;
+
+    private void ApplyNetworkPreferences(Preferences prefs)
+    {
+        applyNetworkLayout?.Invoke(prefs.InspectorNetworkColumns);
+        ApplyNetworkProfiles(prefs.InspectorThrottleProfiles);
+    }
 
     private void ClearNetwork()
     {
@@ -79,6 +88,7 @@ internal sealed partial class InspectorView
         if (dead) return;
         if (applied) networkCacheDisabled = disable;
         else AddMessage("The cache setting is unavailable.");
+        if (conditionsCache != null) conditionsCache.IsChecked = networkCacheDisabled;
     }
 
     private void ReleaseNetworkCache()
@@ -91,7 +101,7 @@ internal sealed partial class InspectorView
     private void BuildNetworkPane()
     {
         SetEntry(networkQuery, "WebInspectorNetworkFilter", "Filter network requests");
-        networkQuery.ToolTip = "Filter by URL, /regex/, method:GET, status-code:200, or has-response-header:content-type";
+        networkQuery.ToolTip = "Filter by URL, /regex/, method:GET, status-code:200, has-overrides:yes or has-response-header:content-type";
         var actions = new DockPanel { Margin = new Thickness(5, 3, 5, 3) };
         var clearRequests = Design.Button("Clear", "Clear network requests", ClearNetwork);
         networkRecord = Design.Button("●", "Stop recording network log", ToggleNetworkRecording);
@@ -124,6 +134,7 @@ internal sealed partial class InspectorView
         AddColumn("Size", DeveloperNetworkColumn.Size, nameof(NetworkRow.Size), 80);
         AddColumn("Time", DeveloperNetworkColumn.Time, nameof(NetworkRow.Time), 80);
         var waterfallHeader = MakeColumnHeader("Waterfall");
+        waterfallHeader.Tag = DeveloperNetworkColumn.StartTime;
         var waterfallSort = DeveloperNetworkColumn.StartTime;
         waterfallHeader.Click += (_, _) => SortBy(waterfallSort);
         var cell = new FrameworkElementFactory(typeof(NetworkWaterfall));
@@ -132,13 +143,58 @@ internal sealed partial class InspectorView
         {
             Header = waterfallHeader, Width = 180, CellTemplate = new DataTemplate { VisualTree = cell }
         });
-        var standardColumnCount = gridView.Columns.Count;
+        var defaults = gridView.Columns.Select(column => (Column: column, Width: column.Width)).ToArray();
+        var hidden = new HashSet<GridViewColumn>();
+        var widths = new Dictionary<string, double>();
+        DeveloperNetworkLayout? savedLayout = null;
+        (DeveloperNetworkColumn Key, string Title, int Width)[] fields =
+        [
+            (DeveloperNetworkColumn.Path, "Path", 160), (DeveloperNetworkColumn.Url, "URL", 230),
+            (DeveloperNetworkColumn.Protocol, "Protocol", 80), (DeveloperNetworkColumn.Scheme, "Scheme", 72),
+            (DeveloperNetworkColumn.Domain, "Domain", 120), (DeveloperNetworkColumn.RemoteAddress, "Remote address", 132),
+            (DeveloperNetworkColumn.MimeType, "MIME type", 142), (DeveloperNetworkColumn.Initiator, "Initiator", 160),
+            (DeveloperNetworkColumn.Cookies, "Cookies", 74), (DeveloperNetworkColumn.SetCookies, "Set cookies", 90),
+            (DeveloperNetworkColumn.Priority, "Priority", 84), (DeveloperNetworkColumn.ConnectionId, "Connection ID", 110),
+            (DeveloperNetworkColumn.HasOverrides, "Has overrides", 126),
+            (DeveloperNetworkColumn.RenderBlocking, "Render blocking", 152)
+        ];
         var columnMenu = new ContextMenu();
         columnMenu.Opened += (_, _) =>
         {
             columnMenu.Items.Clear();
             AddHeaderMenu("Request headers", isRequest: true);
             AddHeaderMenu("Response headers", isRequest: false);
+            var columns = new MenuItem { Header = "Columns" };
+            foreach (var (column, _) in defaults)
+            {
+                var header = (GridViewColumnHeader)column.Header;
+                if (header.Tag is DeveloperNetworkColumn.Name) continue;
+                var toggle = new MenuItem { Header = header.Content, IsCheckable = true, IsChecked = !hidden.Contains(column) };
+                toggle.Click += (_, _) =>
+                {
+                    if (toggle.IsChecked) hidden.Remove(column);
+                    else
+                    {
+                        hidden.Add(column);
+                        ResetSort(header == waterfallHeader ? waterfallSort : (DeveloperNetworkColumn)header.Tag);
+                    }
+                    RebuildColumns();
+                };
+                columns.Items.Add(toggle);
+            }
+            columns.Items.Add(new Separator());
+            foreach (var (key, title, _) in fields)
+            {
+                var toggle = new MenuItem { Header = title, IsCheckable = true, IsChecked = networkFields.Contains(key) };
+                toggle.Click += (_, _) =>
+                {
+                    if (toggle.IsChecked) networkFields.Add(key);
+                    else { networkFields.Remove(key); ResetSort(key); }
+                    RebuildColumns();
+                };
+                columns.Items.Add(toggle);
+            }
+            columnMenu.Items.Add(columns);
             var waterfall = new MenuItem { Header = "Waterfall" };
             foreach (var (title, sort) in new[]
             {
@@ -152,16 +208,32 @@ internal sealed partial class InspectorView
                 {
                     waterfallSort = sort;
                     waterfallHeader.ToolTip = "Sort by " + title;
+                    if (hidden.Remove(defaults[^1].Column)) RebuildColumns();
                     SortBy(sort, reset: true);
                 };
                 waterfall.Items.Add(option);
             }
             columnMenu.Items.Add(waterfall);
+            MenuAction(columnMenu, "Reset columns", () =>
+            {
+                hidden.Clear();
+                networkFields.Clear();
+                networkHeaderColumns.Clear();
+                widths.Clear();
+                foreach (var (column, width) in defaults) column.Width = width;
+                waterfallSort = DeveloperNetworkColumn.StartTime;
+                waterfallHeader.ToolTip = null;
+                networkHeaderSort = null;
+                networkSort = DeveloperNetworkColumn.Number;
+                networkAscending = true;
+                RebuildColumns();
+            });
             columnMenu.Items.Add(new Separator());
             AddToggle("Color-code resource types", networkOverview.ColorByType, ChangeNetworkTypeColors);
             AddToggle("Group by frame", groupByFrame, value =>
             {
                 groupByFrame = value;
+                SaveLayout();
                 RefreshNetworkFrames();
             });
             var reset = new MenuItem { Header = "Show whole recording" };
@@ -202,6 +274,60 @@ internal sealed partial class InspectorView
         sections.Children.Add(responsePane);
         networkPane.Children.Add(sections);
         ShowNetworkDetails();
+        networkList.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, args) =>
+        {
+            if (args.OriginalSource is not Thumb { TemplatedParent: GridViewColumnHeader } || args.Canceled) return;
+            foreach (var column in gridView.Columns)
+            {
+                if (double.IsFinite(column.Width)) widths[WidthKey(column)] = column.Width;
+                else widths.Remove(WidthKey(column));
+            }
+            SaveLayout();
+        }), handledEventsToo: true);
+        applyNetworkLayout = layout =>
+        {
+            if (ReferenceEquals(savedLayout, layout)) return;
+            savedLayout = layout;
+            hidden.Clear();
+            widths.Clear();
+            foreach (var (column, width) in defaults)
+            {
+                var key = (DeveloperNetworkColumn)((GridViewColumnHeader)column.Header).Tag;
+                if (key != DeveloperNetworkColumn.Name && layout?.Hidden?.Contains(key) == true) hidden.Add(column);
+                column.Width = width;
+            }
+            networkFields.Clear();
+            networkFields.AddRange(fields.Select(field => field.Key).Where(key => layout?.Fields?.Contains(key) == true));
+            networkHeaderColumns.Clear();
+            if (layout != null) networkHeaderColumns.AddRange(layout.HeaderColumns());
+            if (layout?.Widths != null)
+                foreach (var (key, width) in layout.Widths)
+                    if (double.IsFinite(width)) widths[key] = Math.Clamp(width, 16, 4096);
+            if (networkHeaderSort != null && !networkHeaderColumns.Contains(networkHeaderSort)) networkHeaderSort = null;
+            if (networkSort >= DeveloperNetworkColumn.Path && !networkFields.Contains(networkSort)) ResetSort(networkSort);
+            foreach (var column in hidden)
+                ResetSort(column.Header == waterfallHeader ? waterfallSort : (DeveloperNetworkColumn)((GridViewColumnHeader)column.Header).Tag);
+            groupByFrame = layout?.GroupByFrame == true;
+            RebuildColumns(remember: false);
+        };
+        applyNetworkLayout(inspectorOwner.Prefs.InspectorNetworkColumns);
+
+        static string WidthKey(GridViewColumn column) => ((GridViewColumnHeader)column.Header).Tag switch
+        {
+            DeveloperNetworkHeaderColumn header => (header.IsRequest ? "request:" : "response:") + header.Name,
+            DeveloperNetworkColumn key => key.ToString(),
+            _ => throw new InvalidOperationException()
+        };
+
+        void SaveLayout()
+        {
+            Target.RememberInspectorPresentation(prefs =>
+            {
+                savedLayout = prefs.InspectorNetworkColumns = new(
+                    hidden.Select(column => (DeveloperNetworkColumn)((GridViewColumnHeader)column.Header).Tag).ToArray(),
+                    [.. networkFields], [.. networkHeaderColumns], new(widths), groupByFrame);
+            });
+        }
 
         NetworkRow? NetworkRowAt(MouseEventArgs e) => e.OriginalSource is DependencyObject source &&
             ItemsControl.ContainerFromElement(networkList, source) is ListViewItem { Content: NetworkRow row } ? row : null;
@@ -230,6 +356,9 @@ internal sealed partial class InspectorView
         void AddColumn(string label, DeveloperNetworkColumn sort, string binding, double width)
         {
             var header = MakeColumnHeader(label);
+            header.Tag = sort;
+            if (sort == DeveloperNetworkColumn.RenderBlocking)
+                header.ToolTip = "Estimate based on the request type and whether the HTML parser initiated it.";
             header.Click += (_, _) => SortBy(sort);
             gridView.Columns.Add(new GridViewColumn
             {
@@ -258,8 +387,7 @@ internal sealed partial class InspectorView
                         networkHeaderColumns.Remove(column);
                         if (networkHeaderSort == column) networkHeaderSort = null;
                     }
-                    RebuildHeaderColumns();
-                    RenderNetwork();
+                    RebuildColumns();
                 };
                 item.Items.Add(choice);
             }
@@ -267,12 +395,27 @@ internal sealed partial class InspectorView
             columnMenu.Items.Add(item);
         }
 
-        void RebuildHeaderColumns()
+        void ResetSort(DeveloperNetworkColumn key)
         {
-            while (gridView.Columns.Count > standardColumnCount) gridView.Columns.RemoveAt(gridView.Columns.Count - 1);
+            if (networkHeaderSort != null || networkSort != key) return;
+            networkSort = DeveloperNetworkColumn.Number;
+            networkAscending = true;
+        }
+
+        void RebuildColumns(bool remember = true)
+        {
+            gridView.Columns.Clear();
+            foreach (var (column, _) in defaults)
+                if (!hidden.Contains(column)) gridView.Columns.Add(column);
+            foreach (var (key, title, width) in fields)
+            {
+                var index = networkFields.IndexOf(key);
+                if (index >= 0) AddColumn(title, key, $"{nameof(NetworkRow.Fields)}[{index}]", width);
+            }
             foreach (var (column, index) in networkHeaderColumns.Select((column, index) => (column, index)))
             {
                 var header = MakeColumnHeader(column.Name);
+                header.Tag = column;
                 header.ToolTip = column.IsRequest ? "Request header" : "Response header";
                 header.Click += (_, _) =>
                 {
@@ -285,6 +428,10 @@ internal sealed partial class InspectorView
                     Header = header, Width = 120, DisplayMemberBinding = new Binding($"{nameof(NetworkRow.Headers)}[{index}]")
                 });
             }
+            foreach (var column in gridView.Columns)
+                if (widths.TryGetValue(WidthKey(column), out var width)) column.Width = width;
+            if (remember) SaveLayout();
+            RenderNetwork();
         }
     }
 
@@ -307,21 +454,30 @@ internal sealed partial class InspectorView
         });
     }
 
+    // The Copy all actions use the same order and filters as the list,
+    // including the requests within collapsed frame groups.
+    private IEnumerable<DeveloperNetworkRequest> ListedRequests(IEnumerable<DeveloperNetworkRequest> all)
+    {
+        var filtered = networkFilter.Apply(all);
+        if (networkOverview.Selection is { } range) filtered = filtered.Where(range.Overlaps);
+        return networkHeaderSort?.Sort(filtered, networkAscending) ??
+            DeveloperNetworkColumns.Sort(filtered, networkSort, networkAscending);
+    }
+
     private void RenderNetwork()
     {
+        if (groupByFrame && networkFrameRevision == 0 && inspectedCore != null) RefreshNetworkFrames();
         ScheduleNetworkFrames();
         var selected = networkList.SelectedItem as NetworkRow;
         var all = NetworkRequests.ToArray();
         networkOverview.Update(all, [domMark ?? double.NaN, loadMark ?? double.NaN]);
-        var filtered = networkFilter.Apply(all);
-        if (networkOverview.Selection is { } range) filtered = filtered.Where(range.Overlaps);
         var scale = networkOverview.Selection ?? networkOverview.Scale;
-        var sorted = networkHeaderSort?.Sort(filtered, networkAscending) ??
-            DeveloperNetworkColumns.Sort(filtered, networkSort, networkAscending);
+        var sorted = ListedRequests(all);
         var entries = groupByFrame ? DeveloperNetworkFrameGroups.Entries(sorted.ToArray(), networkFrames,
             DeveloperNetworkFrameGroups.Main(networkFrames, all), expandedFrames) : sorted.Select(r => new NetworkEntry(r));
         var rows = entries.Select(entry => new NetworkRow(entry)
         {
+            Fields = networkFields.Select(key => entry.Group == null ? DeveloperNetworkColumns.Value(entry.Request, key) : "").ToArray(),
             Headers = networkHeaderColumns.Select(column => entry.Group == null ? column.Value(entry.Request) : "").ToArray(),
             Bar = entry.Group == null ? new(entry.Request, scale, networkOverview.ColorByType, entry.Request.Received,
                 entry.Request.Ended, DeveloperNetworkTiming.ResourceColor(entry.Request)) : null
@@ -365,8 +521,8 @@ internal sealed partial class InspectorView
 
     private async void RefreshNetworkFrames()
     {
-        var revision = ++networkFrameRevision;
         if (!groupByFrame || inspectedCore is not { } core) return;
+        var revision = ++networkFrameRevision;
         try
         {
             var tree = await InspectorProtocol.Call(core, "Page.getFrameTree");
@@ -439,6 +595,7 @@ internal sealed partial class InspectorView
         public string Method => Group == null ? Request.Method : "";
         public string Type { get; } = entry.Group == null ? entry.Request.Type.ToLowerInvariant() : "";
         public string[] Headers { get; init; } = [];
+        public string[] Fields { get; init; } = [];
         public NetworkWaterfall.Bar? Bar { get; init; }
         public Brush? Tint { get; private set; }
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -452,6 +609,6 @@ internal sealed partial class InspectorView
 
         internal bool SameDisplay(NetworkRow other) => Request == other.Request && Status == other.Status &&
             Group == other.Group && Bar == other.Bar && Size == other.Size && Time == other.Time &&
-            Type == other.Type && Headers.SequenceEqual(other.Headers);
+            Type == other.Type && Headers.SequenceEqual(other.Headers) && Fields.SequenceEqual(other.Fields);
     }
 }

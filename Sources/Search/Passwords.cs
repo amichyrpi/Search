@@ -89,8 +89,15 @@ internal sealed partial class TabPage
             var context = root.GetProperty("executionContextId").GetInt32();
             if (args.SessionId.Length != 0)
             {
-                if (paymentSessions.TryGetValue(args.SessionId, out var provider) && provider.ContextId == context)
-                    RemovePaymentSession(core, provider);
+                if (paymentSessions.TryGetValue(args.SessionId, out var provider) &&
+                    provider.Contexts.TryGetValue(context, out var descriptor) &&
+                    (!root.TryGetProperty("executionContextUniqueId", out var destroyed) || destroyed.GetString() == descriptor.Unique))
+                {
+                    provider.Contexts.Remove(context);
+                    if (provider.WorldFor(context) is not { } world) return;
+                    if (world.Owner.Frame == provider.Frame) RemovePaymentSession(core, provider);
+                    else provider.Forget(world);
+                }
                 return;
             }
             if (passwordFillContexts.TryGetValue(context, out var saved) &&
@@ -104,8 +111,11 @@ internal sealed partial class TabPage
         {
             if (args.SessionId.Length != 0)
             {
-                if (paymentSessions.TryGetValue(args.SessionId, out var provider) && provider.Context != null)
-                    RemovePaymentSession(core, provider);
+                if (paymentSessions.TryGetValue(args.SessionId, out var provider))
+                {
+                    provider.Contexts.Clear();
+                    if (provider.Worlds.Values.Any(world => world.Context != null)) RemovePaymentSession(core, provider);
+                }
                 return;
             }
             passwordFillContexts.Clear();

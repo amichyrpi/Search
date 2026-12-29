@@ -19,7 +19,7 @@ internal sealed partial class InspectorView
     private readonly Button drawerConsoleButton = Design.Button("Console", "Drawer console", () => { });
     private readonly Button drawerSearchButton = Design.Button("Search", "Drawer search", () => { });
     private readonly TextBlock consoleInMain = Design.Text("The Console is shown in the main panel.", "Muted");
-    private enum DrawerTab { Console, Search, Rendering, Sensors, Conditions, Blocking }
+    private enum DrawerTab { Console, Search, Rendering, Sensors, Conditions, Blocking, Extensions }
     private DrawerTab drawerTab;
     private readonly Dictionary<DrawerTab, Button> drawerTabs = [];
     private readonly Dictionary<DrawerTab, FrameworkElement> drawerPanels = [];
@@ -77,6 +77,7 @@ internal sealed partial class InspectorView
             AddDrawerTab(DrawerTab.Sensors, Design.Button("Sensors", "Emulate location and orientation", () => { }));
             AddDrawerTab(DrawerTab.Conditions, Design.Button("Network conditions", "Network conditions", () => { }));
             AddDrawerTab(DrawerTab.Blocking, Design.Button("Request blocking", "Request blocking", () => { }));
+            AddDrawerTab(DrawerTab.Extensions, Design.Button("Extensions", "Extension panels", () => { }));
         }
         strip.Children.Add(new ScrollViewer
         {
@@ -127,11 +128,13 @@ internal sealed partial class InspectorView
                     DrawerTab.Sensors => BuildSensorsDrawer(),
                     DrawerTab.Conditions => BuildConditionsDrawer(),
                     DrawerTab.Blocking => BuildBlockingDrawer(),
+                    DrawerTab.Extensions => BuildExtensionDrawer(),
                     _ => throw new ArgumentOutOfRangeException(nameof(tab))
                 };
-                var scroll = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-                drawerPanels.Add(key, scroll);
-                drawerContents.Children.Add(scroll);
+                FrameworkElement container = key == DrawerTab.Extensions ? content :
+                    new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                drawerPanels.Add(key, container);
+                drawerContents.Children.Add(container);
             }
         }
         if (tab != null) drawerTab = tab.Value;
@@ -377,6 +380,7 @@ internal sealed partial class InspectorView
         {
             yield return Row("Show Network conditions", "Drawer", () => ShowDrawer(DrawerTab.Conditions));
             yield return Row("Show Request blocking", "Drawer", () => ShowDrawer(DrawerTab.Blocking));
+            if (HasExtensionTools) yield return Row("Show Extension panels", "Drawer", () => ShowDrawer(DrawerTab.Extensions));
             yield return Row("Go offline", "Network", () => _ = SetNetworkPreset("offline"));
             yield return Row("Go online", "Network", () => _ = SetNetworkPreset("unrestricted"));
             yield return Row("Enable fast 4G throttling", "Network", () => _ = SetNetworkPreset("fast4G"));

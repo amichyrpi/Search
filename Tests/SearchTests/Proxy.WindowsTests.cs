@@ -13,6 +13,17 @@ internal static partial class SmokeTest
         WebProxy? proxy = null;
         var off = ProxyWindows.ConfigureAtStartup(new(), existing, "--proxy-auto-detect", value => proxy = value);
         Check(off == existing && proxy == null, "Proxy Off keeps startup arguments and the runtime's default transport.");
+        const string inline = "--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,";
+        var script = inline + Convert.ToBase64String("function FindProxyForURL(url,host){return 'DIRECT';}"u8);
+        Check(ProxyWindows.ConfigureAtStartup(new(), existing, script, value => proxy = value) == existing && proxy == null,
+            "A bounded inline PAC override leaves the system transport intact.");
+        foreach (var invalid in new[]
+        {
+            "--proxy-pac-url=https://pac.invalid/launch", "/PROXY-PAC-URL=file:///W:/local.pac",
+            "--proxy-\"pac-url\"=\"http://127.0.0.1/pac\"", "--edge-webview-switches=\"--proxy-pac-url=https://pac.invalid\"",
+            "--proxy-pac-url", inline + "!!", script + " --proxy-pac-url=https://pac.invalid/second"
+        }) RequiresRefusal(new(), invalid);
+        RequiresRefusal(new(), null, "--proxy-pac-url=https://pac.invalid/launch");
 
         var http = new ProxySettingsValue(ProxyMode.Http, "127.0.0.1", "80");
         var httpArgs = ProxyWindows.ConfigureAtStartup(http, existing, "--disable-background-networking", value => proxy = value);
@@ -65,11 +76,11 @@ internal static partial class SmokeTest
         await CheckHttpConnect(deadline.Token);
         await ExerciseProxyProfiles(token);
 
-        void RequiresRefusal(ProxySettingsValue? settings, string? flags)
+        void RequiresRefusal(ProxySettingsValue? settings, string? flags, string supplied = existing)
         {
             var installed = false;
             var refused = false;
-            try { ProxyWindows.ConfigureAtStartup(settings, existing, flags, _ => installed = true); }
+            try { ProxyWindows.ConfigureAtStartup(settings, supplied, flags, _ => installed = true); }
             catch (InvalidOperationException) { refused = true; }
             Check(refused && !installed, "An invalid setting or conflicting launch flag leaves both transports untouched.");
         }

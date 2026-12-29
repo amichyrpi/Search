@@ -2,6 +2,7 @@ using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls.Primitives;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -54,6 +55,10 @@ internal static partial class SmokeTest
 
                 var matching = await Load(allowed);
                 Check(await matching.Execute(marker) == "\"loaded\"", "WebView2 runs the declared content script on a matching page.");
+                Check(await window.HasExtensionHostAccess(id, new Uri(origin + allowed)).WaitAsync(testToken) &&
+                    !await window.HasExtensionHostAccess(id, new Uri("http://localhost/")).WaitAsync(testToken),
+                    "The native permission query distinguishes a required loopback host from a declared optional site.");
+                await ExerciseOptionalHost(profile, library);
                 Check(await (await Load(excluded)).Execute(marker) == "null", "WebView2 enforces the content script's exclusion.");
                 Check(await (await Load(outside)).Execute(marker) == "null", "WebView2 leaves unrelated pages untouched by the content script.");
 
@@ -211,6 +216,108 @@ internal static partial class SmokeTest
             T? element;
             while ((element = Find<T>(automationId)) is null) await Task.Delay(30, testToken);
             return element;
+        }
+
+        async Task ExerciseOptionalHost(CoreWebView2Profile profile, ExtensionCatalog library)
+        {
+            // Only a disposable unpacked extension, with two versions of its own
+            // fixture manifest. The second version downgrades its loopback
+            // permission to optional. No permission request or gesture is sent.
+            var sample = Directory.CreateDirectory(Path.Combine(app.DataPath, "optional-site-" + Guid.NewGuid().ToString("N"))).FullName;
+            var pattern = "http://" + host + "/*";
+            void Version(bool optional) => File.WriteAllText(Path.Combine(sample, "manifest.json"),
+                JsonSerializer.Serialize(new
+                {
+                    manifest_version = 3, name = "Optional site access fixture", version = optional ? "2" : "1",
+                    permissions = new[] { "scripting", "tabs" },
+                    action = new { default_popup = "test.html" },
+                    host_permissions = optional ? new[] { "http://localhost/*" } : new[] { "http://localhost/*", pattern },
+                    optional_host_permissions = optional ? new[] { pattern } : Array.Empty<string>()
+                }));
+            File.WriteAllText(Path.Combine(sample, "test.html"), "<!doctype html><title>Optional site fixture</title>");
+            Version(false);
+            var sampleExtension = await profile.AddBrowserExtensionAsync(sample).WaitAsync(testToken);
+            var sampleId = sampleExtension.Id;
+            try
+            {
+                app.RegisterExtension(library, sampleExtension, sample);
+                Check(await window.HasExtensionHostAccess(sampleId, new Uri(origin)).WaitAsync(testToken),
+                    "The disposable extension starts with access to the required loopback origin.");
+                Version(true);
+                sampleExtension = await profile.AddBrowserExtensionAsync(sample).WaitAsync(testToken);
+                app.RegisterExtension(library, sampleExtension, sample);
+                Check(sampleExtension.Id == sampleId && await window.HasExtensionHostAccess(sampleId, new Uri(origin)).WaitAsync(testToken),
+                    "The upgraded fixture retains a previously allowed host as an optional grant.");
+                await Probe("/extension-site-probe-before", true);
+                var inspected = window.Active!;
+                window.ShowSettingsCategory("Extensions");
+                var row = await WaitElement<Border>("ExtensionRow-" + sampleId);
+                (await WaitElement<Button>("ExtensionMore-" + sampleId)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                row.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, ExtensionSiteAccessView.Title))
+                    .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                var settingsAction = await WaitElement<Button>("RemoveOptionalSite-" + sampleId + "-" + pattern);
+                Check(Find<Button>("RemoveOptionalSite-" + sampleId + "-http://localhost/*") == null,
+                    "Settings exposes the optional grant and protects the required host.");
+                window.Select(inspected);
+                await Idle(window, testToken);
+                window.ShowExtensionSiteAccess(sampleId);
+                var button = await WaitElement<Button>("RemoveOptionalSite-" + sampleId + "-" + pattern);
+                var grants = await WaitElement<StackPanel>("OptionalSiteGrants-" + sampleId);
+                Check(button != settingsAction && Contains(grants, pattern) && Contains(grants, "without another prompt"),
+                    "The current-page action names the exact grant and explains the limits of removal.");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Poll(() => !button.IsVisible ? grants : null, testToken, "The native permission operation completed.");
+                Check(Contains(grants, "Removed optional access") &&
+                    !await window.HasExtensionHostAccess(sampleId, new Uri(origin)).WaitAsync(testToken) &&
+                    await window.HasExtensionHostAccess(sampleId, new Uri("http://localhost/")).WaitAsync(testToken),
+                    "Revocation removes just the optional host and leaves the other required host intact.");
+                (await WaitElement<Button>("OptionalSiteOptions-" + sampleId)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Poll(() => window.OpenExtensionPopup?.Control.CoreWebView2 is { } view &&
+                    view.Source == "chrome-extension://" + sampleId + "/test.html" ? view : null,
+                    testToken, "The restoration link opens the extension's own popup.");
+                Check(!await window.HasExtensionHostAccess(sampleId, new Uri(origin)).WaitAsync(testToken),
+                    "Opening the extension's popup does not restore access by itself.");
+                window.RunShortcut(Key.Escape, ModifierKeys.None);
+                await Probe("/extension-site-probe-after", false);
+            }
+            finally
+            {
+                await sampleExtension.RemoveAsync();
+                library.ForgetExtension(sampleId);
+                app.ExtensionsChanged(library);
+            }
+
+            async Task Probe(string path, bool permitted)
+            {
+                var target = await Load(path);
+                var inspected = await window.PermittedExtensionTabId(sampleId, new Uri(origin + path), target.Core!).WaitAsync(testToken);
+                Check(permitted ? inspected >= 0 : inspected == null,
+                    "Only a live host grant can expose the native inspected tab ID on " + path + ".");
+                await window.ShowExtension(sampleId, side: false).WaitAsync(testToken);
+                var popup = await Poll(() => window.OpenExtensionPopup?.Control.CoreWebView2, testToken,
+                    "The disposable extension opens its own popup.");
+                await Poll(() => popup.Source == "chrome-extension://" + sampleId + "/test.html" ? popup : null,
+                    testToken, "The extension popup navigated to the expected document.");
+                var expression = $$"""
+                    (async () => {
+                      const tab = (await chrome.tabs.query({})).find(t => t.url === {{JsonSerializer.Serialize(origin + path)}});
+                      if (!tab) return "missing";
+                      try {
+                        await chrome.scripting.executeScript({target:{tabId:tab.id},
+                          func:() => document.documentElement.dataset.optionalSiteProbe = "injected"});
+                        return "allowed";
+                      } catch { return "refused"; }
+                    })()
+                    """;
+                using var reply = JsonDocument.Parse(await popup.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                    JsonSerializer.Serialize(new { expression, awaitPromise = true, userGesture = false, returnByValue = true }))
+                    .WaitAsync(testToken));
+                var outcome = reply.RootElement.GetProperty("result").GetProperty("value").GetString();
+                var marked = await target.Execute("document.documentElement.dataset.optionalSiteProbe === 'injected'");
+                Check(outcome == (permitted ? "allowed" : "refused") && marked == (permitted ? "true" : "false"),
+                    "A fresh page reflects native scripting permission " + path + " (" + outcome + ", " + marked + ").");
+                window.RunShortcut(Key.Escape, ModifierKeys.None);
+            }
         }
 
         T? Find<T>(string automationId) where T : FrameworkElement => VisualChildren(window).OfType<T>()

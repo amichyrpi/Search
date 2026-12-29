@@ -65,5 +65,29 @@ internal static partial class SmokeTest
         }
         finally { await Select("unrestricted"); }
         Check(await Probe() is (true, true, < 1800), "No throttling must remove the 3G delay.");
+
+        T Field<T>(string key) where T : FrameworkElement => VisualChildren(dock).OfType<T>().Single(box =>
+            AutomationProperties.GetAutomationId(box) == "WebInspectorProfile" + key);
+        var profiles = VisualChildren(dock).OfType<Expander>().Single(box =>
+            AutomationProperties.GetAutomationId(box) == "WebInspectorCustomProfiles");
+        profiles.IsExpanded = true;
+        profiles.UpdateLayout();
+        var count = picker.Items.Count;
+        Field<TextBox>("Name").Text = "Loopback test";
+        Field<TextBox>("Latency").Text = "5001";
+        Field<Button>("Add").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(picker.Items.Count == count, "Reject custom latency above the allowed range.");
+        Field<TextBox>("Download").Text = "400";
+        Field<TextBox>("Upload").Text = "800";
+        Field<TextBox>("Latency").Text = "350";
+        Field<Button>("Add").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (var n = 0; n < 200 && !picker.IsEnabled; n++) await Task.Delay(25, token);
+        Check(picker.SelectedItem is InspectorNetworkPreset { Label: "Loopback test", DownKbps: 400, UpKbps: 800 } &&
+            await Probe() is (true, true, >= 300), "A custom profile applies real network latency.");
+        Field<Button>("Remove").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (var n = 0; n < 200 && !picker.IsEnabled; n++) await Task.Delay(25, token);
+        Check(picker.Items.Count == count && picker.SelectedValue as string == "unrestricted",
+            "Removing an active profile restores the unthrottled connection.");
+        profiles.IsExpanded = false;
     }
 }

@@ -8,6 +8,37 @@ namespace Search.Tests;
 public sealed class ProxyTests
 {
     [Theory]
+    [InlineData("https://pac.invalid/rules.pac")]
+    [InlineData("http://127.0.0.1/proxy.pac")]
+    [InlineData("file:///W:/proxy.pac")]
+    [InlineData("data:,")]
+    [InlineData("data:,%20%0D%0A")]
+    [InlineData("data:,hello%00world")]
+    [InlineData("data:,hello%FF")]
+    [InlineData("data:,%1")]
+    [InlineData("data:,%XY")]
+    [InlineData("data:,code#fragment")]
+    [InlineData("data:;base64,%%%")]
+    [InlineData("data:;base64,/w==")]
+    public void ExplicitPacOverridesRequireLocalUtf8(string address) =>
+        Assert.False(ProxyPacSource.IsLocalScript(address));
+
+    [Fact]
+    public void ExplicitPacBoundsEncodedAndDecodedBytes()
+    {
+        const int limit = ProxyPacSource.MaximumBytes;
+        const string prefix = "data:application/x-ns-proxy-autoconfig;base64,";
+        var source = new string('a', limit);
+        Assert.True(ProxyPacSource.IsLocalScript("DATA:," + source));
+        Assert.False(ProxyPacSource.IsLocalScript("data:," + source + "b"));
+        Assert.False(ProxyPacSource.IsLocalScript("data:," + new string('é', limit / 2 + 1)));
+        Assert.True(ProxyPacSource.IsLocalScript("data:," + source[..^2] + "%C3%A9"));
+        Assert.True(ProxyPacSource.IsLocalScript(prefix + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(source))));
+        Assert.False(ProxyPacSource.IsLocalScript(prefix + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(source + "b"))));
+        Assert.False(ProxyPacSource.IsLocalScript("data:," + string.Concat(Enumerable.Repeat("%41", 700_000))));
+    }
+
+    [Theory]
     [InlineData("localhost:8080")]
     [InlineData("[::1]:1080")]
     [InlineData("::1:bad:")]

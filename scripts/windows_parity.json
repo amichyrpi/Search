@@ -570,7 +570,7 @@
     ],
     "Sources/Search/ExtensionsUI.swift": [
       "Partial",
-      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Live extension pages update popup routes, titles, badge text and enabled state. Per-tab overrides, closed-background changes and click-only actions remain. UnpackedExtension.WindowsTests.cs checks Reload for directly loaded folders with expanded access review and preserved data."
+      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check manifest icon selection, window-local anchors, header and footer placement, alternate clicks, popup sizing, Escape, cleanup resizing and private-tab hiding and restoration. Live extension pages update popup routes, titles, badge text and enabled state. ExtensionWorkerLink.WindowsTests.cs verifies action routes on the first press and badge, popup, panel and pixel updates from running classic and module workers after popup closure. Icon observation starts on first contact. Native onClicked dispatch remains unavailable. UnpackedExtension.WindowsTests.cs checks Reload for directly loaded folders with expanded access review and preserved data."
     ],
     "Sources/Search/Import.swift": [
       "Partial",
@@ -614,11 +614,11 @@
     ],
     "Sources/Search/HTTPAuthentication.swift": [
       "Partial",
-      "AuthenticationTests.cs and Authentication.WindowsTests.cs check exact challenge scope, separate form entries, save, update and forget, a WebView2 loopback Basic challenge and a synthetic certificate chooser. Live mutual TLS, Windows Hello prefill, Digest and NTLM remain unverified."
+      "AuthenticationTests.cs and Authentication.WindowsTests.cs check exact challenge scope, separate form entries, save, update and forget, a WebView2 loopback Basic challenge and a synthetic certificate chooser. Authentication.WindowsTests.cs also verifies the SHA-256 Digest response to a loopback challenge with synthetic credentials. Live mutual TLS, Windows Hello prefill and NTLM remain unverified."
     ],
     "Sources/Search/ClientCertificates.swift": [
       "Partial",
-      "AuthenticationTests.cs and Authentication.WindowsTests.cs check exact challenge scope, separate form entries, save, update and forget, a WebView2 loopback Basic challenge and a synthetic certificate chooser. Live mutual TLS, Windows Hello prefill, Digest and NTLM remain unverified."
+      "AuthenticationTests.cs and Authentication.WindowsTests.cs check exact challenge scope, separate form entries, save, update and forget, a WebView2 loopback Basic challenge and a synthetic certificate chooser. Authentication.WindowsTests.cs also verifies the SHA-256 Digest response to a loopback challenge with synthetic credentials. Live mutual TLS, Windows Hello prefill and NTLM remain unverified."
     ],
     "Sources/Search/Screenshots.swift": [
       "Verified",
@@ -1182,7 +1182,7 @@
     ],
     "Sources/Search/ExtensionPopup.swift": [
       "Partial",
-      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check route, title, enabled state, badge, path and pixel icons per tab, placement on both bars, Escape, resize, private isolation and side panel restoration. A click-only action shows a limitation message. Closed worker updates and onClicked dispatch remain."
+      "ExtensionControlsTests.cs and ExtensionPopupSizingTests.cs check route, title, enabled state, badge, path and pixel icons per tab, placement on both bars, Escape, resize, private isolation and side panel restoration. A click-only action shows a limitation message. ExtensionWorkerLink.WindowsTests.cs verifies action routes on the first press and badge, popup, panel and pixel updates from running classic and module workers after popup closure. Icon observation starts on first contact. Native onClicked dispatch remains unavailable."
     ],
     "Sources/Search/SidePanel.swift": [
       "Partial",
@@ -1946,7 +1946,7 @@
     ],
     "Sources/Search/ExtensionSiteAccess.swift": [
       "Partial",
-      "ExtensionSiteAccess.cs shows requested hosts, script exclusions and compatible APIs. WebView2 extension enablement is profile-wide. Per-site enforcement remains."
+      "ExtensionSiteAccess.cs shows requested hosts, script exclusions and compatible APIs. ExtensionSiteAccess.WindowsTests.cs checks removal of an individual optional grant in a disposable WebView2 profile. A fresh page rejects script injection and inspected-tab lookup after removal, while another required host remains accessible. Required hosts, overlapping patterns and on-click grants remain under WebView2 control."
     ],
     "Tests/SearchTests/TwinsTests.swift": [
       "Partial",
@@ -1958,15 +1958,15 @@
     ],
     "Tests/SearchTests/ExtensionSiteAccessTests.swift": [
       "Partial",
-      "Windows tests cover manifest hosts, wildcard patterns, script exclusions and native extension enablement on local pages. Site-specific grants remain."
+      "Windows tests cover manifest hosts, wildcard patterns, script exclusions and native extension enablement on local pages. ExtensionSiteAccess.WindowsTests.cs checks removal of an individual optional grant in a disposable WebView2 profile. A fresh page rejects script injection and inspected-tab lookup after removal, while another required host remains accessible. Required hosts, overlapping patterns and on-click grants remain under WebView2 control."
     ],
     "Tests/SearchTests/ExtensionSiteGrantTests.swift": [
       "Partial",
-      "Windows tests cover manifest hosts, wildcard patterns, script exclusions and native extension enablement on local pages. Site-specific grants remain."
+      "Windows tests cover manifest hosts, wildcard patterns, script exclusions and native extension enablement on local pages. ExtensionSiteAccess.WindowsTests.cs checks removal of an individual optional grant in a disposable WebView2 profile. A fresh page rejects script injection and inspected-tab lookup after removal, while another required host remains accessible. Required hosts, overlapping patterns and on-click grants remain under WebView2 control."
     ],
     "Tests/SearchTests/ExtensionSitePatternsTests.swift": [
       "Partial",
-      "Windows tests cover manifest hosts, wildcard patterns, script exclusions and native extension enablement on local pages. Site-specific grants remain."
+      "Windows tests cover manifest hosts, wildcard patterns, script exclusions and native extension enablement on local pages. ExtensionSiteAccess.WindowsTests.cs checks removal of an individual optional grant in a disposable WebView2 profile. A fresh page rejects script injection and inspected-tab lookup after removal, while another required host remains accessible. Required hosts, overlapping patterns and on-click grants remain under WebView2 control."
     ],
     "Sources/DevToolsLite/Plugin.swift": [
       "Partial",
@@ -2038,7 +2038,7 @@
     ],
     "Sources/Search/AgentControl.swift": [
       "Partial",
-      "AgentControl.cs, AgentControlTests.cs and AgentBridge.WindowsTests.cs exercise MCP discovery, bounded client labels, timeouts, request pacing, approval, isolation, redaction and cancellation. Concurrent clients have separate consent and temporary profiles. The complete tool set remains open."
+      "AgentControl.cs, AgentControlTests.cs and AgentBridge.WindowsTests.cs exercise MCP discovery, bounded client labels, timeouts, request pacing, approval, isolation, redaction and cancellation. Concurrent clients have separate consent and temporary profiles. AgentControlTests.cs, AgentBanner.WindowsTests.cs and AgentBridge.WindowsTests.cs exercise request validation, up to 16 individually approved steps, visible text waits, heading reads, pixel scrolling and cancellation. The complete tool set remains open."
     ],
     "Sources/Search/AgentBanner.swift": [
       "Partial",
@@ -2058,7 +2058,7 @@
     ],
     "Tests/SearchTests/AgentControlTests.swift": [
       "Partial",
-      "AgentControl.cs, AgentControlTests.cs and AgentBridge.WindowsTests.cs exercise MCP discovery, bounded client labels, timeouts, request pacing, approval, isolation, redaction and cancellation. Concurrent clients have separate consent and temporary profiles. The complete tool set remains open."
+      "AgentControl.cs, AgentControlTests.cs and AgentBridge.WindowsTests.cs exercise MCP discovery, bounded client labels, timeouts, request pacing, approval, isolation, redaction and cancellation. Concurrent clients have separate consent and temporary profiles. AgentControlTests.cs, AgentBanner.WindowsTests.cs and AgentBridge.WindowsTests.cs exercise request validation, up to 16 individually approved steps, visible text waits, heading reads, pixel scrolling and cancellation. The complete tool set remains open."
     ],
     "Tests/SearchTests/SharedSignInsTests.swift": [
       "Verified",
@@ -2178,7 +2178,7 @@
     ],
     "Sources/DevToolsFull/DeveloperToolsDock.swift": [
       "Partial",
-      "InspectorDockTests.cs and Inspector.WindowsTests.cs check the default bottom dock, stored dimensions, Preferences placement, native floating windows, redocking and panel selection. Extension panels and remaining layout details stay open."
+      "InspectorDockTests.cs and Inspector.WindowsTests.cs check the default bottom dock, stored dimensions, Preferences placement, native floating windows, redocking and panel selection. DeveloperExtensions.WindowsTests.cs verifies docked third-party panels. Some layout details remain."
     ],
     "Sources/Search/DevToolsPackages.swift": [
       "Partial",
@@ -2190,7 +2190,7 @@
     ],
     "Sources/DevToolsFull/DeveloperNetworkColumns.swift": [
       "Partial",
-      "DeveloperNetworkColumns.cs and DevToolsFullTests.cs cover part of the panel. Stable numeric sorting and dynamic request and response header columns."
+      "DeveloperNetworkColumns.cs and DevToolsFullTests.cs check numeric sorting and dynamic request and response header columns. DeveloperNetwork.WindowsTests.cs checks saved widths, metadata visibility, header direction and private sessions."
     ],
     "Sources/DevToolsFull/DeveloperNetworkCookies.swift": [
       "Verified",
@@ -2714,15 +2714,15 @@
     ],
     "Sources/DevToolsFull/DeveloperNetworkJSON.swift": [
       "Partial",
-      "DeveloperNetworkResponse.cs parses JSON, formats preview rows and handles escaped keys. DeveloperNetwork.WindowsTests.cs exercises pagination. The full Swift parser and copy variants remain."
+      "DeveloperNetworkResponse.cs and DeveloperNetwork.WindowsTests.cs cover typed values, escaped and Unicode JSON paths, property and object copies, page boundaries and stale controls after reopening. Parser equivalence on all input remains open."
     ],
     "Sources/DevToolsFull/DeveloperNetworkFormats.swift": [
       "Partial",
-      "DeveloperNetworkFormats.cs, DevToolsFullTests.cs and DeveloperNetwork.WindowsTests.cs verify HAR import, sanitized export without stream contents, optional WebSocket and EventSource messages and live POST copies. Multipart copies remain."
+      "DeveloperNetworkFormats.cs, DevToolsFullTests.cs and DeveloperNetwork.WindowsTests.cs verify HAR import, sanitized export without stream contents, optional WebSocket and EventSource messages and live POST copies. Network copy tests cover filtered URLs, cURL, PowerShell, fetch and HAR commands. Incomplete multipart bodies cannot be replayed."
     ],
     "Sources/DevToolsFull/DeveloperNetworkResponseView.swift": [
       "Partial",
-      "DeveloperNetworkResponse.Windows.cs and DeveloperNetwork.WindowsTests.cs provide response text, search, caret and JSON formatting. Syntax colours and formatting for scripts and styles remain."
+      "DeveloperNetworkResponse.Windows.cs and DeveloperNetwork.WindowsTests.cs provide response text, search, caret and JSON formatting. Live tests cover raw and pretty selection mapping in scripts. Syntax colours and formatting of larger bodies remain open."
     ],
     "Sources/Search/NameFieldKeys.swift": [
       "Partial",
@@ -2798,7 +2798,7 @@
     ],
     "Tests/SearchTests/HTTPAuthenticationTests.swift": [
       "Partial",
-      "AuthenticationTests.cs and Authentication.WindowsTests.cs check exact challenge scope, separate form entries, save, update and forget, a WebView2 loopback Basic challenge and a synthetic certificate chooser. Live mutual TLS, Windows Hello prefill, Digest and NTLM remain unverified."
+      "AuthenticationTests.cs and Authentication.WindowsTests.cs check exact challenge scope, separate form entries, save, update and forget, a WebView2 loopback Basic challenge and a synthetic certificate chooser. Authentication.WindowsTests.cs also verifies the SHA-256 Digest response to a loopback challenge with synthetic credentials. Live mutual TLS, Windows Hello prefill and NTLM remain unverified."
     ],
     "Tests/SearchTests/FormFieldCorpusTests.swift": [
       "Partial",
@@ -2942,15 +2942,15 @@
     ],
     "Sources/DevToolsFull/DeveloperCSSOverview.swift": [
       "Partial",
-      "DeveloperCSSOverview.js and DeveloperCSSOverview.Windows.cs capture on demand for the dock. Inspector.WindowsTests.cs checks selector counts, colors, fonts, static offsets, media, contrast, element reveal and clear. Hover highlighting, wide-gamut contrast and all unused-rule cases remain."
+      "DeveloperCSSOverview.js and DeveloperCSSOverview.Windows.cs capture on demand for the dock. Inspector.WindowsTests.cs checks selector counts, colors, fonts, static offsets, media, contrast, element reveal and clear. Inspector.WindowsTests.cs verifies hover highlighting and cleanup. Wide-gamut contrast and some unused-rule cases remain."
     ],
     "Sources/DevToolsFull/DeveloperCSSOverviewModel.swift": [
       "Partial",
-      "DeveloperCSSOverview.js and DeveloperCSSOverview.Windows.cs capture on demand for the dock. Inspector.WindowsTests.cs checks selector counts, colors, fonts, static offsets, media, contrast, element reveal and clear. Hover highlighting, wide-gamut contrast and all unused-rule cases remain."
+      "DeveloperCSSOverview.js and DeveloperCSSOverview.Windows.cs capture on demand for the dock. Inspector.WindowsTests.cs checks selector counts, colors, fonts, static offsets, media, contrast, element reveal and clear. Inspector.WindowsTests.cs verifies hover highlighting and cleanup. Wide-gamut contrast and some unused-rule cases remain."
     ],
     "Sources/DevToolsFull/DeveloperCSSOverviewView.swift": [
       "Partial",
-      "DeveloperCSSOverview.js and DeveloperCSSOverview.Windows.cs capture on demand for the dock. Inspector.WindowsTests.cs checks selector counts, colors, fonts, static offsets, media, contrast, element reveal and clear. Hover highlighting, wide-gamut contrast and all unused-rule cases remain."
+      "DeveloperCSSOverview.js and DeveloperCSSOverview.Windows.cs capture on demand for the dock. Inspector.WindowsTests.cs checks selector counts, colors, fonts, static offsets, media, contrast, element reveal and clear. Inspector.WindowsTests.cs verifies hover highlighting and cleanup. Wide-gamut contrast and some unused-rule cases remain."
     ],
     "Tests/SearchTests/CrxLengthTests.swift": [
       "Verified",
@@ -3062,15 +3062,15 @@
     ],
     "Sources/DevToolsFull/DeveloperDebugger.swift": [
       "Partial",
-      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs exercise live breakpoints, conditions, step controls, call frames, locals, watches and resume on close. Worker debugging, DOM stops and object expansion remain."
+      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs exercise live breakpoints, conditions, step controls, call frames, locals, watches and resume on close. DOMBreakpoints.WindowsTests.cs checks attribute, subtree and removal stops, XHR/fetch substring matching, exception policy, resume and clearing. Worker debugging and object expansion remain."
     ],
     "Sources/DevToolsFull/DeveloperDebuggerSidebar.swift": [
       "Partial",
-      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs exercise live breakpoints, conditions, step controls, call frames, locals, watches and resume on close. Worker debugging, DOM stops and object expansion remain."
+      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs exercise live breakpoints, conditions, step controls, call frames, locals, watches and resume on close. DOMBreakpoints.WindowsTests.cs checks attribute, subtree and removal stops, XHR/fetch substring matching, exception policy, resume and clearing. Worker debugging and object expansion remain."
     ],
     "Sources/DevToolsFull/DeveloperSourcesView.swift": [
       "Partial",
-      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs exercise live breakpoints, conditions, step controls, call frames, locals, watches and resume on close. Worker debugging, DOM stops and object expansion remain."
+      "DeveloperSources.WindowsTests.cs and DevToolsFullTests.cs exercise live breakpoints, conditions, step controls, call frames, locals, watches and resume on close. DOMBreakpoints.WindowsTests.cs checks attribute, subtree and removal stops, XHR/fetch substring matching, exception policy, resume and clearing. Worker debugging and object expansion remain."
     ],
     "Sources/DevToolsFull/DeveloperSourcesSearch.swift": [
       "Partial",
@@ -3150,23 +3150,23 @@
     ],
     "Sources/Search/ExtensionShims.swift": [
       "Partial",
-      "WebView2 runs the extension APIs. ExtensionPopupSizingTests.cs checks that tab-specific extension actions update native buttons, the menu and address commands. Worker-only icon updates and click-only commands remain unavailable."
+      "WebView2 runs the extension APIs. ExtensionPopupSizingTests.cs checks that tab-specific extension actions update native buttons, the menu and address commands. ExtensionWorkerLink.WindowsTests.cs verifies action routes on the first press and badge, popup, panel and pixel updates from running classic and module workers after popup closure. Icon observation starts on first contact. Native onClicked dispatch remains unavailable."
     ],
     "Sources/Search/ExtensionPAC.swift": [
       "Partial",
-      "ProxyProfiles.WindowsTests.cs uses real WebView2 extension PAC to select a loopback proxy or DIRECT for a page and search suggestions. It checks other profiles, private isolation, mandatory failure and extension removal. Remote PAC restrictions, evaluation budgets, private opt-in and authentication differ."
+      "ProxyProfiles.WindowsTests.cs uses real WebView2 extension PAC to select a loopback proxy or DIRECT for a page and search suggestions. It checks other profiles, private isolation, mandatory failure and extension removal. Explicit PAC launch overrides require bounded local data URLs. Search helper requests time out after five seconds. Extension-managed PAC execution, private opt-in and authentication differ."
     ],
     "Tests/SearchTests/ExtensionPACTests.swift": [
       "Partial",
-      "ProxyProfiles.WindowsTests.cs uses real WebView2 extension PAC to select a loopback proxy or DIRECT for a page and search suggestions. It checks other profiles, private isolation, mandatory failure and extension removal. Remote PAC restrictions, evaluation budgets, private opt-in and authentication differ."
+      "ProxyProfiles.WindowsTests.cs uses real WebView2 extension PAC to select a loopback proxy or DIRECT for a page and search suggestions. It checks other profiles, private isolation, mandatory failure and extension removal. Explicit PAC launch overrides require bounded local data URLs. Search helper requests time out after five seconds. Extension-managed PAC execution, private opt-in and authentication differ."
     ],
     "Sources/Search/ExtensionProxy.swift": [
       "Partial",
-      "ProxyProfiles.WindowsTests.cs uses real WebView2 extension PAC to select a loopback proxy or DIRECT for a page and search suggestions. It checks other profiles, private isolation, mandatory failure and extension removal. Remote PAC restrictions, evaluation budgets, private opt-in and authentication differ."
+      "ProxyProfiles.WindowsTests.cs uses real WebView2 extension PAC to select a loopback proxy or DIRECT for a page and search suggestions. It checks other profiles, private isolation, mandatory failure and extension removal. Explicit PAC launch overrides require bounded local data URLs. Search helper requests time out after five seconds. Extension-managed PAC execution, private opt-in and authentication differ."
     ],
     "Tests/SearchTests/ExtensionProxyTests.swift": [
       "Partial",
-      "ProxyProfiles.WindowsTests.cs uses real WebView2 extension PAC to select a loopback proxy or DIRECT for a page and search suggestions. It checks other profiles, private isolation, mandatory failure and extension removal. Remote PAC restrictions, evaluation budgets, private opt-in and authentication differ."
+      "ProxyProfiles.WindowsTests.cs uses real WebView2 extension PAC to select a loopback proxy or DIRECT for a page and search suggestions. It checks other profiles, private isolation, mandatory failure and extension removal. Explicit PAC launch overrides require bounded local data URLs. Search helper requests time out after five seconds. Extension-managed PAC execution, private opt-in and authentication differ."
     ],
     "Tests/SearchTests/TabListeningTests.swift": [
       "Verified",
@@ -3598,11 +3598,11 @@
     ],
     "Sources/DevToolsFull/DeveloperCoverage.swift": [
       "Partial",
-      "DeveloperCoverage.Windows.cs records precise V8 function or block coverage and Chromium stylesheet rule usage over a reload. Offsets count UTF-16 characters through the last reported range. No poll, byte export or Lighthouse handoff."
+      "DeveloperCoverage.Windows.cs records precise V8 function or block coverage and Chromium stylesheet rule usage over a reload. Inspector.WindowsTests.cs checks live CSS updates, unused tails, entirely unused stylesheets and opening the first unused selector for inline and linked styles. CSS uses full sheet lengths in UTF-16 units. JavaScript uses V8 ranges. The live test exports source text and executed ranges as JSON, including nested used and unused code. Source export requires available HTTP(S) scripts from the current document. Scripts sharing a URL are listed by script ID instead of merged."
     ],
     "Sources/DevToolsFull/DeveloperCoverageView.swift": [
       "Partial",
-      "Inspector.WindowsTests.cs captures a real script and stylesheet in the dock, filters by URL and checks nested ranges. The resource list links to Sources without a coverage gutter."
+      "Inspector.WindowsTests.cs covers reload, restart, live CSS, stopping, filtering by type and URL, relative bar widths, copying a URL to a test sink, JSON export and clearing. Opening rows reveals linked CSS, inline CSS or a recorded script with executed, blank and unused lines distinguished in the Sources gutter."
     ],
     "Sources/DevToolsFull/DeveloperIssues.swift": [
       "Partial",
@@ -3930,7 +3930,7 @@
     ],
     "Sources/Search/PageHands.swift": [
       "Partial",
-      "AgentControl.cs and AgentBanner.cs expose a bounded visible-text read and approved scroll to top or bottom in a separate InPrivate WebView2 with page scripts disabled. AgentControlTests.cs and AgentBanner.WindowsTests.cs cover argument rejection, approval and scroll position. No element handles, typing, agent clicks, screenshots, arbitrary offsets, offscreen hosting or persistent switch mark."
+      "AgentControl.cs and AgentBanner.cs expose a bounded visible-text read and approved scroll to top or bottom in a separate InPrivate WebView2 with page scripts disabled. AgentControlTests.cs and AgentBanner.WindowsTests.cs cover argument rejection, approval and scroll position. AgentControlTests.cs, AgentBanner.WindowsTests.cs and AgentBridge.WindowsTests.cs exercise request validation, up to 16 individually approved steps, visible text waits, heading reads, pixel scrolling and cancellation. Element handles, typing, agent clicks, screenshots, offscreen hosting and a persistent switch indicator remain open."
     ],
     "Sources/Search/PageOutline.swift": [
       "Partial",
@@ -4034,7 +4034,7 @@
     ],
     "Sources/Search/ExtensionDevtools.swift": [
       "Partial",
-      "ExtensionSiteAccess.cs validates declared devtools_page paths as package-local HTML and discloses unsupported panels. ExtensionLimitsTests.cs covers encoded traversal, external URLs, fragments and nested pages. The ordinary popup has no devtools API. Third-party inspector panel execution and registration remain unavailable."
+      "ExtensionSiteAccess.cs validates package-local devtools_page declarations. DeveloperExtensions.WindowsTests.cs loads a local MV3 devtools_page after an explicit choice and a live host grant. It exercises package-only HTML, eight panels, show and hide, main-page evaluation, same-document navigation, revocation on document change and disabling the extension. Panels receive selection events, the selected main-page node through $0, same-origin source text and a bounded network log without headers, bodies, child frames or query strings. Tests cover opening a source, rejecting an unlisted URL and filtering a real fetch. Loading is per document. Broader third-party extension compatibility remains unverified."
     ],
     "Sources/Search/ExtensionFetch.swift": [
       "Partial",
@@ -4098,7 +4098,7 @@
     ],
     "Tests/SearchTests/ExtensionLimitsTests.swift": [
       "Partial",
-      "ExtensionLimitsTests checks manifest-specific install warnings for webRequestBlocking and unsupported developer tool panels. ExtensionSiteAccess.Windows repeats the notices in Settings. macOS-specific WebAssembly restrictions do not apply."
+      "ExtensionLimitsTests.cs covers webRequestBlocking disclosures, valid devtools_page declarations and rejection of external or malformed paths. The review describes panel access. macOS WebAssembly restrictions do not apply."
     ],
     "Tests/SearchTests/ExtensionOptionalGrantsTests.swift": [
       "Partial",
@@ -4768,7 +4768,7 @@
     ],
     "cards.fill": [
       "Partial",
-      "SignInSettings.WindowsTests.cs checks the switch and manager. ContactFillTests.WindowsTests.cs uses a synthetic card in HTTPS WebView2, checks provider origins, same-origin frame fills, disabled settings, blocking unrelated frames, moved frames and stale inputs, and leaves the security code empty. CardSave.WindowsTests.cs checks proof, consent and site opt-outs. The fixtures use test proof. The intercepted HTTPS checkout also passed three repeated runs with the provider isolated in a separate renderer, including replacement during proof. Live providers and nested remote frames remain open."
+      "SignInSettings.WindowsTests.cs checks the switch and manager. ContactFillTests.WindowsTests.cs uses a synthetic card in HTTPS WebView2, checks provider origins, same-origin frame fills, disabled settings, blocking unrelated frames, moved frames and stale inputs, and leaves the security code empty. CardSave.WindowsTests.cs checks proof, consent and site opt-outs. The fixtures use test proof. The intercepted HTTPS checkout also passed three repeated runs with the provider isolated in a separate renderer, including replacement during proof. Nested checkout and provider renderers also passed with synthetic origins and top-level-only addresses. The test also covers local child frames inside a remote provider, sandbox rejection and replacing the child while approval is pending. Live providers remain unverified."
     ],
     "passkeys": [
       "Excluded on Windows",
@@ -4820,7 +4820,7 @@
     ],
     "devtools": [
       "Partial",
-      "Settings verifies the About switch and Lite and Full controls through live inspector sessions. Switching Full closes existing sessions and controls advanced panels. The Sources smoke now verifies a single request, a direct WebView2 stream, 5,000 originals and visibility of the final selected item. It also checks rendering overlays, color scheme and reduced motion. Separate signed package install, update and removal remain unimplemented."
+      "Settings verifies the About switch and Lite and Full controls through live inspector sessions. Switching Full closes existing sessions and controls advanced panels. The Sources smoke now verifies a single request, a direct WebView2 stream, 5,000 originals and visibility of the final selected item. It also checks rendering overlays, color scheme and reduced motion. Separate signed package install, update and removal remain unimplemented. DeveloperConditions.WindowsTests.cs and DeveloperNetwork.WindowsTests.cs exercise custom throttling, cache, real request headers, user agent precedence during device emulation, document encoding and image negotiation, restored defaults and private layout isolation."
     ],
     "updates.version": [
       "Verified",
@@ -5500,7 +5500,7 @@
     ],
     "extensions.sites": [
       "Partial",
-      "The Windows extension smoke checks the Settings card, manifest requests and exclusions, and the effect of profile-wide disable and re-enable on live WebView2 content scripts. It also checks stale switches, private browsing and website permission isolation. Resetting extension-origin decisions depends on runtime support. Search v1.0.30's editable All, Some and On click site grants remain unimplemented."
+      "The Windows extension smoke checks the Settings card, manifest requests and exclusions, and the effect of profile-wide disable and re-enable on live WebView2 content scripts. It also checks stale switches, private browsing and website permission isolation. Resetting extension-origin decisions depends on runtime support. ExtensionSiteAccess.WindowsTests.cs checks removal of an individual optional grant in a disposable WebView2 profile. A fresh page rejects script injection and inspected-tab lookup after removal, while another required host remains accessible. Required hosts, overlapping patterns and on-click grants remain under WebView2 control."
     ],
     "window.menuBarOver": [
       "Verified",
@@ -5544,7 +5544,7 @@
     ],
     "agents": [
       "Partial",
-      "SignInSettings.WindowsTests.cs clicks the session-only connection switch and checks the connection controls. AgentBridge.WindowsTests.cs exercises discovery, consent prompts and Stop with concurrent local stdio clients and independent approvals. The test also checks individual and global shutdown. Windows requires fresh consent and does not provide the release's remembered-trust option. An approved external client session remains unverified."
+      "SignInSettings.WindowsTests.cs clicks the session-only connection switch and checks the connection controls. AgentBridge.WindowsTests.cs exercises discovery, consent prompts and Stop with concurrent local stdio clients and independent approvals. The test also checks individual and global shutdown. Windows requires fresh consent and does not provide the release's remembered-trust option. An approved external client session remains unverified. AgentControlTests.cs, AgentBanner.WindowsTests.cs and AgentBridge.WindowsTests.cs exercise request validation, up to 16 individually approved steps, visible text waits, heading reads, pixel scrolling and cancellation."
     ]
   },
   "features": {
@@ -5618,7 +5618,7 @@
     ],
     "Address commands": [
       "Partial",
-      "Desktop tests exercise address aliases, availability, history commands and routed Back/Forward holds. Extension actions use live enabled popup, panel and manifest matches. PageSave.WindowsTests.cs covers saving the requested tab and reopening MHTML. Click-only extension actions remain incomplete."
+      "Desktop tests exercise address aliases, availability, history commands and routed Back/Forward holds. Extension actions use live enabled popup, panel and manifest matches. PageSave.WindowsTests.cs covers saving the requested tab and reopening MHTML. AddressCommands.WindowsTests.cs exercises worker-provided routes. Click-only extension actions remain incomplete."
     ],
     "International URL display, paste, and tracking cleanup": [
       "Verified",
@@ -5658,7 +5658,7 @@
     ],
     "Client certificates and HTTP authentication": [
       "Partial",
-      "AuthenticationTests.cs and Authentication.WindowsTests.cs check exact challenge scope, separate form entries, save, update and forget, a WebView2 loopback Basic challenge and a synthetic certificate chooser. Live mutual TLS, Windows Hello prefill, Digest and NTLM remain unverified."
+      "AuthenticationTests.cs and Authentication.WindowsTests.cs check exact challenge scope, separate form entries, save, update and forget, a WebView2 loopback Basic challenge and a synthetic certificate chooser. Authentication.WindowsTests.cs also verifies the SHA-256 Digest response to a loopback challenge with synthetic credentials. Live mutual TLS, Windows Hello prefill and NTLM remain unverified."
     ],
     "Password management and browser-export import": [
       "Partial",
@@ -5670,15 +5670,15 @@
     ],
     "Extension installation and management": [
       "Partial",
-      "ExtensionStore.WindowsTests.cs verifies Add to Search on a WebView2 Store fixture, including a re-rendered title, same-document navigation in both directions and search field focus. Inline settings tests cover links, IDs, duplicate installs and lookalike domains. ExtensionSiteAccess.WindowsTests.cs checks the installed menu, version, source and native enable switch. The Store fixture checks hidden headings, stale listing consent and origin validation. A live test opened the Store from Settings, focused the search box and reached results after startup. Typing before startup completed was cleared in both Search and an unmodified WebView2 control. A live uBlock Origin Lite listing accepted Add to Search, presented consent and installed the signed package under the expected extension ID in a disposable profile. Removal passed. ExtensionUpdate.WindowsTests.cs replaces a locally signed package after review and checks its storage, ID, pin, popup size and cancelled and invalid updates. Live update delivery and per-site enforcement remain unverified."
+      "ExtensionStore.WindowsTests.cs verifies Add to Search on a WebView2 Store fixture, including a re-rendered title, same-document navigation in both directions and search field focus. Inline settings tests cover links, IDs, duplicate installs and lookalike domains. ExtensionSiteAccess.WindowsTests.cs checks the installed menu, version, source and native enable switch. The Store fixture checks hidden headings, stale listing consent and origin validation. A live test opened the Store from Settings, focused the search box and reached results after startup. Typing before startup completed was cleared in both Search and an unmodified WebView2 control. A live uBlock Origin Lite listing accepted Add to Search, presented consent and installed the signed package under the expected extension ID in a disposable profile. Removal passed. ExtensionUpdate.WindowsTests.cs replaces a locally signed package after review and checks its storage, ID, pin, popup size and cancelled and invalid updates. ExtensionSiteAccess.WindowsTests.cs checks removal of an individual optional grant in a disposable WebView2 profile. A fresh page rejects script injection and inspected-tab lookup after removal, while another required host remains accessible. Required hosts, overlapping patterns and on-click grants remain under WebView2 control. Live update delivery still needs verification."
     ],
     "Extension toolbar, popup and side panel": [
       "Partial",
-      "ExtensionPopupSizingTests.cs checks per-tab and shared popup, badge, title, icon and enabled state, command search and per-tab panel restoration. ExtensionWorkerLink.WindowsTests.cs checks classic and module workers changing the badge, popup and panel after popup closure. Refresh is on demand. Worker-only icon changes and click-only actions remain unsupported."
+      "ExtensionPopupSizingTests.cs checks per-tab and shared popup, badge, title, icon and enabled state, command search and per-tab panel restoration. ExtensionWorkerLink.WindowsTests.cs verifies action routes on the first press and badge, popup, panel and pixel updates from running classic and module workers after popup closure. Icon observation starts on first contact. Native onClicked dispatch remains unavailable."
     ],
     "Extension APIs and native host integration": [
       "Partial",
-      "A real extension injects on allowed pages and observes excluded pages. Native messaging API availability and missing hosts are checked. Installed host interoperability and the complete API set remain. ExtensionLimitsTests.cs covers package-local devtools_page validation. Third-party inspector panels remain unsupported."
+      "A real extension injects on allowed pages and observes excluded pages. Native messaging API availability and missing hosts are checked. Installed host interoperability and the complete API set remain. ExtensionLimitsTests.cs covers package-local devtools_page validation. DeveloperExtensions.WindowsTests.cs loads a local MV3 devtools_page after an explicit choice and a live host grant. It exercises package-only HTML, eight panels, show and hide, main-page evaluation, same-document navigation, revocation on document change and disabling the extension. Panels receive selection events, the selected main-page node through $0, same-origin source text and a bounded network log without headers, bodies, child frames or query strings. Tests cover opening a source, rejecting an unlisted URL and filtering a real fetch. Loading is per document. Broader third-party extension compatibility remains unverified."
     ],
     "Find in page and screenshots": [
       "Verified",
@@ -5690,7 +5690,7 @@
     ],
     "Developer Tools Lite, Full and their tests": [
       "Partial",
-      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, the timeline Find bar and wrapping, trace exchange and history. Inspector.WindowsTests.cs covers undocking and redocking, Application storage, memory snapshots and JS and CSS coverage. DeveloperSources.WindowsTests.cs verifies the Performance sidebar, long-task capture and annotation navigation and removal. It checks virtualized source reveal and inline map streaming, the Rendering drawer with five live overlay commands, and desktop CSS emulation without touch changes. The Sensors drawer shares device presets. DeveloperConditions.WindowsTests.cs exercises offline and online transitions and three throttling presets. DeveloperBlocking.WindowsTests.cs verifies selective blocking and removal, including teardown."
+      "DeveloperLite.WindowsTests.cs, Inspector.WindowsTests.cs, DeveloperSources.WindowsTests.cs, DeveloperNetwork.WindowsTests.cs and WindowsRecorderSmoke.cs cover the dock, console, device presets, waterfall, binary and JSON responses, request copies, live WebSocket and EventSource messages, local audits and replay. The full panel set, signed package lifecycle and complex selectors remain incomplete. InspectorElements.WindowsTests.cs and Inspector.WindowsTests.cs exercise live style editing, shadow sheets and CSS overview in the dock. DeveloperPerformanceTests.cs and the live dock cover CPU profiles, the timeline Find bar and wrapping, trace exchange and history. Inspector.WindowsTests.cs covers undocking and redocking, Application storage, memory snapshots and JS and CSS coverage. DeveloperSources.WindowsTests.cs verifies the Performance sidebar, long-task capture and annotation navigation and removal. It checks virtualized source reveal and inline map streaming, the Rendering drawer with five live overlay commands, and desktop CSS emulation without touch changes. The Sensors drawer shares device presets. DeveloperConditions.WindowsTests.cs exercises offline and online transitions and three throttling presets. DeveloperBlocking.WindowsTests.cs verifies selective blocking and removal, including teardown. DeveloperConditions.WindowsTests.cs and DeveloperNetwork.WindowsTests.cs exercise custom throttling, cache, real request headers, user agent precedence during device emulation, document encoding and image negotiation, restored defaults and private layout isolation. DeveloperExtensions.WindowsTests.cs loads a local MV3 devtools_page after an explicit choice and a live host grant. It exercises package-only HTML, eight panels, show and hide, main-page evaluation, same-document navigation, revocation on document change and disabling the extension. Panels receive selection events, the selected main-page node through $0, same-origin source text and a bounded network log without headers, bodies, child frames or query strings. Tests cover opening a source, rejecting an unlisted URL and filtering a real fetch. Loading is per document. Broader third-party extension compatibility remains unverified."
     ],
     "Settings and spaces file transfer": [
       "Verified",
@@ -5702,11 +5702,11 @@
     ],
     "Network proxy, private proxy routes, and PAC": [
       "Partial",
-      "ProxyProfiles.WindowsTests.cs verifies WebView2 HTTP, per-profile extension PAC, inheritance in private tabs, a separate private HTTP route and failed connections without direct fallback. Proxy.WindowsTests.cs covers SOCKS5 and HTTP CONNECT with loopback fixtures. Loopback tests cover proxy authentication challenges in WebView2, managed requests and extension PAC, ordered fallback and data URLs. The interactive proxy prompt, remote PAC restrictions, evaluation budgets and authenticated SOCKS remain open."
+      "ProxyProfiles.WindowsTests.cs verifies WebView2 HTTP, per-profile extension PAC, inheritance in private tabs, a separate private HTTP route and failed connections without direct fallback. Proxy.WindowsTests.cs covers SOCKS5 and HTTP CONNECT with loopback fixtures. Loopback tests cover proxy authentication challenges in WebView2, managed requests and extension PAC, ordered fallback and data URLs. Explicit PAC launch overrides accept bounded local UTF-8 data URLs. ProxyProfiles.WindowsTests.cs checks a stalled suggestion disconnect, no direct retry and recovery. Interactive proxy sign-in, extension-managed PAC restrictions, engine execution budgets and authenticated SOCKS remain open."
     ],
     "Standalone benches and user-approved automation tools": [
       "Partial",
-      "Local test plans and a user-approved stdio MCP bridge run in isolated windows. AgentBridge.WindowsTests.cs verifies concurrent approvals, isolated profiles, individual disconnects and global Stop. The full command set and remembered trust remain open."
+      "Local test plans and a user-approved stdio MCP bridge run in isolated windows. AgentBridge.WindowsTests.cs verifies concurrent approvals, isolated profiles, individual disconnects and global Stop. AgentControlTests.cs, AgentBanner.WindowsTests.cs and AgentBridge.WindowsTests.cs exercise request validation, up to 16 individually approved steps, visible text waits, heading reads, pixel scrolling and cancellation. The full command set and remembered trust remain open."
     ],
     "Background audio and system media controls": [
       "Partial",

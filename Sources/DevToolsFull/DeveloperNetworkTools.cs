@@ -51,6 +51,18 @@ public sealed class DeveloperNetworkLog
 
     public IEnumerable<DeveloperNetworkRequest> Requests => requests.Select(hop => hop.Request!);
 
+    public DeveloperNetworkRequest? Finished(string requestId) =>
+        chains.GetValueOrDefault(requestId)?.Current?.Request is { ResponseId: { } id } row && id == requestId ? row : null;
+
+    // Fetch's networkId identifies the actual request. Matching only by URL
+    // would mark child frames and subsequent loads of the same script too.
+    public void MarkOverride(string networkId, string url, bool headers)
+    {
+        if (chains.GetValueOrDefault(networkId)?.Current?.Request is not { } request || request.Url != url) return;
+        request.OverriddenContent = true;
+        request.OverriddenHeaders = headers;
+    }
+
     // Keep correlation for pending events so a late extra for a cleared redirect cannot attach to its successor.
     public void Clear()
     {
@@ -122,6 +134,7 @@ public sealed class DeveloperNetworkLog
                     ReferrerPolicy = request.Text("referrerPolicy"),
                     FrameId = message.Text("frameId"),
                     InitiatorUrl = initiatorUrl,
+                    InitiatorType = initiator.Text("type"),
                     CallStack = callStack,
                     Initiator = initiatorUrl ?? initiator.Text("type"),
                     Priority = request.Text("initialPriority"),
@@ -211,6 +224,7 @@ public sealed class DeveloperNetworkLog
                 current.Ended = message.Number("timestamp");
                 current.Type = message.Text("type") ?? current.Type;
                 current.Failure = message.Text("errorText") ?? "Failed";
+                current.BlockedByInspector = message.Text("blockedReason") == "inspector";
                 break;
             default:
                 return false;
@@ -239,6 +253,8 @@ public sealed class DeveloperNetworkLog
         request.ResponseStatusText = response.Text("statusText");
         request.MimeType = response.Text("mimeType");
         request.Protocol = response.Text("protocol");
+        if (response.Field("connectionId") is { ValueKind: JsonValueKind.Number } connection &&
+            connection.TryGetInt64(out var connectionId)) request.ConnectionId = connectionId;
         request.Cached |= response.Flag("fromDiskCache") || response.Flag("fromPrefetchCache");
         request.FromServiceWorker = response.Flag("fromServiceWorker");
         request.Bytes = response.Number("encodedDataLength") is >= 0 and var bytes ? bytes : null;

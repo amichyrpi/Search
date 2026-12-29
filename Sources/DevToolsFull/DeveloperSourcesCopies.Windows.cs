@@ -335,7 +335,8 @@ internal sealed partial class InspectorView
                     requestStage = "Response" }).ToArray();
             if (patterns.Length == 0)
             {
-                if (overriding) await InspectorProtocol.Call(core, "Fetch.disable");
+                if (overriding && !await Target.ApplyInspectorProtocolSetting(this, core, "Fetch.disable", new { }))
+                    throw new InvalidOperationException();
                 overriding = false;
             }
             else
@@ -348,7 +349,8 @@ internal sealed partial class InspectorView
                     if (!listeningForOverrides) throw new InvalidOperationException();
                 }
                 overriding = true;
-                await InspectorProtocol.Call(core, "Fetch.enable", new { patterns });
+                if (!await Target.ApplyInspectorProtocolSetting(this, core, "Fetch.enable", new { patterns }))
+                    throw new InvalidOperationException();
             }
             return !dead;
         }
@@ -371,13 +373,7 @@ internal sealed partial class InspectorView
     {
         if (!overriding || inspectedCore is not { } core) return;
         overriding = false;
-        _ = Disable(core);
-
-        static async Task Disable(CoreWebView2 core)
-        {
-            try { await InspectorProtocol.Call(core, "Fetch.disable"); }
-            catch (Exception error) when (InspectorProtocol.Unavailable(error)) { }
-        }
+        _ = Target.ApplyInspectorProtocolSetting(this, core, "Fetch.disable", new { }, closing: true);
     }
 
     private async Task ReplyToOverride(CoreWebView2 core, JsonElement message)
@@ -398,9 +394,16 @@ internal sealed partial class InspectorView
                     resource.Origin != origin || !resource.Matches(message, frame) || resource.Headers(message) is not { } headers) continue;
                 var body = Convert.ToBase64String(Encoding.UTF8.GetBytes(copy.Applied));
                 DeveloperSourceOverride.MergeMetadata(headers, copy.AppliedHeaders);
+                var modifiedHeaders = copy.AppliedHeaders.Count > 0;
                 var responseHeaders = headers.Select(header => new { name = header.Name, value = header.Value }).ToArray();
                 await InspectorProtocol.Call(core, "Fetch.fulfillRequest", new { requestId, responseCode = 200, responseHeaders, body });
                 fulfilled = true;
+                if (CurrentDocument(document) && message.TryGetProperty("networkId", out var networkId) &&
+                    networkId.GetString() is { } key)
+                {
+                    networkLog.MarkOverride(key, resource.Url, modifiedHeaders);
+                    RefreshNetworkSoon();
+                }
                 return;
             }
         }

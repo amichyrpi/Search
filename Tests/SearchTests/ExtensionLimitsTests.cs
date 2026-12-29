@@ -27,6 +27,7 @@ public sealed class ExtensionLimitsTests
         var manifest = System.Text.Json.JsonSerializer.Serialize(new { manifest_version = 3, devtools_page = path });
         var review = ExtensionEntry.Read("Test", manifest).SiteAccess!;
         Assert.Equal(!valid, review.InvalidDevToolsPage);
+        Assert.Equal(valid ? path.Trim() : null, review.DevToolsPage);
         Assert.Contains(valid ? "Extension panels" : "inside the extension", review.CompatibilityNotices().Single());
     }
 

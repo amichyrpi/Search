@@ -62,10 +62,14 @@
     <Compile Include="../DevToolsFull/DeveloperIssues.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperApplication.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperDebugger.Windows.cs;../DevToolsFull/DeveloperConsolePresentation.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperDOMBreakpoints.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperRequestBreakpoints.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesTabs.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesFolding.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperCommandMenu.Windows.cs;../DevToolsFull/DeveloperScreenshots.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperConditions.Windows.cs;../DevToolsFull/DeveloperBlocking.Windows.cs" />
+    <Compile Include="../DevToolsFull/DeveloperExtensions.Windows.cs" />
+    <EmbeddedResource Include="../DevToolsFull/DeveloperExtensions.js" LogicalName="Search.Windows.Assets.DeveloperExtensions.js" />
     <Compile Include="../DevToolsFull/DeveloperShortcutBindings.Windows.cs;../DevToolsFull/DeveloperPreferences.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperSourcesCopies.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperPerformanceCapture.Windows.cs;../DevToolsFull/DeveloperPerformanceView.Windows.cs;../DevToolsFull/DeveloperPerformanceSidebar.Windows.cs;../DevToolsFull/DeveloperPerformanceChart.Windows.cs" />

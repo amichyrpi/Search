@@ -236,7 +236,12 @@ internal static partial class SmokeTest
             File.WriteAllText(Path.Combine(folder, "fixture.html"), $"<!doctype html><title>{type}</title><b>{type}</b>");
             if (type == "Click-only")
                 File.WriteAllText(Path.Combine(folder, "worker.js"),
-                    "chrome.action.onClicked.addListener(() => chrome.storage.local.set({clicked:true}));");
+                    "chrome.action.onClicked.addListener(() => chrome.action.setBadgeText({text:'bad'}));");
+            if (type == "Worker")
+                File.WriteAllText(Path.Combine(folder, "worker.js"), """
+                    chrome.action.onClicked.addListener(() => chrome.action.setBadgeText({text:'bad'}));
+                    chrome.action.setPopup({popup:'fixture.html'});
+                    """);
             var extension = await profile.AddBrowserExtensionAsync(folder).WaitAsync(token);
             extensions.Add(extension);
             app.RegisterExtension(library, extension, folder);
@@ -286,6 +291,20 @@ internal static partial class SmokeTest
             await Until(() => window.OpenExtensionPopup?.Control.CoreWebView2?.Source ==
                 $"chrome-extension://{action.Id}/fixture.html", "The action did not open its real WebView2 popup.");
             window.RunShortcut(Key.Escape, ModifierKeys.None);
+
+            var worker = await Install("Worker", "\"background\":{\"service_worker\":\"worker.js\"},\"action\":{\"default_title\":\"Copper lamp\"}");
+            Check(library.ExtensionPages[worker.Id].ActionPopup == null, "The worker has no popup in its manifest.");
+            rows = await Query(window, "> copp lamp");
+            await Until(() => Row(rows, "Open Address Fixture Worker")?.IsSelected == true,
+                "The explicit palette did not discover the running worker's popup.");
+            Check(window.AddressKey(Key.Enter), "The resolved worker command runs.");
+            await Until(() => window.OpenExtensionPopup?.Control.CoreWebView2?.Source ==
+                $"chrome-extension://{worker.Id}/fixture.html", "The worker command opened the wrong page.");
+            window.RunShortcut(Key.Escape, ModifierKeys.None);
+            var workerId = worker.Id;
+            await worker.RemoveAsync().WaitAsync(token);
+            extensions.Remove(worker);
+            library.ForgetExtension(workerId);
 
             var outOfProfile = await Query(other, "co fixt");
             Check(Row(outOfProfile, popup) == null, "Another profile does not inherit extension commands.");
