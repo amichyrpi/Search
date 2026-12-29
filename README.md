@@ -46,7 +46,7 @@ Press `Alt+F` for the Search menu or `Ctrl+,` for Settings. The tray menu also o
 
 ## Updating Search
 
-Open **Settings › About › Windows updates** to check for a new beta or read the release notes. Search checks GitHub at startup and hourly. Turn off **Download updates automatically** to choose when to download. Search checks the installer against GitHub’s SHA-256 digest. Choose **Run installer** when you’re ready to close Search and start setup.
+Search checks GitHub at startup and hourly. It verifies the update for your processor against GitHub’s SHA-256 digest and installs it while you browse. The new version opens the next time you start Search. To update manually, turn off **Install updates automatically** in **Settings › About › Windows updates** and choose **Update Search** when a beta is available.
 
 ## What it doesn't do
 
@@ -66,7 +66,7 @@ By default, Search keeps its data under `%LOCALAPPDATA%\Search`. To start with a
 | Folder sync | The folder you select under **General › Sync devices through a folder** | People and devices with access to that folder can read and change synced settings, bookmarks, pins and spaces. Choose a trusted folder. |
 | Search suggestions | Off by default. When enabled, eligible partial queries leave Search as you type in regular tabs. | Your chosen engine’s suggestions service. |
 | Verification codes | The Windows clipboard | Search reads the copied code when you choose the paste command. It doesn’t read your conversations. |
-| Windows updates | The desktop app requests public release information and, when enabled, downloads the latest Windows installer. | GitHub receives your IP address and the Search updater user agent. |
+| Windows updates | The desktop app checks public releases and fetches an x64 or ARM64 update when enabled or requested. | GitHub receives your IP address and the Search updater user agent. |
 
 A **private tab** (`Ctrl+Shift+N`) uses WebView2 InPrivate browsing. Search leaves private tabs out of saved sessions and browsing history. Files you download stay on disk. Under **Tabs**, you can choose to open private tabs in a separate window.
 

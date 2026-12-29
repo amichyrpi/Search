@@ -76,14 +76,14 @@ internal sealed partial class WpfSettings
         {
             var state = updates.State;
             status.Text = state.Message;
-            if (updates.HasProvider && !state.IsBusy && state.Stage != UpdateStage.Ready)
+            if (updates.HasProvider && !state.IsBusy && state.Stage is not (UpdateStage.Ready or UpdateStage.Installed))
                 status.Text += state.LastChecked is { } last
                     ? $" Last checked {last.LocalDateTime:g}. Checks hourly." : " Checks hourly.";
             actions.Children.Clear();
             if (!updates.HasProvider || state.IsBusy) return;
             if (state.CanInstall) ActionButton(updates.InstallAction, () => _ = updates.InstallAsync());
             else if (state.Stage == UpdateStage.Ready) ActionButton(updates.ReadyAction, app.ActOnUpdate);
-            else ActionButton("Check for updates", () => _ = updates.CheckAsync());
+            else if (state.Stage != UpdateStage.Installed) ActionButton("Check for updates", () => _ = updates.CheckAsync());
             if (updates.UsesGitHub) ActionButton("Release notes", () => App.OpenSystem(GitHubUpdates.Releases));
             if (updates.ShouldShowNotice) ActionButton("Dismiss notice", app.DismissUpdateNotice);
         }
@@ -411,7 +411,7 @@ internal sealed partial class WpfSettings
             "Keep your fingers down after swiping back or forward, then move up or down to pick a page", "gesture trackpad touchpad",
             p => p.HoldsSwipeHistory, (p, on) => p.HoldsSwipeHistory = on),
         new("updates.notice", "update.notice", "About", "arrow.down.circle", "Show when an update is ready",
-            "Find Update ready and Restart at the foot of the column or beside the tabs when a new version is available", "update.notice restart to update update notice new version notification",
+            "Show an available update at the foot of the column or beside the tabs", "update.notice restart to update update notice new version notification",
             p => p.ShowsUpdateReady, (p, on) => p.ShowsUpdateReady = on),
         new("note.switcher", "switcher.keys", "Keyboard & Mouse", "rectangle.stack", "Keys in the tab switcher",
             "Use Ctrl+W, Ctrl+R, Ctrl+M and Ctrl+O while holding Ctrl+Tab", "switcher.keys ctrl tab close reload mute keep",

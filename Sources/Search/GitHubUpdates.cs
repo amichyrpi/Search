@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -12,7 +13,13 @@ internal static partial class GitHubUpdates
 {
     internal const string Releases = "https://github.com/amichyrpi/Search/releases";
     private const string Feed = "https://api.github.com/repos/amichyrpi/Search/releases?per_page=100";
-    private const int MaxInstaller = 32 * 1024 * 1024;
+    private const int MaxPackage = 32 * 1024 * 1024;
+    internal static string PackageName => RuntimeInformation.ProcessArchitecture switch
+    {
+        Architecture.X64 => "Search-win-x64.update",
+        Architecture.Arm64 => "Search-win-arm64.update",
+        _ => throw new PlatformNotSupportedException()
+    };
     private static readonly HttpClient Client = new(new HttpClientHandler
     {
         UseCookies = false, AutomaticDecompression = DecompressionMethods.GZip,
@@ -22,7 +29,7 @@ internal static partial class GitHubUpdates
     internal sealed record Release(string Tag, Version Version, int Beta, int Size, string Digest)
     {
         internal string Name => $"{Version} beta{Beta}";
-        internal string Url => $"{Releases}/download/{Tag}/SearchInstall.exe";
+        internal string Url => $"{Releases}/download/{Tag}/{PackageName}";
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -33,7 +40,7 @@ internal static partial class GitHubUpdates
     [GeneratedRegex(@"^(?<version>\d+\.\d+\.\d+)(?:-beta(?<beta>[1-9][0-9]*))?\z", RegexOptions.CultureInvariant)]
     private static partial Regex Number();
 
-    private static (Version Version, int Beta)? Parse(string text)
+    internal static (Version Version, int Beta)? Parse(string text)
     {
         var match = Number().Match(text);
         if (!match.Success || !Version.TryParse(match.Groups["version"].Value, out var version)) return null;
@@ -54,10 +61,12 @@ internal static partial class GitHubUpdates
             if (entry is not { Draft: false, Tag: ['v', ..] } || Parse(entry.Tag[1..]) is not { Beta: > 0 } candidate ||
                 candidate.CompareTo(installed) <= 0 ||
                 newest != null && candidate.CompareTo((newest.Version, newest.Beta)) <= 0) continue;
-            var asset = entry.Assets?.FirstOrDefault(a => a?.Name == "SearchInstall.exe");
-            if (asset is not { State: "uploaded", Size: > 0 and <= MaxInstaller, Digest: { Length: 71 } digest } ||
+            var asset = entry.Assets?.FirstOrDefault(a => a?.Name == PackageName);
+            // Releases before in-app updates only contain the first-install wizard.
+            if (asset == null) continue;
+            if (asset is not { State: "uploaded", Size: > 0 and <= MaxPackage, Digest: { Length: 71 } digest } ||
                 !digest.StartsWith("sha256:", StringComparison.Ordinal) || !digest[7..].All(char.IsAsciiHexDigit) ||
-                asset.Url != $"{Releases}/download/{entry.Tag}/SearchInstall.exe")
+                asset.Url != $"{Releases}/download/{entry.Tag}/{PackageName}")
                 throw new InvalidDataException("Incomplete Windows release.");
             newest = new(entry.Tag, candidate.Version, candidate.Beta, (int)asset.Size, digest[7..]);
         }
@@ -69,7 +78,7 @@ internal static partial class GitHubUpdates
         var bytes = await Get(release.Url, release.Size, token, client).ConfigureAwait(false);
         if (bytes.Length != release.Size ||
             !Convert.ToHexString(SHA256.HashData(bytes)).Equals(release.Digest, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The installer does not match the GitHub release.");
+            throw new InvalidDataException("The update does not match the GitHub release.");
         return bytes;
     }
 

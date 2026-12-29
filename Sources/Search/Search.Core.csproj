@@ -19,7 +19,7 @@
     <Compile Include="../DevToolsFull/DeveloperPerformance.cs;../DevToolsFull/DeveloperPerformanceHides.cs;../DevToolsFull/DeveloperPerformanceTrace.cs" />
     <Compile Include="../DevToolsFull/DeveloperNetworkPayload.cs" />
     <Compile Include="../DevToolsFull/DeveloperToolsSessionTypes.cs;../DevToolsFull/DeveloperNetworkTools.cs;../DevToolsFull/DeveloperNetworkDetails.cs;../DevToolsFull/DeveloperNetworkCookies.cs;../DevToolsFull/DeveloperNetworkFilter.cs;../DevToolsFull/DeveloperNetworkColumns.cs;../DevToolsFull/DeveloperNetworkTiming.cs;../DevToolsFull/DeveloperNetworkList.cs;../DevToolsFull/DeveloperNetworkResponse.cs;../DevToolsFull/DeveloperNetworkFormats.cs" />
-    <Compile Include="MenuBarOverPage.cs;Typing.cs;StrongPasswords.cs;Updater.cs;GitHubUpdates.cs;LocalAutomation.cs" />
+    <Compile Include="MenuBarOverPage.cs;Typing.cs;StrongPasswords.cs;Updater.cs;GitHubUpdates.cs;DesktopUpdate.cs;LocalAutomation.cs" />
     <Compile Include="WebMIDI.cs" />
     <Compile Include="OptIn.cs;WhatsNew.cs" />
     <Compile Include="Dialogs.generated.cs;FullScreenTitle.generated.cs" />

@@ -31,5 +31,8 @@ Source: "{#Payload}\win-arm64\*"; DestDir: "{app}"; Check: IsArm64; Flags: ignor
 [Icons]
 Name: "{autoprograms}\Search"; Filename: "{app}\Search.exe"
 
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\.search-updates"
+
 [Run]
 Filename: "{app}\Search.exe"; Description: "{cm:LaunchProgram,Search}"; Flags: nowait postinstall skipifsilent
