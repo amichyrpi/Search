@@ -506,7 +506,7 @@
     ],
     "Sources/Search/Privacy.swift": [
       "Partial",
-      "Tracking.Windows.cs, CaptivePortal.Windows.cs and ConsumerPrivacy.WindowsTests.cs cover Windows click-ID rules and GPC. A shared worker can read the signal before installation. The real captive-network detection and recovery flow still needs verification."
+      "Tracking.Windows.cs, WorkerPrivacy.cs and ConsumerPrivacy.WindowsTests.cs cover click-ID rules and GPC, including the first shared worker read. CaptivePortal.Windows.cs still needs a live captive-network detection and recovery test."
     ],
     "Sources/Search/Find.swift": [
       "Verified",
@@ -4783,8 +4783,8 @@
       "ConsumerPrivacy.WindowsTests.cs checks the live Privacy toggle and cleanup of typed, deferred and site-opened links, including website panels. ClickIDsTests.cs checks all 27 names in the Windows rule set, case-sensitive exceptions, encoding, signed links and migration from StripTracking."
     ],
     "privacy.gpc": [
-      "Partial",
-      "ConsumerPrivacy.WindowsTests.cs checks the Privacy switch, existing loads, redirects, frames, panels, private tabs, downloads and workers. On WebView2 159 the Sec-GPC headers and subsequent navigator reads matched in five consecutive runs. The first shared worker read intermittently returned an absent property before the preference was installed."
+      "Verified",
+      "ConsumerPrivacy.WindowsTests.cs checks the Privacy switch, existing documents, redirects, frames, side panels, private tabs and downloads. Across 12 fresh WebView2 159 profiles, all 384 worker observations matched the expected Sec-GPC headers and first and subsequent JavaScript reads. Separate cases cover same-URL workers with different settings, static imports, compression, strict mode and Content Security Policy."
     ],
     "privacy.forget": [
       "Verified",

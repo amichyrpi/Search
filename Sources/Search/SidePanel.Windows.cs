@@ -481,11 +481,11 @@ internal sealed partial class BrowserWindow
                     if (failures.Another(DateTimeOffset.UtcNow)) Run(current => current.Reload());
                     else Fail("This website stopped responding.");
                 };
-                privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested);
+                var privacyReady = privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested);
 #if SEARCH_SMOKE_TESTS
                 if (owner.app.IsTest) SmokeTest.AttachMediaShieldFixture(core, owner.app.Runtime);
 #endif
-                await privacyNavigation.ObserveTLS(core);
+                await Task.WhenAll(privacyReady, privacyNavigation.ObserveTLS(core));
                 if (disposed) return;
                 await UpdateDocumentScript();
                 await UpdateUserScripts();

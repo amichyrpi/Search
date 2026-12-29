@@ -213,35 +213,49 @@ internal sealed class SearchRequestsWindows : IDisposable
             using var stream = await Call(core, "Fetch.takeResponseBodyAsStream",
                 new { requestId = response.GetProperty("requestId").GetString() }, token);
             var handle = stream.RootElement.GetProperty("stream").GetString();
-            using var body = new MemoryStream();
-            while (body.Length <= limit)
+            if (string.IsNullOrEmpty(handle)) return null;
+            var bytes = await ReadStream(core, handle, limit, token);
+            if (bytes == null) return null;
+            // The document must never receive the intercepted response.
+            // Terminate it and release the stream before leasing this helper again.
+            using var failed = await Call(core, "Fetch.failRequest", new
             {
-                using var chunk = await Call(core, "IO.read", new { handle, size = 8192 }, token);
-                var part = chunk.RootElement;
-                var data = part.GetProperty("data").GetString() ?? "";
-                var bytes = part.TryGetProperty("base64Encoded", out var binary) && binary.GetBoolean()
-                    ? Convert.FromBase64String(data) : Encoding.UTF8.GetBytes(data);
-                body.Write(bytes);
-                if (part.GetProperty("eof").GetBoolean())
-                {
-                    if (body.Length > limit) return null;
-                    // The document must never receive the intercepted response.
-                    // Terminate it and release the stream before leasing this helper again.
-                    using var closed = await Call(core, "IO.close", new { handle }, token);
-                    using var failed = await Call(core, "Fetch.failRequest", new
-                    {
-                        requestId = response.GetProperty("requestId").GetString(), errorReason = "Aborted"
-                    }, token);
-                    using var disabled = await Call(core, "Fetch.disable", new { }, token);
-                    return new SearchResponse(code, null, body.ToArray());
-                }
-            }
-            return null;
+                requestId = response.GetProperty("requestId").GetString(), errorReason = "Aborted"
+            }, token);
+            using var disabled = await Call(core, "Fetch.disable", new { }, token);
+            return new SearchResponse(code, null, bytes);
         }
         finally { receiver.DevToolsProtocolEventReceived -= Received; }
 
         void Received(object? sender, CoreWebView2DevToolsProtocolEventReceivedEventArgs args) =>
             paused.TrySetResult(args.ParameterObjectAsJson);
+    }
+
+    // Fetch.takeResponseBodyAsStream returns decoded bytes. Bound the result even
+    // for compressed or chunked transfers without a trustworthy Content-Length.
+    internal static async Task<byte[]?> ReadStream(CoreWebView2 core, string handle, int limit, CancellationToken token)
+    {
+        try
+        {
+            using var body = new MemoryStream();
+            while (true)
+            {
+                var size = (int)Math.Min(128 * 1024, limit - body.Length + 1);
+                using var chunk = await Call(core, "IO.read", new { handle, size }, token);
+                var part = chunk.RootElement;
+                var data = part.GetProperty("data").GetString() ?? "";
+                var bytes = part.TryGetProperty("base64Encoded", out var binary) && binary.GetBoolean()
+                    ? Convert.FromBase64String(data) : Encoding.UTF8.GetBytes(data);
+                if (body.Length + bytes.Length > limit) return null;
+                body.Write(bytes);
+                if (part.GetProperty("eof").GetBoolean()) return body.ToArray();
+            }
+        }
+        finally
+        {
+            // Issue the close even on cancellation, but keep the caller's deadline.
+            await core.CallDevToolsProtocolMethodAsync("IO.close", JsonSerializer.Serialize(new { handle })).WaitAsync(token);
+        }
     }
 
     private static string? Header(JsonElement response, string name)

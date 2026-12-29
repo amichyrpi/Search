@@ -140,8 +140,11 @@ internal static partial class SmokeTest
         {
             app.Prefs.Welcomed = true;
             await ExerciseConsumerPrivacy(app, CancellationToken.None);
+            using var providerTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            await SearchRequestsFixture.Run(app.OpenWindow(new WindowSession(), show: false),
+                Path.Combine(app.DataPath, "search-request-fixture"), providerTimeout.Token);
             File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                $"PASS consumer privacy in WebView2 {app.Runtime.BrowserVersionString}.");
+                $"PASS consumer privacy and isolated provider requests in WebView2 {app.Runtime.BrowserVersionString}.");
             app.Shutdown();
             return;
         }

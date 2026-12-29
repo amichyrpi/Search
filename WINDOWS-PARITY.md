@@ -17,7 +17,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Swift application, build, and plugin files | 110 | 375 | 0 | 100.0% | 22.7% |
 | Swift regression and test support files | 342 | 224 | 0 | 100.0% | 60.4% |
 | In-scope Swift files | 452 | 599 | 0 | 100.0% | 43.0% |
-| Settings index | 284 | 7 | 0 | 100.0% | 97.6% |
+| Settings index | 285 | 6 | 0 | 100.0% | 97.9% |
 | User-facing features | 30 | 19 | 0 | 100.0% | 61.2% |
 
 ## Swift file coverage by target
@@ -109,7 +109,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | general | 20 | 0 | 0 | 100.0% | 100.0% |
 | keyboard | 24 | 2 | 0 | 100.0% | 92.3% |
 | passwords | 6 | 0 | 0 | 100.0% | 100.0% |
-| privacy | 10 | 1 | 0 | 100.0% | 90.9% |
+| privacy | 11 | 0 | 0 | 100.0% | 100.0% |
 | spaces | 45 | 1 | 0 | 100.0% | 97.8% |
 | tabs | 54 | 0 | 0 | 100.0% | 100.0% |
 | themes | 1 | 0 | 0 | 100.0% | 100.0% |
@@ -353,7 +353,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Block ads and trackers | privacy | `shield` | Verified | 100% | The Windows Shield smoke switches the Privacy control off and on and checks real WebView2 request dispositions and cosmetic rules in a tab and website panel. ShieldMedia.WindowsTests.cs exercises the bundled YouTube and SoundCloud rules on local player fixtures. The separate Ad and tracker blocking feature tracks live-site coverage. |
 | Stop trackers following you between sites | privacy | `sites.keep` | Verified | 100% | Tracking.Windows.cs requests Balanced protection by default, Strict when enabled and Strict for private tabs. SessionCookiesTests.cs verifies WebView2 profile levels and live changes. |
 | Remove click trackers from links | privacy | `privacy.clickIDs` | Verified | 100% | ConsumerPrivacy.WindowsTests.cs checks the live Privacy toggle and cleanup of typed, deferred and site-opened links, including website panels. ClickIDsTests.cs checks all 27 names in the Windows rule set, case-sensitive exceptions, encoding, signed links and migration from StripTracking. |
-| Tell sites not to sell or share your data | privacy | `privacy.gpc` | Partial | 0% | ConsumerPrivacy.WindowsTests.cs checks the Privacy switch, existing loads, redirects, frames, panels, private tabs, downloads and workers. On WebView2 159 the Sec-GPC headers and subsequent navigator reads matched in five consecutive runs. The first shared worker read intermittently returned an absent property before the preference was installed. |
+| Tell sites not to sell or share your data | privacy | `privacy.gpc` | Verified | 100% | ConsumerPrivacy.WindowsTests.cs checks the Privacy switch, existing documents, redirects, frames, side panels, private tabs and downloads. Across 12 fresh WebView2 159 profiles, all 384 worker observations matched the expected Sec-GPC headers and first and subsequent JavaScript reads. Separate cases cover same-URL workers with different settings, static imports, compression, strict mode and Content Security Policy. |
 | Try HTTPS first, and notice Wi-Fi sign-ins | privacy | `privacy.httpsFirst` | Verified | 100% | ConsumerPrivacy.WindowsTests.cs covers local and explicit schemes. The optional alias fixture exercised a real HTTPS upgrade and HTTP fallback, plus preservation of explicit HTTPS errors. |
 | Let sites ask to send notifications | privacy | `notifications.ask` | Verified | 100% | WebsitePopupTests.cs checks the enabled default, cancels the notification card and switches it off through Privacy. Further questions are denied without saving a site grant. |
 | Let sites ask to read a MIDI keyboard | privacy | `sites.midi` | Verified | 100% | Off by default. WebMIDI.WindowsTests.cs checks user activation, denial, private tabs, gesture-approved input, SysEx refusal and revocation with a simulated device. |
@@ -790,7 +790,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/PopoverSide.swift](Sources/Search/PopoverSide.swift) | Partial | 0% | ExtensionPopup.cs and ExtensionsUI.cs select the anchor monitor work area, follow window position independently of layout and turn side cards inward within 52 points of a corner. Windows uses arrowless overlay cards. Other popup types remain open. |
 | [Sources/Search/PopupGesture.swift](Sources/Search/PopupGesture.swift) | Partial | 0% | PopupGesture.cs tracks use of a click, key or menu and tab identity. PopupGesture.generated.cs adapts the original JavaScript for Ctrl and WebView2. Cross-origin subframe input and delayed native menus still differ. |
 | [Sources/Search/Prefs.swift](Sources/Search/Prefs.swift) | Partial | 0% | Searchable Windows preferences view and persisted preference model. The settings audit below records individual rows. |
-| [Sources/Search/Privacy.swift](Sources/Search/Privacy.swift) | Partial | 0% | Tracking.Windows.cs, CaptivePortal.Windows.cs and ConsumerPrivacy.WindowsTests.cs cover Windows click-ID rules and GPC. A shared worker can read the signal before installation. The real captive-network detection and recovery flow still needs verification. |
+| [Sources/Search/Privacy.swift](Sources/Search/Privacy.swift) | Partial | 0% | Tracking.Windows.cs, WorkerPrivacy.cs and ConsumerPrivacy.WindowsTests.cs cover click-ID rules and GPC, including the first shared worker read. CaptivePortal.Windows.cs still needs a live captive-network detection and recovery test. |
 | [Sources/Search/Profiles.swift](Sources/Search/Profiles.swift) | Partial | 0% | Profiles.cs and Profiles.Stored.cs handle profile names, order, home, independent data stores, closed profile layouts and deletion. The real desktop fixtures cover live and dormant profiles and delayed cleanup. Direct migration from macOS profile files remains. |
 | [Sources/Search/Proxy.swift](Sources/Search/Proxy.swift) | Partial | 0% | ProxyTests.cs and ProxyProfiles.WindowsTests.cs exercise validation, HTTP, CONNECT, SOCKS5, managed requests, regular and private startup routing and failure without direct fallback. A two-environment fixture isolates direct and proxied WebView2 traffic. Extension PAC is profile-scoped. The application still lacks a distinct private route and full credential handling. |
 | [Sources/Search/PullRequestStatus.swift](Sources/Search/PullRequestStatus.swift) | Partial | 0% | PullRequestStatus.cs and PullRequestStatus.Windows.cs verify GitHub header identity, clear stale states on navigation and render badges. Desktop tests cover 1× and 2× raster fit, split rows and shortcut hints. Translation marker precedence remains. |

@@ -416,7 +416,7 @@ internal sealed partial class TabPage : IDisposable
             core.DownloadStarting += DownloadStarting;
             core.WindowCloseRequested += (_, _) => owner.PageAskedToClose(this);
             core.ContainsFullScreenElementChanged += (_, _) => owner.OnWebFullscreen(this, core.ContainsFullScreenElement);
-            privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested, onFileRequest);
+            var privacyReady = privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested, onFileRequest);
 #if SEARCH_SMOKE_TESTS
             if (app.IsTest) SmokeTest.AttachMediaShieldFixture(core, core.Environment);
 #endif
@@ -424,7 +424,7 @@ internal sealed partial class TabPage : IDisposable
             var fixedScript = ImageBackdrop.DocumentStart;
             if (!IsPeek) fixedScript += PictureEvents();
             if (OffersStoreInstall) fixedScript += "\n" + ExtensionStore.DocumentStart(channel);
-            await Task.WhenAll(InstallWebMIDI(core), core.AddScriptToExecuteOnDocumentCreatedAsync(fixedScript));
+            await Task.WhenAll(privacyReady, InstallWebMIDI(core), core.AddScriptToExecuteOnDocumentCreatedAsync(fixedScript));
             if (disposed) return;
             await UpdateDocumentScript();
             if (disposed) return;

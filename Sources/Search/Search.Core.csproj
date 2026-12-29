@@ -57,6 +57,7 @@
     <Compile Include="SpacesSpread.cs;WebSidePanel.cs;Translate.cs" />
     <Compile Include="EngineSuggest.constants.cs;History.constants.cs;HomeTheme.constants.cs;HomeTiles.constants.cs;LinkChooser.constants.cs;PageFind.constants.cs;Snap.constants.cs;TabJumps.constants.cs;TabSwitcher.constants.cs" />
     <Compile Include="Markdown.cs" />
+    <Compile Include="WorkerPrivacy.cs" />
     <Compile Include="Engine.cs;Engine.generated.cs;EngineSuggest.cs" />
     <Compile Include="Keyword.cs;SiteSearch.cs;SiteSearch.generated.cs" />
     <Compile Include="Peek.cs;Registrable.cs;PinFolders.cs;BrowserPinFolders.cs;UnreadBadge.cs;LiveFolders.cs" />
