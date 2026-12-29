@@ -549,12 +549,12 @@
       "Side-panel link previews and a small native window. Upstream peek policies, controls and gestures remain open."
     ],
     "Sources/Search/NativePiP.swift": [
-      "Partial",
-      "NativePiPTests.WindowsTests.cs verifies actual system presentation, a background paused tab, return and dismissal. FloatUnseenTests.cs checks Search playback and iframe isolation. Cross-origin native players still need coverage."
+      "Verified",
+      "NativePiPTests.WindowsTests.cs observed native Chromium presentation, a paused background tab staying awake, return and dismissal. A separate loopback origin reported enter and leave events from its own player. Both paths released the tab hold without reloading. FloatUnseenTests.cs checks the Search player and iframe isolation."
     ],
     "Sources/Search/Float.swift": [
       "Partial",
-      "Floating playback has vector controls, a progress line, animated docking, resize and screen-edge resistance. Local playback and surface checks pass. Frame handoff, mixed-DPI input and virtual desktops remain."
+      "Floating playback has vector controls, a progress line, animated docking, resize and screen-edge resistance. FloatControls.WindowsTests.cs checks the video-only opening still, aspect fit and release on handoff. Mixed-DPI input and virtual desktops remain unverified."
     ],
     "Sources/Search/Player.swift": [
       "Partial",
@@ -649,12 +649,12 @@
       "ThemesPage.WindowsTests.cs checks preview measurements, responsive controls, gradients, field size and transparency, keyboard slider changes, saved image replacement and removal."
     ],
     "Sources/Search/Glass.swift": [
-      "Partial",
-      "DesktopGlass.Windows.cs and Glass.cs use two blur radii, full material during reflow and a cutout under opaque pages. Glass.WindowsTests.cs exercises the material settings and measures transmission as desktop colours change. Repeat runs have intermittently shown a stale desktop colour in the Windows backdrop. PanelGround.Windows.cs keeps text separate from the filtered backdrop on fields, switchers and login offers."
+      "Verified",
+      "DesktopGlass.Windows.cs sizes the blur surface in device pixels and cuts out opaque pages after layout settles. Glass.WindowsTests.cs checks both blur radii, tint, grain, transparent pages, side panels, edge contrast, live backdrop changes and WebView repaints across repeated maximize and restore cycles on Windows 11."
     ],
     "Sources/Search/LiquidTab.swift": [
-      "Partial",
-      "LiquidTab.Windows.cs and LiquidTab.hlsl draw the Windows glass selection. TabBar.WindowsTests.cs verifies interruption and resumption. Glass.WindowsTests.cs checks selection in both layouts and the pin setting. The highlight staying attached to the selected pin while the grid rearranges still needs verification."
+      "Verified",
+      "LiquidTab.Windows.cs and LiquidTab.hlsl draw the Windows glass selection. TabBar.WindowsTests.cs checks interruption, resumption, retargeting and animation clock cleanup. Glass.WindowsTests.cs checks the selected row, icon, strip and pin, including the highlight moving with a pinned square as a drop slot opens and closes."
     ],
     "Sources/Search/ICloudSync.swift": [
       "macOS only",
@@ -5577,8 +5577,8 @@
       "SettingsFindTimingTests.WindowsTests.cs checks rendered labels and keys, query coalescing and status reuse. SettingsParity.WindowsTests.cs exercises reserved numbers, conflicts, key repeat, reassignment, cancel, clear and reset. Windows Settings, shortcut navigation and address-command suites passed, including menu availability and custom bindings."
     ],
     "Visual layout and layout preferences": [
-      "Partial",
-      "Desktop tests cover Welcome, Settings, sidebar, cards, split gutters, resize targets, shadows, caption commands and icon tabs. The glass stress test found a retained 720 by 604 surface after WebView2 grew to 1680 by 1064. Search now requests a fresh layout on a persistent capture mismatch. SEARCH_CHECK_GLASS_RESIZE verifies the capture dimensions, live repaints, blur and tint across six maximize/restore cycles. A complete run passed. Other runs intermittently retained the old desktop colour after restore."
+      "Verified",
+      "Desktop tests cover Welcome, Settings, sidebar, cards, split gutters, resize targets, shadows, caption commands and icon tabs. LAYOUT_PARITY and GLASS passed on Windows. After switching to explicit backdrop dimensions, eight consecutive SEARCH_CHECK_GLASS_RESIZE runs verified live desktop colour changes, blur, tint, WebView capture dimensions and page repaints across 48 maximize and restore cycles."
     ],
     "Tab switching, naming, and moving": [
       "Partial",
@@ -5642,7 +5642,7 @@
     ],
     "Picture-in-picture and video controls": [
       "Partial",
-      "The floating player has native playback controls, docking, resize and return across spaces. System presentation, captured-frame transition and physical trackpad behavior remain."
+      "FLOAT checks playback controls, docking, resize, return across spaces and a video-only opening still. NativePiPTests.WindowsTests.cs observed Chromium's system player, including a cross-origin frame, paused background playback and dismissal. Physical trackpad behavior, mixed-DPI input and virtual desktops remain unverified."
     ],
     "Element hiding and site styles": [
       "Verified",

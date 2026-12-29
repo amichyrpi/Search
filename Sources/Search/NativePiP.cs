@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
@@ -107,8 +108,8 @@ internal sealed partial class TabPage
     private static bool VideoError(Exception error) => error is InvalidOperationException or COMException or
         TimeoutException or OperationCanceledException or KeyNotFoundException or JsonException or ArgumentException;
 
-    // Media elements stay in their original frame. Only a fixed set of playback
-    // commands and booleans cross into the host. A site cannot open a panel
+    // Media elements stay in their original frame. Only playback state and a
+    // bounded opening still cross into the host. A site cannot open a panel
     // using a web message or substitute a command handler in its own world.
     internal sealed class Movie(TabPage page, CoreWebView2 core, ulong navigation, string source)
     {
@@ -125,6 +126,29 @@ internal sealed partial class TabPage
         internal double Progress { get; private set; }
         internal bool Available { get; private set; }
         internal bool HasPicture { get; private set; }
+        private BitmapSource? openingStill;
+        internal BitmapSource? TakeOpeningStill()
+        {
+            var still = openingStill;
+            openingStill = null;
+            return still;
+        }
+
+        private static BitmapSource? DecodeStill(string value)
+        {
+            const string prefix = "data:image/jpeg;base64,";
+            if (value.Length > 256 * 1024 || !value.StartsWith(prefix, StringComparison.Ordinal)) return null;
+            try
+            {
+                using var buffer = new MemoryStream(Convert.FromBase64String(value[prefix.Length..]));
+                var image = new JpegBitmapDecoder(buffer, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
+                return image.PixelWidth <= 480 && image.PixelHeight <= 270 ? image : null;
+            }
+            catch (Exception e) when (e is FormatException or IOException or NotSupportedException || VideoError(e))
+            {
+                return null;
+            }
+        }
         internal bool InContext(int executionContext) => context == executionContext;
 
         private async Task<JsonDocument> Call(string method, object parameters) =>
@@ -183,6 +207,9 @@ internal sealed partial class TabPage
                         case "native": Native = true; return true;
                         case "meeting": Meeting = true; return true;
                         case "video": return true;
+                        case string frame when frame.StartsWith("data:image/jpeg;", StringComparison.Ordinal):
+                            openingStill = DecodeStill(frame);
+                            return true;
                     }
                 }
                 catch (Exception error) when (VideoError(error)) { }
@@ -375,6 +402,20 @@ internal sealed partial class TabPage
               document.exitPictureInPicture().catch(() => {});
             active = video = native = meeting = reason = null;
           }
+          // A detached canvas samples just the chosen video. Respect the
+          // browser's origin checks and never capture calls or protected video.
+          function still(v) {
+            if (v.srcObject || v.mediaKeys || v.readyState < 2 || !v.videoWidth || !v.videoHeight) return;
+            try {
+              const scale = Math.min(1,480/v.videoWidth,270/v.videoHeight);
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.max(1,Math.round(v.videoWidth*scale));
+              canvas.height = Math.max(1,Math.round(v.videoHeight*scale));
+              canvas.getContext('2d',{alpha:false}).drawImage(v,0,0,canvas.width,canvas.height);
+              const frame = canvas.toDataURL('image/jpeg',.8);
+              if (frame.startsWith('data:image/jpeg;base64,') && frame.length <= 262144) return frame;
+            } catch {}
+          }
           async function find(options) {
             if (document.fullscreenElement || window.documentPictureInPicture?.window) return;
             if (options.scrolled && (!window.__searchScrolledVideo?.pastVideo() || document.pictureInPictureElement)) return;
@@ -401,7 +442,10 @@ internal sealed partial class TabPage
             }
             // WebView2 may require a fresh page gesture for native PiP. Do
             // not synthesise one for a tab switch. Use the existing surface.
-            if (!options.scrolled && active === options.id && alone(v)) { video = v; return 'video'; }
+            if (!options.scrolled && active === options.id && alone(v)) {
+              video = v;
+              return still(v) || 'video';
+            }
           }
         """ + YouTubePiPSkip.Script + """
           function state({command,skip,id}) {
@@ -425,7 +469,8 @@ internal sealed partial class TabPage
             if ((command === 'back' || command === 'forward') && Number.isFinite(video.duration))
               video.currentTime = Math.max(0,Math.min(video.duration,video.currentTime+(command === 'back' ? -15 : 15)));
             const available = skip && !native && !cause && offerSkip(video,command === 'skip');
-            return {available:true,picture:cause !== 'gone',playing:!video.paused,skip:available,
+            return {available:true,picture:!cause && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0,
+              playing:!video.paused,skip:available,
               progress:Number.isFinite(video.duration) && video.duration > 0 ? video.currentTime / video.duration : 0};
           }
           addEventListener('pagehide',() => land(active),true);

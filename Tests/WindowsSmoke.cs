@@ -810,6 +810,7 @@ internal static partial class SmokeTest
                 app.Prefs.Welcomed = true;
                 await ExerciseFloatingVideo(app, baseUrl, timeout.Token);
                 await ExerciseFloatControls(app, baseUrl, timeout.Token);
+                await ExerciseNativePiP(app, baseUrl, timeout.Token);
                 await ExerciseMeetMiniWindow(app, baseUrl, timeout.Token);
                 await ExerciseYouTubeFloatingSetting(app, baseUrl, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS floating video, controls, the Meet mini window and the Skip Ad setting.");

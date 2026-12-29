@@ -458,7 +458,7 @@ internal sealed partial class BrowserWindow
         {
             var bounds = surface.TransformToAncestor(run).TransformBounds(new Rect(surface.RenderSize));
             previousSelection = (bounds, current.Space, current.Tab, current.Icons,
-                surface.RenderTransform is TransformGroup group && group.Children.Any(child => child.HasAnimatedProperties));
+                surface.RenderTransform is TransformGroup group && !group.Value.IsIdentity);
         }
         else if (sidebarSelection == null) previousSelection = null;
         sidebarSelection = null;

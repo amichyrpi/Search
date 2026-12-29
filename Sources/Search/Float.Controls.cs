@@ -263,16 +263,21 @@ internal sealed class FloatingVideo : Window
 
     private bool Animates => !app.Prefs.InstantMotion && SystemParameters.ClientAreaAnimation;
 
-    private void Fade(UIElement view, double to, double seconds)
+    private void Fade(UIElement view, double to, double seconds, Action? finished = null)
     {
         var from = view.Opacity;
         view.BeginAnimation(OpacityProperty, null);
         view.Opacity = to;
         if (Animates && from != to)
-            view.BeginAnimation(OpacityProperty, new DoubleAnimation(from, to, TimeSpan.FromSeconds(seconds))
+        {
+            var fade = new DoubleAnimation(from, to, TimeSpan.FromSeconds(seconds))
             {
                 FillBehavior = FillBehavior.Stop
-            });
+            };
+            if (finished != null) fade.Completed += (_, _) => finished();
+            view.BeginAnimation(OpacityProperty, fade);
+        }
+        else finished?.Invoke();
     }
 
     private void Reveal()
@@ -287,8 +292,9 @@ internal sealed class FloatingVideo : Window
 
     private void Uncover()
     {
+        if (!opening.IsEnabled) return;
         opening.Stop();
-        if (cover.Opacity > 0) Fade(cover, 0, .12);
+        Fade(cover, 0, .12, () => cover.Child = null);
     }
 
     private static FloatFrame Area(Forms.Screen screen, Window window, bool entireScreen = false)
@@ -727,6 +733,8 @@ internal sealed class FloatingVideo : Window
 
     internal void Open()
     {
+        if (movie.TakeOpeningStill() is { } still)
+            cover.Child = new Image { Source = still, Stretch = Stretch.Uniform };
         Show();
         movie.Page.PresentMovie(layer, movie.Meeting, () => browser.LandVideo());
         opening.Start();
@@ -736,6 +744,7 @@ internal sealed class FloatingVideo : Window
     {
         if (released) return;
         released = true;
+        cover.Child = null;
         Remember();
         opening.Stop();
         wheelEnd.Stop();

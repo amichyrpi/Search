@@ -104,7 +104,8 @@ internal static partial class SmokeTest
         p.GlassDark = 0;
         p.GlassClear = .5;
         p.GlassGrain = .2;
-        var window = app.OpenWindow(new WindowSession { Width = 960, Height = 620 }, show: false);
+        var session = new WindowSession { Width = 960, Height = 620 };
+        var window = app.OpenWindow(session, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Left = window.Top = -30000;
@@ -189,6 +190,35 @@ internal static partial class SmokeTest
             active.Pinned = true;
             await Apply();
             Check(HasLens(), "A plain pinned square gets a lens.");
+            var space = session.Spaces.Single(item => item.Id == session.SpaceId);
+            var siblings = Enumerable.Range(1, 5).Select(i => new Tab { Pinned = true, Url = origin + "/pin-" + i }).ToArray();
+            space.Tabs.AddRange(siblings);
+            await Apply();
+            var pinGrid = VisualChildren(window).OfType<Canvas>().Single(item =>
+                AutomationProperties.GetAutomationId(item) == "PinGrid");
+            var selected = window.VisibleTabButton(active)!;
+            Rect PinLens()
+            {
+                var highlight = VisualChildren(pinGrid).OfType<LensBorder>().Single(item =>
+                    item.IsVisible && item.Background is LinearGradientBrush);
+                Rect Bounds(FrameworkElement element) =>
+                    element.TransformToAncestor(pinGrid).TransformBounds(new Rect(element.RenderSize));
+                var painted = Bounds(highlight);
+                var button = Bounds(selected);
+                Check(selected.IsAncestorOf(highlight) && painted.Width > 0 && painted.Height > 0 &&
+                    Math.Abs(painted.Left + painted.Width / 2 - button.Left - button.Width / 2) <= 1 &&
+                    Math.Abs(painted.Top + painted.Height / 2 - button.Top - button.Height / 2) <= 1,
+                    "The only glass highlight stays centred on the selected pin.");
+                return painted;
+            }
+            var resting = PinLens();
+            window.ProbeTabDrag(pinGrid, siblings[^1], new Point(5, 5), DragDrop.PreviewDragOverEvent);
+            await Idle(window, token);
+            Check(PinLens().Location != resting.Location, "Opening a drop slot moves the lens with its pin.");
+            window.ProbeTabDrag(pinGrid, siblings[^1], new Point(-10, -10), DragDrop.PreviewDragLeaveEvent);
+            await Idle(window, token);
+            Check(PinLens() == resting, "Leaving the grid restores the highlighted pin to its original bounds.");
+            foreach (var sibling in siblings) space.Tabs.Remove(sibling);
             p.LiquidPins = false;
             await Apply();
             Check(!HasLens(), "Pinned squares can opt out independently.");
@@ -443,6 +473,9 @@ internal static partial class SmokeTest
     [DllImport("user32.dll", EntryPoint = "GetAncestor")]
     private static extern nint GlassWindowRoot(nint hwnd, uint flags);
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmFlush();
+
     private static async Task CheckCompositedGlass(BrowserWindow window, Grid root, TabPage page, CancellationToken token)
     {
         var marker = new Border
@@ -550,6 +583,7 @@ internal static partial class SmokeTest
                 {
                     if (attempt % 5 == 0) BringFixtureBehindGlass();
                     await Task.Delay(50, token);
+                    Marshal.ThrowExceptionForHR(DwmFlush());
                     var sample = ReadPixel(root.PointToScreen(new Point(76, root.ActualHeight * .74)));
                     value = sample.R - sample.B;
                     consecutive = (red ? value > 0 : value < 0) ? consecutive + 1 : 0;

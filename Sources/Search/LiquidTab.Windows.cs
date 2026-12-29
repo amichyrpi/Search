@@ -97,7 +97,13 @@ internal sealed partial class BrowserWindow
         }
         var clock = timeline.CreateClock();
         clocks.Add(clock);
-        clock.Completed += (_, _) => clocks.Remove(clock);
+        clock.Completed += (_, _) =>
+        {
+            // FillBehavior.Stop restores the base value but leaves a clock
+            // attached. Remove only this clock, never a newer retargeted one.
+            clocks.Remove(clock);
+            clock.Controller!.Remove();
+        };
         target.ApplyAnimationClock(property, clock);
     }
 

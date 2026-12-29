@@ -207,6 +207,8 @@ internal static partial class SmokeTest
                     await Task.Delay(620, token);
                     Check(!VisualChildren(win).OfType<ContentPresenter>().Any(item => item.Effect is RefractingLabel),
                         "The optical pass is released after the lens resumes.");
+                    Check(motion.Children.All(child => !child.HasAnimatedProperties),
+                        "A settled lens releases its animation clocks instead of looking perpetually in motion.");
                     Check(Bounds(LivePill()) == Bounds(Find(blank)), "The glass settles exactly on the next tab.");
                     win.Select(current, focus: false);
                     await Layout(false);
