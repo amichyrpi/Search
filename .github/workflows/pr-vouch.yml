@@ -4,8 +4,9 @@ on:
   push:
     branches: [main]
     paths: [.github/VOUCHED.td, .github/workflows/pr-vouch.yml, .github/pr-labels.cjs]
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_run:
+    workflows: [PR Label Tests]
+    types: [completed]
   issue_comment:
     types: [created]
 
@@ -14,21 +15,26 @@ permissions:
 
 jobs:
   collect:
-    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, '/recheck-vouch'))
+    if: >-
+      (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request') &&
+      (github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, '/recheck-vouch')))
     runs-on: ubuntu-24.04
     permissions:
+      contents: read
       pull-requests: read
     outputs:
       targets: ${{ steps.collect.outputs.result }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github
       - id: collect
         uses: actions/github-script@v8
         with:
           script: |
-            const pr = context.payload.pull_request || context.payload.issue
-            const pulls = pr ? [pr] : await github.paginate(github.rest.pulls.list, {
-              ...context.repo, state: 'open', per_page: 100
-            })
+            const pulls = await require('./.github/pr-labels.cjs').targetPulls({github, context})
             return pulls.map(({number, user}) => ({number, login: user.login}))
 
   label:

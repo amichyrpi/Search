@@ -1,4 +1,4 @@
-// Only load this module from the default branch. Never check out a PR head.
+// Jobs with write access load this module only from the default branch.
 const sizes = [
   [10, 'XS', '0e8a16', '0–9'], [30, 'S', '5ebd3e', '10–29'],
   [100, 'M', 'fbca04', '30–99'], [500, 'L', 'fe7d37', '100–499'],
@@ -66,10 +66,33 @@ function countChanges(git, range) {
   return sizeFor(count(git(...args)), count(git(...args, '--', '.', ...exclude)))
 }
 
+// workflow_run.pull_requests may be empty, especially for forks. Resolve
+// the PR and author from GitHub rather than trusting artifacts from a PR.
+async function targetPulls({github, context}) {
+  const {eventName, payload, repo} = context
+  if (eventName === 'issue_comment') return payload.issue?.pull_request ? [payload.issue] : []
+  const options = {...repo, state: 'open', per_page: 100}
+  if (eventName === 'push' || eventName === 'workflow_dispatch') {
+    return github.paginate(github.rest.pulls.list, options)
+  }
+  const run = payload.workflow_run
+  if (eventName !== 'workflow_run' || run?.event !== 'pull_request' ||
+      !run.head_repository?.id || !run.head_branch || !run.head_sha) return []
+  const owner = run.head_repository.owner?.login
+  if (owner) options.head = owner + ':' + run.head_branch
+  const pulls = await github.paginate(github.rest.pulls.list, options)
+  return pulls.filter(pr => pr.head.repo?.id === run.head_repository.id &&
+    pr.head.ref === run.head_branch && pr.head.sha === run.head_sha)
+}
+
 async function labelSize(env) {
+  const pulls = await targetPulls(env)
+  if (!pulls.length && env.context.eventName !== 'workflow_run') await sync(env, sizeLabels)
+  for (const pr of pulls) await labelPullSize(env, pr)
+}
+
+async function labelPullSize(env, pr) {
   const {context, core} = env
-  const pr = context.payload.pull_request
-  if (!pr) return sync(env, sizeLabels)
   const {execFileSync} = require('node:child_process')
   const {mkdtempSync, rmSync} = require('node:fs')
   const dir = mkdtempSync(require('node:path').join(process.env.RUNNER_TEMP, 'size-'))
@@ -88,4 +111,4 @@ async function labelVouch(env, number, status) {
   await sync(env, vouchLabels, number, vouchFor(status))
 }
 
-module.exports = {labelSize, labelVouch, sizeFor, vouchFor, countChanges}
+module.exports = {targetPulls, labelSize, labelVouch, sizeFor, vouchFor, countChanges}
