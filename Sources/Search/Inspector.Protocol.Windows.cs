@@ -187,13 +187,16 @@ internal static class InspectorProtocol
 internal sealed record InspectorNode(int BackendId, int ChildCount, string Title, IReadOnlyList<InspectorNode> Children,
     bool UnknownRole = false)
 {
+    internal bool IsElement => Title.StartsWith('<') && !Title.StartsWith("<!", StringComparison.Ordinal);
+
     internal static InspectorNode Read(JsonElement node, bool showUserAgentShadow)
     {
         var title = node.GetProperty("nodeName").GetString() ?? "";
         var value = node.GetProperty("nodeValue").GetString() ?? "";
         var unknownRole = false;
         if (node.TryGetProperty("shadowRootType", out var shadow)) title = $"#shadow-root ({shadow.GetString()})";
-        if (node.GetProperty("nodeType").GetInt32() == 1)
+        var nodeType = node.GetProperty("nodeType").GetInt32();
+        if (nodeType == 1)
         {
             var attributes = node.TryGetProperty("attributes", out var pairs) ? pairs : default;
             var parts = new List<string>();
@@ -207,6 +210,7 @@ internal sealed record InspectorNode(int BackendId, int ChildCount, string Title
                 }
             title = "<" + title.ToLowerInvariant() + string.Concat(parts) + ">";
         }
+        else if (nodeType == 10) title = $"<!DOCTYPE {title}>";
         else if (value.Length != 0) title += " " + Short(value.Trim());
         var children = new List<InspectorNode>();
         // A depth-limited host must still expand to show its light DOM children.
@@ -446,7 +450,8 @@ internal sealed partial class InspectorView
         var revision = ++elementsRevision;
         try
         {
-            var result = await InspectorProtocol.Call(core, "DOM.getDocument", new { depth = 1, pierce = showUserAgentShadow });
+            // Show head and body immediately, keeping the page contents lazy.
+            var result = await InspectorProtocol.Call(core, "DOM.getDocument", new { depth = 2, pierce = showUserAgentShadow });
             if (!CurrentDocument(document) || revision != elementsRevision) return;
             var root = InspectorNode.Read(result.GetProperty("root"), showUserAgentShadow);
             ClearDOMHover();
@@ -458,6 +463,9 @@ internal sealed partial class InspectorView
             var item = ElementItem(root, document);
             elements.Items.Add(item);
             item.IsExpanded = true;
+            foreach (var child in item.Items.OfType<DOMTreeItem>())
+                if (child.Tag is InspectorNode { Title: var title } &&
+                    (title == "<html>" || title.StartsWith("<html ", StringComparison.Ordinal))) child.IsExpanded = true;
             if (selected is not null)
             {
                 elements.Items.Insert(0, selected);
@@ -475,7 +483,7 @@ internal sealed partial class InspectorView
     private DOMTreeItem ElementItem(InspectorNode node, long document, int depth = 0)
     {
         var item = new DOMTreeItem(depth) { Header = node.Title, Tag = node };
-        if (wrapDOMLines) item.HeaderTemplate = wrappedDOMLine;
+        item.HeaderTemplate = wrapDOMLines ? wrappedDOMLine : singleDOMLine;
         if (node.UnknownRole)
         {
             item.Header = node.Title + "  ⚠ role";
@@ -522,7 +530,7 @@ internal sealed partial class InspectorView
         ResetElementDetails(node.Title);
         var document = Target.InspectorDocument;
         var revision = ++detailsRevision;
-        if (node.Title.StartsWith('<'))
+        if (node.IsElement)
         {
             pendingStyles = node;
             RequestElementStyles();

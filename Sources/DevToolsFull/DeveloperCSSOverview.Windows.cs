@@ -133,7 +133,8 @@ internal sealed partial class InspectorView
         body.Children.Add(cssGroups);
         body.Children.Add(cssRows);
         body.Children.Add(cssNodes);
-        body.SizeChanged += (_, _) => cssGroups.MaxWidth = Math.Min(190, body.ActualWidth * .42);
+        cssGroups.MaxWidth = 190;
+        panel.Children.Add(SectionPicker(panel, cssGroups));
         panel.Children.Add(body);
         cssPane.Child = panel;
     }

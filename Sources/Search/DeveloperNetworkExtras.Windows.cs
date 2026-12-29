@@ -19,7 +19,7 @@ internal sealed partial class InspectorView
     private int networkFrameGeneration;
     private bool capturingNetworkFrame;
 
-    private void BuildNetworkScreenshots(DockPanel actions)
+    private void BuildNetworkScreenshots(Panel actions)
     {
         AutomationProperties.SetAutomationId(networkScreenshots, "WebInspectorNetworkScreenshots");
         AutomationProperties.SetAutomationId(networkShots, "WebInspectorNetworkFrames");

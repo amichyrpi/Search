@@ -4,6 +4,21 @@ namespace Search.Windows;
 
 internal static partial class SearchPicker
 {
+    // An implicit style also reaches controls created lazily in inspector panels.
+    internal static Style StyleForScope() => new(typeof(ComboBox))
+    {
+        Setters =
+        {
+            new Setter(Control.TemplateProperty, ClosedAndPopup.Value),
+            new Setter(ItemsControl.ItemContainerStyleProperty, Rows.Value),
+            new Setter(Control.FontFamilyProperty, Design.SmallText),
+            new Setter(Control.FontSizeProperty, 12d),
+            new Setter(Control.ForegroundProperty, new DynamicResourceExtension("Ink")),
+            new Setter(FrameworkElement.MinHeightProperty, 22d),
+            new Setter(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center)
+        }
+    };
+
     internal static void Apply(ComboBox picker)
     {
         picker.SetCurrentValue(ComboBox.IsEditableProperty, false);

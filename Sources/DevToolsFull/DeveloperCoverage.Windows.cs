@@ -132,7 +132,7 @@ internal sealed partial class InspectorView
         columns.Columns.Add(new GridViewColumn { Header = MakeColumnHeader("Usage"), Width = 160,
             CellTemplate = new DataTemplate { VisualTree = new FrameworkElementFactory(typeof(CoverageBar)) } });
         coverageTable.View = columns;
-        var rowStyle = new Style(typeof(ListViewItem));
+        var rowStyle = new Style(typeof(ListViewItem), TryFindResource(typeof(ListViewItem)) as Style);
         rowStyle.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
         rowStyle.Setters.Add(new Setter(ToolTipProperty, new Binding(nameof(CoverageEntry.Url))));
         coverageTable.ItemContainerStyle = rowStyle;

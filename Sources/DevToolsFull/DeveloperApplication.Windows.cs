@@ -87,13 +87,15 @@ internal sealed partial class InspectorView
             Children.Add(status);
 
             StyleList(navigation, "ApplicationSections", "Application sections");
+            navigation.Padding = new Thickness(0, 0, 10, 0);
             navigation.SelectionChanged += (_, _) =>
             {
                 sort = -1;
                 query.Clear();
                 _ = Reload();
             };
-            SizeChanged += (_, _) => navigation.MaxWidth = Math.Min(180, ActualWidth * .34);
+            navigation.MaxWidth = 180;
+            Children.Add(SectionPicker(this, navigation));
             Children.Add(navigation);
 
             var content = new Grid();

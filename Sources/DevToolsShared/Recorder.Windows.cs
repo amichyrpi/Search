@@ -69,9 +69,8 @@ internal sealed class InspectorRecorderPane : DockPanel
         Design.Use(status, TextBlock.ForegroundProperty, "Ink");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         Add(status, "Status", "Recording status");
-        Design.StyleEntry(title);
-        title.Padding = new Thickness(5, 3, 5, 3);
-        title.MinHeight = 26;
+        InspectorView.SetEntry(title, "RecorderTitle", "Recording title");
+        list.BorderThickness = new Thickness(0);
         Design.Use(list, Control.BackgroundProperty, "Ground");
         Design.Use(list, Control.ForegroundProperty, "Ink");
         list.ItemsSource = steps;

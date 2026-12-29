@@ -54,7 +54,7 @@
     <Compile Include="Swipe.Windows.cs;SideIcons.Windows.cs;DevMode.Windows.cs;DNSRetry.Windows.cs;OneWindow.Windows.cs" />
     <Compile Include="Pinless.Windows.cs;Inspector.Windows.cs;Inspector.Protocol.Windows.cs;Inspector.Sources.Windows.cs;FrameRate.Windows.cs;CaptivePortal.Windows.cs;CaptivePortalBar.cs;Sync.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperNetworkView.Windows.cs;../DevToolsFull/DeveloperNetworkOverview.Windows.cs;../DevToolsFull/DeveloperNetworkResponse.Windows.cs" />
-    <Compile Include="../DevToolsFull/DeveloperElements.Windows.cs;../DevToolsFull/DeveloperCSSOverview.Windows.cs" />
+    <Compile Include="Inspector.Appearance.Windows.cs;../DevToolsFull/DeveloperElements.Windows.cs;../DevToolsFull/DeveloperCSSOverview.Windows.cs" />
     <Compile Include="../DevToolsFull/DeveloperColorContrast.Windows.cs;../DevToolsFull/DeveloperStyleChains.Windows.cs" />
     <EmbeddedResource Include="../DevToolsFull/DeveloperCSSOverview.js" LogicalName="Search.Windows.Assets.DeveloperCSSOverview.js" />
     <Compile Include="../DevToolsFull/DeveloperNetworkMessages.Windows.cs" />

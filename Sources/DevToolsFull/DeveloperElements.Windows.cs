@@ -259,7 +259,9 @@ internal static class DeveloperStyle
 internal sealed partial class InspectorView
 {
     private sealed record AdoptedSheet(int BackendId, int Index, string Text, long Document);
-    private readonly ComboBox elementMode = new() { MinWidth = 100, VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly ComboBox elementMode = new() { VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly DockPanel elementModes = new() { LastChildFill = false };
+    private readonly TextBlock elementHint = Design.Text("Select an element", "Muted", 12);
     private readonly TextBox styleQuery = new() { Margin = new Thickness(4, 0, 0, 0) };
     private readonly TextBlock sheetStatus = Design.Text("", "Muted", 11);
     private readonly WrapPanel contrastFixes = new();
@@ -317,15 +319,16 @@ internal sealed partial class InspectorView
         ScrollViewer.SetHorizontalScrollBarVisibility(elements,
             value ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto);
         foreach (var row in LoadedNodes(elements).OfType<DOMTreeItem>())
-            row.HeaderTemplate = value ? wrappedDOMLine : null;
+            row.HeaderTemplate = value ? wrappedDOMLine : singleDOMLine;
     }
 
-    private static readonly DataTemplate wrappedDOMLine = WrapDOMLineTemplate();
+    private static readonly DataTemplate singleDOMLine = DOMLineTemplate(false);
+    private static readonly DataTemplate wrappedDOMLine = DOMLineTemplate(true);
 
-    private static DataTemplate WrapDOMLineTemplate()
+    private static DataTemplate DOMLineTemplate(bool wrap)
     {
-        var label = new FrameworkElementFactory(typeof(TextBlock));
-        label.SetBinding(TextBlock.TextProperty, new Binding());
+        var label = new FrameworkElementFactory(typeof(DOMLabel));
+        if (!wrap) return new DataTemplate { VisualTree = label };
         label.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
         // The WPF tree's default header column measures its content unconstrained.
         var width = new MultiBinding { Converter = new DOMLineWidth() };
@@ -335,6 +338,48 @@ internal sealed partial class InspectorView
             { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(DOMTreeItem), 1) });
         label.SetBinding(FrameworkElement.MaxWidthProperty, width);
         return new DataTemplate { VisualTree = label };
+    }
+
+    // Keep string headers for search, automation and editing. Only materialize
+    // coloured runs for rows that WPF actually displays.
+    private sealed class DOMLabel : TextBlock
+    {
+        public DOMLabel()
+        {
+            FontFamily = ChromeFonts.Mono;
+            DataContextChanged += (_, e) => Format(e.NewValue as string ?? "");
+        }
+
+        private void Format(string title)
+        {
+            Inlines.Clear();
+            if (SystemParameters.HighContrast || !title.StartsWith('<'))
+            {
+                Text = title;
+                Design.Use(this, ForegroundProperty, title.StartsWith('#') ? "AddressHint" : "Ink");
+                return;
+            }
+            void Part(string text, string colour)
+            {
+                var span = new System.Windows.Documents.Run(text);
+                span.SetResourceReference(ForegroundProperty, colour);
+                Inlines.Add(span);
+            }
+            var position = title.IndexOf(' ');
+            if (position < 0) position = title.Length;
+            Part(title[..position], "InspectorTag");
+            while (position < title.Length)
+            {
+                var start = title.IndexOf("=\"", position, StringComparison.Ordinal);
+                if (start < 0) break;
+                var end = title.IndexOf('"', start + 2);
+                if (end < 0) break;
+                Part(title[position..(start + 1)], "InspectorAttribute");
+                Part(title[(start + 1)..(end + 1)], "InspectorValue");
+                position = end + 1;
+            }
+            if (position < title.Length) Part(title[position..], "InspectorTag");
+        }
     }
 
     private readonly CheckBox showCommentsButton = Design.Tick("Show HTML comments", true);
@@ -349,8 +394,7 @@ internal sealed partial class InspectorView
         public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
         {
             if (values[0] is not double width || values[1] is not int depth) return DependencyProperty.UnsetValue;
-            const double indent = 20;
-            var inset = SystemParameters.VerticalScrollBarWidth + 4 + indent * (depth + 1);
+            var inset = SystemParameters.VerticalScrollBarWidth + 32 + 16 * depth;
             return Math.Max(24, width - inset);
         }
 
@@ -378,26 +422,45 @@ internal sealed partial class InspectorView
     private string[] matchedStyles = [];
     private string[] computedStyles = [];
     private InspectorNode? pendingStyles;
+    private bool loadingStyles;
     private bool cssEnabled;
 
     private void BuildElementPane()
     {
-        var editor = new DockPanel { Margin = new Thickness(3) };
-        var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
-        DockPanel.SetDock(bar, Dock.Top);
-        editor.Children.Add(bar);
+        var editor = new DockPanel();
+        var bar = new DockPanel { Margin = new Thickness(6, 3, 6, 3), MinHeight = 22 };
+        editor.Children.Add(Toolbar(bar));
         elementMode.ItemsSource = new[] { "Markup", "Styles", "Computed", "Inline CSS", "Event listeners",
             "Window listeners", "Accessibility tree", "Image size", "DOM Breakpoints" };
         elementMode.SelectedIndex = 0;
         AutomationProperties.SetAutomationId(elementMode, "WebInspectorElementMode");
         AutomationProperties.SetName(elementMode, "Element details");
+        var primary = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var name in elementMode.Items.Cast<string>().Take(3))
+        {
+            var tab = Design.Button(name, "Show " + name, () => elementMode.SelectedItem = name);
+            CompactTab(tab);
+            primary.Children.Add(tab);
+        }
+        void UpdateModes()
+        {
+            var compact = elementModes.ActualWidth < 250 || elementMode.SelectedIndex >= primary.Children.Count ||
+                SystemParameters.HighContrast;
+            primary.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            foreach (Button tab in primary.Children) PaintTab(tab, Equals(tab.Content, elementMode.SelectedItem));
+            elementMode.Width = compact ? Math.Min(Math.Max(0, elementModes.ActualWidth), 170) : 30;
+            elementMode.ToolTip = compact ? "Element details" : "More element details";
+        }
+        elementModes.Children.Add(primary);
+        elementModes.Children.Add(elementMode);
+        elementModes.SizeChanged += (_, _) => UpdateModes();
         elementMode.SelectionChanged += (_, _) =>
         {
+            UpdateModes();
             RequestElementStyles();
             RequestInspection();
             RenderElementDetails();
         };
-        bar.Children.Add(elementMode);
         applySheet = Design.Button("Apply", "Apply adopted style sheet", () => _ = ApplyAdoptedSheet());
         AutomationProperties.SetAutomationId(applySheet, "WebInspectorApplySheet");
         DockPanel.SetDock(applySheet, Dock.Right);
@@ -407,7 +470,11 @@ internal sealed partial class InspectorView
         sheetStatus.VerticalAlignment = VerticalAlignment.Center;
         sheetStatus.TextTrimming = TextTrimming.CharacterEllipsis;
         bar.Children.Add(sheetStatus);
-        bar.Children.Add(styleQuery);
+        bar.Children.Add(elementModes);
+        styleQuery.Margin = new Thickness(6, 4, 6, 4);
+        AutomationProperties.SetHelpText(styleQuery, "Filter by text or /regular expression/");
+        DockPanel.SetDock(styleQuery, Dock.Top);
+        editor.Children.Add(styleQuery);
         DockPanel.SetDock(contrastFixes, Dock.Bottom);
         editor.Children.Add(contrastFixes);
         BuildInlineEditor();
@@ -417,6 +484,9 @@ internal sealed partial class InspectorView
         details.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         details.AcceptsReturn = true;
         details.FontFamily = ChromeFonts.Mono;
+        details.FontSize = 12;
+        details.Padding = new Thickness(8, 6, 8, 6);
+        details.BorderThickness = new Thickness(0);
         StyleList(accessibilityTree, "WebInspectorAccessibilityTree", "Accessibility tree. Press Enter to reveal a DOM node.");
         void RevealAccessibleNode()
         {
@@ -431,10 +501,20 @@ internal sealed partial class InspectorView
         };
         var content = new Grid();
         content.Children.Add(details);
+        elementHint.HorizontalAlignment = HorizontalAlignment.Center;
+        elementHint.IsHitTestVisible = false;
+        details.TextChanged += (_, _) =>
+        {
+            if (details.Text.Length > 0) elementHint.Visibility = Visibility.Collapsed;
+        };
+        content.Children.Add(elementHint);
         content.Children.Add(accessibilityTree);
         content.Children.Add(domBreakpointsView);
         editor.Children.Add(content);
         StyleList(elements, "WebInspectorElements", "Elements tree");
+        elements.FontFamily = ChromeFonts.Mono;
+        elements.FontSize = 12;
+        elements.Padding = new Thickness(4);
         InstallDOMBreakMenu();
         elements.SelectedItemChanged += (_, e) =>
         {
@@ -448,6 +528,7 @@ internal sealed partial class InspectorView
             {
                 detailsRevision++;
                 pendingStyles = null;
+                loadingStyles = false;
                 activeSheet = sheet;
                 inspectionRevision++;
                 accessibilityTree.Items.Clear();
@@ -458,38 +539,42 @@ internal sealed partial class InspectorView
         elements.MouseMove += (_, e) => HoverDOMRow(e.OriginalSource);
         elements.MouseLeave += (_, _) => ClearDOMHover();
         elements.Unloaded += (_, _) => ClearDOMHover();
-        var split = new Grid();
-        split.ColumnDefinitions.Add(new ColumnDefinition());
-        split.ColumnDefinitions.Add(new ColumnDefinition());
-        split.RowDefinitions.Add(new RowDefinition());
-        split.RowDefinitions.Add(new RowDefinition());
         var treePane = new DockPanel();
-        showCommentsButton.Margin = new Thickness(5, 2, 5, 2);
+        var treeTools = new DockPanel { Margin = new Thickness(6, 3, 6, 3) };
+        var options = new WrapPanel();
+        showCommentsButton.Margin = new Thickness(6, 0, 4, 0);
+        showCommentsButton.MinHeight = wrapDOMLinesButton.MinHeight = 22;
         AutomationProperties.SetAutomationId(showCommentsButton, "WebInspectorShowComments");
         showCommentsButton.Click += (_, _) => ChangeShowComments(showCommentsButton.IsChecked == true);
-        var scroll = Design.Button("Scroll into view", "Scroll selected node into view", () => _ = ScrollSelectedNode());
+        var scroll = ToolIcon("M1,6 V2 H5 M11,2 H15 V6 M1,10 V14 H5 M11,14 H15 V10 M10.5,8 A2.5,2.5 0 1 1 5.5,8 A2.5,2.5 0 1 1 10.5,8",
+            "Scroll selected node into view", () => _ = ScrollSelectedNode());
         AutomationProperties.SetAutomationId(scroll, "WebInspectorScrollToNode");
-        var treeTools = new WrapPanel();
-        treeTools.Children.Add(showCommentsButton);
+        options.Children.Add(showCommentsButton);
         wrapDOMLinesButton.Margin = showCommentsButton.Margin;
         AutomationProperties.SetAutomationId(wrapDOMLinesButton, "WebInspectorWrapDOMLines");
         wrapDOMLinesButton.Click += (_, _) => ChangeWrapDOMLines(wrapDOMLinesButton.IsChecked == true);
-        treeTools.Children.Add(wrapDOMLinesButton);
+        options.Children.Add(wrapDOMLinesButton);
+        treeTools.Children.Add(options);
+        treeTools.SizeChanged += (_, e) => DockPanel.SetDock(options, e.NewSize.Width < 420 ? Dock.Bottom : Dock.Right);
+        var refresh = ToolIcon("M13.5,6 A5.8,5.8 0 1 0 13.5,10 M13.5,2 V6 H9.5",
+            "Refresh elements", () => _ = RefreshElements());
+        treeTools.Children.Add(refresh);
         treeTools.Children.Add(scroll);
-        DockPanel.SetDock(treeTools, Dock.Top);
-        treePane.Children.Add(treeTools);
-        treePane.Children.Add(elements);
-        split.Children.Add(treePane);
-        split.Children.Add(editor);
-        split.SizeChanged += (_, _) =>
+        SetEntry(domQuery, "WebInspectorDOMFilter", "Find in Elements");
+        domQuery.TextChanged += (_, _) =>
         {
-            var wide = split.ActualWidth >= 630;
-            split.ColumnDefinitions[1].Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-            split.RowDefinitions[1].Height = wide ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-            Grid.SetColumn(editor, wide ? 1 : 0);
-            Grid.SetRow(editor, wide ? 0 : 1);
+            if (domQuery.Text.Length != 0) Find(InspectorFind.Next, fromStart: true);
         };
-        elementPane.Children.Add(split);
+        domQuery.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter || domQuery.Text.Length == 0) return;
+            Find(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? InspectorFind.Previous : InspectorFind.Next);
+            e.Handled = true;
+        };
+        treeTools.Children.Add(domQuery);
+        treePane.Children.Add(Toolbar(treeTools));
+        treePane.Children.Add(elements);
+        elementPane.Children.Add(InspectorSplit(InspectorTool.Elements, treePane, editor));
         ResetElementDetails();
     }
 
@@ -507,17 +592,21 @@ internal sealed partial class InspectorView
         if (hoveredDOMNode is { } backendId) ScheduleDOMHover(backendId);
     }
 
+    private TreeViewItem? DOMRowAt(object source)
+    {
+        // A hit on a syntax-coloured Run starts in the content tree.
+        var hit = source as DependencyObject;
+        while (hit is FrameworkContentElement content) hit = content.Parent;
+        for (; hit is Visual && hit != elements; hit = VisualTreeHelper.GetParent(hit))
+            if (hit is TreeViewItem row) return row;
+        return null;
+    }
+
     private void HoverDOMRow(object source)
     {
         if (wantsPicker || overlayPicking || tool != InspectorTool.Elements || dead || !Target.CanUseInspector) return;
-        InspectorNode? node = null;
-        for (var hit = source as Visual; hit is not null && hit != elements; hit = VisualTreeHelper.GetParent(hit) as Visual)
-        {
-            if (hit is not TreeViewItem row) continue;
-            node = row.Tag as InspectorNode;
-            break;
-        }
-        var backendId = node is not null && node.Title.StartsWith('<') ? node.BackendId : (int?)null;
+        var node = DOMRowAt(source)?.Tag as InspectorNode;
+        var backendId = node is { IsElement: true } ? node.BackendId : (int?)null;
         if (hoveredDOMNode == backendId) return;
         if (backendId is not { } target) { ClearDOMHover(); return; }
         hoveredDOMNode = target;
@@ -608,6 +697,7 @@ internal sealed partial class InspectorView
         inlineValue.Clear();
         RequestInspection();
         pendingStyles = null;
+        loadingStyles = false;
         elementMarkup = markup;
         matchedStyles = computedStyles = [];
         RenderElementDetails();
@@ -626,7 +716,7 @@ internal sealed partial class InspectorView
         if (showingBreakpoints) PaintDOMBreakpoints();
         inlineEditor.Visibility = !editing && mode == "Inline CSS" ? Visibility.Visible : Visibility.Collapsed;
         applySheet.Visibility = sheetStatus.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
-        elementMode.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
+        elementModes.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
         styleQuery.Visibility = !editing && (listeners || mode is "Styles" or "Computed") ? Visibility.Visible : Visibility.Collapsed;
         contrastFixes.Visibility = !editing && elementMode.SelectedIndex == 1 && styleQuery.Text.Length == 0 &&
             contrastFixes.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -641,6 +731,11 @@ internal sealed partial class InspectorView
             _ => string.Join(Environment.NewLine, DeveloperStyle.Filter(inspectionLines, listeners ? styleQuery.Text : ""))
         });
         details.IsUndoEnabled = editing;
+        elementHint.Visibility = !editing && details.Visibility == Visibility.Visible && details.Text.Length == 0
+            ? Visibility.Visible : Visibility.Collapsed;
+        elementHint.Text = loadingStyles && mode is ("Styles" or "Computed" or "Inline CSS") ? "Loading styles…" :
+            styleQuery.Visibility == Visibility.Visible && styleQuery.Text.Length > 0 ? "No matches" :
+            elements.SelectedItem == null ? "Select an element" : "No details for this node";
         details.ScrollToHome();
         details.ToolTip = editing ? "Edit the adopted style sheet and choose Apply." : elementMode.SelectedItem;
         AutomationProperties.SetName(details, editing ? "Adopted style sheet CSS" : $"Selected element {elementMode.SelectedItem}");
@@ -908,6 +1003,8 @@ internal sealed partial class InspectorView
             pendingStyles == null || dead || inspectedCore is not { } core) return;
         var node = pendingStyles;
         pendingStyles = null;
+        loadingStyles = true;
+        elementHint.Text = "Loading styles…";
         _ = LoadElementStyles(core, node, Target.InspectorDocument, detailsRevision);
     }
 
@@ -949,6 +1046,7 @@ internal sealed partial class InspectorView
             if (!Current()) return;
             matchedStyles = computedStyles = ["Styles are unavailable for this element."];
         }
+        loadingStyles = false;
         if (elementMode.SelectedIndex != 0) RenderElementDetails();
     }
 

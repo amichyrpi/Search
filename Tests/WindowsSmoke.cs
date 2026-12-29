@@ -716,6 +716,19 @@ internal static partial class SmokeTest
             finally { timeout.Cancel(); }
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS_UI") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseInspectorAppearance(app, baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
+                    "PASS inspector theme, element details, narrow layout, filters and settings.");
+                app.Shutdown();
+            }
+            finally { timeout.Cancel(); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_DEVTOOLS") == "1")
         {
             try

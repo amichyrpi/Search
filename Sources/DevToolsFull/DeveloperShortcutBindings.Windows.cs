@@ -65,6 +65,8 @@ internal sealed partial class InspectorView
         DockPanel.SetDock(tabs, Dock.Top);
         var preferencesTab = Design.Button("Preferences", "DevTools preferences", () => { });
         var shortcutsTab = Design.Button("Shortcuts", "DevTools shortcuts", () => { });
+        CompactTab(preferencesTab);
+        CompactTab(shortcutsTab);
         preferencesTab.Click += (_, _) => Show(preferences);
         shortcutsTab.Click += (_, _) => Show(list);
         tabs.Children.Add(preferencesTab);
@@ -79,10 +81,8 @@ internal sealed partial class InspectorView
             content.ScrollToTop();
             var active = section == list ? shortcutsTab : preferencesTab;
             var inactive = section == list ? preferencesTab : shortcutsTab;
-            inactive.Background = Brushes.Transparent;
-            AutomationProperties.SetItemStatus(inactive, "");
-            Design.Use(active, Control.BackgroundProperty, "Wash");
-            AutomationProperties.SetItemStatus(active, "Selected");
+            PaintTab(inactive, false);
+            PaintTab(active, true);
             if (section == list) RefreshShortcutSettings();
         }
 
@@ -146,7 +146,7 @@ internal sealed partial class InspectorView
         shortcutSettings.IsVisibleChanged += (_, _) =>
         {
             if (!shortcutSettings.IsVisible) recordingKey = null;
-            else Show(list);
+            else Show(openPreferences ? preferences : list);
         };
         shortcutSettings.IsKeyboardFocusWithinChanged += (_, _) =>
         {
@@ -172,12 +172,22 @@ internal sealed partial class InspectorView
         return true;
     }
 
-    private void OpenShortcutSettings()
+    private bool openPreferences;
+
+    private void OpenShortcutSettings() => OpenInspectorSettings(preferences: false);
+
+    private void OpenInspectorSettings(bool preferences)
     {
+        openPreferences = preferences;
         if (shortcutRows.Count == 0) BuildShortcutSettings();
         quickBox.Visibility = Visibility.Collapsed;
         quickList.ItemsSource = null;
         shortcutSettings.Visibility = Visibility.Visible;
+        if (preferences)
+        {
+            shortcutSettings.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+            return;
+        }
         if (!shortcutPreset.Focus())
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
             {

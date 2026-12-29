@@ -267,11 +267,19 @@ internal static partial class SmokeTest
         range = await Select("#parity-range");
         Check(Rows(range).Any(row => Equals(row.Header, "#shadow-root (user-agent)")),
             "The range input exposes the real browser shadow tree when requested.");
+        TextBlock RangeLabel()
+        {
+            inspector.UpdateLayout();
+            var labels = VisualChildren(range).OfType<TextBlock>().ToArray();
+            var label = labels.SingleOrDefault(item => Equals(item.DataContext, range.Header));
+            Check(label is not null && Equals(new System.Windows.Documents.TextRange(label.ContentStart, label.ContentEnd).Text, range.Header),
+                $"The visible runs must reproduce {range.Header}. Rendered labels: {string.Join(" | ", labels.Select(x => x.Text))}.");
+            return label!;
+        }
         tree.MaxWidth = 180;
         try
         {
-            inspector.UpdateLayout();
-            var label = VisualChildren(range).OfType<TextBlock>().Single(item => Equals(item.Text, range.Header));
+            var label = RangeLabel();
             Check(label.TextWrapping == TextWrapping.Wrap && label.ActualHeight > label.FontSize * 2 &&
                 ScrollViewer.GetHorizontalScrollBarVisibility(tree) == ScrollBarVisibility.Disabled,
                 $"The visible markup label spans multiple lines within the narrow Elements viewport. " +
@@ -282,7 +290,7 @@ internal static partial class SmokeTest
         Check(wrap.IsChecked == true, "The Elements toolbar shares the word wrap preference.");
         wrap.IsChecked = false;
         wrap.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
-        Check(range.HeaderTemplate == null &&
+        Check(RangeLabel().TextWrapping == TextWrapping.NoWrap &&
             ScrollViewer.GetHorizontalScrollBarVisibility(tree) == ScrollBarVisibility.Auto,
             "The toolbar restores single-line markup and horizontal scrolling.");
         await ShowInspectorPreferences(inspector, window, token);
