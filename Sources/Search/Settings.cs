@@ -1122,7 +1122,8 @@ internal sealed partial class WpfSettings : UserControl
                     Row(pair.Site, remove, presentation: ("link", $"Opens {pair.Name} without asking"));
                 }
                 Section("Network", "\uE774");
-                if (Found("Proxy HTTP SOCKS5 network.proxy server port")) AddProxySettings();
+                AddProxySettings(Found("Proxy HTTP SOCKS5 network.proxy server port"),
+                    Found("Private proxy HTTP SOCKS5 network.privateProxy server port"));
                 Section("Privacy and history", "\uEA18");
                 Toggle("Remember browsing history", Prefs.SaveHistory, value => Prefs.SaveHistory = value);
                 Section("Clear", "trash");

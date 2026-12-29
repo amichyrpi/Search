@@ -59,11 +59,11 @@ internal sealed partial class App
         if (space == null) return false;
         if (little)
         {
-            OpenLittle(url.AbsoluteUri, space.Profile, selected, previous);
+            OpenLittle(url.AbsoluteUri, space.Profile, selected, previous, externalLink: true);
             return true;
         }
         if (FindChosenLinkWindow(selected) is not { } destination) return false;
-        destination.OpenTab(url.AbsoluteUri);
+        destination.OpenTab(url.AbsoluteUri).OpenedFromAnotherApp = true;
         return true;
     }
 

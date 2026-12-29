@@ -383,11 +383,11 @@ internal sealed partial class TabPage
     internal Func<SavedCard, SavedLoginSite, Func<bool>, Task<bool>>? TestPaymentCardVerify { get; set; }
 #endif
 
-    // Runs only in the password fill world's top-level HTTPS document, after
+    // Runs only in the password fill world's approved HTTPS document, after
     // the native side has checked the preference and the trusted click.
     internal const string PreparePaymentCard = """
         function(id) {
-          if (window !== window.top || !isSecureContext || location.protocol !== 'https:' ||
+          if (!isSecureContext || location.protocol !== 'https:' ||
               !globalThis.searchSavedLogins?.cardTarget(id)) return false;
           const focused = document.activeElement, form = focused.form, href = location.href;
           const scope = form || focused.parentElement;
@@ -477,15 +477,22 @@ internal sealed partial class TabPage
     private async Task<bool> OfferPaymentCard(SavedLoginDocument target, string context, string id, int revision,
         double left, double top, double bottom, double width)
     {
-        if (!app.Prefs.FillsSavedAddresses) return false;
+        if (!app.Prefs.FillsSavedAddresses || app.AgentFor(owner) != null) return false;
 #if SEARCH_SMOKE_TESTS
         if (app.IsTest && (TestPaymentCardStore == null || TestPaymentCardProof == null ||
             TestPaymentCardVerify == null)) return false;
 #else
         if (app.IsTest) return false;
 #endif
+        if (await PaymentFrameOffset(target, context) is not { } offset) return false;
+        left += offset.X;
+        top += offset.Y;
+        bottom += offset.Y;
+        if (left >= container.ActualWidth || top >= container.ActualHeight ||
+            bottom <= 0 || left + width <= 0 || !owner.IsActive || revision != loginOfferRevision ||
+            PasswordDocument() != target) return false;
         var setting = app.Prefs.AddressFillRevision;
-        bool Current() => owner.IsActive && PasswordDocument() == target && app.Prefs.FillsSavedAddresses &&
+        bool Current() => owner.IsActive && app.AgentFor(owner) == null && PasswordDocument() == target && app.Prefs.FillsSavedAddresses &&
             app.Prefs.AddressFillRevision == setting;
         if (!await PasswordFillCall(target.Core, context, PreparePaymentCard, id).WaitAsync(TimeSpan.FromSeconds(2))) return false;
         if (!Current() || revision != loginOfferRevision) return true;
@@ -514,7 +521,7 @@ internal sealed partial class TabPage
                 string[] kinds = [];
                 async Task<bool> CheckFields()
                 {
-                    if (!Current() || await PasswordFillContext(target.Core).WaitAsync(TimeSpan.FromSeconds(2)) != context) return false;
+                    if (!Current() || await PaymentFrameOffset(target, context) != offset || !Current()) return false;
                     using var response = JsonDocument.Parse(await target.Core.CallDevToolsProtocolMethodAsync(
                         "Runtime.callFunctionOn", JsonSerializer.Serialize(new
                         {
@@ -547,5 +554,62 @@ internal sealed partial class TabPage
             }
             finally { fillingSavedLogin = false; }
         }
+    }
+
+    internal static bool PaymentOriginAllowed(Uri page, Uri source)
+    {
+        if (page.Scheme != "https" || source.Scheme != "https" || page.UserInfo.Length != 0 ||
+            source.UserInfo.Length != 0) return false;
+        if (page.IdnHost == source.IdnHost && page.Port == source.Port) return true;
+        if (source.IsLoopback || source.Port != 443 || page.IsLoopback) return false;
+        if (Registrable.SameSite(page.IdnHost, source.IdnHost, Registrable.PublicSuffix)) return true;
+        var host = source.IdnHost.ToLowerInvariant();
+        return host is "js.stripe.com" or "js.checkout.com" or "www.paypal.com" or "www.sandbox.paypal.com"
+            or "web.squarecdn.com" or "sandbox.web.squarecdn.com" or "js.mollie.com" or "api.recurly.com"
+            or "checkout.pci.shopifyinc.com" or "core.spreedly.com" ||
+            host.EndsWith(".braintreegateway.com", StringComparison.Ordinal) ||
+            Regex.IsMatch(host, @"^checkoutshopper-[a-z0-9-]+\.adyen\.com$", RegexOptions.CultureInvariant);
+    }
+
+    // Recheck the exact isolated world and the complete frame chain after proof.
+    // Unknown or remote frames missing from the inspected tree cannot receive a card.
+    private async Task<Point?> PaymentFrameOffset(SavedLoginDocument target, string context)
+    {
+        if (!Uri.TryCreate(target.Address, UriKind.Absolute, out var page)) return null;
+        var frame = passwordFillFrameContexts.FirstOrDefault(entry =>
+            passwordFillContexts.GetValueOrDefault(entry.Key) == context).Value;
+        if (string.IsNullOrEmpty(frame.FrameId) || !Uri.TryCreate(frame.Origin, UriKind.Absolute, out var source) ||
+            !PaymentOriginAllowed(page, source)) return null;
+
+        async Task<JsonDocument> Call(string method, object request) =>
+            JsonDocument.Parse(await target.Core.CallDevToolsProtocolMethodAsync(method, JsonSerializer.Serialize(request))
+                .WaitAsync(TimeSpan.FromSeconds(2)));
+
+        try
+        {
+            using var tree = await Call("Page.getFrameTree", new { });
+            var root = tree.RootElement.GetProperty("frameTree");
+            bool Allowed(JsonElement node)
+            {
+                var descriptor = node.GetProperty("frame");
+                if (!Uri.TryCreate(descriptor.GetProperty("url").GetString(), UriKind.Absolute, out var uri) ||
+                    !PaymentOriginAllowed(page, uri)) return false;
+                if (descriptor.GetProperty("id").GetString() == frame.FrameId)
+                    return uri.IdnHost == source.IdnHost && uri.Port == source.Port;
+                return node.TryGetProperty("childFrames", out var children) && children.EnumerateArray().Any(Allowed);
+            }
+            if (!Allowed(root)) return null;
+            if (root.GetProperty("frame").GetProperty("id").GetString() == frame.FrameId) return new Point();
+            // The input's rectangle is relative to the frame's content box.
+            using var element = await Call("DOM.getFrameOwner", new { frameId = frame.FrameId });
+            using var bounds = await Call("DOM.getBoxModel", new {
+                backendNodeId = element.RootElement.GetProperty("backendNodeId").GetInt32()
+            });
+            var content = bounds.RootElement.GetProperty("model").GetProperty("content");
+            if (content.GetArrayLength() != 8 || content[2].GetDouble() <= content[0].GetDouble() ||
+                content[5].GetDouble() <= content[1].GetDouble()) return null;
+            return new Point(content[0].GetDouble() * control.ZoomFactor, content[1].GetDouble() * control.ZoomFactor);
+        }
+        catch (Exception error) when (SavedLoginUnavailable(error) || error is FormatException) { return null; }
     }
 }

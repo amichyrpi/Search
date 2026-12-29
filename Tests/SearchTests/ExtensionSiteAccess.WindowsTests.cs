@@ -1,6 +1,8 @@
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
+using System.Windows.Controls.Primitives;
+using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
@@ -94,8 +96,18 @@ internal static partial class SmokeTest
                 Check(Contains(details, "Enabled in this profile") &&
                     Contains(details, "http://" + host + allowed + "*") && Contains(details, "http://localhost/*") &&
                     Contains(details, "Excluded patterns") && Contains(details, "companion desktop app") &&
-                    Contains(details, ExtensionSiteAccessView.ProfileControl) && Contains(details, "does not expose per-site controls"),
-                    "Extension settings presents requested and optional patterns, script exclusions, API compatibility, and the profile control.");
+                    Contains(details, ExtensionSiteAccessView.ProfileControl) &&
+                    Contains(details, "Required site access comes from the extension manifest") &&
+                    Contains(details, "not editable site grants"),
+                    "Extension settings presents manifest declarations and clearly explains that site grants are not editable in WebView2.");
+                Check(!typeof(CoreWebView2BrowserExtension).GetMembers(
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)
+                    .Any(member => member.Name.Contains("Permission", StringComparison.OrdinalIgnoreCase) ||
+                                   member.Name.Contains("HostAccess", StringComparison.OrdinalIgnoreCase) ||
+                                   member.Name.Contains("SiteAccess", StringComparison.OrdinalIgnoreCase)) &&
+                    !VisualChildren(details).OfType<FrameworkElement>().Any(element =>
+                        element is CheckBox or RadioButton or ComboBox or ButtonBase),
+                    "No site grant editor is shown because WebView2 exposes no native per-site permission operation.");
 
                 await ToggleEnabled();
                 while ((await profile.GetBrowserExtensionsAsync().WaitAsync(testToken)).Single(item => item.Id == id).IsEnabled ||

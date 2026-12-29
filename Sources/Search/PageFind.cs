@@ -74,6 +74,7 @@ public static partial class PageFind
         switch (status.GetString())
         {
             case "stale": return Stale;
+            case "sealed":
             case "cut": return new(NativeFallback: true);
             case "pdf": return new(NativeFallback: true, IsPdf: true);
             case "ok":

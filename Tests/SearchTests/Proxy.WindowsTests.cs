@@ -20,6 +20,14 @@ internal static partial class SmokeTest
             "--host-resolver-rules=\"MAP * ~NOTFOUND, EXCLUDE 127.0.0.1\" " +
             "--webrtc-ip-handling-policy=disable_non_proxied_udp", "WebView2 gets one fixed HTTP endpoint and keeps existing flags.");
         Check(proxy is { Credentials: null } && proxy.Address == http.Endpoint, "The HTTP handler gets the same endpoint without credentials.");
+        var privateOff = ProxyWindows.PrivateArguments(new(), existing);
+        Check(privateOff == existing && ProxyWindows.PrivateRoute(http, new()) == http &&
+            !ProxyWindows.PrivateBrowserOptions(privateOff).AreBrowserExtensionsEnabled,
+            "A private tab inherits the manual or system route unless a separate server is chosen.");
+        var privateHttp = ProxyWindows.PrivateArguments(new ProxySettingsValue(ProxyMode.Http, "127.0.0.1", "81"), "");
+        Check(privateHttp.Contains("--proxy-server=http://127.0.0.1:81", StringComparison.Ordinal) &&
+            !privateHttp.Contains("--proxy-server=http://127.0.0.1:80", StringComparison.Ordinal),
+            "Private windows can use a distinct endpoint without changing the regular route.");
         Check(ProxyWindows.IsProxyAuthentication(http.Endpoint, "http://127.0.0.1/") &&
             !ProxyWindows.IsProxyAuthentication(http.Endpoint, "https://127.0.0.1/") &&
             !ProxyWindows.IsProxyAuthentication(http.Endpoint, "http://127.0.0.1:81/"),
@@ -35,6 +43,10 @@ internal static partial class SmokeTest
             RequiresRefusal(http, conflicting);
         RequiresRefusal(http with { Port = "0" }, null);
         RequiresRefusal(null, null);
+        var privateInvalid = false;
+        try { ProxyWindows.PrivateArguments(new ProxySettingsValue(ProxyMode.Http, "localhost/path", "80"), ""); }
+        catch (InvalidOperationException) { privateInvalid = true; }
+        Check(privateInvalid, "An invalid private route fails before runtime creation.");
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));

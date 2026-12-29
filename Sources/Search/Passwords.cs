@@ -51,6 +51,7 @@ internal sealed partial class TabPage
 {
     private const string PasswordFillWorld = "Search Saved Logins";
     private readonly Dictionary<int, string> passwordFillContexts = [];
+    private readonly Dictionary<int, (string FrameId, string Origin)> passwordFillFrameContexts = [];
     private long passwordDocumentRevision;
     private ulong? passwordLoadedNavigation;
     private bool passwordCertificateError;
@@ -68,7 +69,13 @@ internal sealed partial class TabPage
             var context = json.RootElement.GetProperty("context");
             if (context.GetProperty("name").GetString() == PasswordFillWorld &&
                 context.TryGetProperty("uniqueId", out var unique) && unique.GetString() is { Length: > 0 } id)
+            {
                 passwordFillContexts[context.GetProperty("id").GetInt32()] = id;
+                if (!context.TryGetProperty("auxData", out var aux)) return;
+                passwordFillFrameContexts[context.GetProperty("id").GetInt32()] =
+                    (aux.TryGetProperty("frameId", out var frame) ? frame.GetString() ?? "" : "",
+                     context.TryGetProperty("origin", out var origin) ? origin.GetString() ?? "" : "");
+            }
         };
         core.GetDevToolsProtocolEventReceiver("Runtime.executionContextDestroyed").DevToolsProtocolEventReceived += (_, args) =>
         {
@@ -77,10 +84,16 @@ internal sealed partial class TabPage
             var context = root.GetProperty("executionContextId").GetInt32();
             if (passwordFillContexts.TryGetValue(context, out var saved) &&
                 (!root.TryGetProperty("executionContextUniqueId", out var unique) || unique.GetString() == saved))
+            {
                 passwordFillContexts.Remove(context);
+                passwordFillFrameContexts.Remove(context);
+            }
         };
         core.GetDevToolsProtocolEventReceiver("Runtime.executionContextsCleared").DevToolsProtocolEventReceived += (_, _) =>
+        {
             passwordFillContexts.Clear();
+            passwordFillFrameContexts.Clear();
+        };
         try
         {
             await EnableRuntimeEvents(core);
@@ -249,7 +262,7 @@ internal sealed partial class TabPage
 
     private const string PasswordFillFields = """
         (() => {
-          if (window !== window.top || location.protocol !== 'https:' || !isSecureContext) return;
+          if (location.protocol !== 'https:' || !isSecureContext) return;
           const formElements = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get;
           const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
           let selected;
@@ -289,7 +302,7 @@ internal sealed partial class TabPage
           }
 
           function signIn(password, focused) {
-            if (!(password instanceof HTMLInputElement) || focused !== document.activeElement ||
+            if (window !== window.top || !(password instanceof HTMLInputElement) || focused !== document.activeElement ||
                 password.type !== 'password' || !['', 'on', 'off', 'current-password'].includes(autocomplete(password)) ||
                 !canFill(password) || !password.form) return null;
             const form = password.form;
@@ -340,7 +353,7 @@ internal sealed partial class TabPage
                 !(focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) ||
                 !globalThis.__searchLoginOffer) return;
             const rect = focused.getBoundingClientRect();
-            if (focused.type === 'password' && /(?:^|\s)new-password$/i.test(focused.autocomplete)) {
+            if (window === window.top && focused.type === 'password' && /(?:^|\s)new-password$/i.test(focused.autocomplete)) {
               offered = { id: 'generate', focused };
               globalThis.__searchLoginOffer(JSON.stringify([offered.id, rect.left, rect.top, rect.bottom, rect.width]));
               return;
@@ -383,7 +396,7 @@ internal sealed partial class TabPage
               offered.focused.form === offered.form && canFill(offered.focused);
           }
           function contactKind(id) {
-            if (!cardTarget(id) || !contacts.seen(offered.focused)) return null;
+            if (window !== window.top || !cardTarget(id) || !contacts.seen(offered.focused)) return null;
             // A field can change from shipping to billing without losing
             // focus, its form owner or its autocomplete kind.
             const field = contacts.contactKind(offered.focused);

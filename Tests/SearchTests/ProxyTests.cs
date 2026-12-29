@@ -96,5 +96,13 @@ public sealed class ProxyTests
         var setting = document.RootElement.GetProperty("network.proxy");
         Assert.Equal(new[] { "Host", "Mode", "Port" }, setting.EnumerateObject().Select(field => field.Name).Order().ToArray());
         Assert.Equal(proxy, JsonSerializer.Deserialize<Preferences>(json, options)!.Proxy);
+
+        var privateProxy = new ProxySettingsValue(ProxyMode.Http, "127.0.0.1", "3128");
+        json = JsonSerializer.Serialize(new Preferences { Proxy = proxy, PrivateProxy = privateProxy }, options);
+        using var privateDocument = JsonDocument.Parse(json);
+        Assert.Equal("127.0.0.1", privateDocument.RootElement.GetProperty("network.privateProxy").GetProperty("Host").GetString());
+        var restored = JsonSerializer.Deserialize<Preferences>(json, options)!;
+        Assert.Equal(proxy, restored.Proxy);
+        Assert.Equal(privateProxy, restored.PrivateProxy);
     }
 }

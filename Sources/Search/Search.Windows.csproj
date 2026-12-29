@@ -41,6 +41,7 @@
     <Compile Include="LinkChooserPanel.cs;Tracking.Windows.cs" />
     <Compile Include="InWindowFullScreen.cs;FullScreenReturn.cs;FullScreenLights.cs;Tab.Zoom.Windows.cs;TabShortcutHint.cs" />
     <Compile Include="StatusLine.cs" />
+    <Compile Include="Writing.Windows.cs" />
     <Compile Include="Fold.Windows.cs" />
     <Compile Include="Sleep.Windows.cs;KeptPicture.Windows.cs;Closing.Windows.cs;Archive.Windows.cs;TabMemory.cs;Reader.Windows.cs" />
     <Compile Include="Curtain.Windows.cs;Hidden.Windows.cs" />

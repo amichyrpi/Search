@@ -10,9 +10,18 @@ internal static partial class SmokeTest
     private static async Task ExerciseContactFill(App app, CancellationToken token)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
-        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        limit.CancelAfter(TimeSpan.FromSeconds(30));
         token = limit.Token;
         const string origin = "https://127.0.0.1:44996";
+        const string paymentOrigin = origin;
+        var shop = new Uri("https://www.example.org");
+        foreach (var allowed in new[] { "https://checkout.example.org", "https://js.stripe.com",
+            "https://assets.braintreegateway.com", "https://checkoutshopper-live-us.adyen.com" })
+            Check(TabPage.PaymentOriginAllowed(shop, new Uri(allowed)), "Approved payment frame " + allowed);
+        foreach (var blocked in new[] { "http://js.stripe.com", "https://js.stripe.com.other.example",
+            "https://stripe.com", "https://js.stripe.com:8080", "https://checkoutshopper-test.else.adyen.com",
+            "https://ads.example", "https://shop.example@ads.example" })
+            Check(!TabPage.PaymentOriginAllowed(shop, new Uri(blocked)), "Reject unrelated payment frame " + blocked);
         Check(app.IsTest && !File.Exists(Path.Combine(app.DataPath, "SavedAddresses.dat")),
             "Address checks require a fresh disposable profile.");
         var prefs = app.Prefs;
@@ -51,10 +60,21 @@ internal static partial class SmokeTest
             };
             core.AddWebResourceRequestedFilter(origin + "/*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
+            core.AddWebResourceRequestedFilter("https://127.0.0.1:44998/*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested += (_, args) =>
             {
-                const string body = """
+                var address = new Uri(args.Request.Uri);
+                var body = address.AbsolutePath == "/payment"
+                    ? """
+                    <!doctype html><meta charset="utf-8"><style>input{display:block;width:180px;height:24px}</style>
+                    <form id="payment"><input id="frame-cvv" autocomplete="cc-csc">
+                    <input id="frame-pan" autocomplete="cc-number"><input id="frame-exp" autocomplete="cc-exp">
+                    <input id="frame-name" autocomplete="cc-name"></form>
+                    """
+                    : """
                     <!doctype html><meta charset="utf-8"><style>input{display:block;width:220px;height:24px}</style>
+                    <iframe id="payment-frame" src="https://127.0.0.1:44996/payment" style="width:240px;height:150px"></iframe>
                     <form id="checkout">
                     <input id="full" autocomplete="shipping name">
                     <input id="mail" type="email" autocomplete="email">
@@ -126,6 +146,43 @@ internal static partial class SmokeTest
                 "document.getElementById('holder').value === 'Fixture Cardholder' && " +
                 "document.getElementById('expiry').value === '08/29' && document.getElementById('cvv').value === ''",
                 "Explicit card selection fills only the number, name and expiry fields, never the security code.", token);
+
+            // Exercise a new proof, independent of the preceding one-minute checkout grant.
+            cardProof.Invalidate();
+            window.Navigate(origin + "/checkout-frame");
+            await WaitFor(page, "/checkout-frame", token);
+            await page.Execute("document.getElementById('payment-frame').src = 'https://127.0.0.1:44998/payment'");
+            await WaitForFrameLoaded(core, "https://127.0.0.1:44998", token);
+            await ClickPaymentFrame();
+            await Task.Delay(150, token);
+            Check(CardOffer() == null, "A secure cross-origin frame without an approved payment origin gets no card offer.");
+            await page.Execute($"document.getElementById('payment-frame').src = '{paymentOrigin}/payment'");
+            await WaitForFrameLoaded(core, paymentOrigin, token);
+            prefs.FillsSavedAddresses = false;
+            await ClickPaymentFrame();
+            await Task.Delay(150, token);
+            Check(CardOffer() == null, "The disabled cards and addresses preference blocks payment-frame offers.");
+            prefs.FillsSavedAddresses = true;
+            await ClickPaymentFrame();
+            var moved = await Poll(CardOffer, token, "A visible embedded checkout offers a card.");
+            await page.Execute("document.getElementById('payment-frame').style.marginLeft='100px'");
+            await Task.Delay(TabPage.MinimumPaymentOfferAge, token);
+            moved.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(180, token);
+            await WaitForFrameDocumentCheck(core, paymentOrigin, "document.getElementById('frame-pan').value === ''",
+                "A frame that moved after the picker opened does not receive card data.", token);
+            Check(cardApprovals == 3, "The moved frame was rechecked after proof.");
+            cardProof.Invalidate();
+            await ClickPaymentFrame();
+            var frameOffer = await Poll(CardOffer, token,
+                "A trusted click in the explicitly permitted secure payment frame offers the synthetic card.");
+            await Task.Delay(TabPage.MinimumPaymentOfferAge, token);
+            frameOffer.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitForFrameDocumentCheck(core, paymentOrigin, "document.getElementById('frame-pan').value === '4242424242424242' && " +
+                "document.getElementById('frame-name').value === 'Fixture Cardholder' && " +
+                "document.getElementById('frame-exp').value === '08/29' && document.getElementById('frame-cvv').value === ''",
+                "The approved frame fill stays in that payment form and leaves its CVC empty.", token);
+            Check(cardApprovals == 4, "The payment-frame card selection uses the explicit proof callback.");
 
             // Verify address isolation on a fresh form with no values from the card test.
             window.Navigate(origin + "/checkout-address");
@@ -216,6 +273,18 @@ internal static partial class SmokeTest
 
             Button? Offer() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
                 AutomationProperties.GetName(item) == "Fill saved address");
+            Button? CardOffer() => VisualChildren(page.View).OfType<Button>().SingleOrDefault(item =>
+                AutomationProperties.GetName(item) == "Fill " + savedCard.Title);
+            async Task ClickPaymentFrame()
+            {
+                using var rect = JsonDocument.Parse((await page.Execute(
+                    "document.getElementById('payment-frame').getBoundingClientRect().toJSON()"))!);
+                var x = rect.RootElement.GetProperty("left").GetDouble() + 40;
+                var y = rect.RootElement.GetProperty("top").GetDouble() + 53;
+                foreach (var (type, buttons) in new[] { ("mousePressed", 1), ("mouseReleased", 0) })
+                    await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                        JsonSerializer.Serialize(new { type, button = "left", buttons, x, y, clickCount = 1 })).WaitAsync(token);
+            }
             async Task Click(string field)
             {
                 using var rect = JsonDocument.Parse((await page.Execute(
@@ -227,6 +296,7 @@ internal static partial class SmokeTest
                         JsonSerializer.Serialize(new { type, button = "left", buttons, x, y, clickCount = 1 })).WaitAsync(token);
             }
         }
+
         finally
         {
             window.CloseRequested();
@@ -236,5 +306,60 @@ internal static partial class SmokeTest
             SavedAddresses.Remove(app.DataPath, savedAddress.Id);
             if (Directory.Exists(cardDirectory)) Directory.Delete(cardDirectory, recursive: true);
         }
+    }
+
+    private static async Task WaitForFrameLoaded(CoreWebView2 core, string frameOrigin, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 80; attempt++)
+        {
+            using var tree = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Page.getFrameTree", "{}").WaitAsync(token));
+            if (Find(tree.RootElement.GetProperty("frameTree")) is { } frame &&
+                frame.GetProperty("url").GetString()?.StartsWith(frameOrigin + "/payment", StringComparison.Ordinal) == true)
+                return;
+            await Task.Delay(50, token);
+        }
+        Check(false, $"The loopback fixture frame loaded at {frameOrigin}.");
+
+        static JsonElement? Find(JsonElement node)
+        {
+            var frame = node.GetProperty("frame");
+            if (node.TryGetProperty("childFrames", out var children))
+                foreach (var child in children.EnumerateArray())
+                {
+                    var found = Find(child);
+                    if (found != null) return found;
+                }
+            return frame.GetProperty("url").GetString()?.Contains("/payment", StringComparison.Ordinal) == true
+                ? frame : null;
+        }
+    }
+
+    private static async Task WaitForFrameDocumentCheck(CoreWebView2 core, string frameOrigin, string expression,
+        string message, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 80; attempt++)
+        {
+            using var tree = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Page.getFrameTree", "{}").WaitAsync(token));
+            var frame = tree.RootElement.GetProperty("frameTree").GetProperty("childFrames").EnumerateArray()
+                .Select(item => item.GetProperty("frame")).SingleOrDefault(item =>
+                    item.GetProperty("url").GetString()?.StartsWith(frameOrigin + "/payment", StringComparison.Ordinal) == true);
+            if (frame.ValueKind == JsonValueKind.Undefined)
+            {
+                await Task.Delay(50, token);
+                continue;
+            }
+            using var world = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Page.createIsolatedWorld",
+                JsonSerializer.Serialize(new { frameId = frame.GetProperty("id").GetString(), worldName = "Card smoke assertion" })).WaitAsync(token));
+            var contextId = world.RootElement.GetProperty("executionContextId").GetInt32();
+            using var result = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                JsonSerializer.Serialize(new { expression, contextId, returnByValue = true })).WaitAsync(token));
+            if (result.RootElement.GetProperty("result").TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.True)
+            {
+                Check(true, message);
+                return;
+            }
+            await Task.Delay(50, token);
+        }
+        Check(false, message);
     }
 }

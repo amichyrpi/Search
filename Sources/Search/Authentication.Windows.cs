@@ -146,7 +146,7 @@ internal sealed partial class TabPage
 
     private async void SignInRequested(object? sender, CoreWebView2BasicAuthenticationRequestedEventArgs args)
     {
-        if (disposed || authenticationReady != null || ProxyWindows.IsProxyAuthentication(args.Uri) ||
+        if (disposed || authenticationReady != null || ProxyWindows.IsProxyAuthentication(args.Uri, Tab.Private || owner.PrivateWindow) ||
             !Uri.TryCreate(args.Uri, UriKind.Absolute, out var server) || app.IsTest && !server.IsLoopback ||
             HttpAuthSpace.Parse(server, args.Challenge) is not { } space ||
             !visible && !HTTPAuthentication.forPage((navigationSite ?? Source)?.IdnHost, server.IdnHost))

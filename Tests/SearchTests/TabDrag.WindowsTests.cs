@@ -58,6 +58,9 @@ internal static partial class SmokeTest
                 await GroupBands();
                 await StageSplit();
                 await StageAcrossWindows();
+                if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_TAB_DRAG") == "1")
+                    foreach (var screen in Forms.Screen.AllScreens.Where(s => !s.Primary))
+                        await StageAcrossWindows(screen);
                 await PickedAcrossWindows();
                 await TearOff(pinless: false);
                 await TearOff(pinless: true);
@@ -344,7 +347,7 @@ internal static partial class SmokeTest
             finally { window.CloseRequested(); }
         }
 
-        async Task StageAcrossWindows()
+        async Task StageAcrossWindows(Forms.Screen? display = null)
         {
             var moving = new Tab { Name = "Carried live pane", Url = origin + "/split-cross-window" };
             var first = new Tab { Name = "First remaining pane" };
@@ -362,9 +365,16 @@ internal static partial class SmokeTest
                 var controller = page.Core;
                 await page.Execute("window.splitTransfer = 81; history.pushState({}, '', '#preserved')");
                 await Idle(destination, token);
+                if (display != null)
+                {
+                    await MoveDragTarget(destination, display, token);
+                    Check(space.Id != other.Id && OtherDisplays(source).Any(s => s.DeviceName == display.DeviceName),
+                        "The transfer crosses both a workspace and a physical display boundary.");
+                }
 
                 // Swift treats the other window as a transfer target, even on a split band.
                 var point = destination.DragStagePoint(.95, .5);
+                if (display != null) Check(display.Bounds.Contains(point), "The drop is on the destination display.");
                 if (native) await NativeDrag(source, moving, point);
                 else
                 {
@@ -379,6 +389,9 @@ internal static partial class SmokeTest
                     $"Source has {space.Panes.Count} visible-pane IDs and {space.Tabs.Count} tabs. Destination has {other.Panes.Count} visible-pane IDs and {other.Tabs.Count} tabs.");
                 Check(destination.GetPage(moving) == page && page.Core == controller && controller?.CanGoBack == true &&
                     await page.Execute("window.splitTransfer") == "81", "Moving a split pane across windows preserves its WebView2 and history.");
+                if (display != null)
+                    File.AppendAllText(Path.Combine(app.DataPath, "tab-monitors.txt"),
+                        $"{prefs.Layout} workspace transfer to {display.DeviceName} at {point} cancelled then committed with history.\n");
             }
             finally
             {

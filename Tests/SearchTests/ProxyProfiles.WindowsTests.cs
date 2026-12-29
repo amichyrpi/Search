@@ -20,6 +20,7 @@ internal static partial class SmokeTest
         using var host = new HwndSource(new HwndSourceParameters("Search proxy fixture"));
         using var origin = new Server("direct");
         using var proxy = new Server("proxy");
+        using var privateProxy = new Server("private-proxy");
         var managedDefault = HttpClient.DefaultProxy;
         var privateProfile = "Private-" + Guid.NewGuid().ToString("N");
         var profile = "Profile-" + Guid.NewGuid().ToString("N");
@@ -86,7 +87,23 @@ internal static partial class SmokeTest
         var target = origin.Address.TrimEnd('/');
         await CheckRoute(fixedEnvironment, profile, target, "/manual", throughProxy: true);
         await CheckRoute(directEnvironment, profile, target, "/regular-direct", throughProxy: false);
-        await CheckRoute(fixedEnvironment, privateProfile, target, "/private-proxy", throughProxy: true, inPrivate: true);
+        var privateEnvironment = await CoreWebView2Environment.CreateAsync(
+            userDataFolder: Path.Combine(root, "private"),
+            options: ProxyWindows.PrivateBrowserOptions(ProxyWindows.PrivateArguments(ProxyWindows.PrivateRoute(manual, new()), flags))).WaitAsync(token);
+        await CheckRoute(privateEnvironment, privateProfile, target, "/private-inherited", throughProxy: true, inPrivate: true);
+        await CheckRoute(fixedEnvironment, privateProfile + "-other", target, "/regular-isolated", throughProxy: true, inPrivate: true);
+        Check(!ProxyWindows.PrivateBrowserOptions(flags).AreBrowserExtensionsEnabled,
+            "Private proxy routing is isolated from extensions in every profile.");
+        var privateManual = new ProxySettingsValue(ProxyMode.Http, "127.0.0.1",
+            privateProxy.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var privateManualEnvironment = await CoreWebView2Environment.CreateAsync(
+            userDataFolder: Path.Combine(root, "private-manual"),
+            options: ProxyWindows.PrivateBrowserOptions(ProxyWindows.PrivateArguments(ProxyWindows.PrivateRoute(manual, privateManual), flags))).WaitAsync(token);
+        await CheckRoute(privateManualEnvironment, privateProfile, target, "/private-manual", throughProxy: true,
+            inPrivate: true, expectedProxy: privateProxy);
+        privateProxy.Stop();
+        await CheckRoute(privateManualEnvironment, privateProfile, target, "/private-unavailable", throughProxy: null,
+            inPrivate: true, expectedProxy: privateProxy);
         using var client = new HttpClient(new HttpClientHandler { Proxy = managed });
         Check(await client.GetStringAsync(target + "/managed", token) == "proxy" &&
             ReferenceEquals(HttpClient.DefaultProxy, managedDefault),
@@ -105,8 +122,9 @@ internal static partial class SmokeTest
         }
 
         async Task CheckRoute(CoreWebView2Environment runtime, string name, string address, string path,
-            bool? throughProxy, bool inPrivate = false)
+            bool? throughProxy, bool inPrivate = false, Server? expectedProxy = null)
         {
+            expectedProxy ??= proxy;
             var controller = await Open(runtime, name, inPrivate);
             try
             {
@@ -116,9 +134,9 @@ internal static partial class SmokeTest
                 var completed = await Navigate(core, address + path);
                 bool Received(Server server) => server.Requests.Any(request =>
                     request.Line.Contains(path + " HTTP/", StringComparison.Ordinal));
-                Check(completed == throughProxy.HasValue && Received(proxy) == (throughProxy == true) &&
+                Check(completed == throughProxy.HasValue && Received(expectedProxy) == (throughProxy == true) &&
                     Received(origin) == (throughProxy == false),
-                    $"Unexpected route for {path}. Completed={completed}, proxy={Received(proxy)}, direct={Received(origin)}.");
+                    $"Unexpected route for {path}. Completed={completed}, proxy={Received(expectedProxy)}, direct={Received(origin)}.");
             }
             finally { controller.Close(); }
         }

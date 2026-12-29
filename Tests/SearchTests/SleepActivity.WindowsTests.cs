@@ -89,6 +89,48 @@ internal static partial class SmokeTest
             (prefs.SleepTabs, prefs.CloseAfterHours) = previous;
             window.CloseRequested();
         }
+        await ExercisePageMemoryBudget(app, origin, token);
+    }
+
+    private static async Task ExercisePageMemoryBudget(App app, string origin, CancellationToken token)
+    {
+        var prefs = app.Prefs;
+        var previousChoice = prefs.OpenPageMemoryBudget;
+        var previousSleep = prefs.SleepTabs;
+        var windows = new List<BrowserWindow>();
+        var targets = new List<(BrowserWindow Window, Tab Tab, TabPage Page)>();
+        try
+        {
+            prefs.SleepTabs = true;
+            prefs.OpenPageMemoryBudget = PageMemoryBudget.Quarter;
+            for (var index = 0; index < 2; index++)
+            {
+                var target = new Tab { Url = origin + "/sleep-budget-target-" + index };
+                var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N"),
+                    Tabs = [target], ActiveId = target.Id };
+                var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
+                windows.Add(window);
+                PresentTwinWindow(window);
+                var page = window.GetPage(target);
+                await WaitFor(page, "/sleep-budget-target-" + index, token);
+                window.OpenTab();
+                target.LastUsed = DateTimeOffset.UtcNow.AddMinutes(-6);
+                target.LeftScreen = target.LastUsed;
+                targets.Add((window, target, page));
+            }
+
+            await app.EnforcePageMemoryBudget(DateTimeOffset.UtcNow, prefs.OpenPageMemoryBudget, ulong.MaxValue);
+            Check(targets.All(item => item.Page.Core?.IsSuspended == false), "An ample memory budget leaves both pages awake.");
+            await app.EnforcePageMemoryBudget(DateTimeOffset.UtcNow, prefs.OpenPageMemoryBudget, 1);
+            Check(targets.All(item => item.Page.Core?.IsSuspended == true) &&
+                targets.All(item => item.Window.Active != item.Tab),
+                "The page memory budget repeats its oldest-first pass until eligible renderers sleep, leaving the selected blank tabs awake.");
+        }
+        finally
+        {
+            foreach (var window in windows) window.CloseRequested();
+            (prefs.OpenPageMemoryBudget, prefs.SleepTabs) = (previousChoice, previousSleep);
+        }
     }
 
     private static async Task CheckCaptureBadge(BrowserWindow window, TabPage page, Tab tab, CancellationToken token)

@@ -44,6 +44,38 @@ internal static partial class SmokeTest
                 }
             }
             await ExerciseCancelledPinDrag(window, space, tile, last, token);
+            foreach (var screen in OtherDisplays(window))
+            {
+                var otherTab = new Tab { Name = "Separate space" };
+                var other = new Workspace { Tabs = [otherTab], ActiveId = otherTab.Id };
+                var destination = present(other);
+                try
+                {
+                    await MoveDragTarget(destination, screen, token);
+                    var away = DragPoint(TabRow(destination, otherTab), .5, .5);
+                    Check(screen.Bounds.Contains(away), "The receiving row is on another display.");
+                    foreach (var pin in new[] { tile, one })
+                    {
+                        var start = DragPoint(TabRow(window, pin), .5, .5);
+                        Drag(window, pin, drag =>
+                        {
+                            drag.Over(window, start);
+                            Check(drag.Over(destination, away) == DragDropEffects.None,
+                                "A pin cannot be transferred into another window as a loose tab.");
+                            drag.Over(window, DragPoint(TabRow(window, last), .5, .8));
+                            drag.Escape();
+                        });
+                        await Idle(window, token);
+                        Check(DragChip(pin) == null && DragPoint(TabRow(window, pin), .5, .5) == start &&
+                            BrowserWindow.DragInsertionOn(TabRow(window, last)) == null && one.GroupId == docs.Id &&
+                            space.Tabs.SequenceEqual([tile, one, two, last, front]) && other.Tabs.SequenceEqual([otherTab]),
+                            "Returning from another monitor restores the tile, folder membership, order and drag indicators.");
+                    }
+                    File.AppendAllText(Path.Combine(app.DataPath, "tab-monitors.txt"),
+                        $"Tile and nested pin returned from {screen.DeviceName} at {away}.\n");
+                }
+                finally { destination.CloseRequested(); }
+            }
             Heading(work).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Idle(window, token);
             var source = Heading(work);

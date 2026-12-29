@@ -332,6 +332,7 @@ public sealed partial class Preferences
     public bool AlwaysShowAddress { get; set; }
     public bool FloatingAddressOnCommand { get; set; }
     public bool FloatingAddressOnClick { get; set; }
+    public bool FieldHidesPage { get; set; }
     public bool FieldOnWindow { get; set; }
     public bool NewTabFieldHigh { get; set; }
     public bool RecentInNewTab { get; set; } = true;

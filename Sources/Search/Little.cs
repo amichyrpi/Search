@@ -62,9 +62,10 @@ internal sealed partial class TabPage
 
 internal sealed partial class App
 {
-    internal BrowserWindow OpenLittle(string url, string profile, Guid? chosenSpace = null, nint previous = 0)
+    internal BrowserWindow OpenLittle(string url, string profile, Guid? chosenSpace = null, nint previous = 0,
+        bool externalLink = false)
     {
-        var tab = new Tab { Url = Uri.TryCreate(url, UriKind.Absolute, out var address)
+        var tab = new Tab { OpenedFromAnotherApp = externalLink, Url = Uri.TryCreate(url, UriKind.Absolute, out var address)
             ? Address.WithoutCredentials(address).AbsoluteUri : url };
         var spaceId = chosenSpace ?? NextRegularWindow(profile)?.CurrentLinkSpace ?? Guid.NewGuid();
         var space = new Workspace { Id = spaceId, Tabs = [tab], ActiveId = tab.Id, Profile = profile,

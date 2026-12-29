@@ -4,6 +4,42 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    // Take the architecture-specific .update produced by the installer build.
+    // Exercise the real staging and launcher decision without executing the payload.
+    private static async Task ExerciseDesktopUpdate(App app)
+    {
+        if (!app.IsTest || Environment.GetEnvironmentVariable("SEARCH_CHECK_UPDATE_PAYLOAD") is not { Length: > 0 } file ||
+            Environment.GetEnvironmentVariable("SEARCH_CHECK_UPDATE_BUILD") is not { } build ||
+            GitHubUpdates.Parse(build) is not { Beta: > 0 } next)
+            throw new InvalidOperationException("Set SEARCH_CHECK_UPDATE_PAYLOAD and SEARCH_CHECK_UPDATE_BUILD for a disposable update test.");
+        var root = Path.Combine(app.DataPath, "update-" + Guid.NewGuid().ToString("N"));
+        var store = Directory.CreateDirectory(Path.Combine(root, ".search-updates")).FullName;
+        var current = Path.Combine(store, "current");
+        var bytes = await File.ReadAllBytesAsync(file);
+        var candidate = new GitHubUpdates.Release("v" + build, next.Version, next.Beta, bytes.Length, "");
+        var original = next.Version.ToString();
+        File.WriteAllLines(current, [original, "existing"]);
+        var before = File.ReadAllBytes(current);
+        // Simulate an interrupted switch after extraction. Windows permits
+        // the launcher to read the pointer but prevents its replacement.
+        var interrupted = false;
+        using (File.Open(current, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            try { DesktopUpdate.Install(root, candidate, bytes, default); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { interrupted = true; }
+        }
+        var staged = Path.Combine(store, build, "Search.exe");
+        Check(interrupted && File.Exists(staged) && File.ReadAllBytes(current).SequenceEqual(before) &&
+            DesktopUpdate.NextExecutable(root, original) == null && !Directory.EnumerateFiles(store, "*.tmp").Any(),
+            "An interrupted activation leaves the original launcher selected and cleans up its temporary pointer.");
+        DesktopUpdate.Install(root, candidate, bytes, default);
+        Check(DesktopUpdate.NextExecutable(root, original) == staged && DesktopUpdate.NextExecutable(root, build) == null,
+            "Retry activates only the complete new version and never loops through the launcher.");
+        File.AppendAllText(Path.Combine(store, build, "README.md"), "changed");
+        Check(DesktopUpdate.NextExecutable(root, original) == null,
+            "An altered installation is no longer an eligible launch target.");
+    }
+
     internal static async Task ExerciseUpdater()
     {
         var prefs = new Preferences { InstallsUpdates = false };

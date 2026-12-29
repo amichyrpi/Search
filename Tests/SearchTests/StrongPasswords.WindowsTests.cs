@@ -6,6 +6,98 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    // Interactive, disposable profile only. No password store or synthetic
+    // acceptance here. Only browser autofill on a fresh document can pass.
+    private static async Task ExerciseNativePasswordSave(App app, CancellationToken token)
+    {
+        Check(app.IsTest, "Native save requires a disposable test profile.");
+        const string origin = "https://127.0.0.1:44997";
+        const string username = "fixture@example.test";
+        var password = Guid.NewGuid().ToString("N") + "!a1A";
+        var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
+        var window = app.OpenWindow(new WindowSession { Width = 900, Height = 660, SpaceId = space.Id, Spaces = [space] }, show: false);
+        window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        window.ShowInTaskbar = window.ShowActivated = true;
+        window.Show();
+        var trace = Path.Combine(app.DataPath, "native-save.txt");
+        try
+        {
+            var page = window.GetPage(window.Active!);
+            await page.StartAsync().WaitAsync(token);
+            var core = page.Core!;
+            Check(core.Profile.IsPasswordAutosaveEnabled && !core.Profile.IsInPrivateModeEnabled,
+                "The disposable profile offers to save passwords.");
+            var submitted = false;
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (_, args) =>
+            {
+                const string heading = """
+                    <!doctype html><meta charset="utf-8"><title>Search disposable login test</title>
+                    <style>body{font:17px Segoe UI;padding:42px;background:#202124;color:white;line-height:1.55}
+                    input,button{display:block;font:inherit;margin:12px 0;padding:7px 12px}a{color:#abd7ff}</style>
+                    <h2>Search disposable login test</h2>Only synthetic data is used. Do not enter your own password.
+                    """;
+                const string form = """
+                    <form action="/accepted" method="post">
+                    <input type="email" name="username" autocomplete="username" required>
+                    <input type="password" name="password" autocomplete="current-password" required>
+                    <button>Sign in</button></form>
+                    """;
+                var content = "";
+                if (args.Request.Uri == origin + "/login" && args.Request.Method == "GET")
+                    content = heading + form;
+                if (args.Request.Uri == origin + "/accepted" && args.Request.Method == "POST")
+                {
+                    submitted = true;
+                    content = heading + """
+                        <p>If WebView2 offers to save this test sign-in, choose <b>Save</b>.</p>
+                        <p>The check runs automatically after a minute. You can also start it below.</p>
+                        <a href="/verify">Check saved sign-in</a>
+                        """;
+                }
+                if (submitted && args.Request.Uri == origin + "/verify" && args.Request.Method == "GET")
+                    content = heading + "<p>If needed, click the email field and select the saved test account. Leave the fields empty if no account appears.</p>" + form;
+                args.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(content)),
+                    content.Length > 0 ? 200 : 404, content.Length > 0 ? "OK" : "Not Found",
+                    "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+            };
+            window.Activate();
+            core.Navigate(origin + "/login");
+            await WaitFor(page, "/login", token);
+            Check(page.Source?.AbsoluteUri == origin + "/login", "The login stays on the loopback fixture.");
+            foreach (var (name, value) in new[] { ("username", username), ("password", password) })
+            {
+                await page.Execute($"document.querySelector('[name={name}]').focus()");
+                await core.CallDevToolsProtocolMethodAsync("Input.insertText", JsonSerializer.Serialize(new { text = value })).WaitAsync(token);
+            }
+            foreach (var type in new[] { "rawKeyDown", "char", "keyUp" })
+                await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", JsonSerializer.Serialize(new
+                    { type, key = "Enter", code = "Enter", windowsVirtualKeyCode = 13, text = type == "char" ? "\r" : "" })).WaitAsync(token);
+            await WaitFor(page, "/accepted", token);
+            Check(submitted, "The synthetic form was submitted.");
+            File.AppendAllText(trace, "Synthetic sign-in submitted. Waiting for native Save.\n");
+            var wait = System.Diagnostics.Stopwatch.StartNew();
+            while (page.Source?.AbsoluteUri == origin + "/accepted" && wait.Elapsed < TimeSpan.FromMinutes(1))
+                await Task.Delay(200, token);
+            if (page.Source?.AbsoluteUri == origin + "/accepted") core.Navigate(origin + "/verify");
+            await WaitFor(page, "/verify", token);
+            Check(page.Source?.AbsoluteUri == origin + "/verify", "The verification form belongs to the test origin.");
+            File.AppendAllText(trace, "Checking autofill in the new form.\n");
+            for (var attempt = 0; attempt < 120; attempt++)
+            {
+                if (page.Source?.AbsoluteUri != origin + "/verify") break;
+                if (await page.Execute($$"""
+                    document.querySelector('[name=username]').value === '{{username}}' &&
+                    document.querySelector('[name=password]:autofill')?.value === '{{password}}'
+                    """) == "true") return;
+                await Task.Delay(250, token);
+            }
+            throw new InvalidOperationException("WebView2 did not autofill the saved synthetic login.");
+        }
+        finally { if (!window.IsClosed) window.CloseRequested(); }
+    }
+
     internal static async Task ExerciseStrongPasswords(App app, CancellationToken token)
     {
         Check(app.IsTest, "Strong password fixtures require Search's disposable test profile.");

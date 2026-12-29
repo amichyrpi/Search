@@ -177,6 +177,7 @@ internal sealed partial class App : Application
         try
         {
             Directory.CreateDirectory(DataPath);
+            privateRoute = ProxyWindows.PrivateRoute(Prefs.Proxy, Prefs.PrivateProxy ?? new());
             var browserArguments = ProxyWindows.ConfigureAtStartup(Prefs.Proxy, WebMIDIWindows.BrowserArguments);
 #if SEARCH_SMOKE_TESTS
             if (IsTest && SmokeTest.ShieldOnly) browserArguments += " " + SmokeTest.ShieldBrowserArguments;
@@ -379,7 +380,7 @@ internal sealed partial class App : Application
             if (AskSpaceForLink(url)) return;
             if (Prefs.OpenLinksInLittle)
             {
-                OpenLittle(target, NextRegularWindow()?.CurrentProfile ?? "Default");
+                OpenLittle(target, NextRegularWindow()?.CurrentProfile ?? "Default", externalLink: true);
                 return;
             }
         }

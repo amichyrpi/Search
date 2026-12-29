@@ -1696,7 +1696,9 @@ internal sealed partial class BrowserWindow
         else if (stripCross != null) ConfigureStripTab(button, row, mark, stripCross, tab, selected);
         else if (live && !compact && (!top || splitMember)) WatchTabReading(button, tab);
         if (openedIcon) ConfigureOpenedIconRow(button, tab, mark, selected, pinned && !listedTile);
-        if (icons && Prefs.HasIconClose(tab, Active) && CanCloseTab(tab))
+        // Expanded rows own their close target. The compact wrapper replaces
+        // the button content and would discard the title and active lens.
+        else if (icons && Prefs.HasIconClose(tab, Active) && CanCloseTab(tab))
             AttachIconClose(button, row, tab, Prefs.IconCloseInMiddle && tab == Active);
         // A tab menu includes many commands and submenus. Build them for the
         // row being opened, not for every tab on every navigation or title change.

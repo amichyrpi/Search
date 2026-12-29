@@ -173,7 +173,14 @@ internal sealed class PrivacySignal
             using var attachment = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Target.attachToTarget",
                 JsonSerializer.Serialize(new { targetId, flatten = true })));
             session = attachment.RootElement.GetProperty("sessionId").GetString();
-            if (session != null) install = InstallWorkerSignal(core, session, signal);
+            if (session != null)
+            {
+                install = InstallWorkerSignal(core, session, signal);
+                // Allow the worker channel to deliver the queued evaluation
+                // before releasing a cached entry script. Some runtimes only
+                // acknowledge it after the response, so never block on it.
+                await Task.WhenAny(install, Task.Delay(20));
+            }
         }
         catch (Exception error) when (WorkerUnavailable(error)) { }
         finally

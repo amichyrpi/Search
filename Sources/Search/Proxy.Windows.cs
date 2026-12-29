@@ -13,6 +13,7 @@ internal static class ProxyWindows
         "use-system-proxy-resolver", "host-resolver-rules", "host-rules", "webrtc-ip-handling-policy"
     ];
     private static Uri? activeEndpoint;
+    private static Uri? privateEndpoint;
     internal static bool Active => activeEndpoint is not null;
 
     // A configured manual route wins over an extension's chrome.proxy
@@ -24,6 +25,30 @@ internal static class ProxyWindows
             ExclusiveUserDataFolderAccess = settings.IsEnabled,
             AdditionalBrowserArguments = arguments
         };
+
+    internal static CoreWebView2EnvironmentOptions PrivateBrowserOptions(string arguments) =>
+        new()
+        {
+            AreBrowserExtensionsEnabled = false,
+            ExclusiveUserDataFolderAccess = true,
+            AdditionalBrowserArguments = arguments
+        };
+
+    // A private override must be explicit. Preserve the regular route (including
+    // the Windows proxy when neither is configured) on upgrades and fresh installs.
+    internal static ProxySettingsValue PrivateRoute(ProxySettingsValue regular, ProxySettingsValue separate) =>
+        separate.IsEnabled ? separate : regular;
+
+    internal static string PrivateArguments(ProxySettingsValue settings, string existingArguments)
+    {
+        // Validate and reject externally supplied routes before constructing
+        // the private environment. Do not install its endpoint as a process
+        // default for managed requests or regular profiles.
+        var arguments = ConfigureAtStartup(settings, existingArguments,
+            Environment.GetEnvironmentVariable(EnvironmentArguments), _ => { });
+        privateEndpoint = settings.Endpoint;
+        return arguments;
+    }
 
     // Both transports use the settings loaded at startup. HttpClient handlers
     // can retain the default proxy as soon as they send their first request.
@@ -58,7 +83,11 @@ internal static class ProxyWindows
         return string.IsNullOrWhiteSpace(existingArguments) ? arguments : existingArguments + " " + arguments;
     }
 
-    internal static bool IsProxyAuthentication(string address) => IsProxyAuthentication(activeEndpoint, address);
+    internal static bool IsProxyAuthentication(string address) =>
+        IsProxyAuthentication(activeEndpoint, address) || IsProxyAuthentication(privateEndpoint, address);
+
+    internal static bool IsProxyAuthentication(string address, bool privateRoute) =>
+        IsProxyAuthentication(privateRoute ? privateEndpoint : activeEndpoint, address);
 
     internal static bool IsProxyAuthentication(Uri? endpoint, string address) =>
         endpoint?.Scheme == Uri.UriSchemeHttp && Uri.TryCreate(address, UriKind.Absolute, out var challenge) &&
@@ -71,5 +100,25 @@ internal static class ProxyWindows
         var unquoted = arguments.Replace("\"", "", StringComparison.Ordinal);
         return RoutingSwitches.Any(name => unquoted.Contains("-" + name, StringComparison.OrdinalIgnoreCase) ||
             unquoted.Contains("/" + name, StringComparison.OrdinalIgnoreCase));
+    }
+}
+
+internal sealed partial class App
+{
+    private ProxySettingsValue privateRoute = new();
+    private Task<CoreWebView2Environment>? privateProxyRuntime;
+
+    internal Task<CoreWebView2Environment> PrivateProxyRuntime => privateProxyRuntime ??=
+        CreatePrivateProxyRuntime();
+
+    internal async Task<CoreWebView2Environment> RuntimeFor(bool isPrivate) =>
+        isPrivate ? await PrivateProxyRuntime : Runtime;
+
+    private Task<CoreWebView2Environment> CreatePrivateProxyRuntime()
+    {
+        var arguments = ProxyWindows.PrivateArguments(privateRoute, WebMIDIWindows.BrowserArguments);
+        return CoreWebView2Environment.CreateAsync(
+            userDataFolder: Path.Combine(DataPath, "WebView2-Private"),
+            options: ProxyWindows.PrivateBrowserOptions(arguments));
     }
 }

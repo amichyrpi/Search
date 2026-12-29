@@ -99,53 +99,60 @@ internal sealed partial class WpfSettings
         Row("Windows updates", panel);
     }
 
-    private void AddProxySettings()
+    private void AddProxySettings(bool regular, bool inPrivate)
     {
-        var stored = Prefs.Proxy ?? new();
-        var mode = stored.Mode;
-        var panel = new StackPanel { MaxWidth = 278 };
-        var modeLine = new WrapPanel();
-        var location = new DockPanel { Margin = new Thickness(0, 5, 0, 2) };
-        var host = Design.Entry("Proxy host", stored.Host);
-        var port = Design.Entry("Proxy port", stored.Port);
-        host.ToolTip = "Hostname or IP address";
-        port.ToolTip = "Port";
-        port.Width = 69;
-        port.MaxLength = 5;
-        port.Margin = new Thickness(5, 0, 0, 0);
-        DockPanel.SetDock(port, Dock.Right);
-        location.Children.Add(port);
-        location.Children.Add(host);
-        var state = Design.Text("", "Muted", 11.5);
-        state.TextWrapping = TextWrapping.Wrap;
-        state.Margin = new Thickness(0, 3, 0, 0);
-        var apply = Design.Button("Save", "Save proxy settings", () =>
+        if (regular) AddRoute("Proxy", Prefs.Proxy ?? new(), value => Prefs.Proxy = value,
+            "Applies to regular windows and, by default, private windows.");
+        if (inPrivate) AddRoute("Private proxy", Prefs.PrivateProxy ?? new(), value => Prefs.PrivateProxy = value,
+            "Off uses the regular proxy setting. Private tabs exclude extensions.");
+
+        void AddRoute(string row, ProxySettingsValue stored, Action<ProxySettingsValue> save, string scope)
         {
-            var candidate = mode == ProxyMode.Off ? new ProxySettingsValue() :
-                new ProxySettingsValue(mode, host.Text.Trim(), port.Text.Trim());
-            if (candidate.Validation is { } problem) { state.Text = problem; return; }
-            Prefs.Proxy = candidate;
-            Changed();
-            state.Text = "Saved. Exit Search from the tray and reopen it to apply this change.";
-        }, "Tile");
-        apply.Margin = new Thickness(5, 0, 0, 0);
-        void Choose(ProxyMode selected)
-        {
-            mode = selected;
-            var label = selected switch { ProxyMode.Http => "HTTP", ProxyMode.Socks5 => "SOCKS5", _ => "Off" };
-            modeLine.Children.Clear();
-            modeLine.Children.Add(Picker("Proxy type", label,
-                [("Off", () => Choose(ProxyMode.Off)), ("HTTP", () => Choose(ProxyMode.Http)), ("SOCKS5", () => Choose(ProxyMode.Socks5))]));
-            modeLine.Children.Add(apply);
-            location.Visibility = selected == ProxyMode.Off ? Visibility.Collapsed : Visibility.Visible;
-            state.Text = selected == ProxyMode.Off ? "Changes apply after restarting Search." :
-                "Enter the server and port. Restart Search to apply. Extensions are paused while this proxy is active.";
+            var mode = stored.Mode;
+            var panel = new StackPanel { MaxWidth = 278 };
+            var modeLine = new WrapPanel();
+            var location = new DockPanel { Margin = new Thickness(0, 5, 0, 2) };
+            var host = Design.Entry(row + " host", stored.Host);
+            var port = Design.Entry(row + " port", stored.Port);
+            host.ToolTip = "Hostname or IP address";
+            port.ToolTip = "Port";
+            port.Width = 69;
+            port.MaxLength = 5;
+            port.Margin = new Thickness(5, 0, 0, 0);
+            DockPanel.SetDock(port, Dock.Right);
+            location.Children.Add(port);
+            location.Children.Add(host);
+            var state = Design.Text("", "Muted", 11.5);
+            state.TextWrapping = TextWrapping.Wrap;
+            state.Margin = new Thickness(0, 3, 0, 0);
+            var apply = Design.Button("Save", $"Save {row.ToLowerInvariant()} settings", () =>
+            {
+                var candidate = mode == ProxyMode.Off ? new ProxySettingsValue() :
+                    new ProxySettingsValue(mode, host.Text.Trim(), port.Text.Trim());
+                if (candidate.Validation is { } problem) { state.Text = problem; return; }
+                save(candidate);
+                Changed();
+                state.Text = "Saved. Exit Search from the tray and reopen it to apply this change.";
+            }, "Tile");
+            apply.Margin = new Thickness(5, 0, 0, 0);
+            void Choose(ProxyMode selected)
+            {
+                mode = selected;
+                var label = selected switch { ProxyMode.Http => "HTTP", ProxyMode.Socks5 => "SOCKS5", _ => "Off" };
+                modeLine.Children.Clear();
+                modeLine.Children.Add(Picker(row + " type", label,
+                    [("Off", () => Choose(ProxyMode.Off)), ("HTTP", () => Choose(ProxyMode.Http)), ("SOCKS5", () => Choose(ProxyMode.Socks5))]));
+                modeLine.Children.Add(apply);
+                location.Visibility = selected == ProxyMode.Off ? Visibility.Collapsed : Visibility.Visible;
+                state.Text = scope + (selected == ProxyMode.Off ? " Changes apply after restarting Search." :
+                    " Enter the server and port. Restart Search to apply this change.");
+            }
+            Choose(mode);
+            panel.Children.Add(modeLine);
+            panel.Children.Add(location);
+            panel.Children.Add(state);
+            Row(row, panel);
         }
-        Choose(mode);
-        panel.Children.Add(modeLine);
-        panel.Children.Add(location);
-        panel.Children.Add(state);
-        Row("Proxy", panel);
     }
 
     private void ApplySettingsTheme()
@@ -1754,7 +1761,8 @@ internal sealed partial class WpfSettings
         "Restore windows and tabs at launch" => ("\uE81C", "Reopen your previous session when Search starts"),
         "Start Search in the notification area" => ("\uE7F4", "Keep Search in the tray until you open a window"),
         "Sync devices through a folder" => ("\uE753", "Choose a trusted folder. Devices with access can read and change bookmarks, spaces, pins and synced settings."),
-        "Proxy" => ("\uE774", "Use an HTTP or SOCKS5 server for Search. Restart to apply changes."),
+        "Proxy" => ("\uE774", "Use separate HTTP or SOCKS5 routes for regular and private windows. Restart to apply changes."),
+        "Private proxy" => ("\uE774", "Override the regular route for private tabs."),
         MotionTitle => ("\uE945", "Fewer animations, download arcs, or snappier space switches"),
         DownloadMotionTitle => ("arrow.down.circle", "A new download arcs into the downloads button, and a check shows when it's in"),
         SnappySpacesTitle => ("\uE8AB", "Quicker spring when changing spaces by click or key; swipes stay as they are"),
@@ -1806,7 +1814,7 @@ internal sealed partial class WpfSettings
         "Window buttons beside the tabs in full screen" => ("\uE740", "Keep the window controls beside your tabs"),
         "Menu bar over the page in full screen" => ("\uE737", "Keep the page still when you reveal the menu at the top"),
         "Correct spelling as you type" => ("\uE8C1", "Allow corrections on supported sites. Also in the Spelling and Grammar menu."),
-        "Show inline predictions" => ("\uE765", "Allow suggestions where the keyboard and site support them. Also in the Spelling and Grammar menu."),
+        "Show inline predictions" => ("\uE765", "Use the Right arrow to accept a suggestion on supported sites and keyboards. Escape dismisses it."),
         "Fill in sign-ins" => ("key", "Fill a saved Search account on a secure sign-in page"),
         "Addresses and cards saved in Search" => ("creditcard", "Fill shipping and billing addresses or choose a saved payment card. Confirm with Windows Hello before filling a card."),
         "Use WebView2 form autofill" => ("person.crop.rectangle", "Let WebView2 remember names, addresses and other form entries. Payment cards are excluded."),

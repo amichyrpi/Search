@@ -6,13 +6,42 @@ internal static partial class SmokeTest
 {
     internal static async Task ExerciseTranslate(App app, string origin, CancellationToken token)
     {
-        var old = app.Prefs.TranslateTarget;
+        var old = (app.Prefs.TranslateTarget, app.Prefs.TranslateAlways, app.Prefs.AutomaticTranslation);
         var window = app.OpenWindow();
         try
         {
             app.Prefs.TranslateTarget = "en";
             var page = window.GetPage(window.OpenTab(origin + "/translate-fixture"));
             await WaitFor(page, "/translate-fixture", token);
+            if (Environment.GetEnvironmentVariable("SEARCH_CHECK_NATIVE_TRANSLATION") == "1")
+            {
+                var translated = 0;
+                foreach (var (language, sentence) in new[] {
+                    ("fr", "Bonjour, comment allez-vous aujourd'hui ?"), ("es", "Hola, buenos dias."),
+                    ("de", "Guten Morgen, wie geht es Ihnen?"), ("it", "Buongiorno, come sta?") })
+                {
+                    var input = System.Text.Json.JsonSerializer.Serialize(sentence);
+                    await page.Execute($"document.documentElement.lang = '{language}'; document.body.textContent = {input};");
+                    window.ExecuteCommand("view.translate");
+                    while (page.TranslationStatus?.Phase is not (TranslationPhase.Done or TranslationPhase.Failed))
+                        await Task.Delay(35, token);
+                    var state = page.TranslationStatus;
+                    File.AppendAllText(Path.Combine(app.DataPath, "translation-models.txt"),
+                        $"{language} to en: {state.Phase} {state.Heading}\n");
+                    if (state.Phase == TranslationPhase.Done)
+                    {
+                        Check(await page.Execute($"document.body.textContent.trim().length > 0 && document.body.textContent !== {input}") == "true",
+                            "The native model changed the original sentence.");
+                        ClickTranslationAction(page, "Show Original");
+                        await Mark(page, null, token);
+                        Check(await page.Execute($"document.body.textContent === {input}") == "true", "The native run restores the original.");
+                        translated++;
+                    }
+                    page.Navigate(new Uri(origin + "/translate-after-" + language));
+                    await WaitFor(page, "/translate-after-" + language, token);
+                }
+                Check(translated == 4, $"Native translation completed {translated}/4 language pairs. See translation-models.txt.");
+            }
             await Fixture(page);
             await WaitForDocumentCheck(page, "Boolean(document.querySelector('iframe').contentDocument?.querySelector('#frame'))",
                 "The loopback translation frame should load.", token);
@@ -124,11 +153,62 @@ internal static partial class SmokeTest
             Check(page.TranslationStatus?.Heading.Contains("unavailable", StringComparison.OrdinalIgnoreCase) == true &&
                 await page.Execute("!window.siteTranslatorCalled && document.querySelector('#phrase').textContent.startsWith('  Bonjour')") == "true",
                 "The actual runtime reports unavailable translation without consulting a page-defined Translator.");
+
+            ClickTranslationAction(page, page.TranslationStatus!.Action);
+            await Mark(page, null, token);
+            await Fixture(page);
+            app.Prefs.TranslateTarget = "en";
+            app.Prefs.TranslateAlways = "fr-FR, de";
+            page.TranslationTestEngine = (_, _, texts, _) => Task.FromResult(texts.Select(text => text.Replace("Bonjour", "Hello")
+                .Replace("le musée", "the museum").Replace("Texte", "Text")).ToArray());
+            app.Prefs.AutomaticTranslation = false;
+            await page.TryAutomaticTranslation();
+            await Idle(window, token);
+            Check(page.TranslationStatus is null &&
+                await page.Execute("document.querySelector('#phrase').textContent.startsWith('  Bonjour')") == "true",
+                "An explicit off switch prevents auto translation even when languages are configured.");
+            app.Prefs.AutomaticTranslation = true;
+            await page.TryAutomaticTranslation();
+            await Mark(page, TranslationPhase.Done, token);
+            Check(await page.Execute("document.querySelector('#phrase').textContent.startsWith('  Hello')") == "true",
+                "Automatic translation matches regional language tags and starts the page translation.");
+            ClickTranslationAction(page, "Show Original");
+            await Mark(page, null, token);
+            app.Prefs.AutomaticTranslation = false;
+            page.Navigate(new Uri(origin + "/translate-undeclared"));
+            await WaitFor(page, "/translate-undeclared", token);
+            await page.Execute("document.documentElement.removeAttribute('lang'); document.body.innerHTML='<p>Bonjour</p>';");
+            // Supply a local detector only inside the same isolated world as the model.
+            var core = page.Core!;
+            var world = await core.CallDevToolsProtocolMethodAsync("Page.createIsolatedWorld",
+                System.Text.Json.JsonSerializer.Serialize(new { frameId = await MainFrameId(), worldName = "Search.Translate" }));
+            using var context = System.Text.Json.JsonDocument.Parse(world);
+            await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", System.Text.Json.JsonSerializer.Serialize(new
+            {
+                contextId = context.RootElement.GetProperty("executionContextId").GetInt32(),
+                expression = """
+                    Object.defineProperty(globalThis, 'LanguageDetector', {configurable:true, value:{
+                      availability:async ()=>'available',
+                      create:async ()=>({detect:async s=>[{detectedLanguage:s.includes('Bonjour')?'fr':'en',confidence:.99}], destroy(){}})
+                    }})
+                    """
+            }));
+            app.Prefs.AutomaticTranslation = true;
+            await page.TryAutomaticTranslation();
+            await Mark(page, TranslationPhase.Done, token);
+            Check(await page.Execute("document.querySelector('p').textContent") == "\"Hello\"",
+                "A page without a language tag uses the on-device detector before matching the list.");
+
+            async Task<string> MainFrameId()
+            {
+                using var tree = System.Text.Json.JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Page.getFrameTree", "{}"));
+                return tree.RootElement.GetProperty("frameTree").GetProperty("frame").GetProperty("id").GetString()!;
+            }
         }
         finally
         {
             if (!window.IsClosed) window.CloseRequested();
-            app.Prefs.TranslateTarget = old;
+            (app.Prefs.TranslateTarget, app.Prefs.TranslateAlways, app.Prefs.AutomaticTranslation) = old;
         }
 
         static async Task Fixture(TabPage page)

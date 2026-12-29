@@ -76,7 +76,7 @@ internal sealed partial class TabPage
                         typed = text;
                         narrow?.Invoke(text);
                     };
-                if (context != await PasswordFillContext(core).WaitAsync(TimeSpan.FromSeconds(2))) return;
+                if (!contact && context != await PasswordFillContext(core).WaitAsync(TimeSpan.FromSeconds(2))) return;
                 if (revision != loginOfferRevision || PasswordDocument() != target) return;
                 if (contact)
                 {
@@ -123,6 +123,7 @@ internal sealed partial class TabPage
         bool Current() => owner.IsActive && PasswordDocument() == target && sources == app.Prefs.AddressFillRevision &&
             addressRevision == SavedAddresses.Revision;
         if (await OfferPaymentCard(target, context, id, revision, left, top, bottom, width)) return;
+        if (context != await PasswordFillContext(target.Core).WaitAsync(TimeSpan.FromSeconds(2))) return;
         if (!Current() || revision != loginOfferRevision) return;
         using var response = JsonDocument.Parse(await target.Core.CallDevToolsProtocolMethodAsync(
             "Runtime.callFunctionOn", JsonSerializer.Serialize(new

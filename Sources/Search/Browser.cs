@@ -188,6 +188,9 @@ internal sealed partial class BrowserWindow : Window
         {
             if (closed || changingFullScreenFrame) return;
             DrawChrome();
+            if (WindowState != WindowState.Minimized)
+                foreach (var page in web.Values)
+                    page.CheckRestoredViewport();
             app.Dirty();
         };
         SizeChanged += (_, _) => app.Dirty();

@@ -15,9 +15,9 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
     private const int PdfRetryIntervalMs = 150;
     private const string RendererMotion = """win.matchMedia("(prefers-reduced-motion: reduce)").matches""";
     private const string ElementTag = "const tag = element.localName;";
-    private const string SealedFrameHasBox = "box.width > 0 && box.height > 0";
+    private const string SealedFrameHasBox = "box.width > 1 && box.height > 1 && layout(element, doc)?.shown";
     private static readonly string Install =
-        "globalThis.__searchFind = function({query,matchCase,wholeWords,center,reduceMotion,steps,limit,generation}) {\n" +
+        "globalThis.__searchFind = function({query,matchCase,wholeWords,center,reduceMotion,steps,limit,generation,part,place}) {\n" +
         PageFind.Script.Replace(RendererMotion, "reduceMotion || " + RendererMotion, StringComparison.Ordinal)
             // Hidden controls still have client rects in Chromium. Other hidden elements
             // must still be walked because their children can override visibility.
@@ -27,7 +27,7 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
                     """, StringComparison.Ordinal)
             // A sealed frame can keep a box even when a parent makes it invisible.
             .Replace($"if ({SealedFrameHasBox}) {{ sealed = true; return; }}",
-                $"if ({SealedFrameHasBox} && layout(element, doc)?.shown && " +
+                $"if ({SealedFrameHasBox} && " +
                 "element.checkVisibility({ opacityProperty: true })) { sealed = true; return; }",
                 StringComparison.Ordinal)
             .Replace("sheet.replaceSync(", $"sheet.replaceSync('{PageScripts.BrowserSheetMarker}' + ", StringComparison.Ordinal) +
@@ -72,7 +72,10 @@ internal sealed class PageFindSession(CoreWebView2 core, CoreWebView2Environment
         var value = new
         {
             query = spec.Query, matchCase = spec.MatchCase, wholeWords = spec.WholeWords, center, reduceMotion,
-            steps = request.Steps, limit = PageFind.Limit, generation = request.Generation
+            // Windows steps through readable matches directly. A miss in a
+            // document with sealed frames falls back to native WebView2 Find.
+            // -3 is WebKit's separate count-across-frames protocol.
+            steps = request.Steps, limit = PageFind.Limit, generation = request.Generation, part = false, place = -4
         };
         using var response = await Call("Runtime.callFunctionOn", new
         {

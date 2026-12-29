@@ -28,7 +28,8 @@ internal static partial class SmokeTest
             Check(WebPanelSites.Target(rejected) == null, $"The panel toolbar rejects {rejected}.");
         var saved = (prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.Narrowed, prefs.HideSidebarUntilHover,
             prefs.AlwaysShowAddress, prefs.AddressAbovePage, prefs.PaneToolbars, prefs.PanelBeside,
-            prefs.PanelToolbar, prefs.PrivateTabsInSeparateWindow, prefs.GlobalPrivacyControl, prefs.KeepClosedWebPanel);
+            prefs.PanelToolbar, prefs.PrivateTabsInSeparateWindow, prefs.GlobalPrivacyControl, prefs.KeepClosedWebPanel,
+            prefs.SleepTabs);
         prefs.KeepClosedWebPanel = false;
         prefs.Layout = TabLayout.Sidebar;
         prefs.Sidebar = SidebarState.Full;
@@ -235,13 +236,35 @@ internal static partial class SmokeTest
             window.ShowWebPanel(tab);
             await WaitPanel(start);
             Check(Panel() != retained, "Turning retention off releases the closed page.");
+
+            prefs.KeepClosedWebPanel = true;
+            prefs.SleepTabs = true;
+            await Refresh();
+            window.CloseWebPanel();
+            window.ShowWebPanel(tab);
+            await WaitPanel(start);
+            var pressureRetained = Panel()!;
+            var pressureCore = pressureRetained.CoreWebView2!;
+            await Evaluate(pressureCore, "window.panelSessionMarker = 'before-pressure'");
+            window.CloseWebPanel();
+            app.ReleaseKeptPanelsForMemoryPressure(MemoryPressure.Warning);
+            Check(pressureCore.IsMuted && Panel() == null,
+                "Warning memory pressure leaves the closed Side Panel available for reuse.");
+            app.ReleaseKeptPanelsForMemoryPressure(MemoryPressure.Critical);
+            Check(Panel() == null && library.LastPanelSite == start,
+                "Critical memory pressure releases the retained page but keeps its reopen address.");
+            window.ShowWebPanel(tab);
+            await WaitPanel(start);
+            Check(Panel() != pressureRetained && await Evaluate(Panel()!.CoreWebView2!, "Boolean(window.panelSessionMarker)") == "false",
+                "Reopening after critical pressure creates a fresh Side Panel document.");
         }
         finally
         {
             if (!window.IsClosed) window.CloseRequested();
             (prefs.Layout, prefs.Sidebar, prefs.SidebarOnRight, prefs.Narrowed, prefs.HideSidebarUntilHover,
                 prefs.AlwaysShowAddress, prefs.AddressAbovePage, prefs.PaneToolbars, prefs.PanelBeside,
-                prefs.PanelToolbar, prefs.PrivateTabsInSeparateWindow, prefs.GlobalPrivacyControl, prefs.KeepClosedWebPanel) = saved;
+                prefs.PanelToolbar, prefs.PrivateTabsInSeparateWindow, prefs.GlobalPrivacyControl, prefs.KeepClosedWebPanel,
+                prefs.SleepTabs) = saved;
         }
     }
 }

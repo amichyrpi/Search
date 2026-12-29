@@ -2,11 +2,12 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
-    private static async Task ExerciseStartTabPaste(App app, string origin, CancellationToken token)
+    private static async Task ExerciseStartTabPaste(App app, string origin, CancellationToken token, bool systemClipboard = false)
     {
         var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
         var window = app.OpenWindow(new WindowSession { Spaces = [space], SpaceId = space.Id }, show: false);
         var url = origin + "/address-paste?from=menu#place";
+        uint? written = null;
         try
         {
             window.ShowInTaskbar = false;
@@ -15,17 +16,29 @@ internal static partial class SmokeTest
             window.Show();
             var blank = window.Active!;
             var count = space.Tabs.Count;
-            window.AddressClipboard = () => new DataObject(DataFormats.UnicodeText, url);
+            if (!systemClipboard) window.AddressClipboard = () => new DataObject(DataFormats.UnicodeText, url);
             window.Activate();
             window.FocusAddress(true);
             await Idle(window, token);
             var editor = AddressEditor(window);
             editor.Text = "q";
+            if (systemClipboard)
+            {
+                var before = GetClipboardSequenceNumber();
+                Check(CountClipboardFormats() == 0 && GetClipboardSequenceNumber() == before,
+                    "The opt-in paste check needs an empty Windows clipboard.");
+                var data = AddressFieldMenu.LinkData(new Uri(url));
+                data.SetData(DataFormats.UnicodeText, "Local fixture");
+                Clipboard.SetDataObject(data, true);
+                written = GetClipboardSequenceNumber();
+                Check(written != before, "The native URL was placed on the Windows clipboard.");
+            }
             var menu = editor.ContextMenu;
             menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
             var item = menu.Items.OfType<MenuItem>().Single(entry => Equals(entry.Header, "Paste and Go"));
             Check(item.Visibility == Visibility.Visible && editor.Text == "q" && blank.Url == Address.Blank,
                 $"Opening the start tab menu leaves the draft in place (active={window.IsActive}, focus={editor.IsKeyboardFocused}).");
+            Check(written == null || GetClipboardSequenceNumber() == written, "The fixture still owns the URL.");
             item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(window.Active == blank && blank.Url == url && blank.Draft == "" && space.Tabs.Count == count,
                 "Paste and Go replaces the draft in the same start tab.");
@@ -33,6 +46,7 @@ internal static partial class SmokeTest
         }
         finally
         {
+            if (written != null && GetClipboardSequenceNumber() == written) Clipboard.Clear();
             window.CloseRequested();
         }
     }

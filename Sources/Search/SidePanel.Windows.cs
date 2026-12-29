@@ -50,6 +50,12 @@ internal sealed partial class BrowserWindow
         keptWebsitePanel = null;
     }
 
+    internal void ReleaseKeptWebPanelForMemoryPressure()
+    {
+        if (keptWebsitePanel == null) return;
+        ForgetKeptWebPanel();
+    }
+
     internal IReadOnlyList<(string, Action?)> WebPanelCommands()
     {
         if (!CanUseWebPanel) return websitePanel == null ? [] : [("Close Side Panel", () => CloseWebPanel())];

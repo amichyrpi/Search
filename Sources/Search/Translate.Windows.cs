@@ -32,9 +32,11 @@ internal sealed partial class WpfSettings
         const string automatic = "Automatically translate pages";
         if (found(automatic + " translate.automatic always languages"))
         {
+            var enabled = Design.Toggle(automatic, Prefs.AutomaticTranslationEnabled);
             var languages = Design.Entry(automatic, Prefs.TranslateAlways);
             languages.Width = 138;
-            languages.ToolTip = "Language codes separated by commas, such as fr, es. Leave blank to turn automatic translation off.";
+            languages.ToolTip = "Language codes separated by commas, such as fr, es. Automatic translation must be on.";
+            languages.IsEnabled = Prefs.AutomaticTranslationEnabled;
             var save = Design.Button("Save", "Save automatic translation languages", () =>
             {
                 var accepted = TranslationLanguage.AutomaticLanguages(languages.Text).ToArray();
@@ -46,9 +48,17 @@ internal sealed partial class WpfSettings
                 languages.Text = Prefs.TranslateAlways = string.Join(", ", accepted);
                 Changed();
             });
+            save.IsEnabled = languages.IsEnabled;
+            enabled.Click += (_, _) =>
+            {
+                Prefs.AutomaticTranslation = enabled.IsChecked == true;
+                save.IsEnabled = languages.IsEnabled = Prefs.AutomaticTranslationEnabled;
+                Changed();
+            };
             var choices = new StackPanel { Orientation = Orientation.Horizontal };
             choices.Children.Add(languages);
             choices.Children.Add(save);
+            choices.Children.Add(enabled);
             Row(automatic, choices, presentation: ("translate", "Enter source language codes to translate on this device. Leave blank for off."));
         }
 
@@ -97,38 +107,62 @@ internal sealed partial class TabPage
     internal async Task TryAutomaticTranslation()
     {
         var choices = app.Prefs.TranslateAlways;
-        if (string.IsNullOrWhiteSpace(choices) || !visible || owner.Active != Tab || Tab.Private || IsPeek ||
+        if (!app.Prefs.AutomaticTranslationEnabled || string.IsNullOrWhiteSpace(choices) || !visible || owner.Active != Tab || Tab.Private || IsPeek ||
             translation != null || endingTranslation || automaticTranslationAttempt == translationDocument ||
             Source is not { Scheme: "http" or "https" } || !CanTranslate || Core is not { } core) return;
         var document = automaticTranslationAttempt = translationDocument;
         try
         {
-            // Read the language declaration without granting page scripts a user gesture.
-            var json = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
-                """{"expression":"document.documentElement?.lang || ''","returnByValue":true,"userGesture":false}""")
-                .WaitAsync(TimeSpan.FromSeconds(2));
-            using var result = JsonDocument.Parse(json);
+            var source = await DetectAutomaticLanguage(core).WaitAsync(TimeSpan.FromSeconds(2));
             if (disposed || document != translationDocument || core != Core || !visible || owner.Active != Tab ||
-                choices != app.Prefs.TranslateAlways || translation != null ||
-                !result.RootElement.TryGetProperty("result", out var value) || !value.TryGetProperty("value", out var lang) ||
-                lang.ValueKind != JsonValueKind.String) return;
-            var source = TranslationLanguage.Code(lang.GetString());
+                !app.Prefs.AutomaticTranslationEnabled || choices != app.Prefs.TranslateAlways ||
+                translation != null || endingTranslation || !CanTranslate) return;
             var target = TranslationLanguage.Target(app.Prefs.TranslateTarget, CultureInfo.CurrentUICulture.Name);
             if (source != null && !TranslationLanguage.Same(source, target) &&
                 TranslationLanguage.AutomaticLanguages(choices).Any(choice => TranslationLanguage.Same(choice, source)))
-                await ToggleTranslation();
+                await ToggleTranslation(source);
         }
         catch (Exception error) when (DocumentTranslation.Disconnected(error)) { }
     }
 
-    internal Task ToggleTranslation()
+    // Keep page text inside the isolated world. A declared language needs no
+    // text extraction, model download or permission prompt.
+    private static async Task<string?> DetectAutomaticLanguage(CoreWebView2 core)
+    {
+        using var tree = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Page.getFrameTree", "{}"));
+        var frameId = tree.RootElement.GetProperty("frameTree").GetProperty("frame").GetProperty("id").GetString();
+        if (string.IsNullOrEmpty(frameId)) return null;
+        using var world = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Page.createIsolatedWorld",
+            JsonSerializer.Serialize(new { frameId, worldName = "Search.Translate" })));
+        var contextId = world.RootElement.GetProperty("executionContextId").GetInt32();
+        const string expression = """
+            (async () => {
+                const hint = document.documentElement?.lang?.trim();
+                if (hint && hint !== 'und') return hint;
+                if (typeof LanguageDetector === 'undefined' || await LanguageDetector.availability() !== 'available') return '';
+                const sample = document.body?.innerText?.slice(0, 4000);
+                if (!sample) return '';
+                const detector = await LanguageDetector.create();
+                try {
+                    const [guess] = await detector.detect(sample);
+                    return guess?.confidence >= .35 ? guess.detectedLanguage : '';
+                } finally { detector.destroy(); }
+            })()
+            """;
+        using var answer = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+            JsonSerializer.Serialize(new { expression, contextId, awaitPromise = true, returnByValue = true, userGesture = false })));
+        return answer.RootElement.GetProperty("result").TryGetProperty("value", out var value) &&
+            value.ValueKind == JsonValueKind.String ? TranslationLanguage.Code(value.GetString()) : null;
+    }
+
+    internal Task ToggleTranslation(string? automaticSource = null)
     {
         if (disposed || endingTranslation) return Task.CompletedTask;
         if (translation is { } previous) return EndTranslation(previous);
         if (!CanTranslate || Core is not { } core) return Task.CompletedTask;
         var target = TranslationLanguage.Target(app.Prefs.TranslateTarget, CultureInfo.CurrentUICulture.Name);
         var substitute = app.IsTest && Source?.IsLoopback == true ? TranslationTestEngine : null;
-        var run = new DocumentTranslation(core, target, substitute);
+        var run = new DocumentTranslation(core, target, substitute, automaticSource);
         translation = run;
         SetTranslationNotice(new(target, TranslationPhase.Working));
         _ = TranslateDocument(run);
@@ -216,7 +250,7 @@ internal sealed partial class TabPage
 internal sealed class TranslationFailure(string message) : Exception(message);
 
 internal sealed partial class DocumentTranslation(CoreWebView2 core, string target,
-    Func<string, string, string[], CancellationToken, Task<string[]>>? substitute) : IDisposable
+    Func<string, string, string[], CancellationToken, Task<string[]>>? substitute, string? automaticSource = null) : IDisposable
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly CancellationTokenSource cancellation = new();
@@ -317,11 +351,15 @@ internal sealed partial class DocumentTranslation(CoreWebView2 core, string targ
             if (initial.All(item => item.Words.Units.Length == 0))
                 throw new TranslationFailure("Search couldn't find any text to translate on this page.");
         }
-        var hint = initial.Select(item => TranslationLanguage.Code(item.Words.Hint)).FirstOrDefault(code => code is not null);
-        var lines = initial.SelectMany(item => item.Words.Units).Select(unit => unit.Plain);
-        var sample = string.Join('\n', lines);
-        var detected = await Detect(main, [sample[..Math.Min(sample.Length, 4000)]], token);
-        Source = Confident(detected.FirstOrDefault(), hint is null ? .35 : .5) ?? hint;
+        Source = automaticSource;
+        if (Source == null)
+        {
+            var hint = initial.Select(item => TranslationLanguage.Code(item.Words.Hint)).FirstOrDefault(code => code is not null);
+            var lines = initial.SelectMany(item => item.Words.Units).Select(unit => unit.Plain);
+            var sample = string.Join('\n', lines);
+            var detected = await Detect(main, [sample[..Math.Min(sample.Length, 4000)]], token);
+            Source = Confident(detected.FirstOrDefault(), hint is null ? .35 : .5) ?? hint;
+        }
         if (Source is null)
         {
             if (substitute is null && !await Invoke<bool>(main, "supported", token: token)) throw new TranslationFailure(Unavailable);

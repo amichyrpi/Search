@@ -111,8 +111,9 @@ internal sealed partial class TabPage
         async Task CloseLeftoverAppTab()
         {
             bool Eligible() => app.Prefs.CloseTabAfterApp && !disposed && !owner.IsClosed && Tab == source && Core == core &&
-                StoreLocationRevision == revision && !IsPeek && !Tab.IsPin && Tab.Draft.Length == 0 &&
-                (Tab.OpenedFromAnotherApp || Tab.LinkOpener.HasValue) && target.Scheme is not ("mailto" or "tel" or "sms" or "facetime" or "facetime-audio");
+                StoreLocationRevision == revision && !owner.LiftedSpace.HasValue && !Tab.IsPin && Tab.Draft.Length == 0 &&
+                (IsPeek || Tab.OpenedFromAnotherApp || Tab.OpenedFrom.HasValue || Tab.LinkOpener.HasValue) &&
+                target.Scheme is not ("mailto" or "tel" or "sms" or "facetime" or "facetime-audio");
             if (!Eligible() || await CheckSleep() is not { Typed: false, Busy: null } || !Eligible()) return;
             owner.PageAskedToClose(this);
         }

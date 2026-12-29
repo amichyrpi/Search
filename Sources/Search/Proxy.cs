@@ -74,4 +74,7 @@ public sealed partial class Preferences
 {
     [JsonPropertyName("network.proxy")]
     public ProxySettingsValue Proxy { get; set; } = new();
+
+    [JsonPropertyName("network.privateProxy")]
+    public ProxySettingsValue PrivateProxy { get; set; } = new();
 }

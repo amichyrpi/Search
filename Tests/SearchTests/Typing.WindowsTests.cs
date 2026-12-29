@@ -15,7 +15,7 @@ internal static partial class SmokeTest
         if (!app.IsTest || !new Uri(origin).IsLoopback)
             throw new InvalidOperationException("Web typing tests require a loopback test profile.");
 
-        var saved = (app.Prefs.Autocorrect, app.Prefs.InlinePredictions);
+        var saved = (app.Prefs.Autocorrect, app.Prefs.InlinePredictions, app.Prefs.UseWindowsCorrections);
         var window = app.OpenWindow(new WindowSession { Width = 1040, Height = 730 }, show: false);
         window.ShowActivated = window.ShowInTaskbar = false;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -28,6 +28,7 @@ internal static partial class SmokeTest
             window.Show();
             app.Prefs.InlinePredictions = null;
             app.Prefs.Autocorrect = true;
+            app.Prefs.UseWindowsCorrections = false;
             await app.ApplyWebTypingPreference().WaitAsync(token);
             Check(MenuChoice("Correct Spelling Automatically").IsChecked && MenuChoice("Show Inline Predictions").IsChecked &&
                 native.InputScope == null && app.Prefs.InlinePredictions == null,
@@ -143,6 +144,8 @@ internal static partial class SmokeTest
                 frameArea().writingSuggestions === 'true' && shadowArea().writingSuggestions === 'true'
                 """, "Allowing predictions preserves page choices and leaves the autocorrect override in place.", token);
 
+            if (Environment.GetEnvironmentVariable("SEARCH_CHECK_NATIVE_TYPING") == "fr-FR")
+                await ExerciseFrenchWriting(page);
             await SetPredictions(page, false);
             await WaitForDocumentCheck(page, "suggestionHint('later') === 'false'",
                 "The Settings change reaches the loaded page before navigation.", token);
@@ -157,7 +160,7 @@ internal static partial class SmokeTest
         finally
         {
             if (!window.IsClosed) window.CloseRequested();
-            (app.Prefs.Autocorrect, app.Prefs.InlinePredictions) = saved;
+            (app.Prefs.Autocorrect, app.Prefs.InlinePredictions, app.Prefs.UseWindowsCorrections) = saved;
             app.PreferencesChanged();
             await app.ApplyWebTypingPreference();
         }
@@ -231,6 +234,91 @@ internal static partial class SmokeTest
             await Idle(window, token);
             Check(menu.IsChecked == allow && app.Prefs.Autocorrect == allow && app.Prefs.InlinePredictions == predictions,
                 "The autocorrect menu item changes only autocorrect.");
+        }
+
+        async Task ExerciseFrenchWriting(TabPage page)
+        {
+            var core = page.Core!;
+            var language = InputLanguageManager.Current.CurrentInputLanguage;
+            Check(language.TwoLetterISOLanguageName == "fr", "Select the French keyboard for the native writing fixture.");
+            await core.CallDevToolsProtocolMethodAsync("Emulation.setFocusEmulationEnabled", """{"enabled":true}""");
+            try
+            {
+                await page.Execute("""
+                    document.body.insertAdjacentHTML('beforeend', '<input id="french" lang="fr" style="position:fixed;left:20px;top:20px;width:340px;font:18px sans-serif">');
+                    globalThis.testWord = document.getElementById('french');
+                    testWord.focus();
+                    """);
+                await Type("bonj");
+                await WaitForTail();
+                Check(await page.Execute("testWord.value === 'bonj' && typeof __searchWriting === 'undefined'") == "true",
+                    "The visible prediction hasn't changed the text or exposed a binding to the page.");
+                await Key("Escape");
+                await Task.Delay(150, token);
+                Check(Tail() == null && await page.Execute("testWord.value === 'bonj'") == "true",
+                    "Escape dismisses the suffix without accepting it.");
+                await page.Execute("testWord.value = ''; testWord.maxLength = 6");
+                await Type("bonj");
+                await Task.Delay(300, token);
+                await Key("ArrowRight");
+                Check(Tail() == null && await page.Execute("testWord.value === 'bonj'") == "true",
+                    "Right arrow never inserts a completion that cannot fit.");
+                await page.Execute("testWord.value = ''; testWord.removeAttribute('maxlength')");
+                await Type("bonj");
+                await WaitForTail();
+                await Key("ArrowRight");
+                await WaitForDocumentCheck(page, "testWord.value === 'bonjour'", "Right arrow accepts the native completion.", token);
+                await page.Execute("testWord.value = ''");
+                await Type("bonjoru ");
+                await Task.Delay(250, token);
+                var unchanged = await page.Execute("testWord.value");
+                Check(unchanged == "\"bonjoru \"", "Correction stays off independently. Got " + unchanged);
+                await SetAutocorrect(true);
+                await app.ApplyWebTypingPreference().WaitAsync(token);
+                await page.Execute("testWord.value = ''; testWord.focus()");
+                await Type("bonjoru ");
+                await WaitForDocumentCheck(page, "testWord.value === 'bonjour '", "Windows corrects a transposed letter.", token);
+                Check(await page.Execute("document.execCommand('undo') && testWord.value === 'bonjoru '") == "true",
+                    "The original word is available through the editor's undo stack.");
+                foreach (var attribute in new[] { "type=password", "autocomplete=off", "spellcheck=false",
+                    "autocomplete=one-time-code", "autocomplete=cc-name", "autocomplete=username" })
+                {
+                    await page.Execute($$"""
+                        testWord.outerHTML = '<input lang="fr" id="french" {{attribute}}>';
+                        testWord = document.getElementById('french'); testWord.focus();
+                        """);
+                    await Type("bonj");
+                    await Task.Delay(220, token);
+                    Check(Tail() == null, "Sensitive and opted-out editors never show predictions.");
+                    await Type("oru ");
+                    await Task.Delay(180, token);
+                    Check(await page.Execute("testWord.value === 'bonjoru '") == "true", "Sensitive and opted-out editors never receive edits.");
+                }
+                await SetAutocorrect(false);
+            }
+            finally { await core.CallDevToolsProtocolMethodAsync("Emulation.setFocusEmulationEnabled", """{"enabled":false}"""); }
+
+            TextBlock? Tail() => VisualChildren(page.View).OfType<TextBlock>()
+                .SingleOrDefault(item => AutomationProperties.GetAutomationId(item) == "InlinePrediction");
+            async Task WaitForTail()
+            {
+                for (var n = 0; n < 100 && Tail() == null; n++) await Task.Delay(30, token);
+                await Idle(window, token);
+                Check(Tail() is { IsVisible: true, ActualWidth: > 0, Text: "our" },
+                    "Windows must render the French completion for bonj. Got " + Tail()?.Text);
+            }
+            async Task Type(string text)
+            {
+                foreach (var character in text)
+                {
+                    var key = character.ToString();
+                    foreach (var type in new[] { "rawKeyDown", "char", "keyUp" })
+                        await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", JsonSerializer.Serialize(
+                            new { type, key, text = type == "char" ? key : "" })).WaitAsync(token);
+                }
+            }
+            Task Key(string key) => core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+                JsonSerializer.Serialize(new { type = "rawKeyDown", key, code = key })).WaitAsync(token);
         }
 
         async Task TypeInPage(TabPage page)

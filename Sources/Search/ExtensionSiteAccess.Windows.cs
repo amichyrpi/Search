@@ -8,7 +8,7 @@ namespace Search.Windows;
 internal static class ExtensionSiteAccessView
 {
     internal const string Title = "Site access and compatibility";
-    internal const string ProfileControl = "WebView2 manages website permissions. Search can enable or disable this extension for the entire profile; WebView2 does not expose per-site controls here.";
+    internal const string ProfileControl = "WebView2 lets Search enable or disable this extension for the entire profile. It does not expose controls for granting or revoking this extension's access to individual sites. Required site access comes from the extension manifest; optional site access can only be changed by the extension through its own permission requests.";
 
     internal static ExtensionSiteAccess? Manifest(ExtensionCatalog library, string id)
     {
@@ -76,7 +76,7 @@ internal static class ExtensionSiteAccessView
                 AddText("Declared content scripts", "Ink");
                 foreach (var script in manifest.ContentScripts) AddText(DescribeScript(script), indent: 8);
             }
-            AddText("These are manifest declarations. Actual access can vary with WebView2, optional permissions and extension activity.");
+            AddText("These are manifest declarations, not editable site grants.");
         }
 
         AddList("Requested extension APIs", manifest.RequiredApis);

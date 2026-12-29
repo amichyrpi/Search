@@ -246,6 +246,11 @@ internal static partial class SmokeTest
             Check(VisualChildren(WithId<StackPanel>("inspector.colors")).OfType<CheckBox>()
                 .Select(AutomationProperties.GetAutomationId).SequenceEqual(["inspector.chrome", "inspector.dark"]),
                 "The inspector breadcrumb reveals the pair of switches in the release order.");
+            search.Text = "private proxy";
+            await WaitForSettingsSearch(window, view, search.Text, token);
+            await Idle(window, token);
+            Check(Shows("Private proxy") && !Shows("Proxy") && Named<Button>("Save private proxy settings").IsEnabled,
+                "Searching for private proxy finds its own editable route without the regular save control.");
             search.Text = "note.";
             await WaitForSettingsSearch(window, view, search.Text, token);
             await Idle(window, token);

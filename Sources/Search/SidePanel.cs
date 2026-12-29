@@ -295,6 +295,7 @@ internal sealed partial class BrowserWindow
         private readonly DispatcherTimer action = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
         private bool disposed;
         private bool measuring;
+        private bool choosingDownload;
         internal string Id => id;
         internal Window? Host { get; set; }
         internal Uri Address => address;
@@ -353,7 +354,48 @@ internal sealed partial class BrowserWindow
                 args.Cancel = true;
                 if (args.IsUserInitiated) Follow(url);
             };
-            core.DownloadStarting += (_, args) => { args.Handled = true; args.Cancel = true; };
+            core.DownloadStarting += (_, args) =>
+            {
+                args.Handled = true;
+                args.Cancel = true;
+                bool Eligible() => StillEnabled && AppliesHere && Control.IsVisible &&
+                    (owner.app.IsTest || (Host ?? owner).IsActive) && !core.Profile.IsInPrivateModeEnabled &&
+                    entry.SiteAccess?.RequiredApis.Contains("downloads") == true &&
+                    Uri.TryCreate(core.Source, UriKind.Absolute, out var current) && ExtensionEntry.Owns(id, current);
+                if (choosingDownload) return;
+                // WebView2 also raises this event for ordinary links in a popup.
+                // Require a separate choice for each file, even with saveAs:false.
+                CoreWebView2Deferral deferral;
+                Uri? from;
+                try
+                {
+                    if (!Eligible() || !Uri.TryCreate(args.DownloadOperation.Uri, UriKind.Absolute, out from) ||
+                        !(from.Scheme == "https" || from.Scheme == "http" && from.IsLoopback)) return;
+                    deferral = args.GetDeferral();
+                }
+                catch (Exception error) when (error is COMException or InvalidOperationException) { return; }
+                choosingDownload = true;
+                _ = owner.Dispatcher.BeginInvoke(() =>
+                {
+                    try
+                    {
+                        if (!Eligible()) return;
+                        var path = owner.app.Fetches.PickExtensionFile(owner, entry.Name, from, args.ResultFilePath,
+                            core.Profile.DefaultDownloadFolderPath);
+                        if (path == null || !Eligible()) return;
+                        args.ResultFilePath = path;
+                        args.Cancel = false;
+                    }
+                    catch (Exception error) when (error is COMException or InvalidOperationException or
+                        ArgumentException or IOException or UnauthorizedAccessException) { }
+                    finally
+                    {
+                        choosingDownload = false;
+                        try { deferral.Complete(); }
+                        catch (Exception error) when (error is COMException or InvalidOperationException) { }
+                    }
+                });
+            };
             core.NewWindowRequested += (_, args) =>
             {
                 args.Handled = true;
