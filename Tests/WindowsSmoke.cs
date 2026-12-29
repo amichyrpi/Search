@@ -748,10 +748,11 @@ internal static partial class SmokeTest
             try
             {
                 app.Prefs.Welcomed = true;
+                await ExerciseTrayAbout(app, timeout.Token);
                 await ExercisePlayerRows(app, baseUrl, timeout.Token);
                 await ExerciseOneWindow(app, baseUrl, timeout.Token);
                 await ExerciseVideoKeys(app, baseUrl, timeout.Token);
-                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS player rows, single window and media keys.");
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS tray About Search, Spotify web and desktop rows, single window and media keys.");
                 app.Shutdown();
             }
             finally { timeout.Cancel(); }
@@ -1392,6 +1393,31 @@ internal static partial class SmokeTest
         page.Reload();
         while (await page.Execute("window.recoverySentinel") == "1") await Task.Delay(20, token);
         await WaitFor(page, "/regular", token);
+    }
+
+    private static async Task ExerciseTrayAbout(App app, CancellationToken token)
+    {
+        using var menu = app.CreateTrayMenu();
+        var item = menu.Items.Cast<System.Windows.Forms.ToolStripItem>().Single(i => i.Text == "About Search");
+        Window? About() => app.Windows.Cast<Window>().SingleOrDefault(w => w.Title == "About Search");
+        item.PerformClick();
+        var dialog = About()!;
+        await Idle(dialog, token);
+        item.PerformClick();
+        Check(About() == dialog && dialog.IsVisible && VisualChildren(dialog).OfType<Image>().Any(i => i.Width == 72) &&
+            VisualChildren(dialog).OfType<TextBox>().Any(t => t.IsReadOnly && t.Text == $"Version {WindowsUpdater.RunningVersion}") &&
+            VisualChildren(dialog).OfType<TextBlock>().Any(t => t.Text == "searchbrowser.app"),
+            "Tray About reuses a window with the icon, selectable running version and website.");
+        dialog.Close();
+        item.PerformClick();
+        Check(About() is { IsVisible: true } reopened && reopened != dialog, "About reopens after closing.");
+        var owner = app.OpenWindow(new WindowSession());
+        Invoke(About()!, "What's New");
+        await Idle(owner, token);
+        var note = app.Windows.Cast<Window>().SingleOrDefault(w => w.Title == "Search has been updated");
+        Check(About() == null && note?.IsVisible == true, "What's New replaces About with the release card.");
+        note!.Close();
+        owner.Close();
     }
 
     private static async Task WaitFor(TabPage page, string path, CancellationToken token)

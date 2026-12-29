@@ -1092,7 +1092,7 @@ internal sealed partial class WpfSettings
         return slider;
     }
 
-    private static ScrubSlider MakeSlider(double value, double maximum, double small, double large)
+    internal static Slider MakeSlider(double value, double maximum, double small, double large)
     {
         var slider = new ScrubSlider { Maximum = maximum, Value = value, SmallChange = small,
             LargeChange = large, VerticalAlignment = VerticalAlignment.Center };
@@ -1399,7 +1399,8 @@ internal sealed partial class WpfSettings
                 "media video music seek volume Spotify playback hover", titles,
                 More: "Seek, jump 10 seconds, adjust volume and control Spotify from the sidebar."),
             new("sidebar.spotify", "Spotify in the sidebar", Prefs.ShowsSpotifyPlayer, value => { Prefs.ShowsSpotifyPlayer = value; Render(); },
-                "sidebar music song now playing player pause play audio", titles)
+                "sidebar music song now playing player pause play audio", titles,
+                More: "Show music from a background Spotify tab or the Spotify desktop app. Click the song to go back to Spotify.")
         ], lastLine: spotify == null ? () => LabeledSettingLine(SpotifyRowTitle, SpotifyPicker()) : null);
 
         var (icon, detail) = RowPresentation(SpotifyRowTitle);

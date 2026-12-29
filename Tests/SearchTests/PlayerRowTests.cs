@@ -103,6 +103,7 @@ internal static partial class SmokeTest
                 "The player takes you back to its page and removes the redundant row.");
             await ExerciseEmbeddedPlayer(window, page, other, token);
             await ExerciseTabListening(window, baseUrl, token);
+            await ExerciseSpotifyWeb(window, prefs, baseUrl, token);
             // Supply test metadata through the application model. Test windows do not
             // subscribe to or control any real media session on the host computer.
             var spotify = app.Spotify.Player;
@@ -142,6 +143,83 @@ internal static partial class SmokeTest
             (prefs.Layout, prefs.ShowsPlayer, prefs.Sidebar, prefs.Narrowed,
                 prefs.ShowsSpotifyPlayer, prefs.SpotifyRowStyle, prefs.SidebarWidth) = before;
         }
+    }
+
+    private static async Task ExerciseSpotifyWeb(BrowserWindow window, Preferences prefs, string baseUrl, CancellationToken token)
+    {
+        prefs.ShowsSpotifyPlayer = true;
+        prefs.SpotifyRowStyle = SpotifyRowStyle.AlbumArt;
+        prefs.SidebarWidth = 250;
+        window.RefreshPreferences();
+        var tab = window.OpenTab(baseUrl + "/regular");
+        var page = window.GetPage(tab);
+        await WaitFor(page, "/regular", token);
+        var core = page.Core!;
+        foreach (var origin in new[] { "https://open.spotify.com/", "https://i.scdn.co/" })
+            core.AddWebResourceRequestedFilter(origin + "*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+        core.WebResourceRequested += (_, args) =>
+        {
+            var host = new Uri(args.Request.Uri).Host;
+            if (host is not ("open.spotify.com" or "i.scdn.co")) return;
+            var image = host == "i.scdn.co";
+            var body = image
+                ? """<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72"><rect width="72" height="72" fill="#ec3123"/></svg>"""
+                : "<!doctype html><title>Spotify fixture</title>";
+            args.Response = core.Environment.CreateWebResourceResponse(
+                new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body)), 200, "OK",
+                image ? "Content-Type: image/svg+xml\r\nAccess-Control-Allow-Origin: *" : "Content-Type: text/html");
+        };
+        window.Navigate("https://open.spotify.com/search-player-fixture");
+        await WaitFor(page, "/search-player-fixture", token);
+        await page.Execute("""
+            const session = navigator.mediaSession;
+            session.metadata = new MediaMetadata({title:'Sidebar song', artist:'Sidebar artist',
+              artwork:[{src:'https://i.scdn.co/image/sidebar', sizes:'72x72'}]});
+            session.setActionHandler('pause', () => session.playbackState = 'paused');
+            session.setActionHandler('play', () => session.playbackState = 'playing');
+            session.playbackState = 'playing';
+            """);
+        tab.PlayingAudio = true;
+        window.OpenTab();
+        const string label = "Sidebar song · Sidebar artist";
+        Button? Visit() => VisualChildren(window).OfType<Button>().FirstOrDefault(b =>
+            b.IsVisible && AutomationProperties.GetName(b) == "Go to playing tab " + label);
+        bool Has(string text) => Visit() is { } row && VisualChildren(row).OfType<TextBlock>().Any(t => t.Text == text);
+        System.Windows.Media.Imaging.BitmapSource? Cover() => Visit() is { } row
+            ? VisualChildren(row).OfType<Image>().Select(i => i.Source).OfType<System.Windows.Media.Imaging.BitmapSource>()
+                .FirstOrDefault(i => i.PixelWidth == 36) : null;
+        for (var i = 0; i < 150 && Cover() == null; i++) await Task.Delay(30, token);
+        Check(Has("Sidebar song") && Has("Sidebar artist") && Cover() != null,
+            $"Web Spotify renders two lines and a cover. Track={page.CurrentPlayerTrack}, visit={Visit() != null}.");
+        var pixel = new byte[4];
+        Cover()!.CopyPixels(new Int32Rect(10, 10, 1, 1), pixel, 4, 0);
+        Check(pixel is [0x23, 0x31, 0xec, 0xff], "Album art contains the fixture pixels, with correct channel order.");
+        Invoke(window, "Pause " + label);
+        await WaitForDocumentCheck(page, "navigator.mediaSession.playbackState === 'paused'", "Pause reaches the web tab.", token);
+        tab.PlayingAudio = false;
+        await Idle(window, token);
+        Check(Has("Sidebar artist") && Cover() != null, "A sidebar pause retains album art and artist.");
+        await page.Execute("navigator.mediaSession.metadata = new MediaMetadata({title:'Sidebar song',artist:'Sidebar artist'})");
+        for (var i = 0; i < 80 && Cover() != null; i++) await Task.Delay(30, token);
+        Check(Has("Sidebar artist") && Cover() == null, $"Missing artwork clears the cover without losing the paused row. " +
+            $"Artist={Has("Sidebar artist")}, cover={Cover() != null}, track={page.CurrentPlayerTrack}, " +
+            $"metadata={await page.Execute("navigator.mediaSession.metadata.artwork.length")}, paused={page.PausedForDisplay}.");
+        await page.Execute("""
+            navigator.mediaSession.metadata = new MediaMetadata({title:'Sidebar song', artist:'Sidebar artist',
+              artwork:[{src:'https://i.scdn.co/image/new', sizes:'72x72'}]});
+            """);
+        for (var i = 0; i < 80 && Cover() == null; i++) await Task.Delay(30, token);
+        Check(Cover() != null, "Delayed artwork updates the same song without requiring a new audio event.");
+        prefs.SpotifyRowStyle = SpotifyRowStyle.Thin;
+        window.RefreshPreferences();
+        await Idle(window, token);
+        Check(Has(label) && !Has("Sidebar artist"), "Thin switches to a single combined web player label.");
+        prefs.ShowsSpotifyPlayer = false;
+        window.RefreshPreferences();
+        await Idle(window, token);
+        Check(Visit() == null, "Disabling Spotify hides the web row without leaving a generic duplicate.");
+        page.PutAwayPlayer();
     }
 
     private static async Task ExerciseEmbeddedPlayer(BrowserWindow window, TabPage page, Tab other, CancellationToken token)

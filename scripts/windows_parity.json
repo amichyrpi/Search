@@ -10,11 +10,11 @@
     ],
     "Sources/Search/HoverPlayer.swift": [
       "Partial",
-      "Player.Views.cs expands the sidebar player on dwell and starts sampling only while open. ScrollMediaSettings.WindowsTests.cs checks real WebView2 position, seek, volume and collapse. Spotify seeking uses the Windows media session and still needs a live Spotify test."
+      "Live Spotify Web exposed an advancing timeline and volume on hover. ScrollMediaSettings.WindowsTests.cs checks seek, volume and collapse. The separate Spotify desktop transport still needs a live seek test."
     ],
     "Sources/Search/MediaTimeline.swift": [
       "Partial",
-      "Player.Windows.cs and Spotify.Windows.cs sample seekable media duration and clamp playback controls. ScrollMediaSettings.WindowsTests.cs exercises a finite local video. Spotify timeline sampling and some stream formats still need runtime checks."
+      "Player.Windows.cs samples seekable media and clamps playback controls. Live Spotify Web showed an advancing timeline and ScrollMediaSettings.WindowsTests.cs exercises a finite video. Desktop Spotify and some stream formats remain."
     ],
     "Sources/Search/ScrolledPast.swift": [
       "Verified",
@@ -1222,7 +1222,7 @@
     ],
     "Sources/Search/Spotify.swift": [
       "Partial",
-      "A Windows media-session adapter feeds the sidebar. SpotifyTests.cs and PlayerRowTests.cs exercise simulated data. Live Spotify remains unverified."
+      "A signed-in Spotify Web tab showed its actual cover, title, artist and progressing timeline. PlayerRowTests.cs exercises the WebView2 media bridge and a simulated desktop transport. Live control of the separate Spotify desktop app remains unverified."
     ],
     "Sources/Search/MediaKeys.swift": [
       "Partial",
@@ -1306,7 +1306,7 @@
     ],
     "Tests/SearchTests/SpotifyTests.swift": [
       "Partial",
-      "PlayerTests.cs, PlayerRowTests.cs and SpotifyTests.cs cover HTML media, frame commands and simulated Windows transport sessions. Live Spotify and cross-profile cases remain."
+      "PlayerRowTests.cs covers Spotify Web album pixels, pause, visibility and row style. SpotifyTests.cs covers desktop session state. Live desktop transport and cross-profile cases remain."
     ],
     "Tests/SearchTests/SleepPausedPlayerTests.swift": [
       "Verified",
@@ -1789,8 +1789,8 @@
       "DevModeTests.cs and DevMode.WindowsTests.cs cover local hosts, automatic mode, saved and private overrides, cache state, shortcuts, Settings and the displayed address."
     ],
     "Sources/Search/About.swift": [
-      "Partial",
-      "About includes release notes, optional sign-ups and a pre-addressed feedback draft. The signed update path remains."
+      "Verified",
+      "ExerciseTrayAbout in WindowsSmoke.cs opens, reuses and reopens the tray About Search window, checks the icon, selectable running version and website, and invokes What's New to open the release card."
     ],
     "Sources/Search/Dialogs.swift": [
       "Partial",
@@ -4327,8 +4327,8 @@
   },
   "settings": {
     "sidebar.expandPlayers": [
-      "Partial",
-      "Windows expands the sidebar player on hover. ScrollMediaSettings.WindowsTests.cs verifies seek and volume in a local WebView2 video. The Windows Spotify timeline still needs a live test."
+      "Verified",
+      "Live Spotify Web showed an advancing timeline on hover and kept its volume slider available at zero. ScrollMediaSettings.WindowsTests.cs verifies hover, seek, zero volume, restoring volume through the same slider and collapse with a local WebView2 video."
     ],
     "float.scrolled": [
       "Verified",
@@ -5136,11 +5136,11 @@
     ],
     "sidebar.spotify.style": [
       "Verified",
-      "SettingsParity.WindowsTests.cs selects Thin and Album art in the column. PlayerRowTests.cs exercises playback controls, visibility and both layouts with a test transport session."
+      "SettingsParity.WindowsTests.cs selects Thin and Album art. PlayerRowTests.cs checks both layouts and the decoded cover pixels. A signed-in Spotify Web session rendered a 36-pixel cover with separate title and artist lines."
     ],
     "sidebar.spotify": [
-      "Partial",
-      "The Windows player smoke passed with an injected Spotify session and a cross-origin local media player. SettingsParity.WindowsTests.cs checks the switch and both row styles. A silent Windows media fixture was discoverable through GSMTC. Live Spotify discovery and album art still require the Spotify desktop app."
+      "Verified",
+      "A signed-in Spotify Web tab appeared in the sidebar with real artwork and controls. SettingsParity.WindowsTests.cs exercises the switch. PlayerRowTests.cs checks web row visibility, pause and artwork, plus a simulated desktop session. The separate desktop integration is tracked under Spotify.swift."
     ],
     "media.click": [
       "Verified",

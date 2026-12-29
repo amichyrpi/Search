@@ -14,10 +14,10 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 
 | Scope | Verified | Partial | Open | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- |
-| Swift application, build, and plugin files | 102 | 383 | 0 | 100.0% | 21.0% |
+| Swift application, build, and plugin files | 103 | 382 | 0 | 100.0% | 21.2% |
 | Swift regression and test support files | 336 | 230 | 0 | 100.0% | 59.4% |
-| In-scope Swift files | 438 | 613 | 0 | 100.0% | 41.7% |
-| Settings index | 272 | 19 | 0 | 100.0% | 93.5% |
+| In-scope Swift files | 439 | 612 | 0 | 100.0% | 41.8% |
+| Settings index | 274 | 17 | 0 | 100.0% | 94.2% |
 | User-facing features | 23 | 26 | 0 | 100.0% | 46.9% |
 
 ## Swift file coverage by target
@@ -31,7 +31,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Sources/DevToolsFull | 19 | 139 | 0 | 100.0% | 12.0% |
 | Sources/DevToolsLite | 0 | 1 | 0 | 100.0% | 0.0% |
 | Sources/DevToolsShared | 0 | 9 | 0 | 100.0% | 0.0% |
-| Sources/Search | 83 | 228 | 0 | 100.0% | 26.7% |
+| Sources/Search | 84 | 227 | 0 | 100.0% | 27.0% |
 | Sources/SearchPluginAPI | 0 | 1 | 0 | 100.0% | 0.0% |
 | Tests | 0 | 4 | 0 | 100.0% | 0.0% |
 | Tests/AddressRegression | 1 | 0 | 0 | 100.0% | 100.0% |
@@ -103,7 +103,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Scope | Verified | Partial | Open | Windows coverage | Verified parity |
 | --- | --- | --- | --- | --- | --- |
 | about | 6 | 2 | 0 | 100.0% | 75.0% |
-| appearance | 76 | 4 | 0 | 100.0% | 95.0% |
+| appearance | 78 | 2 | 0 | 100.0% | 97.5% |
 | browsing | 35 | 3 | 0 | 100.0% | 92.1% |
 | extensions | 0 | 1 | 0 | 100.0% | 0.0% |
 | general | 19 | 1 | 0 | 100.0% | 95.0% |
@@ -201,9 +201,9 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | Narrow to icons | appearance | `sidebar.narrowIcons` | Verified | 100% | Release SideBar.held and Metrics are compiled directly. NarrowStripTests.cs and IconCloseTests.cs check the threshold, default, saved width and Ctrl+S. |
 | Back, forward and reload in the strip | appearance | `sidebar.narrowIcons.helm` | Verified | 100% | NarrowStripTests.cs checks the Windows default, older profiles and the saved opt-out. SideBar.WindowsTests.cs checks navigation while dragging through the strip threshold. |
 | What's playing in other tabs | appearance | `sidebar.player` | Verified | 100% | PlayerRowTests.cs exercises playback controls, the visibility setting and Spotify row styles with a test transport session. |
-| Expand player on hover | appearance | `sidebar.expandPlayers` | Partial | 0% | Windows expands the sidebar player on hover. ScrollMediaSettings.WindowsTests.cs verifies seek and volume in a local WebView2 video. The Windows Spotify timeline still needs a live test. |
-| Spotify in the sidebar | appearance | `sidebar.spotify` | Partial | 0% | The Windows player smoke passed with an injected Spotify session and a cross-origin local media player. SettingsParity.WindowsTests.cs checks the switch and both row styles. A silent Windows media fixture was discoverable through GSMTC. Live Spotify discovery and album art still require the Spotify desktop app. |
-| Spotify row | appearance | `sidebar.spotify.style` | Verified | 100% | SettingsParity.WindowsTests.cs selects Thin and Album art in the column. PlayerRowTests.cs exercises playback controls, visibility and both layouts with a test transport session. |
+| Expand player on hover | appearance | `sidebar.expandPlayers` | Verified | 100% | Live Spotify Web showed an advancing timeline on hover and kept its volume slider available at zero. ScrollMediaSettings.WindowsTests.cs verifies hover, seek, zero volume, restoring volume through the same slider and collapse with a local WebView2 video. |
+| Spotify in the sidebar | appearance | `sidebar.spotify` | Verified | 100% | A signed-in Spotify Web tab appeared in the sidebar with real artwork and controls. SettingsParity.WindowsTests.cs exercises the switch. PlayerRowTests.cs checks web row visibility, pause and artwork, plus a simulated desktop session. The separate desktop integration is tracked under Spotify.swift. |
+| Spotify row | appearance | `sidebar.spotify.style` | Verified | 100% | SettingsParity.WindowsTests.cs selects Thin and Album art. PlayerRowTests.cs checks both layouts and the decoded cover pixels. A signed-in Spotify Web session rendered a 36-pixel cover with separate title and artist lines. |
 | Tabs show | appearance | `glyph` | Verified | 100% | Welcome.WindowsTests.cs verifies the initial Site icons choice and switches to Letters and back. FaviconMemory.WindowsTests.cs checks the rendered WebView2 icon and replacement in a live tab. |
 | High contrast text | appearance | `tabs.highContrast` | Verified | 100% | TabBar.WindowsTests.cs checks that the setting changes the mark and title to the primary ink, then restores the quiet colour. |
 | Show counts on pins | appearance | `tabs.pinCounts` | Verified | 100% | `UnreadTests.cs` checks parsing. `WindowsPinsSmoke.cs` looks up the control and checks a background WebView2 title updates the badge. |
@@ -592,7 +592,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/AIEngine.swift](Sources/Search/AIEngine.swift) | Partial | 0% | scripts/assistant_replay.py validates the engine version, HTTPS URL, size and digest against a local artifact and previously authenticated feed. No download, installation or inference. The upstream release keeps engine launch disabled. |
 | [Sources/Search/AIPage.swift](Sources/Search/AIPage.swift) | Partial | 0% | Assistant reads are gated through AIAssist.swift. AgentBanner.cs independently filters visible main-document text and omits forms for approved agent reads. AgentBanner.WindowsTests.cs covers the filter. No AI article selection, 24,000-character head/tail shaping, prompt fences or answer contact checks. |
 | [Sources/Search/AISignIn.swift](Sources/Search/AISignIn.swift) | Partial | 0% | scripts/assistant_replay.py replays the tab, main-frame, source, single-use and expiry decisions on synthetic traces. No browser interception, token exchange or account support. AI sign-in is disabled in the pinned release. |
-| [Sources/Search/About.swift](Sources/Search/About.swift) | Partial | 0% | About includes release notes, optional sign-ups and a pre-addressed feedback draft. The signed update path remains. |
+| [Sources/Search/About.swift](Sources/Search/About.swift) | Verified | 100% | ExerciseTrayAbout in WindowsSmoke.cs opens, reuses and reopens the tray About Search window, checks the icon, selectable running version and website, and invokes What's New to open the release card. |
 | [Sources/Search/Accounts.swift](Sources/Search/Accounts.swift) | Partial | 0% | LoginOffer.Windows.cs and PasswordProof.WindowsTests.cs exercise arrow keys, Enter, Escape, filtering and changing fields on a real WebView2 sign-in page. Passkey and Apple account rows differ. |
 | [Sources/Search/AdWalls.swift](Sources/Search/AdWalls.swift) | Partial | 0% | Shield.cs MayShowAdWall matches youmath.it and chimica-online.it plus subdomains. BrowserPanels.cs SiteCardContents uses it for the active, unpaused Shield switch tooltip and accessible help. Shield.json blocks third-party Casale Media and Rubicon traffic. Site recognition and filtering only. No successful probe replies, Google tag stand-ins or removal of site walls. |
 | [Sources/Search/Address.swift](Sources/Search/Address.swift) | Partial | 0% | Address.cs parses Windows paths at submission, routes other-app schemes through Windows and handles Unicode display and copying. WebView2 navigation still restricts data: and about: pages. |
@@ -704,7 +704,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/HomeTheme.swift](Sources/Search/HomeTheme.swift) | Verified | 100% | HomeTheme.cs, HomeTheme.Windows.cs and ThemesPage.cs implement presets, gradients, image import, field tuning and backgrounds behind either tab layout. HomeFieldTuningTests.cs and HomeTiles.WindowsTests.cs verify editing, failure recovery, restoration and removal. |
 | [Sources/Search/HomeTiles.swift](Sources/Search/HomeTiles.swift) | Verified | 100% | HomeTiles.cs and HomeTiles.Windows.cs support twelve editable shortcuts per profile, URL checks, keyboard focus, reordering and bounded icon storage. HomeTilesTests.cs and HomeTiles.WindowsTests.cs exercise these behaviors and private isolation. |
 | [Sources/Search/HotKey.swift](Sources/Search/HotKey.swift) | Verified | 100% | HotKey.cs owns the Win32 registration, modifier mapping, message hook and release. LauncherTests.cs checks key parsing, registration, conflicts, release and re-registration. |
-| [Sources/Search/HoverPlayer.swift](Sources/Search/HoverPlayer.swift) | Partial | 0% | Player.Views.cs expands the sidebar player on dwell and starts sampling only while open. ScrollMediaSettings.WindowsTests.cs checks real WebView2 position, seek, volume and collapse. Spotify seeking uses the Windows media session and still needs a live Spotify test. |
+| [Sources/Search/HoverPlayer.swift](Sources/Search/HoverPlayer.swift) | Partial | 0% | Live Spotify Web exposed an advancing timeline and volume on hover. ScrollMediaSettings.WindowsTests.cs checks seek, volume and collapse. The separate Spotify desktop transport still needs a live seek test. |
 | [Sources/Search/IconBackdrop.swift](Sources/Search/IconBackdrop.swift) | Verified | 100% | IconBackdrop.Windows.cs, IconBackdropTests.cs and IconBackdrop.WindowsTests.cs check complete image decoding, changing icons, plate decisions, color fields and active rims across layouts. |
 | [Sources/Search/Icons.swift](Sources/Search/Icons.swift) | Partial | 0% | Icons.cs and Tab.cs isolate live page badges from the profile cache, support private redraw from WebView2, clear by profile and bound downloads. Full per-path site icon storage and appearance variants remain. |
 | [Sources/Search/ImageBackdrop.swift](Sources/Search/ImageBackdrop.swift) | Verified | 100% | ImageBackdrop.cs uses the v1.0.30 #1c1c1e backdrop for standalone image documents. ImageBackdrop.WindowsTests.cs checks a live WebView2 GIF and a regular HTML page containing an image. |
@@ -746,7 +746,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/MarkdownDocument.swift](Sources/Search/MarkdownDocument.swift) | Verified | 100% | LocalMarkdownPreviewTests.cs, MarkdownDocumentTests.cs and MarkdownRoutingTests.cs exercise budget guards, file revisions, draft lifetime, remote responses and explicit attachments. |
 | [Sources/Search/MarkdownProbe.swift](Sources/Search/MarkdownProbe.swift) | Partial | 0% | MarkdownRoutingTests.cs covers editing, preview, Full Width, save, Save As, cancellation and file contents. The independent probe, divider and undo are incomplete. |
 | [Sources/Search/MediaKeys.swift](Sources/Search/MediaKeys.swift) | Partial | 0% | MediaKeysKeeperTests.cs exercises pause retention, expiry and foreground transitions. A Windows media transport session needs live hardware checks. |
-| [Sources/Search/MediaTimeline.swift](Sources/Search/MediaTimeline.swift) | Partial | 0% | Player.Windows.cs and Spotify.Windows.cs sample seekable media duration and clamp playback controls. ScrollMediaSettings.WindowsTests.cs exercises a finite local video. Spotify timeline sampling and some stream formats still need runtime checks. |
+| [Sources/Search/MediaTimeline.swift](Sources/Search/MediaTimeline.swift) | Partial | 0% | Player.Windows.cs samples seekable media and clamps playback controls. Live Spotify Web showed an advancing timeline and ScrollMediaSettings.WindowsTests.cs exercises a finite video. Desktop Spotify and some stream formats remain. |
 | [Sources/Search/MeetPiP.swift](Sources/Search/MeetPiP.swift) | Partial | 0% | MeetPiP.cs detects a call at the secure Meet origin. Search keeps the live call in a resized window. Google Meet's own document picture-in-picture flow is unverified. |
 | [Sources/Search/MenuImages.swift](Sources/Search/MenuImages.swift) | Verified | 100% | SearchMenu.Windows.cs keeps icons visible beside checks. ColumnMenu.WindowsTests.cs checks each space, all 24 named choices and the unmarked New space command. TabHistory.WindowsTests.cs checks rendered site marks in both Back and Forward menus. |
 | [Sources/Search/MergeHint.swift](Sources/Search/MergeHint.swift) | Partial | 0% | Tab drops use the hovered half, preferences and group rules. Exact drag timing and the original hint animation remain. |
@@ -845,7 +845,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Sources/Search/SplitControls.swift](Sources/Search/SplitControls.swift) | Verified | 100% | SplitControlsTests.cs and SplitResize.WindowsTests.cs cover pane actions, toolbars, individual close targets, snapping, undo, resizing menus and narrow-stage fallback. |
 | [Sources/Search/SplitTabItem.swift](Sources/Search/SplitTabItem.swift) | Partial | 0% | SplitControlsTests.cs, WindowsPinsSmoke.cs and TabDrag.WindowsTests.cs exercise pinned split rows, individual pane actions and live transfers across windows. Mixed-DPI dragging remains unverified. |
 | [Sources/Search/SplitView.swift](Sources/Search/SplitView.swift) | Partial | 0% | SplitControlsTests.cs, SplitZonesTests.WindowsTests.cs and SplitResize.WindowsTests.cs exercise the pane controls, blank-pane picker, edge overlays and resizing. Per-pane script dialogs and exact transitions remain unverified. |
-| [Sources/Search/Spotify.swift](Sources/Search/Spotify.swift) | Partial | 0% | A Windows media-session adapter feeds the sidebar. SpotifyTests.cs and PlayerRowTests.cs exercise simulated data. Live Spotify remains unverified. |
+| [Sources/Search/Spotify.swift](Sources/Search/Spotify.swift) | Partial | 0% | A signed-in Spotify Web tab showed its actual cover, title, artist and progressing timeline. PlayerRowTests.cs exercises the WebView2 media bridge and a simulated desktop transport. Live control of the separate Spotify desktop app remains unverified. |
 | [Sources/Search/Stage.swift](Sources/Search/Stage.swift) | Partial | 0% | CardEdge.Windows.cs applies the shared page outline to browser panels and content. Tests cover device-pixel thickness, edge curves and the alternate shadow. Other stage animations remain. |
 | [Sources/Search/StatusLine.swift](Sources/Search/StatusLine.swift) | Partial | 0% | StatusLine.generated.cs uses the v1.0.30 hover listener in a separate world with a WPF card in its own pane. OpenedBehindNoticeTests.cs verifies destination and corner placement. Child-frame delivery and middle truncation need further work. |
 | [Sources/Search/StayBehind.swift](Sources/Search/StayBehind.swift) | Partial | 0% | C# tab, workspace and split model in `Session.cs`. Sidebar and WebView2 integration in `Browser.cs`, `Side.cs`, and `Tab.cs`. |
@@ -1385,7 +1385,7 @@ Regenerate this report and the summary in [README.Mac.md](README.Mac.md#windows-
 | [Tests/SearchTests/SplitStageFrameTests.swift](Tests/SearchTests/SplitStageFrameTests.swift) | Verified | 100% | SplitStageFrameTests.WindowsTests.cs checks the first arrange of a blank page, a new single-page space, separate split pane bounds and return to the original page before the next dispatcher turn. |
 | [Tests/SearchTests/SplitTabCrossTests.swift](Tests/SearchTests/SplitTabCrossTests.swift) | Verified | 100% | SplitControlsTests.cs checks each end of the shared row, which close control is visible on hover, and the empty state when the pointer leaves. |
 | [Tests/SearchTests/SplitZonesTests.swift](Tests/SearchTests/SplitZonesTests.swift) | Verified | 100% | SplitZonesTests.WindowsTests.cs checks exact edge thresholds, narrow panes, hysteresis, dwell, invalid targets, cancellation and commit. The WPF fixture also exercises typing, clearing and choosing an existing Settings tab in a new pane. |
-| [Tests/SearchTests/SpotifyTests.swift](Tests/SearchTests/SpotifyTests.swift) | Partial | 0% | PlayerTests.cs, PlayerRowTests.cs and SpotifyTests.cs cover HTML media, frame commands and simulated Windows transport sessions. Live Spotify and cross-profile cases remain. |
+| [Tests/SearchTests/SpotifyTests.swift](Tests/SearchTests/SpotifyTests.swift) | Partial | 0% | PlayerRowTests.cs covers Spotify Web album pixels, pause, visibility and row style. SpotifyTests.cs covers desktop session state. Live desktop transport and cross-profile cases remain. |
 | [Tests/SearchTests/StageCoverTests.swift](Tests/SearchTests/StageCoverTests.swift) | Partial | 0% | Sleep.Windows.cs places a non-interactive wake image inside its own tab's container. WakeLatency.WindowsTests.cs checks the image parent and immediate removal before switching to Home while a controller is being rebuilt. |
 | [Tests/SearchTests/StageFullScreenTests.swift](Tests/SearchTests/StageFullScreenTests.swift) | Partial | 0% | InWindowFullScreenTests.cs exercises browser controls, a detached video and returning it to the original pane. Additional macOS window lifecycle and foreground cases need Windows coverage. |
 | [Tests/SearchTests/StartupModeTests.swift](Tests/SearchTests/StartupModeTests.swift) | Verified | 100% | StartupModeTests.cs checks the default, old boolean key, picker persistence, cold launch, multi-window retention, complete splits and privacy. |

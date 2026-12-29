@@ -20,7 +20,7 @@ internal sealed partial class TabPage
         const string binding = "__searchHoveredLink";
         try
         {
-            await core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
+            await EnableRuntimeEvents(core);
             if (disposed) return;
             await core.CallDevToolsProtocolMethodAsync("Runtime.addBinding",
                 JsonSerializer.Serialize(new { name = binding, executionContextName = world }));

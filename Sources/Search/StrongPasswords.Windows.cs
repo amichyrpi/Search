@@ -34,7 +34,7 @@ internal sealed partial class TabPage
             strongPasswordContexts.Clear();
         try
         {
-            await core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
+            await EnableRuntimeEvents(core);
             if (disposed) return;
             await core.CallDevToolsProtocolMethodAsync("Page.addScriptToEvaluateOnNewDocument",
                 JsonSerializer.Serialize(new { worldName = StrongPasswordWorld, source = StrongPasswordFields }));

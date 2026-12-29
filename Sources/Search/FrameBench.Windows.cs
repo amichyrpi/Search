@@ -76,7 +76,9 @@ internal static class FrameBench
         }
         window.Opacity = 1;
         Mark("window");
-        var fixture = Path.Combine(app.DataPath, $"frames-{Guid.NewGuid():N}.html");
+        // Keep local media inside a dedicated read root, never the profile root.
+        var fixtureFolder = Directory.CreateDirectory(Path.Combine(app.DataPath, $"frames-{Guid.NewGuid():N}"));
+        var fixture = Path.Combine(fixtureFolder.FullName, "index.html");
         await File.WriteAllTextAsync(fixture, "<!doctype html><title>Frame probe</title>" +
             string.Concat(Enumerable.Range(1, 600).Select(n => $"<p>Offline scroll row {n}</p>")), token);
         try
@@ -106,6 +108,8 @@ internal static class FrameBench
             };
             try
             {
+                if (Environment.GetEnvironmentVariable("SEARCH_PERF_VIDEO") is { Length: > 0 } clip)
+                    report["video"] = await MeasureVideo(page, fixture, clip, token);
                 report["foldframes"] = await window.MeasureFolds(token);
                 Mark("folded");
                 report["paceframes"] = await window.MeasureColumnScroll(token);
@@ -128,9 +132,71 @@ internal static class FrameBench
             }
             await File.WriteAllTextAsync(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS frame probes. See frames.json.", token);
         }
-        finally { File.Delete(fixture); }
+        finally { File.Delete(fixture); fixtureFolder.Delete(); }
         app.Shutdown();
         return true;
+    }
+
+    // Optional local, silent MP4 fixture. Renderer counters measure decoded video
+    // delivery, not physical scanout or the WPF capture surface.
+    private static async Task<object> MeasureVideo(TabPage page, string fixture, string clip, CancellationToken token)
+    {
+        var path = Path.ChangeExtension(fixture, "mp4");
+        File.Copy(clip, path);
+        try
+        {
+            await page.Execute($$"""
+                (() => {
+                    const v = document.createElement('video');
+                    v.id = 'searchPerfVideo';
+                    v.style = 'position:fixed;inset:0;width:100%;height:100%;background:black';
+                    v.muted = true;
+                    document.body.append(v);
+                    let start, baseline, first, last, worst = 0, callbacks = 0;
+                    function tick(t, frame) {
+                        if (!start && v.currentTime >= 1) {
+                            start = last = t;
+                            first = frame.presentedFrames;
+                            baseline = v.getVideoPlaybackQuality();
+                        }
+                        if (start) {
+                            worst = Math.max(worst, t - last);
+                            last = t;
+                            callbacks++;
+                            if (t - start >= 5000) {
+                                const q = v.getVideoPlaybackQuality();
+                                window.videoReport = {width:v.videoWidth, height:v.videoHeight,
+                                    fps:(frame.presentedFrames-first)*1000/(t-start), callbacks,
+                                    total:q.totalVideoFrames-baseline.totalVideoFrames,
+                                    dropped:q.droppedVideoFrames-baseline.droppedVideoFrames, worstGapMs:worst};
+                                v.pause();
+                                return;
+                            }
+                        }
+                        v.requestVideoFrameCallback(tick);
+                    }
+                    v.requestVideoFrameCallback(tick);
+                    v.src = {{JsonSerializer.Serialize(Path.GetFileName(path))}};
+                    v.play().catch(e => window.videoReport = {error:e.name});
+                })()
+                """).WaitAsync(token);
+            for (int attempt = 0; attempt < 50; attempt++)
+            {
+                await Task.Delay(250, token);
+                var result = await page.Execute("window.videoReport ?? null").WaitAsync(token);
+                if (result is null or "null") continue;
+                var report = JsonSerializer.Deserialize<JsonElement>(result);
+                if (!report.TryGetProperty("total", out var total) || total.GetInt32() <= 0)
+                    throw new InvalidOperationException($"Video probe failed: {result}");
+                return report;
+            }
+            throw new TimeoutException("Video probe needs at least seven seconds of playable MP4.");
+        }
+        finally
+        {
+            await page.Execute("(() => { const v=document.getElementById('searchPerfVideo'); if(v){v.removeAttribute('src'); v.load(); v.remove()} delete window.videoReport })()");
+            File.Delete(path);
+        }
     }
 
     private static async Task<object> MeasureTabs(BrowserWindow window, Tab home, Tab loaded, CancellationToken token)

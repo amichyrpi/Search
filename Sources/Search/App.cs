@@ -513,6 +513,7 @@ internal sealed partial class App : Application
         menu.Items.Add("New private tab", null, (_, _) => TrayTab(true));
         menu.Items.Add("New window", null, (_, _) => OpenWindow());
         menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("About Search", null, (_, _) => ShowAbout());
         menu.Items.Add("Settings", null, (_, _) => ShowFront().OpenSettings());
         menu.Items.Add("Welcome…", null, (_, _) => ShowFront().ShowWelcome());
         var stopAgent = menu.Items.Add("Stop Agent", null, (_, _) => StopAgent());

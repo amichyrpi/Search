@@ -111,7 +111,7 @@ internal sealed partial class TabPage
         core.GetDevToolsProtocolEventReceiver("Runtime.bindingCalled").DevToolsProtocolEventReceived += MIDIBindingCalled;
         try
         {
-            await core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
+            await EnableRuntimeEvents(core);
             if (disposed) return;
             await core.CallDevToolsProtocolMethodAsync("Runtime.addBinding", JsonSerializer.Serialize(new
             {

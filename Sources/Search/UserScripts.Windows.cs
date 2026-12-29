@@ -31,7 +31,7 @@ internal sealed partial class TabPage
     private readonly List<string> userScriptIds = [];
     private readonly List<string> pageWorldIds = [];
     private readonly List<string> siteStyleIds = [];
-    private bool pageInstrumentation;
+    private Task? pageInstrumentation;
     private CoreWebView2DevToolsProtocolEventReceiver? scriptFrames;
     private const string ContentWorld = "Search User Scripts";
     private const string StyleWorld = "Search Site Styles";
@@ -86,11 +86,7 @@ internal sealed partial class TabPage
     private async Task Register(CoreWebView2 core, List<string> registrations, string source, string world)
     {
         if (source.Length == 0) return;
-        if (!pageInstrumentation)
-        {
-            await core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
-            pageInstrumentation = true;
-        }
+        await (pageInstrumentation ??= core.CallDevToolsProtocolMethodAsync("Page.enable", "{}"));
         await RegisterIsolated(core, registrations, source, world);
     }
 

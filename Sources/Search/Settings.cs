@@ -961,7 +961,7 @@ internal sealed partial class WpfSettings : UserControl
                         mode.IsEnabled = FrameRateWindows.Supported;
                         mode.ToolTip = FrameRate.Describe(status);
                         Row(FrameRate.Title, mode, presentation: ("speedometer", mode.IsEnabled
-                            ? "Smoother scrolling on supported displays. On power saves battery."
+                            ? "Smoother scrolling on supported displays. Playing video always uses full refresh."
                             : "The installed WebView2 control manages refresh automatically."));
                     }
                     AddPageExtras(query, Found);
