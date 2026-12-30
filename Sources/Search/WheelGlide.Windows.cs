@@ -79,7 +79,9 @@ internal sealed partial class TabPage
         }
 
         var now = Stopwatch.GetTimestamp();
-        var dt = wheelTimestamp == 0 ? 1.0 / 120 : Stopwatch.GetElapsedTime(wheelTimestamp, now).TotalSeconds;
+        // Start with a visible step even on a single-line wheel setting.
+        // Subtract it from the same spring so total travel stays exact.
+        var dt = wheelTimestamp == 0 ? WheelGlide.FirstStep : Stopwatch.GetElapsedTime(wheelTimestamp, now).TotalSeconds;
         wheelTimestamp = now;
         var frame = motion.Step(dt);
         if (frame.Settled) StopWheelGlide();

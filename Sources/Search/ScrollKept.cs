@@ -126,7 +126,7 @@ internal sealed class ScrollGlide
             return;
         }
         var now = Stopwatch.GetTimestamp();
-        var step = spring.Step(timestamp == 0 ? 1.0 / 120 : Stopwatch.GetElapsedTime(timestamp, now).TotalSeconds);
+        var step = spring.Step(timestamp == 0 ? WheelGlide.FirstStep : Stopwatch.GetElapsedTime(timestamp, now).TotalSeconds);
         timestamp = now;
         // ScrollViewer applies the queued offset during layout. Two steps
         // before that pass must accumulate instead of losing the first one.

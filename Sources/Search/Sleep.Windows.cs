@@ -654,27 +654,39 @@ internal sealed partial class BrowserWindow
     internal Action<Tab>? HiddenSleepStartedForTest { get; set; }
     internal TimeSpan? SleepAfterForTest { get; set; }
 
-    // Give the current page and the last three pages a quick return path.
-    // Wait until a burst of tab switches finishes before touching Chromium.
+    // Keep recent pages warm during a burst of switches. A shared renderer
+    // may retain every page's working set while even one hidden view is
+    // still at Normal, so revisit the warm set once switching settles.
     private const int WarmBackgroundPages = 3;
+    private bool trimRecent;
     private readonly DispatcherTimer settlePages = new(DispatcherPriority.ContextIdle)
         { Interval = TimeSpan.FromMilliseconds(650) };
 
     internal void ScheduleMemoryBudget()
     {
-        if (closed || web.Count <= WarmBackgroundPages + 1 || !Prefs.SleepTabs) return;
+        if (closed || !Prefs.SleepTabs) return;
         settlePages.Stop();
+        trimRecent = false;
         settlePages.Start();
     }
 
     private void ReduceColdPages()
     {
         settlePages.Stop();
-        if (closed || app.IsExiting || !Prefs.SleepTabs || web.Count <= WarmBackgroundPages + 1) return;
+        if (closed || app.IsExiting || !Prefs.SleepTabs) return;
         var now = DateTimeOffset.UtcNow;
-        foreach (var page in web.Values.Where(page => page.HiddenLivePage)
-            .OrderByDescending(page => page.Tab.LastLook).Skip(WarmBackgroundPages))
-            page.UpdateMemoryTarget(now, enabled: true, cold: true);
+        if (!trimRecent)
+        {
+            trimRecent = true;
+            settlePages.Start();
+            if (web.Count <= WarmBackgroundPages) return;
+            foreach (var page in web.Values.Where(page => page.HiddenLivePage)
+                .OrderByDescending(page => page.Tab.LastLook).Skip(WarmBackgroundPages))
+                page.UpdateMemoryTarget(now, enabled: true, cold: true);
+            return;
+        }
+        foreach (var page in web.Values)
+            if (page.HiddenLivePage) page.UpdateMemoryTarget(now, enabled: true, cold: true);
     }
 
     private void SetupSleep()

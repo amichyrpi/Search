@@ -142,6 +142,7 @@ internal sealed partial class TabPage : IDisposable
         };
         control.PreviewMouseWheel += (_, args) =>
         {
+            app.NoteWheelInput();
             if (PickingSwipeHistory && !Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
             {
                 args.Handled = true;
@@ -537,6 +538,17 @@ internal sealed partial class TabPage : IDisposable
         }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
         finally { documentScriptUpdate.Release(); }
+    }
+
+    // Let WPF attach the composition surface in its final state. Toggling
+    // Hidden to Visible after attachment makes WebView2 update it twice.
+    // SetVisible still owns focus, permissions, playback and wake-up.
+    internal void PrepareForMount()
+    {
+        // Showing a suspended controller can resume it before the layout is mounted.
+        if (!visible && !disposed && !suspending && !Tab.Suspended &&
+            View.Parent == null && control.Visibility == Visibility.Hidden)
+            control.Visibility = Visibility.Visible;
     }
 
     internal void SetVisible(bool show)
@@ -1103,7 +1115,11 @@ internal sealed partial class TabPage : IDisposable
         }
         if (frame != null) return;
         if (message.Length > 8192 || !message.AsSpan().TrimStart().StartsWith("{") ||
-            !Uri.TryCreate(args.Source, UriKind.Absolute, out var from) || !FormRelay.SameOrigin(from, Source)) return;
+            !Uri.TryCreate(args.Source, UriKind.Absolute, out var from)) return;
+        // Reading Source crosses into WebView2. Check both origin and exact
+        // document against one snapshot for this synchronous notification.
+        var source = Source;
+        if (!FormRelay.SameOrigin(from, source)) return;
         try
         {
             using var json = JsonDocument.Parse(message);
@@ -1116,13 +1132,13 @@ internal sealed partial class TabPage : IDisposable
             var value = body.GetString()!;
             if (eventKind == "pageHeight")
             {
-                if (!IsPeek && from == Source &&
+                if (!IsPeek && from == source &&
                     int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
                         out var tenths) && tenths >= 10)
                     PageScreens = tenths / 10d;
                 return;
             }
-            if (eventKind == "readingRestored" && from == Source)
+            if (eventKind == "readingRestored" && from == source)
             {
                 // A history entry may have missed a preference change while cached.
                 pinMode = null;
@@ -1131,7 +1147,7 @@ internal sealed partial class TabPage : IDisposable
             }
             if (eventKind == "readingProgress")
             {
-                if (!IsPeek && app.Prefs.ShowsReading && from == Source &&
+                if (!IsPeek && app.Prefs.ShowsReading && from == source &&
                     int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
                         out var percent) && percent is >= 0 and <= 100)
                     SetReadingProgress(percent / 100d);
@@ -1155,14 +1171,14 @@ internal sealed partial class TabPage : IDisposable
                 return;
             }
             if (!visible) return;
-            if (eventKind is "storeAdd" or "storeRemove" && OffersStoreInstall && ExtensionStore.ListingId(Source, from) is { } id)
+            if (eventKind is "storeAdd" or "storeRemove" && OffersStoreInstall && ExtensionStore.ListingId(source, from) is { } id)
             {
                 var storeOwner = owner;
                 var revision = StoreLocationRevision;
                 // Leave the WebView2 callback before opening a modal confirmation.
                 _ = storeOwner.Dispatcher.BeginInvoke(() => _ = storeOwner.ChangeStoreExtension(this, id, revision, eventKind == "storeRemove"));
             }
-            else if (from != Source) return;
+            else if (from != source) return;
             else if (eventKind == "press" && PopupGestureRelay.Read(value) is { } press)
                 Gesture.Record(PopupGesture.Origin(from), press.Kind, PopupGesture.Now, true,
                     press.Command, press.Shift, press.Mouse, press.Link);

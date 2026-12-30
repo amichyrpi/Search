@@ -84,7 +84,7 @@ internal sealed partial class BrowserWindow
     private readonly HashSet<Card> switcherRecording = [];
     private readonly Dictionary<Guid, SwitcherPicture> switcherPreviews = [];
     // Give quick taps time to release Ctrl without flashing the panel.
-    private readonly DispatcherTimer revealSwitcher = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(48) };
+    private readonly DispatcherTimer revealSwitcher = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(32) };
     private readonly DispatcherTimer pictureSwitcher = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private Grid? switcherSurface;
     private Size switcherSize;

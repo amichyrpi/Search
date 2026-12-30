@@ -1191,6 +1191,7 @@ internal sealed partial class BrowserWindow : Window
                 target = GetPage(next);
             }
             FinishStartup(target.View);
+            target.PrepareForMount();
             content = target.View;
         }
         else return false;

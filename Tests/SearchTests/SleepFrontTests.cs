@@ -242,7 +242,12 @@ internal static partial class SmokeTest
                 ? first : null, token, "The least recently used page should relinquish memory after the burst.");
             Check(!first.Core!.IsSuspended && pages.Skip(1).All(page =>
                 page.Core?.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Normal),
-                "The foreground page and three most recent background pages stay warm.");
+                "The foreground page and three most recent background pages stay warm during quick switches.");
+            await Poll(() => pages.Take(4).All(page => page.Core?.MemoryUsageTargetLevel ==
+                CoreWebView2MemoryUsageTargetLevel.Low) ? first : null, token,
+                "Once switching settles, recent hidden pages also relinquish memory.");
+            Check(pages[^1].Core!.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Normal &&
+                pages.All(page => !page.Core!.IsSuspended), "Trimming keeps the foreground hot and every document live.");
             window.Select(first.Tab);
             await Idle(window, token);
             Check(first.Core.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Normal &&

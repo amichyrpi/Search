@@ -67,6 +67,17 @@ public sealed class WheelGlideTests
     }
 
     [Fact]
+    public void MostOfANotchArrivesWithinOneTenthOfASecond()
+    {
+        var spring = new WheelGlide.Spring();
+        spring.Add(new(0, 120));
+        var travel = 0;
+        for (var i = 0; i < 10; i++) travel += spring.Step(.010).Y;
+        Assert.InRange(travel, 96, 114);
+        Assert.Equal(120, travel + Finish(spring).Sum(step => step.Y));
+    }
+
+    [Fact]
     public void LongFramesCannotDumpAWholeNotchAtOnce()
     {
         var spring = new WheelGlide.Spring();

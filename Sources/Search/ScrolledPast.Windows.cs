@@ -84,7 +84,7 @@ internal sealed partial class TabPage
           if (window !== window.top || !/^https?:$/.test(location.protocol) || window.__searchScrolledVideo ||
               typeof __searchScrolledPast !== 'function') return;
           const send = __searchScrolledPast, abort = new AbortController();
-          let video, seen, out, told, timer, pageY;
+          let video, seen, out, told, timer, pageY, scrollLayout;
           let scrolled = -Infinity, input = -Infinity;
           const observer = new IntersectionObserver(entries => {
             const last = entries.at(-1);
@@ -136,10 +136,16 @@ internal sealed partial class TabPage
                   !event.composedPath().some(el => el.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName ?? '')))
                 record(event);
             }, {signal:abort.signal});
-            addEventListener('scroll', () => {
+            // A feed can invalidate layout inside its scroll handlers. Sample
+            // the offset after layout, once per frame, even on a fixed-size root.
+            scrollLayout = new ResizeObserver(() => {
+              scrollLayout.disconnect();
               const y = scrollY;
               if (y > pageY && performance.now() - input < 800) { scrolled = performance.now(); settle(); }
               pageY = y;
+            });
+            addEventListener('scroll', () => {
+              if (document.documentElement) scrollLayout.observe(document.documentElement);
             }, passive);
           }
           for (const event of ['playing','volumechange'])
@@ -154,6 +160,7 @@ internal sealed partial class TabPage
               clearTimeout(timer);
               abort.abort();
               observer.disconnect();
+              scrollLayout?.disconnect();
               delete window.__searchScrolledVideo;
             }
           };

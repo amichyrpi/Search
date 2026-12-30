@@ -4,7 +4,8 @@ namespace Search.Core;
 public static class WheelGlide
 {
     public const double Line = 40;
-    public const double Tau = 0.042;
+    public const double Tau = 0.030;
+    public const double FirstStep = 1.0 / 80;
     private const double MinFrame = 1.0 / 240;
     private const double MaxFrame = 1.0 / 30;
 

@@ -19,6 +19,8 @@ internal sealed partial class App : Application
     private readonly HashSet<string> purgeLibraryBackups = new(StringComparer.OrdinalIgnoreCase);
     private readonly CancellationTokenSource stop = new();
     private readonly DispatcherTimer saveTimer = new() { Interval = TimeSpan.FromMilliseconds(750) };
+    private long lastWheelInput = long.MinValue;
+    private int deferredSaves;
     private readonly DispatcherTimer filterTimer = new() { Interval = TimeSpan.FromHours(1) };
     private CoreWebView2Environment? environment;
     private Forms.NotifyIcon? tray;
@@ -59,7 +61,17 @@ internal sealed partial class App : Application
         filterTimer.Tick += (_, _) => _ = Filters.Update(Prefs, scheduled: true);
         Fetches = new Fetches(this);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        saveTimer.Tick += (_, _) => Save();
+        saveTimer.Tick += (_, _) =>
+        {
+            // Avoid serializing and flushing every profile mid-scroll.
+            // Bound the delay even if a long gesture never stops.
+            if (lastWheelInput > Environment.TickCount64 - 300 && deferredSaves < 2)
+            {
+                deferredSaves++;
+                return;
+            }
+            Save();
+        };
     }
 
     [STAThread]
@@ -498,6 +510,8 @@ internal sealed partial class App : Application
 
     private void ConfigureScreenshots() => ConfigureScreenshotDownloads(Prefs.ScreenshotFolder);
 
+    internal void NoteWheelInput() => lastWheelInput = Environment.TickCount64;
+
     internal void Dirty()
     {
         QueueTwins();
@@ -510,6 +524,7 @@ internal sealed partial class App : Application
     private void Save()
     {
         saveTimer.Stop();
+        deferredSaves = 0;
 #if SEARCH_SMOKE_TESTS
         if (IsTest && !SaveInSmokeTest) return;
 #else

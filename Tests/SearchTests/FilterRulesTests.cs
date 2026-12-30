@@ -8,6 +8,44 @@ public sealed class FilterRulesTests
     private static readonly Uri Page = new("https://news.site.test/");
 
     [Fact]
+    public void LargeScopedListsKeepExceptionsAndDomainBoundaries()
+    {
+        var list = string.Join('\n', Enumerable.Range(0, 2048).Select(i => $"banner$domain=site{i}.test"));
+        var rules = FilterRules.Convert(list + """
+
+            @@banner$domain=allowed.site2.test|site3.test
+            @@always$domain=site4.test
+            always
+            shared$domain=site1.test|site2.test
+            outside$domain=~site2.test
+            """);
+        bool Blocks(string host, string path) => rules.Evaluate(new(Page, path), new($"https://{host}/"), "image").Blocked;
+        Assert.True(Blocks("cdn.site2.test", "banner"));
+        Assert.False(Blocks("notsite2.test", "banner"));
+        Assert.False(Blocks("a.allowed.site2.test", "banner"));
+        Assert.False(Blocks("site3.test", "banner"));
+        Assert.False(Blocks("site4.test", "always"));
+        Assert.True(Blocks("site5.test", "always"));
+        Assert.True(Blocks("site2.test", "shared"));
+        Assert.False(Blocks("site2.test", "outside"));
+        Assert.True(Blocks("site3.test", "outside"));
+    }
+
+    [Theory]
+    [InlineData("site.test", true)]
+    [InlineData("news.site.test", true)]
+    [InlineData("notsite.test", false)]
+    [InlineData("site.test.example", false)]
+    public void ScopedRulesRespectLabelBoundaries(string host, bool matches)
+    {
+        var rules = FilterRules.Convert("tracker$domain=example.org|site.test\nallow$domain=~site.test\nsite.test##.ads");
+        var page = new Uri($"https://{host}/");
+        Assert.Equal(matches, rules.Evaluate(new(page, "tracker"), page, "script").Blocked);
+        Assert.Equal(!matches, rules.Evaluate(new(page, "allow"), page, "script").Blocked);
+        Assert.Equal(matches, rules.Selectors(page).Contains(".ads"));
+    }
+
+    [Fact]
     public void DomainAnchorsOnlyMatchHostsIncludingWithCredentialsAndPorts()
     {
         var rules = FilterRules.Convert("||ads.example.com^");
