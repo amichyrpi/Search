@@ -177,6 +177,46 @@ internal static partial class SmokeTest
             await Evaluate(web, "window.open('/side-panel-unprompted', '_blank') === null");
             await Idle(window, token);
             Check(window.CurrentTabs.Count() == count, "A script cannot open an unsolicited tab from the panel.");
+            var filterState = (prefs.Shield, prefs.UsesCustomFilters, prefs.CustomFilters);
+            try
+            {
+                prefs.Shield = prefs.UsesCustomFilters = true;
+                prefs.CustomFilters = "/side-panel-blocked$popup\n/typed-final";
+                await app.Filters.Update(prefs, cacheOnly: true).WaitAsync(token);
+                var attempted = false;
+                void ObservePopup(object? sender, CoreWebView2NewWindowRequestedEventArgs args) =>
+                    attempted = args.IsUserInitiated && args.Uri == origin + "/side-panel-blocked";
+                web.NewWindowRequested += ObservePopup;
+                try
+                {
+                    await web.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                        """{"expression":"void window.open('/side-panel-blocked', '_blank')","userGesture":true}""").WaitAsync(token);
+                    await Idle(window, token);
+                    Check(attempted && window.CurrentTabs.Count() == count,
+                        "A user-activated panel popup still respects the same block rules as a regular tab.");
+                }
+                finally { web.NewWindowRequested -= ObservePopup; }
+                var redirect = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                void ObserveRedirect(object? sender, CoreWebView2NavigationStartingEventArgs args)
+                {
+                    if (args.IsRedirected) redirect.TrySetResult(args.Cancel);
+                }
+                web.NavigationStarting += ObserveRedirect;
+                try
+                {
+                    web.Navigate(origin + "/side-panel-redirect");
+                    Check(await redirect.Task.WaitAsync(TimeSpan.FromSeconds(10), token),
+                        "A cross-site panel redirect is checked before the destination is loaded.");
+                    await Idle(window, token);
+                    Check(web.Source == next, "A blocked redirect keeps the current panel document.");
+                }
+                finally { web.NavigationStarting -= ObserveRedirect; }
+            }
+            finally
+            {
+                (prefs.Shield, prefs.UsesCustomFilters, prefs.CustomFilters) = filterState;
+                await app.Filters.Update(prefs, cacheOnly: true).WaitAsync(token);
+            }
             await Evaluate(web, """
                 const link = document.createElement('a');
                 link.href = '/side-panel-click';

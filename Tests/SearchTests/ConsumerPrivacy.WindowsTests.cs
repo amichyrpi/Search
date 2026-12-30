@@ -123,7 +123,20 @@ internal static partial class SmokeTest
             page.Navigate(new Uri(origin + signed));
             await WaitForDocumentCheck(page, "window.privacyRequest?.target === '/privacy-signed?%73ignature=abc&keep=%41'",
                 "Navigation strips the click ID from a signed URL and preserves surviving query bytes.", token);
-            await WorkerSignals(page, "on", documentEnabled: true, profileEnabled: true);
+            var filterState = (prefs.Shield, prefs.UsesCustomFilters, prefs.CustomFilters);
+            try
+            {
+                prefs.Shield = prefs.UsesCustomFilters = true;
+                prefs.CustomFilters = "/privacy-worker-blocked";
+                await app.Filters.Update(prefs, cacheOnly: true).WaitAsync(token);
+                await WorkerSignals(page, "on", documentEnabled: true, profileEnabled: true);
+                Check(!received.Contains("/privacy-worker-blocked"), "Filtered worker requests never reach the server.");
+            }
+            finally
+            {
+                (prefs.Shield, prefs.UsesCustomFilters, prefs.CustomFilters) = filterState;
+                await app.Filters.Update(prefs, cacheOnly: true).WaitAsync(token);
+            }
 
             await SetPrivacySignal(false);
             prefs.StripTracking = prefs.TriesHTTPSFirst = false;
@@ -142,6 +155,7 @@ internal static partial class SmokeTest
             await Signal(page, enabled: false);
             await FrameSignal(enabled: false);
             await WorkerSignals(page, "off", documentEnabled: false, profileEnabled: false);
+            await CheckSharedWorkerIsolation();
             await DownloadSignal(page, "off", enabled: false);
 
             var retryPath = origin + "/privacy-download-retry";
@@ -223,7 +237,12 @@ internal static partial class SmokeTest
             await WaitFor(page, "/privacy-cross-origin-destination" + cleaned + "#section", token);
             Check(received.Count(target => target == "/privacy-cross-origin-destination" + decorated) == 1,
                 "Reloading an open tab applies the enabled click-ID preference before the request.");
+            // Both documents have the same cleaned URL. The old one can still
+            // report readyState=complete until the redirect starts.
+            await page.Execute("window.beforePrivacyRedirect = true");
             page.Navigate(new Uri(origin + "/privacy-cross-origin-redirect"));
+            await WaitForDocumentCheck(page, "!!window.privacyRequest && !window.beforePrivacyRedirect",
+                "The second cross-origin redirect must commit a new document.", token);
             await WaitFor(page, "/privacy-cross-origin-destination" + cleaned + "#section", token);
             Check(page.Core!.Source == crossOrigin + "/privacy-cross-origin-destination" + cleaned + "#section" &&
                 JsonSerializer.Deserialize<string>(await page.Execute("privacyRequest.target") ?? "null") == "/privacy-cross-origin-destination" + cleaned,
@@ -372,6 +391,65 @@ internal static partial class SmokeTest
                 }
             }
 
+            async Task CheckSharedWorkerIsolation()
+            {
+                // Start another document with a different preference. A new named worker
+                // must not change the getter on a running worker with the same script URL.
+                await SetPrivacySignal(true);
+                var other = window.GetPage(window.OpenTab(origin + "/privacy-new-document"));
+                try
+                {
+                    await WaitFor(other, "/privacy-new-document", token);
+                    await ReadWorker(page, "old", false);
+                    await ReadWorker(other, "new", true);
+                    await ReadWorker(page, "old", false);
+                    await ReadModule(page, "off", false);
+                    await ReadModule(other, "on", true);
+                    await other.Execute("""
+                        void fetch('/privacy-worker-isolation').then(r => r.text()).then(s =>
+                          window.ordinaryFetch = s.startsWith('/* original */'));
+                        """);
+                    await WaitForDocumentCheck(other, "window.ordinaryFetch === true",
+                        "A fetch of the same JavaScript URL receives the original bytes.", token);
+                }
+                finally
+                {
+                    await page.Execute("window.persistentPort?.close()");
+                    if (window.Active == other.Tab) window.ExecuteCommand("closeTab");
+                    window.Select(page.Tab, focus: false);
+                    await SetPrivacySignal(false);
+                }
+
+                async Task ReadModule(TabPage target, string name, bool enabled)
+                {
+                    await target.Execute($$"""
+                        window.modulePort = new SharedWorker('/privacy-module-entry', {type:'module', name:'{{name}}'}).port;
+                        modulePort.onmessage = event => window.moduleObservation = event.data;
+                        """);
+                    await WaitForDocumentCheck(target, "window.moduleObservation !== undefined",
+                        "A shared module worker loaded its relative import.", token);
+                    var report = await target.Execute("window.moduleObservation");
+                    Check(report == (enabled ? "[true,true]" : "[false,false]"),
+                        $"A statically imported module and its entry script see GPC {name}. Got {report}.");
+                    await target.Execute("modulePort.close()");
+                }
+
+                async Task ReadWorker(TabPage target, string name, bool enabled)
+                {
+                    await target.Execute($$"""
+                        window.workerReport = null;
+                        window.persistentPort ??= new SharedWorker('/privacy-worker-isolation', '{{name}}').port;
+                        persistentPort.onmessage = event => window.workerReport = event.data;
+                        persistentPort.postMessage('read');
+                        """);
+                    await WaitForDocumentCheck(target, "window.workerReport !== null",
+                        "The named worker responded.", token);
+                    var report = await target.Execute("window.workerReport");
+                    Check(report == (enabled ? "[true,true,true,true]" : "[false,false,true,true]"),
+                        $"Shared worker {name} keeps its own initial and live GPC, strict mode and CSP. Got {report}.");
+                }
+            }
+
             async Task WorkerSignals(TabPage checkedPage, string phase, bool documentEnabled, bool profileEnabled,
                 bool reuseDedicated = false)
             {
@@ -447,6 +525,8 @@ internal static partial class SmokeTest
                 {
                     var result = results.RootElement.GetProperty(kind);
                     Check(!result.TryGetProperty("error", out _), $"{kind} worker failed ({phase}): {result}.");
+                    Check(result.GetProperty("filtered").GetInt32() == (phase == "on" ? 403 : 200),
+                        $"{kind} worker must follow the current filter setting ({phase}). Got {result}.");
                     Check(result.GetProperty("script").GetString() == (scriptEnabled ? "1" : "") &&
                         result.GetProperty("fetch").GetString() == (fetchEnabled ? "1" : ""),
                         $"{kind} worker script and fetch have the expected Sec-GPC headers ({phase}). Got {result}.");
@@ -557,10 +637,14 @@ internal static partial class SmokeTest
                     "The first inline script and the main document request agree on GPC.");
                 await checkedPage.Execute("""
                     window.privacyFetch = null;
-                    fetch('/privacy-resource').then(response => response.text()).then(value => window.privacyFetch = value);
+                    fetch('/privacy-resource').then(response => response.text()).then(value => window.privacyFetch = value)
+                        .catch(error => window.privacyFetch = String(error));
                     """);
-                await WaitForDocumentCheck(checkedPage, $"window.privacyFetch === '{header}'",
-                    "A same-origin fetch sends the expected GPC header.", token);
+                await WaitForDocumentCheck(checkedPage, "typeof window.privacyFetch === 'string'",
+                    "The document finished its same-origin fetch.", token);
+                var observed = await checkedPage.Execute("window.privacyFetch");
+                Check(observed == JsonSerializer.Serialize(header),
+                    $"A same-origin fetch sends the expected GPC header ({enabled}). Got {observed}.");
             }
 
             async Task<CoreWebView2> WaitPanel(string target)
@@ -769,6 +853,34 @@ internal static partial class SmokeTest
                     case "/privacy-resource":
                         content = gpc;
                         break;
+                    case "/privacy-module-entry":
+                        type = "text/javascript";
+                        content = """
+                            import {initial} from './privacy-module-import';
+                            const Object = null, WorkerNavigator = null, globalThis = null;
+                            const live = navigator.globalPrivacyControl;
+                            self.onconnect = e => e.ports[0].postMessage([initial, live]);
+                            """;
+                        break;
+                    case "/privacy-module-import":
+                        type = "text/javascript";
+                        content = "export const initial = navigator.globalPrivacyControl;";
+                        break;
+                    case "/privacy-worker-isolation":
+                        type = "application/javascript; charset=utf-8";
+                        attachment = "Content-Security-Policy: script-src 'self'\r\n";
+                        content = """
+                            /* original */
+                            'use strict';
+                            const first = navigator.globalPrivacyControl;
+                            const strict = (function() { return this === undefined; })();
+                            let protectedByCsp = false;
+                            try { new Function('return 1'); } catch (e) { protectedByCsp = e instanceof EvalError; }
+                            self.onconnect = ({ports: [port]}) => {
+                                port.onmessage = () => port.postMessage([first, navigator.globalPrivacyControl, strict, protectedByCsp]);
+                            };
+                            """;
+                        break;
                     case "/privacy-dedicated-worker":
                     case "/privacy-shared-worker":
                     case "/privacy-service-worker":
@@ -779,7 +891,8 @@ internal static partial class SmokeTest
                             async function report(url, port) {
                                 try {
                                     const response = await fetch(url);
-                                    port.postMessage({script: '{{gpc}}', fetch: await response.text(),
+                                    const filtered = (await fetch('/privacy-worker-blocked', {cache:'no-store'})).status;
+                                    port.postMessage({script: '{{gpc}}', fetch: await response.text(), filtered,
                                         firstSignal, liveSignal: readSignal()});
                                 } catch (error) {
                                     port.postMessage({error: String(error)});
@@ -809,6 +922,14 @@ internal static partial class SmokeTest
                         break;
                 }
                 var bytes = Encoding.UTF8.GetBytes(content);
+                if (route == "/privacy-worker-isolation")
+                {
+                    using var output = new MemoryStream();
+                    using (var gzip = new System.IO.Compression.GZipStream(output, System.IO.Compression.CompressionLevel.Fastest))
+                        gzip.Write(bytes);
+                    bytes = output.ToArray();
+                    attachment += "Content-Encoding: gzip\r\n";
+                }
                 var advertisedLength = route == "/privacy-download-retry" && !retryReady() ? bytes.Length + 65536 : bytes.Length;
                 var headers = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: {type}\r\n" +
                     $"{attachment}Content-Length: {advertisedLength}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");

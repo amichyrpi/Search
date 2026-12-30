@@ -6,6 +6,25 @@ namespace Search.Tests;
 public sealed class AddressFieldTests
 {
     [Theory]
+    [InlineData("https://site.example/")]
+    [InlineData("https://site.example/articles/part-2/")]
+    [InlineData("https://site.example/a://b")]
+    [InlineData("https://site.example/%41rticle?x=%7e#link")]
+    [InlineData("https://user:pass@site.example/")]
+    [InlineData("https://site.example:8080/")]
+    [InlineData("http://site.example/")]
+    [InlineData("https://site.local/")]
+    [InlineData("https://site.example./")]
+    [InlineData("https://site.1/")]
+    [InlineData("https://xn--mnchen-3ya.de/path")]
+    [InlineData("https://[::1]/")]
+    public void HistoryUsesTheSameTextAsTheAddressEditor(string value)
+    {
+        var uri = new Uri(value);
+        Assert.Equal(Address.Editable(uri), Address.HistoryLabel(uri));
+    }
+
+    [Theory]
     [InlineData("chrome://extensions")]
     [InlineData("chrome://extensions/")]
     [InlineData("CHROME://Extensions/?id=bhfeceecialgilpedkoflminjgcjljll")]
@@ -138,6 +157,20 @@ public sealed class AddressFieldTests
         Assert.Null(Address.Pasted("https://例\u202eえ.jp/"));
         Assert.Equal("http://例え.jp/", Address.Editable(new Uri("http://" + host + "/")));
         Assert.Equal("https://münchen.de/", Address.Displayed(new Uri("https://münchen.de/")));
+    }
+
+    [Fact]
+    public void SimpleDnsCopiesKeepOriginalEscapesAndNormalizeTheAuthority()
+    {
+        foreach (var authority in new[] { "EXAMPLE.test:443", "EXAMPLE.test:8080", "alice:password@EXAMPLE.test:8080" })
+        {
+            const string tail = "/%41rticle?q=%7E#%61";
+            var page = new Uri("https://" + authority + tail);
+            var expected = "https://example.test" + (page.IsDefaultPort ? "" : ":8080") + tail;
+            Assert.Equal(expected, Address.ForCopy(page));
+            var shown = Address.Editable(page);
+            Assert.Equal(expected, Address.Copied(shown, 0, shown.Length, page) ?? shown);
+        }
     }
 
     [Fact]

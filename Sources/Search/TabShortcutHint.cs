@@ -11,6 +11,7 @@ internal sealed partial class BrowserWindow
     private readonly Dictionary<Guid, Action<int?>> spaceFaces = [];
     private readonly List<Action<int?>> numberedSpaces = [];
     private ModifierKeys? hintedModifiers;
+    private System.Windows.Threading.DispatcherTimer? hintDelay;
 
     private sealed class NumberHint : Adorner
     {
@@ -46,6 +47,7 @@ internal sealed partial class BrowserWindow
 
     private void ClearHints()
     {
+        hintDelay?.Stop();
         foreach (var (layer, hint) in numberHints)
         {
             ReservePullRequestShortcut(hint.AdornedElement, false);
@@ -68,7 +70,7 @@ internal sealed partial class BrowserWindow
 
     private int CountSharedTargets => PrivateWindow || browser.HidesPins || Prefs.TabKeyPins == TabKeyPins.None ? 0 : SharedPinEntries.Length;
     private IReadOnlyList<Browser.NumberTarget> TabTargets() =>
-        browser.NumberedTabs(tab => web.GetValueOrDefault(tab.Id)?.Core?.IsSuspended == true);
+        browser.NumberedTabs(tab => tab.Suspended);
 
     internal IReadOnlyDictionary<object, int> ShortcutNumbers(ModifierKeys held)
     {
@@ -99,6 +101,30 @@ internal sealed partial class BrowserWindow
     }
 
     internal int NumberHintsShowing => numberHints.Count + numberedSpaces.Count;
+
+    // A quick Ctrl chord shouldn't mount nine adorners just to tear them
+    // down on Tab. A held modifier still gets the numbered destinations.
+    private void ScheduleHints(ModifierKeys held)
+    {
+        if (hintedModifiers == held) return;
+        if (cyclingRecent || !Prefs.ShowsTabShortcuts || held != Ctrl && held != (Ctrl | Alt))
+        {
+            ClearHints();
+            return;
+        }
+        if (hintedModifiers != null) { UpdateHints(held); return; }
+        if (hintDelay == null)
+        {
+            hintDelay = new() { Interval = TimeSpan.FromMilliseconds(110) };
+            hintDelay.Tick += (_, _) =>
+            {
+                hintDelay.Stop();
+                if (IsActive && !closed) UpdateHints(Keyboard.Modifiers);
+            };
+        }
+        hintDelay.Start();
+    }
+
     internal void UpdateHints(ModifierKeys held)
     {
         if (hintedModifiers == held) return;

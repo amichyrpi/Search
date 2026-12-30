@@ -20,7 +20,9 @@ internal sealed partial class BrowserWindow : Window
     private readonly DockPanel sidebar = new() { LastChildFill = true };
     private readonly Grid scene = new();
     private readonly DockPanel page = new();
-    private readonly Grid stage = new();
+    // Swapping pages should invalidate the page subtree, not all the window
+    // controls and sidebar buttons in the enclosing Browser automation group.
+    private readonly Grid stage = new WindowLayer("Page area");
     private readonly Grid stageSurface = new();
     private readonly LoadingLine loadingLine = new();
     private readonly Grid accessory = new();
@@ -191,6 +193,13 @@ internal sealed partial class BrowserWindow : Window
         SetupEdgeColumn();
         SetupSleep();
         SetupFloatingVideo();
+        // Include Settings, the tab column and native pages, even if a nested
+        // control consumes the wheel before it bubbles back to the window.
+        PreviewMouseWheel += (_, _) =>
+        {
+            app.NoteWheelInput();
+            DeferSwitcherPreview();
+        };
         sleepTimer.Tick += async (_, _) => await SleepOldTabs();
         backgroundChromeTimer.Tick += (_, _) => FlushBackgroundRows();
         previewWarmup.Tick += (_, _) =>
@@ -225,7 +234,7 @@ internal sealed partial class BrowserWindow : Window
         TextInput += TypeInHomeField;
         PreviewKeyDown += (_, args) =>
         {
-            UpdateHints(Keyboard.Modifiers);
+            ScheduleHints(Keyboard.Modifiers);
             HideHoverCards();
             if (args.Key == Key.Escape && !AddressEditorOpen && (peek ?? ActivePage)?.CancelPageDialog() == true)
             {
@@ -252,7 +261,7 @@ internal sealed partial class BrowserWindow : Window
         };
         PreviewKeyUp += (_, args) =>
         {
-            UpdateHints(Keyboard.Modifiers);
+            ScheduleHints(Keyboard.Modifiers);
             if (KeepFullScreenKeyUp(args.Key)) { args.Handled = true; return; }
             if (args.Key is Key.LeftCtrl or Key.RightCtrl && cyclingRecent &&
                 !Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
@@ -734,8 +743,15 @@ internal sealed partial class BrowserWindow : Window
         tab.Url = Address.ForCopy(target);
         tab.Title = MarkdownFileName(tab.Url);
         SetTypedAddress(tab, tab.Url, typed);
+        // A live page can start its normal navigation (including the privacy
+        // signal and site settings) while WPF refreshes the same column row.
+        // Home, sleeping pages and replacements need Draw to mount them first.
+        var mounted = reuse && !tab.Suspended && paneBorders.Count == 1 &&
+            ActivePage is { View.IsVisible: true, Core: not null } live &&
+            paneBorders[0].Child == live.View ? live : null;
+        mounted?.Navigate(Address.WithoutCredentials(target), typed);
         Draw(switchFrom: reuse ? tab : null);
-        if (ActivePage is { } engine) engine.Navigate(Address.WithoutCredentials(target), typed);
+        if (mounted == null && ActivePage is { } engine) engine.Navigate(Address.WithoutCredentials(target), typed);
         app.Dirty();
     }
 
@@ -1086,11 +1102,14 @@ internal sealed partial class BrowserWindow : Window
             switchFrom != null && SwitchColumnRow(switchFrom) ||
             removed != null && RemoveColumnRow(removed);
         if (!reused) DrawChrome();
-        // Removing a background row leaves the displayed pane intact. In
-        // particular, avoid detaching and reattaching a local file or editor.
+        // A background close or address commit in the same live controller
+        // leaves every pane's visibility unchanged. Home, sleeping pages and
+        // replaced controllers still need the normal mount and wake-up path.
         if (!reused || removed == null || !Equals(paneBorders[0].Tag, Active?.Id))
         {
-            RenderPanes(reused);
+            var sameController = reused && switchFrom is { Suspended: false } && switchFrom == Active &&
+                ActivePage is { View.IsVisible: true } current && paneBorders[0].Child == current.View;
+            if (!sameController) RenderPanes(reused);
             ScheduleSwitcherPreview();
         }
         UpdateTitle();
@@ -1107,6 +1126,7 @@ internal sealed partial class BrowserWindow : Window
             UpdatePaneOutlines();
             return;
         }
+        spareHome = null;
         ClearPaneToolbars();
         foreach (var border in paneBorders) border.Child = null;
         paneBorders.Clear();
@@ -1175,9 +1195,15 @@ internal sealed partial class BrowserWindow : Window
                 pane.Tag = next.Id;
                 return true;
             }
-            content = MakeHome(next);
+            content = reuseHome && spareHome is { } cached && RebindHome(cached.View, cached.Tab, next)
+                ? cached.View : MakeHome(next);
+            spareHome = null;
         }
-        else if (Uri.TryCreate(next.Url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https")
+        // A local page already hosted by WebView2 can reuse the same pane as
+        // a web page. New files still go through Markdown and file handling.
+        else if (Uri.TryCreate(next.Url, UriKind.Absolute, out var address) &&
+            (address.Scheme is "http" or "https" ||
+                address.IsFile && web.ContainsKey(next.Id) && !documents.ContainsKey(next.Id)))
         {
             if (!web.TryGetValue(next.Id, out var target))
             {
@@ -1185,6 +1211,9 @@ internal sealed partial class BrowserWindow : Window
                 target = GetPage(next);
             }
             FinishStartup(target.View);
+            target.PrepareForMount();
+            if (reuseHome && !next.Private && pane.Child is Grid previousHome && CanKeepHome(previousHome))
+                spareHome = (previousHome, old);
             content = target.View;
         }
         else return false;

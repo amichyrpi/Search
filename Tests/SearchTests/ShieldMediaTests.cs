@@ -127,7 +127,7 @@ public sealed class ShieldMediaTests
     [InlineData(null, "ftp://www.youtube.com", true)]
     public void StatusScriptRequiresAnUnambiguousYouTubeFrame(string? referer, string? origin, bool blocked)
     {
-        var frame = Shield.StatusScriptFrame(referer, origin);
+        var frame = Shield.RequestSource(referer, origin);
         var page = new Uri("https://www.youtube.com/watch");
         Assert.Equal(blocked, Shield.Blocks(new Uri("https://static.doubleclick.net/instream/ad_status.js?v=1"), page, frame));
         Assert.True(Shield.Blocks(new Uri("https://static.doubleclick.net/instream/ad_status.js.bak"), page, frame));

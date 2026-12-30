@@ -563,9 +563,11 @@ internal sealed partial class BrowserWindow
     {
         // TabBar.swift's Helm.dimmed is a single 50% fade. Stacking it with
         // the general button template makes the small chevrons disappear.
-        button.Template = Design.NavigationButton.Value;
-        button.IsEnabled = enabled;
-        button.Opacity = enabled || SystemParameters.HighContrast ? 1 : .5;
+        if (button.Template != Design.NavigationButton.Value) button.Template = Design.NavigationButton.Value;
+        if (button.ReadLocalValue(UIElement.IsEnabledProperty) is not bool old || old != enabled)
+            button.IsEnabled = enabled;
+        var opacity = enabled || SystemParameters.HighContrast ? 1 : .5;
+        if (button.Opacity != opacity) button.Opacity = opacity;
     }
 
     private ContextMenu? MakeReloadMenu(NavigationState nav, Tab? pane = null)

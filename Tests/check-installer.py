@@ -48,7 +48,8 @@ for rid, machine in [("win-x64", 0x8664), ("win-arm64", 0xAA64)]:
         assert image[pe:pe+4] == b"PE\0\0", (rid, name)
         assert int.from_bytes(image[pe+4:pe+6], "little") == machine, (rid, name)
 
-assert len(versions) == 1, versions
+expected_version = (root / "VERSION").read_text(encoding="utf-8").strip()
+assert versions == {expected_version}, f"Expected Search {expected_version}, found {versions}"
 installers = {"SearchInstall-x64.exe", "SearchInstall-arm64.exe"}
 assert {item.name for item in build.glob("SearchInstall*.exe")} == installers, "Unexpected installer set"
 for name in installers:

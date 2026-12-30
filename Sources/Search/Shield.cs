@@ -10,11 +10,9 @@ public static class Shield
     public static IReadOnlyList<string> Cosmetics { get; } = Array.AsReadOnly(Read("slots"));
     public static IReadOnlyList<string> YouTubeCosmetics { get; } = Array.AsReadOnly(Read("youtubeSlots"));
 
-    private static readonly string[] YouTubeAdPaths =
-    [
-        "/api/stats/ads", "/pagead/", "/ptracking", "/get_midroll_info",
-        "/youtubei/v1/player/ad_break", "/pcs/activeview"
-    ];
+    private static readonly string[] YouTubeAdPaths = Read("youtubePaths");
+    internal static IReadOnlyDictionary<string, string[]> SiteCosmetics { get; } =
+        Rules.RootElement.GetProperty("siteSlots").Deserialize<Dictionary<string, string[]>>()!;
 
     private static readonly HashSet<string> ClickIds = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -111,7 +109,7 @@ public static class Shield
     // A cross-origin script fetched in CORS mode may still carry an Origin
     // when referrer policy suppresses Referer. Accept only a serialized web
     // origin and reject conflicting evidence, opaque origins and URL lists.
-    internal static Uri? StatusScriptFrame(string? referer, string? origin)
+    internal static Uri? RequestSource(string? referer, string? origin)
     {
         Uri? frame = null;
         if (referer != null && (!Uri.TryCreate(referer, UriKind.Absolute, out frame) ||

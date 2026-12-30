@@ -42,35 +42,59 @@ public static class Fuzzy
         foreach (var word in words)
         {
             if (text.Contains(word, StringComparison.Ordinal)) continue;
-            if (word.Length < 4 || !PossibleStart(word, text) ||
-                !Search<char>(word, text, InWord, abbreviate: false)) return null;
+            if (word.Length < 4 || !NearlyLowercase(word, text)) return null;
             rank = 0;
         }
         return rank;
     }
 
-    // Search accepts an exact initial or a transposition of the first
-    // pair. Skip the word scan when neither can occur at a boundary.
-    private static bool PossibleStart(string word, ReadOnlySpan<char> text)
+    // Visit only words with a matching initial or a transposed first pair.
+    // The address index can contain thousands of very similar URLs. Reuse
+    // the boundary we found instead of tokenizing each URL a second time.
+    private static bool NearlyLowercase(ReadOnlySpan<char> typed, ReadOnlySpan<char> text)
     {
+        var allowed = typed.Length < 8 ? 1 : 2;
+        if (!InWord(typed[0]) || text.Length < typed.Length - allowed) return false;
+        Span<int> storage = allowed == 2 && typed.Length <= 93 ? stackalloc int[(typed.Length + 3) * 3] : default;
         for (var start = 0; start < text.Length;)
         {
-            var offset = text[start..].IndexOf(word[0]);
+            var offset = text[start..].IndexOf(typed[0]);
             if (offset < 0) break;
             var hit = start + offset;
-            if (hit == 0 || !InWord(text[hit - 1]) ||
-                text[hit - 1] == word[1] && (hit == 1 || !InWord(text[hit - 2]))) return true;
             start = hit + 1;
+            var first = hit;
+            if (hit > 0 && InWord(text[hit - 1]))
+            {
+                if (text[hit - 1] != typed[1] || hit > 1 && InWord(text[hit - 2])) continue;
+                first--;
+            }
+            var rest = text[first..];
+            if (rest.Length < typed.Length - allowed) break;
+            var end = 1;
+            while (end < rest.Length && end < typed.Length + allowed && InWord(rest[end])) end++;
+            if (end < typed.Length - allowed) continue;
+            var candidate = rest[..end];
+            if (allowed == 1)
+            {
+                if (OneEditFromPrefix(typed, candidate)) return true;
+            }
+            else
+            {
+                if (storage.IsEmpty) storage = new int[checked((typed.Length + 3) * 3)];
+                if (WithinDistance(typed, candidate, allowed, storage)) return true;
+            }
         }
         return false;
     }
 
-    public static bool StartsWord(string word, string text)
+    public static bool StartsWord(string word, string text) => StartsWord(word, text, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool StartsWord(string word, string text, StringComparison comparison)
     {
         if (word.Length == 0) return false;
         for (var start = 0; start <= text.Length - word.Length;)
         {
-            var hit = text.IndexOf(word, start, StringComparison.OrdinalIgnoreCase);
+            var hit = text.IndexOf(word, start, comparison);
             if (hit < 0) return false;
             if (hit == 0 || !InWord(word[0]) || !InWord(text[hit - 1])) return true;
             start = hit + 1;
@@ -115,7 +139,7 @@ public static class Fuzzy
         var allowed = typed.Length < 4 ? 0 : typed.Length < 8 ? 1 : 2;
         if (typed.IsEmpty || allowed == 0 && !abbreviate) return false;
         var width = typed.Length + allowed + 1;
-        Span<int> storage = width <= 96 ? stackalloc int[width * 3] : default;
+        Span<int> storage = allowed > 1 && width <= 96 ? stackalloc int[width * 3] : default;
         for (var position = 0; position < text.Length;)
         {
             if (!inWord(text[position])) { position++; continue; }
@@ -125,10 +149,28 @@ public static class Fuzzy
             if (abbreviate && Abbreviation(typed, word)) return true;
             if (allowed == 0 || word.Length < typed.Length - allowed ||
                 !word[0].Equals(typed[0]) && !(word[0].Equals(typed[1]) && word[1].Equals(typed[0]))) continue;
+            if (allowed == 1)
+            {
+                if (OneEditFromPrefix(typed, word)) return true;
+                continue;
+            }
             if (storage.IsEmpty) storage = new int[checked(width * 3)];
             if (WithinDistance(typed, word[..Math.Min(width - 1, word.Length)], allowed, storage)) return true;
         }
         return false;
+    }
+
+    // At the first mismatch the only edit must remove, replace, insert or
+    // transpose that element. The rest must match a prefix exactly.
+    private static bool OneEditFromPrefix<T>(ReadOnlySpan<T> typed, ReadOnlySpan<T> word) where T : IEquatable<T>
+    {
+        var same = typed.CommonPrefixLength(word);
+        if (same == typed.Length || same == word.Length) return true; // word is at most one element short
+        typed = typed[same..];
+        word = word[same..];
+        return word.StartsWith(typed[1..]) || word[1..].StartsWith(typed[1..]) || word[1..].StartsWith(typed) ||
+            typed.Length > 1 && word.Length > 1 && typed[0].Equals(word[1]) && typed[1].Equals(word[0]) &&
+            word[2..].StartsWith(typed[2..]);
     }
 
     private static bool Abbreviation<T>(ReadOnlySpan<T> typed, ReadOnlySpan<T> word) where T : IEquatable<T>

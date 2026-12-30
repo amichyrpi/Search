@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.Json;
 using System.Windows.Automation;
 using System.Windows.Controls.Primitives;
@@ -191,6 +190,7 @@ internal sealed partial class BrowserWindow
         private double? draggingWidth;
         private Uri? pending;
         private ulong navigation;
+        private Uri? navigationStart;
         private readonly PrivacyNavigation privacyNavigation;
         private readonly PrivacySignal privacySignal = new();
         private string? documentScript;
@@ -405,8 +405,19 @@ internal sealed partial class BrowserWindow
                 core.NewWindowRequested += (_, args) =>
                 {
                     args.Handled = true;
-                    if (args.IsUserInitiated && WebPanelSites.OpenAddress(args.Uri) is { } address)
-                        _ = owner.Dispatcher.BeginInvoke(() => owner.OpenPanelLink(this, address));
+                    if (disposed || !presented || !args.IsUserInitiated || Arrived is not { } page ||
+                        !Uri.TryCreate(args.Uri, UriKind.Absolute, out var address) ||
+                        !WebPanelSites.Allowed(address) || address.UserInfo.Length != 0 ||
+                        ShieldEnabled(page) && WebShield.BlocksDestination(owner.app, address, page, "popup")) return;
+                    var frame = TabPage.PopupSource(args);
+                    if (owner.Prefs.BlockPopups && frame != null && !FormRelay.SameOrigin(frame, page) &&
+                        PopUnders.Refuses(address, page, frame, null, sized: false)) return;
+                    var requestNavigation = navigation;
+                    _ = owner.Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!disposed && presented && navigation == requestNavigation && Arrived == page)
+                            owner.OpenPanelLink(this, address);
+                    });
                 };
                 core.WindowCloseRequested += (_, _) =>
                 {
@@ -455,7 +466,13 @@ internal sealed partial class BrowserWindow
                         _ = ApplySiteStyle(core, null);
                         return;
                     }
-                    if (args.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+                    if (args.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled)
+                    {
+                        // A cancelled redirect leaves the old document and its filter policy in place.
+                        pending = Arrived;
+                        RefreshAddress();
+                        return;
+                    }
                     Fail("Search couldn't load this website.");
                 };
                 core.ProcessFailed += (_, args) =>
@@ -464,11 +481,11 @@ internal sealed partial class BrowserWindow
                     if (failures.Another(DateTimeOffset.UtcNow)) Run(current => current.Reload());
                     else Fail("This website stopped responding.");
                 };
-                privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested);
+                var privacyReady = privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested);
 #if SEARCH_SMOKE_TESTS
                 if (owner.app.IsTest) SmokeTest.AttachMediaShieldFixture(core, owner.app.Runtime);
 #endif
-                await privacyNavigation.ObserveTLS(core);
+                await Task.WhenAll(privacyReady, privacyNavigation.ObserveTLS(core));
                 if (disposed) return;
                 await UpdateDocumentScript();
                 await UpdateUserScripts();
@@ -546,19 +563,13 @@ internal sealed partial class BrowserWindow
             await ApplySiteStyle(core, host);
         }
 
-        // Browser maintenance must not give a page transient user activation.
-        // ExecuteScriptAsync would let a timer open a tab just after navigation.
-        private static Task ApplyPanelScript(CoreWebView2 core, string expression) =>
-            core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
-                JsonSerializer.Serialize(new { expression, userGesture = false, silent = true, returnByValue = true }));
-
         private async Task ApplySiteStyle(CoreWebView2 core, string? host)
         {
             try
             {
                 if (!disposed && Uri.TryCreate(core.Source, UriKind.Absolute, out var address) &&
                     SiteStyles.Host(address) is { } current && (host == null || current == host))
-                    await ApplyPanelScript(core, owner.app.Styles.Live(current, owner.app.Library(Profile)));
+                    await PageScripts.EvaluatePassive(core, owner.app.Styles.Live(current, owner.app.Library(Profile)));
             }
             catch (Exception error) when (Unavailable(error)) { }
         }
@@ -591,6 +602,15 @@ internal sealed partial class BrowserWindow
                 args.Cancel = true;
                 return;
             }
+            var source = args.IsRedirected && args.NavigationId == navigation ? navigationStart : Arrived;
+            if (source != null && (args.IsRedirected || args.NavigationKind == CoreWebView2NavigationKind.NewDocument) &&
+                !FormRelay.SameOrigin(source, address) && ShieldEnabled(source) &&
+                WebShield.BlocksDestination(owner.app, address, source, "document"))
+            {
+                args.Cancel = true;
+                return;
+            }
+            if (!args.IsRedirected) navigationStart = address;
             privacyNavigation.Starting(address, args.NavigationId, args.IsRedirected,
                 args.NavigationKind == CoreWebView2NavigationKind.NewDocument);
             pending = address;
@@ -598,43 +618,16 @@ internal sealed partial class BrowserWindow
             notice.Visibility = Visibility.Collapsed;
         }
 
-        private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri, CoreWebView2WebResourceContext context)
+        private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri,
+            CoreWebView2WebResourceContext context, Uri? worker)
         {
-            if (disposed || !WebPanelSites.Allowed(uri)) return;
+            if (disposed || Core is not { } core || !WebPanelSites.Allowed(uri)) return;
             var url = Address.WithoutCredentials(uri);
-            var prefs = owner.Prefs;
-            if (context == CoreWebView2WebResourceContext.Document &&
-                privacyNavigation.Redirect(args, url, owner.app.Runtime, prefs)) return;
-            if ((pending ?? Arrived) is not { } firstParty || context == CoreWebView2WebResourceContext.Document && url == firstParty ||
-                !ShieldEnabled(firstParty)) return;
-            var blocked = WebShield.Blocks(args, context, url, firstParty);
-            if (!blocked && prefs.UsesCustomFilters)
-            {
-                var resource = context switch
-                {
-                    CoreWebView2WebResourceContext.Document => "subdocument",
-                    CoreWebView2WebResourceContext.XmlHttpRequest or CoreWebView2WebResourceContext.Fetch => "xhr",
-                    CoreWebView2WebResourceContext.Script => "script",
-                    CoreWebView2WebResourceContext.Image => "image",
-                    CoreWebView2WebResourceContext.Stylesheet => "stylesheet",
-                    CoreWebView2WebResourceContext.Media => "media",
-                    CoreWebView2WebResourceContext.Font => "font",
-                    CoreWebView2WebResourceContext.Ping => "ping",
-                    CoreWebView2WebResourceContext.Websocket => "websocket",
-                    _ => "other"
-                };
-                var decision = owner.app.Filters.Rules.Evaluate(url, firstParty, resource);
-                if (decision.Response is { } response)
-                {
-                    var bytes = Encoding.UTF8.GetBytes(args.Request.Method == "HEAD" ? "" : response.Body);
-                    args.Response = owner.app.Runtime.CreateWebResourceResponse(new MemoryStream(bytes, writable: false),
-                        200, "OK", $"Content-Type: {response.Mime}\r\nCache-Control: no-store");
-                    return;
-                }
-                blocked = decision.Blocked;
-            }
-            if (blocked)
-                args.Response = owner.app.Runtime.CreateWebResourceResponse(null, 403, "Blocked by Search", "Cache-Control: no-store");
+            var firstParty = worker ?? pending ?? Arrived;
+            if (worker == null && context == CoreWebView2WebResourceContext.Document &&
+                (privacyNavigation.Redirect(args, url, core.Environment, owner.Prefs) || url == firstParty)) return;
+            if (firstParty != null && ShieldEnabled(firstParty))
+                WebShield.Filter(owner.app, core, args, context, url, firstParty);
         }
 
         private bool ShieldEnabled(Uri firstParty) => !Shield.Paused(owner.Prefs.PausedShieldSites, firstParty.IdnHost) &&
@@ -649,7 +642,7 @@ internal sealed partial class BrowserWindow
             appliedRules = rules;
             try
             {
-                await ApplyPanelScript(core, PageScripts.CustomFilterStyles(address, rules?.Selectors(address) ?? []));
+                await PageScripts.EvaluatePassive(core, PageScripts.CustomFilterStyles(address, rules?.Selectors(address) ?? []));
             }
             catch (Exception error) when (Unavailable(error)) { }
         }

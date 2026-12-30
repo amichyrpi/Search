@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Serialization;
 using PlacesHistory = Search.Core.History;
@@ -110,9 +111,10 @@ public static partial class History
     public static string Identity(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var link) || link.Scheme is not ("http" or "https")) return url;
-        var page = Address.WithoutCredentials(link);
-        return page.GetLeftPart(UriPartial.Path).TrimEnd('/') + page.Query;
+        return IdentityOf(Address.WithoutCredentials(link));
     }
+
+    internal static string IdentityOf(Uri page) => page.GetLeftPart(UriPartial.Path).TrimEnd('/') + page.Query;
 
     public static IEnumerable<Visit> Recent(IEnumerable<Visit> history, IEnumerable<Tab> tabs, bool isPrivate)
     {
@@ -149,12 +151,26 @@ public static partial class History
         var whole = typed.Trim();
         if (whole.Length == 0) return [];
         var words = whole.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var ranked = tabs.Where(tab => tab != active && tab.Url != Address.Blank &&
-            tab.Private == (active?.Private == true) && !Address.IsInternal(tab.Url))
-            .Select(tab => (Tab: tab, Score: TidyTitles.Relevance(tab, whole, words)))
-            .Where(item => item.Score > 0).OrderByDescending(item => item.Score)
-            .ThenByDescending(item => item.Tab.LastUsed).Select(item => item.Tab).ToList();
-        return ranked.Where(tab => !tab.IsPin).Take(3).Concat(ranked.Where(tab => tab.IsPin).Take(2));
+        // Only five rows can be offered. Keep ties in the original tab order
+        // without sorting every match for each typed prefix.
+        var loose = new List<(Tab Tab, int Score)>(3);
+        var pins = new List<(Tab Tab, int Score)>(2);
+        foreach (var tab in tabs)
+        {
+            if (tab == active || tab.Url == Address.Blank || tab.Private != (active?.Private == true) ||
+                Address.IsInternal(tab.Url)) continue;
+            var score = TidyTitles.Relevance(tab, whole, words);
+            if (score <= 0) continue;
+            var best = tab.IsPin ? pins : loose;
+            var limit = tab.IsPin ? 2 : 3;
+            var index = 0;
+            while (index < best.Count && (best[index].Score > score ||
+                best[index].Score == score && best[index].Tab.LastUsed >= tab.LastUsed)) index++;
+            if (index >= limit) continue;
+            if (best.Count == limit) best.RemoveAt(limit - 1);
+            best.Insert(index, (tab, score));
+        }
+        return loose.Concat(pins).Select(item => item.Tab);
     }
 
     public static IEnumerable<(string Label, string Url)> Places(Library library, string typed, bool afterHistory,
@@ -218,40 +234,73 @@ public static partial class History
         return true;
     }
 
-    // Reuse the text of each visit across keystrokes, dropping the whole index
-    // when the profile's history changes. The ordering is stable on score ties.
+    // Recording or retitling a page changes the weights and order, but it doesn't
+    // change how any other URL is displayed. Key the expensive text by immutable
+    // visit identity, so deleted visits aren't kept alive by the index cache.
+    internal sealed record VisitText(string Label, string Url, string Domain, string Searchable, string Host,
+        string Findable, string Own, int Length)
+    {
+        internal uint Letters { get; } = LetterMask(Findable);
+
+        // The text is lowercase. A missing letter rules out an exact match
+        // before scanning either field. Never prefilter Unicode case folds.
+        internal static uint LetterMask(string text)
+        {
+            uint mask = 0;
+            foreach (var c in text)
+            {
+                if (c > 127) return uint.MaxValue;
+                if (c is >= 'a' and <= 'z') mask |= 1u << (c - 'a');
+            }
+            return mask;
+        }
+
+        internal static VisitText? Create(Visit visit)
+        {
+            if (Kept(visit.Url) is not { } link) return null;
+            var address = Address.HistoryLabel(link.Fragment.Length == 0 ? link : new UriBuilder(link) { Fragment = "" }.Uri);
+            var searchable = Stripped(address);
+            var own = searchable.EndsWith('/') ? searchable[..^1] : searchable;
+            var end = searchable.IndexOfAny(['/', '?', '#']);
+            return new(visit.Title.Length == 0 ? address : visit.Title, visit.Url, Stripped(link.IdnHost),
+                searchable, end < 0 ? searchable : searchable[..end], visit.Title.ToLowerInvariant() + " " + searchable,
+                own, Encoding.UTF8.GetByteCount(address));
+        }
+    }
+
     internal sealed class SearchIndex
     {
-        private sealed record Page(string Label, string Url, string Address, string Host, string Findable,
-            int Length, double? Popularity);
-
         private readonly Visit[] snapshot;
-        private readonly List<Page> pages = [];
+        private readonly List<(VisitText Text, double? Popularity)> pages;
         private readonly DateTimeOffset epoch;
 
-        internal SearchIndex(IEnumerable<Visit> visits, DateTimeOffset at)
+        internal SearchIndex(IEnumerable<Visit> visits, DateTimeOffset at, ConditionalWeakTable<Visit, VisitText>? cache = null)
         {
             snapshot = visits.ToArray();
             epoch = at;
-            var weights = new Dictionary<string, double>(StringComparer.Ordinal);
+            pages = new(snapshot.Length + Known.Length);
+            var weights = new Dictionary<string, double>(snapshot.Length, StringComparer.Ordinal);
             var hosts = new HashSet<string>(StringComparer.Ordinal);
-            var indexed = new List<(Visit Visit, string Address, string Index, string Own)>();
+            var indexed = new List<(Visit Visit, VisitText Text)>(snapshot.Length);
             foreach (var visit in snapshot)
             {
-                if (Kept(visit.Url) is not { } link) continue;
-                hosts.Add(Stripped(link.IdnHost));
-                var address = Address.Editable(link.Fragment.Length == 0 ? link : new UriBuilder(link) { Fragment = "" }.Uri);
-                var searchable = Stripped(address);
-                var own = searchable.EndsWith('/') ? searchable[..^1] : searchable;
-                indexed.Add((visit, address, searchable, own));
-                weights.TryAdd(own, 0);
+                if (cache == null || !cache.TryGetValue(visit, out var text))
+                {
+                    if (VisitText.Create(visit) is not { } created) continue;
+                    text = created;
+                    cache?.AddOrUpdate(visit, text);
+                }
+                hosts.Add(text.Domain);
+                indexed.Add((visit, text));
+                weights.TryAdd(text.Own, 0);
             }
 
             // Credit only prefixes that are pages in their own right. Paths with
             // thousands of separators must not allocate a string for each one.
             var lengths = weights.Keys.Select(key => key.Length).ToHashSet();
-            foreach (var (visit, _, _, own) in indexed)
+            foreach (var (visit, text) in indexed)
             {
+                var own = text.Own;
                 var weight = Weight(visit, epoch);
                 weights[own] += weight;
                 for (var n = 0; n < own.Length; n++)
@@ -262,18 +311,11 @@ public static partial class History
                 }
             }
 
-            foreach (var (visit, address, searchable, own) in indexed)
-            {
-                var end = searchable.IndexOfAny(['/', '?', '#']);
-                var host = end < 0 ? searchable : searchable[..end];
-                var label = visit.Title.Length == 0 ? address : visit.Title;
-                pages.Add(new(label, visit.Url, searchable, host, visit.Title.ToLowerInvariant() + " " + searchable,
-                    Encoding.UTF8.GetByteCount(address), weights[own]));
-            }
+            foreach (var (_, text) in indexed) pages.Add((text, weights[text.Own]));
             foreach (var (host, title) in Known)
                 if (!hosts.Contains(host))
-                    pages.Add(new(title, "https://" + host + "/", host, host, title.ToLowerInvariant() + " " + host,
-                        Encoding.UTF8.GetByteCount(host), null));
+                    pages.Add((new(title, "https://" + host + "/", host, host, host, title.ToLowerInvariant() + " " + host,
+                        host, Encoding.UTF8.GetByteCount(host)), null));
         }
 
         internal bool Current(List<Visit> visits) => MatchesSnapshot(snapshot, visits);
@@ -284,34 +326,50 @@ public static partial class History
             if (query.Length == 0 || limit <= 0) return [];
             var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             var canSearchText = Encoding.UTF8.GetByteCount(query) >= 3;
+            var letters = VisitText.LetterMask(query);
+            var ascii = letters != uint.MaxValue;
             var fade = Math.Exp(-Math.Max(0, (now - epoch).TotalDays) / 30);
-            var best = new List<(Page Page, double Score)>();
-            foreach (var page in pages)
+            var best = new List<(VisitText Page, double Score)>();
+            foreach (var (page, popularity) in pages)
             {
-                if (page.Address.StartsWith(query, StringComparison.Ordinal)) Offer(page, 4);
-                else if (Fuzzy.StartsWord(query, page.Host)) Offer(page, 3);
+                if (ascii && (page.Letters & letters) != letters) continue;
+                var comparison = ascii && page.Letters != uint.MaxValue ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+                if (page.Searchable.StartsWith(query, StringComparison.Ordinal)) Offer(page, popularity, 4);
+                else if (Fuzzy.StartsWord(query, page.Host, comparison)) Offer(page, popularity, 3);
                 else if (canSearchText)
                 {
                     var fit = 2;
                     foreach (var word in words)
                     {
                         if (!page.Findable.Contains(word, StringComparison.Ordinal)) { fit = 0; break; }
-                        if (fit == 2 && !Fuzzy.StartsWord(word, page.Findable)) fit = 1;
+                        if (fit == 2 && !Fuzzy.StartsWord(word, page.Findable, comparison)) fit = 1;
                     }
-                    if (fit != 0) Offer(page, fit);
+                    if (fit != 0) Offer(page, popularity, fit);
                 }
             }
             if (best.Count < limit && query.Length is >= 4 and <= 80)
             {
-                var ascii = Ascii.IsValid(query);
-                foreach (var page in pages)
-                    if (Fuzzy.MatchLowercase(words, page.Findable, ascii) == 0) Offer(page, 1);
+                // A spelling correction can lose a letter, but NearlyLowercase
+                // still requires every word's initial, even when transposed.
+                uint initials = 0;
+                foreach (var word in words)
+                    if (word[0] is >= 'a' and <= 'z') initials |= 1u << (word[0] - 'a');
+                foreach (var (page, popularity) in pages)
+                {
+                    if (ascii && (page.Letters & initials) != initials) continue;
+                    if (Fuzzy.MatchLowercase(words, page.Findable, ascii) == 0) Offer(page, popularity, 1);
+                }
             }
             return best.Select(item => (item.Page.Label, item.Page.Url)).ToList();
 
-            void Offer(Page page, int fit)
+            void Offer(VisitText page, double? popularity, int fit)
             {
-                var score = fit * (page.Popularity is { } weight ? Math.Log(2 + weight * fade) : Math.Log(1.5));
+                var score = fit * (popularity is { } weight ? Math.Log(2 + weight * fade) : Math.Log(1.5));
+                if (best.Count == limit)
+                {
+                    var last = best[^1];
+                    if (score < last.Score || score == last.Score && page.Length >= last.Page.Length) return;
+                }
                 // Avoid a capturing predicate for every matching history item.
                 var index = 0;
                 while (index < best.Count)
@@ -339,6 +397,7 @@ public sealed partial class Library
 {
     public event Action? HistoryChanged;
     private PlacesHistory.SearchIndex? searchIndex;
+    private ConditionalWeakTable<Visit, PlacesHistory.VisitText>? visitText;
     private readonly Dictionary<Guid, Library> spaceHistories = [];
     private bool spaceHistoriesSeeded;
 
@@ -388,7 +447,7 @@ public sealed partial class Library
     internal List<(string Label, string Url)> HistorySuggestions(string query)
     {
         var now = DateTimeOffset.UtcNow;
-        if (searchIndex == null || !searchIndex.Current(History)) searchIndex = new(History, now);
+        if (searchIndex == null || !searchIndex.Current(History)) searchIndex = new(History, now, visitText ??= new());
         return searchIndex.Find(query, 3, now);
     }
 
@@ -468,14 +527,30 @@ public sealed partial class Library
 
     private int MergeHistory(IEnumerable<Visit> visits, bool loading)
     {
-        var pages = loading ? new Dictionary<string, Visit>(StringComparer.Ordinal) :
+        var pages = loading ? new Dictionary<string, Visit>(History.Count, StringComparer.Ordinal) :
             History.DistinctBy(item => item.Key).ToDictionary(item => item.Key, StringComparer.Ordinal);
-        var changes = new HashSet<string>(StringComparer.Ordinal);
+        var changes = loading ? null : new HashSet<string>(StringComparer.Ordinal);
+        var hasCredits = false;
+        var hasAlternateOrigin = false;
         foreach (var raw in visits)
         {
             if (raw == null || PlacesHistory.Kept(raw.Url) is not { } page) continue;
             var title = raw.Title == raw.Url ? page.AbsoluteUri : raw.Title ?? "";
-            var next = new Visit(title, page.AbsoluteUri, raw.At, Math.Clamp(raw.Count, 0, PlacesHistory.MostVisits));
+            var bounded = Math.Clamp(raw.Count, 0, PlacesHistory.MostVisits);
+            // A saved, canonical visit already has its identity. Still check
+            // the key because a record copied with a new Url can carry the old key.
+            var next = raw.Url == page.AbsoluteUri && raw.Title == title && raw.Count == bounded &&
+                raw.Key == PlacesHistory.IdentityOf(page) ? raw : new Visit(title, page.AbsoluteUri, raw.At, bounded);
+            if (loading)
+            {
+                hasCredits |= title.Length == 0 && page.AbsolutePath == "/";
+                // A plain HTTPS-only history already credits its exact origins.
+                // Leave legacy, international and non-DNS forms to the migration.
+                if (!hasAlternateOrigin && (page.Scheme != "https" || !page.IsDefaultPort ||
+                    page.HostNameType != UriHostNameType.Dns || page.Host != page.IdnHost ||
+                    page.Host.StartsWith("www.", StringComparison.Ordinal) || page.OriginalString.Contains('@')))
+                    hasAlternateOrigin = true;
+            }
             if (pages.TryGetValue(next.Key, out var previous))
             {
                 var newest = next.At > previous.At;
@@ -488,14 +563,14 @@ public sealed partial class Library
                 if (next == previous) continue;
             }
             pages[next.Key] = next;
-            changes.Add(next.Key);
+            changes?.Add(next.Key);
         }
-        if (!loading && changes.Count == 0) return 0;
-        if (loading) RehomeCredits(pages);
+        if (changes is { Count: 0 }) return 0;
+        if (hasCredits && hasAlternateOrigin) RehomeCredits(pages);
         History = pages.Values.OrderByDescending(item => item.At).ToList();
         PlacesHistory.Prune(History);
         PublishHistory();
-        return changes.Count;
+        return changes?.Count ?? pages.Count;
     }
 
     // Older stores credited HTTPS on the bare host for every deep page,

@@ -42,6 +42,26 @@ public sealed class GroupWindowTests
     }
 
     [Fact]
+    public void UniformRowsMatchTheVariableLayoutAtFacesGapsAndDistantBands()
+    {
+        var steps = Enumerable.Repeat(30d, 500).ToArray();
+        foreach (var top in new[] { -88.5, 0, 100.25 })
+        foreach (var start in new[] { -201d, 0, 28, 28.5, 29, 30, 93, 15000 })
+        foreach (var held in new[] { -1, 0, 5, 193, 499, 500 })
+        {
+            GroupWindow.Band[] bands =
+            [
+                new(top + 8990, top + 9000), new(top + start, top + start + 90),
+                new(top + 8980, top + 9001), new(top + 9029, top + 9029)
+            ];
+            var expected = new GroupWindow(steps, top, 2, bands, held);
+            Assert.Equal(expected.Slots, GroupWindow.UniformSlots(steps.Length, 30, top, 2, bands, held));
+        }
+        Assert.Equal(new GroupWindow(steps, 0, 2, []).Slots, GroupWindow.UniformSlots(steps.Length, 30, 0, 2, []));
+        Assert.Empty(GroupWindow.UniformSlots(0, 30, 0, 2, []));
+    }
+
+    [Fact]
     public void ColumnReversalsKeepTheSameRowsAndJumpsReleaseDistantRows()
     {
         var window = GroupWindow.DrawingWindow(8, null);

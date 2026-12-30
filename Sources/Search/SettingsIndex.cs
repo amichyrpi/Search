@@ -19,14 +19,18 @@ internal sealed partial class WpfSettings
         internal readonly string[] Aliases = aliases;
         internal readonly string Text = $"{page} {group} {label} {words} {StaticPresentation(label).Detail} {Explanation(label)}";
 
-        internal bool Matches(string[] terms, string extra = "")
+        // Terms have already been split on whitespace. Match the fields
+        // separately so each keystroke doesn't copy every setting's keywords.
+        internal bool Matches(string[] terms, string extra = "", string? section = null, bool advanced = false)
         {
             foreach (var term in terms)
-                if (!Contains(Text, term) && !Contains(extra, term)) return false;
+                if (!Contains(Text, term) && !Contains(extra, term) &&
+                    (section == null || !Contains(section, term)) && (!advanced || !Contains("advanced", term)))
+                    return false;
             return terms.Length != 0;
         }
 
-        private static bool Contains(string text, string term) => term.Length == 1
+        internal static bool Contains(string text, string term) => term.Length == 1
             ? Fuzzy.StartsWord(term, text) : text.Contains(term, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -57,7 +61,7 @@ internal sealed partial class WpfSettings
     // Collect matches without mounting each one on a temporary WPF panel.
     // A deferred row needs only its title for counts, dividers and navigation.
     private readonly record struct SettingsPart(FrameworkElement? Element = null, SettingsGroup? Group = null,
-        string? Title = null, Func<Grid>? Create = null)
+        string? Title = null, Func<FrameworkElement>? Create = null)
     {
         public static implicit operator SettingsPart(FrameworkElement element) =>
             new(element, Title: AutomationProperties.GetAutomationId(element) == "SettingsRow"
@@ -206,6 +210,8 @@ internal sealed partial class WpfSettings
     }
 
     private DispatcherOperation? loadMatches;
+    private double checkedOffset = double.NaN;
+    private const double Overscan = 64;
     private bool deferRows;
     private Border ReserveResult(double height, Func<FrameworkElement> create)
     {
@@ -214,9 +220,12 @@ internal sealed partial class WpfSettings
         return slot;
     }
 
-    private void QueueVisibleGroups()
+    private void QueueVisibleGroups(bool offsetOnly = false)
     {
         if (loadMatches != null || pendingGroups.Count == 0) return;
+        // The last pass already filled both sides of the viewport. Keep at
+        // least half of that buffer before scanning all pending rows again.
+        if (offsetOnly && Math.Abs(scroll.VerticalOffset - checkedOffset) < Overscan / 2) return;
         loadMatches = Dispatcher.BeginInvoke(DispatcherPriority.Background, LoadVisibleGroups);
     }
 
@@ -224,17 +233,18 @@ internal sealed partial class WpfSettings
     {
         loadMatches = null;
         if (!IsLoaded || renderedQuery != search.Text.Trim()) return;
-        var top = scroll.VerticalOffset;
-        var bottom = top + Math.Max(480, scroll.ViewportHeight) + 160;
+        var top = checkedOffset = scroll.VerticalOffset;
+        var bottom = top + Math.Max(480, scroll.ViewportHeight) + Overscan;
         // Find slots before creating controls. A group can reserve more
         // slots, and adding to the dictionary invalidates its enumerator.
         List<Border>? visible = null;
         foreach (var slot in pendingGroups.Keys)
         {
-            var y = slot.TranslatePoint(new Point(), contentRows).Y;
-            if (y + slot.ActualHeight < top - 160 || y > bottom) continue;
+            var y = slot.Parent == contentRows ? VisualTreeHelper.GetOffset(slot).Y :
+                slot.TranslatePoint(default, contentRows).Y;
+            if (y + slot.ActualHeight < top - Overscan || y > bottom) continue;
             (visible ??= []).Add(slot);
-            if (visible.Count == 4) break;
+            if (visible.Count == 12) break;
         }
         if (visible == null) return;
         var start = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -245,15 +255,15 @@ internal sealed partial class WpfSettings
             slot.Child = create();
             // Let small rows share a layout pass. Yield between expensive
             // groups so input can replace this search immediately.
-            if (System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 3) break;
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 5) break;
         }
         QueueVisibleGroups();
     }
 
-    private int AddPageContent(string page, string query, bool pacedSearch = false)
+    private int AddPageContent(string page, string query, string[] terms, bool pacedSearch = false)
     {
         deferRows = pacedSearch;
-        try { RenderCategory(page, query); }
+        try { RenderCategory(page, query, terms); }
         finally { deferRows = false; }
         var entries = rows.ToArray();
         rows.Clear();
@@ -284,12 +294,44 @@ internal sealed partial class WpfSettings
         void AddGroup(SettingsGroup group, SettingsPart[] groupRows)
         {
             var first = contentRows.Children.Count == 0;
-            FrameworkElement Create() => BuildGroup(group, groupRows, first);
-            contentRows.Children.Add(pacedSearch && !first
-                ? ReserveResult(46 + groupRows.Length * 54, Create) : Create());
+            if (!pacedSearch || first)
+            {
+                // Small groups can be painted in one pass. For a broad query
+                // show one real result before constructing the rest of the card.
+                var eager = pacedSearch && groupRows.Length > 2 ? 1 : groupRows.Length;
+                contentRows.Children.Add(BuildGroup(group, groupRows, first, eager));
+                return;
+            }
+
+            // A group near the bottom may have only its header on screen.
+            // Avoid inflating a fixed batch of controls below the viewport.
+            var slot = new Border { Height = 46 + groupRows.Sum(EstimateHeight) };
+            pendingGroups.Add(slot, () =>
+            {
+                var room = scroll.VerticalOffset + scroll.ViewportHeight + Overscan -
+                    VisualTreeHelper.GetOffset(slot).Y - 46;
+                // Allow one more short row to absorb estimate error, but
+                // don't build an entire preview outside the scroll buffer.
+                var eager = 0;
+                while (room > 0 && eager < groupRows.Length && eager < 5)
+                    room -= EstimateHeight(groupRows[eager++]);
+                if (eager < groupRows.Length && EstimateHeight(groupRows[eager]) <= 54) eager++;
+                return BuildGroup(group, groupRows, false, eager);
+            });
+            contentRows.Children.Add(slot);
         }
 
-        FrameworkElement BuildGroup(SettingsGroup group, SettingsPart[] groupRows, bool firstGroup)
+        // The picture pickers occupy several lines even at full width.
+        // Reserving just a switch height causes the groups below to load
+        // before WPF has measured the pictures and pushed them offscreen.
+        int EstimateHeight(SettingsPart part) => page == "Appearance" ? part.Title switch
+        {
+            "Appearance" or "The page as a card" => 144,
+            "Tabs" => 160,
+            _ => 54
+        } : 54;
+
+        FrameworkElement BuildGroup(SettingsGroup group, SettingsPart[] groupRows, bool firstGroup, int eagerRows)
         {
             var titled = group.Title.Length != 0;
             var widePanel = group.Advanced && (page == "Tabs" && group.Title is TabMarksTitle or TabClickTitle or TabCloseTitle ||
@@ -333,8 +375,8 @@ internal sealed partial class WpfSettings
                     items.Children.Add(divider);
                 }
                 if (row.Create is not { } create) items.Children.Add(row.Element!);
-                else if (i < 6) items.Children.Add(create());
-                else items.Children.Add(ReserveResult(54, create));
+                else if (i < eagerRows) items.Children.Add(create());
+                else items.Children.Add(ReserveResult(EstimateHeight(row), create));
             }
             var card = SettingsCard(items);
             // The theme gallery already has framed previews, swatches and segments.
@@ -453,10 +495,9 @@ internal sealed partial class WpfSettings
 
     // Find-only entries describe existing gestures and commands. The release
     // collects them in a separate card after the matching settings.
-    private void AddAlwaysOnNotes(string query, Dictionary<string, int> counts)
+    private void AddAlwaysOnNotes(string[] terms, Dictionary<string, int> counts, bool pacedSearch)
     {
-        var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var notes = new StackPanel();
+        var matches = new List<(string Key, string Title, string Icon, string Detail)>();
         var split = ShortcutValue(browser.Shortcuts.First(item => item.Id == "split"));
         foreach (var choice in BuiltIns)
             if (choice.Id != "note.switcher") AddChoiceNote(choice);
@@ -497,37 +538,53 @@ internal sealed partial class WpfSettings
             "Rest the pointer on a link to see its address at the bottom of the page", "links.show hover status bar");
         Note("Browsing", "note.flick", "Flick the floating video to a corner", "hand.raised.fingers.spread",
             "Two fingers send the floating video to the corner they point at", "float.flicks gesture trackpad touchpad");
-        if (notes.Children.Count == 0) return;
-        var heading = Caption("Always on, nothing to set", "checkmark.circle");
-        heading.Margin = new Thickness(2, 0, 0, 8);
-        var group = new StackPanel
+        if (matches.Count == 0) return;
+        var first = contentRows.Children.Count == 0;
+        if (pacedSearch && !first)
         {
-            Margin = new Thickness(0, contentRows.Children.Count == 0 ? 0 : 22, 0, 0),
-            Children = { heading, SettingsCard(notes) }
-        };
-        AutomationProperties.SetAutomationId(group, "AlwaysOnNotes");
-        contentRows.Children.Add(group);
+            contentRows.Children.Add(ReserveResult(46 + matches.Count * 54, BuildNotes));
+            QueueVisibleGroups();
+        }
+        else contentRows.Children.Add(BuildNotes());
 
         void Note(string category, string key, string title, string icon, string detail, string words)
         {
             var text = $"{category} {key} {title} {detail} {ReleaseWords(key)} {words}";
             if (!terms.All(term => term.Length == 1 ? Fuzzy.StartsWord(term, text) :
                 text.Contains(term, StringComparison.OrdinalIgnoreCase))) return;
-            if (notes.Children.Count != 0)
-            {
-                var divider = Design.Line();
-                divider.Margin = new Thickness(0);
-                notes.Children.Add(divider);
-            }
-            var badge = new CapsuleBorder
-            {
-                Padding = new Thickness(8, 3, 8, 3),
-                Child = Design.Text("Always on", "Muted", 11)
-            };
-            Design.Use(badge, Border.BackgroundProperty, "Wash");
-            AutomationProperties.SetAutomationId(badge, key);
-            notes.Children.Add(BuildRow(title, badge, false, false, null, (icon, detail), null));
+            matches.Add((key, title, icon, detail));
             counts[category] = counts.GetValueOrDefault(category) + 1;
+        }
+
+        FrameworkElement BuildNotes()
+        {
+            var notes = new StackPanel();
+            foreach (var (key, title, icon, detail) in matches)
+            {
+                if (notes.Children.Count != 0)
+                {
+                    var divider = Design.Line();
+                    divider.Margin = new Thickness(0);
+                    notes.Children.Add(divider);
+                }
+                var badge = new CapsuleBorder
+                {
+                    Padding = new Thickness(8, 3, 8, 3),
+                    Child = Design.Text("Always on", "Muted", 11)
+                };
+                Design.Use(badge, Border.BackgroundProperty, "Wash");
+                AutomationProperties.SetAutomationId(badge, key);
+                notes.Children.Add(BuildRow(title, badge, false, false, null, (icon, detail), null));
+            }
+            var heading = Caption("Always on, nothing to set", "checkmark.circle");
+            heading.Margin = new Thickness(2, 0, 0, 8);
+            var group = new StackPanel
+            {
+                Margin = new Thickness(0, first ? 0 : 22, 0, 0),
+                Children = { heading, SettingsCard(notes) }
+            };
+            AutomationProperties.SetAutomationId(group, "AlwaysOnNotes");
+            return group;
         }
     }
 
@@ -657,12 +714,12 @@ internal sealed partial class WpfSettings
         {
             foreach (var binding in ModernKeys.Bindings(Prefs.SingleKeyNavigation))
                 if (found("Single-key navigation " + binding.Title + " " + string.Join(" ", binding.Keys)))
-                    Row(binding.Title, FixedShortcut(string.Join(" or ", binding.Keys)));
+                    RowFrom(binding.Title, () => FixedShortcut(string.Join(" or ", binding.Keys)));
             foreach (var command in commands)
                 if (found(command.Title + " shortcut " + command.Default) || MatchesShortcutSearch(ShortcutValue(command), query))
                     RowFrom(command.Title, () => ShortcutButton(command));
             if (found("Tab 1 to 9 pick tabs with numbers") || MatchesTabNumberSearch(query))
-                Row("Tab 1 to 9", FixedShortcut(TabNumberLabel));
+                RowFrom("Tab 1 to 9", () => FixedShortcut(TabNumberLabel));
             return;
         }
 
@@ -995,16 +1052,19 @@ internal sealed partial class WpfSettings
         void Ticks(string id, string name, string words, params (string Title, bool On, Action<bool> Set)[] choices)
         {
             if (!found($"{id} {ReleaseWords(id)} buttons.shown {name} {words} {string.Join(" ", choices.Select(item => item.Title))}")) return;
-            var panel = new WrapPanel { Margin = new Thickness(0, 0, -14, 0) };
-            AutomationProperties.SetAutomationId(panel, id);
-            foreach (var choice in choices)
+            AddRow(name, () =>
             {
-                var check = Design.Tick(choice.Title, choice.On, 12.5);
-                check.Margin = new Thickness(0, 2, 14, 2);
-                check.Click += (_, _) => { choice.Set(check.IsChecked == true); Changed(); if (id == "helm.shown" || choice.Title == "Extensions") Render(); };
-                panel.Children.Add(check);
-            }
-            Row(name, panel, wide: true);
+                var panel = new WrapPanel { Margin = new Thickness(0, 0, -14, 0) };
+                AutomationProperties.SetAutomationId(panel, id);
+                foreach (var choice in choices)
+                {
+                    var check = Design.Tick(choice.Title, choice.On, 12.5);
+                    check.Margin = new Thickness(0, 2, 14, 2);
+                    check.Click += (_, _) => { choice.Set(check.IsChecked == true); Changed(); if (id == "helm.shown" || choice.Title == "Extensions") Render(); };
+                    panel.Children.Add(check);
+                }
+                return BuildRow(name, panel, true, false, null, null, null);
+            });
         }
     }
 
@@ -1045,10 +1105,11 @@ internal sealed partial class WpfSettings
             value => Prefs.LiquidPins = value, "liquid glass pin square", Prefs.LiquidTabs ? null : "Only with Liquid Glass tab on");
         var show = found($"{title} {detail} {tab.Key} {tab.Words}");
         if (show)
-            Row(title, TabLineToggle(tab), presentation: ("drop.halffull", detail), help: more,
-                below: Prefs.LiquidTabs ? TabLine(pin) : null);
+            AddRow(title, () => BuildRow(title, TabLineToggle(tab), false, false, null,
+                ("drop.halffull", detail), more, Prefs.LiquidTabs ? TabLine(pin) : null));
         if (query.Length != 0 && (!show || !Prefs.LiquidTabs) && found($"{pin.Title} {pin.Key} {pin.Words}"))
-            Row(pin.Title, TabLineToggle(pin), presentation: ("pin", pin.Needs ?? "The pinned square you're on sits under the glass too"));
+            AddRow(pin.Title, () => BuildRow(pin.Title, TabLineToggle(pin), false, false, null,
+                ("pin", pin.Needs ?? "The pinned square you're on sits under the glass too"), null));
     }
 
     private void AddGlassSettings(string query, Func<string, bool> found)
@@ -1060,22 +1121,26 @@ internal sealed partial class WpfSettings
             Prefs.Glass ? null : GlassOff);
         if (showGlass)
         {
-            var toggle = Design.Toggle(GlassTitle, Prefs.Glass);
-            AutomationProperties.SetAutomationId(toggle, "window.glass");
-            AutomationProperties.SetHelpText(toggle, detail ?? "");
-            toggle.Click += (_, _) =>
+            AddRow(GlassTitle, () =>
             {
-                Prefs.Glass = toggle.IsChecked == true;
-                Changed();
-                Render();
-            };
-            Row(GlassTitle, toggle, presentation: (icon, detail), below: Prefs.Glass ? TabLine(pages) : null);
+                var toggle = Design.Toggle(GlassTitle, Prefs.Glass);
+                AutomationProperties.SetAutomationId(toggle, "window.glass");
+                AutomationProperties.SetHelpText(toggle, detail ?? "");
+                toggle.Click += (_, _) =>
+                {
+                    Prefs.Glass = toggle.IsChecked == true;
+                    Changed();
+                    Render();
+                };
+                return BuildRow(GlassTitle, toggle, false, false, null, (icon, detail), null, Prefs.Glass ? TabLine(pages) : null);
+            });
         }
         if (query.Length != 0 && (!showGlass || !Prefs.Glass))
         {
             var (pagesIcon, pagesDetail) = RowPresentation(GlassPagesTitle);
             if (found($"{pages.Title} {pagesDetail} {pages.Key} {pages.Words} {Explanation(GlassPagesTitle)}"))
-                Row(pages.Title, TabLineToggle(pages), presentation: (pagesIcon, pages.Needs ?? pagesDetail));
+                AddRow(pages.Title, () => BuildRow(pages.Title, TabLineToggle(pages), false, false, null,
+                (pagesIcon, pages.Needs ?? pagesDetail), null));
         }
 
         AddGlassAmount(GlassDarkTitle, "window.glass.dark", "darker dim black contrast readable opacity",
@@ -1083,15 +1148,18 @@ internal sealed partial class WpfSettings
         var (styleIcon, styleDetail) = RowPresentation(GlassStyleTitle);
         if ((Prefs.Glass || query.Length != 0) && found($"{GlassStyleTitle} {styleDetail} window.glass.style frosted liquid blur rim"))
         {
-            var control = SettingSegments(GlassStyleTitle, "Frosted", "Liquid", Prefs.GlassStyle == GlassStyle.Liquid, liquid =>
+            AddRow(GlassStyleTitle, () =>
             {
-                Prefs.GlassStyle = liquid ? GlassStyle.Liquid : GlassStyle.Frosted;
-                Changed();
+                var control = SettingSegments(GlassStyleTitle, "Frosted", "Liquid", Prefs.GlassStyle == GlassStyle.Liquid, liquid =>
+                {
+                    Prefs.GlassStyle = liquid ? GlassStyle.Liquid : GlassStyle.Frosted;
+                    Changed();
+                });
+                control.IsEnabled = Prefs.Glass;
+                AutomationProperties.SetAutomationId(control, "window.glass.style");
+                AutomationProperties.SetHelpText(control, (Prefs.Glass ? styleDetail : GlassOff) ?? "");
+                return BuildRow(GlassStyleTitle, control, false, false, null, (styleIcon, Prefs.Glass ? styleDetail : GlassOff), null);
             });
-            control.IsEnabled = Prefs.Glass;
-            AutomationProperties.SetAutomationId(control, "window.glass.style");
-            AutomationProperties.SetHelpText(control, (Prefs.Glass ? styleDetail : GlassOff) ?? "");
-            Row(GlassStyleTitle, control, presentation: (styleIcon, Prefs.Glass ? styleDetail : GlassOff));
         }
         AddGlassAmount(GlassClearTitle, "window.glass.clear", "tint opacity transparent",
             Prefs.GlassClear, v => Prefs.GlassClear = v, query, found);
@@ -1104,16 +1172,19 @@ internal sealed partial class WpfSettings
         var needs = !Prefs.Glass ? GlassOff :
             title != GlassDarkTitle && Prefs.UsesSpaces ? "With spaces on, open Color… in the space's menu" : null;
         if ((needs != null && query.Length == 0) || !found($"{title} {detail} {ReleaseWords(key)} {key} {words}")) return;
-        var slider = GlassSlider(title, key, current, value =>
+        AddRow(title, () =>
         {
-            set(value);
-            UpdateGlassAmounts(app);
-            message.Text = "Saved";
+            var slider = GlassSlider(title, key, current, value =>
+            {
+                set(value);
+                UpdateGlassAmounts(app);
+                message.Text = "Saved";
+            });
+            slider.Width = 160;
+            slider.IsEnabled = needs == null;
+            AutomationProperties.SetHelpText(slider, needs ?? detail ?? "");
+            return BuildRow(title, slider, false, false, null, (icon, needs ?? detail), null);
         });
-        slider.Width = 160;
-        slider.IsEnabled = needs == null;
-        AutomationProperties.SetHelpText(slider, needs ?? detail ?? "");
-        Row(title, slider, presentation: (icon, needs ?? detail));
     }
 
     internal static Slider GlassSlider(string title, string key, double value, Action<double> change)
@@ -1439,7 +1510,8 @@ internal sealed partial class WpfSettings
         var (icon, detail) = RowPresentation(SpotifyRowTitle);
         if (query.Length != 0 && (!showPanel || spotify != null) &&
             found($"{SpotifyRowTitle} {spotifyKey} {detail} compact thin album art cover artist song"))
-            Row(SpotifyRowTitle, SpotifyPicker(), presentation: (icon, spotify ?? detail));
+            AddRow(SpotifyRowTitle, () => BuildRow(SpotifyRowTitle, SpotifyPicker(), false, false, null,
+                (icon, spotify ?? detail), null));
 
         Border SpotifyPicker()
         {

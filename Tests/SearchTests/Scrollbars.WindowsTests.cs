@@ -77,6 +77,27 @@ internal static partial class SmokeTest
                         Math.abs(horizontal.right - vertical.left) < 1;
                 })()
                 """, "Both moving thumbs reach their own track ends at the nested scroller's bottom right.", token);
+            await page.Execute("""
+                window.rtlPanel = document.getElementById('scroller');
+                rtlPanel.style.direction = 'rtl';
+                rtlPanel.style.width = '200px';
+                rtlPanel.scrollTo(-10000, 50);
+                """);
+            await WaitForDocumentCheck(page, $$"""
+                (() => {
+                    const box = rtlPanel.getBoundingClientRect();
+                    const shadow = document.querySelector('[data-search-scrollbars]').shadowRoot;
+                    const horizontal = [...shadow.querySelectorAll('[data-axis=horizontal]')]
+                        .find(node => node.clientWidth > 0)?.getBoundingClientRect();
+                    return rtlPanel.scrollLeft < 0 && horizontal &&
+                        Math.abs(horizontal.left - box.left - {{Scrollbars.Thickness}}) < 1;
+                })()
+                """, "A resized right-to-left track uses the left end for negative scroll offsets.", token);
+            await page.Execute("rtlPanel.scrollTo(0, 50)");
+            await WaitForDocumentCheck(page, """
+                [...document.querySelector('[data-search-scrollbars]').shadowRoot.querySelectorAll('[data-axis=horizontal]')]
+                    .some(node => Math.abs(node.getBoundingClientRect().right - rtlPanel.getBoundingClientRect().right) < 1)
+                """, "The manual horizontal thumb follows a second RTL scroll without a resize.", token);
             app.Prefs.InstantMotion = true;
             await SetFade(true);
             Check(await page.Execute("""
@@ -97,6 +118,7 @@ internal static partial class SmokeTest
             page.Navigate(new Uri(origin + "/scrollbars-next"));
             await WaitFor(page, "/scrollbars-next", token);
             Check(await page.Execute(fadeOn) == "true", "The enabled preference applies to the next document.");
+            await ExerciseBusyScrolling(page, app.DataPath, token);
             await SetFade(false);
             page.Navigate(new Uri(origin + "/scrollbars-default"));
             await WaitFor(page, "/scrollbars-default", token);

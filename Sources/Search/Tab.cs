@@ -113,13 +113,17 @@ internal sealed partial class TabPage : IDisposable
             if (!IsPeek && this.owner.KeepsHomeKeys) args.Handled = true;
         };
         control.GotKeyboardFocus += (_, _) => this.owner.PageFocused(this);
+        control.AddHandler(Mouse.QueryCursorEvent, new QueryCursorEventHandler(QueryVideoCursor), handledEventsToo: true);
         control.PreviewMouseMove += (_, args) =>
         {
+            if (videoPacing && !pointerLocked && args.StylusDevice == null)
+                VideoPointerMoved(args.GetPosition(control));
             if (!disposed && !IsPeek && control.IsVisible && args.LeftButton == MouseButtonState.Released)
                 _ = this.owner.CheckPageTop(this, args.GetPosition(this.owner));
         };
         control.MouseLeave += (_, args) =>
         {
+            ResetVideoPointer();
             if (!disposed && !IsPeek && control.IsVisible)
                 _ = this.owner.LeavingPage(this, args.GetPosition(this.owner));
         };
@@ -143,9 +147,11 @@ internal sealed partial class TabPage : IDisposable
                 args.Handled = true;
                 return;
             }
-            if (!Tab.Private && !this.owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile, scroll: true);
-            if (TryWheelZoom(args.Delta, Keyboard.Modifiers, args.StylusDevice is not null)) args.Handled = true;
-            else if (TryGlide(args)) args.Handled = true;
+            if (!Tab.Private && !IsPeek && !this.owner.Transient)
+                app.QueueSessionCookieSave(runtimeProfile, scroll: true);
+            if (app.Prefs.WheelZoom && TryWheelZoom(args.Delta, Keyboard.Modifiers, args.StylusDevice is not null))
+                args.Handled = true;
+            else if (app.Prefs.WheelGlides && TryGlide(args)) args.Handled = true;
         };
         container.Children.Add(control);
         container.Children.Add(notice);
@@ -231,6 +237,10 @@ internal sealed partial class TabPage : IDisposable
         siteDiscovery?.Cancel();
     }
 
+    // Start the one-time resource reads and selector compilation only when
+    // the first controller is requested. Blank windows need neither.
+    private static readonly Lazy<Task> PageTemplate = new(() => Task.Run(PageScripts.PrepareTemplate));
+
     private async Task InitializeAsync()
     {
         try
@@ -245,7 +255,9 @@ internal sealed partial class TabPage : IDisposable
             var options = runtime.CreateCoreWebView2ControllerOptions();
             options.ProfileName = runtimeProfile;
             options.IsInPrivateModeEnabled = Tab.Private;
+            var template = PageTemplate.Value;
             await control.EnsureCoreWebView2Async(runtime, options);
+            await template;
             if (disposed || Core is not { } core) return;
             BrowserProcess = core.BrowserProcessId;
             core.ProcessFailed += (_, args) =>
@@ -287,144 +299,8 @@ internal sealed partial class TabPage : IDisposable
                 InstallPasswordProof(core), ObserveConnection(core), InstallMessageCodesAsync(core),
                 InstallSwipe(core), InstallPlayer(core), InstallPagePrinting(core),
                 IsPeek ? Task.CompletedTask : InstallSleepGuard(core),
-                IsPeek ? Task.CompletedTask : InstallFloatObserver(core));
-            if (disposed) return;
-            core.IsMutedChanged += (_, _) => { if (!disposed) Tab.Muted = core.IsMuted; };
-            core.ContextMenuRequested += (_, args) => AddCleanLinkMenu(core, args);
-            core.ContextMenuRequested += (_, args) => owner.AddGroundPageMenu(this, core, args);
-            RemoteMarkdown.Observe(this, core);
-            ObserveZoom(core);
-            core.NavigationStarting += NavigationStarting;
-            var onFileRequest = FileReadRoot.Observe(core, core.Environment, app.IsTest ? app.DataPath :
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-            core.FrameNavigationStarting += (_, args) =>
-            {
-                if (!MailDraft.IsMailto(args.Uri)) return;
-                args.Cancel = true;
-                // Only a gesture can ask for a draft from an embedded page.
-                if (args.IsUserInitiated) FollowEmailLink(args.Uri, userInitiated: true);
-            };
-            core.LaunchingExternalUriScheme += LaunchingApp;
-            core.NavigationCompleted += NavigationCompleted;
-            core.FrameCreated += WatchDuskFrame;
-            core.ContentLoading += (_, args) =>
-            {
-                if (args.NavigationId == currentNavigationId && wakeCover != null)
-                    _ = UncoverAfterPaint(core, args.NavigationId);
-                if (args.NavigationId == currentNavigationId && args.NavigationId != readingNavigation)
-                {
-                    // Each new document starts with the registered script. The previous
-                    // document may have received a different live site override.
-                    currentMedia = installedMedia;
-                    committedDocument = args.IsErrorPage ? null : args.NavigationId;
-                    readingNavigation = args.NavigationId;
-                    PageScreens = null;
-                    SetReadingProgress(0);
-                }
-                if (!IsPeek) ForgetPlayer();
-                else if (mainMedia is { } media) ClearMediaDocument(media);
-                privacyNavigation.DocumentLoaded(args.NavigationId);
-                if (!Tab.Private && !owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile);
-                StartKnownDusk();
-                // WebView2 reports milestones for the main document and has no estimated progress value.
-                if (DocumentLoad?.Navigation == args.NavigationId)
-                    SetDocumentLoad(args.IsErrorPage ? null : (args.NavigationId, .33));
-            };
-            core.DOMContentLoaded += (_, args) =>
-            {
-                // Chromium assembles standalone image documents after document-start scripts.
-                if (args.NavigationId == currentNavigationId && Source is { } source &&
-                    ImageBackdrop.NeedsCheck(RemoteMarkdown.ContentType(this, source)))
-                    _ = Execute(ImageBackdrop.DocumentStart);
-                // Arm the fallback on categories and results too. They can open listings without a new document.
-                if (args.NavigationId == currentNavigationId && OffersStoreInstall &&
-                    ExtensionStore.IsStoreSource(Source))
-                    _ = RefreshStoreListing(installBridge: true);
-                if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad(null);
-                owner.LittleNavigationCommitted(this);
-                if (heldPeek) ApplyPeekHold();
-                RefreshMediaSettings();
-                RefreshInputSettings();
-                appliedRules = null;
-                _ = ApplyCustomFilters();
-                UpdateWebCanvas();
-                RefreshDusk(again: true);
-            };
-            core.SourceChanged += (_, args) =>
-            {
-                StoreLocationRevision++;
-                RefreshDeveloperMode();
-                if (args.IsNewDocument)
-                {
-                    ResetDusk();
-                    iconRevision++;
-                    Favicon = null;
-                    liveIconPage = null;
-                    liveIconSource = null;
-                    InvalidatePullRequestDocument();
-                    Gesture.Clear();
-                    pointerLocked = false;
-                    if (Tab.Popups.Requests.Count == 0) return;
-                    Tab.Popups.Committed();
-                    owner.PageChanged(this);
-                }
-                else
-                {
-                    SyncAddress();
-                    if (OffersStoreInstall && ExtensionStore.IsStoreSource(Source)) _ = RefreshStoreListing();
-                    RefreshDusk(again: true);
-                    UpdatePullRequestSource();
-                    _ = ApplyCustomFilters();
-                }
-            };
-            core.HistoryChanged += (_, _) => owner.PageChanged(this);
-            core.DocumentTitleChanged += (_, _) =>
-            {
-                var clean = Address.Clean(core.DocumentTitle);
-                var title = clean.Length == 0 ? null : clean;
-                if (Tab.Title == title) return;
-                Tab.Title = title;
-                owner.PageChanged(this, titleOnly: true);
-            };
-            core.FaviconChanged += async (_, _) =>
-            {
-                // WebView2 can reannounce the previous data URL on pushState.
-                // Keep a fingerprint so this cannot move a counter between paths.
-                var source = core.FaviconUri ?? "";
-                if (source.Length == 0) return;
-                var fingerprint = source.GetHashCode(StringComparison.Ordinal);
-                if (liveIconSource == fingerprint && (liveIconPage != IconPage || Favicon != null &&
-                    source.StartsWith("data:", StringComparison.OrdinalIgnoreCase))) return;
-                if (!Loading && (Favicon != null || liveIconPage != null ||
-                    source.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
-                    source.StartsWith("blob:", StringComparison.OrdinalIgnoreCase)))
-                {
-                    liveIconPage = IconPage;
-                    liveIconSource = fingerprint;
-                }
-                await UpdateIcon();
-            };
-            ObservePageTint(core);
-            core.NewWindowRequested += NewWindowRequested;
-            core.Settings.AreDefaultScriptDialogsEnabled = false;
-            core.ScriptDialogOpening += PageDialogOpening;
-            core.PermissionRequested += PermissionRequested;
-            try { core.ScreenCaptureStarting += ScreenCaptureStarting; }
-            catch (Exception error) when (IsSleepRuntimeError(error)) { }
-            core.BasicAuthenticationRequested += SignInRequested;
-            core.ClientCertificateRequested += CertificateRequested;
-            core.DownloadStarting += DownloadStarting;
-            core.WindowCloseRequested += (_, _) => owner.PageAskedToClose(this);
-            core.ContainsFullScreenElementChanged += (_, _) => owner.OnWebFullscreen(this, core.ContainsFullScreenElement);
-            privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested, onFileRequest);
-#if SEARCH_SMOKE_TESTS
-            if (app.IsTest) SmokeTest.AttachMediaShieldFixture(core, core.Environment);
-#endif
-            // Keep document-level bridges installed while preferences update their own script.
-            var fixedScript = ImageBackdrop.DocumentStart;
-            if (!IsPeek) fixedScript += PictureEvents();
-            if (OffersStoreInstall) fixedScript += "\n" + ExtensionStore.DocumentStart(channel);
-            await Task.WhenAll(InstallWebMIDI(core), core.AddScriptToExecuteOnDocumentCreatedAsync(fixedScript));
+                IsPeek ? Task.CompletedTask : InstallFloatObserver(core),
+                InstallPageEvents(core));
             if (disposed) return;
             await UpdateDocumentScript();
             if (disposed) return;
@@ -443,6 +319,149 @@ internal sealed partial class TabPage : IDisposable
                 Fail("Search couldn't start this page. " + error.Message);
         }
         finally { owner.FinishStartup(View); }
+    }
+
+    // Wire the controller and start its independent registrations while
+    // the other bridges wait for WebView2. Navigation still waits for all
+    // of them, including request filtering and the document-start scripts.
+    private async Task InstallPageEvents(CoreWebView2 core)
+    {
+        core.IsMutedChanged += (_, _) => { if (!disposed) Tab.Muted = core.IsMuted; };
+        core.ContextMenuRequested += (_, args) => AddCleanLinkMenu(core, args);
+        core.ContextMenuRequested += (_, args) => owner.AddGroundPageMenu(this, core, args);
+        RemoteMarkdown.Observe(this, core);
+        ObserveZoom(core);
+        core.NavigationStarting += NavigationStarting;
+        var onFileRequest = FileReadRoot.Observe(core, core.Environment, app.IsTest ? app.DataPath :
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        core.FrameNavigationStarting += (_, args) =>
+        {
+            if (!MailDraft.IsMailto(args.Uri)) return;
+            args.Cancel = true;
+            // Only a gesture can ask for a draft from an embedded page.
+            if (args.IsUserInitiated) FollowEmailLink(args.Uri, userInitiated: true);
+        };
+        core.LaunchingExternalUriScheme += LaunchingApp;
+        core.NavigationCompleted += NavigationCompleted;
+        core.FrameCreated += WatchDuskFrame;
+        core.ContentLoading += (_, args) =>
+        {
+            if (args.NavigationId == currentNavigationId && wakeCover != null)
+                _ = UncoverAfterPaint(core, args.NavigationId);
+            if (args.NavigationId == currentNavigationId && args.NavigationId != readingNavigation)
+            {
+                // Each new document starts with the registered script. The previous
+                // document may have received a different live site override.
+                currentMedia = installedMedia;
+                committedDocument = args.IsErrorPage ? null : args.NavigationId;
+                readingNavigation = args.NavigationId;
+                PageScreens = null;
+                SetReadingProgress(0);
+            }
+            if (!IsPeek) ForgetPlayer();
+            else if (mainMedia is { } media) ClearMediaDocument(media);
+            privacyNavigation.DocumentLoaded(args.NavigationId);
+            if (!Tab.Private && !owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile);
+            StartKnownDusk();
+            // WebView2 reports milestones for the main document and has no estimated progress value.
+            if (DocumentLoad?.Navigation == args.NavigationId)
+                SetDocumentLoad(args.IsErrorPage ? null : (args.NavigationId, .33));
+        };
+        core.DOMContentLoaded += (_, args) =>
+        {
+            // Chromium assembles standalone image documents after document-start scripts.
+            if (args.NavigationId == currentNavigationId && Source is { } source &&
+                ImageBackdrop.NeedsCheck(RemoteMarkdown.ContentType(this, source)))
+                _ = PageScripts.EvaluatePassive(core, ImageBackdrop.DocumentStart);
+            // Arm the fallback on categories and results too. They can open listings without a new document.
+            if (args.NavigationId == currentNavigationId && OffersStoreInstall &&
+                ExtensionStore.IsStoreSource(Source))
+                _ = RefreshStoreListing(installBridge: true);
+            if (DocumentLoad?.Navigation == args.NavigationId) SetDocumentLoad(null);
+            owner.LittleNavigationCommitted(this);
+            if (heldPeek) ApplyPeekHold();
+            RefreshMediaSettings();
+            RefreshInputSettings();
+            appliedRules = null;
+            _ = ApplyCustomFilters();
+            UpdateWebCanvas();
+            RefreshDusk(again: true);
+        };
+        core.SourceChanged += (_, args) =>
+        {
+            StoreLocationRevision++;
+            RefreshDeveloperMode();
+            if (args.IsNewDocument)
+            {
+                ResetDusk();
+                iconRevision++;
+                Favicon = null;
+                liveIconPage = null;
+                liveIconSource = null;
+                InvalidatePullRequestDocument();
+                Gesture.Clear();
+                pointerLocked = false;
+                if (Tab.Popups.Requests.Count == 0) return;
+                Tab.Popups.Committed();
+                owner.PageChanged(this);
+            }
+            else
+            {
+                SyncAddress();
+                if (OffersStoreInstall && ExtensionStore.IsStoreSource(Source)) _ = RefreshStoreListing();
+                RefreshDusk(again: true);
+                UpdatePullRequestSource();
+                _ = ApplyCustomFilters();
+            }
+        };
+        core.HistoryChanged += (_, _) => owner.PageChanged(this);
+        core.DocumentTitleChanged += (_, _) =>
+        {
+            var clean = Address.Clean(core.DocumentTitle);
+            var title = clean.Length == 0 ? null : clean;
+            if (Tab.Title == title) return;
+            Tab.Title = title;
+            owner.PageChanged(this, titleOnly: true);
+        };
+        core.FaviconChanged += async (_, _) =>
+        {
+            // WebView2 can reannounce the previous data URL on pushState.
+            // Keep a fingerprint so this cannot move a counter between paths.
+            var source = core.FaviconUri ?? "";
+            if (source.Length == 0) return;
+            var fingerprint = source.GetHashCode(StringComparison.Ordinal);
+            if (liveIconSource == fingerprint && (liveIconPage != IconPage || Favicon != null &&
+                source.StartsWith("data:", StringComparison.OrdinalIgnoreCase))) return;
+            if (!Loading && (Favicon != null || liveIconPage != null ||
+                source.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+                source.StartsWith("blob:", StringComparison.OrdinalIgnoreCase)))
+            {
+                liveIconPage = IconPage;
+                liveIconSource = fingerprint;
+            }
+            await UpdateIcon();
+        };
+        ObservePageTint(core);
+        core.NewWindowRequested += NewWindowRequested;
+        core.Settings.AreDefaultScriptDialogsEnabled = false;
+        core.ScriptDialogOpening += PageDialogOpening;
+        core.PermissionRequested += PermissionRequested;
+        try { core.ScreenCaptureStarting += ScreenCaptureStarting; }
+        catch (Exception error) when (IsSleepRuntimeError(error)) { }
+        core.BasicAuthenticationRequested += SignInRequested;
+        core.ClientCertificateRequested += CertificateRequested;
+        core.DownloadStarting += DownloadStarting;
+        core.WindowCloseRequested += (_, _) => owner.PageAskedToClose(this);
+        core.ContainsFullScreenElementChanged += (_, _) => owner.OnWebFullscreen(this, core.ContainsFullScreenElement);
+        var privacyReady = privacySignal.Attach(core, SendsPrivacySignal, ResourceRequested, onFileRequest);
+#if SEARCH_SMOKE_TESTS
+        if (app.IsTest) SmokeTest.AttachMediaShieldFixture(core, core.Environment);
+#endif
+        // Keep document-level bridges installed while preferences update their own script.
+        var fixedScript = ImageBackdrop.DocumentStart;
+        if (!IsPeek) fixedScript += PictureEvents();
+        if (OffersStoreInstall) fixedScript += "\n" + ExtensionStore.DocumentStart(channel);
+        await Task.WhenAll(privacyReady, InstallWebMIDI(core), core.AddScriptToExecuteOnDocumentCreatedAsync(fixedScript));
     }
 
     // A site with an unstyled transparent canvas assumes white behind its black text.
@@ -530,6 +549,17 @@ internal sealed partial class TabPage : IDisposable
         finally { documentScriptUpdate.Release(); }
     }
 
+    // Let WPF attach the composition surface in its final state. Toggling
+    // Hidden to Visible after attachment makes WebView2 update it twice.
+    // SetVisible still owns focus, permissions, playback and wake-up.
+    internal void PrepareForMount()
+    {
+        // Showing a suspended controller can resume it before the layout is mounted.
+        if (!visible && !disposed && !suspending && !Tab.Suspended &&
+            View.Parent == null && control.Visibility == Visibility.Hidden)
+            control.Visibility = Visibility.Visible;
+    }
+
     internal void SetVisible(bool show)
     {
         if (owner.PageFillsScreen(this)) show = true;
@@ -539,6 +569,7 @@ internal sealed partial class TabPage : IDisposable
             if (!IsPeek) owner.ScheduleMemoryBudget();
             ClearLinkDestination();
             StopWheelGlide();
+            ResetVideoPointer();
         }
         if (!visible && show)
         {
@@ -696,18 +727,21 @@ internal sealed partial class TabPage : IDisposable
             args.Cancel = true;
             return;
         }
+        // Check the original destination before a pin or Peek can move it to a new view.
+        if (ShouldBlockNavigation(url, args))
+        {
+            args.Cancel = true;
+            pinLinkClick = null;
+            pinLinkNavigation = null;
+            downloadNavigation = null;
+            owner.RememberPopup(Tab, url);
+            return;
+        }
         if (RoutePinNavigation(url, args)) return;
         if (pending == null && !args.IsRedirected && !args.IsUserInitiated &&
             args.NavigationKind == CoreWebView2NavigationKind.NewDocument && owner.FollowsPeek(this, url))
         {
             args.Cancel = true;
-            return;
-        }
-        if (ShouldBlockNavigation(url, args))
-        {
-            args.Cancel = true;
-            downloadNavigation = null;
-            owner.RememberPopup(Tab, url);
             return;
         }
         TrackDownloadNavigation(args, url);
@@ -809,10 +843,10 @@ internal sealed partial class TabPage : IDisposable
             if (!string.IsNullOrEmpty(app.Prefs.TranslateAlways)) _ = TryAutomaticTranslation();
             if (CanLearnSiteSearch() && Source is { Scheme: "https" } home)
                 _ = LearnSiteSearch(home, args.NavigationId);
-            if (pendingRestore)
+            if (pendingRestore && Core is { } restoring)
             {
                 pendingRestore = false;
-                await Execute($"window.scrollTo({JsonSerializer.Serialize(Tab.ScrollX)}, {JsonSerializer.Serialize(Tab.ScrollY)})");
+                await PageScripts.EvaluatePassive(restoring, $"window.scrollTo({JsonSerializer.Serialize(Tab.ScrollX)}, {JsonSerializer.Serialize(Tab.ScrollY)})");
             }
         }
         else if (args.NavigationId == currentNavigationId && args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
@@ -892,66 +926,40 @@ internal sealed partial class TabPage : IDisposable
         ReadingProgressChanged?.Invoke();
     }
 
-    private bool ShieldEnabled(Uri page) => !Shield.Paused(app.Prefs.PausedShieldSites, page.IdnHost) &&
-        (owner.Site(this, page)?.BlockAds ?? app.Prefs.Shield);
+    private bool ShieldEnabled(Uri page, bool worker = false) => !Shield.Paused(app.Prefs.PausedShieldSites, page.IdnHost) &&
+        (worker && Tab.Private && !FormRelay.SameOrigin(page, Source) ? app.Prefs.Shield :
+            owner.Site(this, page)?.BlockAds ?? app.Prefs.Shield);
 
     internal async Task ApplyCustomFilters()
     {
-        if (Core is not { IsSuspended: false } || Source is not { Scheme: "http" or "https" } url) return;
+        if (Core is not { IsSuspended: false } core || Source is not { Scheme: "http" or "https" } url) return;
         var rules = app.Prefs.UsesCustomFilters && ShieldEnabled(url) ? app.Filters.Rules : null;
         if (rules == appliedRules && (rules == null || filteredPage == url)) return;
         filteredPage = url;
         appliedRules = rules;
-        await Execute(PageScripts.CustomFilterStyles(url, rules?.Selectors(url) ?? []));
+        await PageScripts.EvaluatePassive(core, PageScripts.CustomFilterStyles(url, rules?.Selectors(url) ?? []));
     }
 
-    private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri, CoreWebView2WebResourceContext context)
+    private void ResourceRequested(CoreWebView2WebResourceRequestedEventArgs args, Uri uri,
+        CoreWebView2WebResourceContext context, Uri? worker)
     {
         if (Core is not { } core) return;
-        var firstParty = navigationSite ?? Source;
-        if (context == CoreWebView2WebResourceContext.Document)
+        var firstParty = worker ?? navigationSite ?? Source;
+        if (worker == null && context == CoreWebView2WebResourceContext.Document)
         {
             if (privacyNavigation.Redirect(args, uri, core.Environment, app.Prefs, Tab.Private)) return;
             ObserveDownloadRequest(args);
             if (uri == firstParty) return;
         }
-        if (firstParty is not { Scheme: "http" or "https" } || !ShieldEnabled(firstParty)) return;
-        var blocked = WebShield.Blocks(args, context, uri, firstParty);
-        if (!blocked && app.Prefs.UsesCustomFilters)
-        {
-            var resource = context switch
-            {
-                CoreWebView2WebResourceContext.Document => "subdocument",
-                CoreWebView2WebResourceContext.XmlHttpRequest or CoreWebView2WebResourceContext.Fetch => "xhr",
-                CoreWebView2WebResourceContext.Script => "script",
-                CoreWebView2WebResourceContext.Image => "image",
-                CoreWebView2WebResourceContext.Stylesheet => "stylesheet",
-                CoreWebView2WebResourceContext.Media => "media",
-                CoreWebView2WebResourceContext.Font => "font",
-                CoreWebView2WebResourceContext.Ping => "ping",
-                CoreWebView2WebResourceContext.Websocket => "websocket",
-                _ => "other"
-            };
-            var decision = app.Filters.Rules.Evaluate(uri, firstParty, resource);
-            if (decision.Response is { } response)
-            {
-                var bytes = System.Text.Encoding.UTF8.GetBytes(args.Request.Method == "HEAD" ? "" : response.Body);
-                args.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false),
-                    200, "OK", $"Content-Type: {response.Mime}\r\nCache-Control: no-store");
-                return;
-            }
-            blocked = decision.Blocked;
-        }
-        if (blocked)
-            args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Blocked by Search", "Cache-Control: no-store");
+        if (firstParty is { Scheme: "http" or "https" } && ShieldEnabled(firstParty, worker != null))
+            WebShield.Filter(app, core, args, context, uri, firstParty);
     }
 
     private void FollowEmailLink(string raw, bool userInitiated) =>
         _ = owner.Dispatcher.BeginInvoke(() => { if (!disposed) owner.FollowEmailLink(raw, Tab, userInitiated); });
 
     private bool BlocksWebDestination(Uri destination, Uri source, string type) =>
-        ShieldEnabled(source) && (Shield.Blocks(destination, source) ||
-            app.Prefs.UsesCustomFilters && app.Filters.Rules.Evaluate(destination, source, type).Blocked);
+        ShieldEnabled(source) && WebShield.BlocksDestination(app, destination, source, type);
 
     private bool ShouldBlockNavigation(Uri address, CoreWebView2NavigationStartingEventArgs args)
     {
@@ -1066,7 +1074,7 @@ internal sealed partial class TabPage : IDisposable
         }
     }
 
-    private static Uri? PopupSource(CoreWebView2NewWindowRequestedEventArgs args)
+    internal static Uri? PopupSource(CoreWebView2NewWindowRequestedEventArgs args)
     {
         try
         {
@@ -1116,7 +1124,11 @@ internal sealed partial class TabPage : IDisposable
         }
         if (frame != null) return;
         if (message.Length > 8192 || !message.AsSpan().TrimStart().StartsWith("{") ||
-            !Uri.TryCreate(args.Source, UriKind.Absolute, out var from) || !FormRelay.SameOrigin(from, Source)) return;
+            !Uri.TryCreate(args.Source, UriKind.Absolute, out var from)) return;
+        // Reading Source crosses into WebView2. Check both origin and exact
+        // document against one snapshot for this synchronous notification.
+        var source = Source;
+        if (!FormRelay.SameOrigin(from, source)) return;
         try
         {
             using var json = JsonDocument.Parse(message);
@@ -1129,13 +1141,13 @@ internal sealed partial class TabPage : IDisposable
             var value = body.GetString()!;
             if (eventKind == "pageHeight")
             {
-                if (!IsPeek && from == Source &&
+                if (!IsPeek && from == source &&
                     int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
                         out var tenths) && tenths >= 10)
                     PageScreens = tenths / 10d;
                 return;
             }
-            if (eventKind == "readingRestored" && from == Source)
+            if (eventKind == "readingRestored" && from == source)
             {
                 // A history entry may have missed a preference change while cached.
                 pinMode = null;
@@ -1144,7 +1156,7 @@ internal sealed partial class TabPage : IDisposable
             }
             if (eventKind == "readingProgress")
             {
-                if (!IsPeek && app.Prefs.ShowsReading && from == Source &&
+                if (!IsPeek && app.Prefs.ShowsReading && from == source &&
                     int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
                         out var percent) && percent is >= 0 and <= 100)
                     SetReadingProgress(percent / 100d);
@@ -1161,40 +1173,44 @@ internal sealed partial class TabPage : IDisposable
             {
                 pointerLocked = value == "held";
                 if (!pointerLocked) return;
+                ResetVideoPointer();
                 var front = visible && owner.IsActive && !IsPeek && owner.Active == Tab;
                 if (PointerLock.refusal(false, front, Gesture.Recent(PopupGesture.Now)) != null) ReleasePointer();
                 else owner.Status("Press Esc to release the pointer.");
                 return;
             }
             if (!visible) return;
-            if (eventKind is "storeAdd" or "storeRemove" && OffersStoreInstall && ExtensionStore.ListingId(Source, from) is { } id)
+            if (eventKind is "storeAdd" or "storeRemove" && OffersStoreInstall && ExtensionStore.ListingId(source, from) is { } id)
             {
                 var storeOwner = owner;
                 var revision = StoreLocationRevision;
                 // Leave the WebView2 callback before opening a modal confirmation.
                 _ = storeOwner.Dispatcher.BeginInvoke(() => _ = storeOwner.ChangeStoreExtension(this, id, revision, eventKind == "storeRemove"));
             }
+            else if (from != source) return;
             else if (eventKind == "press" && PopupGestureRelay.Read(value) is { } press)
                 Gesture.Record(PopupGesture.Origin(from), press.Kind, PopupGesture.Now, true,
                     press.Command, press.Shift, press.Mouse, press.Link);
-            else if (eventKind == "peek" && app.Prefs.PeekLinks &&
-                Uri.TryCreate(value, UriKind.Absolute, out var link) && link.Scheme is "http" or "https" && link.UserInfo.Length == 0)
-                owner.PeekLink(this, link);
-            else if (eventKind is "splitLink" or "followLink" && !IsPeek &&
-                     Uri.TryCreate(value, UriKind.Absolute, out var beside) && beside.Scheme is "http" or "https" && beside.UserInfo.Length == 0)
+            else if (eventKind is "peek" or "splitLink" or "followLink" or "controlLink" or "frontLink" or "pinLink" &&
+                     Uri.TryCreate(value, UriKind.Absolute, out var link) && link.Scheme is "http" or "https" && link.UserInfo.Length == 0)
             {
-                if (Gesture.Claim(PopupGesture.Now) is not null) return;
-                owner.FollowAltLink(Tab, beside);
+                if (eventKind == "pinLink")
+                {
+                    if (!IsPeek && Tab.IsPin && Tab == owner.Active && Gesture.Recent(PopupGesture.Now) &&
+                        Gesture.Link?.AbsoluteUri == link.AbsoluteUri)
+                        pinLinkClick = (from, link, PopupGesture.Now);
+                    return;
+                }
+                if ((eventKind == "peek" ? !app.Prefs.PeekLinks : IsPeek) || !Gesture.TakeLink(link, PopupGesture.Now)) return;
+                if (BlocksWebDestination(link, from, "popup"))
+                {
+                    owner.RememberPopup(Tab, link);
+                    return;
+                }
+                if (eventKind == "peek") owner.PeekLink(this, link);
+                else if (eventKind is "splitLink" or "followLink") owner.FollowAltLink(Tab, link);
+                else owner.FollowControlLink(Tab, link, eventKind == "frontLink");
             }
-            else if (eventKind is "controlLink" or "frontLink" && !IsPeek &&
-                     Uri.TryCreate(value, UriKind.Absolute, out var opened) && opened.Scheme is "http" or "https" && opened.UserInfo.Length == 0)
-            {
-                if (Gesture.Claim(PopupGesture.Now) is not null) return;
-                owner.FollowControlLink(Tab, opened, eventKind == "frontLink");
-            }
-            else if (eventKind == "pinLink" && !IsPeek && Tab.IsPin && Tab == owner.Active &&
-                     Uri.TryCreate(value, UriKind.Absolute, out var pinned) && pinned.Scheme is "http" or "https" && pinned.UserInfo.Length == 0)
-                pinLinkClick = (from, pinned, PopupGesture.Now);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or COMException) { }
     }
@@ -1206,7 +1222,7 @@ internal sealed partial class TabPage : IDisposable
     {
         var library = app.Library(Profile);
         var learned = library.LearnedSearches;
-        if (!SiteSearch.CanDiscover(page, learned)) return;
+        if (Core is not { } core || !SiteSearch.CanDiscover(page, learned)) return;
         siteDiscovery?.Cancel();
         using var request = new CancellationTokenSource();
         siteDiscovery = request;
@@ -1214,9 +1230,9 @@ internal sealed partial class TabPage : IDisposable
             navigation == currentNavigationId && learned == library.LearnedSearches;
         try
         {
-            var json = await Execute("""
+            var json = await PageScripts.EvaluatePassive(core, """
                 document.querySelector('link[rel~="search"][type="application/opensearchdescription+xml"][href]')?.href ?? null
-                """);
+                """, readValue: true);
             if (!IsCurrent() || json == null ||
                 !Uri.TryCreate(JsonSerializer.Deserialize<string>(json), UriKind.Absolute, out var link)) return;
             var site = await SiteSearch.Discover(page, link, owner.SearchRequests(RuntimeProfile, IsCurrent), request.Token);
@@ -1472,6 +1488,7 @@ internal sealed partial class TabPage : IDisposable
 
     private void Dispose(bool retainController)
     {
+        ResetVideoPointer();
         if (disposed) return;
         if (!retainController && !app.IsExiting && Core is { } retiring) ProcessHealth.Watch(retiring);
         app.BackgroundLoads.Finish(this);

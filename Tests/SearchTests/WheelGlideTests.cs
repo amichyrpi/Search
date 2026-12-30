@@ -67,6 +67,71 @@ public sealed class WheelGlideTests
     }
 
     [Fact]
+    public void TheFirstDispatchMovesEvenASingleLineWithoutOvershooting()
+    {
+        var spring = new WheelGlide.Spring();
+        spring.Add(new(0, 40));
+        var first = spring.Step(WheelGlide.FirstStep);
+        Assert.InRange(first.Y, 4, 8);
+        Assert.Equal(40, first.Y + Finish(spring).Sum(step => step.Y));
+    }
+
+    [Fact]
+    public void MostOfANotchArrivesWithinOneTenthOfASecond()
+    {
+        var spring = new WheelGlide.Spring();
+        spring.Add(new(0, 120));
+        var travel = 0;
+        for (var i = 0; i < 10; i++) travel += spring.Step(.010).Y;
+        Assert.InRange(travel, 96, 114);
+        Assert.Equal(120, travel + Finish(spring).Sum(step => step.Y));
+    }
+
+    [Fact]
+    public void OneNotchFinishesOnTheLastVisibleFrame()
+    {
+        var spring = new WheelGlide.Spring();
+        spring.Add(new(0, 120));
+        var frames = Finish(spring);
+        Assert.InRange(frames.Count, 1, 24); // At most 200 ms at 120 Hz.
+        Assert.True(frames[^1].Y > 0);
+        Assert.Equal(120, frames.Sum(frame => frame.Y));
+    }
+
+    [Fact]
+    public void StalledFramesFinishTheTailButNeverDumpANewNotch()
+    {
+        var spring = new WheelGlide.Spring();
+        spring.Add(new(0, 120));
+        var distance = spring.Step(WheelGlide.FirstStep).Y;
+        for (var frame = 0; frame < 3; frame++) distance += spring.Step(.08).Y;
+        Assert.Equal(120, distance);
+        spring.Add(new(0, 40));
+        var first = spring.Step(.08);
+        Assert.InRange(first.Y, 1, 16);
+        Assert.Equal(40, first.Y + Finish(spring).Sum(s => s.Y));
+    }
+
+    [Fact]
+    public void BackpressureAgesOnlyTheTimeSinceInput()
+    {
+        var fresh = new WheelGlide.Spring();
+        fresh.Add(new(0, 120));
+        var first = fresh.Step(.5, inputAge: .005);
+        Assert.InRange(first.Y, 1, 49);
+        var tail = fresh.Step(.5);
+        Assert.True(tail.Settled);
+        Assert.Equal(120, first.Y + tail.Y);
+
+        var blocked = new WheelGlide.Spring();
+        blocked.Add(new(0, 960));
+        var released = blocked.Step(.5, inputAge: .25);
+        Assert.True(released.Settled);
+        Assert.Equal(960, released.Y);
+        Assert.Equal(0, blocked.Step(.01).Y);
+    }
+
+    [Fact]
     public void LongFramesCannotDumpAWholeNotchAtOnce()
     {
         var spring = new WheelGlide.Spring();

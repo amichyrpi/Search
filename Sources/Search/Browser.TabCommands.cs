@@ -110,7 +110,15 @@ internal sealed partial class BrowserWindow
         CloseStack(item.Id);
         RemoveDocument(item);
         ForgetSwitcherPreview(item.Id);
-        if (web.Remove(item.Id, out var target) && !app.SavesSignInBeforeDisposing(this, target)) target.Dispose();
+        if (web.Remove(item.Id, out var target) && !app.SavesSignInBeforeDisposing(this, target))
+        {
+            target.Dispose();
+            if (web.Count == 0 && !closed && !app.IsExiting)
+                _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () =>
+                {
+                    if (web.Count == 0 && !closed && !app.IsExiting) ProcessHealth.CheckMemory();
+                });
+        }
         item.Suspended = false;
         privateSites.Remove(item.Id);
         item.Popups.Close();

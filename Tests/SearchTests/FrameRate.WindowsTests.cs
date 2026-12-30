@@ -5,6 +5,11 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
+internal sealed partial class TabPage
+{
+    internal bool VideoPacingActive => videoPacing;
+}
+
 internal static partial class SmokeTest
 {
     internal static async Task ExerciseFrameRate(App app, string origin, CancellationToken token)
@@ -116,12 +121,16 @@ internal static partial class SmokeTest
             """).WaitAsync(token);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(6));
-        while (FrameRateWindows.Divider(page.FindView) != 1) await Task.Delay(20, limit.Token);
+        // A monitor refresh can also produce a divider of one. Wait for the
+        // real media notification before simulating the next display change.
+        while (!page.VideoPacingActive) await Task.Delay(20, limit.Token);
+        Check(FrameRateWindows.Divider(page.FindView) == 1, "Muted playback removes the capture divider.");
         Check(!page.Tab.PlayingAudio, "Muted video gets full capture cadence without claiming audio.");
         FrameRateWindows.Apply(window, new(240, PagePowerSource.Battery, false));
         Check(FrameRateWindows.Divider(page.FindView) == 1, "Playback keeps full cadence across display changes.");
         await page.Core.ExecuteScriptAsync("window.stopProbe()").WaitAsync(token);
-        while (FrameRateWindows.Divider(page.FindView) != 4) await Task.Delay(20, limit.Token);
+        while (page.VideoPacingActive) await Task.Delay(20, limit.Token);
+        Check(FrameRateWindows.Divider(page.FindView) == 4, "Stopping playback restores the new display policy.");
     }
 
     private static async Task CheckPageRefresh(BrowserWindow window, CoreWebView2 core, CancellationToken token)

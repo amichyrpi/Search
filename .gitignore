@@ -16,3 +16,5 @@ __pycache__/
 *.provisionprofile
 *.p12
 *.mobileprovision
+client_secret*.json
+Search.GoogleDesktop.json

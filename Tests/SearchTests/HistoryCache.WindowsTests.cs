@@ -9,6 +9,29 @@ namespace Search.Windows;
 
 internal static partial class SmokeTest
 {
+    private static async Task CheckStartupLibrary(string folder)
+    {
+        var store = new Store(folder);
+        var space = new Workspace { Profile = "Profile-" + Guid.NewGuid().ToString("N") };
+        store.Write("session", new[] { new WindowSession { Spaces = [new(), space], SpaceId = space.Id } });
+        var page = "https://startup.example/article";
+        store.Write("library-" + space.Profile, new Library
+        {
+            History = [new("Title", page, DateTimeOffset.UtcNow), new("", page, DateTimeOffset.UnixEpoch)],
+            Downloads = [new("Test", "https://user:password@startup.example/article", "", "Downloading")]
+        });
+        var restored = await Task.Run(() => App.ReadStartupSession(store, true, true, false));
+        Check(restored.FirstLibrary is { } first && first.Profile == space.Profile &&
+            first.Data.History is [{ Count: 2, Title: "Title" }] &&
+            first.Data.Downloads is [{ Status: "Interrupted" } download] && download.Url == page,
+            "The restored space's library is prepared on the startup worker with the usual cleanup.");
+        Check(App.ReadStartupSession(store, true, false, false).FirstLibrary == null,
+            "Session restore off leaves saved profiles unopened.");
+        store.Write("profile-removals", new[] { new ProfileRemoval(space.Profile, "Pending", []) });
+        Check(App.ReadStartupSession(store, true, true, false).FirstLibrary == null,
+            "Defer opening libraries until pending profile removal finishes.");
+    }
+
     private static async Task ExerciseHistoryCache(App app, string origin, CancellationToken token)
     {
         Check(app.IsTest && new Uri(origin).IsLoopback, "Cache clearing uses disposable profiles and a loopback origin.");

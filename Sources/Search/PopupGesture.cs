@@ -50,6 +50,13 @@ public sealed class PopupGesture
     public bool Recent(double now) => now >= time && now - time <= 5;
     public bool Spent(double now) => consumed && Recent(now);
 
+    public bool TakeLink(Uri address, double now)
+    {
+        if (consumed || !Recent(now) || Link?.AbsoluteUri != address.AbsoluteUri) return false;
+        consumed = true;
+        return true;
+    }
+
     public bool Take(string? origin, double now, bool mainFrame = false)
     {
         if (consumed || !Recent(now) || !mainFrame && (origin == null || this.origin != origin)) return false;

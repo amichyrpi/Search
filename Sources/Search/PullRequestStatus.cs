@@ -12,6 +12,11 @@ public sealed partial class Preferences
 public sealed partial class Tab
 {
     private string pullRequestAddress = Address.Blank;
+    private string? prettyAddress;
+
+    // Consecutive keystrokes search the same open tabs. Retain only the
+    // current formatted address and avoid keeping unusually long URLs twice.
+    internal string PrettyAddress => Url.Length > 4096 ? Address.Pretty(Url) : prettyAddress ??= Address.Pretty(Url);
 
     public string Url
     {
@@ -20,6 +25,7 @@ public sealed partial class Tab
         {
             if (pullRequestAddress == value) return;
             pullRequestAddress = value;
+            prettyAddress = null;
             SetPullRequestStatus(null);
             PullRequestAddressChanged?.Invoke();
         }

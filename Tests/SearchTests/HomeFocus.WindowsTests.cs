@@ -5,6 +5,8 @@ namespace Search.Windows;
 
 internal sealed partial class BrowserWindow
 {
+    internal string? AddressHintSuffix => hint?.Suffix;
+
     internal (Workspace? Arrival, bool Held, bool Finished, bool Animated, double Milliseconds)? HomeTransition =>
         homeFade is { } fade ? (fade.Arrival, fade.Rest.IsEnabled, fade.Finished,
             fade.Wall.HasAnimatedProperties && !fade.Wall.IsHitTestVisible && stageSurface.Children.Contains(fade.Wall),
@@ -61,6 +63,19 @@ internal static partial class SmokeTest
             await Idle(host, token);
             Check(host.Active == blank && AddressEditor(host).IsKeyboardFocused,
                 "Launching with a restored blank tab focuses its field, even among other tabs.");
+            var blankEditor = AddressEditor(host);
+            Check(host.AddressHintSuffix == null, "A fresh field does not mount a completion adorner.");
+            var library = app.Library(profile);
+            var saved = new Bookmark("Home completion", "https://home-completion.example.org/");
+            library.Bookmarks.Add(saved);
+            blankEditor.Text = "home-com";
+            await Idle(host, token);
+            Check(host.AddressHintSuffix?.StartsWith("pletion.example.org") == true && blankEditor.Text == "home-com",
+                "The first typed prefix paints its bookmark suffix outside the editable text.");
+            blankEditor.Clear();
+            library.Bookmarks.Remove(saved);
+            await Idle(host, token);
+            Check(host.AddressHintSuffix == "", "Clearing the field removes the suggested text.");
             ScrollViewer TabList() => VisualChildren(host).OfType<ScrollViewer>()
                 .Single(item => AutomationProperties.GetName(item) == "Tab list");
             var column = TabList();
@@ -72,9 +87,13 @@ internal static partial class SmokeTest
             var added = host.Active!;
             var homeField = VisualChildren(host).OfType<Button>().Single(button =>
                 AutomationProperties.GetName(button) == "New tab field");
+            var fieldPane = (Grid)homeField.Parent;
+            Check(!homeField.IsVisible && !VisualChildren(fieldPane).OfType<Border>().Any(layer => layer.IsVisible && layer.Effect != null), "The focused editor hides the resting field and its effects together.");
             host.Select(blank, focus: false);
             await Idle(host, token);
             Check(ReferenceEquals(TabList(), column) && homeField.IsLoaded, "Empty Home switches retain the column and field.");
+            Check(SystemParameters.HighContrast || HasAddressShadow(homeField, 24, 8),
+                "Resting-field shadow matches the field bounds without intercepting input.");
             homeField.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Idle(host, token);
             Check(host.Active == blank && host.Active != added && AddressEditor(host).IsKeyboardFocused,
@@ -108,6 +127,32 @@ internal static partial class SmokeTest
             await Idle(host, token);
             Check(ReferenceEquals(withFolder, TabList()) && divider.IsLoaded && host.Active == adjacent,
                 "Navigating from Home preserves the pin folder and divider when another page is open.");
+            prefs.HomeTiles = false;
+            var blankBefore = host.OpenTab();
+            await Idle(host, token);
+            Button RestingField() => VisualChildren(host).OfType<Button>().Single(button =>
+                AutomationProperties.GetName(button) == "New tab field");
+            var originalField = RestingField();
+            host.Select(adjacent, focus: false);
+            await Idle(host, token);
+            var blankAfter = host.OpenTab();
+            await Idle(host, token);
+            Check(blankAfter != blankBefore && ReferenceEquals(originalField, RestingField()),
+                "A web page between empty Home visits reuses the resting field.");
+            originalField.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle(host, token);
+            Check(host.Active == blankAfter && AddressEditor(host).IsKeyboardFocused,
+                "A detached Home field binds to the new tab before receiving input.");
+            host.Select(adjacent, focus: false);
+            prefs.HomeTiles = true;
+            host.UpdateHomeSites();
+            host.Select(blankBefore, focus: false);
+            await Idle(host, token);
+            Check(!ReferenceEquals(originalField, RestingField()) &&
+                VisualChildren(host).OfType<Button>().Any(button => AutomationProperties.GetName(button) == "Focus site"),
+                "A change to saved sites invalidates the detached field.");
+            host.Select(adjacent, focus: false);
+            await Idle(host, token);
             host.ClosePreparedTab(start);
             await Idle(host, token);
             Check(ReferenceEquals(withFolder, TabList()) && divider.IsLoaded && pinned.Tabs.Contains(kept),
@@ -191,7 +236,8 @@ internal static partial class SmokeTest
             Cycle(second);
             await PageKeys(second, "Ctrl+Tab from blank");
             Cycle(empty);
-            await FieldKeys(empty, "Ctrl+Tab to blank");
+            var returned = await FieldKeys(empty, "Ctrl+Tab to blank");
+            Check(returned.Text.Length == 0 && returned.IsVisible, "Returning to an empty Home restores the blank field.");
             window.Select(first);
             await PageKeys(first, "Selecting a page row");
             window.Select(second);

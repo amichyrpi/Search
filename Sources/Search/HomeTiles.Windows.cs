@@ -198,7 +198,7 @@ internal sealed partial class BrowserWindow
     {
         var layers = new FrameworkElementFactory(typeof(Grid));
         var backing = new FrameworkElementFactory(typeof(Border));
-        backing.SetBinding(Border.BackgroundProperty, new Binding(nameof(Control.Background)) { RelativeSource = RelativeSource.TemplatedParent });
+        backing.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
         backing.SetValue(Border.CornerRadiusProperty, new CornerRadius(HomeTiles.ChipHeight / 2));
         layers.AppendChild(backing);
         var content = new FrameworkElementFactory(typeof(ContentPresenter));
@@ -206,7 +206,7 @@ internal sealed partial class BrowserWindow
         layers.AppendChild(content);
         var outline = new FrameworkElementFactory(typeof(Border));
         outline.SetValue(UIElement.IsHitTestVisibleProperty, false);
-        outline.SetBinding(Border.BorderBrushProperty, new Binding(nameof(Control.BorderBrush)) { RelativeSource = RelativeSource.TemplatedParent });
+        outline.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
         outline.SetValue(Border.BorderThicknessProperty, new Thickness(1));
         outline.SetValue(Border.CornerRadiusProperty, new CornerRadius(HomeTiles.ChipHeight / 2));
         layers.AppendChild(outline);
@@ -232,11 +232,15 @@ internal sealed partial class BrowserWindow
         var label = Design.Text(name, "Ink", HomeTiles.FontSize);
         label.FontFamily = Design.SmallText;
         label.Margin = new Thickness(add ? 4 : HomeTiles.IconGap, 0, 0, 0);
-        var measure = new FormattedText(name, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-            new Typeface(label.FontFamily, label.FontStyle, label.FontWeight, label.FontStretch), label.FontSize,
-            ink, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        var intrinsicWidth = Math.Ceiling(measure.WidthIncludingTrailingWhitespace);
-        label.Width = add ? intrinsicWidth : Math.Min(intrinsicWidth + 1, HomeTiles.LabelWidth);
+        // The fixed Add label fits at its intrinsic width. Only saved site
+        // names need an explicit truncation width.
+        if (!add)
+        {
+            var measure = new FormattedText(name, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                new Typeface(label.FontFamily, label.FontStyle, label.FontWeight, label.FontStretch), label.FontSize,
+                ink, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            label.Width = Math.Min(Math.Ceiling(measure.WidthIncludingTrailingWhitespace) + 1, HomeTiles.LabelWidth);
+        }
 
         FrameworkElement? mark = null;
         if (add)
@@ -339,14 +343,33 @@ internal sealed partial class BrowserWindow
 
     private void AddHomeTiles(SitesPanel sites)
     {
+        var editable = HomeTiles.Editable(Prefs, PrivateWindow || sites.Tab.Private || Active?.Private == true);
+        var library = Library;
+        var tiles = library.Tiles();
+        Button AddChip()
+        {
+            void Add() => EditHomeTile(sites, null, tiles.Count);
+            var add = MakeSiteChip(sites, "Add", null, Add);
+            add.PreviewKeyDown += (_, e) => HomeTileKey(e, sites, null, tiles.Count, _ => Add());
+            sites.Stops.Add(add);
+            return add;
+        }
+        // With no saved sites there is nothing to wrap, drag or reorder.
+        if (tiles.Count == 0)
+        {
+            if (editable)
+            {
+                var add = AddChip();
+                add.HorizontalAlignment = HorizontalAlignment.Center;
+                sites.Children.Add(add);
+            }
+            return;
+        }
         var row = new HomeFlowPanel { Background = Brushes.Transparent };
         AutomationProperties.SetName(row, "Sites");
-        var editable = HomeTiles.Editable(Prefs, PrivateWindow || sites.Tab.Private || Active?.Private == true);
-        var tiles = Library.Tiles();
         // Resolving an image theme checks the wallpaper on disk. All chips on
         // this surface share the same paint for the lifetime of the row.
-        var backing = tiles.Count > 0 ? HomeSiteBacking(launching && sites.Field != null) : default;
-        var library = Library;
+        var backing = HomeSiteBacking(launching && sites.Field != null);
         var drag = new HomeTileDrag(library, tiles);
         var dragging = false;
         if (editable)
@@ -447,14 +470,7 @@ internal sealed partial class BrowserWindow
             open.ContextMenu = Design.Menu(actions);
             open.PreviewKeyDown += (_, e) => HomeTileKey(e, sites, tile, index, Open);
         }
-        if (editable && tiles.Count < HomeTiles.Most)
-        {
-            void Add() => EditHomeTile(sites, null, tiles.Count);
-            var add = MakeSiteChip(sites, "Add", null, Add);
-            add.PreviewKeyDown += (_, e) => HomeTileKey(e, sites, null, tiles.Count, _ => Add());
-            sites.Stops.Add(add);
-            row.Children.Add(add);
-        }
+        if (editable && tiles.Count < HomeTiles.Most) row.Children.Add(AddChip());
         if (row.Children.Count > 0) sites.Children.Add(row);
     }
 

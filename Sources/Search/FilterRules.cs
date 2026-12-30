@@ -9,7 +9,12 @@ public sealed class FilterRules
 {
     private sealed record Scope(string[] Hosts, bool Exclude)
     {
-        public bool Includes(string host) => Hosts.Any(site => MatchesHost(host, site)) != Exclude;
+        public bool Includes(string host)
+        {
+            foreach (var site in Hosts)
+                if (MatchesHost(host, site)) return !Exclude;
+            return Exclude;
+        }
     }
 
     private sealed record Pattern(string Value, bool Sensitive, string? Domain, Regex? Expression)
@@ -43,6 +48,7 @@ public sealed class FilterRules
     private readonly HashSet<string> allowedDomains = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<Rule>> byHost = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Rule> general = [];
+    private List<Rule>?[]? siteBuckets;
     private readonly List<(Pattern Pattern, string Scope)> pageExceptions = [];
     private readonly List<string> generic = [];
     private readonly List<(Scope Sites, string Selector)> specific = [];
@@ -104,14 +110,48 @@ public sealed class FilterRules
                 rule.Pattern.Domain is { } host && result.blockedDomains.Contains(host)) result.Index(rule);
             else result.Skipped++;
         }
+        result.IndexSites(token);
         return result;
     }
+
+    // Build after conditional redirects have checked their covering rules.
+    // Bound the index even for lists with many distinct domains. A bucket
+    // only selects candidates; Allows still verifies every site's scope.
+    private void IndexSites(CancellationToken token)
+    {
+        if (general.Count < 128) return;
+        var kept = 0;
+        for (var i = 0; i < general.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var rule = general[i];
+            if (rule.Sites is not { Exclude: false, Hosts.Length: <= 4 } sites)
+            {
+                general[kept++] = rule;
+                continue;
+            }
+            siteBuckets ??= new List<Rule>?[1024];
+            foreach (var host in sites.Hosts)
+                (siteBuckets[SiteBucket(host)] ??= []).Add(rule);
+        }
+        general.RemoveRange(kept, general.Count - kept);
+        if (siteBuckets != null) general.TrimExcess();
+    }
+
+    private static int SiteBucket(ReadOnlySpan<char> host) =>
+        string.GetHashCode(host, StringComparison.OrdinalIgnoreCase) & 1023;
 
     private static bool ValidDomain(string name) => name.Any(char.IsAsciiLetterOrDigit) && name[0] != '.' && name[^1] != '.' &&
         !name.Contains("..", StringComparison.Ordinal) && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 
-    private static bool MatchesHost(string host, string site) => host.Equals(site, StringComparison.OrdinalIgnoreCase) ||
-        host.EndsWith("." + site, StringComparison.OrdinalIgnoreCase);
+    // Called for every scoped rule on each request. Compare the label
+    // boundary in place instead of allocating a dotted suffix per rule.
+    private static bool MatchesHost(string host, string site)
+    {
+        var start = host.Length - site.Length;
+        return (start == 0 || start > 0 && host[start - 1] == '.') &&
+            host.EndsWith(site, StringComparison.OrdinalIgnoreCase);
+    }
 
     private static Scope? Domains(string text, char delimiter)
     {
@@ -302,14 +342,16 @@ public sealed class FilterRules
 
     public FilterDecision Evaluate(Uri request, Uri page, string resource)
     {
-        if (Count == 0 || pageExceptions.Any(entry => entry.Scope == "document" && entry.Pattern.Matches(page))) return default;
+        if (Count == 0) return default;
+        foreach (var entry in pageExceptions)
+            if (entry.Scope == "document" && entry.Pattern.Matches(page)) return default;
         var blocked = false;
         var sameOrigin = request.Scheme == page.Scheme && request.IdnHost == page.IdnHost && request.Port == page.Port;
         bool? third = null;
         FilterResponse? response = null;
         var conflict = false;
         var host = request.IdnHost;
-        while (true)
+        while (allowedDomains.Count != 0 || blockedDomains.Count != 0 || byHost.Count != 0)
         {
             if (allowedDomains.Contains(host)) return default;
             if (blockedDomains.Contains(host)) blocked = true;
@@ -317,6 +359,17 @@ public sealed class FilterRules
             var next = host.IndexOf('.');
             if (next < 0) break;
             host = host[(next + 1)..];
+        }
+        if (siteBuckets != null)
+        {
+            var site = page.IdnHost.AsSpan();
+            while (!site.IsEmpty)
+            {
+                if (siteBuckets[SiteBucket(site)] is { } candidates && Allows(candidates)) return default;
+                var next = site.IndexOf('.');
+                if (next < 0) break;
+                site = site[(next + 1)..];
+            }
         }
         if (Allows(general)) return default;
         return new(blocked, blocked && !conflict ? response : null);

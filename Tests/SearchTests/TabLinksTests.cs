@@ -2,6 +2,14 @@ using System.Text.Json;
 
 namespace Search.Windows;
 
+internal sealed partial class TabPage
+{
+    internal void InterruptWheelFramesForTest() =>
+        System.Windows.Media.CompositionTarget.Rendering -= SendWheelFrame;
+
+    internal bool WheelRecoveryActiveForTest => wheelRecovery?.IsEnabled == true;
+}
+
 internal static partial class SmokeTest
 {
     private static async Task ExercisePageInput(BrowserWindow window, string origin, CancellationToken token)
@@ -161,6 +169,13 @@ internal static partial class SmokeTest
                 "A plain mouse notch starts the spring.");
             await Expect("steps.length > 2 && steps.reduce((sum, step) => sum + step, 0) === 40 && scrollY === 0",
                 "A page may cancel every pixel wheel event and keep its scroll position.");
+            await page.Execute("steps.length = 0");
+            Check(page.StartWheelGlide(-120, 1, new Point(70, 110), ModifierKeys.None, false, false),
+                "A second notch starts after the first has settled.");
+            page.InterruptWheelFramesForTest();
+            await Expect("steps.length > 2 && steps.reduce((sum, step) => sum + step, 0) === 40 && scrollY === 0",
+                "Even without compositor ticks the page receives every cancellable pixel.");
+            Check(!page.WheelRecoveryActiveForTest, "No wheel timer runs after the gesture settles.");
 
             using var historyTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             historyTimeout.CancelAfter(TimeSpan.FromSeconds(15));

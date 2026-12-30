@@ -168,7 +168,7 @@ internal sealed class WebTyping
 
     private Task UpdateDocuments(bool allow) =>
         Task.WhenAll(frames.ToArray().Select(frame => Execute(frame.ExecuteScriptAsync, allow))
-            .Append(Execute(core.ExecuteScriptAsync, allow)));
+            .Append(PageScripts.EvaluatePassive(core, allow ? restore : suppress)));
 
     private void FrameCreated(object? sender, CoreWebView2FrameCreatedEventArgs args)
     {

@@ -10,14 +10,14 @@ internal static partial class SmokeTest
     {
         if (!app.IsTest || Environment.GetEnvironmentVariable("SEARCH_CHECK_UPDATE_PAYLOAD") is not { Length: > 0 } file ||
             Environment.GetEnvironmentVariable("SEARCH_CHECK_UPDATE_BUILD") is not { } build ||
-            GitHubUpdates.Parse(build) is not { Beta: > 0 } next)
+            GitHubUpdates.Parse(build) is not { Beta: 0 } next)
             throw new InvalidOperationException("Set SEARCH_CHECK_UPDATE_PAYLOAD and SEARCH_CHECK_UPDATE_BUILD for a disposable update test.");
         var root = Path.Combine(app.DataPath, "update-" + Guid.NewGuid().ToString("N"));
         var store = Directory.CreateDirectory(Path.Combine(root, ".search-updates")).FullName;
         var current = Path.Combine(store, "current");
         var bytes = await File.ReadAllBytesAsync(file);
-        var candidate = new GitHubUpdates.Release("v" + build, next.Version, next.Beta, bytes.Length, "");
-        var original = next.Version.ToString();
+        var candidate = new GitHubUpdates.Release(next.Version, bytes.Length, "");
+        var original = next.Version + "-beta10";
         File.WriteAllLines(current, [original, "existing"]);
         var before = File.ReadAllBytes(current);
         // Simulate an interrupted switch after extraction. Windows permits
@@ -49,7 +49,7 @@ internal static partial class SmokeTest
             "A real early process failure restores the original launch choice and blocks automatic retries of that build.");
         // Model an earlier installed version with the same file set. The launcher
         // only inspects the pointer and fingerprint here, never executes this copy.
-        var priorBuild = "1.0.0-beta1";
+        var priorBuild = "1.0.1";
         var priorPath = Path.Combine(store, priorBuild);
         var priorFiles = Path.Combine(store, build);
         DesktopUpdate.Install(root, candidate, bytes, default);
@@ -80,8 +80,8 @@ internal static partial class SmokeTest
 
         var staged = 0;
         var restarts = 0;
-        var github = new WindowsUpdater(() => prefs, new WindowsUpdateProvider("Windows betas from GitHub.", true,
-            _ => Task.FromResult(new WindowsUpdateCheck(UpdateStage.Available, "New beta", "1.0.30 beta10",
+        var github = new WindowsUpdater(() => prefs, new WindowsUpdateProvider("Windows releases from GitHub.", true,
+            _ => Task.FromResult(new WindowsUpdateCheck(UpdateStage.Available, "New release", "1.0.31",
                 (_, _, _) => { staged++; return Task.FromResult(WindowsUpdateInstall.Completed); })), GitHub: true),
             restartDesktop: () => { restarts++; return Task.CompletedTask; });
         await github.CheckAsync(manual: false);
@@ -94,7 +94,7 @@ internal static partial class SmokeTest
         var outcome = WindowsUpdateInstall.Failed;
         var automatic = new WindowsUpdater(() => new Preferences { InstallsUpdates = true },
             new WindowsUpdateProvider("GitHub", true, _ => Task.FromResult(new WindowsUpdateCheck(UpdateStage.Available,
-                "Beta", "1.0.31 beta4", (silent, _, _) => Task.FromResult(silent ? outcome : WindowsUpdateInstall.Failed))), GitHub: true),
+                "Release", "1.0.31", (silent, _, _) => Task.FromResult(silent ? outcome : WindowsUpdateInstall.Failed))), GitHub: true),
             restartDesktop: () => { restarts++; return Task.CompletedTask; });
         await automatic.CheckAsync(manual: false);
         Check(restarts == 1 && automatic.State.CanInstall, "A failed install leaves Search running and allows a retry.");
@@ -104,7 +104,7 @@ internal static partial class SmokeTest
         Check(restarts == 2 && automatic.State.Stage == UpdateStage.Ready, "An automatic install also requests exactly one restart.");
         var retry = new WindowsUpdater(() => new Preferences { InstallsUpdates = true },
             new WindowsUpdateProvider("GitHub", true, _ => Task.FromResult(new WindowsUpdateCheck(UpdateStage.Available,
-                "Startup failed", "1.0.31 beta4", (_, _, _) => { staged++; return Task.FromResult(WindowsUpdateInstall.Completed); },
+                "Startup failed", "1.0.31", (_, _, _) => { staged++; return Task.FromResult(WindowsUpdateInstall.Completed); },
                 ManualRetry: true)), GitHub: true));
         await retry.CheckAsync(manual: false);
         await retry.CheckAsync();

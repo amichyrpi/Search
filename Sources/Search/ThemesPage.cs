@@ -25,6 +25,21 @@ internal sealed partial class WpfSettings
         var terms = Fuzzy.Words(search.Text);
         var fullPage = terms.Length == 0;
         bool Found(string title) => Fuzzy.Rank(terms, "Themes Home background " + title) >= 0;
+        var showPreview = Found("Solid colour color gradient image wallpaper photo new tab off") ||
+            Index.ByName["home.theme"].Matches(terms);
+        // A preview match guarantees a nonempty group. Its image, swatches
+        // and sliders need only be built if the user scrolls this far.
+        if (deferRows && showPreview)
+        {
+            rows.Add(new SettingsPart(Create: () => BuildThemePage(Found, fullPage, showPreview)));
+            return;
+        }
+        var page = BuildThemePage(Found, fullPage, showPreview);
+        if (page.Children.Count > 0) rows.Add(page);
+    }
+
+    private StackPanel BuildThemePage(Func<string, bool> Found, bool fullPage, bool showPreview)
+    {
         var active = Prefs.HomeTheme ?? browser.CurrentTheme;
         var family = browsingHomeImages ? HomeTheme.Image : active;
         var picture = browser.HomePicture();
@@ -42,8 +57,7 @@ internal sealed partial class WpfSettings
         FrameworkElement? mock = null;
         AutomationProperties.SetAutomationId(page, "ThemesPage");
         themePage = page;
-        if (Found("Solid colour color gradient image wallpaper photo new tab off") ||
-            Index.ByName["home.theme"].Matches(terms))
+        if (showPreview)
         {
             mock = ThemeMock(tuning);
             page.Children.Add(mock);
@@ -199,7 +213,7 @@ internal sealed partial class WpfSettings
             AddThemeItem(page, line, 18);
         }
 
-        if (page.Children.Count > 0) rows.Add(page);
+        return page;
 
         void Choose(HomeTheme next)
         {

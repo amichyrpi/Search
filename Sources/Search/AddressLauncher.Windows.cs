@@ -553,7 +553,7 @@ internal sealed partial class BrowserWindow
         return popup;
     }
 
-    private void ShowFloatingAddress(StackPanel stack, TextBox input, DockPanel editor, Border suggestions)
+    private void ShowFloatingAddress(StackPanel stack, TextBox input, DockPanel editor, StackPanel options)
     {
         var field = AddressMotion.Card(editor, 0);
         Design.Use(field, Border.BorderBrushProperty, "FieldEdge");
@@ -562,8 +562,6 @@ internal sealed partial class BrowserWindow
         addressSurface = field;
         AutomationProperties.SetAutomationId(field, "FloatingAddressField");
         PanelGround(field);
-        PanelGround(suggestions);
-        suggestions.Margin = new Thickness(0, Omnibox.SuggestionGap, 0, 0);
         var layers = new Grid();
         if (!switchMode && !SystemParameters.HighContrast && CurrentTheme == HomeTheme.Off)
             layers.Children.Add(AddressMotion.FieldGlow(Prefs));
@@ -571,7 +569,25 @@ internal sealed partial class BrowserWindow
         AddressMotion.HoverField(field, shadow: shadow);
         layers.Children.Add(field);
         stack.Children.Add(layers);
-        stack.Children.Add(AddressMotion.WithShadow(suggestions, 20, .07, 6));
+        // A blank home tab has no offers. Build the popup and its visibility
+        // bindings on first edit, not on every visit through Ctrl+Tab.
+        if (!switchMode && !launching && input.Text.Length == 0)
+            input.TextChanged += FirstEdit;
+        else AttachSuggestions();
+
+        void FirstEdit(object sender, TextChangedEventArgs args)
+        {
+            input.TextChanged -= FirstEdit;
+            if (address == input) AttachSuggestions();
+        }
+
+        void AttachSuggestions()
+        {
+            var suggestions = MakeAddressSuggestions(options, inline: false);
+            PanelGround(suggestions);
+            suggestions.Margin = new Thickness(0, Omnibox.SuggestionGap, 0, 0);
+            stack.Children.Insert(1, AddressMotion.WithShadow(suggestions, 20, .07, 6));
+        }
         stack.HorizontalAlignment = HorizontalAlignment.Center;
         stack.VerticalAlignment = VerticalAlignment.Top;
         // A transparent fill still intercepts input over the page and browser chrome.
@@ -916,11 +932,7 @@ internal static class AddressMotion
     internal static Border? AddShadow(Grid layers, FrameworkElement field, double blur, double opacity, double depth)
     {
         if (SystemParameters.HighContrast) return null;
-        var shadow = new Border
-        {
-            Background = Brushes.Black, Effect = new BlurEffect { Radius = blur }, Opacity = opacity,
-            RenderTransform = new TranslateTransform(0, depth)
-        };
+        var shadow = FieldShadow(blur, opacity, depth);
         var radius = field is Button ? nameof(FrameworkElement.Tag) : nameof(Border.CornerRadius);
         shadow.SetBinding(Border.CornerRadiusProperty, new Binding(radius) { Source = field });
         var placement = new Grid { IsHitTestVisible = false, Children = { shadow } };
@@ -936,6 +948,12 @@ internal static class AddressMotion
         layers.Children.Add(placement);
         return shadow;
     }
+
+    internal static Border FieldShadow(double blur, double opacity, double depth) => new()
+    {
+        Background = Brushes.Black, Effect = new BlurEffect { Radius = blur }, Opacity = opacity,
+        RenderTransform = new TranslateTransform(0, depth)
+    };
 
     internal static Grid WithShadow(Border card, double blur, double opacity, double depth)
     {

@@ -84,7 +84,7 @@ internal sealed partial class TabPage
           if (window !== window.top || !/^https?:$/.test(location.protocol) || window.__searchScrolledVideo ||
               typeof __searchScrolledPast !== 'function') return;
           const send = __searchScrolledPast, abort = new AbortController();
-          let video, seen, out, told, timer, pageY;
+          let video, seen, out, told, timer, pageY, scrollLayout;
           let scrolled = -Infinity, input = -Infinity;
           const observer = new IntersectionObserver(entries => {
             const last = entries.at(-1);
@@ -93,10 +93,20 @@ internal sealed partial class TabPage
             if (!out) seen = true;
             settle();
           }, {threshold:.55});
+          // A sustained scroll can produce hundreds of callbacks. Keep one
+          // timer and extend its deadline instead of replacing it each frame.
+          let deadline;
           function settle() {
-            clearTimeout(timer);
-            if ((out && seen) === told) return;
-            timer = setTimeout(() => {
+            if ((out && seen) === told) {
+              if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+              return;
+            }
+            deadline = performance.now() + 250;
+            if (timer !== undefined) return;
+            timer = setTimeout(function check() {
+              const remaining = deadline - performance.now();
+              if (remaining > 0) { timer = setTimeout(check, remaining); return; }
+              timer = undefined;
               const past = out && seen;
               if (!video || past === told || document.hidden) return;
               if (past && (performance.now() - scrolled > 800 || video.paused || video.ended ||
@@ -111,6 +121,7 @@ internal sealed partial class TabPage
             const candidate = window.__searchFloat.candidate(true);
             if (!candidate || candidate === video) return;
             clearTimeout(timer);
+            timer = undefined;
             observer.disconnect();
             if (!video) watchScroll();
             video = candidate;
@@ -124,10 +135,11 @@ internal sealed partial class TabPage
               if (event.isTrusted && !event.defaultPrevented) input = performance.now();
             };
             const passive = {passive:true, signal:abort.signal};
+            // The scroll listener below confirms actual downward movement.
+            // Reading the document height here forces layout on busy feeds.
             addEventListener('wheel', event => {
               if (event.deltaY > Math.abs(event.deltaX) && !event.ctrlKey && !event.shiftKey &&
-                  !event.defaultPrevented && event.isTrusted && video.isConnected && !video.paused &&
-                  scrollY + innerHeight < document.scrollingElement?.scrollHeight - 1) record(event);
+                  video.isConnected && !video.paused) record(event);
             }, passive);
             addEventListener('touchmove', record, passive);
             addEventListener('keydown', event => {
@@ -135,10 +147,16 @@ internal sealed partial class TabPage
                   !event.composedPath().some(el => el.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName ?? '')))
                 record(event);
             }, {signal:abort.signal});
-            addEventListener('scroll', () => {
+            // A feed can invalidate layout inside its scroll handlers. Sample
+            // the offset after layout, once per frame, even on a fixed-size root.
+            scrollLayout = new ResizeObserver(() => {
+              scrollLayout.disconnect();
               const y = scrollY;
               if (y > pageY && performance.now() - input < 800) { scrolled = performance.now(); settle(); }
               pageY = y;
+            });
+            addEventListener('scroll', () => {
+              if (document.documentElement) scrollLayout.observe(document.documentElement);
             }, passive);
           }
           for (const event of ['playing','volumechange'])
@@ -153,6 +171,7 @@ internal sealed partial class TabPage
               clearTimeout(timer);
               abort.abort();
               observer.disconnect();
+              scrollLayout?.disconnect();
               delete window.__searchScrolledVideo;
             }
           };

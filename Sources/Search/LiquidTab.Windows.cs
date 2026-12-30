@@ -136,13 +136,17 @@ internal sealed partial class BrowserWindow
         direction.Normalize();
         foreach (var row in shortcutRows.Values.OfType<Button>().Distinct())
         {
-            if (!row.IsVisible || !run.IsAncestorOf(row) ||
-                row.Template.FindName("Label", row) is not ContentPresenter label || !label.RenderTransform.Value.IsIdentity) continue;
+            if (!row.IsVisible || !run.IsAncestorOf(row)) continue;
             var center = row.TranslatePoint(new Point(row.ActualWidth / 2, row.ActualHeight / 2), run);
             var along = Vector.Multiply(center - start, direction);
             var radius = (horizontal ? row.ActualWidth : row.ActualHeight) / 2;
             if (along < -radius || along > distance + radius || radius <= 0 ||
                 Math.Abs(Vector.CrossProduct(center - start, direction)) > (horizontal ? row.ActualHeight : row.ActualWidth) / 2) continue;
+            if (row.Template.FindName("Label", row) is not ContentPresenter label || !label.RenderTransform.Value.IsIdentity) continue;
+            // A sidebar selection belongs to a row that can be replaced
+            // mid-glide. Its neighbours must still finish and release their
+            // shaders when that row unloads. The strip has a persistent lens.
+            FrameworkElement clockOwner = surface == stripSelection ? surface : label;
             if (label.Effect is RefractingLabel) label.ClearValue(EffectProperty);
             var extent = horizontal ? label.ActualWidth : label.ActualHeight;
             if (label.Effect == null && extent > 2 && RenderCapability.IsPixelShaderVersionSupported(2, 0))
@@ -155,14 +159,14 @@ internal sealed partial class BrowserWindow
                 {
                     if (label.Effect == effect) label.ClearValue(EffectProperty);
                 };
-                PlayLens(surface, effect, RefractingLabel.LensProperty, travel);
+                PlayLens(clockOwner, effect, RefractingLabel.LensProperty, travel);
                 continue;
             }
             if (along <= 1 || along >= distance - 1) continue;
             var bend = new TranslateTransform();
             label.RenderTransform = bend;
             var axis = horizontal ? TranslateTransform.XProperty : TranslateTransform.YProperty;
-            PlayLens(surface, bend, axis, new DoubleAnimation(0, (horizontal ? direction.X : direction.Y) * 3, TimeSpan.FromSeconds(.5))
+            PlayLens(clockOwner, bend, axis, new DoubleAnimation(0, (horizontal ? direction.X : direction.Y) * 3, TimeSpan.FromSeconds(.5))
             {
                 EasingFunction = new LensPulse(distance, along, radius), FillBehavior = FillBehavior.Stop
             });

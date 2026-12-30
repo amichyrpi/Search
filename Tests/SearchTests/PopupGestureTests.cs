@@ -5,6 +5,20 @@ namespace Search.Tests;
 
 public sealed class PopupGestureTests
 {
+    [Fact]
+    public void LinkActionsRequireOneRecentPressOnTheSameTarget()
+    {
+        var gesture = new PopupGesture();
+        var link = new Uri("https://example.test/one#two");
+        gesture.Record("https://example.test", "input", 1, mainFrame: true, link: link);
+        Assert.False(gesture.TakeLink(new Uri("https://example.test/one#three"), 1.1));
+        Assert.True(gesture.TakeLink(link, 1.2));
+        Assert.False(gesture.TakeLink(link, 1.3));
+        Assert.False(gesture.Take("https://example.test", 1.4));
+        gesture.Record("https://example.test", "input", 2, mainFrame: true, link: link);
+        Assert.False(gesture.TakeLink(link, 8));
+    }
+
     [Theory]
     [InlineData("input", "input", false, false)]
     [InlineData("input+cmd", "input", true, false)]

@@ -80,6 +80,18 @@ internal sealed partial class BrowserWindow
         args.Handled = true;
     }
 
+    // Keep at most one plain, empty Home between visits to a web page.
+    // A chrome rebuild or bookmark change invalidates its captured UI state.
+    private (Grid View, Guid Tab)? spareHome;
+
+    private bool CanKeepHome(Grid view) =>
+        !PrivateWindow && !Prefs.FieldOnWindow && CurrentTheme == HomeTheme.Off &&
+        !view.IsKeyboardFocusWithin && !view.IsMouseCaptureWithin &&
+        view.Tag is Button { Visibility: Visibility.Visible } &&
+        view.Children.OfType<SitesPanel>().FirstOrDefault() is
+            { Editing: false, Tab: { Private: false, Url: Address.Blank, Draft.Length: 0 } } sites &&
+        (sites.Children.Count == 0 || sites.Children.Count == 1 && sites.Children[0] is Button);
+
     // Only on a same-column selection or insertion. Settings, themes, profile
     // changes and splits still build a new surface. Keep the existing layout
     // and tile controls when moving between two empty, ordinary drafts.
@@ -123,17 +135,24 @@ internal sealed partial class BrowserWindow
         home.Tag = resting;
         var hidden = tab == Active && FloatingAddressVisible;
         if (hidden) resting.Visibility = Visibility.Hidden;
-        if (wall == null && !SystemParameters.HighContrast)
+        // Position all three layers together. The resting field never moves
+        // independently of its shadow and glow, even with window centering.
+        var layers = new Grid
         {
-            var glow = AddressMotion.FieldGlow(Prefs);
-            glow.HorizontalAlignment = resting.HorizontalAlignment;
-            glow.VerticalAlignment = resting.VerticalAlignment;
-            foreach (var property in new[] { WidthProperty, HeightProperty, MarginProperty, VisibilityProperty })
-                glow.SetBinding(property, new Binding(property.Name) { Source = resting });
-            home.Children.Add(glow);
+            HorizontalAlignment = resting.HorizontalAlignment, VerticalAlignment = resting.VerticalAlignment,
+            IsHitTestVisible = false
+        };
+        layers.SetBinding(VisibilityProperty, new Binding(nameof(Visibility)) { Source = resting });
+        if (!SystemParameters.HighContrast)
+        {
+            if (wall == null) layers.Children.Add(AddressMotion.FieldGlow(Prefs));
+            var shadow = AddressMotion.FieldShadow(24, .06 * (1 - (tuning?.FieldClarity ?? 0)), 8);
+            shadow.CornerRadius = (CornerRadius)resting.Tag;
+            shadow.IsHitTestVisible = false;
+            layers.Children.Add(shadow);
+            AddressMotion.HoverField(resting, shadow: shadow);
         }
-        var shadow = AddressMotion.AddShadow(home, resting, 24, .06 * (1 - (tuning?.FieldClarity ?? 0)), 8);
-        AddressMotion.HoverField(resting, shadow: shadow);
+        home.Children.Add(layers);
         home.Children.Add(resting);
 
         sites = new SitesPanel(tab, null, resting)
@@ -149,9 +168,9 @@ internal sealed partial class BrowserWindow
         home.SizeChanged += (_, _) =>
         {
             var field = HomeBackground.Field(home.ActualWidth, home.ActualHeight, tuning, high);
-            resting.Width = sites.Width = field.Width;
-            resting.Height = field.Height;
-            resting.Margin = new Thickness(0, field.Top, 0, 0);
+            layers.Width = resting.Width = sites.Width = field.Width;
+            layers.Height = resting.Height = field.Height;
+            layers.Margin = resting.Margin = new Thickness(0, field.Top, 0, 0);
             // WPF snaps the top and the height independently. Anchor the chips
             // to the same edge even when a themed field is 62.5 DIPs tall.
             var scale = VisualTreeHelper.GetDpi(home).DpiScaleY;
@@ -169,8 +188,8 @@ internal sealed partial class BrowserWindow
                 ? Omnibox.WindowCentreOffset(root.ActualWidth, home.TranslatePoint(new Point(), root).X,
                     home.ActualWidth, resting.Width)
                 : 0;
-            if (resting.Margin.Left == x) return;
-            resting.Margin = new Thickness(x, resting.Margin.Top, -x, 0);
+            if (layers.Margin.Left == x) return;
+            layers.Margin = resting.Margin = new Thickness(x, layers.Margin.Top, -x, 0);
             sites.Margin = new Thickness(x, sites.Margin.Top, -x, 0);
         };
         return home;
@@ -243,6 +262,7 @@ internal sealed partial class BrowserWindow
 
     internal void UpdateHomeSites()
     {
+        spareHome = null;
         foreach (var sites in RestingSites().Append(FieldSites))
         {
             if (sites == null || sites.Editing) continue;

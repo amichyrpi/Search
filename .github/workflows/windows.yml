@@ -9,9 +9,9 @@ on:
 permissions:
   contents: read
 
-# Serialize main builds so the next run sees the previous prerelease tag.
+# Only one main build may publish a given VERSION.
 concurrency:
-  group: windows-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'beta' || github.run_id }}
+  group: windows-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'release' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -71,14 +71,11 @@ jobs:
       - name: Build Windows installers, portable apps and symbols
         id: package
         run: |
-          $beta = 0
-          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/main') {
-            $version = (Get-Content VERSION -Raw).Trim()
-            $beta = ./Installer/next-beta.ps1 -Version $version
-            "tag=v$version-beta$beta" >> $env:GITHUB_OUTPUT
-            "title=Search $version beta$beta" >> $env:GITHUB_OUTPUT
-          }
-          ./build-windows.ps1 -Beta $beta
+          ./build-windows.ps1
+          $version = (Get-Content VERSION -Raw).Trim()
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+          "title=Search $version" >> $env:GITHUB_OUTPUT
       - name: Check both architectures and test installation
         run: |
           python Tests/check-installer.py
@@ -88,9 +85,7 @@ jobs:
         env:
           TAG: ${{ steps.package.outputs.tag }}
         run: |
-          $tag = $env:TAG
-          if (!$tag) { $tag = "v$((Get-Content VERSION -Raw).Trim())-beta1" }
-          node Installer/release-notes.cjs $tag build/windows/notes.md
+          node Installer/release-notes.cjs $env:TAG build/windows/notes.md
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-Content build/windows/notes.md >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
@@ -101,14 +96,14 @@ jobs:
           path: |
             build/windows/SearchInstall-x64.exe
             build/windows/SearchInstall-arm64.exe
-            build/windows/Search-*-win-*.zip
+            build/windows/Search-${{ steps.package.outputs.version }}-win-*.zip
             build/windows/Search-win-x64.update
             build/windows/Search-win-arm64.update
             build/windows/notes.md
           if-no-files-found: error
           retention-days: 3
 
-  prerelease:
+  release:
     needs: [parity, test, packages]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.packages.outputs.tag
     runs-on: ubuntu-24.04
@@ -143,14 +138,23 @@ jobs:
               if (release) break
             }
             if (release) {
-              if (release.target_commitish !== context.sha || !release.prerelease) {
+              if (!release.draft && !release.prerelease) return core.info(name + ' is already published. Bump VERSION for the next release.')
+              if (release.target_commitish !== context.sha || release.prerelease || !release.draft ||
+                  release.assets.some(asset => !files.includes(asset.name))) {
                 throw Error('Refusing to overwrite an unrelated release')
               }
-              if (!release.draft) return core.info(name + ' is already published')
-            } else {
+            }
+            // Never attach a build to an existing tag for a different commit.
+            try {
+              const { data: ref } = await github.rest.git.getRef({...repo, ref: 'tags/' + tag})
+              if (ref.object.type !== 'commit' || ref.object.sha !== context.sha) throw Error('Release tag already in use')
+            } catch (error) {
+              if (error.status !== 404) throw error
+            }
+            if (!release) {
               release = (await api.createRelease({
                 ...repo, tag_name: tag, name, target_commitish: context.sha,
-                prerelease: true, draft: true, body
+                prerelease: false, draft: true, body
               })).data
             }
             for (const file of files) {
@@ -162,4 +166,4 @@ jobs:
                 headers: {'content-type': file.endsWith('.zip') ? 'application/zip' : 'application/octet-stream', 'content-length': data.length}
               })
             }
-            await api.updateRelease({...repo, release_id: release.id, name, body, draft: false, prerelease: true})
+            await api.updateRelease({...repo, release_id: release.id, name, body, draft: false, prerelease: false, make_latest: 'true'})

@@ -49,6 +49,7 @@ internal static partial class SmokeTest
             for (DirectoryInfo? directory = folder; directory != null; directory = directory.Parent)
                 Check(!directory.Attributes.HasFlag(FileAttributes.ReparsePoint), "History quit requires a nonredirected profile.");
 
+            await CheckStartupLibrary(Path.Combine(folder.FullName, "startup-fixture"));
             const string address = "https://history-quit.example/";
             const string title = "Last page";
             app.Prefs.Welcomed = true;
@@ -140,8 +141,11 @@ internal static partial class SmokeTest
         {
             app.Prefs.Welcomed = true;
             await ExerciseConsumerPrivacy(app, CancellationToken.None);
+            using var providerTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            await SearchRequestsFixture.Run(app.OpenWindow(new WindowSession(), show: false),
+                Path.Combine(app.DataPath, "search-request-fixture"), providerTimeout.Token);
             File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                $"PASS consumer privacy in WebView2 {app.Runtime.BrowserVersionString}.");
+                $"PASS consumer privacy and isolated provider requests in WebView2 {app.Runtime.BrowserVersionString}.");
             app.Shutdown();
             return;
         }
@@ -258,7 +262,9 @@ internal static partial class SmokeTest
             try
             {
                 app.Prefs.Welcomed = true;
+                await ExerciseUserScripts(app, baseUrl, timeout.Token);
                 await ExerciseWebsitePopups(app, baseUrl, timeout.Token);
+                await ExercisePopupGestures(app, baseUrl, timeout.Token);
                 var graphics = app.OpenWindow(new WindowSession());
                 var page = graphics.GetPage(graphics.OpenTab(baseUrl + "/graphics"));
                 await WaitFor(page, "/graphics", timeout.Token);
@@ -271,7 +277,7 @@ internal static partial class SmokeTest
                     """).WaitAsync(timeout.Token);
                 var gpu = app.Runtime.GetProcessInfos().Any(info => info.Kind == CoreWebView2ProcessKind.Gpu);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"),
-                    $"PASS blocked and explicitly allowed pop-ups. WebView2 GPU process: {gpu}. WebGL renderer: {renderer}.");
+                    $"PASS user script isolation, popup policy and click handling. WebView2 GPU process: {gpu}. WebGL renderer: {renderer}.");
                 graphics.CloseRequested();
             }
             finally { timeout.Cancel(); app.Shutdown(); }
@@ -503,6 +509,18 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SESSION_COOKIES") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseTracking(app, app.OpenWindow(), baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS profile isolation and session cookie saves.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_NAVIGATION_SCROLL") == "1")
         {
             try
@@ -516,6 +534,7 @@ internal static partial class SmokeTest
                 await ExercisePlainNavigation(page, baseUrl, timeout.Token);
                 await ExerciseScrollbars(app, baseUrl, timeout.Token);
                 await ExercisePageInput(probe, baseUrl, timeout.Token);
+                await ExerciseChromeScrollbars(app, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS loopback navigation, scrollbars and mouse input.");
             }
             finally { timeout.Cancel(); }
@@ -1721,7 +1740,7 @@ internal static partial class SmokeTest
                     return;
                 }
                 if (addressHistoryAndCard && route == "/typed-failure") return;
-                if (addressHistoryAndCard && route is "/" or "/typed-redirect")
+                if (route == "/side-panel-redirect" || addressHistoryAndCard && route is "/" or "/typed-redirect")
                 {
                     var port = ((IPEndPoint)client.Client.LocalEndPoint!).Port;
                     var redirect = $"HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/typed-final\r\n" +

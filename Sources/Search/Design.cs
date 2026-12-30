@@ -269,20 +269,20 @@ internal static class Design
         {
             var part = new FrameworkElementFactory(capsule ? typeof(CapsuleBorder) : lens ? typeof(LensBorder) : typeof(Border), name);
             if (!capsule)
-                part.SetBinding(Border.CornerRadiusProperty, new Binding(nameof(FrameworkElement.Tag)) { RelativeSource = RelativeSource.TemplatedParent });
+                part.SetValue(Border.CornerRadiusProperty, new TemplateBindingExtension(FrameworkElement.TagProperty));
             return part;
         }
 
         var border = Shape("Surface", lens: sidebar && hoverKey == null);
-        border.SetBinding(Border.BackgroundProperty, new Binding(nameof(Control.Background)) { RelativeSource = RelativeSource.TemplatedParent });
+        border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
         // Draw the edge over the fill. A transparent WPF border otherwise takes
         // a point from every side, opening six-point seams between four-point tiles.
         var edge = sidebar ? Shape("Edge") : border;
         edge.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-        edge.SetBinding(Border.BorderBrushProperty, new Binding(nameof(Control.BorderBrush)) { RelativeSource = RelativeSource.TemplatedParent });
+        edge.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter), "Label");
-        presenter.SetBinding(FrameworkElement.MarginProperty, new Binding(nameof(Control.Padding)) { RelativeSource = RelativeSource.TemplatedParent });
-        presenter.SetBinding(FrameworkElement.HorizontalAlignmentProperty, new Binding(nameof(Control.HorizontalContentAlignment)) { RelativeSource = RelativeSource.TemplatedParent });
+        presenter.SetValue(FrameworkElement.MarginProperty, new TemplateBindingExtension(Control.PaddingProperty));
+        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
         presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         var root = sidebar ? new FrameworkElementFactory(typeof(Grid)) : border;
         var layers = sidebar ? root : new FrameworkElementFactory(typeof(Grid));
@@ -297,12 +297,15 @@ internal static class Design
         else border.AppendChild(layers);
 
         var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
-        var wash = Shape("HoverFill");
-        wash.SetValue(UIElement.IsHitTestVisibleProperty, false);
-        wash.SetValue(UIElement.OpacityProperty, 0d);
-        if (close) wash.SetValue(Border.BackgroundProperty, Brushes.IndianRed);
-        else wash.SetResourceReference(Border.BackgroundProperty, hoverKey ?? "Ground");
-        layers.AppendChild(wash);
+        if (hoverWash || pressWash)
+        {
+            var wash = Shape("HoverFill");
+            wash.SetValue(UIElement.IsHitTestVisibleProperty, false);
+            wash.SetValue(UIElement.OpacityProperty, 0d);
+            if (close) wash.SetValue(Border.BackgroundProperty, Brushes.IndianRed);
+            else wash.SetResourceReference(Border.BackgroundProperty, hoverKey ?? "Ground");
+            layers.AppendChild(wash);
+        }
         if (sidebar) layers.AppendChild(edge);
         layers.AppendChild(presenter);
 
@@ -382,12 +385,17 @@ internal static class Design
     // Keep an interrupted slide continuous even during rapid keyboard repeats.
     // The base value is always the destination, even if an animation is interrupted.
     internal static void Slide(TranslateTransform offset, DependencyProperty axis, double destination,
-        bool glide = false, bool animate = true)
+        bool glide = false, bool animate = true, int? maxDurationMs = null)
     {
         var from = (double)offset.GetValue(axis);
         offset.BeginAnimation(axis, null);
         offset.SetValue(axis, destination);
-        if (animate) offset.BeginAnimation(axis, Settle(from, destination, glide));
+        if (animate && Settle(from, destination, glide) is { } motion)
+        {
+            if (maxDurationMs is int limit && motion.Duration.TimeSpan.TotalMilliseconds > limit)
+                motion.Duration = TimeSpan.FromMilliseconds(limit);
+            offset.BeginAnimation(axis, motion);
+        }
     }
 
     internal static bool MotionAllowed => SystemParameters.ClientAreaAnimation &&
@@ -477,14 +485,10 @@ internal static class Design
             label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             label.MinWidth = Math.Ceiling(label.DesiredSize.Width) + 2;
             label.FontWeight = value == selected ? FontWeights.Medium : FontWeights.Regular;
-            var surface = new FrameworkElementFactory(typeof(Border));
-            surface.SetValue(Border.PaddingProperty, new Thickness(10, 5, 10, 5));
-            surface.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-            surface.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
             var button = new RadioButton
             {
                 Content = label, IsChecked = value == selected,
-                Template = new ControlTemplate(typeof(RadioButton)) { VisualTree = surface }
+                Template = SegmentTemplate.Value
             };
             AutomationProperties.SetName(button, title);
             return button;
@@ -539,7 +543,7 @@ internal static class Design
         var check = new ActionCheckBox
         {
             Content = line, IsChecked = on, VerticalAlignment = VerticalAlignment.Center,
-            Template = new ControlTemplate(typeof(CheckBox)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) }
+            Template = CheckTemplate.Value
         };
         AutomationProperties.SetName(check, title);
         check.Checked += (_, _) => Paint();
@@ -560,7 +564,7 @@ internal static class Design
 
     // WPF's Toggle provider changes IsChecked without raising Click. Route automation
     // through the same command path as Space and pointer input so the setting is saved.
-    private sealed class ActionCheckBox : CheckBox
+    private class ActionCheckBox : CheckBox
     {
         protected override AutomationPeer OnCreateAutomationPeer() => new SwitchPeer(this);
 
@@ -602,7 +606,54 @@ internal static class Design
         };
     }
 
-    internal static CheckBox Toggle(string label, bool isChecked)
+    private sealed class SwitchCheckBox : ActionCheckBox
+    {
+        private TranslateTransform? offset;
+
+        public override void OnApplyTemplate()
+        {
+            base.OnApplyTemplate();
+            // The visual tree can be rebuilt while the control stays loaded.
+            // Set the initial position on the new thumb before its first draw.
+            offset = new TranslateTransform(IsChecked == true ? 12 : 0, 0);
+            if (GetTemplateChild("Knob") is Border thumb) thumb.RenderTransform = offset;
+        }
+
+        protected override void OnChecked(RoutedEventArgs e)
+        {
+            Move(12);
+            base.OnChecked(e);
+        }
+
+        protected override void OnUnchecked(RoutedEventArgs e)
+        {
+            Move(0);
+            base.OnUnchecked(e);
+        }
+
+        private void Move(double x)
+        {
+            if (offset != null) Slide(offset, TranslateTransform.XProperty, x, animate: IsLoaded);
+        }
+    }
+
+    private static readonly Lazy<ControlTemplate> SegmentTemplate = new(() =>
+    {
+        var surface = new FrameworkElementFactory(typeof(Border));
+        surface.SetValue(Border.PaddingProperty, new Thickness(10, 5, 10, 5));
+        surface.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        surface.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+        return new ControlTemplate(typeof(RadioButton)) { VisualTree = surface };
+    });
+
+    private static readonly Lazy<ControlTemplate> CheckTemplate = new(() =>
+        new ControlTemplate(typeof(CheckBox)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) });
+
+    // Share only the template. Each SwitchCheckBox owns its thumb transform.
+    private static readonly Lazy<ControlTemplate> SwitchTemplate = new(() => MakeSwitchTemplate(true));
+    private static readonly Lazy<ControlTemplate> ContrastSwitchTemplate = new(() => MakeSwitchTemplate(false));
+
+    private static ControlTemplate MakeSwitchTemplate(bool shadow)
     {
         var track = new FrameworkElementFactory(typeof(Border), "Track");
         track.SetValue(FrameworkElement.WidthProperty, 30.0);
@@ -617,7 +668,7 @@ internal static class Design
         knob.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         knob.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
         knob.SetResourceReference(Border.BackgroundProperty, "Ground");
-        if (!SystemParameters.HighContrast)
+        if (shadow)
             knob.SetValue(UIElement.EffectProperty, new System.Windows.Media.Effects.DropShadowEffect
             {
                 Color = Colors.Black, Opacity = .18, Direction = 270, BlurRadius = 1.5, ShadowDepth = 1
@@ -630,17 +681,13 @@ internal static class Design
         var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
         disabled.Setters.Add(new Setter(UIElement.OpacityProperty, .45, "Track"));
         template.Triggers.Add(disabled);
-        var toggle = new ActionCheckBox { Template = template, IsChecked = isChecked, VerticalAlignment = VerticalAlignment.Center, ToolTip = label };
-        var transform = new TranslateTransform(isChecked ? 12 : 0, 0);
-        toggle.Loaded += (_, _) =>
-        {
-            if (template.FindName("Knob", toggle) is Border thumb) thumb.RenderTransform = transform;
-            Move(false);
-        };
-        toggle.Checked += (_, _) => Move(toggle.IsLoaded);
-        toggle.Unchecked += (_, _) => Move(toggle.IsLoaded);
-        void Move(bool animate) => Slide(transform, TranslateTransform.XProperty,
-            toggle.IsChecked == true ? 12 : 0, animate: animate);
+        return template;
+    }
+
+    internal static CheckBox Toggle(string label, bool isChecked)
+    {
+        var template = (SystemParameters.HighContrast ? ContrastSwitchTemplate : SwitchTemplate).Value;
+        var toggle = new SwitchCheckBox { Template = template, IsChecked = isChecked, VerticalAlignment = VerticalAlignment.Center, ToolTip = label };
         AutomationProperties.SetName(toggle, label);
         return toggle;
     }
