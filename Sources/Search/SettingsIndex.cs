@@ -459,10 +459,10 @@ internal sealed partial class WpfSettings
 
     // Find-only entries describe existing gestures and commands. The release
     // collects them in a separate card after the matching settings.
-    private void AddAlwaysOnNotes(string query, Dictionary<string, int> counts)
+    private void AddAlwaysOnNotes(string query, Dictionary<string, int> counts, bool pacedSearch)
     {
         var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var notes = new StackPanel();
+        var matches = new List<(string Key, string Title, string Icon, string Detail)>();
         var split = ShortcutValue(browser.Shortcuts.First(item => item.Id == "split"));
         foreach (var choice in BuiltIns)
             if (choice.Id != "note.switcher") AddChoiceNote(choice);
@@ -503,37 +503,53 @@ internal sealed partial class WpfSettings
             "Rest the pointer on a link to see its address at the bottom of the page", "links.show hover status bar");
         Note("Browsing", "note.flick", "Flick the floating video to a corner", "hand.raised.fingers.spread",
             "Two fingers send the floating video to the corner they point at", "float.flicks gesture trackpad touchpad");
-        if (notes.Children.Count == 0) return;
-        var heading = Caption("Always on, nothing to set", "checkmark.circle");
-        heading.Margin = new Thickness(2, 0, 0, 8);
-        var group = new StackPanel
+        if (matches.Count == 0) return;
+        var first = contentRows.Children.Count == 0;
+        if (pacedSearch && !first)
         {
-            Margin = new Thickness(0, contentRows.Children.Count == 0 ? 0 : 22, 0, 0),
-            Children = { heading, SettingsCard(notes) }
-        };
-        AutomationProperties.SetAutomationId(group, "AlwaysOnNotes");
-        contentRows.Children.Add(group);
+            contentRows.Children.Add(ReserveResult(46 + matches.Count * 54, BuildNotes));
+            QueueVisibleGroups();
+        }
+        else contentRows.Children.Add(BuildNotes());
 
         void Note(string category, string key, string title, string icon, string detail, string words)
         {
             var text = $"{category} {key} {title} {detail} {ReleaseWords(key)} {words}";
             if (!terms.All(term => term.Length == 1 ? Fuzzy.StartsWord(term, text) :
                 text.Contains(term, StringComparison.OrdinalIgnoreCase))) return;
-            if (notes.Children.Count != 0)
-            {
-                var divider = Design.Line();
-                divider.Margin = new Thickness(0);
-                notes.Children.Add(divider);
-            }
-            var badge = new CapsuleBorder
-            {
-                Padding = new Thickness(8, 3, 8, 3),
-                Child = Design.Text("Always on", "Muted", 11)
-            };
-            Design.Use(badge, Border.BackgroundProperty, "Wash");
-            AutomationProperties.SetAutomationId(badge, key);
-            notes.Children.Add(BuildRow(title, badge, false, false, null, (icon, detail), null));
+            matches.Add((key, title, icon, detail));
             counts[category] = counts.GetValueOrDefault(category) + 1;
+        }
+
+        FrameworkElement BuildNotes()
+        {
+            var notes = new StackPanel();
+            foreach (var (key, title, icon, detail) in matches)
+            {
+                if (notes.Children.Count != 0)
+                {
+                    var divider = Design.Line();
+                    divider.Margin = new Thickness(0);
+                    notes.Children.Add(divider);
+                }
+                var badge = new CapsuleBorder
+                {
+                    Padding = new Thickness(8, 3, 8, 3),
+                    Child = Design.Text("Always on", "Muted", 11)
+                };
+                Design.Use(badge, Border.BackgroundProperty, "Wash");
+                AutomationProperties.SetAutomationId(badge, key);
+                notes.Children.Add(BuildRow(title, badge, false, false, null, (icon, detail), null));
+            }
+            var heading = Caption("Always on, nothing to set", "checkmark.circle");
+            heading.Margin = new Thickness(2, 0, 0, 8);
+            var group = new StackPanel
+            {
+                Margin = new Thickness(0, first ? 0 : 22, 0, 0),
+                Children = { heading, SettingsCard(notes) }
+            };
+            AutomationProperties.SetAutomationId(group, "AlwaysOnNotes");
+            return group;
         }
     }
 

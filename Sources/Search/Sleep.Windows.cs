@@ -659,6 +659,7 @@ internal sealed partial class BrowserWindow
     // still at Normal, so revisit the warm set once switching settles.
     private const int WarmBackgroundPages = 3;
     private bool trimRecent;
+    private int trimDeferrals;
     private readonly DispatcherTimer settlePages = new(DispatcherPriority.ContextIdle)
         { Interval = TimeSpan.FromMilliseconds(650) };
 
@@ -667,6 +668,7 @@ internal sealed partial class BrowserWindow
         if (closed || !Prefs.SleepTabs) return;
         settlePages.Stop();
         trimRecent = false;
+        trimDeferrals = 0;
         settlePages.Start();
     }
 
@@ -674,6 +676,15 @@ internal sealed partial class BrowserWindow
     {
         settlePages.Stop();
         if (closed || app.IsExiting || !Prefs.SleepTabs) return;
+        // A shared renderer can be compositing the visible page while we
+        // trim a hidden one. Give the gesture time to finish, but keep the
+        // budget bounded even during a continuous scroll.
+        if (app.WheelActive && trimDeferrals < 2)
+        {
+            trimDeferrals++;
+            settlePages.Start();
+            return;
+        }
         var now = DateTimeOffset.UtcNow;
         if (!trimRecent)
         {

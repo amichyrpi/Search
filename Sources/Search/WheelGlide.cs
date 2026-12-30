@@ -5,7 +5,9 @@ public static class WheelGlide
 {
     public const double Line = 40;
     public const double Tau = 0.030;
-    public const double FirstStep = 1.0 / 80;
+    // Prime the spring with one 60 Hz frame. The first dispatch moves even
+    // a one-line notch by four pixels, without adding distance to the gesture.
+    public const double FirstStep = 1.0 / 60;
     private const double MinFrame = 1.0 / 240;
     private const double MaxFrame = 1.0 / 30;
 

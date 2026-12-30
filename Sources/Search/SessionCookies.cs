@@ -120,14 +120,24 @@ internal sealed class SessionCookieArchive(string dataPath)
         var name = profile.ProfileName;
         var version = versions.GetValueOrDefault(name);
         var candidates = await profile.CookieManager.GetCookiesAsync(null).WaitAsync(token);
-        var session = candidates.Where(cookie => cookie.IsSession).ToArray();
-        if (session.Length > MaxCookieCount) { Forget(name); return; }
-
         // The native cookie list omits partition identity. Re-query its scopes
         // through this WebView's page endpoint and never copy partitioned cookies.
-        var keys = session.Select(cookie => (cookie.Name, cookie.Value, cookie.Domain, cookie.Path)).ToHashSet();
-        var addresses = session.Select(cookie => RequestAddress(cookie.Domain, cookie.Path, cookie.IsSecure))
-            .OfType<Uri>().Select(address => address.AbsoluteUri).Distinct(StringComparer.Ordinal).ToArray();
+        // Read each COM property once and build one URI per distinct scope.
+        // Count before deduplication so repeated entries still obey the cap.
+        var keys = new HashSet<(string Name, string Value, string Domain, string Path)>();
+        var scopes = new HashSet<(string Domain, string Path, bool Secure)>();
+        var count = 0;
+        foreach (var cookie in candidates)
+        {
+            if (!cookie.IsSession) continue;
+            if (++count > MaxCookieCount) { Forget(name); return; }
+            var domain = cookie.Domain;
+            var path = cookie.Path;
+            keys.Add((cookie.Name, cookie.Value, domain, path));
+            scopes.Add((domain, path, cookie.IsSecure));
+        }
+        var addresses = scopes.Select(scope => RequestAddress(scope.Domain, scope.Path, scope.Secure))
+            .OfType<Uri>().Select(address => address.AbsoluteUri).Distinct(StringComparer.Ordinal);
         var found = new Dictionary<(string Domain, string Path, string Name), Cookie>();
         foreach (var urls in addresses.Chunk(128))
         {
@@ -376,7 +386,15 @@ internal sealed partial class App
                     KeepsSessionCookies && CookieArchive.Retries.Due(key) != null &&
                     windows.Any(window => !window.IsClosed && window.SessionCookiePages().Any(page => page.RuntimeProfile == key)));
                 if (sessionCookieActivity.Idle) sessionCookieTimer.Stop();
-                else await SaveSessionSignIns(all: false);
+                else
+                {
+                    // Coalesce periodic profile reads with a pause in scrolling.
+                    // Explicit saves on close and quit never wait for this delay.
+                    for (var i = 0; i < 3 && WheelActive; i++)
+                        await Task.Delay(300);
+                    if (!IsExiting && !quitting && !sessionCookieActivity.Idle)
+                        await SaveSessionSignIns(all: false);
+                }
             };
         }
         sessionCookieTimer.Start();

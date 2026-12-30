@@ -67,6 +67,16 @@ public sealed class WheelGlideTests
     }
 
     [Fact]
+    public void TheFirstDispatchMovesEvenASingleLineWithoutOvershooting()
+    {
+        var spring = new WheelGlide.Spring();
+        spring.Add(new(0, 40));
+        var first = spring.Step(WheelGlide.FirstStep);
+        Assert.InRange(first.Y, 4, 8);
+        Assert.Equal(40, first.Y + Finish(spring).Sum(step => step.Y));
+    }
+
+    [Fact]
     public void MostOfANotchArrivesWithinOneTenthOfASecond()
     {
         var spring = new WheelGlide.Spring();

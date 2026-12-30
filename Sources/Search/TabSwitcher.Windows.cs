@@ -771,11 +771,11 @@ internal sealed partial class BrowserWindow
     private readonly HashSet<TabPage> warmingPreviews = [];
     private long previewAfter;
 
-    internal void DeferSwitcherPreview()
+    private void DeferSwitcherPreview()
     {
         // Starting CapturePreview while a long page is moving competes with
         // Chromium for the current frame. No timer churn on a wheel burst.
-        if (previewWarmup.IsEnabled) previewAfter = Environment.TickCount64 + 350;
+        previewAfter = Environment.TickCount64 + 350;
     }
 
     private void ScheduleSwitcherPreview()

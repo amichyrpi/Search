@@ -193,6 +193,13 @@ internal sealed partial class BrowserWindow : Window
         SetupEdgeColumn();
         SetupSleep();
         SetupFloatingVideo();
+        // Include Settings, the tab column and native pages, even if a nested
+        // control consumes the wheel before it bubbles back to the window.
+        PreviewMouseWheel += (_, _) =>
+        {
+            app.NoteWheelInput();
+            DeferSwitcherPreview();
+        };
         sleepTimer.Tick += async (_, _) => await SleepOldTabs();
         backgroundChromeTimer.Tick += (_, _) => FlushBackgroundRows();
         previewWarmup.Tick += (_, _) =>

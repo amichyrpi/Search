@@ -65,7 +65,7 @@ internal sealed partial class App : Application
         {
             // Avoid serializing and flushing every profile mid-scroll.
             // Bound the delay even if a long gesture never stops.
-            if (lastWheelInput > Environment.TickCount64 - 300 && deferredSaves < 2)
+            if (WheelActive && deferredSaves < 2)
             {
                 deferredSaves++;
                 return;
@@ -511,6 +511,7 @@ internal sealed partial class App : Application
     private void ConfigureScreenshots() => ConfigureScreenshotDownloads(Prefs.ScreenshotFolder);
 
     internal void NoteWheelInput() => lastWheelInput = Environment.TickCount64;
+    internal bool WheelActive => lastWheelInput > Environment.TickCount64 - 300;
 
     internal void Dirty()
     {

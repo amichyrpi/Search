@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text.Json;
+using System.Globalization;
 
 namespace Search.Windows;
 
@@ -8,12 +8,11 @@ internal sealed partial class TabPage
 {
     private bool wheelRendering;
     private WheelGlide.Spring? wheelMotion;
-    private Point wheelLocation;
+    private string? wheelOrigin;
     private long wheelTimestamp;
     private TimeSpan? lastWheelFrame;
     private int wheelInFlight;
     private bool wheelFrameDue;
-    private bool wheelShift;
 
     private bool TryGlide(MouseWheelEventArgs args) =>
         StartWheelGlide(args.Delta, SystemParameters.WheelScrollLines, args.GetPosition(control),
@@ -28,8 +27,10 @@ internal sealed partial class TabPage
             return false;
 
         var zoom = control.ZoomFactor;
-        wheelLocation = new(point.X / zoom, point.Y / zoom);
-        wheelShift = shift;
+        // The pointer and modifiers change with hardware input, not with
+        // each animation frame. Keep the protocol's coordinates in CSS pixels.
+        wheelOrigin = string.Create(CultureInfo.InvariantCulture,
+            $"{{\"type\":\"mouseWheel\",\"x\":{point.X / zoom},\"y\":{point.Y / zoom},\"modifiers\":{(shift ? 8 : 0)}");
         (wheelMotion ??= new()).Add(travel);
         if (!wheelRendering)
         {
@@ -37,6 +38,8 @@ internal sealed partial class TabPage
             CompositionTarget.Rendering += SendWheelFrame;
             RequestWheelStep();
         }
+        else if (Stopwatch.GetElapsedTime(wheelTimestamp).TotalMilliseconds >= 7)
+            RequestWheelStep();
         return true;
     }
 
@@ -48,6 +51,7 @@ internal sealed partial class TabPage
             wheelRendering = false;
         }
         wheelMotion = null;
+        wheelOrigin = null;
         wheelTimestamp = 0;
         lastWheelFrame = null;
         wheelFrameDue = false;
@@ -72,7 +76,8 @@ internal sealed partial class TabPage
     private async void DispatchWheelStep()
     {
         wheelFrameDue = false;
-        if (wheelMotion is not { } motion || Core is not { } core || !visible || !app.Prefs.WheelGlides)
+        if (wheelMotion is not { } motion || wheelOrigin is not { } origin ||
+            Core is not { } core || !visible || !app.Prefs.WheelGlides)
         {
             StopWheelGlide();
             return;
@@ -89,11 +94,8 @@ internal sealed partial class TabPage
 
         // Dispatch at the original pointer position within this WebView2 only. The page sees
         // real pixel wheel events and can cancel them or direct them to a nested scroller.
-        var request = JsonSerializer.Serialize(new
-        {
-            type = "mouseWheel", x = wheelLocation.X, y = wheelLocation.Y,
-            deltaX = frame.X, deltaY = frame.Y, modifiers = wheelShift ? 8 : 0
-        });
+        var request = string.Create(CultureInfo.InvariantCulture,
+            $"{origin},\"deltaX\":{frame.X},\"deltaY\":{frame.Y}}}");
         try
         {
             wheelInFlight++;

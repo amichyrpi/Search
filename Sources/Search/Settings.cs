@@ -487,7 +487,7 @@ internal sealed partial class WpfSettings : UserControl
                         return;
                     }
                 }
-                AddAlwaysOnNotes(query, counts);
+                AddAlwaysOnNotes(query, counts, pacedSearch);
                 if (contentRows.Children.Count == 0)
                 {
                     var nothing = Design.Text("No setting called that. Try other words, like dark, tabs or video", "Muted");
@@ -965,20 +965,24 @@ internal sealed partial class WpfSettings : UserControl
                     Section("Pages", "doc.richtext");
                     if (MatchRow("Pages at 120 Hz", "Page refresh rate Never On power Always display pages.120"))
                     {
-                        var mode = SettingSegments(FrameRate.Title, ["Never", "On power", "Always"],
-                            Math.Clamp((int)Prefs.FastPages, 0, 2), index =>
-                            {
-                                Prefs.FastPages = (FastPages)index;
-                                app.RefreshFrameRate();
-                                app.Dirty();
-                                message.Text = "Saved";
-                            });
-                        var status = FrameRateWindows.Read(new System.Windows.Interop.WindowInteropHelper(browser).Handle);
-                        mode.IsEnabled = FrameRateWindows.Supported;
-                        mode.ToolTip = FrameRate.Describe(status);
-                        Row(FrameRate.Title, mode, presentation: ("speedometer", mode.IsEnabled
-                            ? "Smoother scrolling on supported displays. Playing video always uses full refresh."
-                            : "The installed WebView2 control manages refresh automatically."));
+                        // Only query the display when the result reaches the viewport.
+                        AddRow(FrameRate.Title, () =>
+                        {
+                            var mode = SettingSegments(FrameRate.Title, ["Never", "On power", "Always"],
+                                Math.Clamp((int)Prefs.FastPages, 0, 2), index =>
+                                {
+                                    Prefs.FastPages = (FastPages)index;
+                                    app.RefreshFrameRate();
+                                    app.Dirty();
+                                    message.Text = "Saved";
+                                });
+                            var status = FrameRateWindows.Read(new System.Windows.Interop.WindowInteropHelper(browser).Handle);
+                            mode.IsEnabled = FrameRateWindows.Supported;
+                            mode.ToolTip = FrameRate.Describe(status);
+                            return BuildRow(FrameRate.Title, mode, false, false, null, ("speedometer", mode.IsEnabled
+                                ? "Smoother scrolling on supported displays. Playing video always uses full refresh."
+                                : "The installed WebView2 control manages refresh automatically."), null);
+                        });
                     }
                     AddPageExtras(query, Found);
                     AddSwitchPanel("fullscreen.extras", "Full screen", query, Found,

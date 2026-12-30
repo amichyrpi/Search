@@ -509,6 +509,18 @@ internal static partial class SmokeTest
             app.Shutdown();
             return;
         }
+        if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_SESSION_COOKIES") == "1")
+        {
+            try
+            {
+                app.Prefs.Welcomed = true;
+                await ExerciseTracking(app, app.OpenWindow(), baseUrl, timeout.Token);
+                File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS profile isolation and session cookie saves.");
+            }
+            finally { timeout.Cancel(); }
+            app.Shutdown();
+            return;
+        }
         if (Environment.GetEnvironmentVariable("SEARCH_SMOKE_NAVIGATION_SCROLL") == "1")
         {
             try

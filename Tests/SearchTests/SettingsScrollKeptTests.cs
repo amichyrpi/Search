@@ -84,6 +84,7 @@ internal static partial class SmokeTest
                         { RoutedEvent = Mouse.PreviewMouseWheelEvent };
                     scroll.RaiseEvent(wheel);
                     Check(wheel.Handled, "A regular notch starts smooth Settings scrolling.");
+                    Check(app.WheelActive, "Settings wheel input defers background work just like a web page.");
                     await ExpectOffset(Math.Min(scroll.ScrollableHeight, WheelGlide.Line * SystemParameters.WheelScrollLines),
                         "A wheel stroke delivers its full distance across layout passes.");
                     scroll.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, 120)
