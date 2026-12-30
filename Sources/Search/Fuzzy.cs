@@ -65,12 +65,14 @@ public static class Fuzzy
         return false;
     }
 
-    public static bool StartsWord(string word, string text)
+    public static bool StartsWord(string word, string text) => StartsWord(word, text, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool StartsWord(string word, string text, StringComparison comparison)
     {
         if (word.Length == 0) return false;
         for (var start = 0; start <= text.Length - word.Length;)
         {
-            var hit = text.IndexOf(word, start, StringComparison.OrdinalIgnoreCase);
+            var hit = text.IndexOf(word, start, comparison);
             if (hit < 0) return false;
             if (hit == 0 || !InWord(word[0]) || !InWord(text[hit - 1])) return true;
             start = hit + 1;
@@ -115,7 +117,7 @@ public static class Fuzzy
         var allowed = typed.Length < 4 ? 0 : typed.Length < 8 ? 1 : 2;
         if (typed.IsEmpty || allowed == 0 && !abbreviate) return false;
         var width = typed.Length + allowed + 1;
-        Span<int> storage = width <= 96 ? stackalloc int[width * 3] : default;
+        Span<int> storage = allowed > 1 && width <= 96 ? stackalloc int[width * 3] : default;
         for (var position = 0; position < text.Length;)
         {
             if (!inWord(text[position])) { position++; continue; }
@@ -125,10 +127,28 @@ public static class Fuzzy
             if (abbreviate && Abbreviation(typed, word)) return true;
             if (allowed == 0 || word.Length < typed.Length - allowed ||
                 !word[0].Equals(typed[0]) && !(word[0].Equals(typed[1]) && word[1].Equals(typed[0]))) continue;
+            if (allowed == 1)
+            {
+                if (OneEditFromPrefix(typed, word)) return true;
+                continue;
+            }
             if (storage.IsEmpty) storage = new int[checked(width * 3)];
             if (WithinDistance(typed, word[..Math.Min(width - 1, word.Length)], allowed, storage)) return true;
         }
         return false;
+    }
+
+    // At the first mismatch the only edit must remove, replace, insert or
+    // transpose that element. The rest must match a prefix exactly.
+    private static bool OneEditFromPrefix<T>(ReadOnlySpan<T> typed, ReadOnlySpan<T> word) where T : IEquatable<T>
+    {
+        var same = typed.CommonPrefixLength(word);
+        if (same == typed.Length || same == word.Length) return true; // word is at most one element short
+        typed = typed[same..];
+        word = word[same..];
+        return word.StartsWith(typed[1..]) || word[1..].StartsWith(typed[1..]) || word[1..].StartsWith(typed) ||
+            typed.Length > 1 && word.Length > 1 && typed[0].Equals(word[1]) && typed[1].Equals(word[0]) &&
+            word[2..].StartsWith(typed[2..]);
     }
 
     private static bool Abbreviation<T>(ReadOnlySpan<T> typed, ReadOnlySpan<T> word) where T : IEquatable<T>

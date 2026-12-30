@@ -234,7 +234,7 @@ internal sealed partial class WpfSettings
             var y = slot.TranslatePoint(new Point(), contentRows).Y;
             if (y + slot.ActualHeight < top - 160 || y > bottom) continue;
             (visible ??= []).Add(slot);
-            if (visible.Count == 4) break;
+            if (visible.Count == 8) break;
         }
         if (visible == null) return;
         var start = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -245,7 +245,7 @@ internal sealed partial class WpfSettings
             slot.Child = create();
             // Let small rows share a layout pass. Yield between expensive
             // groups so input can replace this search immediately.
-            if (System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 3) break;
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 5) break;
         }
         QueueVisibleGroups();
     }
@@ -333,7 +333,7 @@ internal sealed partial class WpfSettings
                     items.Children.Add(divider);
                 }
                 if (row.Create is not { } create) items.Children.Add(row.Element!);
-                else if (i < 6) items.Children.Add(create());
+                else if (i < (firstGroup ? 2 : 6)) items.Children.Add(create());
                 else items.Children.Add(ReserveResult(54, create));
             }
             var card = SettingsCard(items);

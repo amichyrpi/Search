@@ -19,6 +19,60 @@ public sealed class HistoryLoadingTests : IDisposable
     }
 
     [Fact]
+    public void RebuiltSuggestionsTrackTitlesWeightsDeletionAndSameLengthReplacement()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var library = new Library();
+        const string url = "https://address.test/projects";
+        library.History =
+        [
+            new("Old heading", url, now, 3),
+            new("A project", url + "/project#one", now),
+            new("More projects", "https://project.test/", now, 2),
+            new("", "https://other.test/projects", now)
+        ];
+        CheckIndex();
+        library.Retitle(url, "New heading");
+        library.Record(new Tab { Title = "A project", Url = url + "/project#two" });
+        CheckIndex();
+        library.History.Reverse();
+        library.History[0] = new("Replacement", "https://changed.test/projects", now, 100);
+        CheckIndex();
+        library.ForgetHistory([History.Identity(url)]);
+        CheckIndex();
+        library.ForgetHistorySince(null);
+        CheckIndex();
+
+        void CheckIndex()
+        {
+            foreach (var query in new[] { "addr", "project", "heading", "new", "replacement", "changed", "projetc" })
+                Assert.Equal(History.Suggestions(library.History, query, 3), library.HistorySuggestions(query));
+        }
+    }
+
+    [Fact]
+    public void LoadingRechecksCopiedUrlsAndStillCleansNoncanonicalVisits()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var original = new Visit("Original", "https://first.example/", now);
+        var library = new Library
+        {
+            History =
+            [
+                original,
+                original with { Url = "https://second.example/" },
+                new("Third", "https://name:password@third.example/path", now, -5),
+                new("Invalid", "file:///example", now)
+            ]
+        };
+        library.LoadHistory();
+        Assert.Equal(3, library.History.Count);
+        Assert.Equal(3, library.History.Select(item => item.Key).Distinct().Count());
+        Assert.All(library.History, item => Assert.Equal(History.Identity(item.Url), item.Key));
+        Assert.Equal(0, library.History.Single(item => item.Url == "https://third.example/path").Count);
+    }
+
+    [Fact]
     public void FirstEditsToAFullProfileSurviveSavingAndReindexing()
     {
         var now = DateTimeOffset.UtcNow;

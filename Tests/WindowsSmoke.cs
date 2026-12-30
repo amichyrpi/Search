@@ -49,6 +49,7 @@ internal static partial class SmokeTest
             for (DirectoryInfo? directory = folder; directory != null; directory = directory.Parent)
                 Check(!directory.Attributes.HasFlag(FileAttributes.ReparsePoint), "History quit requires a nonredirected profile.");
 
+            await CheckStartupLibrary(Path.Combine(folder.FullName, "startup-fixture"));
             const string address = "https://history-quit.example/";
             const string title = "Last page";
             app.Prefs.Welcomed = true;

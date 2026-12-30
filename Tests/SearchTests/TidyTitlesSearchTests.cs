@@ -9,6 +9,39 @@ public sealed class TidyTitlesSearchTests
     private const string PageUrl = "https://github.example/pull";
 
     [Fact]
+    public void OpenTabRankingKeepsStableLimitsAndTracksNavigationAndRenames()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var tabs = Enumerable.Range(0, 60).Select(i => new Tab
+        {
+            Url = $"https://site{i}.example/page",
+            Title = i % 3 == 0 ? "Test title" : "Another test",
+            LastUsed = now.AddMinutes(-(i % 5)),
+            Pinned = i % 2 == 0,
+            Private = i % 7 == 0
+        }).ToArray();
+        foreach (var active in new[] { tabs[0], tabs[1] })
+        {
+            var ordered = tabs.Where(tab => tab != active && tab.Private == active.Private)
+                .OrderByDescending(tab => tab.Title!.StartsWith("Test", StringComparison.Ordinal))
+                .ThenByDescending(tab => tab.LastUsed).ToArray();
+            Assert.Equal(ordered.Where(t => !t.IsPin).Take(3).Concat(ordered.Where(t => t.IsPin).Take(2)),
+                History.TabOffers("test", tabs, active));
+        }
+        var target = tabs[2];
+        Assert.Same(target, Assert.Single(History.TabOffers("site2.example", tabs, null)));
+        target.Url = "https://changed.example/path";
+        target.Name = "Fresh name";
+        Assert.Empty(History.TabOffers("site2.example", tabs, null));
+        Assert.Same(target, Assert.Single(History.TabOffers("changed.example", tabs, null)));
+        Assert.Same(target, Assert.Single(History.TabOffers("fresh", tabs, null)));
+        // A combining mark doesn't turn one letter into a two-character substring query.
+        target.Name = "Cafe\u0301s";
+        Assert.Equal(0, TidyTitles.Relevance(target, "e\u0301", ["e\u0301"]));
+        Assert.Equal(1, TidyTitles.Relevance(target, "e\u0301s", ["e\u0301s"]));
+    }
+
+    [Fact]
     public async Task SearchFindsWordsCutByTidyTitle()
     {
         var tab = new Tab { Url = PageUrl, Title = Raw };

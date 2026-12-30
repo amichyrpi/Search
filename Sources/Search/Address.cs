@@ -145,11 +145,11 @@ public static partial class Address
     {
         url = null!;
         text = text.Trim();
-        if (text.Length == 0 || text.Any(char.IsControl))
+        if (text.Length == 0 || ContainsControl(text))
             return false;
         if (text.StartsWith("chrome://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(text, UriKind.Absolute, out var chrome) &&
             chrome is { Scheme: "chrome", Host: "extensions", IsDefaultPort: true, AbsolutePath: "/", UserInfo.Length: 0 } &&
-            !text.Any(char.IsWhiteSpace))
+            !ContainsWhitespace(text))
         {
             url = new Uri(Settings + "extensions");
             return true;
@@ -157,14 +157,16 @@ public static partial class Address
         if (Uri.TryCreate(text, UriKind.Absolute, out var exact) && IsPage(exact))
         {
             if (exact.IsFile && !text.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return false;
-            if (!exact.IsFile && (text.Any(char.IsWhiteSpace) || exact.UserInfo.Length > 0))
+            if (!exact.IsFile && (ContainsWhitespace(text) || exact.UserInfo.Length > 0))
                 return false;
             return Canonical(exact, out url);
         }
 
         var hostAndPath = text.StartsWith("//", StringComparison.Ordinal) ? text[2..] : text;
-        var authority = hostAndPath.Split('/', '?', '#')[0];
-        if (text.Contains("://") || text.Any(char.IsWhiteSpace) || authority.Contains('@') ||
+        var authority = hostAndPath.AsSpan();
+        var path = authority.IndexOfAny('/', '?', '#');
+        if (path >= 0) authority = authority[..path];
+        if (text.Contains("://") || ContainsWhitespace(text) || authority.Contains('@') ||
             !Uri.TryCreate("https://" + hostAndPath, UriKind.Absolute, out var guessed) || guessed.UserInfo.Length > 0)
             return false;
 
@@ -172,9 +174,11 @@ public static partial class Address
         try { host = guessed.IdnHost.TrimEnd('.'); }
         catch (UriFormatException) { return false; }
         // System.Uri expands shorthand IPv4, including numeric words such as "1.2.3".
-        if (guessed.HostNameType == UriHostNameType.IPv4 &&
-            !authority.Split(':')[0].Equals(guessed.Host, StringComparison.Ordinal))
-            return false;
+        if (guessed.HostNameType == UriHostNameType.IPv4)
+        {
+            var port = authority.IndexOf(':');
+            if (!(port < 0 ? authority : authority[..port]).SequenceEqual(guessed.Host)) return false;
+        }
         if (IsLocal(host))
             return Uri.TryCreate("http://" + hostAndPath, UriKind.Absolute, out var local) && Canonical(local, out url);
         if (IPAddress.TryParse(host.Trim('[', ']'), out _))
@@ -182,16 +186,47 @@ public static partial class Address
             url = guessed;
             return true;
         }
-        if (!host.Contains('.') || guessed.HostNameType != UriHostNameType.Dns)
-            return false;
-        var suffix = host.Split('.')[^1];
-        if (suffix.Length < 2 || !suffix.StartsWith("xn--", StringComparison.OrdinalIgnoreCase) && !suffix.All(char.IsAsciiLetter) ||
-            host.Split('.').Any(label => label.Length == 0 || label.StartsWith('-') || label.EndsWith('-') ||
-                label.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')))
-            return false;
+        if (guessed.HostNameType != UriHostNameType.Dns || !ValidDnsName(host)) return false;
+        return Canonical(guessed, out url);
+    }
+
+    private static bool ValidDnsName(string host)
+    {
+        if (!host.Contains('.') || !ValidLabels(host)) return false;
         try { _ = new IdnMapping().GetUnicode(host); }
         catch (ArgumentException) { return false; }
-        return Canonical(guessed, out url);
+        return true;
+    }
+
+    private static bool ContainsControl(string text)
+    {
+        foreach (var c in text) if (char.IsControl(c)) return true;
+        return false;
+    }
+
+    private static bool ContainsWhitespace(string text)
+    {
+        foreach (var c in text) if (char.IsWhiteSpace(c)) return true;
+        return false;
+    }
+
+    // Validate the same DNS label and suffix rules without splitting every
+    // history address into arrays when testing whether its scheme can be hidden.
+    private static bool ValidLabels(ReadOnlySpan<char> host)
+    {
+        while (true)
+        {
+            var dot = host.IndexOf('.');
+            var label = dot < 0 ? host : host[..dot];
+            if (label.IsEmpty || label[0] == '-' || label[^1] == '-') return false;
+            foreach (var c in label) if (!char.IsAsciiLetterOrDigit(c) && c != '-') return false;
+            if (dot < 0) break;
+            host = host[(dot + 1)..];
+        }
+        if (host.Length < 2) return false;
+        if (!host.StartsWith("xn--", StringComparison.OrdinalIgnoreCase))
+            foreach (var c in host) if (!char.IsAsciiLetter(c)) return false;
+        return true;
     }
 
     private static bool Canonical(Uri input, out Uri url)
@@ -209,13 +244,16 @@ public static partial class Address
         return true;
     }
 
-    public static string Displayed(Uri link, bool siteOnly = false)
+    public static string Displayed(Uri link, bool siteOnly = false) => Displayed(link, siteOnly, out _);
+
+    private static string Displayed(Uri link, bool siteOnly, out string full)
     {
+        full = "";
         if (link.Scheme is not ("http" or "https")) return Clean(ForCopy(link));
         var ascii = link.IdnHost;
         var host = InternationalDomain.Displayed(ascii) ?? ascii;
         if (siteOnly) return host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? host[4..] : host;
-        var full = ForCopy(link);
+        full = ForCopy(link);
         if (host == ascii) return Clean(full);
         var start = link.Scheme.Length + 3;
         if (!full.AsSpan(start).StartsWith(ascii, StringComparison.OrdinalIgnoreCase)) return Clean(full);
@@ -223,14 +261,29 @@ public static partial class Address
         return Clean(TryNavigate(shown, out var back) && ForCopy(back) == full ? shown : full);
     }
 
+    // History already has the parsed URL. For canonical HTTPS addresses with
+    // a plain path, typing the short form reconstructs that exact same URL.
+    // Use the same DNS and local-host rules as TryNavigate. Keep the full
+    // display and round-trip checks for anything requiring escaping or IDN.
+    internal static string HistoryLabel(Uri page)
+    {
+        const int schemeLength = 8; // "https://"
+        if (page.Scheme == "https" && page.IsDefaultPort && page.HostNameType == UriHostNameType.Dns &&
+            page.Query.Length == 0 && page.Fragment.Length == 0 && page.OriginalString == page.AbsoluteUri &&
+            !page.OriginalString.AsSpan(schemeLength).ContainsAny(':', '@', '%') && !page.Host.EndsWith('.') &&
+            !InternationalDomain.IsInternational(page.Host) && !IsLocal(page.Host) && ValidDnsName(page.Host))
+            return page.AbsolutePath == "/" ? page.Host : page.OriginalString[schemeLength..];
+        return Editable(page);
+    }
+
     public static string Editable(Uri page)
     {
-        var shown = Displayed(page);
+        var shown = Displayed(page, false, out var full);
         if (page.Scheme is not ("http" or "https")) return shown;
         var shorter = shown[(page.Scheme.Length + 3)..];
         if (page.PathAndQuery == "/" && page.Fragment.Length == 0) shorter = shorter.TrimEnd('/');
         if (!TryNavigate(shorter, out var destination)) return shown;
-        return ForCopy(destination) == ForCopy(page) ? shorter : shown;
+        return ForCopy(destination) == full ? shorter : shown;
     }
 
     public static string Pretty(string url)
@@ -252,7 +305,10 @@ public static partial class Address
     {
         var safe = WithoutCredentials(address);
         if (safe.Scheme is not ("http" or "https")) return safe.AbsoluteUri;
-        var link = new UriBuilder(safe) { Host = safe.IdnHost }.Uri;
+        // The usual ASCII DNS authority is already canonical. Keep rebuilding
+        // non-DNS, international and user-info forms exactly as before.
+        var link = safe.HostNameType == UriHostNameType.Dns && safe.Host == safe.IdnHost &&
+            !safe.OriginalString.Contains('@') ? safe : new UriBuilder(safe) { Host = safe.IdnHost }.Uri;
         var (path, fragment) = EscapedParts(address);
         return link.GetLeftPart(UriPartial.Authority) + path + EscapedQuery(address) + fragment;
     }
@@ -329,10 +385,13 @@ public static partial class Address
             return bytes.Length == 4 && (bytes[0] == 10 || bytes[0] == 192 && bytes[1] == 168 ||
                 bytes[0] == 172 && bytes[1] is >= 16 and <= 31 || bytes[0] == 169 && bytes[1] == 254);
         }
-        return host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
-            new[] { ".local", ".lan", ".home", ".home.arpa", ".localdomain", ".internal" }
-                .Any(suffix => host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        foreach (var suffix in LocalSuffixes)
+            if (host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
+
+    private static readonly string[] LocalSuffixes = [".localhost", ".local", ".lan", ".home", ".home.arpa", ".localdomain", ".internal"];
 
     public static string Display(string? url, bool full = false)
     {

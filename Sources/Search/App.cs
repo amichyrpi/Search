@@ -168,17 +168,23 @@ internal sealed partial class App : Application
         }
     }
 
-    private sealed record StartupSession(ClosedWindows Closed, List<WindowSession> Windows,
-        List<ProfileRemoval> Removals, List<StoredProfile> Profiles);
+    internal sealed record StartupSession(ClosedWindows Closed, List<WindowSession> Windows,
+        List<ProfileRemoval> Removals, List<StoredProfile> Profiles, (string Profile, Library Data)? FirstLibrary = null);
 
-    private static StartupSession ReadStartupSession(Store store, bool saveHistory, bool test)
+    internal static StartupSession ReadStartupSession(Store store, bool saveHistory, bool restore, bool test)
     {
         ClosedWindows closed = saveHistory ? store.Read("closed-windows", () => new ClosedWindows()) : new();
         if (!saveHistory) closed.Clear();
         if (test) return new(closed, [], [], []);
-        return new(closed, store.Read<List<WindowSession>>("session", () => []),
-            store.Read<List<ProfileRemoval>>(ProfileRemovalsFile, () => []),
-            store.Read<List<StoredProfile>>("profiles", () => []));
+        var windows = store.Read<List<WindowSession>>("session", () => []);
+        var removals = store.Read<List<ProfileRemoval>>(ProfileRemovalsFile, () => []);
+        var profiles = store.Read<List<StoredProfile>>("profiles", () => []);
+        // Deserialize just the first restored space's library alongside WebView2
+        // startup. Keep profile removal and extension reconciliation on the STA.
+        if (restore && removals.Count == 0 && windows.FirstOrDefault() is { PrivateWindow: false } window &&
+            window.Spaces.Find(space => space.Id == window.SpaceId)?.Profile is { } name && ProfileName(name) == name)
+            return new(closed, windows, removals, profiles, (name, ReadLibrary(store, name)));
+        return new(closed, windows, removals, profiles);
     }
 
     protected override async void OnStartup(StartupEventArgs args)
@@ -201,7 +207,8 @@ internal sealed partial class App : Application
             // Store tracks backup recovery across reads. Give it one reader until
             // the files are ready, while the STA sets up WPF and WebView2 starts.
             var saveHistory = Prefs.SaveHistory;
-            var session = Task.Run(() => ReadStartupSession(store, saveHistory, IsTest));
+            var restore = Prefs.RestoreSession;
+            var session = Task.Run(() => ReadStartupSession(store, saveHistory, restore, IsTest));
             var scripts = ReloadPageScripts();
             var cachedFilters = IsTest ? Task.CompletedTask : Filters.Update(Prefs, cacheOnly: true);
             InstallScrollbars();
@@ -225,6 +232,8 @@ internal sealed partial class App : Application
             var savedSession = startup.Windows;
             RestoreProfileRemovals(savedSession, startup.Removals);
             LoadProfileLayouts(savedSession, startup.Profiles);
+            if (startup.FirstLibrary is { } first && !IsRetiredProfile(first.Profile) &&
+                libraries.TryAdd(first.Profile, first.Data)) RestoreExtensionCopies(first.Data);
             StartSessionSignIns(savedSession.Count != 0);
             SeedLegacySpaceHistories(savedSession);
             UpdateCaptivePortal();
@@ -287,22 +296,28 @@ internal sealed partial class App : Application
         if (retiredProfiles.Contains(profile)) return new Library();
         if (!libraries.TryGetValue(profile, out var library))
         {
-            libraries[profile] = library = store.Read("library-" + ProfileName(profile), () => new Library());
+            libraries[profile] = library = ReadLibrary(store, profile);
             RestoreExtensionCopies(library);
-            library.LoadHistory();
-            var savedSearches = library.LearnedSearches;
-            library.LearnedSearches = [];
-            if (profile == "Default")
-                foreach (var site in savedSearches) library.KeepSearch(site);
-            for (var index = 0; index < library.Downloads.Count; index++)
+        }
+        return library;
+    }
+
+    private static Library ReadLibrary(Store store, string profile)
+    {
+        var library = store.Read("library-" + profile, () => new Library());
+        library.LoadHistory();
+        var savedSearches = library.LearnedSearches;
+        library.LearnedSearches = [];
+        if (profile == "Default")
+            foreach (var site in savedSearches) library.KeepSearch(site);
+        for (var index = 0; index < library.Downloads.Count; index++)
+        {
+            var item = library.Downloads[index];
+            library.Downloads[index] = item with
             {
-                var item = library.Downloads[index];
-                library.Downloads[index] = item with
-                {
-                    Url = Loot.AddressOf(item.Url),
-                    Status = item.Status == "Downloading" ? "Interrupted" : item.Status
-                };
-            }
+                Url = Loot.AddressOf(item.Url),
+                Status = item.Status == "Downloading" ? "Interrupted" : item.Status
+            };
         }
         return library;
     }
@@ -511,7 +526,7 @@ internal sealed partial class App : Application
                 store.Write("closed-windows", RecentlyClosedWindows, keepBackup: !RecentlyClosedWindows.PurgeBackup);
                 RecentlyClosedWindows.Saved();
             }
-            store.Write("session", Prefs.RestoreSession ? SavedWindows() : [], keepBackup: !purgeSessionBackup);
+            store.Autosave("session", Prefs.RestoreSession ? SavedWindows() : [], keepBackup: !purgeSessionBackup);
             purgeSessionBackup = false;
             foreach (var (profile, library) in libraries)
             {

@@ -20,7 +20,9 @@ internal sealed partial class BrowserWindow : Window
     private readonly DockPanel sidebar = new() { LastChildFill = true };
     private readonly Grid scene = new();
     private readonly DockPanel page = new();
-    private readonly Grid stage = new();
+    // Swapping pages should invalidate the page subtree, not all the window
+    // controls and sidebar buttons in the enclosing Browser automation group.
+    private readonly Grid stage = new WindowLayer("Page area");
     private readonly Grid stageSurface = new();
     private readonly LoadingLine loadingLine = new();
     private readonly Grid accessory = new();

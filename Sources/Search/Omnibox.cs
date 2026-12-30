@@ -578,7 +578,7 @@ internal sealed partial class BrowserWindow
                 foreach (var tab in History.TabOffers(text, browser.DrawnTabs, Active))
                 {
                     shown.Add(History.Identity(tab.Url));
-                    var pretty = Address.Pretty(tab.Url);
+                    var pretty = tab.PrettyAddress;
                     if (complete && matches.Count == 0 && exact == null && text.Length < pretty.Length &&
                         pretty.StartsWith(text, StringComparison.OrdinalIgnoreCase))
                         SetCompletion(new(pretty[text.Length..], tab.Url));
@@ -624,7 +624,7 @@ internal sealed partial class BrowserWindow
             if (!launching && peek == null && Active is { Url: Address.Blank } blank && browser.Space.Panes.Count > 1)
             {
                 var open = SplitCandidates(blank, text.Trim()).Select(tab =>
-                    new Offer(tab.Label, Address.Pretty(tab.Url), () =>
+                    new Offer(tab.Label, tab.PrettyAddress, () =>
                     {
                         if (Active == blank) BringIntoSplit(blank, tab);
                     }, OfferKind.Open, tab.Url)).ToArray();
@@ -653,7 +653,7 @@ internal sealed partial class BrowserWindow
     private static bool MatchesSwitcher(Tab tab, string words) =>
         words.Length == 0 || tab.Label.Contains(words, StringComparison.OrdinalIgnoreCase) ||
         (string.IsNullOrEmpty(tab.Name) && tab.Title?.Contains(words, StringComparison.OrdinalIgnoreCase) == true) ||
-        Address.Pretty(tab.Url).Contains(words, StringComparison.OrdinalIgnoreCase);
+        tab.PrettyAddress.Contains(words, StringComparison.OrdinalIgnoreCase);
 
     private Offer? MakeSwitcherFallback(string words)
     {

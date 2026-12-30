@@ -62,7 +62,7 @@ public static class InternationalDomain
     }
 
     public static bool IsInternational(string host) => !Ascii.IsValid(host) ||
-        host.Split('.').Any(label => label.StartsWith("xn--", StringComparison.OrdinalIgnoreCase));
+        host.StartsWith("xn--", StringComparison.OrdinalIgnoreCase) || host.Contains(".xn--", StringComparison.OrdinalIgnoreCase);
 
     public static string? ToAscii(string name) => ConvertName(name, ascii: true);
 

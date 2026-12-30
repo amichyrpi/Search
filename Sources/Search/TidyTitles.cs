@@ -291,14 +291,21 @@ public sealed class TidyTitles
     {
         var label = Label(tab);
         var raw = Named(tab) is null && tab.Title != label ? tab.Title : null;
-        var address = Address.Pretty(tab.Url);
         if (label.StartsWith(whole, StringComparison.OrdinalIgnoreCase) ||
-            raw?.StartsWith(whole, StringComparison.OrdinalIgnoreCase) == true ||
-            address.StartsWith(whole, StringComparison.OrdinalIgnoreCase)) return 3;
+            raw?.StartsWith(whole, StringComparison.OrdinalIgnoreCase) == true) return 3;
+        var address = tab.PrettyAddress;
+        if (address.StartsWith(whole, StringComparison.OrdinalIgnoreCase)) return 3;
         var text = label + " " + raw + " " + address;
-        if (words.All(word => Fuzzy.StartsWord(word, text))) return 2;
-        if (Count(whole) >= 2 && words.All(word => text.Contains(word, StringComparison.OrdinalIgnoreCase))) return 1;
-        return fuzzy && Fuzzy.Rank(words, text) >= 0 ? 1 : 0;
+        var score = 2;
+        for (var i = 0; i < words.Count; i++)
+        {
+            if (score == 2 && Fuzzy.StartsWord(words[i], text)) continue;
+            if (whole.Length <= StringInfo.GetNextTextElementLength(whole) ||
+                !text.Contains(words[i], StringComparison.OrdinalIgnoreCase))
+                return fuzzy && Fuzzy.Rank(words, text) >= 0 ? 1 : 0;
+            score = 1;
+        }
+        return score;
     }
 
     public static string? MarkdownLink(Tab tab)

@@ -28,7 +28,7 @@ internal sealed partial class WpfSettings : UserControl
     private readonly TextBlock compactCategory = Design.Text("General", "Ink", 12.5);
     // The feature-specific partials supply rows and auxiliary content here.
     private readonly List<SettingsPart> rows = [];
-    private readonly StackPanel contentRows = new() { Margin = new Thickness(24, 0, 24, 24) };
+    private readonly StackPanel contentRows = new SettingsGroupPanel { Margin = new Thickness(24, 0, 24, 24) };
     private readonly TextBlock pageTitle = Design.Text("", "Ink", 17);
     private readonly ContentControl pageIcon = new() { Margin = new Thickness(0, 0, 10, 0), IsHitTestVisible = false };
     private readonly ScrollViewer scroll = new() { Background = Brushes.Transparent, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -183,6 +183,7 @@ internal sealed partial class WpfSettings : UserControl
             MaxWidth = OwnPageMetrics.settingsTabCap,
             HorizontalAlignment = HorizontalAlignment.Center
         };
+        AutomationProperties.SetName(contentRows, "Settings");
         column.Children.Add(contentRows);
         pane.SizeChanged += (_, e) =>
         {

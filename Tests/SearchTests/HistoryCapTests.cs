@@ -5,6 +5,34 @@ namespace Search.Tests;
 
 public sealed class HistoryCapTests
 {
+    [Theory]
+    [InlineData("serch", "searching", true)]
+    [InlineData("seearch", "searching", true)]
+    [InlineData("serach", "searching", true)]
+    [InlineData("esarch", "searching", true)]
+    [InlineData("seorch", "searching", true)]
+    [InlineData("seorhc", "searching", false)]
+    [InlineData("café", "cafés", true)]
+    [InlineData("café", "caéf", true)]
+    public void ShortSearchAllowsOneEditAtTheStartOfAWord(string query, string text, bool expected) =>
+        Assert.Equal(expected, Fuzzy.Nearly(query, text));
+
+    [Theory]
+    [InlineData("igthub projzects")]
+    [InlineData("github zprojects")]
+    [InlineData("GitHub projects")]
+    [InlineData("github café")]
+    public void HistoryPrefilterPreservesWordMatchesAndSpellingCorrections(string query)
+    {
+        const string url = "https://example.test/work";
+        var now = DateTimeOffset.UtcNow;
+        var title = query.Contains("café") ? "GitHub café" : "GitHub projects";
+        var words = query.ToLowerInvariant().Split(' ');
+        var matches = Fuzzy.Match(words, title.ToLowerInvariant() + " example.test/work") != null;
+        var results = History.Suggestions([new Visit(title, url, now)], query, 10, now);
+        Assert.Equal(matches, results.Any(item => item.Url == url));
+    }
+
     [Fact]
     public void NewTabRecentsKeepStableOrderDuplicatesAndTheEightPageCutoff()
     {
